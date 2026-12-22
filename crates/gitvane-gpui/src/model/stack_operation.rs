@@ -159,7 +159,7 @@ pub fn pause_detail(
         };
         entries.push(StackEntry {
             label: copy::STACK_ANCHOR_DECLINE.to_owned(),
-            detail: format!("{explanation} {next}"),
+            detail: copy::stack_anchor_next(&explanation, next),
             actions,
         });
     }

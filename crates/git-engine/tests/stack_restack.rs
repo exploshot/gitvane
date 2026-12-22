@@ -1,3 +1,6 @@
+#[path = "stack_restack/branch_ownership.rs"]
+mod branch_ownership;
+
 #[path = "stack_restack/external_tips.rs"]
 mod external_tips;
 

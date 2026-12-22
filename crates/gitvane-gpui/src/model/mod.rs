@@ -559,7 +559,7 @@ pub use settings::{
 };
 pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
-    WindowControlAction,
+    WindowControlAction, reconnected_repository,
 };
 pub use shell_entries::{
     RepositoryDisplay, ShellEntry, ShellEntryKind, repository_display, shell_entries,
@@ -593,8 +593,8 @@ pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabKey, TabModel};
 pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
 pub use thread_anchor::{
-    HunkLine, ThreadAnchor, ThreadSlot, anchored_lines, anchored_original, draft_anchor,
-    draft_lines, hunk_tail, parse_hunk, place,
+    HunkLine, ThreadAnchor, ThreadSlot, anchored_lines, anchored_original, draft_lines, hunk_tail,
+    parse_hunk, place,
 };
 pub use thread_ui::{
     CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,

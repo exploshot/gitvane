@@ -7,6 +7,7 @@ use shared_types::provider::{
 };
 use shared_types::{
     PrReviewDecision, TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview,
+    TrackerLinkedIssue,
 };
 
 use super::provider_review::{state_label, state_tone};
@@ -33,6 +34,19 @@ pub struct CardValue {
 impl From<String> for CardValue {
     fn from(text: String) -> Self {
         Self { text, color: None, avatar: None, chip: false, tag: None }
+    }
+}
+
+impl From<&TrackerLinkedIssue> for CardValue {
+    fn from(linked: &TrackerLinkedIssue) -> Self {
+        Self {
+            tag: linked.state.as_ref().map(|state| state.name.clone()),
+            ..Self::from(copy::issue_linked_line(
+                &linked.link_type,
+                &linked.issue_id,
+                &linked.summary,
+            ))
+        }
     }
 }
 
@@ -138,18 +152,7 @@ impl CardView {
                 (copy::ISSUE_BRANCHES, plain(view.branches.clone())),
                 (
                     copy::ISSUE_LINKED_ISSUES,
-                    issue
-                        .linked_issues
-                        .iter()
-                        .map(|linked| CardValue {
-                            tag: linked.state.as_ref().map(|state| state.name.clone()),
-                            ..CardValue::from(copy::issue_linked_line(
-                                &linked.link_type,
-                                &linked.issue_id,
-                                &linked.summary,
-                            ))
-                        })
-                        .collect(),
+                    issue.linked_issues.iter().map(CardValue::from).collect(),
                 ),
                 (copy::ISSUE_LINKED_PULL_REQUESTS, plain(pull_requests)),
                 (copy::ISSUE_COMMENTS, plain(comments)),

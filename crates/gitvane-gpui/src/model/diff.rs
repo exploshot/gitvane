@@ -1248,7 +1248,7 @@ impl DiffModel {
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
-        self.set_revealed(None);
+        self.revealed = None;
         self.reflow();
     }
 

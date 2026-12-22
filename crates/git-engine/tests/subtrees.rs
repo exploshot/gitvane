@@ -222,12 +222,17 @@ fn add_subtree_non_squash_produces_trailers_and_is_discoverable() {
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     let main_root = main.commit_with_message("main root commit");
 
-    let entry = git_engine::add_subtree(
+    let entry = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
@@ -263,12 +268,17 @@ fn add_subtree_squash_produces_split_trailer_without_mainline() {
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
-    let entry = git_engine::add_subtree(
+    let entry = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        true,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
@@ -297,9 +307,19 @@ fn subtree_fetch_refuses_userinfo_in_a_configured_remote() {
             &format!("https://user:subtree-secret@{}/repo.git", listener.local_addr().unwrap()),
         )
         .unwrap();
-    let error =
-        git_engine::add_subtree(&main.path_argument(), "vendor/lib", "origin", "main", true)
-            .unwrap_err();
+    let error = git_engine::add_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: "origin".to_owned(),
+            git_ref: "main".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap_err();
     assert!(matches!(
         error,
         Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. }
@@ -329,17 +349,50 @@ fn subtree_mutations_reject_unadmitted_network_url_with_configured_header() {
     let hostile = format!("http://{}/hostile.git", listener.local_addr().unwrap());
     let head_before = main.repository.head().unwrap().target();
 
-    let add = git_engine::add_subtree(&main.path_argument(), "vendor/lib", &hostile, "HEAD", true);
+    let add = git_engine::add_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: hostile.to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    );
     assert!(matches!(
         add,
         Err(Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. })
     ));
     assert_eq!(main.repository.head().unwrap().target(), head_before);
 
-    git_engine::add_subtree(&main.path_argument(), "vendor/lib", "origin", "HEAD", true).unwrap();
+    git_engine::add_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: "origin".to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap();
     let head_before_pull = main.repository.head().unwrap().target();
-    let pull =
-        git_engine::pull_subtree(&main.path_argument(), "vendor/lib", &hostile, "HEAD", true);
+    let pull = git_engine::pull_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: hostile.to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    );
     assert!(matches!(
         pull,
         Err(Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::UrlRejected, .. })
@@ -359,12 +412,17 @@ fn pull_subtree_refuses_valid_older_split_after_newer_malformed_trailer() {
     let main = Fixture::new();
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
-    let added = git_engine::add_subtree(
+    let added = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     let head = main.commit_with_message(
@@ -377,12 +435,17 @@ fn pull_subtree_refuses_valid_older_split_after_newer_malformed_trailer() {
     assert_eq!(listing.entries.len(), 1);
     assert_eq!(listing.entries[0].last_sync_commit, added.last_sync_commit);
     assert_eq!(listing.malformed_count, 1);
-    let error = git_engine::pull_subtree(
+    let error = git_engine::pull_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
 
@@ -406,12 +469,17 @@ fn push_subtree_publishes_split_history_of_the_prefix_only() {
     let main = Fixture::new();
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     main.add_file_under("vendor/lib", "added.txt", "local change\n");
@@ -456,24 +524,34 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
     let main = Fixture::new();
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     main.add_file_under("vendor/lib", "local.txt", "local edit\n");
     main.commit_with_message("local edit under the prefix");
     remote.add_root_file("lib.txt", "lib v2\n");
     remote.commit_with_message("remote lib commit v2");
-    git_engine::pull_subtree(
+    git_engine::pull_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
@@ -506,12 +584,17 @@ fn vendored_lib_fixture(remote: &Fixture) -> Fixture {
     let main = Fixture::new();
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     main
@@ -610,12 +693,17 @@ fn push_subtree_after_squash_pull_keeps_local_edits_under_the_prefix() {
     main.commit_with_message("local edit under the prefix");
     remote.add_root_file("lib.txt", "lib v2\n");
     remote.commit_with_message("remote lib commit v2");
-    git_engine::pull_subtree(
+    git_engine::pull_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        true,
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
@@ -651,24 +739,34 @@ fn pull_subtree_advances_last_sync_commit() {
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
-    let added = git_engine::add_subtree(
+    let added = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
     remote.add_root_file("lib.txt", "lib v2\n");
     let remote_tip_v2 = remote.commit_with_message("remote lib commit v2");
 
-    let pulled = git_engine::pull_subtree(
+    let pulled = git_engine::pull_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
@@ -690,12 +788,17 @@ fn subtree_add_and_pull_rollback_when_source_revoked_before_commit() {
         configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
         main.commit_with_message("main root");
         if pull {
-            git_engine::add_subtree(
+            git_engine::add_subtree_with_remote(
                 &main.path_argument(),
-                REVOCATION_PREFIX,
-                &remote_path,
-                HEAD_REF,
-                true,
+                &shared_types::SubtreeAddRequest {
+                    prefix: REVOCATION_PREFIX.to_owned(),
+                    remote_url: remote_path.to_owned(),
+                    git_ref: HEAD_REF.to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &|| Ok(()),
             )
             .unwrap();
             remote.add_root_file(REVOCATION_FILE, "second\n");
@@ -716,21 +819,27 @@ fn subtree_add_and_pull_rollback_when_source_revoked_before_commit() {
         let result = if pull {
             git_engine::pull_subtree_with_remote(
                 &main.path_argument(),
-                REVOCATION_PREFIX,
-                &remote_path,
-                HEAD_REF,
-                true,
-                None,
+                &shared_types::SubtreePullRequest {
+                    prefix: REVOCATION_PREFIX.to_owned(),
+                    remote_url: remote_path.to_owned(),
+                    git_ref: HEAD_REF.to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 &checkpoint,
             )
         } else {
             git_engine::add_subtree_with_remote(
                 &main.path_argument(),
-                REVOCATION_PREFIX,
-                &remote_path,
-                HEAD_REF,
-                true,
-                None,
+                &shared_types::SubtreeAddRequest {
+                    prefix: REVOCATION_PREFIX.to_owned(),
+                    remote_url: remote_path.to_owned(),
+                    git_ref: HEAD_REF.to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 &checkpoint,
             )
         };
@@ -759,12 +868,17 @@ fn pull_subtree_conflict_is_refused_and_head_unchanged() {
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
 
@@ -776,12 +890,17 @@ fn pull_subtree_conflict_is_refused_and_head_unchanged() {
 
     let head_before = main.repository.head().unwrap().target().unwrap();
 
-    let error = git_engine::pull_subtree(
+    let error = git_engine::pull_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreePullRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
 
@@ -803,12 +922,17 @@ fn add_subtree_rejects_parent_traversal_prefix() {
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
-    let error = git_engine::add_subtree(
+    let error = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "../outside",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "../outside".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
 
@@ -831,12 +955,17 @@ fn add_subtree_rejects_existing_prefix() {
     main.add_file_under("vendor", "existing.txt", "already here\n");
     main.commit_with_message("main root commit with existing vendor dir");
 
-    let error = git_engine::add_subtree(
+    let error = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
 
@@ -858,8 +987,19 @@ fn add_subtree_rejects_rejected_and_unsupported_remote_urls() {
     configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
-    let rejected = git_engine::add_subtree(&main.path_argument(), "vendor/lib", "", "HEAD", false)
-        .unwrap_err();
+    let rejected = git_engine::add_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: "".to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap_err();
     assert!(
         matches!(
             rejected,
@@ -868,12 +1008,17 @@ fn add_subtree_rejects_rejected_and_unsupported_remote_urls() {
         "expected UrlRejected for an empty url, got {rejected:?}"
     );
 
-    let unsupported = git_engine::add_subtree(
+    let unsupported = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        "not-a-supported-remote-form",
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: "not-a-supported-remote-form".to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(
@@ -898,12 +1043,17 @@ fn add_subtree_rejects_ref_that_smuggles_a_refspec() {
     main.commit_with_message("main root commit");
     let head_before = main.repository.head().unwrap().target().unwrap();
 
-    let error = git_engine::add_subtree(
+    let error = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD:refs/heads/evil",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD:refs/heads/evil".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
 
@@ -936,12 +1086,17 @@ fn add_subtree_rejects_prefix_that_walks_through_a_symlink() {
     let link_path = main.directory.path().join("vendor");
     std::os::unix::fs::symlink(outside.path(), &link_path).unwrap();
 
-    let error = git_engine::add_subtree(
+    let error = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
 
@@ -981,12 +1136,17 @@ fn add_subtree_refuses_a_rewritten_local_source_path() {
         )
         .unwrap();
 
-    let error = git_engine::add_subtree(
+    let error = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &authorized.path_argument(),
-        "HEAD",
-        true,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: authorized.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(matches!(error, Error::Validation { reason } if reason.contains("rewritten")));
@@ -1012,12 +1172,17 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
     std::fs::write(&lock_path, b"held by another process\n").unwrap();
     let head_before = main.repository.head().unwrap().target().unwrap();
 
-    let error = git_engine::add_subtree(
+    let error = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap_err();
     assert!(matches!(error, Error::GitContention { .. }), "{error:?}");
@@ -1034,12 +1199,67 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
         "the checked-out prefix must be rolled back, not left behind, on commit failure"
     );
 
-    let retry = git_engine::add_subtree(
+    let retry = git_engine::add_subtree_with_remote(
         &main.path_argument(),
-        "vendor/lib",
-        &remote.path_argument(),
-        "HEAD",
-        false,
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     );
     assert!(retry.is_ok(), "a retry after rollback must not be wrongly refused DirtyWorktree");
+}
+
+#[test]
+fn local_subtree_push_refuses_upload_before_publishing() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreeAddRequest {
+            prefix: "vendor/lib".to_owned(),
+            remote_url: remote.path_argument(),
+            git_ref: "HEAD".to_owned(),
+            squash: false,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "added.txt", "local change\n");
+    main.add_root_file("outside.txt", "outside\n");
+    main.commit_with_message("local change inside and outside the prefix");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let refused = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|phase| {
+            if phase == git_engine::TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::HistoryIndexCancelled);
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(refused, Error::HistoryIndexCancelled));
+    assert!(destination.find_reference("refs/heads/split-target").is_err());
 }

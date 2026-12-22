@@ -3,7 +3,7 @@ use std::ffi::{CString, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::time::Duration;
 
-use git2::{Repository, SshExec, SshExecMonitor};
+use git2::{Config, Repository, SshExec, SshExecMonitor};
 use rustix::process::Pid;
 use shared_errors::{Error, TransportCause};
 
@@ -15,7 +15,7 @@ use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
     SshTransport,
 };
-use crate::git_environment::{configured_pull_value, inherited_config_variables};
+use crate::git_environment::{inherited_config_variables, optional_config};
 
 #[path = "ssh_session/terminal_foreground.rs"]
 mod terminal_foreground;
@@ -71,7 +71,7 @@ pub(crate) struct SshContext<'repo, 'a> {
 
 impl<'repo, 'a> SshContext<'repo, 'a> {
     pub(crate) fn new(repo: &'repo Repository, environment: GitEnvironmentPolicy) -> Self {
-        Self { repo: Some(repo), remote_name: None, environment, cancelled: None, checkpoint: None }
+        Self { repo: Some(repo), ..Self::detached(environment) }
     }
 
     pub(crate) fn detached(environment: GitEnvironmentPolicy) -> Self {
@@ -124,9 +124,19 @@ impl<'a> SshSession<'a> {
         interactive: bool,
         context: SshContext<'_, 'a>,
     ) -> Result<Self, Error> {
-        let command = ssh_command(&policy, context)?;
+        let config = match context.repo {
+            Some(repo) => repo.config(),
+            None if matches!(policy, SshTransport::Agent { .. })
+                || std::env::var_os(GIT_SSH_COMMAND).is_some() =>
+            {
+                Config::new()
+            }
+            None => Config::open_default(),
+        }
+        .map_err(|error| crate::repository::git_err(SSH, error))?;
+        let command = ssh_command(&policy, &config)?;
         if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
-            prepare(repo, url)?;
+            prepare(repo, &config, url)?;
         }
         let cwd = context
             .repo
@@ -140,8 +150,8 @@ impl<'a> SshSession<'a> {
             cwd,
             env: environment(&policy, context.environment, interactive)?,
             interactive,
-            upload_pack: server_command(context, UPLOAD_PACK_CONFIG_SUFFIX)?,
-            receive_pack: server_command(context, RECEIVE_PACK_CONFIG_SUFFIX)?,
+            upload_pack: server_command(&config, context.remote_name, UPLOAD_PACK_CONFIG_SUFFIX)?,
+            receive_pack: server_command(&config, context.remote_name, RECEIVE_PACK_CONFIG_SUFFIX)?,
             idle_timeout: command_timeout()?,
             cancelled: context.cancelled,
             checkpoint: context.checkpoint,
@@ -297,14 +307,14 @@ fn authorize(
     source.ssh_transport(&request)
 }
 
-fn ssh_command(policy: &SshTransport, context: SshContext<'_, '_>) -> Result<SshCommand, Error> {
+fn ssh_command(policy: &SshTransport, config: &Config) -> Result<SshCommand, Error> {
     if let SshTransport::Agent { .. } = policy {
         return Ok(SshCommand { line: SSH_BATCH_COMMAND.into(), shell: true });
     }
     if let Some(line) = std::env::var_os(GIT_SSH_COMMAND) {
         return Ok(SshCommand { line, shell: true });
     }
-    if let Some(line) = core_ssh_command(context)? {
+    if let Some(line) = optional_config(config.get_string(CORE_SSH_COMMAND), SSH)? {
         return Ok(SshCommand { line: line.into(), shell: true });
     }
     if let Some(line) = std::env::var_os(GIT_SSH) {
@@ -313,25 +323,16 @@ fn ssh_command(policy: &SshTransport, context: SshContext<'_, '_>) -> Result<Ssh
     Ok(SshCommand { line: SSH.into(), shell: false })
 }
 
-fn core_ssh_command(context: SshContext<'_, '_>) -> Result<Option<String>, Error> {
-    if let Some(repo) = context.repo {
-        return configured_pull_value(repo, CORE_SSH_COMMAND, context.environment);
-    }
-    let config =
-        git2::Config::open_default().map_err(|error| crate::repository::git_err(SSH, error))?;
-    match config.get_string(CORE_SSH_COMMAND) {
-        Ok(command) => Ok(Some(command)),
-        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(crate::repository::git_err(SSH, error)),
-    }
-}
-
-fn server_command(context: SshContext<'_, '_>, suffix: &str) -> Result<Option<CString>, Error> {
-    let (Some(repo), Some(remote_name)) = (context.repo, context.remote_name) else {
+fn server_command(
+    config: &Config,
+    remote_name: Option<&str>,
+    suffix: &str,
+) -> Result<Option<CString>, Error> {
+    let Some(remote_name) = remote_name else {
         return Ok(None);
     };
     let key = format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
-    configured_pull_value(repo, &key, context.environment)?
+    optional_config(config.get_string(&key), SSH)?
         .map(|command| c_string(command.into_bytes()))
         .transpose()
 }

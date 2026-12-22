@@ -106,6 +106,7 @@ const PROC_UID_MAP: &str = "/proc/self/uid_map";
 const INITIAL_UID_MAP: [&str; 3] = ["0", "0", "4294967295"];
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_ENABLED_VALUE: &str = "Y";
+const APPARMOR_LABEL_BYTES: usize = 128;
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PARENT_PROFILE: &str = "gitvane (enforce)";
 const APPARMOR_CHANGE_PROFILE: &[u8] = b"/proc/self/attr/current\0";
@@ -411,35 +412,11 @@ impl RealLinuxHost {
     }
 
     pub fn check_user_namespace(&self) -> Result<()> {
-        let denied = || refused(MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied);
-        let flags = libc::CLONE_NEWUSER | libc::CLONE_FILES | libc::SIGCHLD;
-        let unused = std::ptr::null_mut::<libc::c_void>();
-        // see NGG-2650
-        let pid = libc::pid_t::try_from(unsafe {
-            libc::syscall(
-                libc::SYS_clone,
-                libc::c_long::from(flags),
-                unused,
-                unused,
-                unused,
-                unused,
-            )
-        })
-        .map_err(|_| denied())?;
-        if pid < 0 {
-            return Err(denied());
-        }
-        if pid == 0 {
-            unsafe { libc::_exit(0) };
-        }
-        let mut status = 0;
-        if unsafe { libc::waitpid(pid, &mut status, 0) } != pid
-            || !libc::WIFEXITED(status)
-            || libc::WEXITSTATUS(status) != 0
-        {
-            return Err(denied());
-        }
-        Ok(())
+        check_host_child(
+            libc::CLONE_NEWUSER | libc::CLONE_FILES,
+            MicroVmRefusal::UserNamespaceDenied,
+            || true,
+        )
     }
 
     pub fn apparmor_enabled(&self) -> Result<bool> {
@@ -455,12 +432,90 @@ impl RealLinuxHost {
         std::fs::read_to_string(APPARMOR_CURRENT)
             .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
     }
+
+    pub fn require_apparmor_profile(&self, profile: &'static [u8]) -> Result<()> {
+        let expected = match profile {
+            APPARMOR_VIRTIO => APPARMOR_VIRTIO_CURRENT,
+            APPARMOR_CLOUD => APPARMOR_CLOUD_CURRENT,
+            _ => {
+                return Err(refused(
+                    MicroVmStage::Preflight,
+                    MicroVmRefusal::InsufficientIsolation,
+                ));
+            }
+        };
+        check_host_child(0, MicroVmRefusal::InsufficientIsolation, || {
+            if write_proc(APPARMOR_CHANGE_PROFILE, profile).is_err() {
+                return false;
+            }
+            let descriptor = unsafe {
+                libc::open(
+                    APPARMOR_CHANGE_PROFILE.as_ptr().cast(),
+                    libc::O_RDONLY | libc::O_CLOEXEC,
+                )
+            };
+            if descriptor < 0 {
+                return false;
+            }
+            let mut label = [0_u8; APPARMOR_LABEL_BYTES];
+            let count = unsafe { libc::read(descriptor, label.as_mut_ptr().cast(), label.len()) };
+            let closed = unsafe { libc::close(descriptor) };
+            count > 0
+                && closed == 0
+                && label[..count as usize].trim_ascii_end() == expected.as_bytes()
+        })
+    }
+}
+
+fn check_host_child(
+    flags: i32,
+    reason: MicroVmRefusal,
+    child: impl FnOnce() -> bool,
+) -> Result<()> {
+    let denied = || refused(MicroVmStage::Preflight, reason);
+    let unused = std::ptr::null_mut::<libc::c_void>();
+    // see NGG-2650
+    let pid = libc::pid_t::try_from(unsafe {
+        libc::syscall(
+            libc::SYS_clone,
+            libc::c_long::from(flags | libc::SIGCHLD),
+            unused,
+            unused,
+            unused,
+            unused,
+        )
+    })
+    .map_err(|_| denied())?;
+    if pid < 0 {
+        return Err(denied());
+    }
+    if pid == 0 {
+        unsafe { libc::_exit(i32::from(!child())) };
+    }
+    let mut status = 0;
+    if unsafe { libc::waitpid(pid, &mut status, 0) } != pid
+        || !libc::WIFEXITED(status)
+        || libc::WEXITSTATUS(status) != 0
+    {
+        return Err(denied());
+    }
+    Ok(())
 }
 
 fn require_parent_profile(label: &str) -> Result<()> {
     if label.trim_end() != APPARMOR_PARENT_PROFILE {
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
     }
+    Ok(())
+}
+
+pub fn check_apparmor(host: &RealLinuxHost) -> Result<()> {
+    if !host.apparmor_enabled()? {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    require_parent_profile(&host.current_apparmor_label()?)?;
+    host.require_apparmor_profile(APPARMOR_VIRTIO)?;
+    host.require_apparmor_profile(APPARMOR_CLOUD)?;
     Ok(())
 }
 
@@ -476,11 +531,7 @@ impl LinuxBackend {
         if sidecars.architecture != host_sidecar_architecture()? {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture));
         }
-        let apparmor_enabled = RealLinuxHost.apparmor_enabled()?;
-        if !apparmor_enabled {
-            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
-        }
-        require_parent_profile(&RealLinuxHost.current_apparmor_label()?)?;
+        check_apparmor(&RealLinuxHost)?;
         check_pidfd_support()?;
         RealLinuxHost.check_kvm()?;
         RealLinuxHost.check_user_namespace()?;

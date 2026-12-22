@@ -44,6 +44,8 @@ mod file_inspection;
 mod flow_editing;
 #[path = "../flow_runs.rs"]
 mod flow_runs;
+#[path = "../forge_listing.rs"]
+mod forge_listing;
 #[path = "../git_fixture/mod.rs"]
 mod git_fixture;
 #[path = "../graph_seed_filter.rs"]

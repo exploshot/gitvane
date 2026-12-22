@@ -27,6 +27,13 @@
 #include <unistd.h>
 #endif
 
+#ifndef GIT_WIN32
+#include <pwd.h>
+#include <unistd.h>
+#define PASSWD_BUFFER_INITIAL_SIZE 1024
+#define PASSWD_BUFFER_MAX_SIZE (1024 * 1024)
+#endif
+
 /* Max depth for [include] directives */
 #define MAX_INCLUDE_DEPTH 10
 
@@ -552,11 +559,73 @@ int git_config_backend_from_file(git_config_backend **out, const char *path)
 	return 0;
 }
 
+int git_config_add_buffer(
+	git_config *config, const char *contents, size_t len,
+	git_config_level_t level, const git_repository *repo)
+{
+	git_config_backend *source = NULL, *snapshot = NULL;
+	int error;
+
+	GIT_ASSERT_ARG(config);
+	GIT_ASSERT_ARG(contents);
+
+	if ((error = git_config_backend_from_file(&source, "")) < 0)
+		return error;
+
+	if ((error = config_file_open(source, level, repo)) < 0 ||
+	    (error = config_file_refresh_from_buffer(source, contents, len)) < 0)
+		goto done;
+
+	source->readonly = 1;
+	if ((error = git_config_backend_snapshot(&snapshot, source)) < 0)
+		goto done;
+
+	error = git_config_add_backend(config, snapshot, level, repo, 0);
+	if (!error)
+		snapshot = NULL;
+
+done:
+	if (snapshot)
+		snapshot->free(snapshot);
+	source->free(source);
+	return error;
+}
+
 static int included_path(git_str *out, const char *dir, const char *path)
 {
 	/* From the user's home */
 	if (path[0] == '~' && path[1] == '/')
 		return git_sysdir_expand_homedir_file(out, &path[1]);
+
+#ifndef GIT_WIN32
+	if (path[0] == '~') {
+		const char *slash = strchr(path, '/');
+		git_str user = GIT_STR_INIT, buffer = GIT_STR_INIT;
+		struct passwd entry, *found = NULL;
+		size_t size = PASSWD_BUFFER_INITIAL_SIZE;
+		int error = -1;
+
+		if (git_str_put(&user, path + 1, slash ? (size_t)(slash - path - 1) : strlen(path + 1)) < 0)
+			goto user_done;
+		do {
+			error = -1;
+			if (git_str_grow(&buffer, size) < 0)
+				goto user_done;
+			error = getpwnam_r(user.ptr, &entry, buffer.ptr, buffer.asize, &found);
+			size *= 2;
+		} while (error == ERANGE && size <= PASSWD_BUFFER_MAX_SIZE);
+		if (error || !found) {
+			git_error_set(GIT_ERROR_CONFIG, "cannot expand user config include");
+			error = -1;
+		} else {
+			error = git_str_joinpath(out, entry.pw_dir, slash ? slash + 1 : "");
+		}
+user_done:
+		git_str_dispose(&user);
+		git_str_dispose(&buffer);
+		return error;
+	}
+#endif
 
 	return git_fs_path_join_unrooted(out, path, dir, NULL);
 }
@@ -603,6 +672,12 @@ static int parse_include(config_file_parse_data *parse_data, const char *file)
 	if (!file)
 		return 0;
 
+	if (!*parse_data->file->path && !git_fs_path_is_absolute(file) &&
+	    file[0] != '~') {
+		git_error_set(GIT_ERROR_CONFIG, "relative config includes require an origin path");
+		return -1;
+	}
+
 	if ((result = git_fs_path_dirname_r(&path,
 		config_file_origin_path(parse_data->file))) < 0)
 		return result;
@@ -642,6 +717,10 @@ static int do_match_gitdir(
 	int error;
 
 	if (condition[0] == '.' && git_fs_path_is_dirsep(condition[1])) {
+		if (!*cfg_file) {
+			git_error_set(GIT_ERROR_CONFIG, "relative gitdir conditions require an origin path");
+			return -1;
+		}
 		git_fs_path_dirname_r(&pattern, cfg_file);
 		git_str_joinpath(&pattern, pattern.ptr, condition + 2);
 	} else if (condition[0] == '~' && git_fs_path_is_dirsep(condition[1]))

@@ -256,6 +256,7 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
+const GITHUB_LIST_FIELDS: [&str; 3] = ["check_runs", "jobs", "items"];
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
@@ -1623,12 +1624,12 @@ impl ApiClient {
             PageCursor::First => (endpoint.clone(), BTreeSet::new()),
             PageCursor::Next(url) => {
                 self.credential.origin().accept(&url)?;
-                validate_page_url(&endpoint, &url, alternate_path)?;
+                validate_page_url(&endpoint, &url, alternate_path, false)?;
                 (url, BTreeSet::new())
             }
             PageCursor::Walk { url, visited_pages } => {
                 self.credential.origin().accept(&url)?;
-                validate_page_url(&endpoint, &url, alternate_path)?;
+                validate_page_url(&endpoint, &url, alternate_path, false)?;
                 if visited_pages.contains(&page_number(&url)?) {
                     return Err(invalid("pagination cursor repeated a provider page"));
                 }
@@ -1649,9 +1650,14 @@ impl ApiClient {
         self.check_status(url, response)?;
         let current_page = page_number(url)?;
         visited_pages.insert(current_page);
-        let next = next_page(&response.headers, self.credential.origin())?;
-        if let Some(next) = &next {
-            validate_page_url(endpoint, next, alternate_path)?;
+        let mut next = next_page(&response.headers, self.credential.origin())?;
+        if let Some(next) = &mut next {
+            validate_page_url(
+                endpoint,
+                next,
+                alternate_path,
+                self.scope().instance().kind() == ProviderKind::GitLab,
+            )?;
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
                 return Err(Error::ProviderPageRepeated);
@@ -1659,16 +1665,27 @@ impl ApiClient {
             if next_page != current_page + 1 {
                 return Err(invalid(NON_SEQUENTIAL_PROVIDER_PAGE));
             }
+            let mut checked = endpoint.clone();
+            checked.set_path(next.path());
+            checked.set_query(None);
+            checked.query_pairs_mut().extend_pairs(
+                endpoint
+                    .query_pairs()
+                    .filter(|(key, _)| key != "page" && key != PROVIDER_CURSOR_PARAMETER)
+                    .chain(
+                        next.query_pairs()
+                            .filter(|(key, _)| key == "page" || key == PROVIDER_CURSOR_PARAMETER),
+                    ),
+            );
+            *next = checked;
         }
         let value = self.decode_response(response, url, Method::GET.as_str())?;
-        let items = match self.scope().instance().kind() {
-            ProviderKind::GitHub if value.is_object() && value.get("check_runs").is_some() => {
-                crate::wire::list(&value, "check_runs")?.clone()
-            }
-            ProviderKind::GitHub if value.is_object() && value.get("jobs").is_some() => {
-                crate::wire::list(&value, "jobs")?.clone()
-            }
-            _ => crate::wire::root_list(&value, "items")?.clone(),
+        let listed = GITHUB_LIST_FIELDS.iter().find(|field| {
+            self.scope().instance().kind() == ProviderKind::GitHub && value.get(**field).is_some()
+        });
+        let items = match listed {
+            Some(field) => crate::wire::list(&value, field)?.clone(),
+            None => crate::wire::root_list(&value, "items")?.clone(),
         };
         Ok(Page {
             items,
@@ -2495,17 +2512,28 @@ fn unauthenticated_get(url: &Url) -> Request {
 pub(crate) const PROVIDER_CURSOR_PARAMETER: &str = "after";
 pub(crate) const MAX_PROVIDER_CURSOR_TOKEN_BYTES: usize = 512;
 
-fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
+fn validate_page_url(
+    endpoint: &Url,
+    candidate: &Url,
+    alternate_path: Option<&str>,
+    allow_added_parameters: bool,
+) -> Result<()> {
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
     }
-    let mut fixed: Vec<_> = endpoint.query_pairs().collect();
+    let mut fixed: Vec<_> = endpoint
+        .query_pairs()
+        .filter(|(key, _)| key != "page" && key != PROVIDER_CURSOR_PARAMETER)
+        .collect();
     fixed.sort();
     let mut actual = Vec::new();
     page_number(candidate)?;
     provider_cursor_token(candidate)?;
     for (key, value) in candidate.query_pairs() {
-        if key != "page" && key != PROVIDER_CURSOR_PARAMETER {
+        if key != "page"
+            && key != PROVIDER_CURSOR_PARAMETER
+            && (!allow_added_parameters || fixed.iter().any(|(name, _)| name == &key))
+        {
             actual.push((key, value));
         }
     }

@@ -65,7 +65,6 @@ const SYNC_COMPLETE: &str = "pull request sync completed";
 const INVALID_PAYLOAD: &str = "pull request payload is invalid";
 const ACCOUNT_REQUIRED: &str = "provider account id is required";
 const LINK_LOCAL_INPUT_REQUIRED: &str = "remote URL or local repository ID is required";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
 const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
 const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";
@@ -764,7 +763,7 @@ pub async fn run_global(
         if let Some(selected) = &selected {
             let requested =
                 git_engine::repository_identity(repo_path.to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                    Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() }
                 })?)?;
             if requested != selected.common {
                 return Err(Error::RepositoryNotInSession { path: Some(repo_path.clone()) }.into());
@@ -1459,7 +1458,7 @@ fn branch_request_path(
 ) -> Result<shared_types::ResolveRemoteBranchReviewRequest, Failure> {
     let repo_path = repo_path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
     Ok(shared_types::ResolveRemoteBranchReviewRequest {
         repo_path: repo_path.to_owned(),
         remote_ref_name,
@@ -1531,7 +1530,7 @@ pub async fn bind_review_tab_repository(
             context.checkpoint()?;
             let repository_identity =
                 git_engine::repository_identity(canonical.to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                    Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
                 })?)?;
             if repository_identity != common {
                 return Err(Error::Validation {
@@ -1580,9 +1579,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         match self.selected_common.as_deref() {
             Some(path) => Ok(Some(vec![
                 path.to_str()
-                    .ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_INVALID.to_owned(),
-                    })?
+                    .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
                     .to_owned(),
             ])),
             None => Ok(None),
@@ -1593,9 +1590,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         match self.scope.admitted_worktree_for_common_directory(git_dir) {
             Ok(path) => Ok(Some(
                 path.to_str()
-                    .ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_INVALID.to_owned(),
-                    })?
+                    .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
                     .to_owned(),
             )),
             Err(error) => Err(error),
@@ -1673,7 +1668,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                     context.checkpoint()?;
                     let identity =
                         git_engine::repository_identity(canonical.to_str().ok_or_else(|| {
-                            Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                            Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
                         })?)?;
                     if identity.to_str() != Some(repository.canonical_git_dir.as_str()) {
                         return Err(Error::Validation {
@@ -1798,7 +1793,7 @@ async fn resolve_review_tab_repository_scoped(
     let path = scope.admitted_worktree_for_common_directory(Path::new(&canonical_git_dir))?;
     let repo_path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?;
     let result = shared_types::ReviewTabRepositoryResolution {
         local_repository_id: local_repository_id.as_str().to_owned(),
         repo_path: repo_path.to_owned(),

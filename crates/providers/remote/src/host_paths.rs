@@ -9,9 +9,11 @@ use std::path::Path;
 
 const REDACTED_REPOSITORY: &str = "<repository>";
 const REDACTED_HOME: &str = "<home>";
+const REDACTED_HOST_PATH: &str = "<host-path>";
 const REDACTED_WORKTREE: &str = "<worktree>";
 const HOME_VARIABLE: &str = "HOME";
 const PATH_SEPARATOR: char = '/';
+const FILE_SCHEME: &str = "file://";
 
 pub(crate) struct HostPaths {
     registered: BTreeSet<String>,
@@ -113,6 +115,42 @@ fn redact_path(text: &str, needle: &str, replacement: &str, strip_separator: boo
     redacted
 }
 
+fn redact_unknown_paths(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    let mut previous = None;
+    while let Some(character) = characters.next() {
+        if character == PATH_SEPARATOR
+            && previous.is_none_or(|before: char| {
+                before.is_whitespace()
+                    || matches!(before, '\'' | '"' | '(' | '[' | '=')
+                    || (before == ':' && characters.peek() != Some(&PATH_SEPARATOR))
+                    || redacted.ends_with(FILE_SCHEME)
+            })
+        {
+            redacted.push_str(REDACTED_HOST_PATH);
+            let quote = previous.filter(|before| matches!(before, '\'' | '"'));
+            let mut escaped = false;
+            while let Some(&next) = characters.peek() {
+                if !escaped
+                    && (quote == Some(next)
+                        || (quote.is_none()
+                            && (next.is_whitespace()
+                                || matches!(next, '\'' | '"' | ';' | ')' | ']' | ','))))
+                {
+                    break;
+                }
+                characters.next();
+                escaped = !escaped && next == '\\';
+            }
+        } else {
+            redacted.push(character);
+        }
+        previous = Some(character);
+    }
+    redacted
+}
+
 fn host_homes() -> Result<Vec<String>> {
     match std::env::var(HOME_VARIABLE) {
         Ok(home) => Ok(root_form(&home).into_iter().chain(canonical_root(&home)?).collect()),
@@ -166,7 +204,7 @@ impl HostPaths {
         for home in &self.homes {
             redacted = redact_path(&redacted, home, REDACTED_HOME, false);
         }
-        redacted
+        redact_unknown_paths(&redacted)
     }
 
     pub(crate) fn relative_worktree(&self, worktree: &str) -> String {

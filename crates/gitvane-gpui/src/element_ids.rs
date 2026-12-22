@@ -39,6 +39,9 @@ pub const SOURCE_FORGE_ID: &str = "source-forge";
 pub const SOURCE_MENU_FORGE_ID: &str = "source-menu-forge";
 pub const FORGE_DIALOG_SELECTOR: &str = "forge-dialog";
 pub const FORGE_EMPTY_SELECTOR: &str = "forge-empty";
+pub const FORGE_LOADING_SELECTOR: &str = "forge-loading";
+pub const FORGE_FAILED_SELECTOR: &str = "forge-failed";
+pub const FORGE_RETRY_ID: &str = "forge-retry";
 pub const FORGE_LIST_ID: &str = "forge-list";
 pub const FORGE_SEARCH_ID: &str = "forge-search";
 pub const FORGE_CONNECT_ID: &str = "forge-connect";
@@ -2432,6 +2435,7 @@ pub fn commit_card_ref_selector(id: &str) -> String {
     format!("{COMMIT_CARD_REF_PREFIX}{id}")
 }
 const REF_FOLDER_PREFIX: &str = "ref-folder-";
+const REMOTE_MENU_PREFIX: &str = "remote-menu-";
 const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
 const SUBTREE_PULL_PREFIX: &str = "subtree-pull-";
 const STASH_APPLY_PREFIX: &str = "stash-apply-";
@@ -2449,6 +2453,10 @@ pub fn ref_folder_selector(key: &str) -> String {
 pub fn ref_folder_id(key: &str) -> SharedString {
     SharedString::from(ref_folder_selector(key))
 }
+pub fn remote_menu_selector(remote: &str) -> String {
+    format!("{REMOTE_MENU_PREFIX}{remote}")
+}
+
 pub fn remote_fetch_selector(remote: &str) -> String {
     format!("{REMOTE_FETCH_PREFIX}{remote}")
 }

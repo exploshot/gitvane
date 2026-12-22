@@ -64,3 +64,37 @@ fn compaction_is_refused_while_a_peer_is_open_and_runs_alone() {
     assert_eq!(reopened.verify().unwrap(), Vec::new());
     reopened.close().unwrap();
 }
+
+#[test]
+fn fallible_existence_query_stops_on_a_match_and_propagates_errors() {
+    let directory = tempfile::tempdir().unwrap();
+    let engine = open(&directory);
+    for index in 0..PROBE_COUNT {
+        put(&engine, &PROBE_SYNCED, &probe_key(index), "value");
+    }
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(
+        snapshot.scan_prefix(&PROBE_SYNCED, &RecordKey::new()).unwrap().len(),
+        PROBE_COUNT as usize
+    );
+    let mut visited = 0;
+    assert!(
+        snapshot
+            .try_any_in_prefix(&PROBE_SYNCED, &RecordKey::new(), |_| {
+                visited += 1;
+                Ok(true)
+            })
+            .unwrap()
+    );
+    assert_eq!(visited, 1);
+    assert!(matches!(
+        snapshot.try_any_in_prefix(&PROBE_SYNCED, &RecordKey::new(), |_| Err(
+            Error::HistoryIndexCancelled
+        )),
+        Err(Error::HistoryIndexCancelled)
+    ));
+    drop(snapshot);
+    engine.close().unwrap();
+}
+
+const PROBE_COUNT: u32 = 3;

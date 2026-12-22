@@ -7,7 +7,7 @@ let
   binaries = [ "gitvane-gpui" "gv" "gitvane-structural-helper" ];
   packages = [ package "gitvane-cli" "git-engine" ];
   runtimeTools = [ pkgs.git pkgs.openssh pkgs.xdg-utils ];
-  driverRoot = "/run/opengl-driver";
+  driverRoot = pkgs.addDriverRunpath.driverLink;
   libraries = runtimeLibraries ++ [ pkgs.libglvnd ];
   mesa = pkgs.mesa;
 in
@@ -23,7 +23,7 @@ build {
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
     CARGO_PROFILE_RELEASE_DEBUG = "0";
   };
-  nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.patchelf pkgs.addDriverRunpath ];
+  nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.addDriverRunpath ];
   buildInputs = runtimeLibraries ++ [ pkgs.openssl pkgs.zlib ];
   postFixup = ''
     patchelf --add-rpath ${pkgs.lib.makeLibraryPath libraries} $out/bin/${package}

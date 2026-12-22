@@ -392,6 +392,10 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
                         ManagedCommand::BeginEditTracker(tracker.clone()),
                     ),
                     action(
+                        copy::ACCOUNT_REPLACE_TOKEN_ACTION,
+                        ManagedCommand::BeginEditTracker(tracker.clone()),
+                    ),
+                    action(
                         copy::ACTION_DISCONNECT,
                         ManagedCommand::BeginRemoveTracker(tracker.clone()),
                     ),

@@ -1880,6 +1880,7 @@ def verify_revision(args, finish_preparation):
             gated = copy.copy(args)
             gated.cwd = source
             gated.command = command_with_source(args.command, source)
+            gated.command.append(f'--build-commit={revision}')
             gated.live_log = True
             raw.unlink(missing_ok=True)
             raw_cleared = True

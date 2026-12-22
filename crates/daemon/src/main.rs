@@ -219,7 +219,12 @@ fn run() -> owned_runtime::Result<()> {
     serve(PathBuf::from(argument), false)
 }
 fn write_version() -> Result<()> {
-    writeln!(std::io::stdout().lock(), "{}", env!("CARGO_PKG_VERSION")).map_err(|_| invalid())
+    writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        gitvane_core::build_identity::version_label(option_env!("GITVANE_BUILD_COMMIT"))
+    )
+    .map_err(|_| invalid())
 }
 fn write_probe() -> Result<()> {
     let identity = DaemonProbeIdentity {
@@ -330,6 +335,7 @@ async fn serve_claimed(
             Arc::new(discard_index_progress),
         ));
         let services = ReadServices {
+            remote_credentials: Some(Arc::clone(&credentials)),
             graph_cache: Some(Arc::clone(&graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
                 git_engine::GraphPageLimits::default(),

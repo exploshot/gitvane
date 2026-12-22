@@ -5,7 +5,7 @@ use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use shared_errors::{Error, MultiplanRejection, Result};
-use shared_types::flow::{FlowExecution, FlowExecutionState};
+use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{MultiplanBuildState, MultiplanBuildWindow, MultiplanPrStatus};
 
 use crate::flow_execution::FlowNodeRunner;
@@ -131,10 +131,6 @@ where
     Ok(report)
 }
 
-fn blocks_new_start(state: FlowExecutionState) -> bool {
-    !matches!(state, FlowExecutionState::Interrupted | FlowExecutionState::Unavailable)
-}
-
 async fn start_when_unbuilt<F>(
     store: &Arc<store::SqlStore>,
     runner_for: &F,
@@ -151,17 +147,10 @@ where
         .iter()
         .find(|pr| pr.id == pr_id)
         .ok_or(Error::Multiplan { reason: MultiplanRejection::PullRequestNotFound })?;
-    let executions =
-        store.list_multiplan_flow_executions(multiplan_id.clone(), pr.id.clone()).await?;
-    let already_built = executions.iter().any(|execution| {
-        blocks_new_start(execution.state)
-            && execution
-                .package
-                .multiplan_approval
-                .as_ref()
-                .is_some_and(|gate| gate.approved_content_hash == pr.content_hash)
-    });
-    if already_built {
+    if store
+        .has_multiplan_build(multiplan_id.clone(), pr.id.clone(), pr.content_hash.clone())
+        .await?
+    {
         return Ok(None);
     }
     let execution = multiplan::start_approved_build(

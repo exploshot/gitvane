@@ -592,6 +592,12 @@ fn require_candidate(
     if request.source_ref == request.target_ref {
         return Err(refusal(BranchIntegrationRejection::InvalidPair));
     }
+    let moving_ref = if request.operation == BranchIntegrationOperation::Rebase {
+        &request.source_ref
+    } else {
+        &request.target_ref
+    };
+    require_available_branch(repo, moving_ref)?;
     let expected_source = validated_oid(&request.expected_source_oid)?;
     let expected_target = validated_oid(&request.expected_target_oid)?;
     let source_oid = tip(repo, &request.source_ref)?;
@@ -622,13 +628,7 @@ fn require_candidate(
     }
     if request.operation != BranchIntegrationOperation::Rebase && candidate.blocked_reason.is_some()
     {
-        if let Some(path) = checked_out_path(&worktrees, &request.target_ref)? {
-            if !same_path(Path::new(path), &repo_root)? {
-                return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
-                    branch_ref: request.target_ref.clone(),
-                    path: path.to_owned(),
-                }));
-            }
+        if checked_out_path(&worktrees, &request.target_ref)?.is_some() {
             return match candidate.blocked_reason {
                 Some(BranchIntegrationBlockReason::DirtyTarget { paths, omitted }) => {
                     Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }))
@@ -675,12 +675,28 @@ fn require_candidate(
     Ok((source_oid, target_oid, candidate))
 }
 
+fn require_available_branch(repo: &Repository, branch_ref: &str) -> Result<(), Error> {
+    crate::ref_transaction::refuse_branch_use(repo, branch_name(branch_ref)?, |admin| {
+        admin == repo.path()
+    })
+    .map_err(|error| match error {
+        Error::WorktreeBranchCheckedOut { worktree_path, .. } => {
+            refusal(BranchIntegrationRejection::CheckedOutElsewhere {
+                branch_ref: branch_ref.to_owned(),
+                path: worktree_path,
+            })
+        }
+        error => error,
+    })
+}
+
 fn update_ref(
     repo: &Repository,
     branch_ref: &str,
     previous: Oid,
     result: Oid,
 ) -> Result<(), Error> {
+    require_available_branch(repo, branch_ref)?;
     match repo.reference_matching(branch_ref, result, true, previous, REFLOG_MESSAGE) {
         Ok(_) => Ok(()),
         Err(error) if error.code() == ErrorCode::Locked => {
@@ -1512,17 +1528,11 @@ fn require_undo_branch_integration(
     if !authorized || entry.id_new() != current || entry.id_old() != previous {
         return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
     }
-    let root = canonical_path(current_path(repo)?)?;
-    if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)? {
-        if !same_path(Path::new(path), &root)? {
-            return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
-                branch_ref: branch_ref.to_owned(),
-                path: path.to_owned(),
-            }));
-        }
-        if let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)? {
-            return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
-        }
+    require_available_branch(repo, branch_ref)?;
+    if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)?
+        && let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)?
+    {
+        return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
     }
     Ok((current, previous))
 }

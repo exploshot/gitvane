@@ -281,3 +281,52 @@ async fn repeated_ticks_never_start_a_build_twice() {
     assert_eq!(fixture.attempts(FIRST).await, 2);
     assert_eq!(fixture.attempts(SECOND).await, 0);
 }
+
+#[tokio::test]
+async fn build_window_does_not_restart_approved_content() {
+    let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
+    let runner = Runner::succeeding();
+    assert_eq!(fixture.tick(&runner, "2026-06-10T01:00:00Z").await, 1);
+    let executions = fixture
+        .store
+        .list_multiplan_flow_executions(MULTIPLAN.to_owned(), FIRST.to_owned())
+        .await
+        .unwrap();
+    assert_eq!(executions.len(), 1);
+    let gate = executions[0].package.multiplan_approval.as_ref().unwrap();
+    assert!(
+        fixture
+            .store
+            .has_multiplan_build(
+                MULTIPLAN.to_owned(),
+                FIRST.to_owned(),
+                gate.approved_content_hash.clone()
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !fixture
+            .store
+            .has_multiplan_build(MULTIPLAN.to_owned(), FIRST.to_owned(), HASH.to_owned())
+            .await
+            .unwrap()
+    );
+    let mut snapshot = store::load_multiplan(&fixture.store, MULTIPLAN).unwrap().unwrap();
+    let revision = snapshot.multiplan.revision;
+    snapshot.multiplan.revision += 1;
+    snapshot.prs.iter_mut().find(|pr| pr.id == FIRST).unwrap().status =
+        MultiplanPrStatus::NotStarted;
+    store::save_multiplan_at_revision(&fixture.store, snapshot, Some(revision)).unwrap();
+    let runner: Arc<dyn FlowNodeRunner> = Runner::succeeding();
+    let report = run_all_due_builds(
+        Arc::clone(&fixture.store),
+        &|_| Ok(Arc::clone(&runner)),
+        &fixture.scope,
+        at("2026-06-10T01:01:00Z"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.attempts(FIRST).await, 1);
+    assert_eq!(report.started.len(), 1);
+}

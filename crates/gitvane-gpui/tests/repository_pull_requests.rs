@@ -12,6 +12,10 @@ use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use pull_request_support::{FULL_PATH, NOW, pull_request};
+
+use crate::pull_request_support;
+use crate::support;
+use gitvane_gpui::model::PullRequestStateFilter;
 use shared_types::StaleRemoteUrl;
 use shared_types::pr_query::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
 use shared_types::pull_request_ipc::{
@@ -19,9 +23,6 @@ use shared_types::pull_request_ipc::{
     PullRequestReviewerDisplayState,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewOrigin};
-
-use crate::pull_request_support;
-use crate::support;
 
 const NUMBER_FIRST: i32 = 7;
 const NUMBER_SECOND: i32 = 9;
@@ -38,7 +39,6 @@ const FIRST_KEY: u64 = 7;
 const REREQUESTED_REVIEWER: &str = "reviewer";
 const BLOCKING_REVIEWER: &str = "blocker";
 const REVIEW_REQUIRED_QUERY: &str = "review:required";
-
 fn load(model: &mut RepositoryPullRequestsModel, loaded: &RepositoryPullRequests) {
     let generation = model.begin_load();
     model.apply_loaded(generation, loaded, NOW).expect("load applies");
@@ -594,4 +594,161 @@ fn a_reload_that_no_longer_lists_the_selected_pull_request_clears_the_selection(
     model.apply_loaded(generation, &shrunk, NOW).expect("reload applies");
     assert!(model.selected_row().is_none());
     assert!(visible_numbers(&model).len() < EXPECTED_ROWS);
+}
+
+struct LinkedLocalHost {
+    model: RepositoryPullRequestsModel,
+    scroll: ScrollHandle,
+    height: f32,
+}
+
+impl Render for LinkedLocalHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gitvane_gpui::organisms::{
+            RepositoryPullRequestsHandler, RepositoryPullRequestsView,
+            repository_pull_requests_panel,
+        };
+        let handler: RepositoryPullRequestsHandler = std::rc::Rc::new(|_, _| {});
+        div().flex().flex_col().w(gpui::px(640.0)).h(gpui::px(self.height)).child(
+            repository_pull_requests_panel(
+                &RepositoryPullRequestsView {
+                    body: self.model.body(),
+                    syncing: false,
+                    selected: None,
+                    marked: self.model.marked(),
+                    collapsed_stacks: self.model.collapsed_stacks(),
+                    local_form: self.model.local_form(),
+                    filter: self.model.filter(),
+                    shown: self.model.shown_rows(),
+                    density: gitvane_gpui::model::PrDensity::Comfortable,
+                    scroll: &self.scroll,
+                    now_seconds: NOW,
+                    offline: self.model.offline(),
+                    branches: vec!["main", "feature"],
+                },
+                div(),
+                &handler,
+            ),
+        )
+    }
+}
+
+#[test]
+fn linked_repository_keeps_local_pull_requests() {
+    use gitvane_core::repository_pull_requests::LocalListing;
+    use gitvane_gpui::element_ids::{
+        REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_SELECTOR, local_pull_request_row_id,
+    };
+    let mut listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
+    listing.local = LocalListing::Listed(vec![git_engine::LocalPullRequest {
+        id: git_engine::LocalPullRequestId::parse("local-review").expect("local id"),
+        title: "Local change".into(),
+        state: git_engine::LocalPullRequestState::Open,
+        base_oid: "a".repeat(40),
+        head_oid: "b".repeat(40),
+        revision: 1,
+        revision_oid: "c".repeat(40),
+        merge_oid: None,
+    }]);
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing)));
+    assert_eq!(model.visible_rows().len(), 1);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (host, window) = cx.add_window_view(move |_, _| LinkedLocalHost {
+        model,
+        scroll: ScrollHandle::new(),
+        height: 1600.0,
+    });
+    support::redraw(window);
+    let local = support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).expect("local section");
+    let form = support::bounds(window, REPO_PR_LOCAL_FORM_SELECTOR.into()).expect("local form");
+    assert!((local.bottom() - form.bottom()).abs() <= gpui::px(1.0), "{local:?} {form:?}");
+    assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
+    for state in [PullRequestStateFilter::Closed, PullRequestStateFilter::Open] {
+        host.update(window, |host, _| assert!(host.model.set_state_filter(state)));
+        support::redraw(window);
+        assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
+    }
+}
+
+#[test]
+fn empty_local_section_requires_an_unlinked_repository() {
+    use gitvane_gpui::element_ids::{REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_SELECTOR};
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Local(Vec::new()));
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (host, window) = cx.add_window_view(move |_, _| LinkedLocalHost {
+        model,
+        scroll: ScrollHandle::new(),
+        height: 400.0,
+    });
+    support::redraw(window);
+    assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_some());
+    assert!(support::bounds(window, REPO_PR_LOCAL_FORM_SELECTOR.into()).is_some());
+    host.update(window, |host, _| load(&mut host.model, &linked(false, false)));
+    support::redraw(window);
+    assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_none());
+    assert!(support::bounds(window, REPO_PR_LOCAL_FORM_SELECTOR.into()).is_none());
+    host.update(window, |host, _| {
+        assert_eq!(host.model.visible_rows().len(), EXPECTED_ROWS);
+        assert!(host.scroll.bounds().size.height > gpui::px(0.0));
+    });
+}
+
+#[test]
+fn crowded_local_section_scrolls_to_create_without_hiding_remote_rows() {
+    use gitvane_core::repository_pull_requests::LocalListing;
+    use gitvane_gpui::element_ids::{REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_SELECTOR};
+    const LOCAL_COUNT: usize = 32;
+    let mut listing = pull_request_support::linked_listing(vec![pull_request(NUMBER_FIRST, false)]);
+    listing.local = LocalListing::Listed(
+        (0..LOCAL_COUNT)
+            .map(|index| git_engine::LocalPullRequest {
+                id: git_engine::LocalPullRequestId::parse(&format!("local-{index}"))
+                    .expect("local id"),
+                title: format!("Local change {index}"),
+                state: git_engine::LocalPullRequestState::Open,
+                base_oid: "a".repeat(40),
+                head_oid: "b".repeat(40),
+                revision: 1,
+                revision_oid: "c".repeat(40),
+                merge_oid: None,
+            })
+            .collect(),
+    );
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(Box::new(listing)));
+    model.local_form_mut().set_menu(Some(gitvane_gpui::model::LocalPullRequestField::Base));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body")
+    };
+    assert_eq!(view.local.as_ref().expect("local rows").len(), LOCAL_COUNT);
+    let mut cx = TestAppContext::single();
+    cx.update(gpui_component::init);
+    let (host, window) = cx.add_window_view(move |_, _| LinkedLocalHost {
+        model,
+        scroll: ScrollHandle::new(),
+        height: 400.0,
+    });
+    support::redraw(window);
+    let local = support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).expect("local section");
+    assert!(local.size.height > gpui::px(0.0));
+    assert!(local.size.height <= gpui::px(200.0));
+    host.update(window, |host, _| {
+        assert_eq!(host.model.visible_rows().len(), 1);
+        assert!(host.scroll.bounds().size.height > gpui::px(0.0));
+    });
+    let create_before =
+        support::bounds(window, REPO_PR_LOCAL_CREATE_ID.into()).expect("create action");
+    assert!(create_before.bottom() > local.bottom());
+    window.simulate_event(gpui::ScrollEvent {
+        position: local.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-10000.0))),
+        ..Default::default()
+    });
+    support::redraw(window);
+    let create = support::bounds(window, REPO_PR_LOCAL_CREATE_ID.into()).expect("create action");
+    assert!(create.top() >= local.top() && create.bottom() <= local.bottom());
 }

@@ -19,6 +19,7 @@ typedef struct {
 } git_socket_stream;
 
 extern bool git_socket_stream__has_checkpoint(void);
+extern bool git_socket_stream__pinned_trust(void);
 
 extern int git_socket_stream_new(git_stream **out, const char *host, const char *port);
 

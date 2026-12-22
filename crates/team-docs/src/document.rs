@@ -85,6 +85,10 @@ impl<S: Schema> ReplicaDocument for TeamDocument<S> {
         TeamDocument::merge(self, bytes)
     }
 
+    fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
+        TeamDocument::merge_stored(self, bytes)
+    }
+
     fn snapshot(&self) -> Result<Vec<u8>> {
         TeamDocument::snapshot(self)
     }
@@ -114,6 +118,10 @@ pub trait Schema {
 
     fn verify_content(_records: &Records) -> Result<()> {
         Ok(())
+    }
+
+    fn verify_stored_content(records: &Records) -> Result<()> {
+        Self::verify_content(records)
     }
 }
 
@@ -145,7 +153,7 @@ impl<S: Schema> TeamDocument<S> {
 
     pub fn from_snapshot(peer: u64, snapshot: &[u8]) -> Result<Self> {
         let document = Self::bare(peer)?;
-        document.import(snapshot)?;
+        document.merge_stored(snapshot)?;
         Ok(document)
     }
 
@@ -158,18 +166,18 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        self.import(bytes)
+        merge_verified(&self.doc, bytes, |doc| Self::verify(doc, S::verify_content))
+    }
+
+    pub fn merge_stored(&self, bytes: &[u8]) -> Result<()> {
+        merge_verified(&self.doc, bytes, |doc| Self::verify(doc, S::verify_stored_content))
     }
 
     fn bare(peer: u64) -> Result<Self> {
         Ok(Self { doc: new_doc(peer)?, schema: PhantomData })
     }
 
-    fn import(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, Self::verify)
-    }
-
-    fn verify(doc: &LoroDoc) -> Result<()> {
+    fn verify(doc: &LoroDoc, verify_content: fn(&Records) -> Result<()>) -> Result<()> {
         Self::verify_schema(doc)?;
         let mut declared: Vec<&str> = S::CONTAINERS.iter().map(|shape| shape.name).collect();
         declared.push(META);
@@ -182,7 +190,7 @@ impl<S: Schema> TeamDocument<S> {
             }
             containers.push((shape.name, keys));
         }
-        S::verify_content(&Records { containers })
+        verify_content(&Records { containers })
     }
 
     fn verify_schema(doc: &LoroDoc) -> Result<()> {
@@ -231,11 +239,19 @@ pub(crate) fn new_doc(peer: u64) -> Result<LoroDoc> {
 }
 
 pub(crate) fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>> {
-    doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+    export_bounded(doc, ExportMode::snapshot())
 }
 
 pub(crate) fn export_updates(doc: &LoroDoc) -> Result<Vec<u8>> {
-    doc.export(ExportMode::all_updates()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+    export_bounded(doc, ExportMode::all_updates())
+}
+
+fn export_bounded(doc: &LoroDoc, mode: ExportMode<'_>) -> Result<Vec<u8>> {
+    let bytes = doc.export(mode).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
+    if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
+        return Err(rejected(TeamDocumentRejection::TooLarge));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
@@ -271,9 +287,7 @@ pub(crate) fn merge_verified(
     import_into(&scratch, &export_snapshot(live)?)?;
     import_into(&scratch, bytes)?;
     verify(&scratch)?;
-    if export_snapshot(&scratch)?.len() > MAX_TEAM_DOCUMENT_BYTES {
-        return Err(rejected(TeamDocumentRejection::TooLarge));
-    }
+    export_snapshot(&scratch)?;
     import_into(live, bytes)
 }
 

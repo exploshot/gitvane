@@ -194,7 +194,7 @@ impl PreviewAdapterState {
 
     fn validate_source_paths(&mut self, paths: &[String]) -> Result<ValidatedSourcePaths> {
         if !self.ensure_root() {
-            return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
+            return Err(self.unavailable_source.as_ref().ok_or_else(invalid)?.clone());
         }
         if paths.len() > MAX_REACT_SOURCE_PATHS {
             return Err(invalid());
@@ -239,14 +239,18 @@ impl PreviewAdapterState {
     }
 
     pub fn new(root: PathBuf) -> Self {
-        let expected_root = root.canonicalize().ok().and_then(|path| {
-            let metadata = path.metadata().ok()?;
-            metadata.is_dir().then_some(SnapshotRoot {
-                path,
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            })
-        });
+        let resolved = (|| {
+            let path = root.canonicalize().map_err(|error| source_io_error(&root, error))?;
+            let metadata = path.metadata().map_err(|error| source_io_error(&path, error))?;
+            if !metadata.is_dir() {
+                return Err(source_unavailable(&path, PreviewSourceUnavailableReason::Other));
+            }
+            Ok(SnapshotRoot { path, device: metadata.dev(), inode: metadata.ino() })
+        })();
+        let (expected_root, unavailable_source) = match resolved {
+            Ok(root) => (Some(root), None),
+            Err(error) => (None, Some(error)),
+        };
         let status = if expected_root.is_some() {
             PreviewAdapterStatus::Absent
         } else {
@@ -261,15 +265,9 @@ impl PreviewAdapterState {
             allowed_sources: None,
             document_sources: Vec::new(),
             document_source_identities: Vec::new(),
-            unavailable_source: None,
+            unavailable_source,
             document_epoch: 0,
         }
-    }
-
-    pub fn snapshot(&mut self) -> PreviewAdapterSnapshot {
-        self.ensure_root();
-        let _ = self.ensure_sources();
-        self.snapshot.clone()
     }
 
     pub fn document_epoch(&self) -> u64 {
@@ -348,8 +346,8 @@ impl PreviewAdapterState {
             .chain(self.route_sources.iter().map(|(source, identity)| (source, identity)))
             .find_map(|(source, expected)| match source_identity(&root.path, source) {
                 Ok(current) if current == *expected => None,
-                Err(error @ Error::PreviewSourceUnavailable { .. }) => Some(error),
-                Ok(_) | Err(_) => {
+                Err(error) => Some(error),
+                Ok(_) => {
                     Some(Error::RepositoryPathUnavailable { path: root.path.join(&source.path) })
                 }
             });
@@ -367,7 +365,7 @@ impl PreviewAdapterState {
 
     pub fn can_focus(&mut self, instance_id: &str) -> Result<()> {
         if !self.ensure_root() {
-            return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
+            return Err(self.unavailable_source.as_ref().ok_or_else(invalid)?.clone());
         }
         self.ensure_sources()?;
         if let Some(error) = &self.unavailable_source {
@@ -407,7 +405,7 @@ impl PreviewAdapterState {
 
     pub fn accept_raw(&mut self, raw: &str, session_id: &str, revision: &str) -> Result<()> {
         if !self.ensure_root() {
-            return Err(Error::RepositoryPathUnavailable { path: self.root.clone() });
+            return Err(self.unavailable_source.as_ref().ok_or_else(invalid)?.clone());
         }
         if let Some(error) = &self.unavailable_source {
             return Err(error.clone());

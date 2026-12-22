@@ -23,6 +23,7 @@ pub struct LineToken {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCardView {
+    pub manifest: String,
     pub ecosystem: String,
     pub status: DependencyStatus,
     pub row: DependencyDetailRowView,
@@ -90,6 +91,7 @@ impl DependencyTokens {
                     copy::dependency_release(fetched.wanted.as_deref(), Some(&fetched.latest));
             }
             let card = DependencyCardView {
+                manifest: insight.identity.manifest_path.clone(),
                 ecosystem: insight.identity.ecosystem.name().to_owned(),
                 status,
                 row,

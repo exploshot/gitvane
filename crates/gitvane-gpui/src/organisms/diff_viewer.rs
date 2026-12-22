@@ -92,7 +92,25 @@ pub struct DependencyLens<'a> {
 
 pub enum FileContent {
     Text(String),
-    Unavailable,
+    Unavailable(SharedString),
+}
+
+impl FileContent {
+    pub fn from_read(
+        outcome: Result<Vec<u8>, shared_errors::Error>,
+    ) -> Result<Self, shared_errors::Error> {
+        use shared_errors::Error;
+        match outcome {
+            Ok(bytes) => Ok(match String::from_utf8(bytes) {
+                Ok(text) => Self::Text(text),
+                Err(error) => Self::Unavailable(error.to_string().into()),
+            }),
+            Err(
+                error @ (Error::FileInspectionRefused { .. } | Error::RevisionFileNotFound { .. }),
+            ) => Ok(Self::Unavailable(error.to_string().into())),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 impl Default for FileContent {
@@ -782,8 +800,14 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
 }
 
 fn file_body(file: FileText<'_>) -> AnyElement {
-    let FileContent::Text(content) = file.content else {
-        return notice_body(copy::FILE_VIEW_UNAVAILABLE, None);
+    let content = match file.content {
+        FileContent::Text(content) => content,
+        FileContent::Unavailable(reason) => {
+            return empty_state(copy::FILE_VIEW_UNAVAILABLE, None, DIFF_EMPTY_SELECTOR)
+                .child(muted_text(reason))
+                .p_3()
+                .into_any_element();
+        }
     };
     source_editor(SourceEditor {
         path: file.path,

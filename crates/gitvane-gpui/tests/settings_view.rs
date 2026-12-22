@@ -1,12 +1,17 @@
+use crate::{click_support, support};
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{KEY_ESCAPE, SETTING_CONTROL_TEXT, setting_control_id};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{RepositoryTarget, SettingsModel, SettingsState};
-use gitvane_gpui::views::SettingsView;
-use gpui::TestAppContext;
+use gitvane_gpui::model::{RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
+use gitvane_gpui::theme;
+use gitvane_gpui::views::{SettingsApplied, SettingsView};
 use gpui::prelude::*;
-use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};
+use gpui::{TestAppContext, VisualTestContext};
+use shared_types::settings_id::SettingId;
+use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
+use std::rc::Rc;
 use workspace_runtime::settings_document::{
     Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument, SettingsWrite,
 };
@@ -163,3 +168,83 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
     });
     assert_eq!(remaining, 0);
 }
+
+#[gpui::test]
+fn a_settings_reload_preserves_an_independent_pending_scale_preview(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    let applied = applied_counter(&view, window_cx);
+    font_edit_session(&view, window_cx);
+    let stored = theme::palette().rem_size_px;
+    click_support::click(
+        window_cx,
+        setting_control_id(SCALE_PERCENT_KEY, SETTING_CONTROL_TEXT).to_string(),
+    );
+    support::redraw(window_cx);
+    window_cx.simulate_keystrokes(CLEAR_FIELD);
+    window_cx.simulate_keystrokes("1 1 0");
+    let previewed = theme::palette().rem_size_px;
+    assert_eq!(previewed, stored * 1.1);
+    view.update(window_cx, |view, cx| {
+        view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
+    });
+    support::redraw(window_cx);
+    assert_eq!(applied.get(), 1);
+    assert_eq!(theme::palette().rem_size_px, previewed);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert_eq!(theme::palette().rem_size_px, stored);
+}
+
+fn attached_settings(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<SettingsView>,
+    gpui::Entity<MessageCentre>,
+    tempfile::TempDir,
+    &mut VisualTestContext,
+) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let reported = messages.clone();
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    (view, reported, directory, window_cx)
+}
+
+fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| theme::apply(&shared_types::durable::AppearanceSettings::default(), cx));
+    view.update(cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx)
+    });
+    support::redraw(cx);
+    click_support::click(cx, setting_control_id(FONT_SIZE_KEY, SETTING_CONTROL_TEXT).to_string());
+    support::redraw(cx);
+}
+
+fn applied_counter(
+    view: &gpui::Entity<SettingsView>,
+    cx: &mut VisualTestContext,
+) -> Rc<std::cell::Cell<usize>> {
+    let applied = Rc::new(std::cell::Cell::new(0_usize));
+    let counter = applied.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, _: &SettingsApplied, cx| {
+            counter.set(counter.get() + 1);
+            theme::apply(&shared_types::durable::AppearanceSettings::default(), cx);
+        })
+        .detach()
+    });
+    applied
+}
+
+const FONT_SIZE_KEY: &str = SettingId::FontSizePx.key();
+
+const SCALE_PERCENT_KEY: &str = SettingId::ScalePercent.key();
+
+const CLEAR_FIELD: &str = "backspace backspace backspace backspace backspace backspace";

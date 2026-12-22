@@ -141,3 +141,30 @@ fn directory_argument_matches_files_beneath_it() {
     assert!(reply["result"]["data"]["commitsScanned"].as_u64().unwrap() > 0);
     assert!(reply["result"]["data"]["blobsRemoved"].as_u64().unwrap() > 0);
 }
+
+#[test]
+fn purge_text_reports_bounded_escaped_paths_and_omits_empty_path_heading() {
+    let mut report = PurgeReport {
+        purge_id: "purge-paths".to_owned(),
+        plan_fingerprint: None,
+        commits_scanned: 1,
+        commits_rewritten: 1,
+        commits_dropped: 0,
+        blobs_removed: 1,
+        removed_path_count: 3,
+        removed_paths: vec!["secret\n\t\r\u{1b}\u{202e}.env".to_owned()],
+        blobs_redacted: 0,
+        refs_updated: Vec::new(),
+        signatures_dropped: 0,
+        remotes_containing: Vec::new(),
+    };
+    let text = gitvane_cli::views::history_report(&report, true);
+    assert!(
+        text.contains("Matched paths\nsecret\\n\\t\\r\\u{1b}\\u{202e}.env\nand 2 more\n"),
+        "{text}"
+    );
+    report.removed_paths.clear();
+    report.removed_path_count = 0;
+    let text = gitvane_cli::views::history_report(&report, true);
+    assert!(!text.contains("Matched paths"), "{text}");
+}

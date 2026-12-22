@@ -19,6 +19,12 @@ pub fn report(report: &PurgeReport, dry_run: bool) -> String {
         report.blobs_redacted,
         report.signatures_dropped,
     );
+    if report.removed_path_count > 0 {
+        text.push_str("Matched paths\n");
+        for path in report.reported_paths(|remaining| format!("and {remaining} more")) {
+            text.push_str(&format!("{path}\n"));
+        }
+    }
     let rows = report
         .refs_updated
         .iter()

@@ -103,9 +103,18 @@ impl Snapshot {
         prefix: &RecordKey,
         mut predicate: impl FnMut(&V) -> bool,
     ) -> Result<bool, Error> {
+        self.try_any_in_prefix(keyspace, prefix, |value| Ok(predicate(value)))
+    }
+
+    pub fn try_any_in_prefix<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+        mut predicate: impl FnMut(&V) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
         let mut found = false;
         self.walk_prefix(keyspace, prefix, prefix, |_, value| {
-            found = predicate(&keyspace.decode_record(value)?.value);
+            found = predicate(&keyspace.decode_record(value)?.value)?;
             Ok(!found)
         })?;
         Ok(found)

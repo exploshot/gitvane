@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::env::VarError;
 
 use git2::{Config, ErrorCode};
 use shared_errors::Error;
@@ -11,19 +10,16 @@ const TAG_SORT_KEY: &str = "tag.sort";
 const REVERSE_PREFIX: char = '-';
 const REFNAME_KEY: &str = "refname";
 const VERSION_KEYS: [&str; 2] = ["version:refname", "v:refname"];
-const CONFIG_COUNT_VARIABLE: &str = "GIT_CONFIG_COUNT";
-const CONFIG_KEY_PREFIX: &str = "GIT_CONFIG_KEY_";
-const CONFIG_VALUE_PREFIX: &str = "GIT_CONFIG_VALUE_";
-const INVALID_CONFIG_COUNT: &str = "GIT_CONFIG_COUNT is not a valid count";
-const INVALID_CONFIG_ENVIRONMENT: &str = "git config environment variable is not valid unicode";
 const UNSUPPORTED_SORT_KEY: &str = "tag.sort names an unsupported sort key";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum SortField {
+    #[default]
     Refname,
     Version,
 }
 
+#[derive(Default)]
 pub(crate) struct TagSort {
     field: SortField,
     reversed: bool,
@@ -31,13 +27,10 @@ pub(crate) struct TagSort {
 
 impl TagSort {
     pub(crate) fn configured(config: &Config) -> Result<Self, Error> {
-        match command_scope_value()? {
-            Some(value) => Self::parse(&value),
-            None => match config.get_string(TAG_SORT_KEY) {
-                Ok(value) => Self::parse(&value),
-                Err(err) if err.code() == ErrorCode::NotFound => Ok(Self::default()),
-                Err(err) => Err(git_err(LIST_TAGS, err)),
-            },
+        match config.get_string(TAG_SORT_KEY) {
+            Ok(value) => Self::parse(&value),
+            Err(err) if err.code() == ErrorCode::NotFound => Ok(Self::default()),
+            Err(err) => Err(git_err(LIST_TAGS, err)),
         }
     }
 
@@ -65,38 +58,6 @@ impl TagSort {
         };
         Ok(Self { field, reversed })
     }
-}
-
-impl Default for TagSort {
-    fn default() -> Self {
-        Self { field: SortField::Refname, reversed: false }
-    }
-}
-
-fn environment_value(name: &str) -> Result<Option<String>, Error> {
-    match std::env::var(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(VarError::NotPresent) => Ok(None),
-        Err(VarError::NotUnicode(_)) => {
-            Err(Error::Validation { reason: INVALID_CONFIG_ENVIRONMENT.to_owned() })
-        }
-    }
-}
-
-fn command_scope_value() -> Result<Option<String>, Error> {
-    let Some(count) = environment_value(CONFIG_COUNT_VARIABLE)? else {
-        return Ok(None);
-    };
-    let count: usize =
-        count.parse().map_err(|_| Error::Validation { reason: INVALID_CONFIG_COUNT.to_owned() })?;
-    let mut found = None;
-    for index in 0..count {
-        let key = environment_value(&format!("{CONFIG_KEY_PREFIX}{index}"))?;
-        if key.is_some_and(|key| key.eq_ignore_ascii_case(TAG_SORT_KEY)) {
-            found = environment_value(&format!("{CONFIG_VALUE_PREFIX}{index}"))?;
-        }
-    }
-    Ok(found)
 }
 
 fn version_order(left: &[u8], right: &[u8]) -> Ordering {

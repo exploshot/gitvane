@@ -2025,7 +2025,7 @@ fn dispatch_read(
                 },
             )?))
         }
-        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }

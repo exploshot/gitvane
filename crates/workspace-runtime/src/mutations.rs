@@ -1619,26 +1619,14 @@ fn dispatch_mutation(
             git_engine::checkout_submodule_commit(path, &submodule_path, &commit_oid)
                 .map(MutationResult::CheckoutSubmoduleCommit)
         }
-        MutationOperation::AddSubtree { request } => git_engine::add_subtree_with_remote(
-            path,
-            &request.prefix,
-            &request.remote_url,
-            &request.git_ref,
-            request.squash,
-            request.configured_remote.as_ref(),
-            checkpoint,
-        )
-        .map(MutationResult::AddSubtree),
-        MutationOperation::PullSubtree { request } => git_engine::pull_subtree_with_remote(
-            path,
-            &request.prefix,
-            &request.remote_url,
-            &request.git_ref,
-            request.squash,
-            request.configured_remote.as_ref(),
-            checkpoint,
-        )
-        .map(MutationResult::PullSubtree),
+        MutationOperation::AddSubtree { request } => {
+            git_engine::add_subtree_with_remote(path, &request, environment, checkpoint)
+                .map(MutationResult::AddSubtree)
+        }
+        MutationOperation::PullSubtree { request } => {
+            git_engine::pull_subtree_with_remote(path, &request, environment, checkpoint)
+                .map(MutationResult::PullSubtree)
+        }
         MutationOperation::SaveStash { request } => {
             git_engine::save_stash(path, &request).map(MutationResult::SaveStash)
         }

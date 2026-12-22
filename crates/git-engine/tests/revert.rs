@@ -517,3 +517,25 @@ fn revert_commit_consequence_reports_the_dirty_worktree_that_refuses_the_revert(
     );
     assert!(matches!(result, Err(Error::RevertRefused { .. })), "{result:?}");
 }
+
+#[test]
+fn scrubbed_revert_accepts_role_configuration_without_user_identity() {
+    let fixture = fixture("role-identity");
+    let oid = advance(&fixture.local, FILE_A, CONTENT_A, MESSAGE_A);
+    let mut config = fixture.local.config().unwrap();
+    config.remove(USER_NAME_KEY).unwrap();
+    config.remove(USER_EMAIL_KEY).unwrap();
+    for role in ["author", "committer"] {
+        config.set_str(&format!("{role}.name"), USER_NAME).unwrap();
+        config.set_str(&format!("{role}.email"), USER_EMAIL).unwrap();
+    }
+    let outcome = revert_commit(
+        &repo_path(&fixture),
+        &RevertRequest { commit_oid: oid.to_string(), mainline_parent_index: None },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let commit = fixture.local.find_commit(Oid::from_str(&outcome.commit_oid).unwrap()).unwrap();
+    assert_eq!(commit.author().name().unwrap(), USER_NAME);
+    assert_eq!(commit.committer().email().unwrap(), USER_EMAIL);
+}

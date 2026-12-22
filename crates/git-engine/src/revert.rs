@@ -31,9 +31,6 @@ const GIT_NO_COMMIT: &str = "--no-commit";
 const GIT_MAINLINE: &str = "--mainline";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
-const GIT_VAR: &str = "var";
-const AUTHOR_IDENT: &str = "GIT_AUTHOR_IDENT";
-const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
 const MISSING_IDENTITY: &str = "revert requires a configured author and committer identity";
 const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this repository";
 const GIT_FAILURE: &str = "git revert failed without diagnostic output";
@@ -65,7 +62,7 @@ fn run_revert(
     no_commit: bool,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_clean_operation(&repo, &request.commit_oid)?;
     let target = resolve_commit(&repo, &request.commit_oid, REVERT)?;
     if request.mainline_parent_index.is_none() && target.parent_count() > MERGE_PARENT_THRESHOLD {
@@ -133,7 +130,7 @@ pub fn continue_revert(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_revert(&repo)?;
     run_revert_control(&repo, GIT_CONTINUE, environment)?;
     let oid = repo
@@ -149,7 +146,7 @@ pub fn abort_revert(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_revert(&repo)?;
     run_revert_control(&repo, GIT_ABORT, environment)?;
     let oid = repo
@@ -166,15 +163,9 @@ fn require_identity(
     commit_oid: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    for identity in [AUTHOR_IDENT, COMMITTER_IDENT] {
-        let output = git_command(repo, environment)?
-            .arg(GIT_VAR)
-            .arg(identity)
-            .output()
-            .map_err(|err| spawn_error(REVERT, &err))?;
-        if !output.status.success() {
-            return Err(refused(commit_oid, MISSING_IDENTITY));
-        }
+    for author in [true, false] {
+        crate::caller_config::signature(repo, environment, author)
+            .map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
     }
     Ok(())
 }

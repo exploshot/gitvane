@@ -221,7 +221,7 @@ where
     let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
     let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
-    let repository = open_repository(repo_path)?;
+    let repository = crate::caller_config::open(repo_path, environment)?;
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
         LocalPullRequestForMerge::Missing => {
@@ -679,26 +679,24 @@ fn target_worktree_commit_config(
 ) -> Result<Vec<(&'static str, String)>, Error> {
     let repository = git2::Repository::open(path)
         .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
+    let overlay = crate::caller_config::load(Some(&repository), environment)?;
     let mut config = Vec::new();
     for key in [USER_NAME_CONFIG, USER_EMAIL_CONFIG, HOOKS_PATH_CONFIG] {
-        let output = if key == HOOKS_PATH_CONFIG {
-            git_output(&repository, &["config", "--null", "--path", "--get", key], environment)?
+        let value = match if key == HOOKS_PATH_CONFIG {
+            overlay.get_path(key).and_then(|path| {
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| git2::Error::from_str("target hook path is not UTF-8"))
+            })
         } else {
-            git_output(&repository, &["config", "--null", "--get", key], environment)?
+            overlay.get_string(key)
+        } {
+            Ok(value) => value,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
+            Err(error) => return Err(git_err("read_local_merge_target_config", error)),
         };
-        if output.status.code() == Some(1) && output.stderr.is_empty() {
-            continue;
-        }
-        if !output.status.success() {
-            return Err(git_output_error(&output));
-        }
-        let value = output.stdout.strip_suffix(&[0]).ok_or_else(|| {
-            git_process_error("Git config output is missing its terminator".into())
-        })?;
-        let value =
-            std::str::from_utf8(value).map_err(|error| git_process_error(error.to_string()))?;
         let value = if key == HOOKS_PATH_CONFIG && !value.is_empty() {
-            let configured = Path::new(value);
+            let configured = Path::new(&value);
             let resolved = if configured.is_absolute() {
                 configured.to_path_buf()
             } else {

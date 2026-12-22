@@ -77,7 +77,7 @@ impl Fixture {
 }
 
 #[test]
-fn caller_hooks_path_rejects_oversized_config_output() {
+fn caller_hooks_path_reaches_filesystem_validation_without_output_limit() {
     let fixture = Fixture::new();
     let plan = fixture.plan();
     let oversized_path = "x".repeat(OVERSIZED_HOOKS_PATH_BYTES);
@@ -91,13 +91,7 @@ fn caller_hooks_path_rejects_oversized_config_output() {
     )
     .unwrap_err();
 
-    assert!(matches!(
-        error,
-        Error::OutputLimitExceeded {
-            operation: "resolve_hooks_path",
-            limit: HOOKS_CONFIG_OUTPUT_LIMIT_BYTES,
-        }
-    ));
+    assert!(matches!(error, Error::Rebase { .. }));
 }
 
 fn commit(repository: &Repository, message: &str, path: &str, contents: &str) -> Oid {

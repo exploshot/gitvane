@@ -3617,7 +3617,11 @@ fn subtree_source_url(
         .canonical()
         .to_str()
         .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-    let source = git_engine::subtree_source(repository, remote_url)?;
+    let source = git_engine::subtree_source(
+        repository,
+        remote_url,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     remote_url.clone_from(&source.url);
     *configured_remote = source.configured_remote;
     Ok(source.url)

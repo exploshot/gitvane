@@ -32,6 +32,8 @@ mod branches_batch;
 mod branches_tag_targets;
 #[path = "../bundle.rs"]
 mod bundle;
+#[path = "../caller_config.rs"]
+mod caller_config;
 #[path = "../cancel_reads.rs"]
 mod cancel_reads;
 #[path = "../canonical_oid_validation.rs"]

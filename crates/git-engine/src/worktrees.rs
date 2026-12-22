@@ -1018,7 +1018,11 @@ pub(crate) fn run_post_checkout_hook(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let repo = crate::repository::open_repository_directory(git_dir, ADD_OPERATION)?;
-    let hooks_directory = match crate::git_environment::configured_hooks_path(&repo, environment)? {
+    let config = crate::caller_config::load(Some(&repo), environment)?;
+    let hooks_directory = match crate::git_environment::optional_config(
+        config.get_path(crate::git_environment::HOOKS_PATH_CONFIG),
+        ADD_OPERATION,
+    )? {
         Some(configured) if configured.is_absolute() => configured,
         Some(configured) => path.join(configured),
         None => repo.commondir().join(DEFAULT_HOOK_DIRECTORY),

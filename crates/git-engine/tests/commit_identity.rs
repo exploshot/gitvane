@@ -12,6 +12,7 @@ fn isolated_case(case: &str) {
         .env(CHILD_CASE, case)
         .output()
         .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
     assert!(
         output.status.success(),
         "{}\n{}",

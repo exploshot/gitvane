@@ -3531,7 +3531,7 @@ fn cleanup_branch_inner(
     environment: GitEnvironmentPolicy,
     after_move_phase: impl FnMut(MergeCleanupMovePhase, &Path) -> io::Result<()>,
 ) -> Result<MergeCleanup, Error> {
-    let mut repo = open_repository(repo_path)?;
+    let mut repo = crate::caller_config::open(repo_path, environment)?;
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     #[cfg(unix)]
     let recovery = replay_merge_cleanup_quarantines(&repo)?;
@@ -3687,7 +3687,7 @@ fn cleanup_branch_inner(
         }
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", candidate.branch_name);
-    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, environment, HOOK_NAME)? {
+    if bound.is_some() && crate::pre_push_hook::hook_installed(&repo, HOOK_NAME)? {
         return Err(refused(&candidate.branch_name, HOOK_ACTIVE));
     }
     let mut prune_recovery = if let Some((path, missing)) = &bound {

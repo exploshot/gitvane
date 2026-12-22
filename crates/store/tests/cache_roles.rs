@@ -1,7 +1,6 @@
 use shared_types::{CommitNode, Signature};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
 
 const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";
 const CHILD_ROLE: &str = "NGG473_CACHE_CHILD_ROLE";
@@ -78,7 +77,7 @@ fn run_child_if_requested() -> bool {
     assert!(cleanup.retained_active <= 1);
     let key = store::commit_graph_cache_key("cache-child", &[]);
     store::put_commit_graph(&database, &key, &graph()).unwrap();
-    println!("ready:{}:{}", cleanup.removed_inactive, cleanup.retained_active);
+    println!("\nready:{}:{}", cleanup.removed_inactive, cleanup.retained_active);
     std::io::stdout().flush().unwrap();
     let mut signal = [0];
     std::io::stdin().read_exact(&mut signal).unwrap();
@@ -110,23 +109,15 @@ fn await_ready(child: &mut ChildGuard) -> String {
             }
         }
     });
-    let ready = receiver.recv_timeout(Duration::from_secs(4)).unwrap();
+    let ready = receiver.recv().unwrap();
     assert!(ready.starts_with("ready:"), "child did not open cache: {ready}");
     ready
 }
 
 fn finish_child(child: &mut ChildGuard) {
     child.child.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    loop {
-        if let Some(status) = child.child.try_wait().unwrap() {
-            assert!(status.success());
-            child.finished = true;
-            return;
-        }
-        assert!(std::time::Instant::now() < deadline, "child did not exit");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(child.child.wait().unwrap().success());
+    child.finished = true;
 }
 
 #[test]

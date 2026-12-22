@@ -39,6 +39,7 @@ const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
+const WHOLE_WORKTREE: &str = ".";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
 pub(crate) fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
@@ -60,7 +61,11 @@ pub fn checkout_commit(
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
     if worktree_has_tracked_changes(repo_path)?
-        && crate::checkout_filters::tracked_changes(&repo, environment)?
+        && crate::checkout_filters::tracked_changes(
+            &repo,
+            &[Path::new(WHOLE_WORKTREE).to_path_buf()],
+            environment,
+        )?
     {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
@@ -706,6 +711,11 @@ pub(crate) fn safe_checkout(
     }
     .checkout_tree(object, Some(&mut checkout));
     drop(checkout);
+    if result.is_err()
+        && crate::checkout_filters::conflicts_are_unmodified(repo, &paths, environment)?
+    {
+        return crate::checkout_filters::materialize(repo, object, environment);
+    }
     result.map_err(|err| {
         if err.code() == ErrorCode::Conflict || !paths.is_empty() {
             Error::Git {

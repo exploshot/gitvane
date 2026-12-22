@@ -1464,6 +1464,17 @@ impl RepositoryView {
         Some(ScrollAnchor { sha, row })
     }
 
+    fn held_anchor(&self) -> Option<ScrollAnchor> {
+        let first = self.first_visible_anchor()?;
+        let top = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let shown = top..top + viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        let selected = self.graph_selected.clone().and_then(|sha| {
+            let row = self.graph.display_index(&sha).filter(|row| shown.contains(row))?;
+            Some(ScrollAnchor { sha, row })
+        });
+        selected.or(Some(first))
+    }
+
     fn shift_to_anchor(&mut self, anchor: &ScrollAnchor) {
         let Some(row) = self.graph.display_index(&anchor.sha) else {
             return;
@@ -3372,7 +3383,7 @@ impl RepositoryView {
     }
 
     fn sync_graph_worktrees(&mut self) {
-        let anchor = self.first_visible_anchor();
+        let anchor = self.held_anchor();
         self.graph.set_wip(self.graph_worktrees());
         if let Some(anchor) = anchor {
             self.shift_to_anchor(&anchor);

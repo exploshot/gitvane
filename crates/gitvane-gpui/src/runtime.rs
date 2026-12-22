@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -151,7 +151,7 @@ use shared_types::{
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
@@ -200,11 +200,11 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
-    InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft, MarkChange, PageRequest,
-    ParsedSources, PendingImage, PreviewRuntimeState, PreviewTarget, ProviderReference,
-    PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
-    StackPlan, commit_range, conversation_comments, image_preview,
+    ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
+    MarkChange, PageRequest, ParsedSources, PictureId, PreviewRuntimeState, PreviewTarget,
+    ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest,
+    SourceSyntax, StackOutcome, StackPlan, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -232,6 +232,7 @@ const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const PICTURE_OPERATION: &str = "read_picture";
+static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -4524,15 +4525,26 @@ impl RepositoryRuntime {
     pub fn image_blob(
         &self,
         path: PathBuf,
-        PendingImage { oid, drawing }: PendingImage,
+        PictureId { oid, drawing }: PictureId,
+        wanted: Weak<()>,
         renderer: SvgRenderer,
     ) -> RuntimeFuture<LoadedImage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
             let blob = read.into_image_blob()?;
-            run_blocking(PICTURE_OPERATION, move || Ok(image_preview(blob, drawing, renderer)))
+            let slot = PICTURE_SLOTS
+                .acquire()
                 .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok((ImagePreview::Notice(ImageNotice::Loading), None));
+            }
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                Ok(image_preview(blob, drawing, renderer))
+            })
+            .await
         })
     }
 

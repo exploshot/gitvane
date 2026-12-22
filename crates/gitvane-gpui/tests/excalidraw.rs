@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gitvane_gpui::model::{
-    DiffModel, DrawingError, FileState, ImageDimensions, ImageNotice, ImagePreview, PendingImage,
+    DiffModel, DrawingError, FileState, ImageDimensions, ImageNotice, ImagePreview, PictureId,
     drawing_preview, excalidraw_drawing, image_preview,
 };
 use gitvane_gpui::theme;
@@ -126,24 +126,28 @@ fn raw_svg_named_as_a_drawing_is_never_rendered() {
     let generation = model.begin("drawings");
     model.apply(
         generation,
-        Ok(vec![moved("a.excalidraw", "b.excalidraw", "1"), moved("a.svg", "b.svg", "2")]),
+        Ok(vec![moved("a.excalidraw", "b.excalidraw", "1"), moved("a.svg", "b.svg", "1")]),
     );
     let mut pending = model.pending_images();
-    pending.sort_by(|left, right| left.oid.cmp(&right.oid));
-    let named = |oid: &str, drawing| PendingImage { oid: oid.to_owned(), drawing };
-    assert_eq!(pending, [named("1", true), named("2", false)]);
+    pending.sort_by_key(|picture| !picture.drawing);
+    let same_bytes = |drawing| PictureId { oid: "1".to_owned(), drawing };
+    assert_eq!(pending, [same_bytes(true), same_bytes(false)]);
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#.to_vec();
     let previews = pending.into_iter().map(|image| {
         let size = svg.len() as u64;
         let mime_type = "image/svg+xml".to_owned();
         let read = ImageBlobRead::Ready { mime_type, bytes: svg.clone(), size };
         let loaded = image_preview(read, image.drawing, SvgRenderer::new(Arc::new(())));
-        model.apply_image(generation, &image.oid, Ok(loaded));
-        model.preview(Some(&image.oid)).cloned()
+        model.apply_image(generation, &image, Ok(loaded));
+        model.preview(Some(&image)).cloned()
     });
     let previews: Vec<_> = previews.collect();
     assert!(matches!(previews[0], Some(ImagePreview::Notice(ImageNotice::Unsupported { .. }))));
     assert!(matches!(previews[1], Some(ImagePreview::Ready(_))));
+    let wanted = model.wanted();
+    assert!(wanted.upgrade().is_some());
+    model.begin("next");
+    assert!(wanted.upgrade().is_none());
 }
 
 #[test]

@@ -2127,15 +2127,18 @@ impl ReviewView {
                 Ok(DiffEffect::Applied) => {
                     view.apply_pending_jump();
                     let renderer = cx.svg_renderer();
+                    let wanted = view.model.diff().wanted();
                     let loads = view
                         .model
                         .diff()
                         .pending_images()
                         .into_iter()
                         .map(|image| {
-                            let oid = image.oid.clone();
-                            let renderer = renderer.clone();
-                            (oid, view.runtime.image_blob(path.clone(), image, renderer))
+                            let (path, renderer) = (path.clone(), renderer.clone());
+                            let wanted = wanted.clone();
+                            let loading =
+                                view.runtime.image_blob(path, image.clone(), wanted, renderer);
+                            (image, loading)
                         })
                         .collect();
                     load_diff_images(

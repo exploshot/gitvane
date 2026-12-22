@@ -80,7 +80,7 @@ fn face(preview: Option<&ImagePreview>) -> Div {
 }
 
 fn picture(ready: &ReadyImage) -> Picture {
-    Picture(ready.image.clone())
+    Picture { image: ready.image.clone(), raster_bytes: ready.raster_bytes() }
 }
 
 fn side(label: &'static str, preview: Option<&ImagePreview>) -> Div {

@@ -474,15 +474,15 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             let key = [before, after]
                 .into_iter()
                 .flatten()
-                .map(String::as_str)
+                .map(|picture| picture.oid.as_str())
                 .collect::<Vec<_>>()
                 .join(copy::IMAGE_KEY_SEPARATOR);
             image_slice(
                 *slice,
                 model.layout(),
                 key,
-                model.preview(before.as_deref()),
-                model.preview(after.as_deref()),
+                model.preview(before.as_ref()),
+                model.preview(after.as_ref()),
             )
             .into_any_element()
         }

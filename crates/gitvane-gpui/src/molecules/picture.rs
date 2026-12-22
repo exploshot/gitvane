@@ -25,14 +25,17 @@ pub fn rendered_bytes(rendered: &RenderImage) -> usize {
 }
 
 #[derive(IntoElement)]
-pub struct Picture(pub Arc<Image>);
+pub struct Picture {
+    pub image: Arc<Image>,
+    pub raster_bytes: usize,
+}
 
 impl RenderOnce for Picture {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rendered = self.0.clone().get_render_image(window, cx);
-        let bytes = rendered.map_or(0, |rendered| rendered_bytes(&rendered));
+        let rendered = self.image.clone().get_render_image(window, cx);
+        let bytes = rendered.map_or(self.raster_bytes, |rendered| rendered_bytes(&rendered));
         let pictures = &mut cx.default_global::<ShownPictures>().0;
-        pictures.insert(self.0.clone(), Shown { touched: Instant::now(), bytes });
+        pictures.insert(self.image.clone(), Shown { touched: Instant::now(), bytes });
         let evicted = pictures.trim_bytes(
             PICTURE_BYTE_BUDGET,
             |shown| shown.bytes,
@@ -44,6 +47,6 @@ impl RenderOnce for Picture {
             }
             image.remove_asset(cx);
         }
-        img(self.0).absolute().size_full().object_fit(ObjectFit::ScaleDown)
+        img(self.image).absolute().size_full().object_fit(ObjectFit::ScaleDown)
     }
 }

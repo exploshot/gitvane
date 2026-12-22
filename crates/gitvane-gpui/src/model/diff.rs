@@ -3,9 +3,9 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
+use gpui::{Image, ImageFormat, SMOOTH_SVG_SCALE_FACTOR, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
 use shared_types::DiffScope;
 use shared_types::provider::ProviderThreadAnchor;
@@ -35,6 +35,8 @@ use crate::model::{
     anchored_lines, char_count,
 };
 use crate::theme;
+
+const RASTER_PIXEL_BYTES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anchoring {
@@ -201,7 +203,7 @@ pub enum DiffRow {
     Unified(DiffLineView),
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
     Binary,
-    ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
+    ImageSlice { slice: usize, before: Option<PictureId>, after: Option<PictureId> },
     Thread { slice: usize, block: Arc<ThreadBlock> },
     OutdatedHeading { count: usize },
     Composer { slice: usize },
@@ -341,8 +343,16 @@ fn image_format(mime: &str) -> Option<ImageFormat> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingImage {
+impl ReadyImage {
+    pub fn raster_bytes(&self) -> usize {
+        let pixels = self.dimensions.width as usize * self.dimensions.height as usize;
+        let scale = self.view.map_or(1, |_| SMOOTH_SVG_SCALE_FACTOR as usize);
+        pixels * scale * scale * RASTER_PIXEL_BYTES
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureId {
     pub oid: String,
     pub drawing: bool,
 }
@@ -475,12 +485,16 @@ fn previewable(file: &DiffFile) -> bool {
     named(file, git_engine::is_drawing_path) || (opaque && named(file, git_engine::is_image_path))
 }
 
-fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
-    blob.as_ref()?.oid.as_ref()
+fn picture_id(file: &DiffFile, blob: &Option<DiffBlob>) -> Option<PictureId> {
+    let oid = blob.as_ref()?.oid.clone()?;
+    Some(PictureId { oid, drawing: named(file, git_engine::is_drawing_path) })
 }
 
-fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
-    [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
+fn picture_ids(file: &DiffFile) -> [Option<PictureId>; 2] {
+    match previewable(file) {
+        true => [&file.old_blob, &file.new_blob].map(|blob| picture_id(file, blob)),
+        false => [None, None],
+    }
 }
 
 fn line_view(
@@ -667,11 +681,12 @@ pub fn flatten(
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
         }));
-        if previewable(entry) && blob_oids(entry).next().is_some() {
+        let [before, after] = picture_ids(entry);
+        if before.is_some() || after.is_some() {
             rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
                 slice,
-                before: blob_oid(&entry.old_blob).cloned(),
-                after: blob_oid(&entry.new_blob).cloned(),
+                before: before.clone(),
+                after: after.clone(),
             }));
         } else if entry.binary {
             rows.push(DiffRow::Binary);
@@ -763,7 +778,8 @@ pub struct DiffModel {
     files: Vec<Arc<DiffFile>>,
     entries: Vec<FileEntry>,
     rows: Vec<DiffRow>,
-    images: HashMap<String, ImagePreview>,
+    images: HashMap<PictureId, ImagePreview>,
+    wanted: Arc<()>,
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     folded: BTreeSet<(usize, usize)>,
@@ -795,6 +811,7 @@ impl Default for DiffModel {
             entries: Vec::new(),
             rows: Vec::new(),
             images: HashMap::new(),
+            wanted: Arc::default(),
             subject: None,
             chosen: HashMap::new(),
             folded: BTreeSet::new(),
@@ -1011,7 +1028,7 @@ impl DiffModel {
         self.folded.clear();
         self.range.clear();
         self.contexts.clear();
-        self.gate.begin()
+        self.supersede()
     }
 
     pub fn apply(
@@ -1027,8 +1044,9 @@ impl DiffModel {
                 let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
                 self.images = files
                     .iter()
-                    .flat_map(|file| blob_oids(file))
-                    .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
+                    .flat_map(|file| picture_ids(file))
+                    .flatten()
+                    .map(|picture| (picture, ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
                 self.contexts = files.iter().map(|file| initial_gaps(file)).collect();
                 self.folded.clear();
@@ -1064,7 +1082,7 @@ impl DiffModel {
         {
             return DiffEffect::Unchanged;
         }
-        let generation = self.gate.begin();
+        let generation = self.supersede();
         self.apply(generation, outcome)
     }
 
@@ -1075,7 +1093,7 @@ impl DiffModel {
     pub fn apply_image(
         &mut self,
         generation: u64,
-        oid: &str,
+        picture: &PictureId,
         outcome: Result<LoadedImage>,
     ) -> DiffEffect {
         if !self.gate.admits(generation) {
@@ -1083,33 +1101,33 @@ impl DiffModel {
         }
         match outcome {
             Ok((preview, unreadable)) => {
-                self.images.insert(oid.to_owned(), preview);
-                match (unreadable, self.images.get(oid)) {
+                self.images.insert(picture.clone(), preview);
+                match (unreadable, self.images.get(picture)) {
                     (Some(error), _) => DiffEffect::Failed(error.to_string()),
                     (None, Some(ImagePreview::Notice(ImageNotice::Unavailable))) => {
-                        DiffEffect::Failed(oid.to_owned())
+                        DiffEffect::Failed(picture.oid.clone())
                     }
                     (None, _) => DiffEffect::Applied,
                 }
             }
             Err(error) => {
-                self.images.insert(oid.to_owned(), ImagePreview::Notice(ImageNotice::Unavailable));
+                self.images.insert(picture.clone(), ImagePreview::Notice(ImageNotice::Unavailable));
                 DiffEffect::Failed(error.to_string())
             }
         }
     }
 
-    pub fn pending_images(&self) -> Vec<PendingImage> {
-        let drawings: HashSet<&String> = self
-            .files
-            .iter()
-            .filter(|file| named(file, git_engine::is_drawing_path))
-            .flat_map(|file| blob_oids(file))
-            .collect();
-        self.images
-            .keys()
-            .map(|oid| PendingImage { oid: oid.clone(), drawing: drawings.contains(oid) })
-            .collect()
+    pub fn pending_images(&self) -> Vec<PictureId> {
+        self.images.keys().cloned().collect()
+    }
+
+    pub fn wanted(&self) -> Weak<()> {
+        Arc::downgrade(&self.wanted)
+    }
+
+    fn supersede(&mut self) -> u64 {
+        self.wanted = Arc::default();
+        self.gate.begin()
     }
 
     pub fn generation(&self) -> u64 {
@@ -1535,7 +1553,7 @@ impl DiffModel {
         &self.rows[start..end]
     }
 
-    pub fn preview(&self, oid: Option<&str>) -> Option<&ImagePreview> {
-        self.images.get(oid?)
+    pub fn preview(&self, picture: Option<&PictureId>) -> Option<&ImagePreview> {
+        self.images.get(picture?)
     }
 }

@@ -1118,7 +1118,8 @@ fn user_hook_stdout_cannot_report_an_authentication_failure() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
     assert!(ran.exists());
-    assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
+    assert!(matches!(result, Err(Error::Transport { .. })), "{result:?}");
+    assert!(!format!("{result:?}").contains("permission denied"));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
 

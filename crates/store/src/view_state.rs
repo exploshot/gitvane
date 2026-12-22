@@ -275,7 +275,7 @@ pub fn get_worktree_view_state(
                 Some(Ok(DecodedViewState::Available(state, recovery, stamp))) => {
                     if let Some(reason) = &recovery {
                         let encoded = encode_view_state(stamp, &key, &state)?;
-                        writes = persist(snapshot, &key, encoded, Vec::new())?;
+                        writes = persist(&key, encoded, Vec::new())?;
                         eprintln!("worktree view state recovered: {reason}");
                     }
                     WorktreeViewStateRead { state: Some(*state), recovery }

@@ -974,3 +974,38 @@ fn branch_delete_preserves_branch_rebasing_in_missing_detached_worktree() {
     assert!(delete(&fixture, TOPIC, true).is_err());
     assert_eq!(fixture.local.refname_to_id(&format!("refs/heads/{TOPIC}")).unwrap(), tip);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn branch_delete_does_not_read_malformed_cleanup_records_for_available_worktrees() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = BareRemoteFixture::new("branch-delete-available-malformed-cleanup");
+    create(&fixture, TOPIC, MAIN_BRANCH).unwrap();
+    let record = fixture.local.path().join("gitvane-merge-cleanup-intent-malformed.json");
+    std::fs::write(&record, b"{").unwrap();
+    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).unwrap();
+    assert_eq!(worktrees.len(), 1);
+    assert!(worktrees.iter().all(|worktree| worktree.unavailable_reason.is_none()));
+    let descriptor = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(descriptor >= 0, "{}", std::io::Error::last_os_error());
+    let mut notifications = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(descriptor) });
+    let name = std::ffi::CString::new(record.as_os_str().as_bytes()).unwrap();
+    assert!(
+        unsafe { libc::inotify_add_watch(notifications.as_raw_fd(), name.as_ptr(), libc::IN_OPEN) }
+            >= 0
+    );
+
+    delete(&fixture, TOPIC, true).unwrap();
+
+    let mut events = [0_u8; 1024];
+    let error = std::io::Read::read(&mut notifications, &mut events)
+        .expect_err("ordinary branch deletion must not open the malformed cleanup record");
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(std::fs::read(&record).unwrap(), b"{");
+    assert_eq!(
+        fixture.local.find_branch(TOPIC, BranchType::Local).unwrap_err().code(),
+        git2::ErrorCode::NotFound
+    );
+}

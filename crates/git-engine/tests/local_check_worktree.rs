@@ -107,7 +107,11 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
         Err(error) => error,
         Ok(_) => panic!("temporary reference deletion must be refused"),
     };
-    assert!(matches!(error, shared_errors::Error::ReferenceTransactionHookRejected { .. }));
+    assert!(
+        matches!(error, shared_errors::Error::WorktreeRollbackFailed { original, rollback_detail }
+        if matches!(*original, shared_errors::Error::ReferenceTransactionHookRejected { .. })
+            && rollback_detail == shared_errors::Error::ReferenceTransactionHookRejected { stderr: String::new() }.to_string())
+    );
     assert_eq!(repository.worktrees().unwrap().len(), 0);
     let references = repository.references().unwrap().map(Result::unwrap).collect::<Vec<_>>();
     assert!(!references.is_empty());
@@ -115,7 +119,7 @@ fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch(
         !reference.name().unwrap().starts_with("refs/heads/gitvane/local-checks/")
     }));
     let input = std::fs::read_to_string(directory.path().join("hook-input")).unwrap();
-    assert_eq!(input.lines().count(), 4);
+    assert_eq!(input.lines().count(), 6);
     assert!(
         input.starts_with(&format!(
             "{} {head_oid} refs/heads/gitvane/local-checks/",

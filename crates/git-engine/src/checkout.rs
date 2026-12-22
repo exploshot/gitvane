@@ -292,16 +292,6 @@ fn delete_branch_internal(
     #[cfg(unix)] removal: Option<WorktreeRemovalContext<'_>>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    #[cfg(unix)]
-    let inspected_recovery;
-    #[cfg(unix)]
-    let recovery = match &removal {
-        Some(context) => context.recovery,
-        None => {
-            inspected_recovery = crate::merge_cleanup::collect_merge_cleanup_recovery(repo, false)?;
-            &inspected_recovery
-        }
-    };
     let branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             Error::GitRefNotFound {
@@ -341,6 +331,16 @@ fn delete_branch_internal(
     }
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
     let worktrees = list_worktrees(repo_path)?;
+    #[cfg(unix)]
+    let inspected_recovery = if removal.is_none()
+        && worktrees.iter().any(|worktree| worktree.unavailable_reason.is_some())
+    {
+        crate::merge_cleanup::collect_merge_cleanup_recovery(repo, false)?
+    } else {
+        Default::default()
+    };
+    #[cfg(unix)]
+    let recovery = removal.as_ref().map_or(&inspected_recovery, |context| context.recovery);
     for worktree in &worktrees {
         if let Some(reason) = &worktree.unavailable_reason {
             #[cfg(unix)]

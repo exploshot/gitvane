@@ -306,7 +306,7 @@ fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
     std::fs::create_dir(&main_hooks).unwrap();
     common::script_fixture::write_executable(
         &main_hooks.join("reference-transaction"),
-        "#!/bin/sh\ncat > /dev/null\nexit 1\n",
+        "#!/bin/sh\ncat >> hook-input\nexit 1\n",
     );
     assert!(matches!(
         git_engine::create_local_check_worktree(
@@ -316,6 +316,11 @@ fn reference_transaction_uses_linked_worktree_hooks_path_and_environment() {
         ),
         Err(Error::ReferenceTransactionHookRejected { .. })
     ));
+    let input = std::fs::read_to_string(directory.join("hook-input")).unwrap();
+    let lines = input.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2, "refused creation has no deletion to notify");
+    assert_eq!(lines[0], lines[1]);
+    assert!(lines[0].starts_with(&format!("{ZERO_OID} {oid} refs/heads/gitvane/local-checks/")));
     let restore_ref = "refs/ngg/stack-restore/caller/kept";
     repo.reference(restore_ref, oid, false, "seed").unwrap();
     assert!(matches!(

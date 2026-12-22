@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use git2::{ErrorCode, WorktreeAddOptions, WorktreePruneOptions};
+use git2::{ErrorCode, Repository, WorktreeAddOptions, WorktreePruneOptions};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
 
@@ -65,6 +65,12 @@ pub fn recover_local_check_worktree(
     name: &str,
     path: &Path,
 ) -> Result<(), Error> {
+    let _reservation = lock_common(common_repository_path)?;
+    let repository = open_repository_directory(common_repository_path, RECOVER_OPERATION)?;
+    recover_locked(&repository, name, path)
+}
+
+fn recover_locked(repository: &Repository, name: &str, path: &Path) -> Result<(), Error> {
     let root = std::env::temp_dir().join(LOCAL_CHECK_WORKTREE_ROOT_PREFIX);
     let managed_path = path
         .file_name()
@@ -93,8 +99,6 @@ pub fn recover_local_check_worktree(
             });
         }
     }
-    let repository = open_repository_directory(common_repository_path, RECOVER_OPERATION)?;
-    let _reservation = lock_common(common_repository_path)?;
     match repository.find_worktree(name) {
         Ok(worktree) => {
             if worktree.path() != path {
@@ -230,10 +234,8 @@ pub fn create_local_check_worktree(
         crate::ref_transaction::delete_reference(&repository, reference, environment)
     })();
     if let Err(original) = result {
-        let original = crate::worktrees::with_rollback(
-            original,
-            recover_local_check_worktree(&common_repository_path, &name, &path),
-        );
+        let original =
+            crate::worktrees::with_rollback(original, recover_locked(&repository, &name, &path));
         let cleanup = crate::ref_transaction::discard_local_check_reference(
             &repository,
             &reference_name,

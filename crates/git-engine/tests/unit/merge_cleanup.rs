@@ -4093,3 +4093,61 @@ fn branch_delete_preserves_branch_claimed_by_pending_detached_cleanup() {
     assert!(fixture.staged.join("tracked").is_file());
     assert!(fixture.record.is_file());
 }
+
+#[cfg(unix)]
+#[test]
+fn branch_delete_allows_unrelated_missing_detached_checkout_with_pending_cleanup() {
+    let fixture = detached_replay_fixture();
+    git2::Repository::open(&fixture.staged).unwrap().set_head("refs/heads/feature").unwrap();
+    for path in [&fixture.record, &fixture.pointer] {
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        record["staging_identity"] = serde_json::json!([0, 0]);
+        std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+    }
+    let repo = &fixture.repo;
+    let tip = repo.refname_to_id("refs/heads/feature").unwrap();
+    repo.branch("unrelated", &repo.find_commit(tip).unwrap(), false).unwrap();
+    let checkout = fixture._checkout_root.path().join("unrelated");
+    repo.worktree("unrelated", &checkout, None).unwrap();
+    git2::Repository::open(&checkout).unwrap().set_head_detached(tip).unwrap();
+    std::fs::remove_dir_all(&checkout).unwrap();
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let worktrees = git_engine::list_worktrees(path).unwrap();
+    assert_eq!(worktrees.len(), 3);
+    assert_eq!(
+        worktrees.iter().filter(|worktree| worktree.unavailable_reason.is_some()).count(),
+        2
+    );
+    let record = std::fs::read(&fixture.record).unwrap();
+
+    let request = shared_types::BranchDeleteRequest {
+        branch_name: "unrelated".to_owned(),
+        force: true,
+        expected_tip_oid: Some(tip.to_string()),
+    };
+    git_engine::delete_branch(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .unwrap();
+
+    assert_eq!(
+        repo.find_branch("unrelated", git2::BranchType::Local).unwrap_err().code(),
+        git2::ErrorCode::NotFound
+    );
+    assert_eq!(repo.refname_to_id("refs/heads/feature").unwrap(), tip);
+    assert_eq!(std::fs::read(&fixture.record).unwrap(), record);
+    assert!(fixture.staged.join("tracked").is_file());
+    let intent = std::path::PathBuf::from(
+        fixture
+            .pointer
+            .to_str()
+            .unwrap()
+            .replace(TEST_JOURNAL_POINTER_PREFIX, TEST_STAGING_INTENT_PREFIX),
+    );
+    std::fs::write(&intent, b"{").unwrap();
+    repo.branch("unrelated", &repo.find_commit(tip).unwrap(), false).unwrap();
+    assert!(
+        git_engine::delete_branch(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited)
+            .is_err()
+    );
+    assert_eq!(repo.refname_to_id("refs/heads/unrelated").unwrap(), tip);
+}

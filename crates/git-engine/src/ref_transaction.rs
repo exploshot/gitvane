@@ -177,20 +177,29 @@ pub(crate) fn discard_local_check_reference(
     if !name.starts_with(crate::local_check_worktree::TEMP_REF_PREFIX) {
         return Err(SharedError::Validation { reason: CHANGED.to_owned() });
     }
-    let mut transaction = transaction(repo, environment, HOOK)?;
-    transaction.lock_ref(name)?;
-    match repo.find_reference(name) {
-        Ok(reference) if reference.target() == Some(expected) => {}
-        Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
-        Ok(_) => return Err(git_err(HOOK, Error::from_str(CHANGED))),
-        Err(error) => return Err(git_err(HOOK, error)),
-    }
-    transaction.remove(name)?;
-    transaction.inner.commit().map_err(|error| git_err(HOOK, error))?;
-    match repo.reflog_delete(name) {
+    let discard = |run_hook| {
+        let mut transaction = transaction(repo, environment, HOOK)?;
+        transaction.lock_ref(name)?;
+        match repo.find_reference(name) {
+            Ok(reference) if reference.target() == Some(expected) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
+            Ok(_) => return Err(git_err(HOOK, Error::from_str(CHANGED))),
+            Err(error) => return Err(git_err(HOOK, error)),
+        }
+        transaction.remove(name)?;
+        if run_hook {
+            return transaction.finish();
+        }
+        transaction.inner.commit().map_err(|error| git_err(HOOK, error))?;
+        match repo.reflog_delete(name) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+            Err(error) => Err(git_err(HOOK, error)),
+        }
+    };
+    match discard(true) {
         Ok(()) => Ok(()),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
-        Err(error) => Err(git_err(HOOK, error)),
+        Err(error) => Err(crate::worktrees::with_rollback(error, discard(false))),
     }
 }
 

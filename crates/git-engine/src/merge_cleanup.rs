@@ -2476,11 +2476,11 @@ impl MergeCleanupRecovery {
     ) -> Result<bool, Error> {
         let mut matched = false;
         for (scope, _) in &self.pending {
-            if !scope.validated {
-                return Ok(false);
-            }
-            if scope.checkout.as_deref() != Some(checkout) {
+            if scope.checkout.as_deref().is_some_and(|path| path != checkout) {
                 continue;
+            }
+            if !scope.validated || scope.checkout.is_none() {
+                return Ok(false);
             }
             let Some(claimed) = scope
                 .claimed_branch_ref

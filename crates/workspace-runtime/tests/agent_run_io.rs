@@ -258,6 +258,24 @@ async fn failed_run_masks_value_after_header_leaves_capture() {
 }
 
 #[tokio::test]
+async fn failed_run_masks_a_stderr_secret_split_by_the_tail_cut() {
+    const SECRET_SUFFIX: &str = "suffix-that-survives-the-raw-cut";
+    let later_line = "a".repeat(MAX_AGENT_RUN_TEXT_BYTES - SECRET_SUFFIX.len() - 1);
+    let output = validate_frames(vec![
+        stderr_frame(FIRST_SEQUENCE, b"Authorization: Digest opaque123"),
+        stderr_frame(SECOND_SEQUENCE, format!("{SECRET_SUFFIX}\n{later_line}").as_bytes()),
+        SessionEvent::Exited {
+            sequence: THIRD_SEQUENCE,
+            outcome: GuestExit::Code { code: FAILED_EXIT_CODE },
+        },
+    ])
+    .await
+    .expect("failed output remains readable");
+    assert_eq!(output.terminal(), RunTerminal::Failed);
+    assert_eq!(output.text().as_str(), format!("[redacted]\n{later_line}"));
+}
+
+#[tokio::test]
 async fn failed_run_fails_closed_on_credential_assembled_across_streams() {
     const EXPECTED_DROPPED_BYTES: u64 = 31;
     let output = validate_frames(vec![

@@ -7,17 +7,19 @@ use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::protocol::{HOST_NONCE_BYTES, MANIFEST_DIGEST_HEX_BYTES};
 use agents::microvm::session::{
     GatewayEgressRequest, GatewayFuture, MicroVmRunner, NativeGuestTransport, NativeSessionBackend,
-    SessionArtifactFiles, SessionArtifacts, SessionGateway, SessionServices, SqlSessionRecords,
-    SystemSessionClock,
+    ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionGateway, SessionServices,
+    SqlSessionRecords, SystemSessionClock,
 };
 use agents::{RepositoryLeaseFence, RepositoryLeasePermit, RunTransition};
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, Result};
 use shared_types::account_registry::AccountId;
+use shared_types::agent_bus::{BusPrincipalId, MailboxMode};
 use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::GuestArchitecture;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
@@ -59,6 +61,27 @@ impl SessionGateway for RefusingGateway {
 }
 
 fn with_guest_runner(fixture: &Fixture) -> RunServices {
+    let runner = guest_runner(
+        fixture,
+        [0; 32],
+        configured_resource_limits().expect("resource limits"),
+        SessionServices::new(
+            Arc::new(NativeSessionBackend),
+            Arc::new(SqlSessionRecords::new(Arc::clone(&fixture.store))),
+            Arc::new(RefusingGateway),
+            Arc::new(NativeGuestTransport::new()),
+            Arc::new(SystemSessionClock),
+        ),
+    );
+    fixture.services.clone().with_micro_vm_runner(Arc::new(runner))
+}
+
+pub(super) fn guest_runner(
+    fixture: &Fixture,
+    base_disk_sha256: [u8; 32],
+    limits: ResourceLimits,
+    sessions: SessionServices,
+) -> MicroVmRunner {
     let root = fixture._scratch.path().canonicalize().expect("scratch root");
     let artifacts = SessionArtifacts::new(
         SessionArtifactFiles {
@@ -68,31 +91,23 @@ fn with_guest_runner(fixture: &Fixture) -> RunServices {
             kernel_sha256: [0; 32],
             kernel_bytes: 1,
             base_disk: root.join("base"),
-            base_disk_sha256: [0; 32],
+            base_disk_sha256,
             base_disk_bytes: 1,
         },
         None,
         root.clone(),
     )
     .expect("session artifacts");
-    let sessions = SessionServices::new(
-        Arc::new(NativeSessionBackend),
-        Arc::new(SqlSessionRecords::new(Arc::clone(&fixture.store))),
-        Arc::new(RefusingGateway),
-        Arc::new(NativeGuestTransport::new()),
-        Arc::new(SystemSessionClock),
-    );
-    let runner = MicroVmRunner::new(
+    MicroVmRunner::new(
         GuestArchitecture::X86_64,
         "0".repeat(MANIFEST_DIGEST_HEX_BYTES),
         artifacts,
         ScratchRoot::new(root).expect("scratch root"),
-        configured_resource_limits().expect("resource limits"),
+        limits,
         1,
         sessions,
     )
-    .expect("micro VM runner");
-    fixture.services.clone().with_micro_vm_runner(Arc::new(runner))
+    .expect("micro VM runner")
 }
 
 fn hold_run_lease(
@@ -218,7 +233,7 @@ async fn waiting_run(fixture: &Fixture) -> store::AgentRunRecord {
     apply_transition(&fixture.store, &running, &wait).await
 }
 
-async fn stored(fixture: &Fixture, run_id: AgentRunId) -> store::AgentRunRecord {
+pub(super) async fn stored(fixture: &Fixture, run_id: AgentRunId) -> store::AgentRunRecord {
     fixture.store.get_agent_run(run_id).await.expect("stored run")
 }
 
@@ -439,4 +454,36 @@ async fn a_refusing_microvm_runner_never_falls_back_to_the_host() {
         .expect("isolation preflight");
     assert_eq!(preflight.backend, None);
     assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingModel));
+}
+
+#[tokio::test]
+async fn mailbox_mode_write_refuses_revoked_repository_without_change() {
+    let fixture = fixture().await;
+    let run_id = started_run(&fixture).await.record.run.run_id;
+    let fence = stored(&fixture, run_id).await.lease_fence.expect("run fence");
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    bus.register_gui_human().await.expect("human principal");
+    let bound = bus.bind_run(run_id, fence).await.expect("bound run");
+    let principal = BusPrincipalId(bound.principal_id);
+    fixture
+        .services
+        .set_run_bus_mailbox_mode(bus.clone(), run_id, principal.clone(), MailboxMode::Hold)
+        .await
+        .expect("granted mode write");
+    let before = bus.run_mailboxes(run_id).await.expect("mailboxes");
+    assert!(
+        before.iter().any(|mailbox| {
+            mailbox.principal_id == principal && mailbox.mode == MailboxMode::Hold
+        })
+    );
+    let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).expect("revoked grant"));
+    assert!(matches!(
+        fixture
+            .services
+            .set_run_bus_mailbox_mode(bus.clone(), run_id, principal, MailboxMode::Accept)
+            .await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    assert_eq!(bus.run_mailboxes(run_id).await.expect("unchanged mailboxes"), before);
 }

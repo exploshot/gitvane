@@ -19,6 +19,7 @@ use reqwest::{
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
     redirect::Policy,
 };
+use rustls::server::Acceptor;
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
@@ -48,14 +49,13 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
-const ANTIGRAVITY_HOSTS: [&str; 6] = [
-    "accounts.google.com",
+const ANTIGRAVITY_RUN_HOSTS: [&str; 4] = [
     "oauth2.googleapis.com",
     "daily-cloudcode-pa.googleapis.com",
     "cloudcode-pa.googleapis.com",
     "aicode.googleapis.com",
-    "www.googleapis.com",
 ];
+const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 2] = ["accounts.google.com", "www.googleapis.com"];
 const TUNNEL_STATUS: u16 = 200;
 const TUNNEL_PATH: &str = "/";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
@@ -166,7 +166,7 @@ pub enum EgressMethod {
 }
 
 pub fn model_host_methods(host: &str) -> Vec<EgressMethod> {
-    if ANTIGRAVITY_HOSTS.contains(&host) {
+    if ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host) {
         vec![EgressMethod::Connect]
     } else {
         vec![EgressMethod::Get, EgressMethod::Post]
@@ -449,7 +449,7 @@ pub async fn receive_upstream_websocket(
         .await
         .map_err(|_| refused())?
         .map_err(|_| refused())?;
-    let (sender, receiver) = relay_duplex(upgraded)?;
+    let (sender, receiver) = relay_duplex(upgraded, None)?;
     Ok(HttpResponse {
         status: WEBSOCKET_STATUS,
         location: None,
@@ -465,7 +465,7 @@ async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
     .await
     .map_err(|_| refused())?
     .map_err(|_| refused())?;
-    let (sender, receiver) = relay_duplex(connection)?;
+    let (sender, receiver) = relay_tunnel(connection, destination.tls_host())?;
     Ok(HttpResponse {
         status: TUNNEL_STATUS,
         location: None,
@@ -475,7 +475,50 @@ async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
 
 type DuplexChannels = (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Result<Option<Vec<u8>>>>);
 
-fn relay_duplex<S>(connection: S) -> Result<DuplexChannels>
+struct ServerNameGate {
+    host: String,
+    held: Vec<u8>,
+    acceptor: Acceptor,
+}
+
+impl ServerNameGate {
+    fn admit(&mut self, chunk: &[u8]) -> Result<bool> {
+        self.held.extend_from_slice(chunk);
+        let mut unread = chunk;
+        while !unread.is_empty() {
+            if self.acceptor.read_tls(&mut unread).map_err(|_| refused())? == 0 {
+                return Err(refused());
+            }
+            let Some(accepted) = self.acceptor.accept().map_err(|_| refused())? else {
+                continue;
+            };
+            let hello = accepted.client_hello();
+            return if hello.server_name().is_some_and(|name| name.eq_ignore_ascii_case(&self.host))
+            {
+                Ok(true)
+            } else {
+                Err(refused())
+            };
+        }
+        Ok(false)
+    }
+}
+
+pub fn relay_tunnel<S>(connection: S, host: &str) -> Result<DuplexChannels>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    relay_duplex(
+        connection,
+        Some(ServerNameGate {
+            host: host.to_owned(),
+            held: Vec::new(),
+            acceptor: Acceptor::default(),
+        }),
+    )
+}
+
+fn relay_duplex<S>(connection: S, mut gate: Option<ServerNameGate>) -> Result<DuplexChannels>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -510,7 +553,16 @@ where
                 {
                     return Err(refused());
                 }
-                tokio::time::timeout(timeout, write.write_all(&chunk))
+                let admitted = if let Some(opening) = gate.as_mut() {
+                    if !opening.admit(&chunk)? {
+                        continue;
+                    }
+                    std::mem::take(&mut opening.held)
+                } else {
+                    chunk
+                };
+                gate = None;
+                tokio::time::timeout(timeout, write.write_all(&admitted))
                     .await
                     .map_err(|_| refused())?
                     .map_err(|_| refused())?;
@@ -789,6 +841,34 @@ impl ProfileCredentials {
         Ok((policy, credentials))
     }
 
+    pub fn allow_antigravity_sign_in(
+        &mut self,
+        policy: &mut EgressPolicy,
+        account: &ModelAccountId,
+    ) -> Result<()> {
+        self.allow_model_hosts(policy, &ANTIGRAVITY_SIGN_IN_HOSTS, account, None)
+    }
+
+    fn allow_model_hosts(
+        &mut self,
+        policy: &mut EgressPolicy,
+        hosts: &[&'static str],
+        account: &ModelAccountId,
+        handle: Option<String>,
+    ) -> Result<()> {
+        for host in hosts.iter().copied() {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                policy.hosts.push(AllowedHost::new(host, model_host_methods(host))?);
+            }
+            self.model_entries.push(ModelCredential {
+                host,
+                account_id: account.as_str().to_owned(),
+                handle: handle.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn allow_model_account(
         &mut self,
         policy: &mut EgressPolicy,
@@ -803,23 +883,14 @@ impl ProfileCredentials {
                 AccountCredentialReference::SubscriptionProfile => &MODEL_CHATGPT_WORKSPACE_HOSTS,
                 _ => &[MODEL_OPENAI_HOST],
             },
-            AccountToolKind::Antigravity => &ANTIGRAVITY_HOSTS,
+            AccountToolKind::Antigravity => &ANTIGRAVITY_RUN_HOSTS,
         };
         let handle = match credential {
             AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
             AccountCredentialReference::SubscriptionProfile => None,
             AccountCredentialReference::Endpoint { .. } => return Err(refused()),
         };
-        for host in hosts.iter().copied() {
-            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy.hosts.push(AllowedHost::new(host, model_host_methods(host))?);
-            }
-            self.model_entries.push(ModelCredential {
-                host,
-                account_id: account.as_str().to_owned(),
-                handle: handle.clone(),
-            });
-        }
+        self.allow_model_hosts(policy, hosts, account, handle)?;
         if refreshable
             && tool == AccountToolKind::Codex
             && matches!(credential, AccountCredentialReference::SubscriptionProfile)

@@ -116,6 +116,13 @@ pub fn parse<'a>(
                 .filter(|artifact| !LATER_ARTIFACTS.contains(artifact))
                 .any(|artifact| !seen.contains(format!("{architecture}/{artifact}").as_str()))
         })
+        || LATER_ARTIFACTS.iter().any(|artifact| {
+            let pinned = architectures
+                .iter()
+                .filter(|architecture| seen.contains(format!("{architecture}/{artifact}").as_str()))
+                .count();
+            pinned != 0 && pinned != architectures.len()
+        })
     {
         return Err(PinParseError);
     }

@@ -152,7 +152,9 @@ pub enum ModelAccountCommand {
         #[arg(help = "Saved subscription account ID")]
         account_id: String,
     },
-    #[command(about = "Sign out of an Antigravity account and delete its stored sign-in")]
+    #[command(
+        about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections"
+    )]
     SignOut {
         #[arg(help = "Antigravity account ID")]
         account_id: String,

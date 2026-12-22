@@ -2,7 +2,7 @@ use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
     EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
     HttpResponse, HttpTransport, NoCredentials, PinnedDestination, PinnedHttpsTransport,
-    ProfileCredentials, Resolver, receive_upstream_websocket,
+    ProfileCredentials, Resolver, receive_upstream_websocket, relay_tunnel,
 };
 use providers::model_lanes::{ModelKeychain, ModelSecret};
 use reqwest::{
@@ -34,7 +34,11 @@ const CODEX_AUTH_HOST: &str = "auth.openai.com";
 const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
+const ANTIGRAVITY_TUNNEL_HOST: &str = "oauth2.googleapis.com";
 const ANTIGRAVITY_TUNNEL_URL: &str = "https://oauth2.googleapis.com/";
+const ANTIGRAVITY_SIGN_IN_URLS: [&str; 2] =
+    ["https://accounts.google.com/", "https://www.googleapis.com/"];
+const TUNNEL_BUFFER_BYTES: usize = 65_536;
 const TEST_MODEL_HANDLE: &str = "keychain:egress-test";
 const TEST_MODEL_SECRET: &[u8] = b"controlled-test-secret";
 
@@ -394,14 +398,17 @@ fn antigravity_tunnel_opens_only_for_its_account_and_the_pinned_hosts() {
         account_id: String::new(),
         headers: Vec::new(),
     };
-    let proxy = |account: &str| {
+    let proxy = |account: &str, sign_in: bool| {
         let account = AccountId::try_from(account.to_owned()).expect("account");
-        let (policy, _) =
+        let (mut policy, mut credentials) =
             ProfileCredentials::from_configuration(&[], &registry, Some(&account)).expect("policy");
+        if sign_in {
+            credentials.allow_antigravity_sign_in(&mut policy, &account).expect("sign-in hosts");
+        }
         EgressProxy::new(session('a'), policy).expect("proxy")
     };
     let id = session('a');
-    let (mut tunnel, nonce) = proxy(MODEL_ACCOUNT_ID);
+    let (mut tunnel, nonce) = proxy(MODEL_ACCOUNT_ID, false);
     let open = request(ANTIGRAVITY_TUNNEL_URL, EgressMethod::Connect);
     tunnel.authorize(&id, &nonce, &open, &resolver).expect("pinned host");
     for (url, method) in [
@@ -414,10 +421,77 @@ fn antigravity_tunnel_opens_only_for_its_account_and_the_pinned_hosts() {
     ] {
         assert_denied(tunnel.authorize(&id, &nonce, &request(url, method), &resolver));
     }
+    let (mut sign_in, sign_in_nonce) = proxy(MODEL_ACCOUNT_ID, true);
+    for url in ANTIGRAVITY_SIGN_IN_URLS {
+        let open = request(url, EgressMethod::Connect);
+        assert_denied(tunnel.authorize(&id, &nonce, &open, &resolver));
+        sign_in.authorize(&id, &sign_in_nonce, &open, &resolver).expect("sign-in host");
+    }
     let private = FakeResolver::new(&[PRIVATE_REBIND_ADDRESS]);
     assert_denied(tunnel.authorize(&id, &nonce, &open, &private));
-    let (mut other, other_nonce) = proxy(DISABLED_ACCOUNT_ID);
+    let (mut other, other_nonce) = proxy(DISABLED_ACCOUNT_ID, false);
     assert_denied(other.authorize(&id, &other_nonce, &open, &resolver));
+}
+
+struct HelloRecorder(Vec<u8>);
+
+impl Read for HelloRecorder {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Write for HelloRecorder {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn client_hello(host: &str, named: bool) -> Vec<u8> {
+    let connector = openssl::ssl::SslConnector::builder(openssl::ssl::SslMethod::tls())
+        .expect("connector")
+        .build();
+    let handshake = connector
+        .configure()
+        .expect("configuration")
+        .use_server_name_indication(named)
+        .connect(host, HelloRecorder(Vec::new()));
+    let Err(openssl::ssl::HandshakeError::WouldBlock(pending)) = handshake else {
+        panic!("the handshake must wait for the server");
+    };
+    pending.get_ref().0.clone()
+}
+
+#[tokio::test]
+async fn antigravity_tunnel_forwards_only_a_client_hello_for_the_pinned_host() {
+    for (host, named, admitted) in [
+        (ANTIGRAVITY_TUNNEL_HOST, true, true),
+        ("storage.googleapis.com", true, false),
+        (ANTIGRAVITY_TUNNEL_HOST, false, false),
+    ] {
+        let hello = client_hello(host, named);
+        assert!(!hello.is_empty());
+        let (near, mut far) = tokio::io::duplex(TUNNEL_BUFFER_BYTES);
+        let (sender, mut receiver) = relay_tunnel(near, ANTIGRAVITY_TUNNEL_HOST).expect("tunnel");
+        for part in hello.chunks(hello.len().div_ceil(2)) {
+            sender.send(part.to_vec()).await.expect("upload");
+        }
+        let mut forwarded = vec![0; hello.len()];
+        let read = tokio::io::AsyncReadExt::read_exact(&mut far, &mut forwarded).await;
+        if admitted {
+            read.expect("forwarded hello");
+            assert_eq!(forwarded, hello);
+        } else {
+            assert!(read.is_err());
+            assert!(forwarded.iter().all(|byte| *byte == 0));
+            assert_denied(receiver.recv().await.expect("refusal"));
+        }
+    }
 }
 
 #[tokio::test]

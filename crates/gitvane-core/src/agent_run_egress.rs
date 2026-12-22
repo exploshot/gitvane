@@ -64,6 +64,7 @@ pub struct ProviderSessionGateway {
     profile_store: Option<Arc<store::SqlStore>>,
     profile_root: Option<PathBuf>,
     injected_credentials: InjectedCredentials,
+    antigravity_sign_in: bool,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 }
@@ -118,9 +119,15 @@ impl ProviderSessionGateway {
             profile_store: None,
             profile_root: None,
             injected_credentials: InjectedCredentials::default(),
+            antigravity_sign_in: false,
             resolver,
             transport,
         }
+    }
+
+    pub fn for_antigravity_sign_in(mut self) -> Self {
+        self.antigravity_sign_in = true;
+        self
     }
 
     pub fn with_profile_root(mut self, profile_root: PathBuf) -> Self {
@@ -422,12 +429,15 @@ impl ProviderSessionGateway {
                             .as_ref()
                             .map(|root| (account.id.clone(), root.join(account.directory_name())))
                     });
-                let configured = ProfileCredentials::from_configuration(
+                let (mut policy, mut credentials) = ProfileCredentials::from_configuration(
                     &profiles.profiles,
                     &registry,
                     account_id,
                 )?;
-                (refresh_profile, configured)
+                if let Some(account) = account_id.filter(|_| self.antigravity_sign_in) {
+                    credentials.allow_antigravity_sign_in(&mut policy, account)?;
+                }
+                (refresh_profile, (policy, credentials))
             }
             EgressAccount::Injected(tool, account_id) => (
                 None,

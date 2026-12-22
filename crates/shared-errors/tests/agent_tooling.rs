@@ -37,7 +37,7 @@ fn agent_tooling_errors_expose_no_token_cli_event_or_mcp_payload() {
     }
 }
 
-const EXPECTED_STREAM_CAUSES: usize = 11;
+const EXPECTED_STREAM_CAUSES: usize = 12;
 const DIGEST_BYTE: u8 = 0xab;
 fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
     vec![
@@ -74,6 +74,7 @@ fn stream_causes() -> Vec<(AgentStreamRejection, &'static str)> {
             "stream ended without a terminal record",
         ),
         (AgentStreamRejection::SessionMissing, "no session"),
+        (AgentStreamRejection::BuiltInTool, "one of its own tools"),
         (AgentStreamRejection::ResumeWithoutLimit, "no account limit is pending"),
         (
             AgentStreamRejection::UnknownEvent {

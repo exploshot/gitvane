@@ -7,8 +7,8 @@ use agents::microvm::backend::{
     ANTIGRAVITY_ACCOUNT_DISK_BYTES, ANTIGRAVITY_PROGRAM_DISK_NAME, AntigravityDisks, GuestLayerDisk,
 };
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
-pub use providers::antigravity::ANTIGRAVITY_TERMS_URL;
 use providers::antigravity::antigravity_pin;
+pub use providers::antigravity::{ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL};
 use serde::Serialize;
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
@@ -109,11 +109,11 @@ fn account_disks(
     })
 }
 
-pub(crate) fn delete_account_disk(profile: &Path) -> Result<()> {
+pub(crate) fn account_disk(profile: &Path) -> Result<Option<AntigravityAccountDisk>> {
     if !profile.exists() {
-        return Ok(());
+        return Ok(None);
     }
-    AntigravityAccountDisk::lease(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?.delete()
+    AntigravityAccountDisk::lease(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES).map(Some)
 }
 
 pub async fn sign_out(
@@ -130,7 +130,10 @@ pub async fn sign_out(
             .iter()
             .find(|profile| profile.id == account && profile.tool == AccountToolKind::Antigravity)
             .ok_or(Error::ModelProviderLoginFailed)?;
-        delete_account_disk(&profile_root.join(profile.directory_name()))
+        match account_disk(&profile_root.join(profile.directory_name()))? {
+            Some(disk) => disk.delete(),
+            None => Ok(()),
+        }
     })
     .await
     .map_err(|_| Error::ModelProviderLoginFailed)?
@@ -226,7 +229,10 @@ impl SignIn {
         bundle
             .open_account_session(
                 Arc::clone(&self.store),
-                Arc::new(ProviderSessionGateway::configured(Arc::clone(&self.store))),
+                Arc::new(
+                    ProviderSessionGateway::configured(Arc::clone(&self.store))
+                        .for_antigravity_sign_in(),
+                ),
                 self.account.clone(),
                 self.launcher.clone(),
                 disks,

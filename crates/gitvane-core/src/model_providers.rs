@@ -363,19 +363,22 @@ fn mutate_prepared(
     expected_revision: String,
     mutation: AccountRegistryMutation,
 ) -> Result<PreparedSnapshot> {
+    let mut removed_disk = None;
     if let AccountRegistryMutation::Remove(account) = &mutation {
-        let (registry, revision) = store.load_configured_account_registry_revision()?;
+        let (registry, _) = store.load_configured_account_registry_revision()?;
         if let Some(profile) = registry
             .accounts()
             .iter()
             .find(|profile| &profile.id == account && profile.tool == AccountToolKind::Antigravity)
-            .filter(|_| revision == expected_revision)
         {
-            antigravity::delete_account_disk(&profile_root.join(profile.directory_name()))?;
+            removed_disk = antigravity::account_disk(&profile_root.join(profile.directory_name()))?;
         }
     }
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
+    if let Some(disk) = removed_disk {
+        disk.delete()?;
+    }
     prepare_applied_mutation(store, profile_root, &registry, revision)
 }
 
@@ -658,11 +661,12 @@ pub fn agent_setup_gaps(
     registry: &AccountRegistry,
     status: &AgentSettingsStatus,
 ) -> Vec<AgentSetupGap> {
-    let provider = registry.accounts().iter().any(|account| account.enabled);
+    let provider = registry
+        .accounts()
+        .iter()
+        .any(|account| account.enabled && account.tool != AccountToolKind::Antigravity);
     let guest = status.effective_backend == Some(IsolationClass::MicroVm);
-    let agent =
-        [status.codex_installed, status.claude_code_installed, status.antigravity_installed]
-            .contains(&Some(true));
+    let agent = [status.codex_installed, status.claude_code_installed].contains(&Some(true));
     [
         (!provider).then_some(AgentSetupGap::ModelProvider),
         (!guest).then_some(AgentSetupGap::GuestImage),

@@ -38,6 +38,12 @@ const BUNDLE_GUIDANCE: &str = "Read conflictBundleFile using mcp__gitvane_confli
 const CODEX_PROGRAM: &str = "/bin/codex";
 pub(crate) const ANTIGRAVITY_PROGRAM: &str = "/bin/agy";
 pub(crate) const ANTIGRAVITY_MCP_KEY: &str = "GITVANE_ANTIGRAVITY_MCP";
+const ANTIGRAVITY_UNKNOWN_RECORD: &str = "antigravity.unknown";
+const ANTIGRAVITY_MCP_PREFIX: &str = "mcp";
+const ANTIGRAVITY_MCP_SEPARATORS: [char; 2] = ['_', '/'];
+const ANTIGRAVITY_MCP_SERVERS: [&str; 2] = ["gitvane_conflict_bundle", "gitvane"];
+const ANTIGRAVITY_MCP_ACCESS_TOOLS: [&str; 3] =
+    ["call_mcp_tool", "list_resources", "read_resource"];
 const ANTIGRAVITY_SOURCE: &str = "antigravity";
 const ANTIGRAVITY_SUCCESS: &str = "SUCCESS";
 const ANTIGRAVITY_LIMIT_CODE: &str = "rate_limit_exceeded";
@@ -156,7 +162,8 @@ fn record_type(value: &Value) -> Result<&str> {
         return Ok(match event {
             "init" => "antigravity.init",
             "result" => "antigravity.result",
-            _ => "antigravity.step_update",
+            "step_update" => "antigravity.step_update",
+            _ => ANTIGRAVITY_UNKNOWN_RECORD,
         });
     }
     field(value, AgentStreamRecord::Unclassified, AgentStreamField::Type)
@@ -544,6 +551,34 @@ pub fn antigravity_reply(value: &Value) -> Result<Option<(bool, String)>> {
     Ok(Some((antigravity_success(result)?, response.to_owned())))
 }
 
+fn antigravity_tool(step: &Value, name: &str) -> Result<Option<AgentStreamEvent>> {
+    let bare = name
+        .strip_prefix(ANTIGRAVITY_MCP_PREFIX)
+        .map_or(name, |rest| rest.trim_start_matches(ANTIGRAVITY_MCP_SEPARATORS));
+    for server in ANTIGRAVITY_MCP_SERVERS {
+        if let Some(tool) =
+            bare.strip_prefix(server).and_then(|rest| rest.strip_prefix(ANTIGRAVITY_MCP_SEPARATORS))
+        {
+            return tool_use(server, tool.trim_start_matches(ANTIGRAVITY_MCP_SEPARATORS)).map(Some);
+        }
+    }
+    let info = step.get("tool_info");
+    if ANTIGRAVITY_MCP_ACCESS_TOOLS.contains(&name) {
+        let parameter = |key: &str| info?.get("parameters")?.get(key)?.as_str();
+        match (parameter("ServerName"), parameter("ToolName")) {
+            (None, None) => return tool_use(ANTIGRAVITY_SOURCE, name).map(Some),
+            (Some(server), Some(tool)) if ANTIGRAVITY_MCP_SERVERS.contains(&server) => {
+                return tool_use(server, tool).map(Some);
+            }
+            _ => {}
+        }
+    }
+    if info.and_then(|info| info.get("error")).is_some_and(|error| !error.is_null()) {
+        return Ok(None);
+    }
+    Err(stream_rejected(AgentStreamRejection::BuiltInTool))
+}
+
 fn antigravity_record(
     model_id: &ModelField,
     bytes: &[u8],
@@ -569,12 +604,7 @@ fn antigravity_record(
                 return Ok((Vec::new(), None));
             }
             let name = field(step, record, AgentStreamField::ToolName)?;
-            let name = name.trim_start_matches("mcp__");
-            let event = match name.split_once("__").or_else(|| name.split_once('/')) {
-                Some((server, tool)) => tool_use(server, tool)?,
-                None => tool_use(ANTIGRAVITY_SOURCE, name)?,
-            };
-            Ok((vec![event], None))
+            Ok((antigravity_tool(step, name)?.into_iter().collect(), None))
         }
         AgentStreamRecord::AntigravityResult => {
             let result = antigravity_result(&value)?;

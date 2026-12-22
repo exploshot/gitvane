@@ -210,6 +210,8 @@ pub const AGENT_RUN_FAILURE_INVALID_REQUEST: &str = "Invalid request";
 pub const AGENT_RUN_FAILURE_VALIDATION: &str = "Validation failed";
 pub const AGENT_RUN_FAILURE_OUTPUT_UNREAD: &str = "Output was never read";
 pub const AGENT_RUN_FAILURE_OUTPUT_INVALID: &str = "Output rejected";
+pub const AGENT_RUN_FAILURE_BUILT_IN_TOOL: &str =
+    "Antigravity used one of its own tools, which GitVane does not allow";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_CONFIGURATION: &str = "Environment configuration invalid";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_SETUP: &str = "Environment setup failed";
 pub const AGENT_RUN_FAILURE_ENVIRONMENT_LAYER: &str = "Environment layer unavailable";

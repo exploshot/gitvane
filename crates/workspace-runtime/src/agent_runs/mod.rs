@@ -41,8 +41,8 @@ use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
-    AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite, MicroVmRefusal,
-    MicroVmStage, Result,
+    AgentStreamRejection, AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite,
+    MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 

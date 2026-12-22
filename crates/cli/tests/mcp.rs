@@ -7,6 +7,7 @@ use gitvane_cli::{
     mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_REQUEST_ID_BYTES, MCP_OUTPUT_BUDGET_BYTES},
 };
 use serde_json::{Value, json};
+use shared_types::flow::{FlowNodeType, FlowPackage};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -1837,4 +1838,59 @@ fn mcp_lease_take_refuses_a_nested_lease_take() {
         assert!(message.contains("must not nest"), "{message}");
     }
     assert_no_lease(&fixture.path);
+}
+
+#[tokio::test]
+async fn mcp_refuses_to_start_or_resume_a_flow_that_runs_antigravity() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("antigravity-flow-data");
+    let sql = store::open_app_sql_store(&root).expect("flow store");
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    definition.id = "antigravity-flow".to_owned();
+    let node = definition
+        .nodes
+        .iter_mut()
+        .find(|node| node.kind == FlowNodeType::AgentsRun)
+        .expect("agent step");
+    node.settings.provider = Some(workspace_runtime::flows::FLOW_AGENT_ANTIGRAVITY.to_owned());
+    sql.create_flow(definition.clone()).await.expect("flow");
+    workspace_runtime::flow_library::save_version(&sql, definition.id.clone())
+        .await
+        .expect("version");
+    let execution_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let package = FlowPackage {
+        repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+        title: "Antigravity".to_owned(),
+        brief: "Review the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+        multiplan_approval: None,
+    };
+    let execution = workspace_runtime::flow_execution::start(
+        execution_id.clone(),
+        1,
+        definition.clone(),
+        package.clone(),
+        1,
+    )
+    .expect("execution");
+    sql.create_flow_execution(execution).await.expect("saved execution");
+    sql.close().await.expect("closed store");
+    drop(sql);
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let package = serde_json::to_string(&package).expect("package");
+    let start = json!({"id": definition.id, "version": 1, "package": package});
+    let resume = json!({"id": execution_id, "revision": 0});
+    for (id, name, arguments) in [
+        (4350, "flow.start", start.clone()),
+        (4351, "flow.run.start", start),
+        (4352, "flow.run.resume", resume),
+    ] {
+        let reply = call_tool(&mut server, id, name, arguments);
+        let envelope = &reply["result"]["structuredContent"];
+        assert_failure(envelope, "validation", "invalid_input");
+        let message = envelope["message"].as_str().expect("message");
+        assert!(message.contains("cannot choose Antigravity"), "{name}: {reply}");
+    }
 }

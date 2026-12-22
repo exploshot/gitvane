@@ -1,3 +1,4 @@
+mod antigravity_account_migration;
 mod bus_thread_index_migration;
 mod committer;
 mod compaction;

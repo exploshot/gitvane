@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use gpui::SharedString;
-use shared_errors::{Error, Result};
+use shared_errors::{
+    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
+};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
@@ -279,6 +281,18 @@ pub fn failure_line(failure: &RunFailure) -> String {
             );
         }
         RunFailure::OutputUnread => copy::AGENT_RUN_FAILURE_OUTPUT_UNREAD,
+        RunFailure::OutputInvalid { cause }
+            if matches!(
+                &**cause,
+                AgentRunOutputInvalidCause::CliRecordRejected {
+                    rejection: AgentToolingRejection::StreamRejected {
+                        cause: AgentStreamRejection::BuiltInTool
+                    }
+                }
+            ) =>
+        {
+            copy::AGENT_RUN_FAILURE_BUILT_IN_TOOL
+        }
         RunFailure::OutputInvalid { .. } => copy::AGENT_RUN_FAILURE_OUTPUT_INVALID,
         RunFailure::EnvironmentConfigurationInvalid
         | RunFailure::EnvironmentConfigurationVersion => {

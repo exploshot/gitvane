@@ -1071,6 +1071,9 @@ impl MessageCentre {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if action.busy(cx) {
+            return;
+        }
         let Some((jobs, job)) = action.job.clone() else {
             action.run(window, cx);
             return self.dismiss_toast(id, cx);

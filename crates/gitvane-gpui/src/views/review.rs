@@ -2350,7 +2350,7 @@ impl ReviewView {
     }
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.pending_jump = None;
+        let waiting = matches!(self.pending_jump.take(), Some(PendingJump::Thread(_)));
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
@@ -2374,13 +2374,14 @@ impl ReviewView {
                     let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
                     jump_to_row(&self.scroll, &heights, row);
                 }
-                if self.model.selected() != selected {
+                let moved = self.model.selected() != selected;
+                if moved {
                     self.dismiss_ticket(cx);
                     self.load_local_diff(cx);
                     self.follow_selection(cx);
-                    if row.is_none() && self.model.local_diff_request().is_some() {
-                        self.pending_jump = Some(PendingJump::Thread(index));
-                    }
+                }
+                if (moved || waiting) && self.model.local_diff_request().is_some() {
+                    self.pending_jump = Some(PendingJump::Thread(index));
                 }
                 self.show_thread_in_side_pane(index);
             }

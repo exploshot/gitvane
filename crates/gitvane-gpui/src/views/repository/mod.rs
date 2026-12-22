@@ -3924,7 +3924,12 @@ impl RepositoryView {
         let current = self.path.to_string_lossy();
         self.recents
             .iter()
-            .filter(|row| term_matches(term, &[row.title.as_str(), row.display_path.as_str()]))
+            .filter(|row| {
+                term_matches(
+                    term,
+                    &[row.title.as_str(), row.display_path.as_str(), row.path.as_str()],
+                )
+            })
             .map(|row| SwitcherEntry {
                 glyph: IconName::Folder,
                 title: row.title.clone().into(),

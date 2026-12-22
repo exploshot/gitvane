@@ -20,7 +20,8 @@ test = false
 
 [dependencies]
 companion-client = { workspace = true }
-iroh = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 uniffi = { version = "=0.33.0", features = ["tokio"] }

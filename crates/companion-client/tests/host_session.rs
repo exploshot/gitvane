@@ -4,9 +4,8 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use companion_client::{
     CompanionClient, ConnectionState, DeviceId, DeviceKey, KeyVault, PairedHost, PairingLink,
-    PendingPairing, pair,
 };
-use gitvane_core::companion::{CompanionHost, PairingStage, revoke_companion};
+use gitvane_core::companion::{CompanionHost, DeviceRoutesSource, PairingStage, revoke_companion};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::TeamDocumentEndpoint;
@@ -39,6 +38,10 @@ fn device_key() -> DeviceKey {
     DeviceKey::load_or_create_marked(&MemoryVault(Mutex::new(None))).unwrap().0
 }
 
+fn phone_bytes(key: &DeviceKey) -> [u8; 32] {
+    *key.secret_bytes()
+}
+
 struct Desktop {
     _directory: tempfile::TempDir,
     repository: tempfile::TempDir,
@@ -65,20 +68,23 @@ async fn desktop() -> Desktop {
     );
     session.open_repository(repository.path().to_path_buf()).await.unwrap();
     let providers = ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli).unwrap();
+    let key = device_key();
+    let endpoint = Arc::new(TeamDocumentEndpoint::bind(&key, None).await.unwrap());
+    let port = endpoint.bound_sockets().first().unwrap().port();
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let node = key.device_id();
+    let routes: DeviceRoutesSource =
+        Arc::new(move || Box::pin(async move { Ok((node, None, vec![address])) }));
     let host = Arc::new(CompanionHost::new(
         session,
         Arc::new(|| Err(Error::Validation { reason: "no run host".to_owned() })),
         Arc::new(providers),
+        routes,
     ));
-    let key = device_key();
-    let endpoint = Arc::new(TeamDocumentEndpoint::bind(&key, None).await.unwrap());
-    let port = endpoint.bound_sockets().first().unwrap().port();
     let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&host);
     endpoint.accept_companions(Arc::clone(&service)).await;
     let served = Arc::clone(&endpoint);
     tokio::spawn(async move { served.serve_companions(service).await });
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let node = key.device_id();
     Desktop { _directory: directory, repository, store, host, endpoint, node, address }
 }
 
@@ -141,21 +147,27 @@ impl Computer {
     fn stored_host(&self) -> PairedHost {
         PairedHost {
             node: self.desktop.node.to_hex(),
-            name: "Computer".to_owned(),
             relay: None,
             addresses: vec![self.desktop.address],
         }
     }
 }
 
-async fn scan(key: &DeviceKey, link: PairingLink) -> Result<PendingPairing> {
-    pair(key, link, PHONE.to_owned()).await
+fn link_host(link: &PairingLink) -> PairedHost {
+    PairedHost {
+        node: link.node.clone(),
+        relay: link.relay.clone(),
+        addresses: link.addresses.clone(),
+    }
 }
 
 async fn reach(client: &CompanionClient, wanted: ConnectionState) {
-    let mut state = client.state();
-    while state != wanted {
-        state = client.next_state(state).await.unwrap();
+    loop {
+        match client.next_state().await {
+            Some(state) if state == wanted => return,
+            Some(_) => continue,
+            None => panic!("connection closed while waiting for {wanted:?}"),
+        }
     }
 }
 
@@ -170,15 +182,23 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
     let key = device_key();
 
     let (link, shown) = computer.offer().await;
-    let pending = scan(&key, link).await.unwrap();
+    let client = CompanionClient::new(phone_bytes(&key), link_host(&link)).unwrap();
+    client.pair(link.secret.clone(), PHONE.to_owned()).await.unwrap();
     let phone = computer.waiting(&shown).await;
     assert_eq!(phone.fingerprint, key.device_id().fingerprint());
-    let (confirmed, paired) = tokio::join!(host.confirm_pairing(&phone.id), pending.confirmed());
+    let (confirmed, paired) =
+        tokio::join!(host.confirm_pairing(&phone.id), client.pairing_answer());
     confirmed.unwrap();
     let paired = paired.unwrap();
     assert!(paired.capabilities.is_empty());
 
-    let client = CompanionClient::connect(&key, paired.host, 0).await.unwrap();
+    client.start();
+    reach(&client, ConnectionState::Connected).await;
+
+    let device = client.next_address().await.unwrap();
+    assert_eq!(device.capabilities, paired.capabilities);
+    assert!(!device.addresses.is_empty());
+
     let repositories = client.repositories().await.unwrap();
     assert_eq!(repositories.len(), 1);
     let name = repository.path().file_name().unwrap().to_str().unwrap();
@@ -187,24 +207,26 @@ async fn a_confirmed_phone_reads_and_acts_until_it_is_revoked() {
     assert_eq!(status.files.len(), 1);
     assert_eq!(status.files[0].path, "notes.txt");
     refused(client.status("other".to_owned()).await, CompanionRejection::RepositoryUnknown);
+    refused(client.pending_tool_calls().await, CompanionRejection::CapabilityMissing);
 
     let run_id = AgentRunId::generate().unwrap();
     let cancel = CompanionAction::CancelRun { run_id, revision: 1 };
-    let mut kept = Vec::new();
-    for _ in 0..2 {
-        let denied = client.act(cancel.clone(), |sequence| {
-            kept.push(sequence);
-            Ok(())
-        });
-        refused(denied.await, CompanionRejection::CapabilityMissing);
+    let kept = [1_u64, 2_u64];
+    for sequence in kept {
+        refused(client.act(sequence, cancel.clone()).await, CompanionRejection::CapabilityMissing);
     }
-    assert!(kept[0] < kept[1]);
     let actions = client.actions().await.unwrap();
     let mut logged: Vec<_> = actions.iter().map(|record| record.sequence).collect();
     logged.sort_unstable();
     assert_eq!(logged, kept);
     let failed = |outcome: &CompanionOutcome| matches!(outcome, CompanionOutcome::Failed { .. });
     assert!(actions.iter().all(|record| failed(&record.outcome)));
+
+    let watch = client.watch_run(AgentRunId::generate().unwrap()).await.unwrap();
+    assert!(client.next_run_event(watch).await.is_err());
+    assert_eq!(client.next_run_event(watch).await.unwrap(), None);
+    client.end_watch(watch);
+    assert_eq!(client.next_run_event(watch).await.unwrap(), None);
 
     revoke_companion(store, &phone.id).unwrap();
     reach(&client, ConnectionState::NotPaired).await;
@@ -217,18 +239,22 @@ async fn a_declined_phone_a_false_computer_and_an_unknown_phone_are_refused() {
     let key = device_key();
 
     let (link, shown) = computer.offer().await;
-    let pending = scan(&key, link).await.unwrap();
+    let declined = CompanionClient::new(phone_bytes(&key), link_host(&link)).unwrap();
+    declined.pair(link.secret.clone(), PHONE.to_owned()).await.unwrap();
     let phone = computer.waiting(&shown).await;
     computer.desktop.host.decline_pairing(&phone.id).unwrap();
-    refused(pending.confirmed().await, CompanionRejection::PairingRefused);
+    refused(declined.pairing_answer().await, CompanionRejection::PairingRefused);
 
-    let (mut link, _shown) = computer.offer().await;
-    link.node = device_key().device_id().to_hex();
-    let elsewhere = scan(&key, link).await.err().unwrap();
-    assert!(matches!(elsewhere, Error::Transport { cause: TransportCause::HostKey, .. }));
+    let (mut elsewhere_link, _shown) = computer.offer().await;
+    elsewhere_link.node = device_key().device_id().to_hex();
+    let elsewhere = CompanionClient::new(phone_bytes(&key), link_host(&elsewhere_link)).unwrap();
+    let error =
+        elsewhere.pair(elsewhere_link.secret.clone(), PHONE.to_owned()).await.err().unwrap();
+    assert!(matches!(error, Error::Transport { cause: TransportCause::HostKey, .. }));
 
-    let client = CompanionClient::connect(&key, computer.stored_host(), 0).await.unwrap();
-    reach(&client, ConnectionState::NotPaired).await;
+    let unknown = CompanionClient::new(phone_bytes(&key), computer.stored_host()).unwrap();
+    unknown.start();
+    reach(&unknown, ConnectionState::NotPaired).await;
     assert!(store::list_companion_devices(&computer.desktop.store).unwrap().is_empty());
 }
 
@@ -237,40 +263,41 @@ async fn a_computer_that_stops_answering_is_noticed_and_reached_again() {
     let computer = Computer::start().await;
     let key = device_key();
     let stored = computer.remember(&key);
-    let client = CompanionClient::connect(&key, stored, 0).await.unwrap();
+    let client = CompanionClient::new(phone_bytes(&key), stored).unwrap();
+    client.start();
     reach(&client, ConnectionState::Connected).await;
 
     let thaw = computer.freeze();
-    let lost = client.next_state(ConnectionState::Connected).await.unwrap();
-    assert!(matches!(lost, ConnectionState::Reconnecting | ConnectionState::Offline));
+    let lost = client.next_state().await.unwrap();
+    assert!(matches!(lost, ConnectionState::Silent | ConnectionState::Unreachable));
     drop(thaw);
-    client.resume().await.unwrap();
     reach(&client, ConnectionState::Connected).await;
     assert_eq!(client.repositories().await.unwrap().len(), 1);
 
-    client.suspend().await.unwrap();
-    assert_eq!(client.state(), ConnectionState::Offline);
-    let asleep = client.repositories().await.err().unwrap();
-    assert!(matches!(asleep, Error::Transport { cause: TransportCause::Unreachable, .. }));
-    client.resume().await.unwrap();
+    client.suspend();
+    refused(client.repositories().await, CompanionRejection::NotConnected);
+    client.resume();
+    reach(&client, ConnectionState::Connected).await;
     assert_eq!(client.repositories().await.unwrap().len(), 1);
+
+    client.close();
+    assert_eq!(client.next_state().await, None);
+    assert_eq!(client.next_address().await, None);
 }
 
 #[tokio::test]
-async fn a_computer_whose_store_fails_is_unavailable_and_stays_paired() {
+async fn a_computer_whose_store_closes_is_marked_host_failed() {
     let computer = Computer::start().await;
     let key = device_key();
     let stored = computer.remember(&key);
-    let client = CompanionClient::connect(&key, stored, 0).await.unwrap();
+    let client = CompanionClient::new(phone_bytes(&key), stored).unwrap();
+    client.start();
     reach(&client, ConnectionState::Connected).await;
 
     computer.desktop.store.close().await.unwrap();
-    let failed = client.next_state(ConnectionState::Connected).await.unwrap();
-    assert_eq!(failed, ConnectionState::Unavailable);
-    refused(client.repositories().await, CompanionRejection::HostUnavailable);
-
-    client.resume().await.unwrap();
-    refused(client.repositories().await, CompanionRejection::HostUnavailable);
+    let failed = client.next_state().await.unwrap();
+    assert_eq!(failed, ConnectionState::HostFailed);
+    refused(client.repositories().await, CompanionRejection::NotConnected);
 }
 
 #[test]

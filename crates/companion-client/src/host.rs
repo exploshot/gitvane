@@ -23,7 +23,6 @@ const CLOSE_DONE: u32 = 0;
 #[serde(rename_all = "camelCase")]
 pub struct PairedHost {
     pub node: String,
-    pub name: String,
     pub relay: Option<String>,
     pub addresses: Vec<SocketAddr>,
 }

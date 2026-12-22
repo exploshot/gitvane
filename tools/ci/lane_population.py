@@ -238,7 +238,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
     'store/owned_remote_data': '39af403ebf9faa6cc73eb47f5801758622c4291927a8cbdea1a84230b9799bf9',
-    'companion-client/host_session': '0a361f01098bf0432ea2e406d645941f3be56fb82fac0f317e0af684585eecf9',
+    'companion-client/host_session': '69cb7cea32756347e0d057445573d30c9bc9ed806175abca4d0b0249a2b42350',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
     'agents': 'c6b664ac24bf2351c98cd852fcbcb7b6fd342c4d95fe44a597aea59fe9071fdd',

@@ -1437,6 +1437,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "companion-client-ffi"
+version = "0.1.0"
+dependencies = [
+ "companion-client",
+ "shared-errors",
+ "shared-types",
+ "thiserror",
+ "tokio",
+ "uniffi",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

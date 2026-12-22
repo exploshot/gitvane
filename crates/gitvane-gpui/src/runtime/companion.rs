@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gitvane_core::companion::{CompanionHost, PairingStage};
+use gitvane_core::companion::{CompanionHost, DeviceRoutesSource, PairingStage};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::companion_iroh::CompanionService;
@@ -33,7 +33,16 @@ impl CompanionRuntime {
         let store = session.store();
         let (runs, owner) = (Arc::clone(&repositories.run_services), Arc::clone(&session));
         let runs = Arc::new(move || resolve_run_services(&runs, &owner));
-        let host = CompanionHost::new(session, runs, providers);
+        let routes_source = Arc::clone(&documents);
+        let routes: DeviceRoutesSource = Arc::new(move || {
+            let documents = Arc::clone(&routes_source);
+            Box::pin(async move {
+                let (endpoint, own) = documents.endpoint().await?;
+                let (relay, addresses) = endpoint.companion_routes().await;
+                Ok((own, relay, addresses))
+            })
+        });
+        let host = CompanionHost::new(session, runs, providers, routes);
         Self { store, documents, host: Arc::new(host) }
     }
 

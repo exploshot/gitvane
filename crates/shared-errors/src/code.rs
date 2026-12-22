@@ -425,6 +425,7 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,
     Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable } => "multiplan_timestamp_unavailable", Unavailable,
     Error::Companion { reason: CompanionRejection::NotPaired } => "companion_not_paired", Refused,
+    Error::Companion { reason: CompanionRejection::NotConnected } => "companion_not_connected", Unavailable,
     Error::Companion { reason: CompanionRejection::PairingRefused } => "companion_pairing_refused", Refused,
     Error::Companion { reason: CompanionRejection::DeviceLimit } => "companion_device_limit", Refused,
     Error::Companion { reason: CompanionRejection::CapabilityMissing } => "companion_capability_missing", Refused,

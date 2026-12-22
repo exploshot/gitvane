@@ -46,6 +46,7 @@ impl CompanionClient {
 
     pub fn start(&self);
     pub async fn next_state(&self) -> Option<ConnectionState>;
+    pub async fn next_address(&self) -> Option<CompanionDeviceInfo>;
     pub fn suspend(&self);
     pub fn resume(&self);
     pub fn close(&self);
@@ -70,6 +71,11 @@ impl CompanionClient {
 pub struct ComputerAddress { pub node: String, pub relay: Option<String>, pub addresses: Vec<String> }
 #[derive(uniffi::Record)]
 pub struct PairedComputer { pub host: String, pub capabilities: Vec<CompanionCapability> }
+#[derive(uniffi::Record)]
+pub struct CompanionDeviceInfo {
+    pub host: String, pub capabilities: Vec<CompanionCapability>,
+    pub relay: Option<String>, pub addresses: Vec<String>,
+}
 #[derive(uniffi::Enum)]
 pub enum ConnectionState { Connecting, Connected, Silent, Unreachable, Busy, HostFailed, NotPaired }
 #[derive(uniffi::Enum)]
@@ -99,6 +105,12 @@ Rules the Swift side relies on:
   is missing after sending.
 - `next_run_event` gives `None` when the host ends the stream and after `end_watch`, also to a caller
   that waits already: Swift does not cancel Rust futures.
+- Every successful connect sends a `Device` request itself and offers the newest reply through
+  `next_address`, which behaves like `next_state`: it blocks until the first successful connect, then
+  gives the newest `CompanionDeviceInfo` on every later address or capability change, and `None` after
+  `close`. The library already dials the newest address for its own next reconnect; the app stores what
+  `next_address` gives it so a later pairing code is seeded with it. The node id never changes: the
+  remote id must stay equal to `address.node`, so losing every address still needs a new pairing code.
 - `Refused.code` is the code of the host, unchanged.
 - `pending_tool_calls` gives `argument_sha256`, `arguments` and `hidden_characters` unchanged: the app sends
   the hash back as it came. `CompanionToolCall.tool` is the wire name (`commit_proposal`).
@@ -108,7 +120,9 @@ The other records and enums are those of `Shared/Boundary/CompanionTypes.swift`,
 `CompanionReview.updated_at` as `updated_at_seconds` (it is in seconds, all others in milliseconds),
 `CompanionActionRecord` without `device`, `fingerprint` and `name`, and `FlowExecutionState`,
 `PrQueryState`, `PrReviewDecision`, `DiffFileStatus` as `ApprovalState` (the three waiting states;
-any other is `MalformedReply`), `ReviewState`, `ReviewDecision`, `FileChange`.
+any other is `MalformedReply`), `ReviewState`, `ReviewDecision`, `FileChange`. `CompanionDeviceInfo` is
+new on both sides: it mirrors `shared_types::companion::CompanionDeviceInfo`, the reply to a `Device`
+request any paired phone may send, revealing only that phone's own capabilities.
 `uniffi.toml` needs `generate_codable_conformance = true`: the app stores the last known state.
 
 To link it: add the framework and the generated Swift file, delete `CompanionTypes.swift`, write
@@ -142,8 +156,4 @@ is not linked, and the C code of `ring` compiles with the open Darwin headers th
 
 ## Open in the protocol
 
-- No request tells the phone its present rights. The app shows the rights of the pairing answer and what
-  later actions showed, with their date. A request `device` with `host` and `capabilities` would fix it.
-- The addresses in the pairing code go stale when the computer gets a new one. Without a relay the phone
-  then has to be paired again, unless the library finds the computer by itself.
 - Nothing wakes the phone: approvals are seen when the app is open.

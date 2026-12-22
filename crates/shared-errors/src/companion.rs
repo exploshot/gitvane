@@ -4,6 +4,8 @@
 pub enum CompanionRejection {
     #[error("this device is not paired with GitVane")]
     NotPaired,
+    #[error("no connection to the computer is open now")]
+    NotConnected,
     #[error("the pairing code is wrong, expired or already used")]
     PairingRefused,
     #[error("too many companion devices are paired; revoke one first")]

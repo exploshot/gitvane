@@ -11,6 +11,13 @@ struct PairedComputer: Hashable, Codable, Sendable {
     var capabilities: [CompanionCapability]
 }
 
+struct CompanionDeviceInfo: Hashable, Codable, Sendable {
+    var host: String
+    var capabilities: [CompanionCapability]
+    var relay: String?
+    var addresses: [String]
+}
+
 enum ConnectionState: Hashable, Codable, Sendable {
     case connecting
     case connected

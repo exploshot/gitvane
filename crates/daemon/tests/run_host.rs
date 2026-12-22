@@ -3,7 +3,7 @@
 use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
 use gitvane_core::agent_run_setup::build_local_run_services;
-use gitvane_core::companion::{CompanionHost, allow_companion};
+use gitvane_core::companion::{CompanionHost, DeviceRoutesSource, allow_companion};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::run_host::{self, RunHost, RunOwners};
 use providers::companion_iroh::CompanionService;
@@ -262,10 +262,13 @@ async fn a_phone_watches_and_cancels(data: &Path, linked: &Path, run: &AgentRun)
     let services =
         build_local_run_services(Arc::clone(&store), scope, scheduler, Ok(None), None).unwrap();
     let providers = ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli).unwrap();
+    let routes: DeviceRoutesSource =
+        Arc::new(|| Box::pin(async { Err(Error::Validation { reason: "no routes".to_owned() }) }));
     let host = CompanionHost::new(
         Arc::new(session),
         Arc::new(move || Ok(Arc::clone(&services))),
         Arc::new(providers),
+        routes,
     );
     let phone = DeviceId::from_bytes([1; 32]);
     let device = CompanionDevice {

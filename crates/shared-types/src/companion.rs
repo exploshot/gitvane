@@ -80,6 +80,27 @@ pub struct CompanionDevice {
     pub capabilities: BTreeSet<CompanionCapability>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDeviceInfo {
+    pub host: String,
+    pub capabilities: BTreeSet<CompanionCapability>,
+    pub relay: Option<String>,
+    pub addresses: Vec<SocketAddr>,
+}
+
+pub fn bounded_host_addresses(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    addresses
+        .into_iter()
+        .filter(|address| !address.ip().is_loopback())
+        .take(MAX_PAIRING_ADDRESSES)
+        .collect()
+}
+
+pub fn valid_relay_scheme(relay: &str) -> bool {
+    Url::parse(relay).is_ok_and(|url| PAIRING_RELAY_SCHEMES.contains(&url.scheme()))
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionRequest {
@@ -92,6 +113,7 @@ pub enum CompanionRequest {
     ReviewSummary { repository: String, number: u64 },
     Approvals,
     PendingToolCalls,
+    Device,
     WatchRun { run_id: AgentRunId },
     Actions,
     Act { sequence: u64, action: CompanionAction },
@@ -172,6 +194,7 @@ pub enum CompanionReply {
     ReviewSummary { summary: CompanionReviewSummary },
     Approvals { approvals: Vec<CompanionApproval> },
     PendingToolCalls { calls: Vec<CompanionToolCall> },
+    Device { device: CompanionDeviceInfo },
     Actions { actions: Vec<CompanionActionRecord> },
     Run { run: CompanionRun },
     Step { step: CompanionRunStep },
@@ -383,9 +406,7 @@ impl PairingLink {
                 return Err(invalid());
             }
         }
-        let relayed = relay.as_deref().is_none_or(|relay| {
-            Url::parse(relay).is_ok_and(|relay| PAIRING_RELAY_SCHEMES.contains(&relay.scheme()))
-        });
+        let relayed = relay.as_deref().is_none_or(valid_relay_scheme);
         if !relayed
             || addresses.len() > MAX_PAIRING_ADDRESSES
             || (relay.is_none() && addresses.is_empty())

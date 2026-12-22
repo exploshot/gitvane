@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::companion::{
-    CompanionHost, PairingStage, PhoneRegistration, allow_companion, pairing_code, revoke_companion,
+    CompanionHost, DeviceRoutesSource, PairingStage, PhoneRegistration, allow_companion,
+    pairing_code, revoke_companion,
 };
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -287,12 +288,22 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
     let session =
         DashboardSession::open_admitted(Arc::clone(&store), local.scope(), local.mutation_gate())?;
     let runs = Arc::new(move || services.clone());
-    let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers));
-    let account = Arc::new(GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?);
     let key = local_device(&local_key_vault())?;
     let (endpoint, _) =
         bind_team_endpoint(&key, || Ok(Vec::new()), None, store, crate::BUILD_ACCOUNT_RELAY_URL)
             .await?;
+    let endpoint = Arc::new(endpoint);
+    let own = key.device_id();
+    let routes_endpoint = Arc::clone(&endpoint);
+    let routes: DeviceRoutesSource = Arc::new(move || {
+        let endpoint = Arc::clone(&routes_endpoint);
+        Box::pin(async move {
+            let (relay, addresses) = endpoint.companion_routes().await;
+            Ok((own, relay, addresses))
+        })
+    });
+    let host = Arc::new(CompanionHost::new(Arc::new(session), runs, providers, routes));
+    let account = Arc::new(GitVaneAccountRelay::from_environment(crate::BUILD_ACCOUNT_RELAY_URL)?);
     let served = async {
         if pair {
             let (relay, addresses) = endpoint.companion_routes().await;

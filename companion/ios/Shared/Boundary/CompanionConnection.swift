@@ -6,6 +6,7 @@ protocol CompanionConnection: AnyObject, Sendable {
 
     func start()
     func nextState() async -> ConnectionState?
+    func nextAddress() async -> CompanionDeviceInfo?
     func suspend()
     func resume()
     func close()

@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
-use gitvane_core::companion::{CompanionHost, PairingStage, allow_companion, revoke_companion};
+use gitvane_core::companion::{
+    CompanionHost, DeviceRoutesSource, PairingStage, allow_companion, revoke_companion,
+};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -86,8 +88,13 @@ fn desktop_with(providers: impl FnOnce(Arc<SqlStore>) -> ProviderEnvironment) ->
         Arc::clone(&session),
         Arc::new(|| Err(Error::Validation { reason: "no run host".to_owned() })),
         Arc::new(providers(Arc::clone(&store))),
+        no_routes(),
     );
     Desktop { _directory: directory, store, session, host }
+}
+
+fn no_routes() -> DeviceRoutesSource {
+    Arc::new(|| Box::pin(async { Err(Error::Validation { reason: "no routes".to_owned() }) }))
 }
 
 fn offer(host: &CompanionHost) -> (PairingLink, PairingStage) {
@@ -355,6 +362,57 @@ async fn shown_calls(host: &CompanionHost, phone: DeviceId) -> Vec<CompanionTool
     }
 }
 
+#[tokio::test]
+async fn a_paired_phone_reads_its_own_rights_and_the_computers_address() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let session = Arc::new(
+        DashboardSession::open(
+            Arc::clone(&store),
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+        )
+        .unwrap(),
+    );
+    let relay = "https://relay.example".to_owned();
+    let address = SocketAddr::from(([10, 0, 0, 2], 4433));
+    let own = DeviceId::from_bytes([9; 32]);
+    let routes: DeviceRoutesSource = {
+        let relay = relay.clone();
+        Arc::new(move || {
+            let relay = relay.clone();
+            Box::pin(async move { Ok((own, Some(relay), vec![address])) })
+        })
+    };
+    let providers = ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::Cli).unwrap();
+    let host = CompanionHost::new(
+        Arc::clone(&session),
+        Arc::new(|| Err(Error::Validation { reason: "no run host".to_owned() })),
+        Arc::new(providers),
+        routes,
+    );
+    let phone = DeviceId::from_bytes([3; 32]);
+    let (link, scan) = offer(&host);
+    let (answered, ()) = tokio::join!(ask(&host, phone, pair(&link.secret)), async {
+        let waiting = waiting(&host, &scan).await;
+        host.confirm_pairing(&waiting.id).await.unwrap();
+    });
+    answered.unwrap();
+    allow_companion(&store, &phone.to_hex(), CompanionCapability::SubmitReviews, true).unwrap();
+
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    host.answer(phone, CompanionRequest::Device, replies).await.unwrap();
+    match queued.recv().await {
+        Some(CompanionReply::Device { device }) => {
+            assert_eq!(device.host, format!("GitVane {}", own.fingerprint()));
+            assert_eq!(device.relay.as_deref(), Some(relay.as_str()));
+            assert_eq!(device.addresses, vec![address]);
+            assert_eq!(device.capabilities, BTreeSet::from([CompanionCapability::SubmitReviews]),);
+        }
+        reply => panic!("no device info: {reply:?}"),
+    }
+}
+
 fn files_naming(directory: &Path, text: &str) -> (usize, usize) {
     let (mut files, mut naming) = (0, 0);
     for entry in std::fs::read_dir(directory).unwrap() {
@@ -383,6 +441,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
         Arc::clone(session),
         Arc::new(move || Ok(Arc::clone(&runs))),
         Arc::new(ProviderEnvironment::from_store(Arc::clone(store), SpendCaller::Cli).unwrap()),
+        no_routes(),
     );
     let device = phone.to_hex();
     let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();

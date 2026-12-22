@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity};
+use gpui::{AnyElement, App, Context, Div, Entity, Window};
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
@@ -15,7 +15,8 @@ use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
     RepositorySettingsTab,
 };
-use crate::organisms::{account_connect, tracker_connect, tracker_group};
+use crate::molecules::DialogFocus;
+use crate::organisms::{account_connect, account_dialog, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
 use crate::views::{PullRequestPanel, SpacesView};
 use gpui_base::v_flex;
@@ -38,6 +39,7 @@ impl FollowUps for SetupFollowUps {
 
 pub(super) struct IntegrationsState {
     form: AccountForm,
+    focus: DialogFocus,
     backend: Option<ManagedBackend>,
     spaces: Option<Entity<SpacesView>>,
     pub(super) remaining: Option<TrackerConnection>,
@@ -45,9 +47,10 @@ pub(super) struct IntegrationsState {
 }
 
 impl IntegrationsState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(cx: &mut App) -> Self {
         Self {
             form: AccountForm::default(),
+            focus: DialogFocus::new(cx),
             backend: None,
             spaces: None,
             remaining: None,
@@ -122,14 +125,13 @@ impl RepositoryView {
         let generation = self.integrations.detection_generation;
         let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
         self.spawn_guarded_settings_read(
-            copy::JOB_LOADING_TRACKER_BINDINGS,
+            copy::JOB_DETECTING_TRACKER_BINDINGS,
             copy::TRACKER_BINDINGS_LOAD_FAILED,
             detecting,
             stored(RepositorySettingsModel::set_detected),
             move |view| view.integrations.detection_generation != generation,
             cx,
         );
-        self.resolve_picture_origin(cx);
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
@@ -149,6 +151,7 @@ impl RepositoryView {
         };
         self.load_tracker_connections(&backend, cx);
         self.load_tracker_bindings(&backend, false, cx);
+        self.resolve_picture_origin(cx);
     }
 
     fn integrations_backend(
@@ -176,6 +179,32 @@ impl RepositoryView {
         editing.map(|connection_id| (backend, connection_id))
     }
 
+    fn integration_handler(cx: &mut Context<Self>) -> ActionHandler<AccountAction> {
+        let entity = cx.entity();
+        Rc::new(move |action, cx: &mut App| {
+            entity.update(cx, |view, cx| view.integration_action(action, cx))
+        })
+    }
+
+    pub(super) fn account_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = self.integrations.form.is_open();
+        self.integrations.focus.follow(open, window, cx);
+        open.then(|| {
+            let on_action = Self::integration_handler(cx);
+            account_dialog(
+                &self.integrations.form,
+                None,
+                true,
+                &self.integrations.focus.trap,
+                &on_action,
+            )
+        })
+    }
+
     pub(super) fn integrations_sections(
         &self,
         first_index: usize,
@@ -183,31 +212,23 @@ impl RepositoryView {
     ) -> Option<Div> {
         self.integrations.backend.as_ref()?;
         (self.settings.tab() == Some(RepositorySettingsTab::Integrations)).then(|| {
-            let entity = cx.entity();
-            let on_action: ActionHandler<AccountAction> = Rc::new(move |action, cx: &mut App| {
-                entity.update(cx, |view, cx| view.integration_action(action, cx))
-            });
+            let on_action = Self::integration_handler(cx);
             let space_link = self
                 .integrations
                 .spaces
                 .as_ref()
                 .zip(self.space_path())
                 .and_then(|(spaces, path)| SpacesView::link_group(spaces, path, cx));
-            let form = &self.integrations.form;
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
                 first_index,
                 &self.settings_handler(cx),
             );
+            let remaining = self.leftover_credentials_pending();
+            let openers = &self.integrations.focus.openers;
             v_flex()
-                .child(tracker_connect(
-                    form,
-                    trackers,
-                    true,
-                    self.leftover_credentials_pending(),
-                    &on_action,
-                ))
-                .child(account_connect(form, form.visible(false), None, [], &on_action))
+                .child(tracker_connect(trackers, remaining, (openers, cx), &on_action))
+                .child(account_connect([], (openers, cx), &on_action))
                 .children(space_link)
         })
     }
@@ -215,13 +236,11 @@ impl RepositoryView {
     fn integration_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
         let form = &mut self.integrations.form;
         match action {
-            AccountAction::Toggle => form.toggle(form.visible(false)),
             AccountAction::SetMenu(menu) => form.set_menu(menu),
             AccountAction::PickKind(kind) => form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => form.pick_deployment(deployment),
             AccountAction::PickTokenKind(kind) => form.pick_token_kind(kind),
-            AccountAction::CancelEdit => form.close(),
-            AccountAction::ConnectTracker => form.connect_tracker(),
+            AccountAction::Close => form.close(),
             AccountAction::BindPrefixes => self.bind_prefixes(cx),
             AccountAction::ClearPrefixes => self.clear_prefixes(cx),
             AccountAction::Edit(field, text) => form.set_text(field, text),

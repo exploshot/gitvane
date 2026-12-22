@@ -84,6 +84,7 @@ EVIDENCE_LOCK_NAME = 'gate.evidence.lock'
 RAW_LOG_NAME = 'gate.raw.log'
 LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
 LEASE_UNAVAILABLE_STATUS = 75
+LEASE_LOST_STATUS = 76
 LEASE_OFF = '0'
 LEASE_PROFILE_FAST = 'verify-fast'
 LEASE_REPOSITORY = 'exploshot/next-git-gui'
@@ -383,6 +384,11 @@ def lease_exec(args):
     if status == LEASE_UNAVAILABLE_STATUS:
         invalidate_verification(args.goal, log, 'No engine leased; verification not run')
         print(f'gate-lease: no engine leased for {args.goal}; unverified, not retrying',
+              file=sys.stderr)
+    if status == LEASE_LOST_STATUS:
+        # the client exits 76 also when the command had finished before the loss was noticed: evidence it wrote is void
+        invalidate_verification(args.goal, log, 'Engine lease lost during verification; verification not trusted')
+        print(f'gate-lease: engine lease lost during {args.goal}; unverified, not retrying',
               file=sys.stderr)
     return status
 
@@ -1236,6 +1242,9 @@ def run(args):
                 pass_fds = getattr(args, 'pass_fds', ())
                 environment = getattr(args, 'environment', None) or os.environ
                 command = module_command_slots(args.command, environment)
+                header = lease_header(environment) if command is not args.command else None
+                if header:
+                    print(header, file=sys.stderr, flush=True)
                 process = start_child(command, stdout=subprocess.PIPE,
                                       stderr=stderr, cwd=getattr(args, 'cwd', None),
                                       env=getattr(args, 'environment', None), pass_fds=pass_fds,
@@ -1644,6 +1653,25 @@ def module_command_slots(command, environment):
     return [*command[:index], ENGINE_SLOTS_OPTION + slots, *memory_options, *leased_options, *command[index:]]
 
 
+ENGINE_NAME_VARIABLE = 'DAGGER_ENGINE_NAME'
+ENGINE_NAME_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,100}')
+GIBIBYTE = 1024 ** 3
+
+
+def lease_header(environment):
+    """One log line naming the leased engine, its slots and memory budget; only gate.py's own output, never an argument
+    or variable of the Dagger module (it would enter the cache keys). No token, URL or environment dump."""
+    if not environment.get(LEASE_ENGINE_ID_VARIABLE):
+        return None
+    name = environment.get(ENGINE_NAME_VARIABLE, '')
+    slots = environment.get(ENGINE_SLOTS_VARIABLE, '')
+    memory = environment.get(ENGINE_MEMORY_VARIABLE, '')
+    return (f'gate-lease: engine={name if ENGINE_NAME_PATTERN.fullmatch(name) else "unknown"} '
+            f'slots={slots if ENGINE_SLOTS_PATTERN.fullmatch(slots) else "unknown"} '
+            f'memory_bytes={memory if ENGINE_SLOTS_PATTERN.fullmatch(memory) else "unknown"}'
+            + (f' ({int(memory) / GIBIBYTE:.1f} GiB per lease)' if ENGINE_SLOTS_PATTERN.fullmatch(memory) else ''))
+
+
 def dagger_call(args):
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     try:
@@ -1798,6 +1826,14 @@ def record_cache_state(raw, status):
         print(f'verify: cache state not recorded ({error})', file=sys.stderr)
 
 
+def reject_git_above_temp_root():
+    root = Path(tempfile.gettempdir()).resolve()
+    for candidate in (root, *root.parents):
+        marker = candidate / '.git'
+        if os.path.lexists(marker):
+            raise ValueError(f'{marker} exists: Dagger would take {candidate} as the module context and the random gate source directory name would enter the cache volume namespace, so every gate would start with empty caches; remove it or set TMPDIR to a directory outside any repository')
+
+
 def verify_revision(args, finish_preparation):
     stamp = Path(args.stamp)
     log = Path(args.log)
@@ -1829,6 +1865,12 @@ def verify_revision(args, finish_preparation):
         print(f'verify: {error}', file=sys.stderr)
         return 1
 
+    try:
+        reject_git_above_temp_root()
+    except ValueError as error:
+        verdict(log, RED, str(error))
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
     raw_cleared = False
     try:
         with tempfile.TemporaryDirectory(prefix='gitvane-gate-source-') as temporary:

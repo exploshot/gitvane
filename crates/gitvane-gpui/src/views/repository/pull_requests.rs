@@ -218,6 +218,9 @@ impl RepositoryView {
     }
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if self.open_deferred && self.pull_requests_untouched() && self.settings.tab().is_none() {
+            return;
+        }
         self.resolve_picture_origin(cx);
         self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
         if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
@@ -533,7 +536,7 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.pr_views(connection_id);
-        self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_REPO_VIEWS, loading, cx, move |view, outcome, cx| {
             if view.repository_pull_requests.admits(generation) {
                 match outcome {
                     Ok(loaded) => {
@@ -590,9 +593,7 @@ impl RepositoryView {
 
     pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
         self.repository_pull_requests.preview_mut().request(number);
-        if self.repository_pull_requests.body().is_none()
-            && !self.repository_pull_requests.is_loading()
-        {
+        if self.pull_requests_untouched() {
             self.load_repository_pull_requests(false, cx);
         }
         self.start_requested_preview(cx);

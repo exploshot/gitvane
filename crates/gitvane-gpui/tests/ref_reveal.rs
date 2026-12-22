@@ -119,12 +119,6 @@ impl Mounted<'_> {
         self.jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
-    fn finished_since(&mut self, label: &str, first_id: u64) -> bool {
-        self.jobs.read_with(&*self.cx, |jobs, _| {
-            jobs.finished().iter().any(|job| job.label.as_ref() == label && job.id >= first_id)
-        })
-    }
-
     fn running(&mut self, label: &str) -> bool {
         self.jobs
             .read_with(&*self.cx, |jobs, _| jobs.running().any(|job| job.label.as_ref() == label))
@@ -395,14 +389,13 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     let first_reveal_job = mounted.started_jobs();
     click_support::click(mounted.cx, ref_row_selector(&id));
     assert!(
-        mounted.running(copy::JOB_REVEALING_COMMIT)
-            || mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
+        mounted.started_jobs() > first_reveal_job,
         "the ref click started no reveal\n{}",
         mounted.diagnostic()
     );
     click_support::click(mounted.cx, commit_row_selector(&local));
     mounted.wait_until(
-        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
         "the slow reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");

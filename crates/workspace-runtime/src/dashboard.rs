@@ -3,7 +3,7 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use futures_util::stream::{self, StreamExt};
@@ -448,7 +448,8 @@ impl DashboardRow {
     }
 
     pub fn needs_regrant(&self) -> bool {
-        !self.is_remote() && matches!(self.state, RowState::Unavailable(_))
+        !self.is_remote()
+            && matches!(&self.state, RowState::Unavailable(reason) if *reason != UnavailableReason::NotChecked)
     }
 }
 
@@ -544,12 +545,16 @@ pub fn distinct_entries(entries: Vec<RecentRepositoryEntry>) -> Vec<RecentReposi
     entries.into_iter().filter(|entry| seen.insert(entry.path.clone())).collect()
 }
 
+fn unread_state(previous: Option<RepositoryReport>) -> RowState {
+    match previous {
+        Some(report) => RowState::Stale { report, cause: StaleCause::Interrupted },
+        None => RowState::Unavailable(UnavailableReason::NotChecked),
+    }
+}
+
 fn settle_interrupted(state: &mut RowState) {
     let settled = match state {
-        RowState::Loading { previous } => match previous.take() {
-            Some(report) => RowState::Stale { report, cause: StaleCause::Interrupted },
-            None => RowState::Unavailable(UnavailableReason::NotChecked),
-        },
+        RowState::Loading { previous } => unread_state(previous.take()),
         RowState::Ready(_)
         | RowState::Stale { .. }
         | RowState::Unavailable(_)
@@ -563,7 +568,9 @@ fn initial_state(entry: &RecentRepositoryEntry, previous: Option<&RowState>) -> 
         return remote_state(entry);
     }
     match previous {
-        Some(state @ RowState::Unavailable(_)) => state.clone(),
+        Some(state @ RowState::Unavailable(reason)) if *reason != UnavailableReason::NotChecked => {
+            state.clone()
+        }
         _ => RowState::Loading { previous: previous.and_then(RowState::report).cloned() },
     }
 }
@@ -657,9 +664,9 @@ pub async fn evaluate_local(
     source: &dyn DashboardSource,
     policy: RetryPolicy,
     entry: &RecentRepositoryEntry,
-    grants: &GrantIndex,
-    restoration: &GrantRestoration,
+    (grants, restoration): (&GrantIndex, &GrantRestoration),
     previous: Option<RepositoryReport>,
+    shown: bool,
 ) -> RowState {
     let path = entry.path.as_str();
     match retry_transient(policy, move || source.probe(path.to_owned())).await {
@@ -675,6 +682,7 @@ pub async fn evaluate_local(
         return RowState::Unavailable(reason);
     }
     match grants.access(path) {
+        RepositoryAccess::Granted if !shown => unread_state(previous),
         RepositoryAccess::Granted => read_repository(source, policy, path, previous).await,
         RepositoryAccess::NotGranted => ungranted_state(restoration, path, previous),
         RepositoryAccess::Unavailable(failure) => {
@@ -701,6 +709,7 @@ struct Control {
 struct ServiceInner {
     source: Arc<dyn DashboardSource>,
     policy: DashboardPolicy,
+    shown: AtomicBool,
     snapshot: watch::Sender<DashboardSnapshot>,
     control: Mutex<Control>,
     next_stamp: AtomicU64,
@@ -808,12 +817,20 @@ impl ServiceInner {
         let restoration = &restoration;
         let grants = &grants;
         let deadline = self.policy.row_deadline;
+        let shown = self.shown.load(Ordering::Acquire);
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
                 let stamp = self.stamp();
                 let state = match tokio::time::timeout(
                     deadline,
-                    evaluate_local(source, retry, &entry, grants, restoration, report.clone()),
+                    evaluate_local(
+                        source,
+                        retry,
+                        &entry,
+                        (grants, restoration),
+                        report.clone(),
+                        shown,
+                    ),
                 )
                 .await
                 {
@@ -868,6 +885,7 @@ impl DashboardService {
             inner: Arc::new(ServiceInner {
                 source,
                 policy,
+                shown: AtomicBool::new(true),
                 snapshot,
                 control: Mutex::new(Control::default()),
                 next_stamp: AtomicU64::new(0),
@@ -883,6 +901,10 @@ impl DashboardService {
 
     pub fn snapshot(&self) -> DashboardSnapshot {
         self.inner.snapshot.borrow().clone()
+    }
+
+    pub fn set_shown(&self, shown: bool) {
+        self.inner.shown.store(shown, Ordering::Release);
     }
 
     pub async fn activate(&self) -> RefreshRequest {
@@ -939,7 +961,8 @@ impl DashboardService {
             return false;
         };
         let restoration = source.restoration();
-        let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
+        let state =
+            evaluate_local(source, retry, &entry, (&grants, &restoration), previous, true).await;
         self.inner.apply_row(generation, stamp, path, state)
     }
 

@@ -1318,7 +1318,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/lease-memory-sizing.test.mjs'])
       .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip', '--changed-paths', CHANGED_PATHS_FILE])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])

@@ -11,6 +11,7 @@ import tomllib
 import time
 
 from cargo_cache_freshness import LOCK as CONTENT_LOCK, MANIFEST as CONTENT_MANIFEST, read_manifest
+import cargo_units
 from cargo_progress import run_build
 
 SOURCE_ROOTS = (
@@ -469,7 +470,7 @@ def cli_integration_requires_helper(arguments):
     return CLI_PACKAGE in packages and CLI_INTEGRATION_TARGET in tests
 
 
-def report_artifacts(command, target):
+def report_artifacts(command, target, tracker=None):
     pending = b''
 
     def report_line(line):
@@ -480,6 +481,8 @@ def report_artifacts(command, target):
             return
         if not isinstance(message, dict):
             raise ValueError('Cargo progress message must be a JSON object')
+        if tracker is not None:
+            tracker.observe_line(line.encode())
         if message.get('reason') == 'compiler-artifact':
             artifact = message.get('target')
             if not isinstance(artifact, dict) or not isinstance(artifact.get('name'), str):
@@ -500,6 +503,44 @@ def report_artifacts(command, target):
     finally:
         if pending:
             report_line(pending.decode(errors='replace'))
+
+
+def tee_stdout(tracker):
+    """run_build keywords that pass cargo's stdout through byte for byte and feed the tracker."""
+    pending = b''
+
+    def tee(chunk):
+        nonlocal pending
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        *lines, pending = (pending + chunk).split(b'\n')
+        for raw in lines:
+            tracker.observe_line(raw)
+    return {'output': tee, 'merge_stderr': False}
+
+
+def prepare_units(arguments, root, target, scope, local_packages, digests, needs_clean, trace):
+    """Return a tracker, or None. Markers are consumed here whatever happens next."""
+    directory = target / cargo_units.DIRECTORY
+    try:
+        if not needs_clean or not cargo_units.supported(arguments):
+            cargo_units.purge(directory)
+            return None
+        rustc = subprocess.run(['rustc', '-vV'], capture_output=True, text=True, check=True).stdout
+        context = cargo_units.key_context(
+            scope, arguments[0], source_digest(root, ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml']), rustc)
+        packages = {}
+        for package in local_packages:
+            spec = f"{package['name']}@{package['version']}"
+            packages[package['id']] = (spec, digests[spec], Path(package['manifest_path']).parent)
+        return cargo_units.prepare(directory, arguments, root, packages, context)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        trace('units_unavailable', error=type(error).__name__)
+        try:
+            cargo_units.purge(directory)
+        except OSError:
+            pass
+        return None
 
 
 def run_test_command(arguments, trace, cargo_started):
@@ -686,7 +727,16 @@ def compile_snapshot(arguments):
         dirty_by_scope[scope] = packages_to_clean
         write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
 
-        if needs_clean:
+        tracker = prepare_units(arguments, root, target, scope, local_packages,
+                                current_package_digests, needs_clean, trace)
+        # NGG-4143: the journal keeps every candidate as dirty; only packages without
+        # a finished marker for each of their units are cleaned.
+        kept = [spec for spec in packages_to_clean if tracker is not None and tracker.finished(spec)]
+        if kept:
+            trace('kept_finished', packages=kept)
+            packages_to_clean = [spec for spec in packages_to_clean if spec not in kept]
+
+        if needs_clean and packages_to_clean:
             clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
             package_names = {
                 f"{package['name']}@{package['version']}": package['name']
@@ -712,20 +762,23 @@ def compile_snapshot(arguments):
         trace('cargo_start', command=arguments[0])
         artifact_pass = artifact_command(arguments)
         if artifact_pass is not None:
-            report_artifacts(artifact_pass, target)
+            report_artifacts(artifact_pass, target, tracker)
             trace('cargo_artifact_done', command=arguments[0],
                   compile_elapsed_s=round(time.monotonic() - cargo_started, 3))
         execution_started = time.monotonic()
+        teeing = (artifact_pass is None and tracker is not None
+                  and cargo_units.message_format_is_json(arguments))
         if arguments[0] == 'test' and '--no-run' not in arguments:
             run_test_command(arguments, trace, cargo_started)
-        elif artifact_pass is not None:
-            run_build(['cargo', *arguments], target)
+        elif artifact_pass is not None or teeing:
+            run_build(['cargo', *arguments], target, **(tee_stdout(tracker) if teeing else {}))
         else:
             subprocess.run(['cargo', *arguments], check=True)
         trace('cargo_done', command=arguments[0],
               command_elapsed_s=round(time.monotonic() - execution_started, 3),
               build_elapsed_s=round(time.monotonic() - cargo_started, 3))
 
+        cargo_units.purge(target / cargo_units.DIRECTORY)
         dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
 
         last_success = {key: value for key, value in last_success.items() if value.get('source') == current}

@@ -103,7 +103,7 @@ mod tab_strip;
 mod working_tree;
 mod worktrees_modal;
 
-pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
+pub use account_connect::{account_connect, account_dialog, tracker_connect, tracker_empty_line};
 pub use agent_bus_panel::agent_bus_panel;
 pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
 pub use agent_map::agent_map;

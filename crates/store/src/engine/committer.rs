@@ -79,7 +79,7 @@ fn run(
     metrics: &EngineMetrics,
     peers: Option<&PeerEnrollment>,
 ) -> Result<(), Error> {
-    let mut peer_outcome = Ok(());
+    let mut peer_outcome = peers.map_or(Ok(()), |enrollment| enrollment.announced.clone());
     let mut publish_outcome = Ok(());
     while let Ok(first) = inbox.recv() {
         let batch = collect_batch(first, inbox, limits);

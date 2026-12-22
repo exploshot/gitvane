@@ -41,6 +41,8 @@ if triple:
 if profile != 'dev':
     artifact = artifact / profile
 artifact = artifact / 'artifact'
+if '--unit-graph' in args:
+    sys.exit(1)
 with (root / 'calls.jsonl').open('a') as log:
     log.write(json.dumps(args) + '\\n')
 if args[0] == 'metadata':

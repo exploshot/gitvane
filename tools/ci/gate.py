@@ -1242,6 +1242,9 @@ def run(args):
                 pass_fds = getattr(args, 'pass_fds', ())
                 environment = getattr(args, 'environment', None) or os.environ
                 command = module_command_slots(args.command, environment)
+                header = lease_header(environment) if command is not args.command else None
+                if header:
+                    print(header, file=sys.stderr, flush=True)
                 process = start_child(command, stdout=subprocess.PIPE,
                                       stderr=stderr, cwd=getattr(args, 'cwd', None),
                                       env=getattr(args, 'environment', None), pass_fds=pass_fds,
@@ -1648,6 +1651,25 @@ def module_command_slots(command, environment):
     memory_options = [ENGINE_MEMORY_OPTION + memory] if memory else []
     leased_options = [ENGINE_LEASED_OPTION] if leased else []
     return [*command[:index], ENGINE_SLOTS_OPTION + slots, *memory_options, *leased_options, *command[index:]]
+
+
+ENGINE_NAME_VARIABLE = 'DAGGER_ENGINE_NAME'
+ENGINE_NAME_PATTERN = re.compile(r'[A-Za-z0-9._-]{1,100}')
+GIBIBYTE = 1024 ** 3
+
+
+def lease_header(environment):
+    """One log line naming the leased engine, its slots and memory budget; only gate.py's own output, never an argument
+    or variable of the Dagger module (it would enter the cache keys). No token, URL or environment dump."""
+    if not environment.get(LEASE_ENGINE_ID_VARIABLE):
+        return None
+    name = environment.get(ENGINE_NAME_VARIABLE, '')
+    slots = environment.get(ENGINE_SLOTS_VARIABLE, '')
+    memory = environment.get(ENGINE_MEMORY_VARIABLE, '')
+    return (f'gate-lease: engine={name if ENGINE_NAME_PATTERN.fullmatch(name) else "unknown"} '
+            f'slots={slots if ENGINE_SLOTS_PATTERN.fullmatch(slots) else "unknown"} '
+            f'memory_bytes={memory if ENGINE_SLOTS_PATTERN.fullmatch(memory) else "unknown"}'
+            + (f' ({int(memory) / GIBIBYTE:.1f} GiB per lease)' if ENGINE_SLOTS_PATTERN.fullmatch(memory) else ''))
 
 
 def dagger_call(args):

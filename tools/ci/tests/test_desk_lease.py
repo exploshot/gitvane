@@ -169,6 +169,32 @@ class DeskLeaseExec(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs['env'][gate.LEASE_ACTIVE_VARIABLE], '1')
 
 
+class LeaseHeader(unittest.TestCase):
+    LEASED = {'DAGGER_ENGINE_ID': 'engine-7', 'DAGGER_ENGINE_NAME': 'engine-7', 'DAGGER_ENGINE_SLOTS': '3',
+              'DAGGER_ENGINE_MEMORY_BYTES': str(8 * 1024 ** 3), 'DAGGER_BROKER_URL': 'http://broker.invalid:9',
+              'DAGGER_BROKER_TOKEN': 'secret-token-value', 'DAGGER_BROKER_TOKEN_FILE': '/secret/path',
+              '_EXPERIMENTAL_DAGGER_RUNNER_HOST': 'tcp://203.0.113.9:8080'}
+
+    def test_names_engine_slots_and_memory_and_nothing_else(self):
+        line = gate.lease_header(self.LEASED)
+        self.assertEqual(line, f'gate-lease: engine=engine-7 slots=3 memory_bytes={8 * 1024 ** 3} (8.0 GiB per lease)')
+        for secret in ('secret-token-value', '/secret/path', 'broker.invalid', '203.0.113.9'):
+            self.assertNotIn(secret, line)
+
+    def test_no_header_without_a_lease(self):
+        self.assertIsNone(gate.lease_header({'DAGGER_ENGINE_SLOTS': '1'}))
+
+    def test_malformed_values_are_shown_as_unknown_not_echoed(self):
+        line = gate.lease_header({**self.LEASED, 'DAGGER_ENGINE_NAME': 'bad name;rm', 'DAGGER_ENGINE_MEMORY_BYTES': 'x y'})
+        self.assertEqual(line, 'gate-lease: engine=unknown slots=3 memory_bytes=unknown')
+
+    def test_the_header_is_not_passed_into_the_dagger_module(self):
+        command = ['dagger', '--mod', 'ci', 'call', 'verify']
+        derived = gate.module_command_slots(command, self.LEASED)
+        self.assertNotIn('gate-lease', ' '.join(derived))
+        self.assertNotIn('engine-7', ' '.join(derived))
+
+
 class LeasedGateLock(unittest.TestCase):
     ENGINE = 'docker-container://dagger-engine'
     HOST = 'ssh://runner.example'

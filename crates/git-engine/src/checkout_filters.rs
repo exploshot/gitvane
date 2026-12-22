@@ -15,7 +15,7 @@ use crate::{
     GitEnvironmentPolicy,
     agent_worktrees::active_checkout_filter,
     git_environment::{capture_capped_output, select_repository_location},
-    repository::{git_err, open_repository_directory},
+    repository::{git_err, open_repository_path},
 };
 
 const OPERATION: &str = "checkout_filters";
@@ -91,7 +91,7 @@ pub fn require_unfiltered_checkout<'repo>(
     if paths.is_empty() {
         return Ok(repo);
     }
-    let target = open_repository_directory(repo.path(), OPERATION)?;
+    let target = open_repository_path(repo.path())?;
     target.set_config(&config).map_err(|error| git_err(OPERATION, error))?;
     target.set_index(&mut attributes).map_err(|error| git_err(OPERATION, error))?;
     for path in paths {

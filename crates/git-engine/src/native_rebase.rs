@@ -263,7 +263,7 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
         .find_object(target, None)
         .and_then(|object| object.peel_to_tree())
         .map_err(|error| rebase_error(error.to_string()))?;
-    checkout_rebase_tree(repo, &tree, false, true)
+    checkout_rebase_tree(repo, &tree, None, false, true)
 }
 
 fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {

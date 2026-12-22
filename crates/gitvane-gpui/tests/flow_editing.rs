@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_gpui::model::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, RepositoryChoice, RunField,
+    FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowTab, RepositoryChoice, RunField,
 };
 use shared_types::IsolationClass;
 use shared_types::flow::{
@@ -169,4 +169,28 @@ fn the_run_canvas_shows_the_pinned_definition_read_only() {
     assert_eq!(canvas.definition, &pinned);
     assert_eq!(model.canvas_step(), Some(node.as_str()));
     assert_eq!(model.step_slot(), Some(0));
+}
+
+#[test]
+fn a_simulation_follows_the_chosen_outcome_and_steps_through_the_path() {
+    let mut model = model();
+    model.select_tab(FlowTab::Simulate);
+    model.run_simulation().expect("default path");
+    let definition = model.working().expect("definition").clone();
+    let default_path = model.simulation().result(&definition).expect("result").events.clone();
+    let branch = model.simulation().choices(&definition).into_iter().find_map(|choice| {
+        let other = choice.outcomes.iter().find(|outcome| **outcome != choice.chosen)?;
+        Some((choice.node.id.clone(), *other))
+    });
+    let (node, outcome) = branch.expect("branching node");
+    model.choose_outcome(node.clone(), outcome);
+    assert!(model.simulation().result(&definition).is_none());
+    model.run_simulation().expect("chosen path");
+    let canvas = model.canvas().expect("canvas");
+    assert!(canvas.read_only);
+    let events = &canvas.simulation.expect("simulation").events;
+    assert_ne!(*events, default_path);
+    let second = events.get(1).expect("second step").node_id.clone();
+    model.show_simulation_step(1);
+    assert_eq!(model.canvas_step(), Some(second.as_str()));
 }

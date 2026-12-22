@@ -53,6 +53,7 @@ mod flow_edits;
 mod flow_library;
 mod flow_panes;
 mod flow_runs;
+mod flow_simulation;
 mod flow_workspace;
 mod footer;
 mod forge_clone;
@@ -319,6 +320,7 @@ pub use flow_runs::{
     execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
     run_started_label,
 };
+pub use flow_simulation::{FlowSimulationModel, OutcomeChoice, simulation_rows};
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
     step_cards,

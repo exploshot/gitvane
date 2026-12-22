@@ -2605,6 +2605,18 @@ pub const FLOW_RUN_START_ID: &str = "flow-run-start";
 pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";
 pub const FLOW_RUN_REPOSITORY_ID: &str = "flow-run-repository";
 pub const FLOW_TAB_RUNS_ID: &str = "flow-tab-runs";
+pub const FLOW_TAB_SIMULATE_ID: &str = "flow-tab-simulate";
+pub const FLOW_SIMULATE_RUN_ID: &str = "flow-simulate-run";
+pub const FLOW_SIMULATE_PREVIOUS_ID: &str = "flow-simulate-previous";
+pub const FLOW_SIMULATE_NEXT_ID: &str = "flow-simulate-next";
+
+pub fn flow_outcome_id(node_id: &str, outcome: &str) -> SharedString {
+    SharedString::from(format!("flow-simulate-outcome-{node_id}-{outcome}"))
+}
+
+pub fn flow_simulation_step_id(index: usize) -> SharedString {
+    SharedString::from(format!("flow-simulate-step-{index}"))
+}
 pub const FLOW_RUNS_SELECTOR: &str = "flow-runs";
 pub const FLOW_RUNS_REFRESH_ID: &str = "flow-runs-refresh";
 pub const FLOW_RUNS_LIST_ID: &str = "flow-runs-list";

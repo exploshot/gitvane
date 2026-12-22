@@ -17,6 +17,7 @@ pub enum FlowTab {
     #[default]
     Designer,
     Runs,
+    Simulate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

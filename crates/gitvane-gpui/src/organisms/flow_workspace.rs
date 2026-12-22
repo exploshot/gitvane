@@ -7,7 +7,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_REDO_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID, FLOW_UNDO_ID,
+    FLOW_REDO_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID, FLOW_TAB_SIMULATE_ID, FLOW_UNDO_ID,
     FLOW_WORKSPACE_EMPTY_SELECTOR, FLOW_WORKSPACE_SELECTOR, FLOW_YAML_APPLY_ID, FLOW_YAML_ID,
     FLOW_YAML_TOGGLE_ID, KEY_C, KEY_D, KEY_V, KEY_Z,
 };
@@ -28,6 +28,7 @@ fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> AnyElement {
     let entries = [
         (FLOW_TAB_DESIGNER_ID, copy::FLOW_TAB_DESIGNER, FlowTab::Designer),
         (FLOW_TAB_RUNS_ID, copy::FLOW_TAB_RUNS, FlowTab::Runs),
+        (FLOW_TAB_SIMULATE_ID, copy::FLOW_TAB_SIMULATE, FlowTab::Simulate),
     ];
     let views = entries
         .into_iter()
@@ -172,6 +173,9 @@ fn selected_body(
                 )
                 .into_any_element(),
         ),
+        FlowTab::Simulate => model
+            .canvas()
+            .map(|canvas| flow_designer(designer, &canvas, model, on_action).into_any_element()),
     };
     [
         Some(flow_header(summary, model, on_action).into_any_element()),

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::IsolationClass;
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSummary,
+    FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSimulation,
+    FlowSummary,
 };
 use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::{flow_edit, flows};
@@ -12,6 +13,7 @@ use workspace_runtime::{flow_edit, flows};
 use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::{FlowPanes, FlowSection};
 use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, RunFilter};
+use super::flow_simulation::FlowSimulationModel;
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
 use crate::copy;
@@ -22,6 +24,7 @@ pub struct CanvasView<'a> {
     pub key: &'a str,
     pub definition: &'a FlowDefinition,
     pub execution: Option<&'a FlowExecution>,
+    pub simulation: Option<&'a FlowSimulation>,
     pub read_only: bool,
 }
 
@@ -105,6 +108,9 @@ pub enum FlowAction {
     OpenAgentRun(String),
     FixIsolation(IsolationFix),
     DecideRun(DecisionRequest),
+    ChooseOutcome { node: String, outcome: &'static str },
+    RunSimulation,
+    SimulationStep(usize),
     ConfirmDecision,
     DismissDecision,
 }
@@ -176,6 +182,7 @@ pub struct FlowLibraryModel {
     yaml_base: Option<String>,
     isolation: Option<(PathBuf, IsolationGate)>,
     deciding: HashSet<String>,
+    simulation: FlowSimulationModel,
 }
 
 impl FlowLibraryModel {
@@ -209,6 +216,7 @@ impl FlowLibraryModel {
         self.draft = None;
         self.validated = false;
         self.isolation = None;
+        self.simulation = FlowSimulationModel::default();
         self.clear_history();
         self.sync_node_text();
     }
@@ -225,6 +233,7 @@ impl FlowLibraryModel {
                 key: &execution.id,
                 definition: &execution.definition,
                 execution: Some(execution),
+                simulation: None,
                 read_only: true,
             }),
             FlowTab::Designer => Some(CanvasView {
@@ -234,7 +243,15 @@ impl FlowLibraryModel {
                     .runs
                     .selected()
                     .filter(|execution| RunFilter::Running.admits(execution.state)),
+                simulation: None,
                 read_only: false,
+            }),
+            FlowTab::Simulate => Some(CanvasView {
+                key: &self.record()?.summary.id,
+                definition: self.working()?,
+                execution: None,
+                simulation: self.simulation.result(self.working()?),
+                read_only: true,
             }),
         }
     }
@@ -243,7 +260,25 @@ impl FlowLibraryModel {
         match self.runs.tab() {
             FlowTab::Runs => self.runs.step(),
             FlowTab::Designer => self.step(),
+            FlowTab::Simulate => self.simulation.current_node(self.working()?),
         }
+    }
+
+    pub fn simulation(&self) -> &FlowSimulationModel {
+        &self.simulation
+    }
+
+    pub fn choose_outcome(&mut self, node: String, outcome: &str) {
+        self.simulation.choose(node, outcome);
+    }
+
+    pub fn run_simulation(&mut self) -> Result<()> {
+        let definition = self.working_copy()?;
+        self.simulation.run(&definition)
+    }
+
+    pub fn show_simulation_step(&mut self, position: usize) {
+        self.simulation.go_to(position);
     }
 
     fn clear_history(&mut self) {
@@ -362,9 +397,10 @@ impl FlowLibraryModel {
     }
 
     pub fn select_step(&mut self, id: String) {
-        if self.runs.tab() == FlowTab::Runs {
-            self.runs.select_step(id);
-            return;
+        match self.runs.tab() {
+            FlowTab::Runs => return self.runs.select_step(id),
+            FlowTab::Simulate => return self.simulation.show_node(&id),
+            FlowTab::Designer => {}
         }
         self.step = if self.step.as_deref() == Some(id.as_str()) { None } else { Some(id) };
         self.sync_node_text();

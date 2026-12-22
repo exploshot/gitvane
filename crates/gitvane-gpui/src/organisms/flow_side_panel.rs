@@ -17,6 +17,7 @@ use crate::model::{
     execution_state_label, execution_step_rows, execution_tone, flow_detail_rows,
 };
 use crate::molecules::{inspector_field_row, timeline_rows_with};
+use crate::organisms::flow_simulation_panel::flow_simulation_panel;
 use crate::organisms::{
     flow_limits_inspector, flow_step_inspector, flow_versions_inspector, side_panel,
 };
@@ -129,6 +130,12 @@ fn subject(
             (
                 copy::FLOW_PANEL_RUN_TITLE,
                 run_body(execution, model.canvas_step(), now_seconds, on_action).into_any_element(),
+            )
+        }),
+        FlowTab::Simulate => model.working().map(|definition| {
+            (
+                copy::FLOW_PANEL_TRACE_TITLE,
+                flow_simulation_panel(model, definition, on_action).into_any_element(),
             )
         }),
         FlowTab::Designer => {

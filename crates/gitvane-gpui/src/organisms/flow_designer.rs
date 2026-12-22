@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{Div, FocusHandle, div, px};
 
 use crate::atoms::{ActionHandler, BadgeTone};
+use crate::copy;
 use crate::element_ids::FLOW_DESIGNER_SELECTOR;
 use crate::model::{
     CanvasBounds, CanvasView, EdgeLabels, FlowAction, FlowCanvasSession, FlowDecision,
@@ -71,7 +72,7 @@ pub fn flow_designer(
     let scene = props.session.scene();
     let steps = step_cards(definition);
     let viewport = props.session.viewport();
-    let states: HashMap<&str, (BadgeTone, &'static str)> = canvas
+    let mut states: HashMap<&str, (BadgeTone, &'static str)> = canvas
         .execution
         .into_iter()
         .flat_map(|execution| execution.nodes.iter())
@@ -79,6 +80,11 @@ pub fn flow_designer(
             (node.node_id.as_str(), (node_state_tone(node.state), node_state_label(node.state)))
         })
         .collect();
+    states.extend(
+        canvas.simulation.into_iter().flat_map(|simulation| &simulation.events).map(|event| {
+            (event.node_id.as_str(), (BadgeTone::Success, copy::FLOW_SIMULATE_ON_PATH))
+        }),
+    );
     let mut cards = visible_cards(scene, viewport, |slot, rect| {
         let card = steps.get(slot)?;
         Some(flow_node_card(&FlowNodeCard::step(

@@ -202,11 +202,8 @@ impl RunServices {
                 Error::AgentRun {
                     reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
                 } => {
-                    let reason = match micro_vm_refusal {
-                        Some(reason) => *reason,
-                        None => MicroVmRefusal::RunnerUnavailable,
-                    };
-                    (error, Some(reason))
+                    let reason = micro_vm_refusal.or(Some(MicroVmRefusal::RunnerUnavailable));
+                    (error, reason)
                 }
                 _ => return Err(error),
             },

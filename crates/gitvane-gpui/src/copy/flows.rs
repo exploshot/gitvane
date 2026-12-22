@@ -202,6 +202,13 @@ pub const FLOW_YAML_SHOW: &str = "Edit YAML";
 pub const FLOW_YAML_HIDE: &str = "Show canvas";
 pub const FLOW_YAML_APPLY: &str = "Apply YAML";
 pub const FLOW_YAML_UNAPPLIED: &str = "Apply the YAML or press Discard first";
+pub const FLOW_TAB_SIMULATE: &str = "Simulate";
+pub const FLOW_PANEL_TRACE_TITLE: &str = "Step trace";
+pub const FLOW_SIMULATE_RUN: &str = "Run simulation";
+pub const FLOW_SIMULATE_EMPTY: &str = "Choose outcomes and run a simulation to trace the path.";
+pub const FLOW_SIMULATE_PREVIOUS: &str = "Previous step";
+pub const FLOW_SIMULATE_NEXT: &str = "Next step";
+pub const FLOW_SIMULATE_ON_PATH: &str = "On path";
 pub const FLOW_DECISION_STALE: &str =
     "The run changed since it was shown, so the decision was not sent";
 pub const FLOW_CREATED_NOT_OPENED: &str =

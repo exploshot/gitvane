@@ -1119,6 +1119,9 @@ impl AgentsView {
             },
             FlowAction::ShowRun(id) => self.model.show_run(&id),
             FlowAction::FixIsolation(fix) => self.fix_isolation(fix, cx),
+            FlowAction::ChooseOutcome { node, outcome } => self.model.choose_outcome(node, outcome),
+            FlowAction::RunSimulation => self.edit(cx, FlowLibraryModel::run_simulation),
+            FlowAction::SimulationStep(position) => self.model.show_simulation_step(position),
             FlowAction::DecideRun(shown) => {
                 let gate = self.model.request_decision(shown);
                 self.pass_decision(gate, cx);

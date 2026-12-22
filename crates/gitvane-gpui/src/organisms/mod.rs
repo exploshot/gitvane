@@ -44,6 +44,7 @@ mod flow_rail;
 mod flow_run_dialog;
 mod flow_runs;
 mod flow_side_panel;
+mod flow_simulation_panel;
 mod flow_workspace;
 mod forge_repositories;
 mod gitvane_account;

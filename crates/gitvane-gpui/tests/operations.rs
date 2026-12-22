@@ -65,6 +65,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        sequence_moved: false,
     }
 }
 

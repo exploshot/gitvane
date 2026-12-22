@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::times::epoch_seconds;
-use crate::model::{SubmoduleModalAction, SubmodulePage};
+use crate::model::{Listing, SubmoduleModalAction, SubmodulePage};
 use crate::organisms::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
 
 impl RepositoryView {
@@ -43,7 +43,9 @@ impl RepositoryView {
             return;
         };
         let Some(head) = self.management.submodule_history_head() else {
-            self.management.apply_history(&path, SubmodulePage::default());
+            let refs = Listing::Pending;
+            self.management
+                .apply_history(&path, SubmodulePage { nodes: Vec::new(), more: false, refs });
             return;
         };
         let limit = self.management.history().limit();
@@ -54,7 +56,12 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| {
                 match outcome {
-                    Ok(page) => view.management.apply_history(&path, page),
+                    Ok(page) => {
+                        if let Some(error) = page.refs.failure() {
+                            view.report_operation_error(copy::SUBMODULE_REFS_FAILED, error, cx);
+                        }
+                        view.management.apply_history(&path, page);
+                    }
                     Err(error) => {
                         view.management.fail_history(&path, error.clone());
                         view.report_operation_error(copy::SUBMODULE_HISTORY_FAILED, &error, cx);

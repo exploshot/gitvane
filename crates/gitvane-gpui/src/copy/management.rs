@@ -170,6 +170,7 @@ pub const SUBMODULE_BADGE_HEAD_PIN: &str = "HEAD pin";
 pub const SUBMODULE_BADGE_INDEX_PIN: &str = "Index pin";
 pub const SUBMODULE_CHECKOUT_COMMIT: &str = "Check out commit";
 pub const SUBMODULE_CHECKOUT_FAILED: &str = "Could not check out the submodule commit";
+pub const SUBMODULE_REFS_FAILED: &str = "Could not load the branches and tags of the submodule";
 pub const SUBMODULE_HISTORY_FAILED: &str = "Could not load the submodule history";
 pub const JOB_CHECKING_OUT_SUBMODULE: &str = "Checking out submodule commit";
 pub const JOB_LOADING_SUBMODULE_HISTORY: &str = "Loading submodule history";

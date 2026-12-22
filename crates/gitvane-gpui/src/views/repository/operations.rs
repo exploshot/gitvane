@@ -577,6 +577,13 @@ impl RepositoryView {
                 self.operations.close_all();
                 self.announce(copy::OPERATION_DONE, cx);
             }
+            OperationOutcome::HeadKept(detail) => {
+                self.operations.close_all();
+                let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(severity, summary, Some(detail), None, cx)
+                });
+            }
             OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
             OperationOutcome::Conflicted(session) => {
                 let scope = match (session, self.operations.conflicts.as_ref()) {
@@ -858,7 +865,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        data.operation().map(|kind| operations_toolbar(kind, &self.operation_handler(cx)))
+        data.operation().map(|_| operations_toolbar(data.skippable(), &self.operation_handler(cx)))
     }
 
     fn conflict_result_field(&self, cx: &mut Context<Self>) -> Option<TextInput> {

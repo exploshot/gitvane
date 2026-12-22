@@ -233,10 +233,6 @@ impl OperationKind {
         }
     }
 
-    pub fn supports_skip(self) -> bool {
-        !matches!(self, Self::Merge | Self::Revert)
-    }
-
     pub fn job_label(self) -> &'static str {
         match self {
             Self::Merge => copy::OPERATION_MERGE,
@@ -301,6 +297,7 @@ pub struct RepositoryData {
     pub rebasing: bool,
     pub cherry_picking: bool,
     pub reverting: bool,
+    pub sequence_moved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -441,6 +438,10 @@ impl RepositoryData {
 
     pub fn operation(&self) -> Option<OperationKind> {
         OperationKind::from_flags(self.rebasing, self.cherry_picking, self.reverting, self.merging)
+    }
+
+    pub fn skippable(&self) -> bool {
+        self.rebasing || (self.cherry_picking && !self.sequence_moved)
     }
 
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {

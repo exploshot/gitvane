@@ -29,9 +29,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState,
-    IntegrationDialog, OperationAction, OperationKind, PageMove, RebaseDraft, RebaseTyped,
-    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
-    integration_label, integration_slug, short_oid,
+    IntegrationDialog, OperationAction, PageMove, RebaseDraft, RebaseTyped, RecoveryRow,
+    ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line, integration_label,
+    integration_slug, short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state,
@@ -48,7 +48,7 @@ const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
     (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
 ];
 
-pub fn operations_toolbar(kind: OperationKind, on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn operations_toolbar(skippable: bool, on_action: &ActionHandler<OperationAction>) -> Div {
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
         .flex()
@@ -57,7 +57,7 @@ pub fn operations_toolbar(kind: OperationKind, on_action: &ActionHandler<Operati
         .children(
             ACTIVE_BUTTONS
                 .into_iter()
-                .filter(|(_, _, action)| kind.supports_skip() || *action != OperationAction::Skip)
+                .filter(|(_, _, action)| skippable || *action != OperationAction::Skip)
                 .map(|(slug, label, action)| {
                     div().debug_selector(|| operation_button_id(slug).to_string()).child(
                         secondary_button(

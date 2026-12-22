@@ -1,3 +1,4 @@
+use crate::commands::cherry_pick::HEAD_KEPT_TEXT;
 use crate::commands::revision::resolve_revision;
 use crate::commands::stage;
 use crate::parse_text;
@@ -119,7 +120,8 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
         let result = target.mutate(MutationOperation::AbortRevert {}).await?;
         expect_mutation!(&result, AbortRevert(outcome), REVERT_COMMAND);
         let text = format!("{REVERT_ABORT_TEXT} {}\n", outcome.commit_oid);
-        return Output::new(REVERT_COMMAND, &result, text);
+        let kept = outcome.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
+        return Ok(Output::new(REVERT_COMMAND, &result, text)?.with_warning(kept));
     }
     let rev =
         args.rev.ok_or_else(|| Error::Validation { reason: REVERT_REV_REQUIRED.to_owned() })?;

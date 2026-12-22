@@ -110,6 +110,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        sequence_moved: false,
     }
 }
 
@@ -152,6 +153,9 @@ fn operation_prefers_rebase_then_cherry_pick_then_merge() {
     assert_eq!(state.operation(), Some(OperationKind::Merge));
     state.cherry_picking = true;
     assert_eq!(state.operation(), Some(OperationKind::CherryPick));
+    assert!(state.skippable());
+    state.sequence_moved = true;
+    assert!(!state.skippable());
     state.rebasing = true;
     assert_eq!(state.operation(), Some(OperationKind::Rebase));
     assert_eq!(OperationKind::Rebase.job_label(), copy::OPERATION_REBASE);

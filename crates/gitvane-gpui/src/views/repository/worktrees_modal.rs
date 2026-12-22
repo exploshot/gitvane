@@ -110,8 +110,9 @@ impl RepositoryView {
         if !self.worktrees_keys_live() {
             return false;
         }
-        let rows = self.worktree_rows(&self.worktree_entries());
-        if let Some(position) = self.worktrees_modal.model.step(step, &rows) {
+        let entries = self.worktree_entries();
+        let rows = self.worktree_rows(&entries);
+        if let Some(position) = self.worktrees_modal.model.step(step, &rows, &entries) {
             let scroll = &self.worktrees_modal.modal.scroll;
             reveal_row(scroll, position, theme::WORKTREES_ROW_HEIGHT_PX);
         }
@@ -127,11 +128,14 @@ impl RepositoryView {
     }
 
     fn open_selected_worktree(&mut self, cx: &mut Context<Self>) {
-        let selected = self.worktrees_modal.model.selected();
+        if !self.worktrees_keys_live() {
+            return;
+        }
+        let model = &self.worktrees_modal.model;
         let openable = self
             .worktree_entries()
             .into_iter()
-            .find(|entry| Some(entry.index) == selected && !entry.registration_only);
+            .find(|entry| model.is_selected(entry) && !entry.registration_only);
         if let Some(entry) = openable {
             self.management_action(ManagementAction::OpenWorktree(entry.index), cx);
         }
@@ -140,11 +144,9 @@ impl RepositoryView {
     fn open_selected_worktree_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let entries = self.worktree_entries();
         let rows = self.worktree_rows(&entries);
-        let selected = self.worktrees_modal.model.selected();
-        let Some((position, entry)) = entries
-            .iter()
-            .find(|entry| Some(entry.index) == selected && entry.menu)
-            .and_then(|entry| {
+        let model = &self.worktrees_modal.model;
+        let Some((position, entry)) =
+            entries.iter().find(|entry| model.is_selected(entry) && entry.menu).and_then(|entry| {
                 let row = WorktreeListRow::Entry(entry.index);
                 Some((rows.iter().position(|candidate| *candidate == row)?, entry))
             })

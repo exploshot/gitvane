@@ -7,8 +7,9 @@ use common::{
     commit_all, test_signature, write_file,
 };
 use git_engine::{
-    GitEnvironmentPolicy, abort_cherry_pick, cherry_pick_commits, cherry_pick_in_progress,
-    continue_cherry_pick, get_merge_conflicts, resolve_merge_conflicts, skip_cherry_pick,
+    GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, cherry_pick_commits,
+    cherry_pick_in_progress, continue_cherry_pick, get_merge_conflicts, in_progress_operations,
+    resolve_merge_conflicts, skip_cherry_pick, start_merge,
 };
 use git2::{Oid, Repository, RepositoryState, build::CheckoutBuilder};
 use shared_errors::Error;
@@ -189,17 +190,61 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
     assert_no_operation(&fixture);
 }
 
+fn left_over_sequence(fixture: &BareRemoteFixture, content: &str) -> Repository {
+    let (_, first, conflict, last) = conflicting_sequence(fixture);
+    let picks = [first.to_string(), conflict.to_string(), last.to_string()];
+    assert_conflicted(cherry_pick_commits(path(fixture), &picks, ENVIRONMENT));
+    let repo = Repository::open(path(fixture)).unwrap();
+    stage(&repo, TRACKED_FILE, content);
+    std::fs::remove_file(repo.path().join("CHERRY_PICK_HEAD")).unwrap();
+    assert_eq!(repo.state(), RepositoryState::Clean);
+    assert!(cherry_pick_in_progress(path(fixture)).unwrap());
+    repo
+}
+
+#[test]
+fn a_left_over_sequence_never_takes_over_a_merge() {
+    let fixture = fixture("cherry-pick-left-over-merge");
+    let repo = left_over_sequence(&fixture, OURS);
+    let before = head(&repo);
+    let policy = StructuralPolicy::Disabled;
+    let refused = start_merge(path(&fixture), SOURCE_BRANCH, false, None, ENVIRONMENT, policy);
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    let merge_head = repo.path().join("MERGE_HEAD");
+    std::fs::write(&merge_head, format!("{}\n", repo.refname_to_id(SOURCE_REF).unwrap())).unwrap();
+
+    let operations = in_progress_operations(path(&fixture)).unwrap();
+
+    assert!(operations.merging);
+    assert!(!operations.cherry_picking);
+    assert!(matches!(
+        abort_cherry_pick(path(&fixture), ENVIRONMENT),
+        Err(Error::Validation { .. })
+    ));
+    assert_eq!(head(&repo), before);
+    assert!(merge_head.exists());
+}
+
+#[test]
+fn aborting_after_a_hand_made_commit_says_that_head_was_kept() {
+    let fixture = fixture("cherry-pick-abort-moved");
+    let repo = left_over_sequence(&fixture, THEIRS);
+    assert!(!in_progress_operations(path(&fixture)).unwrap().sequence_moved);
+    let committed = commit_all(&repo, MESSAGE_CONFLICT, Some(head(&repo)));
+    assert!(in_progress_operations(path(&fixture)).unwrap().sequence_moved);
+
+    let outcome = abort_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
+
+    assert_eq!(outcome.commit_oid, committed.to_string());
+    assert!(outcome.stderr.is_some());
+    assert_no_operation(&fixture);
+}
+
 #[test]
 fn a_hand_committed_resolution_leaves_the_sequence_resumable() {
     let fixture = fixture("cherry-pick-hand-commit");
-    let (_, first, conflict, last) = conflicting_sequence(&fixture);
-    let picks = [first.to_string(), conflict.to_string(), last.to_string()];
-    assert_conflicted(cherry_pick_commits(path(&fixture), &picks, ENVIRONMENT));
-    let resolved = Repository::open(path(&fixture)).unwrap();
-    advance(&resolved, TRACKED_FILE, THEIRS, MESSAGE_CONFLICT);
-    std::fs::remove_file(resolved.path().join("CHERRY_PICK_HEAD")).unwrap();
-    assert_eq!(resolved.state(), RepositoryState::Clean);
-    assert!(cherry_pick_in_progress(path(&fixture)).unwrap());
+    let resolved = left_over_sequence(&fixture, THEIRS);
+    commit_all(&resolved, MESSAGE_CONFLICT, Some(head(&resolved)));
 
     let outcome = continue_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
 

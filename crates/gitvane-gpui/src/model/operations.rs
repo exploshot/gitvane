@@ -2,8 +2,8 @@ use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
-    MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery, RebaseRecoveryEntry,
-    RebaseRecoveryPhase,
+    CommitOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery,
+    RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -681,6 +681,7 @@ pub enum OperationOutcome {
     Completed,
     Conflicted(Option<Box<BranchIntegrationSession>>),
     Paused,
+    HeadKept(String),
 }
 
 fn result_outcome(
@@ -701,6 +702,10 @@ fn result_outcome(
             Some(_) => OperationOutcome::Conflicted(None),
             None => OperationOutcome::Completed,
         },
+        MutationResult::AbortCherryPick(CommitOutcome { stderr: Some(detail), .. })
+        | MutationResult::AbortRevert(CommitOutcome { stderr: Some(detail), .. }) => {
+            OperationOutcome::HeadKept(detail.clone())
+        }
         MutationResult::IntegrateBranches(outcome)
         | MutationResult::ContinueBranchIntegrationMerge(outcome)
         | MutationResult::ContinueBranchIntegrationRebase(outcome)
@@ -731,6 +736,11 @@ pub fn classify_results(
         outcomes.iter().find(|outcome| matches!(outcome, OperationOutcome::Conflicted(_)))
     {
         return conflicted.clone();
+    }
+    if let Some(kept) =
+        outcomes.iter().find(|outcome| matches!(outcome, OperationOutcome::HeadKept(_)))
+    {
+        return kept.clone();
     }
     if outcomes.contains(&OperationOutcome::Paused) {
         return OperationOutcome::Paused;

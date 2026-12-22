@@ -13,6 +13,7 @@ use crate::git_environment::{
 };
 use crate::repository::{git_err, open_repository};
 use crate::structural_replay;
+use crate::validation::repository_operation_in_progress;
 
 const GIT: &str = "git";
 const MERGE: &str = "merge";
@@ -98,7 +99,7 @@ fn run_merge(
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
     }
     let repo = open_repository(repo_path)?;
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: MERGE_ALREADY_ACTIVE.to_owned() });
     }
     crate::revision::resolve_revision(repo_path, revision)?;

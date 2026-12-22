@@ -14,7 +14,9 @@ use crate::{
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
-    validation::{repository_operation_in_progress, sequence_pending},
+    validation::{
+        PendingSequence, pending_sequence, repository_operation_in_progress, sequence_head_moved,
+    },
 };
 
 const REVERT: &str = "revert_commit";
@@ -106,12 +108,12 @@ fn run_revert(
             detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
         });
     }
-    let oid = repo
-        .head()
-        .map_err(|err| git_err(REVERT, err))?
-        .peel_to_commit()
-        .map_err(|err| git_err(REVERT, err))?
-        .id();
+    head_outcome(&repo)
+}
+
+fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {
+    let head = repo.head().and_then(|head| head.peel_to_commit());
+    let oid = head.map_err(|err| git_err(REVERT, err))?.id();
     Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: None, stderr: None })
 }
 
@@ -136,13 +138,7 @@ pub fn continue_revert(
     let repo = open_repository(repo_path)?;
     require_revert(&repo)?;
     run_revert_control(&repo, GIT_CONTINUE, environment)?;
-    let oid = repo
-        .head()
-        .map_err(|err| git_err(REVERT, err))?
-        .peel_to_commit()
-        .map_err(|err| git_err(REVERT, err))?
-        .id();
-    Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: None, stderr: None })
+    head_outcome(&repo)
 }
 
 pub fn abort_revert(
@@ -151,14 +147,9 @@ pub fn abort_revert(
 ) -> Result<CommitOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_revert(&repo)?;
-    run_revert_control(&repo, GIT_ABORT, environment)?;
-    let oid = repo
-        .head()
-        .map_err(|err| git_err(REVERT, err))?
-        .peel_to_commit()
-        .map_err(|err| git_err(REVERT, err))?
-        .id();
-    Ok(CommitOutcome { commit_oid: oid.to_string(), stdout: None, stderr: None })
+    let moved = sequence_head_moved(&repo)?;
+    let detail = run_revert_control(&repo, GIT_ABORT, environment)?;
+    Ok(CommitOutcome { stderr: moved.then_some(detail), ..head_outcome(&repo)? })
 }
 
 fn require_identity(
@@ -181,7 +172,7 @@ fn require_identity(
 
 pub(crate) fn is_revert(repo: &Repository) -> Result<bool, Error> {
     Ok(matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence)
-        || sequence_pending(repo, GIT_REVERT)?)
+        || pending_sequence(repo)? == Some(PendingSequence::Revert))
 }
 
 fn require_revert(repo: &Repository) -> Result<(), Error> {
@@ -195,16 +186,16 @@ fn run_revert_control(
     repo: &Repository,
     action: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     let output = git_command(repo, environment)?
         .arg(GIT_REVERT)
         .arg(action)
         .output()
         .map_err(|err| spawn_error(REVERT, &err))?;
-    if output.status.success() {
-        return Ok(());
-    }
     let detail = bounded_stderr(&output);
+    if output.status.success() {
+        return Ok(detail);
+    }
     Err(Error::Git {
         operation: REVERT,
         detail: if detail.is_empty() { GIT_FAILURE.to_string() } else { detail },
@@ -309,7 +300,7 @@ fn conflict_paths(index: &Index) -> Result<Vec<String>, Error> {
 }
 
 fn require_clean_operation(repo: &Repository, commit_oid: &str) -> Result<(), Error> {
-    if repository_operation_in_progress(repo) {
+    if repository_operation_in_progress(repo)? {
         return Err(refused(commit_oid, ACTIVE_OPERATION));
     }
     Ok(())

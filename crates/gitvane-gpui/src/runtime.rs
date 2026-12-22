@@ -622,12 +622,8 @@ async fn source_text(
         }
         SourceOrigin::ForkPoint { base, head, path: file } => {
             let read = ReadOperation::ResolveMergeBase { base_sha: base, head_sha: head };
-            match session.load(path.clone(), read).await {
-                Err(Error::RevisionNotFound { .. }) => None,
-                read => {
-                    revision_text(session, path, read?.into_resolve_merge_base()?, file).await?
-                }
-            }
+            let fork = session.load(path.clone(), read).await?.into_resolve_merge_base()?;
+            revision_text(session, path, fork, file).await?
         }
     })
 }
@@ -640,11 +636,7 @@ async fn revision_text(
 ) -> Result<Option<String>> {
     let read = ReadOperation::FileAtRevision { path: file, revision };
     match session.load(path, read).await {
-        Err(
-            Error::RevisionNotFound { .. }
-            | Error::RevisionFileNotFound { .. }
-            | Error::FileInspectionRefused { .. },
-        ) => Ok(None),
+        Err(Error::RevisionFileNotFound { .. } | Error::FileInspectionRefused { .. }) => Ok(None),
         read => Ok(String::from_utf8(read?.into_file_at_revision()?).ok()),
     }
 }
@@ -2525,9 +2517,11 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let refs = ReadOperation::SubmoduleRefs { submodule_path: submodule_path.clone() };
-            let refs = session.load(path.clone(), refs).await?.into_submodule_refs()?;
             let operation = ReadOperation::SubmoduleHistory { submodule_path, head, limit };
-            let page = session.load(path, operation).await?.into_log_page()?;
+            let (refs, page) =
+                tokio::join!(session.load(path.clone(), refs), session.load(path, operation));
+            let page = page?.into_log_page()?;
+            let refs = Listing::from_read(refs.and_then(ReadResult::into_submodule_refs));
             Ok(SubmodulePage { nodes: page.nodes, more: page.has_more, refs })
         })
     }
@@ -2668,6 +2662,7 @@ impl RepositoryRuntime {
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
                 reverting: progress.reverting,
+                sequence_moved: progress.sequence_moved,
             })
         })
     }
@@ -4545,7 +4540,10 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let mut texts = Vec::with_capacity(requests.len());
             for SourceRequest { key, language, origin } in requests {
-                texts.push((key, language, source_text(&session, path.clone(), origin).await));
+                let text = source_text(&session, path.clone(), origin).await;
+                if !matches!(text, Err(Error::RevisionNotFound { .. })) {
+                    texts.push((key, language, text));
+                }
             }
             run_blocking(HIGHLIGHT_OPERATION, move || {
                 let parse = |(key, language, text): (String, _, Result<Option<String>>)| {

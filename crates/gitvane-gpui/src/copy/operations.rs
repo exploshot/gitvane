@@ -57,6 +57,8 @@ pub const REBASE_FAILED: &str = "Could not rebase";
 pub const CONTINUE_FAILED: &str = "Could not continue the operation";
 pub const SKIP_FAILED: &str = "Could not skip the step";
 pub const ABORT_FAILED: &str = "Could not abort the operation";
+pub const ABORT_KEPT_HEAD: &str =
+    "The sequence is ended, but the branch was not reset: it had moved since the last step";
 pub const RECOVERIES_LOAD_FAILED: &str = "Could not load paused rebases";
 pub const INTEGRATION_UNDO_FAILED: &str = "Could not undo the integration";
 pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";

@@ -186,7 +186,7 @@ pub struct WorktreeModalModel {
     query: String,
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
-    selected: Option<usize>,
+    selected: Option<String>,
 }
 
 impl WorktreeModalModel {
@@ -203,29 +203,37 @@ impl WorktreeModalModel {
         self.selected = None;
     }
 
-    pub fn selected(&self) -> Option<usize> {
-        self.selected
+    pub fn is_selected(&self, entry: &WorktreeEntry) -> bool {
+        self.selected.as_ref() == Some(&entry.path)
     }
 
-    pub fn step(&mut self, step: PaletteStep, rows: &[WorktreeListRow]) -> Option<usize> {
-        let entries: Vec<(usize, usize)> = rows
+    pub fn step(
+        &mut self,
+        step: PaletteStep,
+        rows: &[WorktreeListRow],
+        entries: &[WorktreeEntry],
+    ) -> Option<usize> {
+        let listed: Vec<(usize, &WorktreeEntry)> = rows
             .iter()
             .enumerate()
             .filter_map(|(position, row)| match row {
-                WorktreeListRow::Entry(index) => Some((position, *index)),
+                WorktreeListRow::Entry(index) => entries
+                    .iter()
+                    .find(|entry| entry.index == *index)
+                    .map(|entry| (position, entry)),
                 WorktreeListRow::Header(..) => None,
             })
             .collect();
-        let last = entries.len().checked_sub(1)?;
-        let current = entries.iter().position(|(_, index)| Some(*index) == self.selected);
+        let last = listed.len().checked_sub(1)?;
+        let current = listed.iter().position(|(_, entry)| self.is_selected(entry));
         let next = match (step, current) {
             (PaletteStep::Next, None) => 0,
             (PaletteStep::Next, Some(at)) => last.min(at + 1),
             (PaletteStep::Previous, None) => last,
             (PaletteStep::Previous, Some(at)) => at.saturating_sub(1),
         };
-        let (position, index) = *entries.get(next)?;
-        self.selected = Some(index);
+        let (position, entry) = *listed.get(next)?;
+        self.selected = Some(entry.path.clone());
         Some(position)
     }
 

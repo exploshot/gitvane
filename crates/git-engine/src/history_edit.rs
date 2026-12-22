@@ -13,7 +13,7 @@ use crate::{
     },
     repository::{git_err, open_repository},
     revision::reachable_from_head,
-    validation::validated_oid,
+    validation::{repository_operation_in_progress, validated_oid},
 };
 
 const HISTORY_EDIT: &str = "apply_history_edit";
@@ -69,7 +69,9 @@ pub fn preview_drop_commit(
             }
         }
     }
-    if source_has_pending_changes(&repository).map_err(|err| git_err(DROP_PREVIEW, err))? {
+    if source_has_pending_changes(&repository).map_err(|err| git_err(DROP_PREVIEW, err))?
+        || repository_operation_in_progress(&repository)?
+    {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {

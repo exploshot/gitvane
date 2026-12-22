@@ -27,6 +27,7 @@ const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
 const UNMERGED_BRANCHES: &str = "unmerged_branches";
+const UNMERGED_WALK_BRANCHES: usize = 64;
 const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
@@ -586,29 +587,37 @@ pub fn unmerged_branches(
 ) -> Result<Vec<String>, Error> {
     let failed = |err| git_err(UNMERGED_BRANCHES, err);
     let repo = open_repository(repo_path)?;
-    let mut walk = repo.revwalk().map_err(failed)?;
-    for (target, _) in shared_merge_targets(&repo, UNMERGED_BRANCHES)? {
-        walk.hide(target).map_err(failed)?;
-    }
+    let targets = shared_merge_targets(&repo, UNMERGED_BRANCHES)?;
     let mut tips = Vec::with_capacity(names.len());
     for name in names {
         validate_branch_name(name)?;
         let branch = local_branch(&repo, name, UNMERGED_BRANCHES)?;
         let tip = branch.get().peel_to_commit().map_err(failed)?.id();
-        walk.push(tip).map_err(failed)?;
         tips.push((name, branch, tip));
     }
-    let wanted: HashSet<Oid> = tips.iter().map(|(_, _, tip)| *tip).collect();
+    let mut walk = repo.revwalk().map_err(failed)?;
     let mut unreached = HashSet::new();
-    for (visited, id) in walk.enumerate() {
-        if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
-            checkpoint()?;
+    for group in tips.chunks(UNMERGED_WALK_BRANCHES) {
+        checkpoint()?;
+        walk.reset().map_err(failed)?;
+        for (target, _) in &targets {
+            walk.hide(*target).map_err(failed)?;
         }
-        let id = id.map_err(failed)?;
-        if wanted.contains(&id) {
-            unreached.insert(id);
-            if unreached.len() == wanted.len() {
-                break;
+        let mut wanted = HashSet::new();
+        for (_, _, tip) in group {
+            walk.push(*tip).map_err(failed)?;
+            wanted.insert(*tip);
+        }
+        for (visited, id) in walk.by_ref().enumerate() {
+            if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
+                checkpoint()?;
+            }
+            let id = id.map_err(failed)?;
+            if wanted.remove(&id) {
+                unreached.insert(id);
+                if wanted.is_empty() {
+                    break;
+                }
             }
         }
     }
@@ -667,7 +676,7 @@ fn validate_branch_name(name: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
-    if repository_operation_in_progress(repo) {
+    if repository_operation_in_progress(repo)? {
         return Err(Error::Validation { reason: INVALID_STATE.into() });
     }
     Ok(())

@@ -323,7 +323,7 @@ fn require_clean_operation(
     branch_name: &str,
     target_oid: &str,
 ) -> Result<(), Error> {
-    if repository_operation_in_progress(repo) {
+    if repository_operation_in_progress(repo)? {
         return Err(refused(branch_name, target_oid, ACTIVE_OPERATION.to_string()));
     }
     Ok(())

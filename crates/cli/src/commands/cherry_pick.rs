@@ -16,6 +16,8 @@ const PICKED_TEXT: &str = "Cherry-picked to";
 const CONTINUED_TEXT: &str = "Cherry-pick continued at";
 const ABORTED_TEXT: &str = "Cherry-pick aborted at";
 const SKIPPED_TEXT: &str = "Cherry-pick skipped to";
+pub(super) const HEAD_KEPT_TEXT: &str =
+    "the sequence is ended, but HEAD was not reset: it had moved since the last step";
 const CONFLICTED_TEXT: &str = "Cherry-pick stopped on conflicts at";
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -66,6 +68,7 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
     };
     let label = if conflicted { CONFLICTED_TEXT } else { label };
     let text = format!("{label} {}\n", sanitize(&commit.commit_oid));
-    let output = Output::new(COMMAND, &result, text)?;
+    let kept = commit.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
+    let output = Output::new(COMMAND, &result, text)?.with_warning(kept);
     if conflicted { Ok(output.with_exit_class(ErrorClass::Conflict)) } else { Ok(output) }
 }

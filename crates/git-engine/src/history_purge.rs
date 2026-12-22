@@ -10,10 +10,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::{
-    ObjectType, Oid, Reference, ReferenceType, Repository, RepositoryState, Sort, Status,
-    StatusOptions,
-};
+use git2::{ObjectType, Oid, Reference, ReferenceType, Repository, Sort, Status, StatusOptions};
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
@@ -28,7 +25,7 @@ use crate::{
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
-    validation::{parse_repository_oid, repository_oid_hex_len},
+    validation::{parse_repository_oid, repository_oid_hex_len, repository_operation_in_progress},
     worktrees::with_rollback,
 };
 
@@ -873,11 +870,11 @@ fn validate_repository(repo: &Repository) -> Result<(), Error> {
     if repo.is_shallow() {
         return Err(refused("shallow repositories cannot be purged"));
     }
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(repo)? {
         return Err(refused("repository operation in progress"));
     }
     let main = open_repository_directory(repo.commondir(), OPERATION)?;
-    if main.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&main)? {
         return Err(refused("operation in progress in main worktree"));
     }
     validate_worktree(&main)?;
@@ -886,7 +883,7 @@ fn validate_repository(repo: &Repository) -> Result<(), Error> {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        if linked.state() != RepositoryState::Clean {
+        if repository_operation_in_progress(&linked)? {
             return Err(refused(format!("operation in progress in {}", worktree.path().display())));
         }
         validate_worktree(&linked)?;

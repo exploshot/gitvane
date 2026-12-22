@@ -314,7 +314,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
                 WorktreeListRow::Header(group, count) => group_header(*group, *count),
                 WorktreeListRow::Entry(index) => {
                     let entry = props.entries.iter().find(|entry| entry.index == *index)?;
-                    entry_row(entry, props.model.selected() == Some(*index), on_action)
+                    entry_row(entry, props.model.is_selected(entry), on_action)
                 }
             })
         })

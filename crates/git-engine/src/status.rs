@@ -19,6 +19,7 @@ use crate::git_environment::{
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
+use crate::validation::{pending_sequence, sequence_head_moved};
 
 const GIT_PROGRAM: &str = "git";
 pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
@@ -389,6 +390,7 @@ pub struct InProgressOperations {
     pub rebasing: bool,
     pub cherry_picking: bool,
     pub reverting: bool,
+    pub sequence_moved: bool,
 }
 
 pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, Error> {
@@ -398,6 +400,7 @@ pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, E
         rebasing: crate::native_rebase::native_rebase_state(&repo),
         cherry_picking: crate::cherry_pick::is_cherry_pick(&repo)?,
         reverting: crate::revert::is_revert(&repo)?,
+        sequence_moved: pending_sequence(&repo)?.is_some() && sequence_head_moved(&repo)?,
     })
 }
 

@@ -64,7 +64,6 @@ const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 pub type InProgressOperations = git_engine::InProgressOperations;
 
 pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
-const MAX_SUBMODULE_REFS: usize = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1824,7 +1823,7 @@ fn dispatch_read(
         ReadOperation::SubmoduleRefs { submodule_path } => {
             let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
             git_engine::with_child_repository_binding(&workdir_path, || {
-                git_engine::list_branch_refs_bounded(&workdir_path, MAX_SUBMODULE_REFS)
+                git_engine::list_branch_refs(&workdir_path)
             })
             .map(ReadResult::SubmoduleRefs)
         }

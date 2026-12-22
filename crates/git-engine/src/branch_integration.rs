@@ -26,7 +26,7 @@ use crate::{
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository, with_admitted_worktree},
     structural_replay,
-    validation::validated_oid,
+    validation::{repository_operation_in_progress, validated_oid},
 };
 
 const OPERATION: &str = "branch_integration";
@@ -286,7 +286,7 @@ pub(crate) fn blocking_dirty_paths(
     scope: DirtyScope,
 ) -> Result<Option<(Vec<String>, usize)>, Error> {
     let repo = open_repository(path)?;
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Ok(Some((Vec::new(), 0)));
     }
     let dirty = dirty_status_paths(&repo)?;

@@ -1,20 +1,25 @@
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{Branch, ObjectFormat, Oid, Repository, RepositoryState};
+use git2::{Branch, ErrorCode, ObjectFormat, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 
 use crate::git_directory_case::{
     CaseSensitivity, path_is_within_directory as path_matches_directory,
 };
+use crate::repository::git_err;
 
 const REF_NAME_PREFIX: &str = "refs/";
+const HEAD_REF: &str = "HEAD";
 const READ_SEQUENCE_OPERATION: &str = "read_sequence";
 const SEQUENCE_TODO_PATH: &str = "sequencer/todo";
-const MAX_SEQUENCE_COMMAND_BYTES: u64 = 16;
+const SEQUENCE_PICK: &str = "pick";
+const SEQUENCE_REVERT: &str = "revert";
+const SEQUENCE_HEAD_PATH: &str = "sequencer/abort-safety";
+const MAX_SEQUENCE_START_BYTES: u64 = 80;
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub const SHA1_OID_HEX_LEN: usize = 40;
 pub const SHA256_OID_HEX_LEN: usize = 64;
@@ -98,23 +103,54 @@ pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error
     Ok(!name.starts_with(REF_NAME_PREFIX) && Branch::name_is_valid(name)?)
 }
 
-pub(crate) fn repository_operation_in_progress(repo: &Repository) -> bool {
-    repo.state() != RepositoryState::Clean
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingSequence {
+    Pick,
+    Revert,
 }
 
-pub(crate) fn sequence_pending(repo: &Repository, command: &str) -> Result<bool, Error> {
+pub(crate) fn repository_operation_in_progress(repo: &Repository) -> Result<bool, Error> {
+    Ok(repo.state() != RepositoryState::Clean || pending_sequence(repo)?.is_some())
+}
+
+pub(crate) fn pending_sequence(repo: &Repository) -> Result<Option<PendingSequence>, Error> {
+    if repo.state() != RepositoryState::Clean {
+        return Ok(None);
+    }
+    let Some(todo) = sequence_file_start(repo, SEQUENCE_TODO_PATH)? else {
+        return Ok(None);
+    };
+    Ok(match todo.split_whitespace().next() {
+        Some(SEQUENCE_PICK) => Some(PendingSequence::Pick),
+        Some(SEQUENCE_REVERT) => Some(PendingSequence::Revert),
+        _ => None,
+    })
+}
+
+pub(crate) fn sequence_head_moved(repo: &Repository) -> Result<bool, Error> {
+    let Some(expected) = sequence_file_start(repo, SEQUENCE_HEAD_PATH)? else {
+        return Ok(false);
+    };
+    match repo.refname_to_id(HEAD_REF) {
+        Ok(head) => Ok(head.to_string() != expected.trim()),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        Err(error) => Err(git_err(READ_SEQUENCE_OPERATION, error)),
+    }
+}
+
+fn sequence_file_start(repo: &Repository, name: &str) -> Result<Option<String>, Error> {
     let failed = |error: std::io::Error| Error::Git {
         operation: READ_SEQUENCE_OPERATION,
         detail: error.to_string(),
     };
-    let todo = match File::open(repo.path().join(SEQUENCE_TODO_PATH)) {
-        Ok(todo) => todo,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+    let file = match File::open(repo.path().join(name)) {
+        Ok(file) => file,
+        Err(error) if is_absent(&error) => return Ok(None),
         Err(error) => return Err(failed(error)),
     };
     let mut start = Vec::new();
-    todo.take(MAX_SEQUENCE_COMMAND_BYTES).read_to_end(&mut start).map_err(failed)?;
-    Ok(start.split(u8::is_ascii_whitespace).next() == Some(command.as_bytes()))
+    file.take(MAX_SEQUENCE_START_BYTES).read_to_end(&mut start).map_err(failed)?;
+    Ok(Some(String::from_utf8_lossy(&start).into_owned()))
 }
 
 pub(crate) fn validated_path(path: &str) -> Result<PathBuf, Error> {

@@ -12,11 +12,11 @@ const FIRST_PAGE_LIMIT: u32 = 50;
 const PAGE_GROWTH_FACTOR: u32 = 2;
 const REF_SEPARATOR: &str = ", ";
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SubmodulePage {
     pub nodes: Vec<CommitNode>,
     pub more: bool,
-    pub refs: Vec<BranchRef>,
+    pub refs: Listing<Vec<BranchRef>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,8 +55,8 @@ impl SubmoduleHistory {
         self.growing = false;
         self.listing = Listing::Listed((page.nodes, page.more));
         self.refs.clear();
-        for branch in page.refs {
-            let names = self.refs.entry(branch.target_sha).or_default();
+        for branch in page.refs.listed().into_iter().flatten() {
+            let names = self.refs.entry(branch.target_sha.clone()).or_default();
             if !names.is_empty() {
                 names.push_str(REF_SEPARATOR);
             }

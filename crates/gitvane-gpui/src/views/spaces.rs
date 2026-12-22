@@ -318,7 +318,7 @@ impl SpacesView {
         let syncing = self.backend.call(move |service| async move { service.sync(space).await });
         self.spawn_tracked(copy::JOB_SPACE_SYNC, syncing, cx, move |view, outcome, cx| {
             let event = match outcome {
-                Ok(report) => SpaceEvent::Synced(report),
+                Ok(report) => SpaceEvent::Synced(Box::new(report)),
                 Err(error) => SpaceEvent::Failed(error),
             };
             view.noticed(SpaceNotice { space, event }, cx);
@@ -327,7 +327,7 @@ impl SpacesView {
 
     fn noticed(&mut self, SpaceNotice { space, event }: SpaceNotice, cx: &mut Context<Self>) {
         let state = match event {
-            SpaceEvent::Synced(report) => self.synced(space, report, cx),
+            SpaceEvent::Synced(report) => self.synced(space, *report, cx),
             SpaceEvent::Failed(error) | SpaceEvent::Stopped(error) => {
                 self.failed(space, &error, cx)
             }

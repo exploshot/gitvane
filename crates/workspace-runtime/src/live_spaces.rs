@@ -45,7 +45,7 @@ pub struct SpaceReport {
 
 #[derive(Debug, Clone)]
 pub enum SpaceEvent {
-    Synced(SpaceReport),
+    Synced(Box<SpaceReport>),
     Failed(Error),
     Stopped(Error),
 }
@@ -365,7 +365,7 @@ impl<'a> SpaceSchedule<'a> {
                 if report.access_pending.is_some() {
                     track.due = Some(Instant::now() + WATCH_RETRY_CAP);
                 }
-                live.announce(space, SpaceEvent::Synced(report));
+                live.announce(space, SpaceEvent::Synced(Box::new(report)));
                 return Ok(());
             }
             Err(error) => error,

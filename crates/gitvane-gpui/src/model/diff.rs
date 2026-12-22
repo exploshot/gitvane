@@ -1491,10 +1491,12 @@ impl DiffModel {
     }
 
     pub fn locate_file(&self, title: &str) -> FileLocation {
+        let named =
+            |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
         let row = self
             .rows
             .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title));
+            .position(|row| matches!(row, DiffRow::File(header) if named(&header.title)));
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,

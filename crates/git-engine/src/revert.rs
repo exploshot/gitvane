@@ -1,6 +1,6 @@
 use std::process::{Command, Output, Stdio};
 
-use git2::{Commit, Index, Repository, RepositoryState, Status, StatusOptions};
+use git2::{Commit, Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
     CommitOutcome, ConsequenceBlocker, DestructiveOperation, OperationConsequence, RevertRequest,
@@ -8,7 +8,7 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
-    conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths},
+    conflicts::conflict_paths,
     diff::tree_diff,
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
@@ -97,7 +97,7 @@ fn run_revert(
         if index.has_conflicts() {
             return Err(Error::RevertConflict {
                 commit_oid: request.commit_oid.clone(),
-                paths: conflict_paths(&index)?,
+                paths: conflict_paths(REVERT, &index)?,
             });
         }
         let detail = bounded_stderr(&output);
@@ -279,16 +279,6 @@ fn head_commit<'repo>(repo: &'repo Repository, commit_oid: &str) -> Result<Commi
         }
         Err(err) => Err(git_err(REVERT, err)),
     }
-}
-
-fn conflict_paths(index: &Index) -> Result<Vec<String>, Error> {
-    let paths = conflicted_index_paths(index, REVERT).map_err(|error| match error {
-        ConflictPathsError::NonUtf8(_) => {
-            Error::Git { operation: REVERT, detail: NON_UTF8_CONFLICT_PATH.to_string() }
-        }
-        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
-    })?;
-    Ok(paths.into_iter().collect())
 }
 
 fn require_clean_operation(repo: &Repository, commit_oid: &str) -> Result<(), Error> {

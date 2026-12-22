@@ -265,7 +265,7 @@ pub(crate) fn up_to(value: &str, separator: char) -> &str {
     }
 }
 
-fn after_userinfo(authority: &str) -> &str {
+pub(crate) fn after_userinfo(authority: &str) -> &str {
     match authority.rsplit_once(USERINFO_SEPARATOR) {
         Some((_, remainder)) => remainder,
         None => authority,

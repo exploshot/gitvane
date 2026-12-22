@@ -11,7 +11,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use git2::{DiffOptions, IndexConflict, IndexEntry, ObjectType, Patch, Repository};
+use git2::{DiffOptions, Index, IndexConflict, IndexEntry, ObjectType, Patch, Repository};
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, mkdirat, open, openat, renameat, statat, symlinkat,
     unlinkat,
@@ -31,6 +31,16 @@ use crate::{
     },
     validation::{validated_index_entry_path, validated_path},
 };
+
+pub(crate) fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
+    let paths = conflicted_index_paths(index, operation).map_err(|error| match error {
+        ConflictPathsError::NonUtf8(_) => {
+            Error::Git { operation, detail: NON_UTF8_CONFLICT_PATH.to_string() }
+        }
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
+    })?;
+    Ok(paths.into_iter().collect())
+}
 
 const CONFLICT_START: &[u8] = b"<<<<<<<";
 const CONFLICT_ANCESTOR: &[u8] = b"|||||||";

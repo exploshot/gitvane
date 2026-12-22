@@ -5,7 +5,7 @@ use shared_errors::{Error, PushRejection, TransportCause};
 
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
-    SecretBytes,
+    SecretBytes, after_userinfo,
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 
@@ -17,7 +17,6 @@ const FORCE_REFSPEC_PREFIX: &str = "+";
 const NEGATIVE_REFSPEC_PREFIX: &str = "^";
 const REFSPEC_SEPARATOR: char = ':';
 const SCP_SEPARATOR: char = ':';
-const USERINFO_SEPARATOR: char = '@';
 const PATH_SEPARATOR: char = '/';
 const WINDOWS_PATH_SEPARATOR: char = '\\';
 const REFSPEC_GLOB_SUFFIX: &str = "/*";
@@ -273,7 +272,7 @@ pub fn scrub_userinfo(text: &str) -> String {
             Some(position) => remainder.split_at(position),
             None => (remainder, EMPTY_PATH),
         };
-        scrubbed.push_str(strip_userinfo(authority));
+        scrubbed.push_str(after_userinfo(authority));
         rest = tail;
     }
 }
@@ -285,11 +284,11 @@ pub fn url_without_userinfo(url: &str) -> String {
                 Some(index) => remainder.split_at(index),
                 None => (remainder, EMPTY_PATH),
             };
-            format!("{scheme}{SCHEME_SEPARATOR}{}{path}", strip_userinfo(authority))
+            format!("{scheme}{SCHEME_SEPARATOR}{}{path}", after_userinfo(authority))
         }
         None => match url.split_once(SCP_SEPARATOR) {
             Some((authority, path)) if is_scp_like_remote_url(url) => {
-                format!("{}{SCP_SEPARATOR}{path}", strip_userinfo(authority))
+                format!("{}{SCP_SEPARATOR}{path}", after_userinfo(authority))
             }
             _ => url.to_string(),
         },
@@ -420,13 +419,6 @@ fn fetch_destination_error(refspec: &str) -> Error {
 fn is_windows_drive_authority(authority: &str) -> bool {
     authority.len() == WINDOWS_DRIVE_AUTHORITY_LENGTH
         && authority.chars().all(|value| value.is_ascii_alphabetic())
-}
-
-fn strip_userinfo(authority: &str) -> &str {
-    match authority.rsplit_once(USERINFO_SEPARATOR) {
-        Some((_, remainder)) => remainder,
-        None => authority,
-    }
 }
 
 fn advertised_kind(allowed: bool) -> Result<(), Error> {

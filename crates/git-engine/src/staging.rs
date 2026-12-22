@@ -674,7 +674,7 @@ pub fn discard_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Er
     apply_selection(repo_path, selection, false, true, ApplyLocation::WorkDir)
 }
 
-fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
+pub(crate) fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
     match repo.head() {
         Ok(reference) => {
             let commit =

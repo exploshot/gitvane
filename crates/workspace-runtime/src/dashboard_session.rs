@@ -32,7 +32,7 @@ use crate::mutations::{
     execute_guarded_mutation,
 };
 use crate::operational_repository::{
-    GrantRollback, GrantRollbackOutcome, RepositoryGrantList, list_repository_grants,
+    GrantRollbackOutcome, RepositoryGrantList, TrackedOpen, list_repository_grants,
     open_repository_tracked, restore_repository_grant_with_store, revoke_repository_grant,
     roll_back_open,
 };
@@ -117,6 +117,61 @@ fn remote_endpoint(path: &Path) -> Option<String> {
 
 fn utf8_path(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
+}
+
+async fn open_tracked(
+    store: &Arc<store::SqlStore>,
+    scope: &Arc<RepositoryScope>,
+    path: PathBuf,
+) -> Result<(TrackedOpen, RecentRepositoryEntry)> {
+    let (store, scope) = (Arc::clone(store), Arc::clone(scope));
+    let opened = run_blocking(SESSION_OPERATION, move || {
+        open_repository_tracked(store.as_ref(), scope.as_ref(), path.as_path())
+    })
+    .await?;
+    let entry = RecentRepositoryEntry {
+        path: utf8_path(&opened.canonical)?.to_owned(),
+        opened_at: 0,
+        availability: None,
+        remote: None,
+    };
+    Ok((opened, entry))
+}
+
+async fn roll_back_grant(
+    store: &Arc<store::SqlStore>,
+    scope: &Arc<RepositoryScope>,
+    opened: TrackedOpen,
+    error: Error,
+) -> Error {
+    let (store, scope) = (Arc::clone(store), Arc::clone(scope));
+    let TrackedOpen { canonical, rollback } = opened;
+    let outcome = run_blocking(SESSION_OPERATION, move || {
+        roll_back_open(store.as_ref(), scope.as_ref(), rollback)
+    })
+    .await;
+    match outcome {
+        Ok(GrantRollbackOutcome::Restored | GrantRollbackOutcome::Superseded) => error,
+        Err(rollback) => Error::Repo {
+            operation: SESSION_OPERATION,
+            path: Some(canonical),
+            detail: format!("{error}; {GRANT_ROLLBACK_FAILED}: {rollback}"),
+        },
+    }
+}
+
+pub async fn relocate_recent(
+    store: &Arc<store::SqlStore>,
+    scope: &Arc<RepositoryScope>,
+    profile: RecentRepositoryProfile,
+    path: &str,
+    to: PathBuf,
+) -> Result<PathBuf> {
+    let (opened, entry) = open_tracked(store, scope, to).await?;
+    match store.relocate_recent_repository(profile, path.to_owned(), entry).await {
+        Ok(()) => Ok(opened.canonical),
+        Err(error) => Err(roll_back_grant(store, scope, opened, error).await),
+    }
 }
 
 impl DashboardSession {
@@ -675,28 +730,17 @@ impl DashboardSession {
 
     pub async fn open_recorded(&self, path: PathBuf) -> Result<(PathBuf, Option<String>)> {
         let _recents = self.recents.lock().await;
-        let store = Arc::clone(&self.store);
-        let scope = Arc::clone(&self.scope);
-        let opened = run_blocking(SESSION_OPERATION, move || {
-            open_repository_tracked(store.as_ref(), scope.as_ref(), path.as_path())
-        })
-        .await?;
-        let entry = RecentRepositoryEntry {
-            path: utf8_path(&opened.canonical)?.to_owned(),
-            opened_at: 0,
-            availability: None,
-            remote: None,
-        };
+        let (opened, entry) = open_tracked(&self.store, &self.scope, path).await?;
         match self.record_front(entry).await {
             Ok(dropped_pin) => Ok((opened.canonical, dropped_pin)),
-            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
+            Err(error) => Err(roll_back_grant(&self.store, &self.scope, opened, error).await),
         }
     }
 
     pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
         let removed = {
             let _recents = self.recents.lock().await;
-            recent_repositories::remove(&self.store, self.profile, path).await?
+            self.store.remove_recent_repository(self.profile, path.to_owned()).await?
         };
         self.service.remove_row(path);
         self.service.refresh().await;
@@ -705,26 +749,10 @@ impl DashboardSession {
 
     pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<()> {
         let _recents = self.recents.lock().await;
-        let store = Arc::clone(&self.store);
-        let scope = Arc::clone(&self.scope);
-        let opened = run_blocking(SESSION_OPERATION, move || {
-            open_repository_tracked(store.as_ref(), scope.as_ref(), to.as_path())
-        })
-        .await?;
-        let entry = RecentRepositoryEntry {
-            path: utf8_path(&opened.canonical)?.to_owned(),
-            opened_at: 0,
-            availability: None,
-            remote: None,
-        };
-        match self.store.relocate_recent_repository(self.profile, path.to_owned(), entry).await {
-            Ok(()) => {
-                self.service.clear_row_failure(path);
-                self.service.refresh().await;
-                Ok(())
-            }
-            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
-        }
+        relocate_recent(&self.store, &self.scope, self.profile, path, to).await?;
+        self.service.clear_row_failure(path);
+        self.service.refresh().await;
+        Ok(())
     }
 
     pub async fn pinned(&self) -> Result<HashSet<String>> {
@@ -743,28 +771,6 @@ impl DashboardSession {
         };
         self.service.refresh().await;
         Ok(dropped_pin)
-    }
-
-    async fn roll_back_grant(
-        &self,
-        canonical: PathBuf,
-        rollback: GrantRollback,
-        error: Error,
-    ) -> Error {
-        let store = Arc::clone(&self.store);
-        let scope = Arc::clone(&self.scope);
-        let outcome = run_blocking(SESSION_OPERATION, move || {
-            roll_back_open(store.as_ref(), scope.as_ref(), rollback)
-        })
-        .await;
-        match outcome {
-            Ok(GrantRollbackOutcome::Restored | GrantRollbackOutcome::Superseded) => error,
-            Err(rollback) => Error::Repo {
-                operation: SESSION_OPERATION,
-                path: Some(canonical),
-                detail: format!("{error}; {GRANT_ROLLBACK_FAILED}: {rollback}"),
-            },
-        }
     }
 
     async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {

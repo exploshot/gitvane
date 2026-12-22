@@ -108,7 +108,7 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
         .child(segmented_control(segments))
 }
 
-fn attachment_label(attachment: &FeedbackAttachment) -> String {
+fn attachment_label(attachment: &FeedbackAttachment, previewed: bool) -> String {
     let kind = match attachment.kind {
         FeedbackAttachmentKind::ViewScreenshot => copy::FEEDBACK_ATTACHMENT_SCREENSHOT,
         FeedbackAttachmentKind::UserImage => copy::FEEDBACK_ATTACHMENT_IMAGE,
@@ -116,7 +116,13 @@ fn attachment_label(attachment: &FeedbackAttachment) -> String {
     };
     let size =
         attachment.data_base64.len() / BASE64_GROUP_CHARS * BASE64_GROUP_BYTES / BYTES_PER_KIB;
-    format!("{kind}: {} ({size} {})", attachment.file_name, copy::FEEDBACK_FILE_SIZE_UNIT)
+    let name = &attachment.file_name;
+    let unit = copy::FEEDBACK_FILE_SIZE_UNIT;
+    if previewed || attachment.kind == FeedbackAttachmentKind::Logs {
+        format!("{kind}: {name} ({size} {unit})")
+    } else {
+        format!("{kind}: {name} ({size} {unit}, {})", copy::FEEDBACK_NO_PREVIEW)
+    }
 }
 
 fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyElement> {
@@ -124,14 +130,16 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
         .iter()
         .enumerate()
         .map(|(index, attachment)| {
+            let thumbnail = form.thumbnail(index);
+            let label = attachment_label(attachment, thumbnail.is_some());
             layout::inline(layout::NORMAL)
-                .children(form.thumbnail(index).map(|image| {
+                .children(thumbnail.map(|image| {
                     img(image)
                         .flex_none()
                         .size(px(theme::FEEDBACK_THUMBNAIL_PX))
                         .object_fit(ObjectFit::ScaleDown)
                 }))
-                .child(muted_text(attachment_label(attachment)).flex_1().min_w_0())
+                .child(muted_text(label).flex_1().min_w_0())
                 .child(text_action(
                     feedback_remove_id(index),
                     copy::FEEDBACK_REMOVE,

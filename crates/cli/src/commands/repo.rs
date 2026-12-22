@@ -19,6 +19,7 @@ use shared_types::{
     RepositoryUnavailableReason,
 };
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::operational_repository;
@@ -39,6 +40,7 @@ const RECENT_SET_COMMAND: &str = "repo.recent.set";
 const RECENT_REMOVE_COMMAND: &str = "repo.recent.remove";
 const RECENT_PIN_COMMAND: &str = "repo.recent.pin";
 const RECENT_UNPIN_COMMAND: &str = "repo.recent.unpin";
+const RECENT_RELOCATE_COMMAND: &str = "repo.recent.relocate";
 const RECENT_ENTRIES_INVALID: &str = "invalid recent repository entries";
 const STATE_COMMAND: &str = "repo.state";
 const WATCH_COMMAND: &str = "repo.watch";
@@ -222,6 +224,13 @@ pub enum RecentCommand {
     Remove {
         #[command(flatten)]
         entry: RecentEntryArgs,
+    },
+    #[command(about = "Point a recent repository at the directory it was moved to")]
+    Relocate {
+        #[command(flatten)]
+        entry: RecentEntryArgs,
+        #[arg(help = "Directory that holds the repository now")]
+        to: PathBuf,
     },
     #[command(about = "Pin a recent repository and print the pinned paths")]
     Pin {
@@ -1130,14 +1139,22 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
             }
             RecentCommand::Remove { entry } => {
-                let removed = workspace_runtime::recent_repositories::remove(
-                    &store,
-                    entry.profile.into(),
-                    &entry.path,
-                )
-                .await?;
+                let removed =
+                    store.remove_recent_repository(entry.profile.into(), entry.path).await?;
                 let text = format!("{}\n", views::sanitize(&removed.path));
                 Output::new(RECENT_REMOVE_COMMAND, &removed, text)
+            }
+            RecentCommand::Relocate { entry, to } => {
+                let canonical = workspace_runtime::dashboard_session::relocate_recent(
+                    &Arc::new(store),
+                    &Arc::new(RepositoryScope::default()),
+                    entry.profile.into(),
+                    &entry.path,
+                    to,
+                )
+                .await?;
+                let text = format!("{}\n", views::sanitize(&canonical.to_string_lossy()));
+                Output::new(RECENT_RELOCATE_COMMAND, &canonical, text)
             }
             RecentCommand::Pin { entry } => {
                 set_pinned(&store, entry, true, RECENT_PIN_COMMAND).await

@@ -11,7 +11,7 @@ use shared_errors::{Error, FlowRejection, MicroVmRefusal};
 use shared_types::agent_runtime::{IsolationClass, validate_agent_run_repository_path};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
-    FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition,
+    FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition, FlowRecord,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
@@ -33,6 +33,7 @@ const FLOW_VALIDATE: &str = "flow.validate";
 const FLOW_SIMULATE: &str = "flow.simulate";
 const FLOW_PREFLIGHT: &str = "flow.preflight";
 const PREFLIGHT_READY: &str = "ready";
+const PREFLIGHT_DRAFT: &str = "\tdraft";
 const PREFLIGHT_BLOCKED: &str = "blocked";
 const FLOW_IMPORT: &str = "flow.import";
 const FLOW_EXPORT: &str = "flow.export";
@@ -137,6 +138,8 @@ pub enum FlowCommand {
     Preflight {
         #[arg(help = "Flow identifier")]
         id: String,
+        #[arg(long, help = "Saved version to check instead of the draft")]
+        version: Option<u32>,
     },
     #[command(about = "Import flow YAML")]
     Import {
@@ -489,6 +492,7 @@ fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<
 #[serde(rename_all = "camelCase")]
 struct PreflightReport {
     ready: bool,
+    version: Option<u32>,
     backend: Option<IsolationClass>,
     refusal: Option<MicroVmRefusal>,
     sandbox_opt_in: bool,
@@ -497,6 +501,7 @@ struct PreflightReport {
 async fn preflight(
     store: Arc<store::SqlStore>,
     definition: FlowDefinition,
+    version: Option<u32>,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
     let target = Target::open(global).await?;
@@ -510,11 +515,16 @@ async fn preflight(
         .await?;
         let report = PreflightReport {
             ready: checked.ready(),
+            version,
             backend: checked.backend,
             refusal: checked.refusal,
             sandbox_opt_in: checked.sandbox_opt_in,
         };
         let mut text = if report.ready { PREFLIGHT_READY } else { PREFLIGHT_BLOCKED }.to_owned();
+        match version {
+            Some(number) => text.push_str(&format!("\tversion {number}")),
+            None => text.push_str(PREFLIGHT_DRAFT),
+        }
         if let Some(backend) = report.backend {
             text.push_str(&format!("\t{backend}"));
         }
@@ -750,6 +760,16 @@ async fn remote_list_executions(
     }
 }
 
+fn record_definition(record: FlowRecord, version: Option<u32>) -> Result<FlowDefinition, Error> {
+    let Some(number) = version else { return Ok(record.draft) };
+    record
+        .versions
+        .into_iter()
+        .find(|entry| entry.number == number)
+        .map(|entry| entry.definition)
+        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))
+}
+
 async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefinition>, Error> {
     let store = connection()?;
     if id == flows::BUILTIN_FLOW_ID {
@@ -759,12 +779,7 @@ async fn remote_saved_definition(id: &str, version: u32) -> Result<Box<FlowDefin
     if record.summary.archived {
         return Err(flow_error(FlowRejection::Checkpoint));
     }
-    let selected = record
-        .versions
-        .into_iter()
-        .find(|entry| entry.number == version)
-        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?;
-    Ok(Box::new(selected.definition))
+    record_definition(record, Some(version)).map(Box::new)
 }
 
 async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -891,9 +906,9 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
                 .collect::<String>();
             Output::new(FLOW_SIMULATE, &simulation, text)
         }
-        FlowCommand::Preflight { id } => {
-            let definition = sql.get_flow(id).await?.draft;
-            preflight(sql, definition, global).await
+        FlowCommand::Preflight { id, version } => {
+            let definition = record_definition(sql.get_flow(id).await?, version)?;
+            preflight(sql, definition, version, global).await
         }
         FlowCommand::Import { path } => {
             let definition: FlowDefinition =
@@ -902,19 +917,8 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_IMPORT, &record, format!("Imported {}\n", record.summary.id))
         }
         FlowCommand::Export { id, version } => {
-            let record = sql.get_flow(id).await?;
-            let definition = match version {
-                Some(number) => {
-                    &record
-                        .versions
-                        .iter()
-                        .find(|entry| entry.number == number)
-                        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?
-                        .definition
-                }
-                None => &record.draft,
-            };
-            let yaml = flows::export_yaml(definition)?;
+            let definition = record_definition(sql.get_flow(id).await?, version)?;
+            let yaml = flows::export_yaml(&definition)?;
             Output::new(FLOW_EXPORT, &yaml, yaml.clone())
         }
         FlowCommand::Run { command } => run_execution(command, sql).await,

@@ -732,6 +732,7 @@ pub const CHECK_LOG_REFRESH_INTERVAL: std::time::Duration = std::time::Duration:
 pub const CHECK_LOG_BACKOFF_MAX_DOUBLINGS: u32 = 3;
 pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;
 pub const FEEDBACK_THUMBNAIL_PX: f32 = 56.0;
+pub const FEEDBACK_THUMBNAIL_SIDE: u32 = 112;
 pub const SOURCE_LIST_MAX_HEIGHT_PX: f32 = 220.0;
 pub const SOURCE_LIST_MAX_ROWS: usize = 200;
 pub const STASH_FILES_WIDTH_PX: f32 = 280.0;

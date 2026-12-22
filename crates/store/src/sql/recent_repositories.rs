@@ -42,7 +42,7 @@ const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
 #[cfg(feature = "test-support")]
 const WRITES_REFUSED: &str = "recent repository writes refused";
 const RELOCATE_SOURCE_NOT_LISTED: &str = "relocated repository is not in the recent list";
-const PIN_NOT_LISTED: &str = "repository is not in the recent list";
+const NOT_LISTED: &str = "repository is not in the recent list";
 const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
 const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
 
@@ -179,6 +179,24 @@ fn write_recent_repositories(
     })
 }
 
+pub fn remove_recent_repository(
+    engine: &Engine,
+    profile: RecentRepositoryProfile,
+    path: &str,
+) -> Result<RecentRepositoryEntry> {
+    let key = entry_key(profile, path);
+    engine.commit_optimistic(|snapshot| {
+        let removed = list(snapshot, profile)?
+            .into_iter()
+            .find(|entry| entry.path == path)
+            .ok_or_else(|| Error::Validation { reason: NOT_LISTED.to_string() })?;
+        let mut writes = WriteSet::new();
+        writes.delete(&RECENT_REPOSITORIES, &key)?;
+        writes.delete(&PINNED_REPOSITORIES, &key)?;
+        Ok((writes, removed))
+    })
+}
+
 pub fn relocate_recent_repository(
     engine: &Engine,
     profile: RecentRepositoryProfile,
@@ -240,7 +258,7 @@ pub fn set_pinned_repository(
             return Ok((writes, ()));
         }
         if snapshot.get(&RECENT_REPOSITORIES, &key)?.is_none() {
-            return Err(Error::Validation { reason: PIN_NOT_LISTED.to_string() });
+            return Err(Error::Validation { reason: NOT_LISTED.to_string() });
         }
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
         if pins.iter().filter(|(_, pin)| pin.value != path).count() + 1 >= RECENT_REPOSITORY_LIMIT {
@@ -287,6 +305,18 @@ impl SqlStore {
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
         self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT).await.map(drop)
+    }
+
+    pub async fn remove_recent_repository(
+        &self,
+        profile: RecentRepositoryProfile,
+        path: String,
+    ) -> Result<RecentRepositoryEntry> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&path, &profile))?, move || {
+            remove_recent_repository(durable.handle()?.as_ref(), profile, &path)
+        })
+        .await
     }
 
     pub async fn relocate_recent_repository(

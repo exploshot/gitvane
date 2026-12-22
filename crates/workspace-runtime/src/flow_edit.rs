@@ -6,14 +6,14 @@ use shared_types::flow::{
 };
 
 use crate::flows::{
-    self, BUILTIN_COLUMN_PITCH, BUILTIN_ORIGIN_X, MAX_FLOW_EDGES, MAX_FLOW_NODES,
-    MAX_FLOW_POSITION, rejected,
+    self, BUILTIN_COLUMN_PITCH, BUILTIN_ORIGIN_X, MAX_FLOW_EDGES, MAX_FLOW_NODES, rejected,
 };
 
 pub const NEW_NODE_CONCURRENCY: u32 = 1;
 const LAYOUT_ORIGIN_Y: i32 = 80;
 const LAYOUT_ROW_PITCH: i32 = 220;
 const LAYOUT_BAND_COLUMNS: usize = 20;
+const LAYOUT_COLUMN_ROWS: usize = 8;
 
 fn id_stem(kind: FlowNodeType) -> &'static str {
     match kind {
@@ -138,22 +138,18 @@ fn layout_columns(definition: &FlowDefinition) -> Vec<Vec<usize>> {
 }
 
 pub fn auto_layout(definition: &mut FlowDefinition) -> Result<()> {
-    let columns = layout_columns(definition);
-    let rows: usize = columns
-        .chunks(LAYOUT_BAND_COLUMNS)
-        .filter_map(|band| band.iter().map(Vec::len).max())
-        .sum();
-    let rows = i32::try_from(rows.max(1)).map_err(|_| rejected(FlowRejection::Size))?;
-    let row_pitch = LAYOUT_ROW_PITCH.min((MAX_FLOW_POSITION - LAYOUT_ORIGIN_Y) / rows);
+    let layers = layout_columns(definition);
+    let columns: Vec<&[usize]> =
+        layers.iter().flat_map(|layer| layer.chunks(LAYOUT_COLUMN_ROWS)).collect();
     let mut top = LAYOUT_ORIGIN_Y;
     for band in columns.chunks(LAYOUT_BAND_COLUMNS) {
         let mut bottom = top;
         for (column, slots) in (0_i32..).zip(band) {
             let mut y = top;
-            for slot in slots {
+            for slot in *slots {
                 let x = BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH;
                 definition.nodes[*slot].position = checked_position(FlowPosition { x, y })?;
-                y += row_pitch;
+                y += LAYOUT_ROW_PITCH;
             }
             bottom = bottom.max(y);
         }

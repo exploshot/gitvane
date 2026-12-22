@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{Image, ImageFormat};
+use gpui::RenderImage;
 use providers::feedback::{
     FEEDBACK_MAX_ATTACHMENTS, FEEDBACK_MAX_DESCRIPTION_BYTES, FEEDBACK_MAX_EMAIL_BYTES,
     FEEDBACK_MAX_SUMMARY_BYTES, validate_attachments,
@@ -75,6 +75,12 @@ pub enum FeedbackPending {
 }
 
 #[derive(Debug)]
+pub struct AttachedImage {
+    pub attachment: FeedbackAttachment,
+    pub thumbnail: Option<Arc<RenderImage>>,
+}
+
+#[derive(Debug)]
 pub struct FeedbackForm {
     anonymous: bool,
     email: String,
@@ -84,8 +90,8 @@ pub struct FeedbackForm {
     kinds: Vec<FeedbackKind>,
     kind: Option<usize>,
     attachments: Vec<FeedbackAttachment>,
-    thumbnails: Vec<Option<Arc<Image>>>,
-    retired_thumbnails: Vec<Arc<Image>>,
+    thumbnails: Vec<Option<Arc<RenderImage>>>,
+    retired_thumbnails: Vec<Arc<RenderImage>>,
     log_lines: Vec<String>,
     pending: FeedbackPending,
     uncertain: bool,
@@ -225,11 +231,11 @@ impl FeedbackForm {
         &self.attachments
     }
 
-    pub fn thumbnail(&self, index: usize) -> Option<Arc<Image>> {
+    pub fn thumbnail(&self, index: usize) -> Option<Arc<RenderImage>> {
         self.thumbnails.get(index)?.clone()
     }
 
-    pub fn take_retired_thumbnails(&mut self) -> Vec<Arc<Image>> {
+    pub fn take_retired_thumbnails(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.retired_thumbnails)
     }
 
@@ -251,29 +257,29 @@ impl FeedbackForm {
         FEEDBACK_MAX_ATTACHMENTS.saturating_sub(self.attachments.len())
     }
 
-    pub fn add_attachment(&mut self, attachment: FeedbackAttachment) -> Result<()> {
+    pub fn add_image(&mut self, image: AttachedImage) -> Result<()> {
+        self.add_attachment(image.attachment, image.thumbnail)
+    }
+
+    fn add_attachment(
+        &mut self,
+        attachment: FeedbackAttachment,
+        thumbnail: Option<Arc<RenderImage>>,
+    ) -> Result<()> {
         if self.attachments.len() >= FEEDBACK_MAX_ATTACHMENTS {
             return Err(Error::FeedbackAttachmentLimit { reason: ATTACHMENT_COUNT_REASON });
         }
-        let format = ImageFormat::from_mime_type(&attachment.content_type);
         self.attachments.push(attachment);
-        match validate_attachments(&self.attachments) {
-            Ok(mut contents) => {
-                let image = format
-                    .zip(contents.pop())
-                    .map(|(format, bytes)| Arc::new(Image::from_bytes(format, bytes)));
-                self.thumbnails.push(image);
-                Ok(())
-            }
-            Err(error) => {
-                self.attachments.pop();
-                Err(error)
-            }
+        if let Err(error) = validate_attachments(&self.attachments) {
+            self.attachments.pop();
+            return Err(error);
         }
+        self.thumbnails.push(thumbnail);
+        Ok(())
     }
 
     pub fn add_logs(&mut self, text: String, attachment: FeedbackAttachment) -> Result<()> {
-        self.add_attachment(attachment)?;
+        self.add_attachment(attachment, None)?;
         self.log_lines = text.lines().map(str::to_owned).collect();
         Ok(())
     }

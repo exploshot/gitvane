@@ -8,12 +8,14 @@ use gpui::{
     App, AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Render, ScrollEvent,
     ScrollHandle, WeakEntity, Window, deferred, div,
 };
+use providers::feedback::validate_attachments;
 use shared_errors::Error;
 use shared_types::{
     AppSettings, FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt,
 };
 use store::SqlStore;
 use tokio::runtime::Handle;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::operational_settings::{
     app_settings, remember_feedback_email, remember_feedback_identified,
 };
@@ -22,12 +24,22 @@ use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
-use crate::model::{FeedbackAction, FeedbackForm, FeedbackPending};
+use crate::model::{AttachedImage, FeedbackAction, FeedbackForm, FeedbackPending};
 use crate::molecules::{FocusTrap, dismissable_overlay};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
+use crate::runtime::jira_media::decode_image_within;
 use crate::runtime::run_on;
 use crate::theme;
+
+const THUMBNAIL_OPERATION: &str = "feedback_thumbnail";
+
+fn attached_image(attachment: FeedbackAttachment) -> Result<AttachedImage, Error> {
+    let thumbnail = validate_attachments(std::slice::from_ref(&attachment))?
+        .pop()
+        .and_then(|bytes| decode_image_within(bytes, theme::FEEDBACK_THUMBNAIL_SIDE).ok());
+    Ok(AttachedImage { attachment, thumbnail })
+}
 
 struct ViewCapture {
     width: u32,
@@ -209,13 +221,14 @@ impl FeedbackView {
             let loaded = match capture {
                 Ok(capture) => {
                     let work = run_on(&handle, async move {
-                        feedback::view_from_rgba(
+                        let view = feedback::view_from_rgba(
                             capture.width,
                             capture.height,
                             capture.pixels,
                             capture.scale_factor,
                         )
-                        .await
+                        .await?;
+                        run_blocking(THUMBNAIL_OPERATION, move || attached_image(view)).await
                     });
                     track(&jobs, &messages, copy::FEEDBACK_JOB_VIEW, work, cx).await
                 }
@@ -236,10 +249,10 @@ impl FeedbackView {
         .detach();
     }
 
-    fn view_attached(&mut self, loaded: Result<FeedbackAttachment, Error>, cx: &mut Context<Self>) {
+    fn view_attached(&mut self, loaded: Result<AttachedImage, Error>, cx: &mut Context<Self>) {
         self.form.set_pending(FeedbackPending::Idle);
-        if let Ok(attachment) = loaded
-            && let Err(error) = self.form.add_attachment(attachment)
+        if let Ok(image) = loaded
+            && let Err(error) = self.form.add_image(image)
         {
             self.push(
                 MessageSeverity::Error,
@@ -333,12 +346,15 @@ impl FeedbackView {
             let loaded = if paths.is_empty() {
                 Ok(Vec::new())
             } else {
-                let work = run_on(&handle, async move {
-                    paths
-                        .iter()
-                        .map(|path| feedback::image_from_file(path))
-                        .collect::<shared_errors::Result<Vec<_>>>()
-                });
+                let work = run_on(
+                    &handle,
+                    run_blocking(THUMBNAIL_OPERATION, move || {
+                        paths
+                            .iter()
+                            .map(|path| feedback::image_from_file(path).and_then(attached_image))
+                            .collect::<shared_errors::Result<Vec<_>>>()
+                    }),
+                );
                 track(&jobs, &messages, copy::FEEDBACK_JOB_IMAGES, work, cx).await
             };
             if let Err(error) = &loaded {
@@ -357,14 +373,10 @@ impl FeedbackView {
         cx.notify();
     }
 
-    fn images_loaded(
-        &mut self,
-        loaded: Result<Vec<FeedbackAttachment>, Error>,
-        cx: &mut Context<Self>,
-    ) {
+    fn images_loaded(&mut self, loaded: Result<Vec<AttachedImage>, Error>, cx: &mut Context<Self>) {
         self.form.set_pending(FeedbackPending::Idle);
-        for attachment in loaded.into_iter().flatten() {
-            if let Err(error) = self.form.add_attachment(attachment) {
+        for image in loaded.into_iter().flatten() {
+            if let Err(error) = self.form.add_image(image) {
                 self.push(
                     MessageSeverity::Error,
                     copy::FEEDBACK_IMAGES_FAILED,
@@ -452,10 +464,7 @@ impl FeedbackView {
 impl Render for FeedbackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for image in self.form.take_retired_thumbnails() {
-            if let Some(rendered) = Arc::clone(&image).get_render_image(window, cx) {
-                cx.drop_image(rendered, Some(&mut *window));
-            }
-            image.remove_asset(cx);
+            cx.drop_image(image, Some(&mut *window));
         }
         if !self.open {
             return div().into_any_element();

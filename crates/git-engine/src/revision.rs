@@ -162,11 +162,16 @@ pub fn resolve_merge_base(
     let repo = open_repository(repo_path)?;
     let base_oid = parse_oid(&repo, base_sha)?;
     let head_oid = parse_oid(&repo, head_sha)?;
-    let base = repo.find_commit(base_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
-    let head = repo.find_commit(head_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
-    repo.merge_base(base.id(), head.id())
+    let missing = |revision: String, error: git2::Error| match error.code() {
+        ErrorCode::NotFound => Error::RevisionNotFound { revision },
+        _ => git_err(RESOLVE_MERGE_BASE, error),
+    };
+    for oid in [base_oid, head_oid] {
+        repo.find_commit(oid).map_err(|error| missing(oid.to_string(), error))?;
+    }
+    repo.merge_base(base_oid, head_oid)
         .map(|oid| oid.to_string())
-        .map_err(|error| git_err(RESOLVE_MERGE_BASE, error))
+        .map_err(|error| missing(format!("{base_oid}...{head_oid}"), error))
 }
 
 pub fn is_ancestor(

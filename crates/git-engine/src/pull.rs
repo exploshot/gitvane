@@ -1,4 +1,4 @@
-use git2::{ErrorCode, Oid, Repository, RepositoryState, StatusOptions, build::CheckoutBuilder};
+use git2::{ErrorCode, Oid, Repository, StatusOptions, build::CheckoutBuilder};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest, PullStatus,
@@ -15,6 +15,7 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
     repository::{git_err, open_repository},
+    validation::repository_operation_in_progress,
 };
 
 const PULL: &str = "pull";
@@ -296,7 +297,7 @@ fn pull_branch_with_conflict_policy(
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| validation(INVALID_UPSTREAM))?;
     outcome.branch_name = Some(branch_name.to_string());
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
     let Some((remote_name, merge_ref)) =
@@ -339,7 +340,7 @@ fn pull_branch_with_conflict_policy(
     if !head_matches(&repo, &branch_ref, previous)? {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
     }
     let has_local_changes = dirty(&repo)?;

@@ -252,6 +252,9 @@ pub enum ReadOperation {
     SubmoduleInspection {
         submodule_path: String,
     },
+    SubmoduleRefs {
+        submodule_path: String,
+    },
     SubmoduleHistory {
         submodule_path: String,
         head: String,
@@ -306,6 +309,9 @@ pub enum ReadOperation {
     ContextTarget {
         commit_oid: String,
         branch_name: Option<String>,
+    },
+    UnmergedBranches {
+        names: Vec<String>,
     },
 
     CommitGraph {
@@ -540,6 +546,8 @@ pub enum ReadResult {
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
     ContextTarget(ContextTargetState),
+    UnmergedBranches(Vec<String>),
+    SubmoduleRefs(Vec<BranchRef>),
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
@@ -652,6 +660,8 @@ impl ReadOperation {
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::ContextTarget { .. } => "inspect_context_target",
+            Self::UnmergedBranches { .. } => "get_unmerged_branches",
+            Self::SubmoduleRefs { .. } => "get_submodule_refs",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchRefs { .. } => "list_branch_refs",
@@ -765,7 +775,9 @@ impl ReadOperation {
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
-            Self::ContextTarget { .. } => GitOperationKind::Read,
+            Self::ContextTarget { .. }
+            | Self::UnmergedBranches { .. }
+            | Self::SubmoduleRefs { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
@@ -879,6 +891,8 @@ impl ReadResult {
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_context_target => ContextTarget: ContextTargetState,
+        into_unmerged_branches => UnmergedBranches: Vec<String>,
+        into_submodule_refs => SubmoduleRefs: Vec<BranchRef>,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_issue_prefix_sources => IssuePrefixSources: IssuePrefixSources,
@@ -1021,6 +1035,8 @@ impl ReadResult {
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
+                | (Self::UnmergedBranches(_), ReadOperation::UnmergedBranches { .. })
+                | (Self::SubmoduleRefs(_), ReadOperation::SubmoduleRefs { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (
                     Self::Branches(_),
@@ -1381,6 +1397,20 @@ where
             Ok(result)
         })
         .await
+}
+
+fn submodule_workdir(
+    path: &str,
+    submodule_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
+    crate::subproject_path::validate_subproject_path(Path::new(path), Path::new(submodule_path))?;
+    let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
+        git_engine::inspect_submodule(path, submodule_path, checkpoint)?.checkout
+    else {
+        return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
+    };
+    Ok(workdir_path)
 }
 
 fn graph_pages(services: &ReadServices) -> Result<&Arc<Mutex<git_engine::GraphPageStore>>, Error> {
@@ -1815,16 +1845,15 @@ fn dispatch_read(
             git_engine::inspect_submodule(path, &submodule_path, checkpoint)
                 .map(ReadResult::SubmoduleInspection)
         }
+        ReadOperation::SubmoduleRefs { submodule_path } => {
+            let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
+            git_engine::with_child_repository_binding(&workdir_path, || {
+                git_engine::list_branch_refs(&workdir_path)
+            })
+            .map(ReadResult::SubmoduleRefs)
+        }
         ReadOperation::SubmoduleHistory { submodule_path, head, limit } => {
-            crate::subproject_path::validate_subproject_path(
-                Path::new(path),
-                Path::new(&submodule_path),
-            )?;
-            let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
-                git_engine::inspect_submodule(path, &submodule_path, checkpoint)?.checkout
-            else {
-                return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
-            };
+            let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
             let pages = graph_pages(services)?;
             let page = git_engine::with_child_repository_binding(&workdir_path, || {
                 log_page(
@@ -1991,6 +2020,10 @@ fn dispatch_read(
         ReadOperation::ContextTarget { commit_oid, branch_name } => {
             git_engine::inspect_context_target(path, &commit_oid, branch_name.as_deref())
                 .map(ReadResult::ContextTarget)
+        }
+        ReadOperation::UnmergedBranches { names } => {
+            git_engine::unmerged_branches(path, &names, checkpoint)
+                .map(ReadResult::UnmergedBranches)
         }
 
         ReadOperation::CommitGraph { seed_filter } => {

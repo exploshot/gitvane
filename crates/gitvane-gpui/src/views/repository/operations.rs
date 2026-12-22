@@ -27,7 +27,7 @@ use crate::model::{
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions,
+    rebase_panel, recovered_sessions, sequence_abort,
 };
 use crate::theme;
 
@@ -85,7 +85,15 @@ impl RepositoryView {
             | OperationAction::Rebase
             | OperationAction::Continue
             | OperationAction::Skip
-            | OperationAction::Abort => self.start_operation(action, cx),
+            | OperationAction::Forget => self.start_operation(action, cx),
+            OperationAction::Abort if self.abort_discards() => {
+                self.operations.confirming_abort = true
+            }
+            OperationAction::Abort | OperationAction::ConfirmAbort => {
+                self.operations.confirming_abort = false;
+                self.start_operation(OperationAction::Abort, cx)
+            }
+            OperationAction::CancelAbort => self.operations.confirming_abort = false,
             OperationAction::Conflicts => self.open_conflicts(ConflictScope::Repository, cx),
             OperationAction::Resume(index) => {
                 if let Some(session) = self.operations.sessions.get(index).cloned() {
@@ -596,6 +604,13 @@ impl RepositoryView {
                 self.operations.close_all();
                 self.announce(copy::OPERATION_DONE, cx);
             }
+            OperationOutcome::HeadKept(detail) => {
+                self.operations.close_all();
+                let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(severity, summary, Some(detail), None, cx)
+                });
+            }
             OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
             OperationOutcome::Conflicted(session) => {
                 let scope = match (session, self.operations.conflicts.as_ref()) {
@@ -878,7 +893,18 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        data.operation().map(|kind| operations_toolbar(kind, &self.operation_handler(cx)))
+        let handler = self.operation_handler(cx);
+        data.operation().map(|kind| {
+            if self.operations.confirming_abort && data.abort_discards() {
+                sequence_abort(kind, &handler)
+            } else {
+                operations_toolbar(data, &handler)
+            }
+        })
+    }
+
+    fn abort_discards(&self) -> bool {
+        matches!(&self.state, RepositoryState::Ready(data) if data.abort_discards())
     }
 
     fn conflict_result_field(&self, cx: &mut Context<Self>) -> Option<TextInput> {

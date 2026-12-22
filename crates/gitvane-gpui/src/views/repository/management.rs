@@ -660,9 +660,7 @@ impl RepositoryView {
         &self,
         stashes: &[StashEntry],
     ) -> Option<ManagementConfirmation> {
-        self.management
-            .confirmation(stashes)
-            .filter(|_| !(self.submodule_modal_open() && self.management.submodule_confirming()))
+        self.management.confirmation(stashes).filter(|_| !self.submodule_modal_open())
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {

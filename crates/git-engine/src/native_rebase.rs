@@ -18,7 +18,7 @@ use crate::{
     rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
     structural_replay,
-    validation::validated_oid,
+    validation::{repository_operation_in_progress, validated_oid},
 };
 
 const OPERATION: &str = "native_rebase";
@@ -173,7 +173,7 @@ fn run_native_rebase_with_autostash(
     if native_rebase_state(&repo) {
         return Err(Error::RebaseInProgress);
     }
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: OPERATION_IN_PROGRESS.to_owned() });
     }
     let actual_head = repo

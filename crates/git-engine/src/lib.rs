@@ -154,11 +154,11 @@ pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_wit
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
-pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
+pub use checkout::{inspect_context_target, unmerged_branches};
 pub use cherry_pick::{
     OPERATION as CHERRY_PICK_OPERATION, abort_cherry_pick, cherry_pick_commits,
-    cherry_pick_in_progress, continue_cherry_pick, skip_cherry_pick,
+    cherry_pick_in_progress, continue_cherry_pick, forget_sequence, skip_cherry_pick,
 };
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
@@ -361,7 +361,7 @@ pub use stash::{
     stash_show_config, stash_show_patch,
 };
 pub use status::{
-    InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS,
+    InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, OpenSequence,
     STATUS_RUN_DEADLINE, StatusIdentity, StatusSnapshot, get_repository_status,
     get_repository_status_with_checkpoint, get_status_snapshot,
     get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,

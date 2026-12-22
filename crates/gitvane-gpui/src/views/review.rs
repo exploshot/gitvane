@@ -101,6 +101,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
 const REVIEW_CHECKS_FAILURE_GROUP: &str = "review-checks-failure:";
 const REVIEW_STATUS_DIAGNOSTICS_GROUP: &str = "review-status-diagnostics:";
+const REVIEW_DEPENDENCIES_GROUP: &str = "review-dependencies:";
+const REVIEW_FILES_CAPPED_GROUP: &str = "review-files-capped:";
+const REVIEW_IMAGE_UNLINKED_GROUP: &str = "review-image-unlinked:";
 const STATUS_RELOAD_LIMIT: u32 = 2;
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
     "local review files unavailable, paging provider files instead";
@@ -116,12 +119,6 @@ enum SnapshotWake {
 enum Advance {
     File(usize),
     Card { unit: usize, from: Option<usize> },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum ReviewNotice {
-    FilesCapped,
-    ImageUnlinked,
 }
 
 #[derive(PartialEq)]
@@ -176,7 +173,7 @@ pub struct ReviewView {
     escape_watch: Option<Subscription>,
     loading: bool,
     linked: Option<LinkedRepository>,
-    noticed: HashSet<ReviewNotice>,
+    noticed: HashSet<&'static str>,
     credential_pending: bool,
     overflow_open: bool,
     verdict_menu_open: bool,
@@ -448,30 +445,30 @@ impl ReviewView {
         self.constellation.extend_drawable(drawable);
     }
 
-    fn report_diagnostics(&self, title: &str, lines: &[String], cx: &mut Context<Self>) {
-        if !lines.is_empty() {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_lines(MessageSeverity::Warning, title, lines, cx)
-            });
-        }
-    }
-
-    fn report_review_diagnostics(&self, prefix: &str, lines: &[String], cx: &mut Context<Self>) {
-        if lines.is_empty() {
-            return;
-        }
+    fn report_diagnostics(
+        &self,
+        prefix: &str,
+        summary: &'static str,
+        lines: &[String],
+        cx: &mut Context<Self>,
+    ) {
         let target = self.model.target();
         let group = format!("{prefix}{}#{}", target.full_path, target.number);
-        let key = MessageKey::bare(group, MessageKind::PullRequestNotice);
+        let code = lines.concat();
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed_lines_in(
-                key,
-                MessageSeverity::Warning,
-                None,
-                copy::REVIEW_DIAGNOSTICS,
-                lines,
-                cx,
-            )
+            messages.dismiss_group_except(&group, &[code.as_str()], cx);
+            if !lines.is_empty() {
+                let kind = MessageKind::PullRequestNotice;
+                let key = MessageKey { group, kind, code: Some(code) };
+                messages.push_keyed_lines_in(
+                    key,
+                    MessageSeverity::Warning,
+                    None,
+                    summary,
+                    lines,
+                    cx,
+                );
+            }
         });
     }
 
@@ -532,7 +529,12 @@ impl ReviewView {
                         .collect();
                     let applied = view.model.apply(generation, detail);
                     if !matches!(applied, Ok(false)) {
-                        view.report_review_diagnostics(REVIEW_DIAGNOSTICS_GROUP, &diagnostics, cx);
+                        view.report_diagnostics(
+                            REVIEW_DIAGNOSTICS_GROUP,
+                            copy::REVIEW_DIAGNOSTICS,
+                            &diagnostics,
+                            cx,
+                        );
                     }
                     match applied {
                         Ok(true) => {
@@ -579,8 +581,9 @@ impl ReviewView {
                         StatusEffect::Applied => {
                             view.refresh_check_detail(cx);
                             view.report_checks_failure(&checks_failures, cx);
-                            view.report_review_diagnostics(
+                            view.report_diagnostics(
                                 REVIEW_STATUS_DIAGNOSTICS_GROUP,
+                                copy::REVIEW_DIAGNOSTICS,
                                 &diagnostics,
                                 cx,
                             );
@@ -1178,9 +1181,9 @@ impl ReviewView {
         self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
     }
 
-    fn notice_once(&mut self, notice: ReviewNotice, line: String, cx: &mut Context<Self>) {
-        if self.noticed.insert(notice) {
-            self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+    fn notice_once(&mut self, prefix: &'static str, line: String, cx: &mut Context<Self>) {
+        if self.noticed.insert(prefix) {
+            self.report_diagnostics(prefix, copy::REVIEW_DIAGNOSTICS, &[line], cx);
         }
     }
 
@@ -1194,7 +1197,8 @@ impl ReviewView {
                 if self.reloaded_head.as_ref() != Some(&head) {
                     self.reloaded_head = Some(head);
                     let line = copy::REVIEW_HEAD_MOVED_RELOADING.to_owned();
-                    self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+                    let summary = copy::REVIEW_DIAGNOSTICS;
+                    self.report_diagnostics(REVIEW_DIAGNOSTICS_GROUP, summary, &[line], cx);
                     return self.refresh(cx);
                 }
                 let moved = Error::Validation { reason: copy::REVIEW_FILES_HEAD_MOVED.to_owned() };
@@ -1242,7 +1246,7 @@ impl ReviewView {
             total => total.map(|total| total - loaded),
         };
         let line = copy::review_files_capped(missing, GITHUB_REVIEW_FILES_PAGE_CEILING);
-        self.notice_once(ReviewNotice::FilesCapped, line, cx);
+        self.notice_once(REVIEW_FILES_CAPPED_GROUP, line, cx);
     }
 
     fn load_local_files(
@@ -2126,7 +2130,12 @@ impl ReviewView {
                         view.focus_dependency_tokens();
                         view.load_token_releases(cx);
                         if let Some(reasons) = reasons {
-                            view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
+                            view.report_diagnostics(
+                                REVIEW_DEPENDENCIES_GROUP,
+                                copy::DEPENDENCY_FAILED,
+                                &reasons,
+                                cx,
+                            );
                         }
                     }
                     DependencySettled::Failed(error) => {
@@ -2184,13 +2193,17 @@ impl ReviewView {
     }
 
     fn load_local_diff(&mut self, cx: &mut Context<Self>) {
+        let linked = self.linked.as_ref().map(|linked| linked.path.clone());
         let Some((base, head, file, previous)) = self.model.local_diff_request() else {
+            if let Some(path) = linked {
+                self.load_sources(path, cx);
+            }
             return;
         };
-        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+        let Some(path) = linked else {
             if self.repository_unlinked() && !self.model.shows_drawing_text() {
                 let line = copy::REVIEW_IMAGE_UNLINKED.to_owned();
-                self.notice_once(ReviewNotice::ImageUnlinked, line, cx);
+                self.notice_once(REVIEW_IMAGE_UNLINKED_GROUP, line, cx);
             }
             return;
         };

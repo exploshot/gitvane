@@ -469,7 +469,7 @@ pub struct RepositoryView {
     management: ManagementModel,
     insights: InsightsModel,
     insights_subscription: Option<crate::runtime::index_ready::IndexSubscription>,
-    dependencies: Revised<[DependencyInsightsModel; 2]>,
+    dependencies: [Revised<DependencyInsightsModel>; 2],
     dependency_refresh_subscribed: bool,
     dependency_policy_focus: FocusRing,
     dependency_scroll: ScrollHandle,
@@ -3939,12 +3939,13 @@ impl RepositoryView {
         true
     }
 
-    fn step_switcher(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
-        let Some(menu) = self.switcher_menu else {
+    fn step_list(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
+        if let Some(menu) = self.switcher_menu {
+            let count = self.switcher_entries(menu).len();
+            self.switcher_search.step(step, count);
+        } else if !self.step_worktree(step, cx) {
             return;
-        };
-        let count = self.switcher_entries(menu).len();
-        self.switcher_search.step(step, count);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -5771,7 +5772,7 @@ impl RepositoryView {
 
     fn dependencies_inputs(&self) -> DependenciesInputs {
         DependenciesInputs {
-            revision: self.dependencies.mutations(),
+            revision: self.dependencies[DiffSlot::History as usize].mutations(),
             subview: self.subview,
             scroll: scroll_bits(&self.dependency_scroll),
             clock: relative_bucket(SystemTime::now()),
@@ -6249,56 +6250,56 @@ impl Render for RepositoryView {
         let (_, on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
         let account_modal = self.account_modal(window, cx);
-        let view =
-            div()
-                .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
-                .key_context(self.key_context(window, cx))
-                .track_focus(&self.root_focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    let handled = if event.keystroke.key == KEY_ESCAPE {
-                        this.close_topmost_surface(cx)
-                    } else {
-                        this.switcher_key(&event.keystroke, cx)
-                    };
-                    if handled {
-                        cx.stop_propagation();
-                    }
-                }))
-                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                    this.step_switcher(PaletteStep::Previous, cx)
-                }))
-                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                    this.step_switcher(PaletteStep::Next, cx)
-                }))
-                .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
-                    this.dismiss_context_on_scroll(cx);
-                    this.dismiss_ticket_card(cx);
-                }))
-                .size_full()
-                .flex()
-                .flex_col()
-                .gap(px(theme::ISLAND_GAP_PX))
-                .bg(rgb(theme::palette().background))
-                .on_mouse_move(
-                    cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
-                )
-                .child(self.toolbar(compact, cx))
-                .children(self.operations_toolbar(cx))
-                .children(self.management_toolbar(cx))
-                .child(body)
-                .children(self.discard_modal(cx))
-                .children(self.dependency_config_modal(cx))
-                .children(self.workers_modal(cx))
-                .children(self.worktrees_modal(cx))
-                .children(self.submodule_modal(cx))
-                .children(self.revision_browser_modal(cx))
-                .children(self.context_panel(window, cx))
-                .children(account_modal)
-                .children(issue_card);
+        let view = div()
+            .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
+            .key_context(self.key_context(window, cx))
+            .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let handled = if event.keystroke.key == KEY_ESCAPE {
+                    this.close_topmost_surface(cx)
+                } else {
+                    this.switcher_key(&event.keystroke, cx)
+                        || this.worktrees_key(&event.keystroke, window, cx)
+                };
+                if handled {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(
+                cx.listener(|this, _: &MoveUp, _, cx| this.step_list(PaletteStep::Previous, cx)),
+            )
+            .capture_action(
+                cx.listener(|this, _: &MoveDown, _, cx| this.step_list(PaletteStep::Next, cx)),
+            )
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                this.dismiss_context_on_scroll(cx);
+                this.dismiss_ticket_card(cx);
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(theme::ISLAND_GAP_PX))
+            .bg(rgb(theme::palette().background))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            )
+            .child(self.toolbar(compact, cx))
+            .children(self.operations_toolbar(cx))
+            .children(self.management_toolbar(cx))
+            .child(body)
+            .children(self.discard_modal(cx))
+            .children(self.dependency_config_modal(cx))
+            .children(self.workers_modal(cx))
+            .children(self.worktrees_modal(cx))
+            .children(self.submodule_modal(cx))
+            .children(self.revision_browser_modal(cx))
+            .children(self.context_panel(window, cx))
+            .children(account_modal)
+            .children(issue_card);
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
         }

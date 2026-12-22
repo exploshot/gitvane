@@ -23,7 +23,7 @@ pub fn rename_branch(repo_path: &str, request: &BranchRenameRequest) -> Result<(
         return Err(refused(&request.current_name, IDENTICAL_NAME_DETAIL));
     }
     let repository = open_repository(repo_path)?;
-    if repository_operation_in_progress(&repository) {
+    if repository_operation_in_progress(&repository)? {
         return Err(refused(&request.current_name, OPERATION_IN_PROGRESS_DETAIL));
     }
     let mut branch = find_local_branch(&repository, &request.current_name)?

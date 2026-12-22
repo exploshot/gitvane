@@ -18,20 +18,21 @@ use crate::element_ids::{
     CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID,
     INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
-    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG,
+    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG,
     OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
     REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
     REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
-    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX, SESSIONS_PANEL_SELECTOR,
-    UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_close_id, recovery_continue_id, session_resume_id,
+    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
+    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID,
+    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_pane_id,
+    integration_choice_id, operation_button_id, recovery_abort_id, recovery_close_id,
+    recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState,
     IntegrationDialog, OperationAction, OperationKind, PageMove, RebaseDraft, RebaseTyped,
-    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
-    integration_label, integration_slug, short_oid,
+    RecoveryRow, RepositoryData, ResultEditor, SessionRow, StepMove, UndoOffer,
+    integration_commits_line, integration_label, integration_slug, short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state,
@@ -41,33 +42,46 @@ use crate::molecules::{
 use crate::theme;
 use gpui_base::v_flex;
 
-const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
+const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 5] = [
+    (OPERATION_FORGET_SLUG, copy::OPS_FORGET, OperationAction::Forget),
     (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
     (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
     (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
     (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
 ];
 
-pub fn operations_toolbar(kind: OperationKind, on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn sequence_abort(kind: OperationKind, on_action: &ActionHandler<OperationAction>) -> Div {
+    discard_confirmation(
+        SEQUENCE_ABORT_CONFIRMATION,
+        copy::SEQUENCE_ABORT_TITLE,
+        kind.job_label(),
+        copy::SEQUENCE_ABORT_WARNING,
+        copy::REBASE_ABORT_CONFIRM,
+        Box::new(action_click(on_action, OperationAction::ConfirmAbort)),
+        Box::new(action_click(on_action, OperationAction::CancelAbort)),
+    )
+}
+
+pub fn operations_toolbar(
+    data: &RepositoryData,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_1()
-        .children(
-            ACTIVE_BUTTONS
-                .into_iter()
-                .filter(|(_, _, action)| kind.supports_skip() || *action != OperationAction::Skip)
-                .map(|(slug, label, action)| {
-                    div().debug_selector(|| operation_button_id(slug).to_string()).child(
-                        secondary_button(
-                            operation_button_id(slug),
-                            label,
-                            action_click(on_action, action),
-                        ),
-                    )
-                }),
-        )
+        .children(ACTIVE_BUTTONS.into_iter().filter(|(_, _, action)| data.offers(*action)).map(
+            |(slug, label, action)| {
+                div().debug_selector(|| operation_button_id(slug).to_string()).child(
+                    secondary_button(
+                        operation_button_id(slug),
+                        label,
+                        action_click(on_action, action),
+                    ),
+                )
+            },
+        ))
 }
 
 pub fn integration_dialog(

@@ -21,7 +21,7 @@ use crate::model::diff_context::{
     ContextDirection, ContextGap, ContextIntent, initial_gaps, refusal,
 };
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
-use crate::model::diff_sources::{ParsedSources, SourceColors, SourceRequest};
+use crate::model::diff_sources::{ParsedSources, ReviewRevisions, SourceColors, SourceRequest};
 use crate::model::diff_syntax::{
     Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
@@ -1318,6 +1318,10 @@ impl DiffModel {
             }
             _ => false,
         })
+    }
+
+    pub fn set_review(&mut self, review: ReviewRevisions) {
+        self.sources.set_review(review);
     }
 
     pub fn source_requests(&mut self) -> Vec<SourceRequest> {

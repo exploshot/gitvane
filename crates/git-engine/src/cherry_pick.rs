@@ -11,7 +11,10 @@ use crate::{
     },
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
-    validation::repository_operation_in_progress,
+    validation::{
+        PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
+        sequence_head_moved,
+    },
 };
 
 pub const OPERATION: &str = "cherry_pick";
@@ -24,6 +27,7 @@ const DIRTY_WORKTREE: &str = "cherry-pick requires a clean index and working tre
 const MISSING_WORKTREE: &str = "cherry-pick requires a worktree";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
 const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
+const NO_OPEN_SEQUENCE: &str = "no cherry-pick or revert sequence is waiting in this repository";
 const GIT_FAILURE: &str = "git cherry-pick failed without diagnostic output";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_CHERRY_PICK: &str = "cherry-pick";
@@ -31,6 +35,7 @@ const GIT_NO_EDIT: &str = "--no-edit";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
 const GIT_SKIP: &str = "--skip";
+const GIT_QUIT: &str = "--quit";
 const GIT_VAR: &str = "var";
 const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
 const GIT_EDITOR: &str = "GIT_EDITOR";
@@ -47,7 +52,7 @@ pub fn cherry_pick_commits(
         return Err(validation_error(EMPTY_REVISIONS));
     }
     let repo = open_repository(repo_path)?;
-    if repository_operation_in_progress(&repo) {
+    if repository_operation_in_progress(&repo)? {
         return Err(validation_error(ACTIVE_OPERATION));
     }
     head_outcome(&repo)?;
@@ -71,10 +76,20 @@ pub fn abort_cherry_pick(
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     let repo = open_active(repo_path)?;
-    let mut command = control_command(&repo, GIT_ABORT, environment)?;
-    if let Some(detail) = run_command(&mut command)? {
-        return Err(Error::Git { operation: OPERATION, detail });
+    let moved = sequence_head_moved(&repo)?;
+    let detail = run_control(&repo, GIT_ABORT, environment)?;
+    Ok(CommitOutcome { stderr: moved.then_some(detail), ..head_outcome(&repo)? })
+}
+
+pub fn forget_sequence(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    if pending_sequence(&repo)?.is_none() {
+        return Err(validation_error(NO_OPEN_SEQUENCE));
     }
+    run_control(&repo, GIT_QUIT, environment)?;
     head_outcome(&repo)
 }
 
@@ -82,12 +97,13 @@ pub fn skip_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CherryPickOutcome, Error> {
+    refuse_open_sequence(&open_repository(repo_path)?)?;
     resume_control(repo_path, GIT_SKIP, environment)
 }
 
 pub fn cherry_pick_in_progress(repo_path: &str) -> Result<bool, Error> {
     let repo = open_repository(repo_path)?;
-    Ok(is_cherry_pick(&repo))
+    is_cherry_pick(&repo)
 }
 
 fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String>, Error> {
@@ -115,7 +131,7 @@ fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String
 
 fn open_active(repo_path: &str) -> Result<Repository, Error> {
     let repo = open_repository(repo_path)?;
-    if !is_cherry_pick(&repo) {
+    if !is_cherry_pick(&repo)? {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
     }
     Ok(repo)
@@ -131,6 +147,18 @@ fn control_command(
     Ok(command)
 }
 
+fn run_control(
+    repo: &Repository,
+    action: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let (succeeded, detail) = run_command(&mut control_command(repo, action, environment)?)?;
+    if !succeeded {
+        return Err(Error::Git { operation: OPERATION, detail });
+    }
+    Ok(detail)
+}
+
 fn resume_control(
     repo_path: &str,
     action: &str,
@@ -142,9 +170,10 @@ fn resume_control(
 }
 
 fn run_resumable(repo: &Repository, command: &mut Command) -> Result<CherryPickOutcome, Error> {
-    let Some(detail) = run_command(command)? else {
+    let (succeeded, detail) = run_command(command)?;
+    if succeeded {
         return Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: None });
-    };
+    }
     if !stopped_on_conflict(repo)? {
         return Err(Error::Git { operation: OPERATION, detail });
     }
@@ -152,7 +181,7 @@ fn run_resumable(repo: &Repository, command: &mut Command) -> Result<CherryPickO
 }
 
 fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
-    if !is_cherry_pick(repo) {
+    if !is_cherry_pick(repo)? {
         return Ok(false);
     }
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
@@ -160,8 +189,9 @@ fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
     Ok(index.has_conflicts())
 }
 
-pub(crate) fn is_cherry_pick(repo: &Repository) -> bool {
-    matches!(repo.state(), RepositoryState::CherryPick | RepositoryState::CherryPickSequence)
+pub(crate) fn is_cherry_pick(repo: &Repository) -> Result<bool, Error> {
+    Ok(matches!(repo.state(), RepositoryState::CherryPick | RepositoryState::CherryPickSequence)
+        || pending_sequence(repo)? == Some(PendingSequence::Pick))
 }
 
 fn head_outcome(repo: &Repository) -> Result<CommitOutcome, Error> {
@@ -197,16 +227,14 @@ fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Res
     Ok(())
 }
 
-fn run_command(command: &mut Command) -> Result<Option<String>, Error> {
+fn run_command(command: &mut Command) -> Result<(bool, String), Error> {
     let output =
         capture_capped_output(command, OPERATION, Some(MAX_OUTPUT_BYTES), MAX_OUTPUT_BYTES)?;
-    if output.status.success() {
-        return Ok(None);
-    }
+    let succeeded = output.status.success();
     let detail: String =
         String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
-    let detail = if detail.is_empty() { GIT_FAILURE.to_owned() } else { detail };
-    Ok(Some(detail))
+    let unexplained = !succeeded && detail.is_empty();
+    Ok((succeeded, if unexplained { GIT_FAILURE.to_owned() } else { detail }))
 }
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {

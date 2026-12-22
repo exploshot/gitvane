@@ -194,12 +194,12 @@ impl ContextTarget {
         context.tip.as_ref().map(|_| branch.target_sha.as_str())
     }
 
-    pub fn unmerged_candidates(&self) -> Vec<BranchRef> {
+    pub fn unmerged_candidates(&self) -> Vec<String> {
         match self {
             Self::Folder {
                 deletion: Some(FolderDeletion { branches, unmerged: Inspection::Inspecting, .. }),
                 ..
-            } => branches.clone(),
+            } => branches.iter().map(|branch| branch.name.clone()).collect(),
             _ => Vec::new(),
         }
     }
@@ -1685,7 +1685,7 @@ impl ContextMenu {
             Inspection::Inspecting => Inspection::Inspecting,
             Inspection::Failed => Inspection::Failed,
             Inspection::Ready(names) => {
-                deletion.branches.retain(|branch| !names.contains(&branch.full_name));
+                deletion.branches.retain(|branch| !names.contains(&branch.name));
                 Inspection::Ready(names.len())
             }
         };

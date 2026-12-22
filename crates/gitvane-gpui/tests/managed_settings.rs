@@ -367,6 +367,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     };
     let rows = repository_engine_rows(Some((Path::new("/work/repo"), &detached)));
     assert_eq!(rows.len(), REPOSITORY_INFO_ROWS + detached.remotes.len());

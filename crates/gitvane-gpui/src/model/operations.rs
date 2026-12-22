@@ -2,8 +2,8 @@ use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
     BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
-    IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery,
-    RebaseRecoveryEntry, RebaseRecoveryPhase,
+    CommitOutcome, IntegrationLeftover, MergeRecoveryToken, MergeStatus, RebaseAction,
+    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -80,7 +80,10 @@ pub enum OperationAction {
     Rebase,
     Continue,
     Skip,
+    Forget,
     Abort,
+    ConfirmAbort,
+    CancelAbort,
     Conflicts,
     ChooseIntegration(BranchIntegrationOperation),
     ConfirmIntegration,
@@ -618,6 +621,9 @@ pub fn finish_plan(
         (OperationKind::Revert, OperationAction::Continue) => {
             (MutationOperation::ContinueRevert {}, copy::JOB_CONTINUING, copy::CONTINUE_FAILED)
         }
+        (OperationKind::CherryPick | OperationKind::Revert, OperationAction::Forget) => {
+            (MutationOperation::ForgetSequence {}, copy::JOB_FORGETTING, copy::FORGET_FAILED)
+        }
         (OperationKind::Revert, OperationAction::Abort) => {
             (MutationOperation::AbortRevert {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
         }
@@ -689,6 +695,7 @@ pub enum OperationOutcome {
     Completed,
     Conflicted(Option<Box<BranchIntegrationSession>>),
     Paused,
+    HeadKept(String),
 }
 
 fn result_outcome(
@@ -709,6 +716,10 @@ fn result_outcome(
             Some(_) => OperationOutcome::Conflicted(None),
             None => OperationOutcome::Completed,
         },
+        MutationResult::AbortCherryPick(CommitOutcome { stderr: Some(detail), .. })
+        | MutationResult::AbortRevert(CommitOutcome { stderr: Some(detail), .. }) => {
+            OperationOutcome::HeadKept(detail.clone())
+        }
         MutationResult::IntegrateBranches(outcome)
         | MutationResult::ContinueBranchIntegrationMerge(outcome)
         | MutationResult::ContinueBranchIntegrationRebase(outcome)
@@ -740,6 +751,11 @@ pub fn classify_results(
     {
         return conflicted.clone();
     }
+    if let Some(kept) =
+        outcomes.iter().find(|outcome| matches!(outcome, OperationOutcome::HeadKept(_)))
+    {
+        return kept.clone();
+    }
     if outcomes.contains(&OperationOutcome::Paused) {
         return OperationOutcome::Paused;
     }
@@ -756,6 +772,7 @@ pub struct OperationsModel {
     pub rebase: Option<RebaseDraft>,
     pub replacement: Option<RebaseDraft>,
     pub abort_confirmation: Option<usize>,
+    pub confirming_abort: bool,
     pub build_epoch: u32,
     pub job: Option<(u64, OperationKind)>,
 }
@@ -769,6 +786,7 @@ impl OperationsModel {
         self.dialog = None;
         self.conflicts = None;
         self.abort_confirmation = None;
+        self.confirming_abort = false;
         self.undo = None;
         self.discard_rebase();
     }

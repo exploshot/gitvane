@@ -41,7 +41,7 @@ pub fn fast_forward_branch(
         return Err(refused(name, INVALID_BRANCH));
     }
     let repo = open_repository(repo_path)?;
-    if repository_operation_in_progress(&repo) {
+    if repository_operation_in_progress(&repo)? {
         return Err(refused(name, OPERATION_IN_PROGRESS));
     }
     let branch = repo.find_branch(name, BranchType::Local).map_err(|error| {
@@ -134,7 +134,7 @@ fn fast_forward_occupied(
     target: Oid,
 ) -> Result<(), Error> {
     let linked = open_repository(path)?;
-    if repository_operation_in_progress(&linked) {
+    if repository_operation_in_progress(&linked)? {
         return Err(refused(name, &format!("{OPERATION_IN_PROGRESS}: {path}")));
     }
     let changed = linked_worktree_has_changes(

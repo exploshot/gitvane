@@ -101,9 +101,13 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
-    #[error("libgit2 cannot execute external filters")]
+    #[error(
+        "this operation cannot execute external filters; abort it if it started and run it with git in a terminal"
+    )]
     Libgit2Checkout,
-    #[error("isolated worktrees cannot execute external filters")]
+    #[error(
+        "isolated worktrees cannot execute external filters; do this work in your own checkout"
+    )]
     IsolatedWorktree,
 }
 

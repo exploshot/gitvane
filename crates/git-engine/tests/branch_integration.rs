@@ -999,3 +999,24 @@ fn locked_target_keeps_unrelated_local_edits() {
     assert_eq!(read(FILE), BASE_CONTENT);
     assert_eq!(read(OTHER), "local edit\n");
 }
+
+#[test]
+fn fast_forward_of_the_checked_out_target_runs_the_configured_smudge_filter() {
+    let fixture = Fixture::new();
+    let mut config = fixture.repository.config().expect("config");
+    config.set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'").expect("smudge");
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").expect("clean");
+    let info = fixture.repository.path().join("info");
+    std::fs::create_dir_all(&info).expect("info directory");
+    std::fs::write(info.join("attributes"), "*.txt filter=upper\n").expect("attributes");
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("fast-forward");
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+    let content = std::fs::read_to_string(fixture.path.join(FILE)).expect("checked out file");
+    assert_eq!(content, FEATURE_CONTENT.to_uppercase());
+}

@@ -6,7 +6,7 @@ use std::{
 };
 
 use git2::{
-    AttrCheckFlags, CheckoutNotificationType, Index, Object, ObjectType, Oid, Repository,
+    AttrCheckFlags, CheckoutNotificationType, Index, Object, ObjectType, Oid, Repository, Tree,
     build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal, Error};
@@ -113,6 +113,45 @@ pub fn require_unfiltered_checkout<'repo>(
     Ok(repo)
 }
 
+pub(crate) fn requires_filters(repo: &Repository, object: &Object<'_>) -> Result<bool, Error> {
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force();
+    match require_unfiltered_checkout(repo, Some(object), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable {
+            reason: CheckoutFilterRefusal::Libgit2Checkout,
+            ..
+        }) => Ok(true),
+        gated => {
+            gated?;
+            Ok(false)
+        }
+    }
+}
+
+pub(crate) fn switched_paths_modified(
+    repo: &Repository,
+    from: Oid,
+    to: Oid,
+    environment: GitEnvironmentPolicy,
+) -> Result<bool, Error> {
+    let tree = |oid| {
+        repo.find_commit(oid)
+            .and_then(|commit| commit.tree())
+            .map_err(|error| git_err(OPERATION, error))
+    };
+    let diff = repo
+        .diff_tree_to_tree(Some(&tree(from)?), Some(&tree(to)?), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let paths: Vec<PathBuf> = diff
+        .deltas()
+        .flat_map(|delta| [delta.old_file().path(), delta.new_file().path()])
+        .flatten()
+        .map(Path::to_path_buf)
+        .collect();
+    run_plumbing(repo, environment, &REFRESH_INDEX)?;
+    tracked_changes(repo, &paths, environment)
+}
+
 pub(crate) fn materialize(
     repo: &Repository,
     object: &Object<'_>,
@@ -124,10 +163,19 @@ pub(crate) fn materialize(
         Err(error) if NO_HEAD_ERRORS.contains(&error.code()) => None,
         Err(error) => return Err(git_err(OPERATION, error)),
     };
+    materialize_from(repo, previous.as_ref(), &tree, environment)
+}
+
+pub(crate) fn materialize_from(
+    repo: &Repository,
+    previous: Option<&Tree<'_>>,
+    tree: &Tree<'_>,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
     let diff = repo
-        .diff_tree_to_tree(previous.as_ref(), Some(&tree), None)
+        .diff_tree_to_tree(previous, Some(tree), None)
         .map_err(|error| git_err(OPERATION, error))?;
-    let previous = match &previous {
+    let previous = match previous {
         Some(tree) => tree.id(),
         None => Oid::hash_object_ext(ObjectType::Tree, &[], repo.object_format())
             .map_err(|error| git_err(OPERATION, error))?,

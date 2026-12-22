@@ -19,6 +19,7 @@ const MERGE: &str = "merge";
 const NO_EDIT: &str = "--no-edit";
 const NO_FF: &str = "--no-ff";
 const FF_ONLY: &str = "--ff-only";
+const NO_OVERWRITE_IGNORE: &str = "--no-overwrite-ignore";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
@@ -182,6 +183,7 @@ pub(crate) fn fast_forward_merge(
         .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
         .arg(MERGE)
         .arg(FF_ONLY)
+        .arg(NO_OVERWRITE_IGNORE)
         .arg(ARGUMENT_TERMINATOR)
         .arg(target.to_string());
     let output = capture_capped_output(

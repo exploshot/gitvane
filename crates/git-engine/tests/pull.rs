@@ -595,3 +595,52 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
     assert_eq!(std::fs::read(&ignored).unwrap(), b"incoming tracked bytes");
 }
+
+const FILTERED_FILE: &str = "filtered.txt";
+const LOCAL_ONLY_FILE: &str = "local-only.md";
+
+fn smudged_remote_commit(fixture: &BareRemoteFixture) -> git2::Oid {
+    let mut config = fixture.local.config().unwrap();
+    config.set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'").unwrap();
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").unwrap();
+    let parent = fixture.remote.find_reference(MAIN_REF).unwrap().peel_to_commit().unwrap();
+    let mut builder = fixture.remote.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    let attributes = fixture.remote.blob(b"*.txt filter=upper\n").unwrap();
+    builder.insert(".gitattributes", attributes, 0o100644).unwrap();
+    let blob = fixture.remote.blob(b"incoming\n").unwrap();
+    builder.insert(FILTERED_FILE, blob, 0o100644).unwrap();
+    let tree = fixture.remote.find_tree(builder.write().unwrap()).unwrap();
+    let signature = common::test_signature();
+    fixture
+        .remote
+        .commit(Some(MAIN_REF), &signature, &signature, "filtered", &tree, &[&parent])
+        .unwrap()
+}
+
+#[test]
+fn fast_forward_runs_the_configured_smudge_filter() {
+    let fixture = BareRemoteFixture::new("pull-filtered-fast-forward");
+    let target = smudged_remote_commit(&fixture);
+    let outcome = pull(&fixture, PullPolicy::FastForwardOnly);
+    assert_eq!(outcome.status, PullStatus::FastForwarded);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), target);
+    let path = fixture.local.workdir().unwrap().join(FILTERED_FILE);
+    assert_eq!(std::fs::read(path).unwrap(), b"INCOMING\n");
+}
+
+#[test]
+fn rebase_pull_runs_the_configured_smudge_filter() {
+    let fixture = BareRemoteFixture::new("pull-filtered-rebase");
+    configure_committer(&fixture.local);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let workdir = fixture.local.workdir().unwrap().to_path_buf();
+    write_file(&workdir, LOCAL_ONLY_FILE, "local\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(LOCAL_ONLY_FILE)).unwrap();
+    index.write().unwrap();
+    commit_all(&fixture.local, "local only", Some(before));
+    smudged_remote_commit(&fixture);
+    let outcome = pull(&fixture, PullPolicy::Rebase);
+    assert_eq!(outcome.status, PullStatus::Rebased);
+    assert_eq!(std::fs::read(workdir.join(FILTERED_FILE)).unwrap(), b"INCOMING\n");
+}

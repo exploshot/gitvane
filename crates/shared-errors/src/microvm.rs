@@ -171,6 +171,13 @@ pub enum MicroVmRefusal {
     WrongArchitecture,
     MissingKvm,
     MissingEntitlement,
+    InvalidSignature,
+    SecurityQueryFailed { code: Option<i64> },
+    HypervisorUnavailable,
+    SysctlFailed { errno: Option<i32> },
+    InvalidSysctlSize { expected: usize, actual: usize },
+    InvalidPropertyList,
+    MissingPropertyListKey,
     MissingSidecar,
     SidecarDigestMismatch,
     UserNamespaceDenied,
@@ -341,6 +348,17 @@ impl fmt::Display for MicroVmRefusal {
             Self::MissingEntitlement => {
                 formatter.write_str("virtualization entitlement unavailable")
             }
+            Self::InvalidSignature => formatter.write_str("process signature invalid"),
+            Self::SecurityQueryFailed { code } => {
+                write!(formatter, "process security query failed: {code:?}")
+            }
+            Self::HypervisorUnavailable => formatter.write_str("hypervisor unavailable"),
+            Self::SysctlFailed { errno } => write!(formatter, "sysctl query failed: {errno:?}"),
+            Self::InvalidSysctlSize { expected, actual } => {
+                write!(formatter, "sysctl value size: expected {expected}, received {actual}")
+            }
+            Self::InvalidPropertyList => formatter.write_str("invalid disk property list"),
+            Self::MissingPropertyListKey => formatter.write_str("disk property list key missing"),
             Self::MissingSidecar => formatter.write_str("sidecar unavailable"),
             Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
             Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),

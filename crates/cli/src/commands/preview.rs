@@ -69,12 +69,6 @@ const PREVIEW_MEMORY_KIB_BYTES: u64 = 1024;
 const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
 #[cfg(target_os = "linux")]
 const LINUX_MEMORY_INFORMATION: &str = "/proc/meminfo";
-#[cfg(target_os = "macos")]
-const MACOS_MEMORY_COMMAND: &str = "sysctl";
-#[cfg(target_os = "macos")]
-const MACOS_MEMORY_FLAG: &str = "-n";
-#[cfg(target_os = "macos")]
-const MACOS_MEMORY_KEY: &str = "hw.memsize";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
@@ -212,8 +206,12 @@ pub fn stop_owned_comparison_sessions(
     }
 }
 
-fn comparison_session_capacity() -> usize {
-    comparison_capacity_for_memory(available_preview_memory_bytes())
+fn comparison_session_capacity() -> Result<usize, Error> {
+    #[cfg(target_os = "macos")]
+    let memory = Some(agents::microvm::host::memory_bytes()?);
+    #[cfg(not(target_os = "macos"))]
+    let memory = available_preview_memory_bytes();
+    Ok(comparison_capacity_for_memory(memory))
 }
 
 pub fn comparison_capacity_for_memory(memory: Option<u64>) -> usize {
@@ -237,18 +235,6 @@ fn available_preview_memory_bytes() -> Option<u64> {
             amount.split_whitespace().next()?.parse::<u64>().ok()
         })?
         .checked_mul(PREVIEW_MEMORY_KIB_BYTES)
-}
-
-#[cfg(target_os = "macos")]
-fn available_preview_memory_bytes() -> Option<u64> {
-    let output = std::process::Command::new(MACOS_MEMORY_COMMAND)
-        .args([MACOS_MEMORY_FLAG, MACOS_MEMORY_KEY])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -1343,7 +1329,7 @@ pub async fn run_compare(
         pull_request_id,
         side,
         false,
-        comparison_session_capacity(),
+        comparison_session_capacity()?,
         None,
         None,
     )
@@ -1362,7 +1348,7 @@ pub async fn run_foreground_compare(
         pull_request_id,
         side,
         ForegroundCompareOptions {
-            capacity: comparison_session_capacity(),
+            capacity: comparison_session_capacity()?,
             data_directory: None,
             guest: None,
         },

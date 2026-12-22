@@ -85,84 +85,29 @@ const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
 const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v5\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
-const CODESIGN_DICTIONARY_HEADER: &[u8] = b"[Dict]\n";
-const CODESIGN_KEY_PREFIX: &str = "\t[Key] ";
-const CODESIGN_VALUE_MARKER: &str = "\t[Value]";
-const CODESIGN_TRUE_VALUE: &str = "\t\t[Bool] true";
-const SYSCTL_PATH: &str = "/usr/sbin/sysctl";
-const CODESIGN_PATH: &str = "/usr/bin/codesign";
-
-pub(crate) fn virtualization_entitlement_enabled(document: &[u8]) -> bool {
-    if !document.starts_with(CODESIGN_DICTIONARY_HEADER) {
-        let Ok(plist::Value::Dictionary(entitlements)) =
-            plist::Value::from_reader(std::io::Cursor::new(document))
-        else {
-            return false;
-        };
-        return matches!(
-            entitlements.get(VIRTUALIZATION_ENTITLEMENT_NAME),
-            Some(plist::Value::Boolean(true))
-        );
-    }
-    let Ok(document) = std::str::from_utf8(document) else {
-        return false;
-    };
-    let mut lines = document.lines();
-    if lines.next() != Some("[Dict]") {
-        return false;
-    }
-    let mut enabled = None;
-    while let Some(line) = lines.next() {
-        if line.strip_prefix(CODESIGN_KEY_PREFIX) != Some(VIRTUALIZATION_ENTITLEMENT_NAME) {
-            continue;
-        }
-        if enabled.is_some() || lines.next() != Some(CODESIGN_VALUE_MARKER) {
-            return false;
-        }
-        enabled = Some(lines.next() == Some(CODESIGN_TRUE_VALUE));
-    }
-    enabled == Some(true)
-}
-
-pub(crate) fn signed_virtualization_entitlement_enabled(
-    verified: bool,
-    displayed: bool,
-    document: &[u8],
-) -> bool {
-    verified && displayed && virtualization_entitlement_enabled(document)
-}
-
 pub(crate) fn check_virtualization_entitlement() -> Result<()> {
-    let hypervisor = Command::new(SYSCTL_PATH)
-        .args(["-n", "kern.hv_support"])
-        .output()
-        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    if !hypervisor.status.success() || hypervisor.stdout != b"1\n" {
-        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
+    use objc2_core_foundation::{CFBoolean, CFError, CFRetained, CFString};
+    use objc2_security::{SecCodeStatus, SecTask};
+
+    if !super::host::hypervisor_supported()? {
+        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::HypervisorUnavailable));
     }
-    let executable = std::env::current_exe()
-        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    let verification = Command::new(CODESIGN_PATH)
-        .args(["--verify", "--strict"])
-        .arg(&executable)
-        .output()
-        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    if !verification.status.success() {
-        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
-    }
-    let entitlement = Command::new(CODESIGN_PATH)
-        .args(["-d", "--entitlements", "-"])
-        .arg(executable)
-        .output()
-        .map_err(|_| refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement))?;
-    if !signed_virtualization_entitlement_enabled(
-        verification.status.success(),
-        entitlement.status.success(),
-        &entitlement.stdout,
-    ) {
-        return Err(refusal(MicroVmStage::Preflight, MicroVmRefusal::MissingEntitlement));
-    }
-    Ok(())
+    let task = unsafe { SecTask::from_self(None) }.ok_or_else(|| {
+        refusal(MicroVmStage::Preflight, MicroVmRefusal::SecurityQueryFailed { code: None })
+    })?;
+    let valid = unsafe { task.code_sign_status() } & SecCodeStatus::Valid.bits() != 0;
+    let mut error: *mut CFError = std::ptr::null_mut();
+    let value = unsafe {
+        task.value_for_entitlement(&CFString::from_str(VIRTUALIZATION_ENTITLEMENT_NAME), &mut error)
+    };
+    let query = match std::ptr::NonNull::new(error) {
+        Some(error) => Err(unsafe { CFRetained::from_raw(error) }.code() as i64),
+        None => Ok(value
+            .as_ref()
+            .and_then(|value| value.downcast_ref::<CFBoolean>())
+            .map(CFBoolean::as_bool)),
+    };
+    super::host::validate_entitlement(valid, query)
 }
 
 #[derive(Clone, Copy)]
@@ -476,10 +421,6 @@ pub(crate) fn save_restore_validation_failure_for_test(
         &trace,
     )?;
     Ok((supported, trace.snapshot()?))
-}
-
-fn missing_entitlement(error: &NSError) -> bool {
-    error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement")
 }
 
 fn bounded_vz_detail(value: &str) -> Option<String> {
@@ -1799,8 +1740,7 @@ impl VzActor {
                 } else {
                     let error = unsafe { &*error };
                     let domain = vz_error_domain(&error.domain().to_string());
-                    let entitlement = missing_entitlement(error);
-                    Err((domain, error.code() as i64, entitlement, None))
+                    Err((domain, error.code() as i64, None))
                 };
                 let _ = tx.send((result, completed_at));
             });
@@ -1845,10 +1785,7 @@ impl VzActor {
                 }
                 match result {
                     Ok(()) => Ok(()),
-                    Err((_, _, true, _)) => {
-                        Err(refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement))
-                    }
-                    Err((domain, code, false, detail)) => {
+                    Err((domain, code, detail)) => {
                         Err(self.boot_failure(MicroVmFailureCause::VzError {
                             operation: operation.diagnostic(),
                             domain,
@@ -3301,22 +3238,16 @@ fn configure(
         config.setEntropyDevices(&NSArray::<VZEntropyDeviceConfiguration>::from_slice(&[&entropy]));
         config.setNetworkDevices(&NSArray::<VZNetworkDeviceConfiguration>::from_slice(&[]));
     }
-    unsafe { config.validateWithError() }.map_err(|error| {
-        if missing_entitlement(&error) {
-            refusal(MicroVmStage::Boot, MicroVmRefusal::MissingEntitlement)
-        } else {
-            Error::MicroVmFailed {
-                stage: MicroVmStage::Boot,
-                session_id: session_id.clone(),
-                cause: Some(MicroVmFailureCause::VzError {
-                    operation: VzOperation::Configure,
-                    domain: vz_error_domain(&error.domain().to_string()),
-                    code: error.code() as i64,
-                    detail: vz_error_detail(&error),
-                    console_tail: Vec::new(),
-                }),
-            }
-        }
+    unsafe { config.validateWithError() }.map_err(|error| Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id.clone(),
+        cause: Some(MicroVmFailureCause::VzError {
+            operation: VzOperation::Configure,
+            domain: vz_error_domain(&error.domain().to_string()),
+            code: error.code() as i64,
+            detail: vz_error_detail(&error),
+            console_tail: Vec::new(),
+        }),
     })?;
     let (console_input, console_output) =
         console_pipe.ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;

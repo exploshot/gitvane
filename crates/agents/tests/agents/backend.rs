@@ -2062,62 +2062,42 @@ fn macos_same_key_template_captures_are_serialized() {
     assert!(start.contains("template_failures(),"));
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn macos_entitlement_requires_true_value() {
-    use agents::microvm::backend::{
-        macos_signed_virtualization_entitlement_enabled_for_test,
-        macos_virtualization_entitlement_enabled_for_test,
-    };
+    use agents::microvm::host::{validate_entitlement, validate_sysctl};
+    use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 
-    let xml_true = br#"<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>"#;
-    let xml_spaced_true = br#"<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true /></dict></plist>"#;
-    assert!(macos_virtualization_entitlement_enabled_for_test(xml_true));
-    assert!(macos_virtualization_entitlement_enabled_for_test(xml_spaced_true));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        br#"<plist version="1.0"><dict><key>com.apple.security.virtualization</key><false/></dict></plist>"#
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        br#"<plist version="1.0"><dict><key>other</key><true/></dict></plist>"#
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        br#"<plist version="1.0"><dict><key>other</key><dict><key>com.apple.security.virtualization</key><true/></dict></dict></plist>"#
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        br#"<plist version="1.0"><dict><!-- <key>com.apple.security.virtualization</key><true/> --><key>other</key><true/></dict></plist>"#
-    ));
-    assert!(macos_virtualization_entitlement_enabled_for_test(include_bytes!(
-        "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
-    )));
-    let signed_output = include_bytes!(
-        "../../../../tools/benchmarks/microvm/records/macos-vz-2026-10-21-signed-entitlements.stdout"
+    let reason = |error| match error {
+        Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason } => reason,
+        other => panic!("unexpected error: {other:?}"),
+    };
+    assert!(validate_entitlement(true, Ok(Some(true))).is_ok());
+    assert_eq!(
+        reason(validate_entitlement(false, Ok(Some(true))).unwrap_err()),
+        MicroVmRefusal::InvalidSignature
     );
-    assert!(macos_signed_virtualization_entitlement_enabled_for_test(true, true, signed_output));
-    assert!(!macos_signed_virtualization_entitlement_enabled_for_test(false, true, signed_output));
-    assert!(!macos_signed_virtualization_entitlement_enabled_for_test(true, false, signed_output));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        b"[Dict]\n[Key] com.apple.security.virtualization\n[Value]\n[Bool] false\n"
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        b"[Dict]\n[Key] other\n[Value]\n[Bool] true\n"
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        b"[Dict]\n\t[Key] other\n\t[Value]\n\t\t[Dict]\n\t\t\t[Key] com.apple.security.virtualization\n\t\t\t[Value]\n\t\t\t\t[Bool] true\n"
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        b"[Dict]\n#\t[Key] com.apple.security.virtualization\n\t[Value]\n\t\t[Bool] true\n"
-    ));
-    assert!(!macos_virtualization_entitlement_enabled_for_test(
-        b"[Dict]\n\t[Key] com.apple.security.virtualization\n\t[Value]\n\t\t[Bool] true\n\t[Key] com.apple.security.virtualization\n\t[Value]\n\t\t[Bool] false\n"
-    ));
-    let source = include_str!("../../src/microvm/macos.rs");
-    assert!(source.contains("const SYSCTL_PATH: &str = \"/usr/sbin/sysctl\""));
-    assert!(source.contains("const CODESIGN_PATH: &str = \"/usr/bin/codesign\""));
-    assert!(source.contains("Command::new(SYSCTL_PATH)"));
-    assert!(source.contains("Command::new(CODESIGN_PATH)"));
-    assert!(source.contains(".args([\"--verify\", \"--strict\"])"));
-    assert!(
-        source.contains("verification.status.success(),\n        entitlement.status.success(),")
+    assert_eq!(
+        reason(validate_entitlement(true, Ok(None)).unwrap_err()),
+        MicroVmRefusal::MissingEntitlement
+    );
+    assert_eq!(
+        reason(validate_entitlement(true, Ok(Some(false))).unwrap_err()),
+        MicroVmRefusal::MissingEntitlement
+    );
+    assert_eq!(
+        reason(validate_entitlement(true, Err(7)).unwrap_err()),
+        MicroVmRefusal::SecurityQueryFailed { code: Some(7) }
+    );
+    assert_eq!(validate_sysctl(42_u64, Ok(size_of::<u64>())).unwrap(), 42);
+    assert_eq!(
+        reason(
+            validate_sysctl(42_u64, Err(std::io::Error::from_raw_os_error(libc::EIO))).unwrap_err()
+        ),
+        MicroVmRefusal::SysctlFailed { errno: Some(libc::EIO) }
+    );
+    assert_eq!(
+        reason(validate_sysctl(42_u64, Ok(size_of::<u32>())).unwrap_err()),
+        MicroVmRefusal::InvalidSysctlSize { expected: size_of::<u64>(), actual: size_of::<u32>() }
     );
     let live_guest = include_str!("../../../../tools/benchmarks/microvm/live_guest.rs");
     let preflight = live_guest.find("check_macos_virtualization_entitlement()").expect("preflight");

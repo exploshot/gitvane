@@ -29,7 +29,9 @@ libssh2. `git_transport_ssh_exec` takes the command, environment, working
 directory, pack commands and process observers per operation; an ssh operation
 without them is refused. git2 exposes it as `RemoteCallbacks::ssh_exec`. It also
 fixes the upstream partial-write loop in `ssh_exec.c`, which never advanced the
-buffer.
+buffer. It sends ssh paths as git does (URL paths percent-decoded, the slash
+before `~` dropped), and `unix/process.c` opens every pipe close-on-exec, closes
+the status pipe after a start and reaps a child that failed to exec.
 
 The git-engine dependency enables vendored-libgit2 so pkg-config cannot silently
 replace these fixes with an unpatched system library. Remove these fixes only

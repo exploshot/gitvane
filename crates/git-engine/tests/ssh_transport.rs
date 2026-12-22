@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, SshTransport, fetch_remote};
+use git_engine::{
+    CloneProcess, CredentialRequest, CredentialSource, GitCredential, SshTransport, fetch_remote,
+};
 use shared_errors::{Error, TransportCause};
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
@@ -31,6 +33,9 @@ use git_engine::{
     push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
 use shared_types::PushWarning;
+use shared_types::remote_clone::{
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl,
+};
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
 const MISSING_TRACKING_TARGET: &str = "refs/heads/missing";
@@ -3331,4 +3336,136 @@ fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
         format!("{MAIN_REF} {new} {MAIN_REF} {old}\n")
     );
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+const DESCRIPTOR_DIRECTORY: &str = "/dev/fd";
+const REPEATED_FETCHES: usize = 4;
+const UNSTARTABLE_PROGRAM: &str = "#!/nonexistent/interpreter\n";
+const EXECUTABLE_MODE: u32 = 0o755;
+
+fn open_descriptors() -> usize {
+    std::fs::read_dir(DESCRIPTOR_DIRECTORY).unwrap().count()
+}
+
+fn zombie_children() -> usize {
+    let output = Command::new("ps").args(["-A", "-o", "ppid=,stat="]).output().unwrap();
+    assert!(output.status.success());
+    let parent = std::process::id().to_string();
+    let listing = String::from_utf8(output.stdout).unwrap();
+    assert!(listing.lines().any(|line| line.split_whitespace().next() == Some(parent.as_str())));
+    listing
+        .lines()
+        .filter_map(|line| line.trim().split_once(char::is_whitespace))
+        .filter(|(ppid, state)| *ppid == parent && state.trim_start().starts_with('Z'))
+        .count()
+}
+
+#[test]
+fn repeated_ssh_fetches_leave_the_open_descriptor_count_unchanged() {
+    if isolated_ssh_test(
+        "ssh_transport::repeated_ssh_fetches_leave_the_open_descriptor_count_unchanged",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let fixture = BareRemoteFixture::new("ssh-descriptors");
+    local_transport(&fixture);
+    fetch(&fixture.local).unwrap();
+    let settled = open_descriptors();
+
+    for _ in 0..REPEATED_FETCHES {
+        fetch(&fixture.local).unwrap();
+    }
+
+    assert_eq!(open_descriptors(), settled);
+}
+
+#[test]
+fn an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie() {
+    if isolated_ssh_test(
+        "ssh_transport::an_ssh_program_that_cannot_start_is_reported_and_leaves_no_zombie",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let repo = repository(root.path());
+    let program = root.path().join("unstartable-ssh");
+    std::fs::write(&program, UNSTARTABLE_PROGRAM).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+    unsafe { std::env::set_var("GIT_SSH", &program) };
+    fetch(&repo).unwrap_err();
+    let settled = open_descriptors();
+
+    fetch(&repo).unwrap_err();
+
+    assert_eq!(zombie_children(), 0);
+    assert_eq!(open_descriptors(), settled);
+}
+
+#[test]
+fn ssh_url_paths_reach_the_server_as_git_sends_them() {
+    if isolated_ssh_test("ssh_transport::ssh_url_paths_reach_the_server_as_git_sends_them") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    let repo = repository(root.path());
+    let log = root.path().join("ssh-arguments");
+    let command = script(
+        &root.path().join("ssh-record"),
+        &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" > '{}'\nexit 1\n", log.display()),
+    );
+    unsafe { std::env::set_var("GIT_SSH_COMMAND", &command) };
+
+    for (url, path) in [
+        ("ssh://git@example.test/~/repository.git", "~/repository.git"),
+        ("ssh://git@example.test/~owner/repository.git", "~owner/repository.git"),
+        ("ssh://git@example.test/srv/a%20b.git", "/srv/a b.git"),
+        ("git@example.test:/~/repository.git", "~/repository.git"),
+        ("git@example.test:a%20b.git", "a%20b.git"),
+    ] {
+        repo.remote_set_url("origin", url).unwrap();
+
+        fetch(&repo).unwrap_err();
+
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.trim_end().ends_with(&format!("git-upload-pack '{path}'")), "{url}: {sent}");
+        std::fs::remove_file(&log).unwrap();
+    }
+}
+
+#[test]
+fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
+    if isolated_ssh_test(
+        "ssh_transport::an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(root.path());
+    std::fs::write(
+        root.path().join("home/.gitconfig"),
+        "[url \"ssh://git@example.test/\"]\n\tinsteadOf = https://alias.example.test/\n",
+    )
+    .unwrap();
+    let fixture = BareRemoteFixture::new("ssh-clone");
+    local_transport(&fixture);
+    fixture.remote.set_head(MAIN_REF).unwrap();
+    let typed = "https://alias.example.test/repository.git";
+    let destination = root.path().join("cloned");
+    let process = CloneProcess::new(
+        CloneUrl::try_from(typed.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+    );
+
+    let completion = process.run(|_| {}).unwrap();
+
+    assert!(matches!(completion, CloneCompletion::Succeeded { head_oid: Some(_), .. }));
+    let cloned = git2::Repository::open(&destination).unwrap();
+    let origin = cloned.config().unwrap().get_string("remote.origin.url").unwrap();
+    assert_eq!(origin, typed);
 }

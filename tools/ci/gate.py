@@ -84,6 +84,7 @@ EVIDENCE_LOCK_NAME = 'gate.evidence.lock'
 RAW_LOG_NAME = 'gate.raw.log'
 LEASE_CLIENT = ROOT / 'ci/dagger-lease/dagger-lease'
 LEASE_UNAVAILABLE_STATUS = 75
+LEASE_LOST_STATUS = 76
 LEASE_OFF = '0'
 LEASE_PROFILE_FAST = 'verify-fast'
 LEASE_REPOSITORY = 'exploshot/next-git-gui'
@@ -383,6 +384,11 @@ def lease_exec(args):
     if status == LEASE_UNAVAILABLE_STATUS:
         invalidate_verification(args.goal, log, 'No engine leased; verification not run')
         print(f'gate-lease: no engine leased for {args.goal}; unverified, not retrying',
+              file=sys.stderr)
+    if status == LEASE_LOST_STATUS:
+        # the client exits 76 also when the command had finished before the loss was noticed: evidence it wrote is void
+        invalidate_verification(args.goal, log, 'Engine lease lost during verification; verification not trusted')
+        print(f'gate-lease: engine lease lost during {args.goal}; unverified, not retrying',
               file=sys.stderr)
     return status
 

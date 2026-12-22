@@ -95,6 +95,12 @@ class DeskLeaseVerdict(unittest.TestCase):
         self.assertIsNone(state['.gate.sha'])
         self.assertTrue(state['.gate.log'].startswith(gate.RED))
 
+    def test_exit_76_voids_evidence_the_command_wrote_before_the_loss_was_noticed(self):
+        for goal, sha, log in (('verify-fast', '.gate.fast.sha', '.gate.fast.log'), ('verify', '.gate.sha', '.gate.log')):
+            state = self.run_in_tree(goal, gate.LEASE_LOST_STATUS)
+            self.assertIsNone(state[sha])
+            self.assertTrue(state[log].startswith(gate.RED))
+
     def test_other_goals_leave_evidence(self):
         state = self.run_in_tree('lint', gate.LEASE_UNAVAILABLE_STATUS)
         self.assertEqual(state['.gate.sha'], 'stale\n')
@@ -114,6 +120,14 @@ class DeskLeaseExec(unittest.TestCase):
         self.assertEqual(result, gate.LEASE_UNAVAILABLE_STATUS)
         written = ''.join(call.args[0] for call in stderr.write.call_args_list)
         self.assertIn('unverified', written)
+        self.assertNotIn(gate.GREEN, written)
+
+    def test_exit_76_is_passed_through_and_never_zero(self):
+        with mock.patch('sys.stderr') as stderr:
+            result, _ = self.run_exec(gate.LEASE_LOST_STATUS)
+        self.assertEqual(result, 76)
+        written = ''.join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn('lease lost', written)
         self.assertNotIn(gate.GREEN, written)
 
     def test_profile_is_passed_only_for_verify_fast(self):

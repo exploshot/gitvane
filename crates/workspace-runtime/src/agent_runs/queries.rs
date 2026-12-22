@@ -120,8 +120,6 @@ impl RunServices {
     }
 
     pub(crate) async fn wait_for_author_settlement(&self, run_id: AgentRunId) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        self.author_settlement_waits.send_modify(|waits| waits.push(run_id));
         loop {
             let notified = self.settlement_notify.notified();
             tokio::pin!(notified);
@@ -420,18 +418,6 @@ impl RunServices {
         .map_err(|_| persistence())?
     }
 
-    #[cfg(feature = "test-support")]
-    pub async fn set_run_bus_mailbox_mode_after_for_test(
-        &self,
-        bus: BusService,
-        run_id: AgentRunId,
-        principal: BusPrincipalId,
-        mode: MailboxMode,
-        after_admission: impl Future<Output = ()>,
-    ) -> Result<()> {
-        self.set_run_bus_mailbox_mode_after(bus, run_id, principal, mode, after_admission).await
-    }
-
     pub async fn held_run_bus_page(
         &self,
         bus: &BusService,
@@ -491,7 +477,7 @@ impl RunServices {
                 });
             }
         };
-        tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record, &GitAuthor))
+        tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record))
             .await
             .map_err(|_| persistence())?
     }
@@ -1113,13 +1099,7 @@ impl RunServices {
         if record.run.required_isolation == IsolationClass::OsSandbox {
             self.require_os_sandbox_opt_in(Path::new(&record.run.repository_id))?;
         }
-        #[cfg(feature = "test-support")]
-        if record.run.required_isolation == IsolationClass::DirectProcess
-            && (record.run.kind != RunKind::LocalTask
-                || !self.current_launch()?.proves_local_task_ref(&record.task_ref))
-        {
-            return Err(isolation_unavailable());
-        }
+
         self.admit_record(&record)?;
         if record.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));

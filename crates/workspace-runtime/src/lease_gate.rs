@@ -36,31 +36,16 @@ pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
     leases: Arc<LeaseService>,
     handoff: Option<Arc<RepositoryLeaseHandoff>>,
-    #[cfg(feature = "lease-test-support")]
-    hook: Option<Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>>,
 }
 impl LeaseMutationAdmission {
     pub fn new(scope: Arc<RepositoryScope>, leases: Arc<LeaseService>) -> Self {
-        Self {
-            scope,
-            leases,
-            handoff: None,
-            #[cfg(feature = "lease-test-support")]
-            hook: None,
-        }
+        Self { scope, leases, handoff: None }
     }
     pub fn with_handoff(mut self, handoff: Arc<RepositoryLeaseHandoff>) -> Self {
         self.handoff = Some(handoff);
         self
     }
-    #[cfg(feature = "lease-test-support")]
-    pub fn with_test_hook(
-        mut self,
-        hook: Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>,
-    ) -> Self {
-        self.hook = Some(hook);
-        self
-    }
+
     pub fn admit_worktree(
         &self,
         admission: Arc<RepositoryAdmission>,
@@ -648,10 +633,7 @@ impl LeaseMutationAdmission {
                 return Err(occupied_by(&record));
             }
         }
-        #[cfg(feature = "lease-test-support")]
-        if let Some(hook) = &self.hook {
-            hook.reached(crate::repository_leases::RepositoryLeaseTestPhase::AfterRunLeaseCheck);
-        }
+
         Ok(())
     }
 
@@ -683,11 +665,7 @@ impl LeaseMutationAdmission {
             }
             _ => RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?,
         };
-        #[cfg(feature = "lease-test-support")]
-        let backend = match &self.hook {
-            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
-            None => backend,
-        };
+
         let candidates = Self::run_worktree_candidates(&admission, reservation_mode)?;
         let admit = || -> Result<_, Error> {
             let barrier = backend.acquisition_barrier().map_err(lease_error(&admission))?;

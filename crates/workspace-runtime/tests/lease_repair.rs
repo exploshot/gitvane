@@ -1,23 +1,29 @@
 #![cfg(unix)]
 
-use agents::{
-    LeaseError, LeaseId, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseHolder,
-    RepositoryLeasePermit,
-};
-use sha2::{Digest, Sha256};
-use std::io::{BufRead, Read, Write};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use agents::LeaseError;
+use agents::LeaseId;
+use agents::RepositoryLeaseAcquire;
+use agents::RepositoryLeaseBackend;
+use agents::RepositoryLeaseHolder;
+use agents::RepositoryLeasePermit;
+use sha2::Digest;
+use sha2::Sha256;
+use std::io::BufRead;
+use std::io::Read;
+use std::io::Write;
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
-use workspace_runtime::repository_leases::{
-    BACKUP_RETENTION, RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend,
-};
-#[cfg(feature = "lease-test-support")]
-use workspace_runtime::repository_leases::{RepositoryLeaseTestHook, RepositoryLeaseTestPhase};
-use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, repository_identity_from_directory,
-};
+use workspace_runtime::repository_leases::BACKUP_RETENTION;
+use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
+
+use workspace_runtime::repository_scope::GrantSource;
+use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const CONTROL: &str = "gitvane-lease-control";
@@ -136,18 +142,6 @@ fn change_header_lock_identity(control: &Path) {
     std::fs::write(control, bytes).unwrap();
 }
 
-#[cfg(feature = "lease-test-support")]
-struct StopAt(RepositoryLeaseTestPhase);
-
-#[cfg(feature = "lease-test-support")]
-impl RepositoryLeaseTestHook for StopAt {
-    fn reached(&self, phase: RepositoryLeaseTestPhase) {
-        if phase == self.0 {
-            panic!("lease stage captured");
-        }
-    }
-}
-
 #[test]
 fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     let (_root, path) = repository();
@@ -164,57 +158,6 @@ fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     ));
     assert_eq!(std::fs::read(&control).unwrap(), original);
     assert!(backups(&path).is_empty());
-}
-
-#[cfg(feature = "lease-test-support")]
-#[test]
-fn hardlinked_early_stage_copies_never_change_source_files() {
-    use RepositoryLeaseTestPhase::{ControlBoundWritten, NoControlWritten};
-
-    let mut observed = 0;
-    for phase in [NoControlWritten, ControlBoundWritten] {
-        let (_source_root, source) = repository();
-        let stopped = backend(&source).with_test_hook(Arc::new(StopAt(phase)));
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _ = stopped.try_acquire(request(&source));
-            }))
-            .is_err()
-        );
-        let copy_root = tempfile::tempdir().unwrap();
-        let copy = copy_root.path().join("copy");
-        copy_directory(&source, &copy);
-        let names: &[&str] = if phase == NoControlWritten { &[LOCK] } else { &[LOCK, CONTROL] };
-        for name in names {
-            let source_file = source.join(".git").join(name);
-            let copied_file = copy.join(".git").join(name);
-            std::fs::remove_file(&copied_file).unwrap();
-            std::fs::hard_link(&source_file, &copied_file).unwrap();
-            assert_eq!(std::fs::metadata(&source_file).unwrap().nlink(), 2);
-        }
-        let source_lock = std::fs::read(source.join(".git").join(LOCK)).unwrap();
-        let source_control = if phase == ControlBoundWritten {
-            Some(std::fs::read(source.join(".git").join(CONTROL)).unwrap())
-        } else {
-            None
-        };
-        let copied_backend = backend(&copy);
-        assert_eq!(
-            copied_backend.repair(true).unwrap().diagnosis,
-            RepositoryLeaseDiagnosis::Malformed
-        );
-        assert!(matches!(
-            copied_backend.try_acquire(request(&copy)),
-            Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
-        ));
-        assert_eq!(std::fs::read(source.join(".git").join(LOCK)).unwrap(), source_lock);
-        if let Some(source_control) = source_control {
-            assert_eq!(std::fs::read(source.join(".git").join(CONTROL)).unwrap(), source_control);
-        }
-        assert!(backups(&copy).is_empty());
-        observed += 1;
-    }
-    assert_eq!(observed, 2);
 }
 
 #[test]

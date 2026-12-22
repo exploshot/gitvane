@@ -2,11 +2,14 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
-use workspace_runtime::repository_watch::{
-    RepositoryWatchEvent, RepositoryWatchService, TopologyScope, WatchProfile, topology_invalidated,
-};
+use workspace_runtime::repository_watch::RepositoryWatchEvent;
+use workspace_runtime::repository_watch::RepositoryWatchService;
+use workspace_runtime::repository_watch::TopologyScope;
+use workspace_runtime::repository_watch::WatchProfile;
+use workspace_runtime::repository_watch::topology_invalidated;
 
 const WATCH_DEADLINE: Duration = Duration::from_secs(10);
 
@@ -56,7 +59,11 @@ fn assert_terminal(
     std::fs::create_dir_all(path.join("after/nested")).unwrap();
     std::fs::write(path.join("after/nested/changed.txt"), "must not emit old epoch").unwrap();
     std::fs::write(path.join("top-level.txt"), "old watcher also stopped").unwrap();
-    service.wait_for_subscription_completion(terminal.subscription).unwrap();
+    while service.attach_if_running(terminal.subscription, || Ok(true)).unwrap() {
+        assert!(std::time::Instant::now() < deadline, "old watcher did not exit");
+        std::thread::yield_now();
+    }
+    service.unsubscribe("session", "grant", terminal.subscription).unwrap();
     assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 

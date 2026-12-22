@@ -1,19 +1,28 @@
-use shared_errors::{AgentBusRejection, Error};
-use shared_types::agent_bus::{
-    BusMessageId, BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, MailboxMode,
-    SendBusMessageRequest,
-};
+use shared_errors::AgentBusRejection;
+use shared_errors::Error;
+use shared_types::agent_bus::BusMessageId;
+use shared_types::agent_bus::BusMessageKind;
+use shared_types::agent_bus::BusPageRequest;
+use shared_types::agent_bus::BusPrincipalId;
+use shared_types::agent_bus::BusThreadId;
+use shared_types::agent_bus::MailboxMode;
+use shared_types::agent_bus::SendBusMessageRequest;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
-use store::{
-    BUS_RETENTION_BATCH_SIZE, BusClock, BusFixture, StoredAgentRun, StoredBusDeliveryRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRefusalKind, StoredBusThread,
-    open_app_sql_store,
-};
+use store::BUS_RETENTION_BATCH_SIZE;
+use store::BusClock;
+use store::BusFixture;
+use store::StoredAgentRun;
+use store::StoredBusDeliveryRow;
+use store::StoredBusMessage;
+use store::StoredBusPrincipal;
+use store::StoredBusRefusalKind;
+use store::StoredBusThread;
+use store::open_app_sql_store;
 use tempfile::TempDir;
-use workspace_runtime::agent_bus::{
-    BUS_LEASE_MS, BUS_MAX_HOPS_PER_THREAD, BUS_MAX_SENDS_PER_WINDOW, BUS_RETENTION_MS, BusService,
-};
+use workspace_runtime::agent_bus::BUS_MAX_HOPS_PER_THREAD;
+use workspace_runtime::agent_bus::BUS_MAX_SENDS_PER_WINDOW;
+use workspace_runtime::agent_bus::BUS_RETENTION_MS;
+use workspace_runtime::agent_bus::BusService;
 
 const BASE_TIME: i64 = 1_700_000_000_000;
 const SENDER: &str = "sender";
@@ -35,29 +44,10 @@ const PENDING_STATE: &str = "pending";
 const SEEDED_AT_MS: i64 = 1;
 const ACKED_AT_MS: i64 = 2;
 
-struct TestClock(AtomicI64);
-
-impl TestClock {
-    fn new() -> Self {
-        Self(AtomicI64::new(BASE_TIME))
-    }
-
-    fn set(&self, value: i64) {
-        self.0.store(value, Ordering::SeqCst);
-    }
-}
-
-impl BusClock for TestClock {
-    fn now_ms(&self) -> shared_errors::Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
 struct Fixture {
     _directory: TempDir,
     connection: BusFixture,
     service: BusService,
-    clock: Arc<TestClock>,
 }
 
 fn fixture() -> Fixture {
@@ -88,11 +78,10 @@ fn fixture() -> Fixture {
         ])
         .expect("seed principals");
     connection.put_thread(&stored_thread()).expect("seed thread");
-    let clock = Arc::new(TestClock::new());
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
-    let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
-    let service = BusService::with_clock(bus, clock.clone());
-    Fixture { _directory: directory, connection, service, clock }
+    let bus = store.bus().expect("bus handle");
+    let service = BusService::new(bus);
+    Fixture { _directory: directory, connection, service }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
@@ -298,28 +287,6 @@ async fn duplicate_send_is_idempotent() {
     assert!(second.duplicate);
     assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(table_count(&fixture.connection, "bus_deliveries"), EXPECTED_ONE);
-}
-
-#[tokio::test]
-async fn lease_expiry_allows_reclaim() {
-    let fixture = fixture();
-    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
-    let first = fixture
-        .service
-        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
-        .await
-        .expect("claim")
-        .expect("delivery");
-    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
-    let second = fixture
-        .service
-        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
-        .await
-        .expect("reclaim")
-        .expect("delivery");
-    assert_eq!(first.delivery_id, second.delivery_id);
-    assert!(second.claim_generation > first.claim_generation);
-    assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
 }
 
 #[tokio::test]
@@ -538,7 +505,7 @@ async fn sender_rate_cap_refuses_next_send() {
         "rate-",
         "rate-key-",
         i64::from(BUS_MAX_SENDS_PER_WINDOW),
-        BASE_TIME,
+        store::SystemBusClock.now_ms().expect("current time"),
     );
     let result = fixture.service.send(principal(SENDER), request(RECIPIENT, "next-key")).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::RateLimited })));
@@ -583,6 +550,32 @@ async fn retention_deletes_in_batches_and_keeps_undelivered() {
 }
 
 #[tokio::test]
+async fn lease_expiry_allows_reclaim() {
+    let fixture = fixture();
+    fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
+    let first = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("claim")
+        .expect("delivery");
+    let mut deliveries = fixture.connection.deliveries().expect("persisted deliveries");
+    assert_eq!(deliveries.len(), EXPECTED_ONE as usize);
+    let mut delivery = deliveries.pop().expect("claimed delivery");
+    delivery.leased_until_ms = Some(SEEDED_AT_MS);
+    fixture.connection.put_delivery(delivery).expect("expired persisted lease");
+    let second = fixture
+        .service
+        .claim(principal(RECIPIENT), OWNER.to_owned(), FENCE, None)
+        .await
+        .expect("reclaim")
+        .expect("delivery");
+    assert_eq!(first.delivery_id, second.delivery_id);
+    assert!(second.claim_generation > first.claim_generation);
+    assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
+}
+
+#[tokio::test]
 async fn startup_reconciliation_expires_stale_leases() {
     let fixture = fixture();
     fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
@@ -593,7 +586,11 @@ async fn startup_reconciliation_expires_stale_leases() {
         .expect("claim")
         .expect("delivery");
     assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
-    fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
+    let mut deliveries = fixture.connection.deliveries().expect("persisted deliveries");
+    assert_eq!(deliveries.len(), EXPECTED_ONE as usize);
+    let mut delivery = deliveries.pop().expect("claimed delivery");
+    delivery.leased_until_ms = Some(SEEDED_AT_MS);
+    fixture.connection.put_delivery(delivery).expect("expired persisted lease");
     let expired = fixture.service.reconcile_startup().await.expect("startup reconcile");
     assert_eq!(expired, 1);
     assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);

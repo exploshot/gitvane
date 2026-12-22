@@ -101,10 +101,7 @@ impl RunServices {
             })
         })?;
         let lifecycle = backend.lifecycle_for(isolation).ok_or_else(persistence)?;
-        #[cfg(feature = "test-support")]
-        if isolation == IsolationClass::DirectProcess {
-            return Ok((runner, lifecycle));
-        }
+
         if !matches!(isolation, IsolationClass::MicroVm | IsolationClass::OsSandbox) {
             return Err(isolation_unavailable());
         }

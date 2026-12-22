@@ -90,14 +90,24 @@ impl RelayOrigin {
     }
 }
 
-pub async fn offers_relay(origin: &RelayOrigin) -> Result<bool> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayAnswer {
+    Offered,
+    NotOffered,
+    Unreachable,
+}
+
+pub async fn ask_for_relay(origin: &RelayOrigin) -> Result<RelayAnswer> {
     let transport = ReqwestTransport::new(TransportConfig {
         timeout: PING_TIMEOUT,
         ..TransportConfig::default()
     })?;
     let url = origin.url.join(PING_PATH).map_err(|_| malformed())?;
-    let answered = transport.send(Request::new(Method::GET, url)).await;
-    Ok(matches!(answered, Ok(response) if response.status.is_success()))
+    Ok(match transport.send(Request::new(Method::GET, url)).await {
+        Ok(response) if response.status.is_success() => RelayAnswer::Offered,
+        Ok(_) => RelayAnswer::NotOffered,
+        Err(_) => RelayAnswer::Unreachable,
+    })
 }
 
 #[derive(Debug)]

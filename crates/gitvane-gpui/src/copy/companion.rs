@@ -25,6 +25,7 @@ pub const COMPANION_ENDPOINT_OFF: &str = "Off. It starts when you pair a phone."
 pub const COMPANION_ADDRESSES: &str = "Addresses";
 pub const COMPANION_RELAY: &str = "Relay";
 pub const COMPANION_RELAY_NOT_OFFERED: &str = "The account server offers no relay";
+pub const COMPANION_RELAY_UNREACHABLE: &str = "The account server cannot be reached";
 pub const COMPANION_NO_RELAY: &str = "none, phones must share a network with this computer";
 pub const COMPANION_LIST_SEPARATOR: &str = ", ";
 pub const COMPANION_PAIR_AGAIN: &str = "New code";

@@ -8,7 +8,7 @@ use gitvane_core::companion::{
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::team_document_endpoint::{bind_team_endpoint, local_key_vault};
 use providers::companion_iroh::CompanionService;
-use providers::team_document_iroh::EndpointStatus;
+use providers::team_document_iroh::{EndpointStatus, RelayMissing};
 use providers::transport::SpendCaller;
 use serde::Serialize;
 use shared_errors::Error;
@@ -38,6 +38,7 @@ const SERVE_ABOUT: &str = "Serve this repository to paired phones until interrup
 const DEVICE_HELP: &str = "Phone identity as 64 hex characters";
 const PAIR_HELP: &str = "Print a pairing code for one new phone and ask before it is paired";
 const RELAY_NOT_OFFERED: &str = "relay: the account server offers none";
+const RELAY_UNREACHABLE: &str = "relay: the account server cannot be reached";
 const SERVING: &str = "serving paired phones as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
 const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
@@ -191,7 +192,13 @@ fn endpoint_lines(endpoint: &EndpointStatus) -> String {
     std::iter::once(format!("{SERVING}{}\n", endpoint.fingerprint))
         .chain(addresses)
         .chain(relays)
-        .chain(endpoint.relay_refused.then(|| format!("{RELAY_NOT_OFFERED}\n")))
+        .chain(endpoint.relay_missing.map(|missing| {
+            let reason = match missing {
+                RelayMissing::NotOffered => RELAY_NOT_OFFERED,
+                RelayMissing::Unreachable => RELAY_UNREACHABLE,
+            };
+            format!("{reason}\n")
+        }))
         .collect()
 }
 

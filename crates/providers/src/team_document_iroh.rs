@@ -18,7 +18,7 @@ use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::companion_iroh::{COMPANION_ALPN, CompanionGate, CompanionService};
-use crate::gitvane_account::{RelayOrigin, offers_relay};
+use crate::gitvane_account::{RelayAnswer, RelayOrigin, ask_for_relay};
 use crate::presence_links::PresenceLinks;
 
 const ALPN: &[u8] = b"gitvane/team-document/2";
@@ -86,7 +86,13 @@ pub struct EndpointStatus {
     pub fingerprint: String,
     pub relays: Vec<(String, bool)>,
     pub addresses: Vec<SocketAddr>,
-    pub relay_refused: bool,
+    pub relay_missing: Option<RelayMissing>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayMissing {
+    NotOffered,
+    Unreachable,
 }
 
 #[derive(Clone)]
@@ -94,7 +100,7 @@ enum RelayRoute {
     Unused,
     Asking,
     Used(RelayUrl),
-    Refused,
+    Missing(RelayMissing),
 }
 
 fn relay_url(raw: &str) -> Result<RelayUrl> {
@@ -129,19 +135,21 @@ impl TeamDocumentEndpoint {
         let (endpoint, relay) = (bound.endpoint.clone(), bound.relay.clone());
         let failures = bound.failures.clone();
         tokio::spawn(async move {
-            let offered = offers_relay(&origin).await;
-            let route = if matches!(offered, Ok(true)) {
-                let config = Arc::new(RelayConfig::from(url.clone()));
-                endpoint.insert_relay(url.clone(), config).await;
-                RelayRoute::Used(url)
-            } else {
-                RelayRoute::Refused
+            let route = match ask_for_relay(&origin).await {
+                Ok(RelayAnswer::Offered) => {
+                    let config = Arc::new(RelayConfig::from(url.clone()));
+                    endpoint.insert_relay(url.clone(), config).await;
+                    RelayRoute::Used(url)
+                }
+                Ok(RelayAnswer::NotOffered) => RelayRoute::Missing(RelayMissing::NotOffered),
+                Ok(RelayAnswer::Unreachable) => RelayRoute::Missing(RelayMissing::Unreachable),
+                Err(error) => {
+                    if failures.try_send(error).is_err() {
+                        tracing::warn!("team document exchange failure queue is full");
+                    }
+                    RelayRoute::Missing(RelayMissing::Unreachable)
+                }
             };
-            if let Err(error) = offered
-                && failures.try_send(error).is_err()
-            {
-                tracing::warn!("team document exchange failure queue is full");
-            }
             relay.send_replace(route);
         });
         Ok(bound)
@@ -208,7 +216,10 @@ impl TeamDocumentEndpoint {
                 .map(|relay| (relay.url().to_string(), relay.is_connected()))
                 .collect(),
             addresses: self.endpoint.addr().ip_addrs().copied().collect(),
-            relay_refused: matches!(*self.relay.borrow(), RelayRoute::Refused),
+            relay_missing: match *self.relay.borrow() {
+                RelayRoute::Missing(missing) => Some(missing),
+                RelayRoute::Unused | RelayRoute::Asking | RelayRoute::Used(_) => None,
+            },
         }
     }
 
@@ -240,7 +251,7 @@ impl TeamDocumentEndpoint {
     fn relay(&self) -> Option<RelayUrl> {
         match &*self.relay.borrow() {
             RelayRoute::Used(url) => Some(url.clone()),
-            RelayRoute::Unused | RelayRoute::Asking | RelayRoute::Refused => None,
+            RelayRoute::Unused | RelayRoute::Asking | RelayRoute::Missing(_) => None,
         }
     }
 

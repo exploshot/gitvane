@@ -41,6 +41,48 @@ use agents::microvm::backend::{
 use std::sync::Barrier;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+
+#[test]
+fn child_exit_before_pidfd_registration_is_retained() {
+    let mut child = Command::new("sh").args(["-c", "exit 7"]).spawn().unwrap();
+    let status = child.wait().unwrap();
+    let observed =
+        agents::microvm::linux::wait_child_for_test(&mut child, Instant::now()).unwrap().unwrap();
+    assert_eq!(observed, status);
+}
+
+#[test]
+fn child_exit_wait_keeps_deadline_and_can_be_retried() {
+    let mut child = Command::new("sleep").arg("1").spawn().unwrap();
+    let started = Instant::now();
+    let result = agents::microvm::linux::wait_child_for_test(
+        &mut child,
+        started + Duration::from_millis(10),
+    );
+    child.kill().unwrap();
+    assert!(result.unwrap().is_none());
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert!(
+        agents::microvm::linux::wait_child_for_test(
+            &mut child,
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap()
+        .is_some()
+    );
+}
+
+#[test]
+fn child_exit_wakes_pidfd_wait() {
+    let mut child = Command::new("sh").args(["-c", "sleep 0.05; exit 7"]).spawn().unwrap();
+    let status = agents::microvm::linux::wait_child_for_test(
+        &mut child,
+        Instant::now() + Duration::from_secs(1),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(status.code(), Some(7));
+}
 #[cfg(target_arch = "x86_64")]
 const SECOND_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
 const KERNEL: &[u8] = b"linux kernel fixture";

@@ -2,7 +2,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsFd, AsRawFd},
         unix::{
             fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream,
@@ -15,7 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags, RenameFlags, open, openat, renameat_with};
+use rustix::io::Errno;
+use rustix::process::{
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, pidfd_open, pidfd_send_signal, waitid,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::microvm::ResidueKind;
@@ -92,7 +97,6 @@ const API_FAILURE_READ_TIMEOUT: Duration = Duration::from_millis(500);
 pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 pub const SESSION_DIRECTORY_ID_BYTES: usize = 24;
 const MIN_SIGNALABLE_PID: i32 = 2;
-const PIDFD_FLAGS: libc::c_uint = 0;
 const RNG_SOURCE: &str = "src=/dev/urandom";
 const CHILD_PATH: &str = "/usr/bin:/bin";
 const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
@@ -1682,24 +1686,15 @@ impl LinuxDriver {
         } else {
             Instant::now()
         };
-        while Instant::now() < deadline {
-            if let Some(vm) = &mut state.vm {
-                match vm.try_wait() {
-                    Ok(Some(status)) => {
-                        state.exit = Some(map_exit(status));
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        residue.push(TeardownResidue {
-                            kind: ResidueKind::VmProcess,
-                            identifier: vm.id().to_string(),
-                        });
-                        break;
-                    }
-                }
+        if let Some(vm) = &mut state.vm {
+            match wait_child(vm, deadline) {
+                Ok(Some(status)) => state.exit = Some(map_exit(status)),
+                Ok(None) => {}
+                Err(_) => residue.push(TeardownResidue {
+                    kind: ResidueKind::VmProcess,
+                    identifier: vm.id().to_string(),
+                }),
             }
-            std::thread::sleep(POLL_INTERVAL);
         }
         let Children { vm, virtiofsd, exit, .. } = &mut *state;
         reap(vm, ResidueKind::VmProcess, exit, &mut residue);
@@ -1827,23 +1822,25 @@ impl BackendDriver for LinuxDriver {
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
+            let failure = || failed(MicroVmStage::Boot, &self.session_id);
             loop {
-                {
+                let descriptor = {
                     let mut state = self.lock()?;
                     if let Some(exit) = state.exit.clone() {
                         return Ok(exit);
                     }
-                    if let Some(vm) = &mut state.vm
-                        && let Some(status) = vm
-                            .try_wait()
-                            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
-                    {
+                    let vm = state.vm.as_mut().ok_or_else(failure)?;
+                    let descriptor = pidfd_open(Pid::from_child(vm), PidfdFlags::empty());
+                    if let Some(status) = vm.try_wait().map_err(|_| failure())? {
                         let exit = map_exit(status);
                         state.exit = Some(exit.clone());
                         return Ok(exit);
                     }
-                }
-                tokio::time::sleep(POLL_INTERVAL).await;
+                    descriptor.map_err(|_| failure())?
+                };
+                let descriptor =
+                    tokio::io::unix::AsyncFd::new(descriptor).map_err(|_| failure())?;
+                let _ready = descriptor.readable().await.map_err(|_| failure())?;
             }
         })
     }
@@ -2142,6 +2139,40 @@ fn write_proc(path: &[u8], bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn wait_readable(descriptor: &impl std::os::fd::AsFd, deadline: Instant) -> io::Result<bool> {
+    loop {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let mut descriptors = [PollFd::new(descriptor, PollFlags::IN)];
+        match poll(&mut descriptors, Some(&timeout)) {
+            Ok(0) => return Ok(false),
+            Ok(_) if descriptors[0].revents().intersects(PollFlags::ERR | PollFlags::NVAL) => {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(_) => return Ok(true),
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn wait_child(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+    let descriptor = pidfd_open(Pid::from_child(child), PidfdFlags::empty());
+    if let Some(status) = child.try_wait()? {
+        return Ok(Some(status));
+    }
+    wait_readable(&descriptor?, deadline)?;
+    child.try_wait()
+}
+
+#[cfg(feature = "test-support")]
+pub fn wait_child_for_test(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+    wait_child(child, deadline)
+}
+
 fn reap(
     child: &mut Option<Child>,
     kind: ResidueKind,
@@ -2156,24 +2187,14 @@ fn reap(
             residue.push(TeardownResidue { kind, identifier: pid.to_string() });
         }
         let _ = process.kill();
-        let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
-        let reaped = loop {
-            match process.try_wait() {
-                Ok(Some(status)) => {
-                    if exit.is_none() {
-                        *exit = Some(map_exit(status));
-                    }
-                    break true;
-                }
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL_INTERVAL),
-                Ok(None) | Err(_) => {
-                    residue.push(TeardownResidue { kind, identifier: pid.to_string() });
-                    break false;
-                }
+        match wait_child(process, Instant::now() + FORCED_STOP_TIMEOUT) {
+            Ok(Some(status)) => {
+                exit.get_or_insert_with(|| map_exit(status));
+                *child = None;
             }
-        };
-        if reaped {
-            *child = None;
+            Ok(None) | Err(_) => {
+                residue.push(TeardownResidue { kind, identifier: pid.to_string() });
+            }
         }
     }
 }
@@ -2236,55 +2257,37 @@ pub fn linux_process_exited_for_test(identity: &str, session: &MicroVmSessionId)
 }
 
 fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
-    let pid = i32::try_from(proof.pid).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
+    let failure = || failed(MicroVmStage::Reconcile, session);
+    let pid = i32::try_from(proof.pid).map_err(|_| failure())?;
     if pid < MIN_SIGNALABLE_PID || proof.start_ticks == 0 {
-        return Err(failed(MicroVmStage::Reconcile, session));
+        return Err(failure());
     }
     if process_proof_exited(proof, session)? {
         return Ok(());
     }
     if proof.executable.is_none() {
-        return Err(failed(MicroVmStage::Reconcile, session));
+        return Err(failure());
     }
-    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, PIDFD_FLAGS) };
-    if descriptor < 0 {
-        if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            && read_start_ticks(proof.pid, session)?.is_none()
-        {
+    let fd = match pidfd_open(Pid::from_raw(pid).ok_or_else(failure)?, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(Errno::SRCH) if read_start_ticks(proof.pid, session)?.is_none() => {
             return Ok(());
         }
-        return Err(failed(MicroVmStage::Reconcile, session));
-    }
-    let fd = unsafe { File::from_raw_fd(descriptor as i32) };
+        Err(_) => return Err(failure()),
+    };
     if process_proof_exited(proof, session)? {
         return Ok(());
     }
-    let signaled = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            libc::SIGKILL,
-            std::ptr::null::<libc::siginfo_t>(),
-            PIDFD_FLAGS,
-        )
-    };
-    if signaled != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
-        return Err(failed(MicroVmStage::Reconcile, session));
+    match pidfd_send_signal(&fd, Signal::Kill) {
+        Ok(()) | Err(Errno::SRCH) => {}
+        Err(_) => return Err(failure()),
     }
-    let mut status = 0;
-    let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
-    loop {
-        let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-        if waited == pid || read_start_ticks(proof.pid, session)? != Some(proof.start_ticks) {
-            return Ok(());
-        }
-        if waited < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ECHILD) {
-            return Err(failed(MicroVmStage::Reconcile, session));
-        }
-        if Instant::now() >= deadline {
-            return Err(failed(MicroVmStage::Reconcile, session));
-        }
-        std::thread::sleep(POLL_INTERVAL);
+    if !wait_readable(&fd, Instant::now() + FORCED_STOP_TIMEOUT).map_err(|_| failure())? {
+        return Err(failure());
+    }
+    match waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {
+        Ok(Some(_)) | Err(Errno::CHILD) => Ok(()),
+        Ok(None) | Err(_) => Err(failure()),
     }
 }
 

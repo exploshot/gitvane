@@ -178,6 +178,9 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let (replica, _, endpoint) = bind(target, take_ownership).await?;
             let synced = async {
                 let peer = peer.as_deref().map(DeviceId::from_hex).transpose()?;
+                if address.is_empty() {
+                    endpoint.relay_settled().await;
+                }
                 let routes = replica.0.sync_routes(peer, &address, endpoint.has_relay())?;
                 Ok::<_, Error>(endpoint.sync_peers(replica.as_ref(), &document, &routes).await)
             }

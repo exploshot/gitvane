@@ -62,14 +62,21 @@ pub async fn bind_team_endpoint(
     };
     let chosen = run_blocking(RELAY_CHOICE_OPERATION, move || {
         let settings = app_settings(&store)?;
-        choose_team_relay(overridden, &settings.presence, || signed_in_relay(baked_account_url))
+        let offered = overridden.is_none() && settings.presence.relay == TeamRelay::Account;
+        let relay = choose_team_relay(overridden, &settings.presence, || {
+            signed_in_relay(baked_account_url)
+        })?;
+        Ok((relay, offered))
     })
     .await;
-    let (relay, unavailable) = match chosen {
-        Ok(relay) => (relay, None),
-        Err(error) => (None, Some(error)),
+    let (relay, offered, unavailable) = match chosen {
+        Ok((relay, offered)) => (relay, offered, None),
+        Err(error) => (None, false, Some(error)),
     };
-    let endpoint = TeamDocumentEndpoint::bind(key, relay.as_deref()).await?;
+    let endpoint = match relay {
+        Some(account) if offered => TeamDocumentEndpoint::bind_offering(key, &account).await?,
+        fixed => TeamDocumentEndpoint::bind(key, fixed.as_deref()).await?,
+    };
     if let Some(error) = unavailable {
         endpoint.report_relay_failure(error);
     }

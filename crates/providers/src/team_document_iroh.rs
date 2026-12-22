@@ -2,7 +2,10 @@ use git_engine::{
     MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, validated_team_document_identifier,
 };
 use iroh::endpoint::{Connection, Incoming, QuicTransportConfig, VarInt, presets::Minimal};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, Watcher};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
+    Watcher,
+};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
 use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use std::future::Future;
@@ -12,9 +15,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 pub use team_docs::{DeviceId, PresenceExchange};
 use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::companion_iroh::{COMPANION_ALPN, CompanionGate, CompanionService};
+use crate::gitvane_account::{RelayOrigin, offers_relay};
 use crate::presence_links::PresenceLinks;
 
 const ALPN: &[u8] = b"gitvane/team-document/2";
@@ -82,11 +86,24 @@ pub struct EndpointStatus {
     pub fingerprint: String,
     pub relays: Vec<(String, bool)>,
     pub addresses: Vec<SocketAddr>,
+    pub relay_refused: bool,
+}
+
+#[derive(Clone)]
+enum RelayRoute {
+    Unused,
+    Asking,
+    Used(RelayUrl),
+    Refused,
+}
+
+fn relay_url(raw: &str) -> Result<RelayUrl> {
+    RelayUrl::from_str(raw).map_err(|_| Error::Validation { reason: RELAY_URL_INVALID.to_owned() })
 }
 
 pub struct TeamDocumentEndpoint {
     endpoint: Endpoint,
-    relay: Option<RelayUrl>,
+    relay: watch::Sender<RelayRoute>,
     failures: mpsc::Sender<Error>,
     failed: Mutex<mpsc::Receiver<Error>>,
     links: Arc<PresenceLinks>,
@@ -95,16 +112,42 @@ pub struct TeamDocumentEndpoint {
 
 impl TeamDocumentEndpoint {
     pub async fn bind(key: &DeviceKey, relay: Option<&str>) -> Result<Self> {
-        let relay = relay
-            .map(|url| {
-                RelayUrl::from_str(url)
-                    .map_err(|_| Error::Validation { reason: RELAY_URL_INVALID.to_owned() })
-            })
-            .transpose()?;
-        let relay_mode = match &relay {
-            Some(url) => RelayMode::Custom(RelayMap::from(url.clone())),
-            None => RelayMode::Disabled,
-        };
+        match relay.map(relay_url).transpose()? {
+            Some(url) => {
+                let mode = RelayMode::Custom(RelayMap::from(url.clone()));
+                Self::bound(key, mode, RelayRoute::Used(url)).await
+            }
+            None => Self::bound(key, RelayMode::Disabled, RelayRoute::Unused).await,
+        }
+    }
+
+    pub async fn bind_offering(key: &DeviceKey, account: &str) -> Result<Self> {
+        let origin = RelayOrigin::parse(account)?;
+        let url = relay_url(account)?;
+        let mode = RelayMode::Custom(RelayMap::empty());
+        let bound = Self::bound(key, mode, RelayRoute::Asking).await?;
+        let (endpoint, relay) = (bound.endpoint.clone(), bound.relay.clone());
+        let failures = bound.failures.clone();
+        tokio::spawn(async move {
+            let offered = offers_relay(&origin).await;
+            let route = if matches!(offered, Ok(true)) {
+                let config = Arc::new(RelayConfig::from(url.clone()));
+                endpoint.insert_relay(url.clone(), config).await;
+                RelayRoute::Used(url)
+            } else {
+                RelayRoute::Refused
+            };
+            if let Err(error) = offered
+                && failures.try_send(error).is_err()
+            {
+                tracing::warn!("team document exchange failure queue is full");
+            }
+            relay.send_replace(route);
+        });
+        Ok(bound)
+    }
+
+    async fn bound(key: &DeviceKey, relay_mode: RelayMode, route: RelayRoute) -> Result<Self> {
         let transport_config = QuicTransportConfig::builder()
             .max_concurrent_bidi_streams(VarInt::from_u32(UNADMITTED_BIDIRECTIONAL_STREAMS))
             .max_concurrent_uni_streams(VarInt::from_u32(0))
@@ -121,7 +164,7 @@ impl TeamDocumentEndpoint {
         let (failures, failed) = mpsc::channel(EXCHANGE_FAILURE_QUEUE);
         Ok(Self {
             endpoint,
-            relay,
+            relay: watch::Sender::new(route),
             failures,
             failed: Mutex::new(failed),
             links: Arc::new(PresenceLinks::new(key.device_id())),
@@ -165,10 +208,12 @@ impl TeamDocumentEndpoint {
                 .map(|relay| (relay.url().to_string(), relay.is_connected()))
                 .collect(),
             addresses: self.endpoint.addr().ip_addrs().copied().collect(),
+            relay_refused: matches!(*self.relay.borrow(), RelayRoute::Refused),
         }
     }
 
     pub async fn companion_routes(&self) -> (Option<String>, Vec<SocketAddr>) {
+        self.relay_settled().await;
         let mut addresses = Vec::new();
         for _ in 0..ROUTE_ATTEMPTS {
             addresses = self.endpoint.addr().ip_addrs().copied().collect();
@@ -177,7 +222,7 @@ impl TeamDocumentEndpoint {
             }
             tokio::time::sleep(ROUTE_POLL).await;
         }
-        (self.relay.as_ref().map(ToString::to_string), addresses)
+        (self.relay().map(|url| url.to_string()), addresses)
     }
 
     pub fn id(&self) -> String {
@@ -189,7 +234,21 @@ impl TeamDocumentEndpoint {
     }
 
     pub fn has_relay(&self) -> bool {
-        self.relay.is_some()
+        self.relay().is_some()
+    }
+
+    fn relay(&self) -> Option<RelayUrl> {
+        match &*self.relay.borrow() {
+            RelayRoute::Used(url) => Some(url.clone()),
+            RelayRoute::Unused | RelayRoute::Asking | RelayRoute::Refused => None,
+        }
+    }
+
+    pub async fn relay_settled(&self) {
+        let mut route = self.relay.subscribe();
+        if route.wait_for(|route| !matches!(route, RelayRoute::Asking)).await.is_err() {
+            tracing::debug!("team relay question ended without an answer");
+        }
     }
 
     fn waits_on_dead_relay(&self, addresses: &[SocketAddr]) -> bool {
@@ -207,8 +266,8 @@ impl TeamDocumentEndpoint {
 
     fn target(&self, peer: EndpointId, addresses: &[SocketAddr]) -> EndpointAddr {
         let mut target = EndpointAddr::new(peer);
-        if let Some(relay) = &self.relay {
-            target = target.with_relay_url(relay.clone());
+        if let Some(relay) = self.relay() {
+            target = target.with_relay_url(relay);
         }
         for address in addresses {
             target = target.with_ip_addr(*address);
@@ -305,6 +364,9 @@ impl TeamDocumentEndpoint {
         let peer = EndpointId::from_bytes(peer.as_bytes())
             .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
         require_trusted(replica.trusted_devices(), &peer).await?;
+        if addresses.is_empty() {
+            self.relay_settled().await;
+        }
         if addresses.is_empty() && !self.has_relay() {
             return Err(rejected(TeamDocumentRejection::PeerAddressUnavailable));
         }

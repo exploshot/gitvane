@@ -37,6 +37,7 @@ const REVOKE_ABOUT: &str = "Revoke a paired phone and disconnect it";
 const SERVE_ABOUT: &str = "Serve this repository to paired phones until interrupted";
 const DEVICE_HELP: &str = "Phone identity as 64 hex characters";
 const PAIR_HELP: &str = "Print a pairing code for one new phone and ask before it is paired";
+const RELAY_NOT_OFFERED: &str = "relay: the account server offers none";
 const SERVING: &str = "serving paired phones as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
 const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
@@ -190,6 +191,7 @@ fn endpoint_lines(endpoint: &EndpointStatus) -> String {
     std::iter::once(format!("{SERVING}{}\n", endpoint.fingerprint))
         .chain(addresses)
         .chain(relays)
+        .chain(endpoint.relay_refused.then(|| format!("{RELAY_NOT_OFFERED}\n")))
         .collect()
 }
 

@@ -117,6 +117,7 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>) -> ManagedRow {
     };
     let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
     let relays = match endpoint.relays.as_slice() {
+        [] if endpoint.relay_refused => copy::COMPANION_RELAY_NOT_OFFERED.to_owned(),
         [] => copy::COMPANION_NO_RELAY.to_owned(),
         relays => relays
             .iter()

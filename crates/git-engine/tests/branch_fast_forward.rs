@@ -73,6 +73,27 @@ fn fast_forward_to_configured_upstream_writes_reflog() {
 }
 
 #[test]
+fn the_head_branch_of_a_bare_repository_is_fast_forwarded() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = Repository::init_bare(root.path()).unwrap();
+    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let signature = Signature::now(AUTHOR, EMAIL).unwrap();
+    let seed = repo.commit(Some(BRANCH_REF), &signature, &signature, "seed", &tree, &[]).unwrap();
+    let parent = repo.find_commit(seed).unwrap();
+    let advanced =
+        repo.commit(None, &signature, &signature, ADVANCED_MESSAGE, &tree, &[&parent]).unwrap();
+    repo.set_head(BRANCH_REF).unwrap();
+
+    git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(&advanced.to_string()), Some(seed)),
+    )
+    .unwrap();
+
+    assert_eq!(tip(&repo), advanced);
+}
+
+#[test]
 fn divergent_target_is_refused() {
     let (root, repo, seed, advanced) = fixture();
     let divergent = commit(&repo, Some(seed), "divergent");

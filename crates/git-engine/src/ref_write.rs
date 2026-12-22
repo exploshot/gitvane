@@ -29,7 +29,9 @@ pub fn set_ref(
     }
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     let repo = open_repository(repo_path)?;
-    refuse_checked_out_branch(&repo, &request.ref_name)?;
+    if let Some(branch) = strip_prefix_ignore_case(&request.ref_name, LOCAL_BRANCH_REF_PREFIX) {
+        crate::ref_transaction::refuse_checked_out_branch(&repo, branch)?;
+    }
     let mut transaction = transaction(&repo, environment, SET_REF)?;
     transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
@@ -55,7 +57,9 @@ pub fn delete_ref(
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
     let repo = open_repository(repo_path)?;
-    refuse_checked_out_branch(&repo, &request.ref_name)?;
+    if let Some(branch) = strip_prefix_ignore_case(&request.ref_name, LOCAL_BRANCH_REF_PREFIX) {
+        crate::ref_transaction::refuse_branch_deletion(&repo, branch, |_| false)?;
+    }
     let mut transaction = transaction(&repo, environment, DELETE_REF)?;
     transaction.lock_ref(&request.ref_name)?;
     let current = current_target(&repo, &request.ref_name)?;
@@ -89,13 +93,6 @@ pub(crate) fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Resul
 fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
     let head = value.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then(|| &value[prefix.len()..])
-}
-
-fn refuse_checked_out_branch(repo: &Repository, ref_name: &str) -> Result<(), Error> {
-    match strip_prefix_ignore_case(ref_name, LOCAL_BRANCH_REF_PREFIX) {
-        Some(branch) => crate::ref_transaction::refuse_checked_out_branch(repo, branch),
-        None => Ok(()),
-    }
 }
 
 fn current_target(repo: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {

@@ -246,11 +246,36 @@ pub(crate) fn refuse_checked_out_branch(
     repo: &Repository,
     branch: &str,
 ) -> Result<(), SharedError> {
+    refuse_branch_use(repo, branch, |_| false)
+}
+
+pub(crate) fn refuse_branch_deletion(
+    repo: &Repository,
+    branch: &str,
+    allow_checkout: impl Fn(&Path) -> bool,
+) -> Result<(), SharedError> {
+    refuse_branch(repo, branch, true, allow_checkout)
+}
+
+pub(crate) fn refuse_branch_use(
+    repo: &Repository,
+    branch: &str,
+    allow_checkout: impl Fn(&Path) -> bool,
+) -> Result<(), SharedError> {
+    refuse_branch(repo, branch, false, allow_checkout)
+}
+
+fn refuse_branch(
+    repo: &Repository,
+    branch: &str,
+    deletion: bool,
+    allow_checkout: impl Fn(&Path) -> bool,
+) -> Result<(), SharedError> {
     let common = repo.commondir();
     let main = crate::repository::open_repository_directory(common, CHECKED_OUT)?;
-    if let Some(checkout) = main.workdir() {
-        refuse_checkout_of(common, branch, || Ok(checkout.to_path_buf()))?;
-    }
+    let main_checkout = main.workdir().map_or_else(|| common.to_path_buf(), Path::to_path_buf);
+    let allow_main = if main.is_bare() { !deletion } else { allow_checkout(common) };
+    refuse_checkout_of(common, branch, allow_main, move || Ok(main_checkout))?;
     let worktrees = common.join(WORKTREES);
     let entries = match std::fs::read_dir(&worktrees) {
         Ok(entries) => entries,
@@ -259,7 +284,7 @@ pub(crate) fn refuse_checked_out_branch(
     };
     for entry in entries {
         let admin = entry.map_err(|error| head_error(&worktrees, error))?.path();
-        refuse_checkout_of(&admin, branch, || linked_checkout(&admin))?;
+        refuse_checkout_of(&admin, branch, allow_checkout(&admin), || linked_checkout(&admin))?;
     }
     Ok(())
 }
@@ -267,21 +292,27 @@ pub(crate) fn refuse_checked_out_branch(
 fn refuse_checkout_of(
     admin: &Path,
     branch: &str,
+    allow_checkout: bool,
     checkout: impl FnOnce() -> Result<PathBuf, SharedError>,
 ) -> Result<(), SharedError> {
     let head = admin.join(HEAD_FILE);
     let branch_ref = format!("{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
-    let checked_out = match std::fs::read(&head) {
-        Ok(content) => {
-            content.trim_ascii_end() == format!("{SYMBOLIC_PREFIX}{branch_ref}").as_bytes()
-                || std::fs::read_link(&head).is_ok_and(|target| target == Path::new(&branch_ref))
-        }
+    let checked_out = match std::fs::read_link(&head) {
+        Ok(target) => target == Path::new(&branch_ref),
+        Err(error) if error.kind() == ErrorKind::InvalidInput => match std::fs::read(&head) {
+            Ok(content) => {
+                content.trim_ascii_end() == format!("{SYMBOLIC_PREFIX}{branch_ref}").as_bytes()
+            }
+            Err(error) => return Err(head_error(&head, error)),
+        },
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(());
+            false
         }
         Err(error) => return Err(head_error(&head, error)),
     };
-    if checked_out || crate::merge_cleanup::operation_claims_branch(admin, branch)? {
+    if (!allow_checkout && checked_out)
+        || crate::merge_cleanup::operation_claims_branch(admin, branch)?
+    {
         return Err(SharedError::WorktreeBranchCheckedOut {
             branch_name: branch.to_owned(),
             worktree_path: checkout()?.display().to_string(),
@@ -309,7 +340,7 @@ pub(crate) fn delete_branch(
 ) -> Result<(), SharedError> {
     let name = branch.name().map_err(|error| git_err(HOOK, error))?;
     if !branch.get().is_remote() {
-        refuse_checked_out_branch(repo, name)?;
+        refuse_branch_deletion(repo, name, |_| false)?;
     }
     delete_reference(repo, branch.get(), environment)?;
     crate::checkout::remove_branch_config(repo, name)

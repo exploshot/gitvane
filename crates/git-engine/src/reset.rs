@@ -59,7 +59,7 @@ pub fn reset_branch(
     };
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, &request.branch_name, &request.target_oid)?;
-    require_checked_out_branch(&repo, repo_path, &request.branch_name, &request.target_oid)?;
+    require_checked_out_branch(&repo, &request.branch_name, &request.target_oid)?;
     let expected = require_expected_tip_and_clean_tree(&repo, repo_path, request)?;
     let target = resolve_commit(&repo, &request.target_oid, RESET)?;
     let expression = match request.target_expression.as_deref() {
@@ -229,7 +229,7 @@ pub fn reset_hard_consequence(
     validate_branch_name(branch_name, target_oid)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo, branch_name, target_oid)?;
-    require_checked_out_branch(&repo, repo_path, branch_name, target_oid)?;
+    require_checked_out_branch(&repo, branch_name, target_oid)?;
     let target = resolve_commit(&repo, target_oid, RESET_CONSEQUENCE)?;
     let (discarded_commits, commits_truncated) = unreachable_commits(&repo, target.id())?;
     let diff = workdir_diff(&repo, target_oid)?;
@@ -323,6 +323,15 @@ fn require_clean_operation(
     branch_name: &str,
     target_oid: &str,
 ) -> Result<(), Error> {
+    crate::ref_transaction::refuse_branch_use(repo, branch_name, |admin| admin == repo.path())
+        .map_err(|error| match error {
+            Error::WorktreeBranchCheckedOut { worktree_path, .. } => refused(
+                branch_name,
+                target_oid,
+                format!("{CHECKED_OUT_ELSEWHERE}: {worktree_path}"),
+            ),
+            error => error,
+        })?;
     if repository_operation_in_progress(repo) {
         return Err(refused(branch_name, target_oid, ACTIVE_OPERATION.to_string()));
     }
@@ -331,7 +340,6 @@ fn require_clean_operation(
 
 fn require_checked_out_branch(
     repo: &Repository,
-    repo_path: &str,
     branch_name: &str,
     target_oid: &str,
 ) -> Result<(), Error> {
@@ -343,16 +351,7 @@ fn require_checked_out_branch(
     if current == branch_name {
         return Ok(());
     }
-    Err(refused(branch_name, target_oid, occupancy_detail(repo_path, branch_name)?))
-}
-
-fn occupancy_detail(repo_path: &str, branch_name: &str) -> Result<String, Error> {
-    for worktree in list_worktrees(repo_path)? {
-        if worktree.branch_name.as_deref() == Some(branch_name) {
-            return Ok(format!("{CHECKED_OUT_ELSEWHERE}: {}", worktree.path));
-        }
-    }
-    Ok(NOT_CHECKED_OUT.to_string())
+    Err(refused(branch_name, target_oid, NOT_CHECKED_OUT.to_string()))
 }
 
 fn refused(branch_name: &str, target_oid: &str, detail: String) -> Error {

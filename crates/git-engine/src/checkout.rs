@@ -30,7 +30,6 @@ const INVALID_BRANCH: &str = "invalid local branch name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
 const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
-const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
@@ -319,12 +318,6 @@ fn delete_branch_internal(
             });
         }
     }
-    if branch.is_head() {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: CURRENT_BRANCH.into(),
-        });
-    }
     if !request.force {
         let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
         if !merged {
@@ -394,15 +387,15 @@ fn delete_branch_internal(
             });
         }
     }
-    if let Some(worktree) = worktrees
-        .into_iter()
-        .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
-    {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
-        });
-    }
+    crate::ref_transaction::refuse_branch_deletion(repo, &request.branch_name, |_| false).map_err(
+        |error| match error {
+            error @ Error::WorktreeBranchCheckedOut { .. } => Error::BranchMutationRefused {
+                branch_name: request.branch_name.clone(),
+                detail: error.to_string(),
+            },
+            error => error,
+        },
+    )?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
     let mut transaction = transaction(repo, environment, DELETE)?;
     transaction.lock_ref(&branch_ref)?;

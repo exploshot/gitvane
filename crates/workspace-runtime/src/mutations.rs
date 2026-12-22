@@ -262,6 +262,7 @@ pub enum MutationOperation {
     ContinueCherryPick {},
     AbortCherryPick {},
     SkipCherryPick {},
+    ForgetSequence {},
     HistoryEdit {
         edit: HistoryEdit,
     },
@@ -437,6 +438,7 @@ pub enum MutationResult {
     ContinueCherryPick(CherryPickOutcome),
     AbortCherryPick(CommitOutcome),
     SkipCherryPick(CherryPickOutcome),
+    ForgetSequence(CommitOutcome),
     HistoryEdit(RebaseExecution),
     PurgeHistory(PurgeReport),
     UndoHistoryPurge(PurgeReport),
@@ -581,6 +583,7 @@ impl MutationOperation {
             Self::ContinueCherryPick { .. } => "continue_cherry_pick",
             Self::AbortCherryPick { .. } => "abort_cherry_pick",
             Self::SkipCherryPick { .. } => "skip_cherry_pick",
+            Self::ForgetSequence { .. } => "forget_sequence",
             Self::HistoryEdit { .. } => "apply_history_edit",
             Self::PurgeHistory { .. } => "purge_history",
             Self::UndoHistoryPurge { .. } => "undo_history_purge",
@@ -693,6 +696,7 @@ impl MutationResult {
         into_continue_cherry_pick => ContinueCherryPick: CherryPickOutcome,
         into_abort_cherry_pick => AbortCherryPick: CommitOutcome,
         into_skip_cherry_pick => SkipCherryPick: CherryPickOutcome,
+        into_forget_sequence => ForgetSequence: CommitOutcome,
         into_apply_history_edit => HistoryEdit: RebaseExecution,
         into_purge_history => PurgeHistory: PurgeReport,
         into_undo_history_purge => UndoHistoryPurge: PurgeReport,
@@ -814,6 +818,7 @@ impl MutationResult {
                 | (Self::ContinueCherryPick(_), MutationOperation::ContinueCherryPick { .. })
                 | (Self::AbortCherryPick(_), MutationOperation::AbortCherryPick { .. })
                 | (Self::SkipCherryPick(_), MutationOperation::SkipCherryPick { .. })
+                | (Self::ForgetSequence(_), MutationOperation::ForgetSequence { .. })
                 | (Self::HistoryEdit(_), MutationOperation::HistoryEdit { .. })
                 | (Self::PurgeHistory(_), MutationOperation::PurgeHistory { .. })
                 | (Self::UndoHistoryPurge(_), MutationOperation::UndoHistoryPurge { .. })
@@ -1461,6 +1466,9 @@ fn dispatch_mutation(
         }
         MutationOperation::SkipCherryPick {} => {
             git_engine::skip_cherry_pick(path, environment).map(MutationResult::SkipCherryPick)
+        }
+        MutationOperation::ForgetSequence {} => {
+            git_engine::forget_sequence(path, environment).map(MutationResult::ForgetSequence)
         }
         MutationOperation::HistoryEdit { edit } => git_engine::apply_history_edit(
             path,

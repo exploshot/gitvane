@@ -1016,6 +1016,11 @@ pub const REBASE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: REBASE_ABORT_CANCEL_ID,
     selector: REBASE_ABORT_CONFIRM_SELECTOR,
 };
+pub const SEQUENCE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "sequence-abort-confirm",
+    cancel_id: "sequence-abort-cancel",
+    selector: "sequence-abort-confirmation",
+};
 pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: UNDO_CONFIRM_ID,
     cancel_id: UNDO_CANCEL_ID,
@@ -1100,6 +1105,7 @@ pub const OPERATION_REBASE_SLUG: &str = "rebase";
 pub const OPERATION_CONFLICTS_SLUG: &str = "conflicts";
 pub const OPERATION_CONTINUE_SLUG: &str = "continue";
 pub const OPERATION_SKIP_SLUG: &str = "skip";
+pub const OPERATION_FORGET_SLUG: &str = "forget";
 pub const OPERATION_ABORT_SLUG: &str = "abort";
 pub const CONFLICT_PANE_OURS_SLUG: &str = "ours";
 pub const CONFLICT_PANE_RESULT_SLUG: &str = "result";

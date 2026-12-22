@@ -80,7 +80,10 @@ pub enum OperationAction {
     Rebase,
     Continue,
     Skip,
+    Forget,
     Abort,
+    ConfirmAbort,
+    CancelAbort,
     Conflicts,
     ChooseIntegration(BranchIntegrationOperation),
     ConfirmIntegration,
@@ -610,6 +613,9 @@ pub fn finish_plan(
         (OperationKind::Revert, OperationAction::Continue) => {
             (MutationOperation::ContinueRevert {}, copy::JOB_CONTINUING, copy::CONTINUE_FAILED)
         }
+        (OperationKind::CherryPick | OperationKind::Revert, OperationAction::Forget) => {
+            (MutationOperation::ForgetSequence {}, copy::JOB_FORGETTING, copy::FORGET_FAILED)
+        }
         (OperationKind::Revert, OperationAction::Abort) => {
             (MutationOperation::AbortRevert {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
         }
@@ -758,6 +764,7 @@ pub struct OperationsModel {
     pub rebase: Option<RebaseDraft>,
     pub replacement: Option<RebaseDraft>,
     pub abort_confirmation: Option<usize>,
+    pub confirming_abort: bool,
     pub build_epoch: u32,
     pub job: Option<(u64, OperationKind)>,
 }
@@ -771,6 +778,7 @@ impl OperationsModel {
         self.dialog = None;
         self.conflicts = None;
         self.abort_confirmation = None;
+        self.confirming_abort = false;
         self.undo = None;
         self.discard_rebase();
     }

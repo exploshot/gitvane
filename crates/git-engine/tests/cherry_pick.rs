@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, process::Command};
 
 use crate::common;
 
@@ -7,9 +7,9 @@ use common::{
     commit_all, test_signature, write_file,
 };
 use git_engine::{
-    GitEnvironmentPolicy, StructuralPolicy, abort_cherry_pick, cherry_pick_commits,
-    cherry_pick_in_progress, continue_cherry_pick, get_merge_conflicts, in_progress_operations,
-    resolve_merge_conflicts, skip_cherry_pick, start_merge,
+    GitEnvironmentPolicy, OpenSequence, StructuralPolicy, abort_cherry_pick, cherry_pick_commits,
+    cherry_pick_in_progress, continue_cherry_pick, forget_sequence, get_merge_conflicts,
+    in_progress_operations, resolve_merge_conflicts, skip_cherry_pick, start_merge,
 };
 use git2::{Oid, Repository, RepositoryState, build::CheckoutBuilder};
 use shared_errors::Error;
@@ -202,6 +202,37 @@ fn left_over_sequence(fixture: &BareRemoteFixture, content: &str) -> Repository 
     repo
 }
 
+fn open_sequence(fixture: &BareRemoteFixture) -> Option<OpenSequence> {
+    in_progress_operations(path(fixture)).unwrap().open_sequence
+}
+
+#[test]
+fn a_sequence_given_up_with_a_reset_is_forgotten_without_losing_picks_or_staged_work() {
+    let fixture = fixture("cherry-pick-forget");
+    let (_, first, conflict, last) = conflicting_sequence(&fixture);
+    let picks = [first.to_string(), conflict.to_string(), last.to_string()];
+    assert_conflicted(cherry_pick_commits(path(&fixture), &picks, ENVIRONMENT));
+    let applied = head(&fixture.local);
+    let reset =
+        Command::new("git").args(["-C", path(&fixture), "reset", "--hard"]).output().unwrap();
+    assert!(reset.status.success(), "{reset:?}");
+    assert_eq!(open_sequence(&fixture), Some(OpenSequence::AbortDiscards));
+    let repo = Repository::open(path(&fixture)).unwrap();
+    stage(&repo, FILE_LOCAL, OURS);
+    std::fs::remove_file(repo.path().join("sequencer/head")).unwrap();
+    assert_eq!(open_sequence(&fixture), Some(OpenSequence::StartMissing));
+
+    let outcome = forget_sequence(path(&fixture), ENVIRONMENT).unwrap();
+
+    assert_eq!(outcome.commit_oid, applied.to_string());
+    assert_eq!(open_sequence(&fixture), None);
+    let index = Repository::open(path(&fixture)).unwrap().index().unwrap();
+    assert!(index.get_path(Path::new(FILE_LOCAL), 0).is_some());
+    start_merge(path(&fixture), MAIN_REF, false, None, ENVIRONMENT, StructuralPolicy::Disabled)
+        .unwrap();
+    assert_no_operation(&fixture);
+}
+
 #[test]
 fn a_left_over_sequence_never_takes_over_a_merge() {
     let fixture = fixture("cherry-pick-left-over-merge");
@@ -229,9 +260,9 @@ fn a_left_over_sequence_never_takes_over_a_merge() {
 fn aborting_after_a_hand_made_commit_says_that_head_was_kept() {
     let fixture = fixture("cherry-pick-abort-moved");
     let repo = left_over_sequence(&fixture, THEIRS);
-    assert!(!in_progress_operations(path(&fixture)).unwrap().sequence_moved);
+    assert_eq!(open_sequence(&fixture), Some(OpenSequence::AbortDiscards));
     let committed = commit_all(&repo, MESSAGE_CONFLICT, Some(head(&repo)));
-    assert!(in_progress_operations(path(&fixture)).unwrap().sequence_moved);
+    assert_eq!(open_sequence(&fixture), Some(OpenSequence::HeadMoved));
 
     let outcome = abort_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
 

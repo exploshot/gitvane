@@ -1,21 +1,27 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
 use clap::Args;
+use git_engine::{InProgressOperations, OpenSequence};
 use shared_errors::{Error, ErrorClass};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "cherry-pick";
 const REVISIONS_HELP: &str = "Commits to apply in the given order";
 const CONTINUE_HELP: &str = "Continue after resolving the current cherry-pick conflicts";
 const ABORT_HELP: &str = "Abort cherry-picking and restore the original HEAD";
 const SKIP_HELP: &str = "Skip the current commit and continue cherry-picking";
-const INVALID_ARGUMENTS: &str = "provide revisions or exactly one cherry-pick control flag";
+pub(super) const QUIT_HELP: &str =
+    "Forget the open sequence; HEAD, index and files stay as they are";
+const YES_HELP: &str = "Abort even if applied commits or staged changes are lost";
+const ABORT_CONFIRM_REQUIRED: &str = "this abort takes back commits that are already applied or drops staged changes: use --quit to forget the sequence and keep them, or pass --yes";
 const BLANK_REVISION: &str = "cherry-pick revision must not be blank";
 const PICKED_TEXT: &str = "Cherry-picked to";
 const CONTINUED_TEXT: &str = "Cherry-pick continued at";
 const ABORTED_TEXT: &str = "Cherry-pick aborted at";
 const SKIPPED_TEXT: &str = "Cherry-pick skipped to";
+pub(super) const FORGOTTEN_TEXT: &str = "Sequence forgotten; HEAD remains at";
 pub(super) const HEAD_KEPT_TEXT: &str =
     "the sequence is ended, but HEAD was not reset: it had moved since the last step";
 const CONFLICTED_TEXT: &str = "Cherry-pick stopped on conflicts at";
@@ -31,6 +37,38 @@ pub struct CherryPickArgs {
     pub abort_cherry_pick: bool,
     #[arg(long = "skip", help = SKIP_HELP)]
     pub skip_cherry_pick: bool,
+    #[arg(long = "quit", help = QUIT_HELP)]
+    pub forget_sequence: bool,
+    #[command(flatten)]
+    pub consent: AbortConsent,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct AbortConsent {
+    #[arg(long, help = YES_HELP)]
+    pub yes: bool,
+}
+
+impl AbortConsent {
+    pub(super) async fn check(
+        &self,
+        target: &Target,
+        command: &'static str,
+    ) -> Result<(), Failure> {
+        if self.yes {
+            return Ok(());
+        }
+        let progress = target.read(ReadOperation::InProgressOperations {}).await?;
+        expect_read!(
+            progress,
+            InProgressOperations(InProgressOperations { open_sequence, .. }),
+            command
+        );
+        if open_sequence == Some(OpenSequence::AbortDiscards) {
+            return Err(Error::Validation { reason: ABORT_CONFIRM_REQUIRED.to_owned() }.into());
+        }
+        Ok(())
+    }
 }
 
 fn parse_revision(value: &str) -> Result<String, Error> {
@@ -41,19 +79,17 @@ fn parse_revision(value: &str) -> Result<String, Error> {
 }
 
 pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failure> {
-    let (operation, label) = match (
-        args.revisions.is_empty(),
-        args.continue_cherry_pick,
-        args.abort_cherry_pick,
-        args.skip_cherry_pick,
-    ) {
-        (false, false, false, false) => {
-            (MutationOperation::CherryPickCommits { revisions: args.revisions }, PICKED_TEXT)
-        }
-        (true, true, false, false) => (MutationOperation::ContinueCherryPick {}, CONTINUED_TEXT),
-        (true, false, true, false) => (MutationOperation::AbortCherryPick {}, ABORTED_TEXT),
-        (true, false, false, true) => (MutationOperation::SkipCherryPick {}, SKIPPED_TEXT),
-        _ => return Err(Error::Validation { reason: INVALID_ARGUMENTS.to_owned() }.into()),
+    let (operation, label) = if args.continue_cherry_pick {
+        (MutationOperation::ContinueCherryPick {}, CONTINUED_TEXT)
+    } else if args.abort_cherry_pick {
+        args.consent.check(target, COMMAND).await?;
+        (MutationOperation::AbortCherryPick {}, ABORTED_TEXT)
+    } else if args.skip_cherry_pick {
+        (MutationOperation::SkipCherryPick {}, SKIPPED_TEXT)
+    } else if args.forget_sequence {
+        (MutationOperation::ForgetSequence {}, FORGOTTEN_TEXT)
+    } else {
+        (MutationOperation::CherryPickCommits { revisions: args.revisions }, PICKED_TEXT)
     };
     let result = target.mutate(operation.clone()).await?;
     if !result.matches(&operation) {
@@ -63,7 +99,9 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
         MutationResult::CherryPickCommits(outcome)
         | MutationResult::ContinueCherryPick(outcome)
         | MutationResult::SkipCherryPick(outcome) => (&outcome.commit, outcome.conflict.is_some()),
-        MutationResult::AbortCherryPick(commit) => (commit, false),
+        MutationResult::AbortCherryPick(commit) | MutationResult::ForgetSequence(commit) => {
+            (commit, false)
+        }
         _ => return Err(result_mismatch(COMMAND)),
     };
     let label = if conflicted { CONFLICTED_TEXT } else { label };

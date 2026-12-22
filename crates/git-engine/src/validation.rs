@@ -11,6 +11,7 @@ use crate::git_directory_case::{
     CaseSensitivity, path_is_within_directory as path_matches_directory,
 };
 use crate::repository::git_err;
+use crate::status::OpenSequence;
 
 const REF_NAME_PREFIX: &str = "refs/";
 const HEAD_REF: &str = "HEAD";
@@ -18,7 +19,8 @@ const READ_SEQUENCE_OPERATION: &str = "read_sequence";
 const SEQUENCE_TODO_PATH: &str = "sequencer/todo";
 const SEQUENCE_PICK: &str = "pick";
 const SEQUENCE_REVERT: &str = "revert";
-const SEQUENCE_HEAD_PATH: &str = "sequencer/abort-safety";
+const SEQUENCE_LAST_STEP_PATH: &str = "sequencer/abort-safety";
+const SEQUENCE_START_PATH: &str = "sequencer/head";
 const MAX_SEQUENCE_START_BYTES: u64 = 80;
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub const SHA1_OID_HEX_LEN: usize = 40;
@@ -110,7 +112,16 @@ pub(crate) enum PendingSequence {
 }
 
 pub(crate) fn repository_operation_in_progress(repo: &Repository) -> Result<bool, Error> {
-    Ok(repo.state() != RepositoryState::Clean || pending_sequence(repo)?.is_some())
+    if pending_sequence(repo)?.is_some() {
+        let path = repo.path().display();
+        return Err(Error::Validation {
+            reason: format!(
+                "a cherry-pick or revert is still open in {path}: continue it, forget the sequence \
+                 (--quit, keeps HEAD and files) or abort it first"
+            ),
+        });
+    }
+    Ok(repo.state() != RepositoryState::Clean)
 }
 
 pub(crate) fn pending_sequence(repo: &Repository) -> Result<Option<PendingSequence>, Error> {
@@ -127,9 +138,30 @@ pub(crate) fn pending_sequence(repo: &Repository) -> Result<Option<PendingSequen
     })
 }
 
+pub(crate) fn open_sequence(repo: &Repository) -> Result<Option<OpenSequence>, Error> {
+    if pending_sequence(repo)?.is_none() {
+        return Ok(None);
+    }
+    let Some(start) = sequence_file_start(repo, SEQUENCE_START_PATH)? else {
+        return Ok(Some(OpenSequence::StartMissing));
+    };
+    if sequence_head_moved(repo)? {
+        return Ok(Some(OpenSequence::HeadMoved));
+    }
+    let failed = |error| git_err(READ_SEQUENCE_OPERATION, error);
+    let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?;
+    let tree = head.tree().map_err(failed)?;
+    let staged = repo.diff_tree_to_index(Some(&tree), None, None).map_err(failed)?;
+    Ok(Some(if start.trim() != head.id().to_string() || staged.deltas().len() > 0 {
+        OpenSequence::AbortDiscards
+    } else {
+        OpenSequence::AbortKeeps
+    }))
+}
+
 pub(crate) fn sequence_head_moved(repo: &Repository) -> Result<bool, Error> {
-    let Some(expected) = sequence_file_start(repo, SEQUENCE_HEAD_PATH)? else {
-        return Ok(false);
+    let Some(expected) = sequence_file_start(repo, SEQUENCE_LAST_STEP_PATH)? else {
+        return Ok(repo.path().join(SEQUENCE_START_PATH).exists());
     };
     match repo.refname_to_id(HEAD_REF) {
         Ok(head) => Ok(head.to_string() != expected.trim()),

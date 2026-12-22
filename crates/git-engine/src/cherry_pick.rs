@@ -23,6 +23,7 @@ const DIRTY_WORKTREE: &str = "cherry-pick requires a clean index and working tre
 const MISSING_WORKTREE: &str = "cherry-pick requires a worktree";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
 const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
+const NO_OPEN_SEQUENCE: &str = "no cherry-pick or revert sequence is waiting in this repository";
 const GIT_FAILURE: &str = "git cherry-pick failed without diagnostic output";
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
@@ -31,6 +32,7 @@ const GIT_NO_EDIT: &str = "--no-edit";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
 const GIT_SKIP: &str = "--skip";
+const GIT_QUIT: &str = "--quit";
 const GIT_VAR: &str = "var";
 const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
 const GIT_EDITOR: &str = "GIT_EDITOR";
@@ -71,13 +73,21 @@ pub fn abort_cherry_pick(
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
     let repo = open_active(repo_path)?;
-    let mut command = control_command(&repo, GIT_ABORT, environment)?;
     let moved = sequence_head_moved(&repo)?;
-    let (succeeded, detail) = run_command(&mut command)?;
-    if !succeeded {
-        return Err(Error::Git { operation: OPERATION, detail });
-    }
+    let detail = run_control(&repo, GIT_ABORT, environment)?;
     Ok(CommitOutcome { stderr: moved.then_some(detail), ..head_outcome(&repo)? })
+}
+
+pub fn forget_sequence(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CommitOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    if pending_sequence(&repo)?.is_none() {
+        return Err(validation_error(NO_OPEN_SEQUENCE));
+    }
+    run_control(&repo, GIT_QUIT, environment)?;
+    head_outcome(&repo)
 }
 
 pub fn skip_cherry_pick(
@@ -131,6 +141,18 @@ fn control_command(
     let mut command = git_command(repo, environment)?;
     command.arg(GIT_CHERRY_PICK).arg(action);
     Ok(command)
+}
+
+fn run_control(
+    repo: &Repository,
+    action: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<String, Error> {
+    let (succeeded, detail) = run_command(&mut control_command(repo, action, environment)?)?;
+    if !succeeded {
+        return Err(Error::Git { operation: OPERATION, detail });
+    }
+    Ok(detail)
 }
 
 fn resume_control(

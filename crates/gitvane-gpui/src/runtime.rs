@@ -2662,7 +2662,7 @@ impl RepositoryRuntime {
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
                 reverting: progress.reverting,
-                sequence_moved: progress.sequence_moved,
+                open_sequence: progress.open_sequence,
             })
         })
     }

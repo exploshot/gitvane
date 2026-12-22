@@ -27,7 +27,8 @@ const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
 const UNMERGED_BRANCHES: &str = "unmerged_branches";
-const UNMERGED_WALK_BRANCHES: usize = 64;
+const MIN_UNMERGED_WALK_BRANCHES: usize = 64;
+const MAX_UNMERGED_WALKS: usize = 8;
 const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
@@ -597,7 +598,8 @@ pub fn unmerged_branches(
     }
     let mut walk = repo.revwalk().map_err(failed)?;
     let mut unreached = HashSet::new();
-    for group in tips.chunks(UNMERGED_WALK_BRANCHES) {
+    let walked = tips.len().div_ceil(MAX_UNMERGED_WALKS).max(MIN_UNMERGED_WALK_BRANCHES);
+    for group in tips.chunks(walked) {
         checkpoint()?;
         walk.reset().map_err(failed)?;
         for (target, _) in &targets {

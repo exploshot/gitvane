@@ -4,7 +4,7 @@ Generated from Cargo.lock.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 1154
+Cargo packages: 1153
 
 Cargo:
 accesskit@0.24.1 | MIT OR Apache-2.0

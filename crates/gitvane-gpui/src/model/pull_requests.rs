@@ -42,10 +42,16 @@ use gitvane_core::pull_request_deferrals::{
 
 const LABEL_COLOR_HEX_DIGITS: usize = 6;
 const HEX_RADIX: u32 = 16;
-const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
+const SECURE_WEB_SCHEME: &str = "https://";
+const BROWSABLE_SCHEMES: [&str; 2] = [SECURE_WEB_SCHEME, "http://"];
 
 pub fn is_browsable(url: &str) -> bool {
     BROWSABLE_SCHEMES.iter().any(|scheme| url.starts_with(scheme))
+}
+
+pub(super) fn is_secure_web_address(url: &str) -> bool {
+    url.starts_with(SECURE_WEB_SCHEME)
+        && !url.chars().any(|character| character.is_whitespace() || character.is_control())
 }
 
 pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {

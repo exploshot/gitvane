@@ -44,6 +44,7 @@ use super::dependency_policy_form::{
     TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
+use super::pull_requests::is_secure_web_address;
 use super::{LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
@@ -119,6 +120,7 @@ pub enum DependencyAction {
     ToggleTreeNode(usize),
     OpenLocation(LocationKind),
     OpenUsage(usize),
+    OpenAdvisory(usize),
     PlanBump,
     PlanWantedBump,
     ConfirmBump,
@@ -1611,8 +1613,17 @@ fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
             band: severity_band(&finding.severity),
             summary: finding.summary.clone(),
             fixed_in: finding.fixed_versions.clone(),
+            link: advisory_link(finding),
         })
         .collect()
+}
+
+fn advisory_link(finding: &AdvisoryFinding) -> Option<String> {
+    let secure = || finding.links.iter().filter(|link| is_secure_web_address(link));
+    secure()
+        .find(|link| link.contains(&finding.identifier.primary))
+        .or_else(|| secure().next())
+        .cloned()
 }
 
 fn inventory_row_view(
@@ -2486,7 +2497,21 @@ impl DependencyInsightsModel {
         let timeline = release_timeline(&node.resolved_version, facts);
         let changelog = release_changelog(&node.resolved_version, facts);
         let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
+        let mut manifests: Vec<String> = self
+            .inventory
+            .data()?
+            .nodes
+            .iter()
+            .filter(|other| {
+                other.identity.ecosystem == node.identity.ecosystem
+                    && other.identity.name == node.identity.name
+            })
+            .map(|other| other.manifest.clone())
+            .collect();
+        manifests.sort();
+        manifests.dedup();
         Some(PackageFactsView {
+            manifests,
             versions,
             advisories: facts.findings.clone(),
             why,
@@ -2501,6 +2526,10 @@ impl DependencyInsightsModel {
                 .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
             explore: explore_view(state, node, facts),
         })
+    }
+
+    pub fn advisory_link(&self, index: usize) -> Option<String> {
+        self.selected_node()?.1.findings.get(index)?.link.clone()
     }
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {

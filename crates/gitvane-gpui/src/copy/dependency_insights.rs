@@ -262,6 +262,7 @@ pub fn dependency_changelog_security(version: &str, id: &str, severity: Option<&
 }
 
 pub const DEPENDENCY_ADVISORY_FIXED_IN: &str = "fixed in";
+pub const DEPENDENCY_ADVISORY_OPEN_FAILED: &str = "Could not open the advisory in the browser";
 
 pub fn dependency_changelog_update(current: &str, latest: &str, kind: &str) -> String {
     format!("{current} \u{2192} {latest} \u{b7} {kind} update")

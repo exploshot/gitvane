@@ -34,8 +34,6 @@ pub fn review_pending_count(count: usize) -> String {
         _ => format!("{count} pending comments"),
     }
 }
-pub const REVIEW_DRAFT_COMPOSER_NEW: &str = "Add a pending comment";
-
 pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
     path: &str,
     first: T,
@@ -48,8 +46,8 @@ pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
     }
 }
 
-pub fn review_draft_composer_title(heading: &str, location: &str) -> String {
-    format!("{heading}: {location}")
+pub fn review_draft_composer_title(location: &str) -> String {
+    format!("Comment on {location}")
 }
 pub const REVIEW_DRAFT_RECONCILED: &str = "Checked the submission with the provider";
 pub const REVIEW_DRAFT_RECOVERY_FAILED: &str = "Could not update the pending review comments";

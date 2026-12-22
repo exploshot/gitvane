@@ -11,6 +11,7 @@ use crate::atoms::{
     icon_button, press,
 };
 use crate::copy;
+use crate::messages::report_diagram_failure;
 use crate::model::{
     DiagramLayout, DiagramShape, Flowchart, FlowchartLayout, MermaidError, PlacedEdge, PlacedNode,
     SequenceDiagram, Vertex, class_layout, gantt_layout, label_size, parse_state_diagram,
@@ -226,13 +227,32 @@ impl RenderOnce for DiagramView {
     }
 }
 
+#[derive(IntoElement)]
+struct DiagramFallback {
+    id: ElementId,
+    source: String,
+}
+
+impl RenderOnce for DiagramFallback {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let bytes = self.source.len();
+        let notice = if bytes > theme::DIAGRAM_MAX_SOURCE_BYTES {
+            copy::diagram_too_large_notice(bytes, theme::DIAGRAM_MAX_SOURCE_BYTES)
+        } else {
+            copy::DIAGRAM_UNSUPPORTED_NOTICE.to_owned()
+        };
+        report_diagram_failure(&self.source, notice, cx);
+        diagram_source_block(self.id, &self.source)
+    }
+}
+
 pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {
     let id = id.into();
-    if source.len() > theme::DIAGRAM_MAX_SOURCE_BYTES {
-        return diagram_source_block(id, source).into_any_element();
-    }
-    match DIAGRAM_KINDS.iter().find_map(|kind| kind(source).ok()) {
+    let drawn = (source.len() <= theme::DIAGRAM_MAX_SOURCE_BYTES)
+        .then(|| DIAGRAM_KINDS.iter().find_map(|kind| kind(source).ok()))
+        .flatten();
+    match drawn {
         Some(diagram) => DiagramView { id, diagram }.into_any_element(),
-        None => diagram_source_block(id, source).into_any_element(),
+        None => DiagramFallback { id, source: source.to_owned() }.into_any_element(),
     }
 }

@@ -709,6 +709,7 @@ fn panes(
     props: &ReviewWorkspace<'_>,
     diff: Div,
     gutters: ReviewGutters,
+    preview: Option<Div>,
     overview: AnyElement,
     on_action: &ReviewHandler,
 ) -> Div {
@@ -718,6 +719,7 @@ fn panes(
             .child(tree(props, on_action))
             .child(gutters.tree)
             .child(centre(props, diff))
+            .children(preview)
             .child(gutters.side)
             .child(review_side_pane(props.side_width, &props.side, overview, on_action)),
         None => loading_panes(props.tree_width, props.side_width, gutters),
@@ -768,15 +770,16 @@ pub fn review_workspace(
     diff: Div,
     gutters: ReviewGutters,
     constellation: Option<Div>,
+    preview: Option<Div>,
     overview: AnyElement,
     on_action: &ReviewHandler,
 ) -> Div {
     let body = match constellation {
         Some(canvas) if props.availability != ReviewAvailability::Unavailable => {
-            div().flex().flex_1().min_h_0().child(canvas)
+            div().flex().flex_1().min_h_0().child(canvas.flex_1().min_w_0()).children(preview)
         }
         _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
-        _ => panes(props, diff, gutters, overview, on_action),
+        _ => panes(props, diff, gutters, preview, overview, on_action),
     };
     review_frame(
         header(props, on_action),

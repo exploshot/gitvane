@@ -13,7 +13,7 @@ use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
     EventEmitter, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
-    SharedString, Subscription, WeakEntity, Window, canvas, point, px,
+    SharedString, Subscription, WeakEntity, Window, canvas, div, point, px,
 };
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -29,7 +29,8 @@ use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_NOW_ID,
     REVIEW_COMPOSER_SAVE_ID, REVIEW_COMPOSER_SUGGEST_ID, REVIEW_PREVIEW_CARD_KEY,
-    REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
+    REVIEW_PREVIEW_HANDLE_ID, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
+    REVIEW_TREE_HANDLE_ID,
 };
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
@@ -70,8 +71,8 @@ use crate::organisms::{
     RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide,
     ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
     discard_confirmation, node_canvas, pull_request_detail, pull_request_detail_loading,
-    revert_hunk_action, review_submit_dialog, review_workspace, scrim_modal, stack_modal,
-    step_hunk,
+    revert_hunk_action, review_preview_dock, review_submit_dialog, review_workspace, scrim_modal,
+    stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -353,6 +354,10 @@ impl ReviewView {
         cx.on_release(|view, cx| {
             if let Some(key) = view.snapshot_key.take() {
                 view.close_snapshot_stream(&key, cx);
+            }
+            let number = view.model.target().number;
+            if let Some(repository) = view.repository.as_ref().and_then(WeakEntity::upgrade) {
+                repository.update(cx, |repository, cx| repository.leave_preview(number, cx));
             }
         })
         .detach();
@@ -3711,55 +3716,49 @@ impl Render for ReviewView {
             )
         });
         let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
-        let comparison = repository.as_ref().and_then(|repository| {
-            repository.read(cx).review_comparison(self.model.target().number)
+        let dock = repository.as_ref().and_then(|repository| {
+            let dock = repository.read(cx).preview_dock(self.model.target().number)?;
+            Some((dock, RepositoryView::preview_handler(repository)))
         });
         let on_bar: RepositoryPullRequestsHandler = {
             let entity = entity.clone();
             let messages = self.messages.clone();
-            let comparison_handler = repository.as_ref().map(RepositoryView::comparison_handler);
-            Rc::new(move |action, cx: &mut App| match (action, &comparison_handler) {
-                (RepositoryPullRequestsAction::Bar(bar), _) => {
+            Rc::new(move |action, cx: &mut App| match action {
+                RepositoryPullRequestsAction::Bar(bar) => {
                     entity.update(cx, |view, cx| view.pull_request_bar_action(*bar, cx))
                 }
-                (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
-                    handler(comparison, cx)
-                }
-                (RepositoryPullRequestsAction::Comparison(_), None)
-                | (
-                    RepositoryPullRequestsAction::Sync
-                    | RepositoryPullRequestsAction::Select(_)
-                    | RepositoryPullRequestsAction::PlanStack
-                    | RepositoryPullRequestsAction::ToggleMark(_)
-                    | RepositoryPullRequestsAction::ToggleStack(_)
-                    | RepositoryPullRequestsAction::TakeMarkedOffline
-                    | RepositoryPullRequestsAction::TakeRepositoryOffline
-                    | RepositoryPullRequestsAction::AskReleaseRepositoryOffline
-                    | RepositoryPullRequestsAction::CancelReleaseRepositoryOffline
-                    | RepositoryPullRequestsAction::ReleaseRepositoryOffline
-                    | RepositoryPullRequestsAction::RefreshCi
-                    | RepositoryPullRequestsAction::EditLocal(..)
-                    | RepositoryPullRequestsAction::SetStateFilter(_)
-                    | RepositoryPullRequestsAction::StartViewNaming
-                    | RepositoryPullRequestsAction::EditViewName(_)
-                    | RepositoryPullRequestsAction::SubmitViewName
-                    | RepositoryPullRequestsAction::CancelViewName
-                    | RepositoryPullRequestsAction::RemoveView(_)
-                    | RepositoryPullRequestsAction::CreateLocal
-                    | RepositoryPullRequestsAction::CancelLocal
-                    | RepositoryPullRequestsAction::SetLocalMenu(_)
-                    | RepositoryPullRequestsAction::PickLocal(..)
-                    | RepositoryPullRequestsAction::OpenLocal(_)
-                    | RepositoryPullRequestsAction::PickSuggestion(_)
-                    | RepositoryPullRequestsAction::CloseSuggestions
-                    | RepositoryPullRequestsAction::ReplaceToken { .. }
-                    | RepositoryPullRequestsAction::SetQuery(_)
-                    | RepositoryPullRequestsAction::SelectView(..)
-                    | RepositoryPullRequestsAction::SetFacetMenu(_)
-                    | RepositoryPullRequestsAction::ToggleFacet(..)
-                    | RepositoryPullRequestsAction::Preview(..),
-                    _,
-                ) => {
+                RepositoryPullRequestsAction::Comparison(_)
+                | RepositoryPullRequestsAction::Sync
+                | RepositoryPullRequestsAction::Select(_)
+                | RepositoryPullRequestsAction::PlanStack
+                | RepositoryPullRequestsAction::ToggleMark(_)
+                | RepositoryPullRequestsAction::ToggleStack(_)
+                | RepositoryPullRequestsAction::TakeMarkedOffline
+                | RepositoryPullRequestsAction::TakeRepositoryOffline
+                | RepositoryPullRequestsAction::AskReleaseRepositoryOffline
+                | RepositoryPullRequestsAction::CancelReleaseRepositoryOffline
+                | RepositoryPullRequestsAction::ReleaseRepositoryOffline
+                | RepositoryPullRequestsAction::RefreshCi
+                | RepositoryPullRequestsAction::EditLocal(..)
+                | RepositoryPullRequestsAction::SetStateFilter(_)
+                | RepositoryPullRequestsAction::StartViewNaming
+                | RepositoryPullRequestsAction::EditViewName(_)
+                | RepositoryPullRequestsAction::SubmitViewName
+                | RepositoryPullRequestsAction::CancelViewName
+                | RepositoryPullRequestsAction::RemoveView(_)
+                | RepositoryPullRequestsAction::CreateLocal
+                | RepositoryPullRequestsAction::CancelLocal
+                | RepositoryPullRequestsAction::SetLocalMenu(_)
+                | RepositoryPullRequestsAction::PickLocal(..)
+                | RepositoryPullRequestsAction::OpenLocal(_)
+                | RepositoryPullRequestsAction::PickSuggestion(_)
+                | RepositoryPullRequestsAction::CloseSuggestions
+                | RepositoryPullRequestsAction::ReplaceToken { .. }
+                | RepositoryPullRequestsAction::SetQuery(_)
+                | RepositoryPullRequestsAction::SelectView(..)
+                | RepositoryPullRequestsAction::SetFacetMenu(_)
+                | RepositoryPullRequestsAction::ToggleFacet(..)
+                | RepositoryPullRequestsAction::Preview(..) => {
                     let error =
                         Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
                     messages.update(cx, |messages, cx| {
@@ -3775,7 +3774,7 @@ impl Render for ReviewView {
                     row,
                     ci: None,
                     preview: None,
-                    comparison: comparison.as_ref(),
+                    comparison: None,
                     conversation: None,
                     bar: PullRequestBarView {
                         review_open: true,
@@ -3858,12 +3857,16 @@ impl Render for ReviewView {
         let issue_keys = self.model.issue_keys();
         let (step_selected, step_count) = self.constellation.step_position();
         let dragging = self.drag.is_some();
-        let (tree_width, tree_collapsed, side_width) = {
+        let (tree_width, tree_collapsed, side_width, preview_width) = {
             let panes = self.panes.read(cx);
+            let available = f32::from(window.viewport_size().width);
+            let preview = panes.preview_width(available);
+            let docked = if dock.is_some() { preview + theme::SPLIT_HIT_PX } else { 0.0 };
             (
                 panes.tree().rendered_width(),
                 panes.tree().is_collapsed(),
-                panes.side_width(f32::from(window.viewport_size().width)),
+                panes.side_width(available - docked),
+                preview,
             )
         };
         let registry = cx.global::<ShortcutRegistry>();
@@ -3871,24 +3874,27 @@ impl Render for ReviewView {
             registry.hint(copy::REVIEW_LIST_PREVIOUS_HINT, REVIEW_PREVIOUS_PULL_REQUEST_ID),
             registry.hint(copy::REVIEW_LIST_NEXT_HINT, REVIEW_NEXT_PULL_REQUEST_ID),
         );
-        let tree_handle = split_pane_handle(
-            REVIEW_TREE_HANDLE_ID,
-            dragging,
-            SplitSide::ReviewTree.axis(),
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(SplitSide::ReviewTree, event, cx)
-            }),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_width(SplitSide::ReviewTree, cx)),
-        );
-        let side_handle = split_pane_handle(
-            REVIEW_SIDE_HANDLE_ID,
-            dragging,
-            SplitSide::ReviewSide.axis(),
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(SplitSide::ReviewSide, event, cx)
-            }),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_width(SplitSide::ReviewSide, cx)),
-        );
+        let handle = |id: &'static str, side: SplitSide| {
+            split_pane_handle(
+                id,
+                dragging,
+                side.axis(),
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.begin_drag(side, event, cx)
+                }),
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_width(side, cx)),
+            )
+        };
+        let tree_handle = handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree);
+        let side_handle = handle(REVIEW_SIDE_HANDLE_ID, SplitSide::ReviewSide);
+        let preview = dock.map(|(dock, on_preview)| {
+            div()
+                .flex()
+                .flex_none()
+                .min_h_0()
+                .child(handle(REVIEW_PREVIEW_HANDLE_ID, SplitSide::ReviewPreview))
+                .child(review_preview_dock(&dock, preview_width, &on_preview))
+        });
         review_workspace(
             &ReviewWorkspace {
                 header: header.as_ref(),
@@ -3968,6 +3974,7 @@ impl Render for ReviewView {
             diff,
             ReviewGutters { tree: tree_handle, side: side_handle },
             canvas,
+            preview,
             overview,
             &on_action,
         )

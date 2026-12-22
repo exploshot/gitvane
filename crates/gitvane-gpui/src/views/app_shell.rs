@@ -1258,12 +1258,6 @@ impl AppShell {
         }
     }
 
-    fn reveal_preview(&mut self, view: EntityId, cx: &mut Context<Self>) {
-        if let Some(index) = self.tab_of_view(view) {
-            self.select_tab(index, cx);
-        }
-    }
-
     fn show_repository(&mut self, repository: &Entity<RepositoryView>, cx: &mut Context<Self>) {
         let shown = self.tabs.tabs().iter().position(|tab| tab.view() == Some(repository));
         if let Some(index) = shown {
@@ -2267,7 +2261,6 @@ impl AppShell {
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }
-            RepositoryEvent::PreviewOpened => this.reveal_preview(view.entity_id(), cx),
             RepositoryEvent::OpenSavedPullRequestView(id) => this
                 .update_pull_requests(cx, |panel, cx| {
                     panel.saved_action(SavedAction::Apply(SavedKind::View, id.clone()), cx)

@@ -76,15 +76,17 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/app.rs" = "62f812b94e9b156a20dd8e504da41ca051dc88147124ff3a071f5941c8367e5c"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
-"src/platform.rs" = "ae651e54ee0ebe30c581c8e473fd79cde4f8b465de24929372b0e31c02a98b12"
-"src/window.rs" = "3511780f5389acae62875fdf14c2f8a02329bc705739f25a4760e31553130f41"
+"src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
+"src/elements/web_view.rs" = "0f4a104f008e590a197d87be99efd82876703610555c560a25660d6acb5e5e46"
+"src/platform.rs" = "b8e65a610cbde9f4ea3fd1459c50227f887060a7fec8da5c929cb71d72caa00a"
+"src/window.rs" = "20d473a3162028ddf2893ce3f83184aa7533ce9b5a3894a048854b4162e26f7d"
 
 [[crate]]
 name = "gpui-pre-apple"
@@ -145,10 +147,13 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918); WKWebView child view limited to one loopback origin with a non-persistent data store (NGG-4153)"
 
 [crate.patched_files]
-"src/window.rs" = "e8d55b4343c3ea070f72562a9a32743b387460f56ca543cebe9292ad46f1d315"
+"Cargo.toml" = "16919d9bd580555f99adcb01b569e7bbabf43ff24c6ebb2cf42bbb2564575490"
+"src/gpui_macos.rs" = "51da22ec15b7329b1b0b61e466545d665c5a158129a9cab2e7c44f2654f4e0df"
+"src/web_view.rs" = "af44fd18230e0a23145358cc23bf27b897cead08261f92bf148f5ea901e7a458"
+"src/window.rs" = "d18dbb3bdd1f03637a17b64f6544456885a5121bce31afbaf10485f2bb56dbb5"
 
 [[crate]]
 name = "gpui-pre-macros"

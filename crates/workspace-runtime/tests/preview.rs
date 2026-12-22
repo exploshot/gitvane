@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use store::open_app_sql_store;
 use workspace_runtime::preview::{
     PreviewClock, PreviewGuest, PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop,
-    PreviewLaunchRequest, PreviewService, prepare_preview_workspace,
+    PreviewLaunchRequest, PreviewPairStart, PreviewService, prepare_preview_workspace,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
@@ -1237,6 +1237,31 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         assert_eq!(launches[0].limits, PreviewGuestLimits::default());
     }
     fixture.service.stop(fixture.identity, generation).expect("stop");
+}
+
+#[tokio::test]
+async fn a_refused_second_side_leaves_no_half_started_pair() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let unsynced =
+        PreviewIdentity { revision: ADAPTER_REVISION.to_owned(), ..fixture.identity.clone() };
+    let pair = [fixture.identity.clone(), unsynced];
+    let path = fixture.request.repository_path.as_str();
+
+    let refused = fixture.service.start_pair(path, pair.clone(), 1).await.expect("capacity");
+    assert!(matches!(refused, PreviewPairStart::Refused(PreviewUnavailable::Capacity)));
+    assert!(launcher.launches.lock().expect("launches").is_empty());
+
+    let refused = fixture.service.start_pair(path, pair, 2).await.expect("pair");
+    assert!(matches!(refused, PreviewPairStart::Refused(PreviewUnavailable::Revision)));
+    assert_eq!(launcher.launches.lock().expect("launches").len(), 1);
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
+    let PreviewSessionOutcome::Session(first) =
+        fixture.service.session(fixture.identity.clone()).expect("session")
+    else {
+        panic!("the first side has no session");
+    };
+    assert_eq!(first.phase, PreviewPhase::Stopped);
 }
 
 #[tokio::test]

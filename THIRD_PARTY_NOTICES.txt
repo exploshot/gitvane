@@ -4,7 +4,7 @@ Generated from Cargo.lock.
 Each entry lists the package's declared license. Upstream package distributions
 contain the corresponding license texts and copyright notices.
 
-Cargo packages: 1159
+Cargo packages: 1160
 
 Cargo:
 accesskit@0.24.1 | MIT OR Apache-2.0
@@ -602,6 +602,7 @@ objc2-ui-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2-uniform-type-identifiers@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2-user-notifications@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2-virtualization@0.3.2 | Zlib OR Apache-2.0 OR MIT
+objc2-web-kit@0.3.2 | Zlib OR Apache-2.0 OR MIT
 objc2@0.5.2 | MIT
 objc2@0.6.4 | MIT
 objc@0.2.7 | MIT

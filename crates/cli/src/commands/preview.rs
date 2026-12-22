@@ -8,21 +8,21 @@ use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PREVIEW_DEFAULT_MEMORY_BYTES, PreviewComparison, PreviewComparisonIdentityOutcome,
-    PreviewComparisonOutcome, PreviewComparisonSide, PreviewConfigurationOutcome,
-    PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewMappingOutcome, PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase,
-    PreviewProposalLayer, PreviewRouteAvailability, PreviewRouteReport, PreviewRouteSession,
-    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable,
-    StartPreviewRequest, validate_preview_route,
+    PreviewComparison, PreviewComparisonIdentityOutcome, PreviewComparisonOutcome,
+    PreviewComparisonSide, PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewMappingOutcome,
+    PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase, PreviewProposalLayer,
+    PreviewRouteAvailability, PreviewRouteReport, PreviewRouteSession, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome, PreviewStartOutcome,
+    PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable, StartPreviewRequest,
+    validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
-    PreviewGuestLauncher, PreviewService, SystemPreviewClock, active_preview_session_count,
-    cleanup_pending,
+    PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PreviewGuestLauncher, PreviewService,
+    SystemPreviewClock, active_preview_session_count, cleanup_pending, comparison_session_capacity,
 };
 use workspace_runtime::preview_adapter::PreviewAdapterState;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
@@ -60,15 +60,6 @@ const ENDPOINT: &str = "preview.endpoint";
 const COMPARE: &str = "preview.compare";
 const ROUTE: &str = "preview.route";
 const INVALID_ROUTE: &str = "invalid preview route";
-const PREVIEW_COMPARISON_CONCURRENT_SESSIONS: usize = 2;
-const PREVIEW_COMPARISON_ON_DEMAND_SESSIONS: usize = 1;
-const PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR: u64 = 4;
-#[cfg(target_os = "linux")]
-const PREVIEW_MEMORY_KIB_BYTES: u64 = 1024;
-#[cfg(target_os = "linux")]
-const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
-#[cfg(target_os = "linux")]
-const LINUX_MEMORY_INFORMATION: &str = "/proc/meminfo";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
@@ -204,42 +195,6 @@ pub fn stop_owned_comparison_sessions(
     } else {
         Err(Error::Ipc { detail: format!("{COMPARE_TEARDOWN_FAILED}: {}", failures.join("; ")) })
     }
-}
-
-fn comparison_session_capacity() -> Result<usize, Error> {
-    #[cfg(target_os = "macos")]
-    let memory = Some(agents::microvm::host::memory_bytes()?);
-    #[cfg(not(target_os = "macos"))]
-    let memory = available_preview_memory_bytes();
-    Ok(comparison_capacity_for_memory(memory))
-}
-
-pub fn comparison_capacity_for_memory(memory: Option<u64>) -> usize {
-    let required = PREVIEW_DEFAULT_MEMORY_BYTES
-        .saturating_mul(PREVIEW_COMPARISON_CONCURRENT_SESSIONS as u64)
-        .saturating_mul(PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR);
-    if memory.is_some_and(|bytes| bytes >= required) {
-        PREVIEW_COMPARISON_CONCURRENT_SESSIONS
-    } else {
-        PREVIEW_COMPARISON_ON_DEMAND_SESSIONS
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn available_preview_memory_bytes() -> Option<u64> {
-    std::fs::read_to_string(LINUX_MEMORY_INFORMATION)
-        .ok()?
-        .lines()
-        .find_map(|line| {
-            let amount = line.strip_prefix(LINUX_AVAILABLE_MEMORY_LABEL)?;
-            amount.split_whitespace().next()?.parse::<u64>().ok()
-        })?
-        .checked_mul(PREVIEW_MEMORY_KIB_BYTES)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn available_preview_memory_bytes() -> Option<u64> {
-    None
 }
 
 fn session_exit_class(session: &PreviewSession, must_be_stopped: bool) -> Option<ErrorClass> {

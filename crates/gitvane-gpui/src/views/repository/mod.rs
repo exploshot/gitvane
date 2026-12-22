@@ -88,10 +88,10 @@ use crate::model::{
     RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow, SectionStates,
-    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart,
-    StashPreview, SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow,
+    SectionStates, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
+    SplitDrag, SplitLayout, SplitSide, StackModel, StackPlanModel, StashCommand, StashDropStep,
+    StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness,
     WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
     WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
     commit_prefix, contains_revision, current_worktree, message_notices, next_hit, reorder_block,
@@ -235,7 +235,6 @@ pub enum RepositoryEvent {
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
     RunAgentOnWorktree(TaskBase),
-    PreviewOpened,
     OpenSavedPullRequestView(String),
     WorkingTreeChanged,
 }
@@ -447,8 +446,7 @@ pub struct RepositoryView {
     confirming_stash: Option<String>,
     inspector: SplitLayout,
     pull_request_detail: SplitLayout,
-    review_tree: SplitLayout,
-    review_side: SplitLayout,
+    review_panes: ReviewPanes,
     diff_height: f32,
     diff_height_saved: f32,
     sidebar_width_saved: f32,
@@ -492,6 +490,7 @@ pub struct RepositoryView {
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
+    preview_pages: pull_request_preview::PreviewPages,
     outbox: OutboxList,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
@@ -663,8 +662,7 @@ impl RepositoryView {
             confirming_stash: None,
             inspector: SplitLayout::new(SplitSide::Inspector),
             pull_request_detail: SplitLayout::new(SplitSide::PullRequest),
-            review_tree: SplitLayout::new(SplitSide::ReviewTree),
-            review_side: SplitLayout::new(SplitSide::ReviewSide),
+            review_panes: ReviewPanes::default(),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
             sidebar_width_saved: theme::PANE_NAV_DEFAULT_PX,
@@ -708,6 +706,7 @@ impl RepositoryView {
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
+            preview_pages: pull_request_preview::PreviewPages::default(),
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
@@ -728,6 +727,7 @@ impl RepositoryView {
         .detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
+        Self::stop_previews_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
         view.restore_pane_layout(cx);
@@ -4695,8 +4695,9 @@ impl RepositoryView {
             SplitSide::Inspector => self.inspector = default,
             SplitSide::PullRequest => self.pull_request_detail = default,
             SplitSide::Diff => self.diff_height = side.default_size(),
-            SplitSide::ReviewTree => self.review_tree = default,
-            SplitSide::ReviewSide => self.review_side = default,
+            SplitSide::ReviewTree | SplitSide::ReviewSide | SplitSide::ReviewPreview => {
+                self.review_panes.reset(side)
+            }
         }
         cx.notify();
     }
@@ -4707,8 +4708,9 @@ impl RepositoryView {
             SplitSide::Inspector => self.inspector.width(),
             SplitSide::PullRequest => self.pull_request_detail.width(),
             SplitSide::Diff => self.diff_height,
-            SplitSide::ReviewTree => self.review_tree.width(),
-            SplitSide::ReviewSide => self.review_side.width(),
+            SplitSide::ReviewTree | SplitSide::ReviewSide | SplitSide::ReviewPreview => {
+                self.review_panes.layout(side).width()
+            }
         };
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
@@ -4973,8 +4975,9 @@ impl RepositoryView {
                 SplitSide::Inspector => self.inspector.set_width(size),
                 SplitSide::PullRequest => self.pull_request_detail.set_width(size),
                 SplitSide::Diff => self.diff_height = size,
-                SplitSide::ReviewTree => self.review_tree.set_width(size),
-                SplitSide::ReviewSide => self.review_side.set_width(size),
+                side @ (SplitSide::ReviewTree
+                | SplitSide::ReviewSide
+                | SplitSide::ReviewPreview) => self.review_panes.layout_mut(side).set_width(size),
             }
             self.diff_pane_touched = true;
         } else {

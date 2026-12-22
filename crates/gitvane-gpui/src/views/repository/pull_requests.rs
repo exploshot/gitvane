@@ -26,8 +26,8 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction,
-    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
+    EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction, PreviewSide,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
     ReviewVerdict, ReviewerPool, escape_step, near_end, sync_outcome,
@@ -474,6 +474,7 @@ impl RepositoryView {
                     view.backfill_open_count(cx);
                     view.reload_pull_request_views(cx);
                     view.sync_context_review(cx);
+                    view.settle_previews(cx);
                     view.start_requested_preview(cx);
                     if let Some((repository, number)) =
                         view.repository_pull_requests.take_requested_selection()
@@ -613,7 +614,9 @@ impl RepositoryView {
             return;
         }
         if let Some(number) = self.repository_pull_requests.preview_mut().take_requested() {
-            self.preview_action(PreviewSide::Head, PreviewAction::Open(number), cx);
+            let shown = self.repository_pull_requests.preview_side(PreviewSide::Head).shows(number);
+            let action = if shown { PreviewAction::Refresh } else { PreviewAction::Open(number) };
+            self.preview_action(PreviewSide::Head, action, cx);
         }
     }
 
@@ -1305,14 +1308,10 @@ impl RepositoryView {
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
-        Self::comparison_handler(&cx.entity())
+        Self::preview_handler(&cx.entity())
     }
 
-    pub fn comparison_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
+    pub fn preview_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
         Self::bind(entity, Self::pull_requests_action)
-    }
-
-    pub fn review_comparison(&self, number: u64) -> Option<ComparisonView> {
-        self.repository_pull_requests.comparison_view_for(number)
     }
 }

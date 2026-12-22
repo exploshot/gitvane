@@ -89,6 +89,8 @@ const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
 mod open_dispatch_once;
 #[path = "../operations.rs"]
 mod operations;
+#[path = "../preview_page.rs"]
+mod preview_page;
 #[path = "../provider_card.rs"]
 mod provider_card;
 #[path = "../pull_request_card.rs"]

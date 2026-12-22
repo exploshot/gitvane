@@ -184,7 +184,7 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
-use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::preview::{PreviewPairStart, PreviewReview, PreviewService};
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
@@ -2267,6 +2267,31 @@ impl RepositoryRuntime {
         self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
             preview_host::start(service, path, identity)
         })
+    }
+
+    pub fn preview_start_pair(
+        &self,
+        path: PathBuf,
+        identities: [PreviewIdentity; 2],
+    ) -> RuntimeFuture<PreviewPairStart> {
+        self.preview_operation(PreviewPairStart::Refused, move |service, _| {
+            preview_host::start_pair(service, path, identities)
+        })
+    }
+
+    pub fn preview_close(&self, identity: PreviewIdentity) -> RuntimeFuture<()> {
+        self.preview_operation(|_| (), move |service, _| preview_host::close(service, identity))
+    }
+
+    pub fn preview_page_url(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<Option<String>> {
+        self.preview_operation(
+            |_| None,
+            move |service, _| preview_host::page_url(service, identity, generation),
+        )
     }
 
     pub fn preview_stop(

@@ -29,7 +29,6 @@ pub struct MultiplanSummaryView {
     pub revision: String,
     pub content_hash: String,
     pub decisions: Vec<MultiplanDecisionLine>,
-    pub steps: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +98,6 @@ fn summary(
         revision: snapshot.multiplan.revision.to_string(),
         content_hash: pr.content_hash.clone(),
         decisions,
-        steps: pr.steps.iter().map(|step| step.label.clone()).collect(),
     }
 }
 

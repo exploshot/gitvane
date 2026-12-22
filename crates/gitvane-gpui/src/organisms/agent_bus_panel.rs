@@ -12,8 +12,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_BUS_PANEL_SELECTOR, AGENT_BUS_STEER_SEND_ID, AGENT_BUS_UNAVAILABLE_SELECTOR,
-    agent_bus_mode_id, agent_bus_release_id,
+    AGENT_BUS_HELD_MORE_ID, AGENT_BUS_PANEL_SELECTOR, AGENT_BUS_STEER_SEND_ID,
+    AGENT_BUS_UNAVAILABLE_SELECTOR, agent_bus_mode_id, agent_bus_release_id,
 };
 use crate::messages::escape_control;
 use crate::model::{AgentChannelsModel, ChannelAction, MAILBOX_MODES};
@@ -134,5 +134,12 @@ pub fn agent_bus_panel(
             copy::AGENT_BUS_EMPTY,
         ))
         .child(titled_section(copy::AGENT_BUS_HELD, [], held, copy::AGENT_BUS_HELD_EMPTY))
+        .children(snapshot.is_some_and(|snapshot| snapshot.more_held).then(|| {
+            secondary_button(
+                AGENT_BUS_HELD_MORE_ID,
+                copy::AGENT_RUNS_LOAD_MORE,
+                action_click(on_action, ChannelAction::LoadMoreHeld),
+            )
+        }))
         .into_any_element()
 }

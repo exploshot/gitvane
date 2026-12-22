@@ -68,6 +68,7 @@ impl PullRequestPanel {
             MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
             MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
+            MultiplanAction::ToggleGuide => self.multiplan.toggle_guide(),
             MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
             MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
             MultiplanAction::DismissPopover => self.multiplan.set_popover(None),

@@ -141,6 +141,7 @@ pub enum MultiplanAction {
     TakeOffline,
     ReleaseOffline,
     ToggleGoal,
+    ToggleGuide,
     EditGoal(String),
     ApplyGoal,
     Popover(MultiplanPopover),
@@ -224,6 +225,7 @@ pub struct MultiplanGraphView {
     opacity: Vec<f32>,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
+    pub cycle: Vec<[(String, String); 2]>,
 }
 
 #[derive(Debug, Clone)]
@@ -498,6 +500,7 @@ impl MultiplanGraphView {
             opacity: blend.opacity,
             path_line: self.path_line.clone(),
             cycle_line: self.cycle_line.clone(),
+            cycle: self.cycle.clone(),
         }
     }
 
@@ -603,32 +606,29 @@ impl MultiplanGraphView {
                 ))
             })
             .transpose()?;
-        let cycle_line = graph
+        let cycle = graph
             .blocking_cycle
-            .as_ref()
-            .map(|cycle| {
-                let edges = cycle
-                    .edge_ids
+            .iter()
+            .flat_map(|cycle| &cycle.edge_ids)
+            .map(|id| {
+                let edge = graph
+                    .blocking_edges
                     .iter()
-                    .map(|id| {
-                        let edge = graph
-                            .blocking_edges
-                            .iter()
-                            .find(|edge| &edge.id == id)
-                            .ok_or_else(|| missing_edge(id))?;
-                        Ok(format!(
-                            "{}{}{}",
-                            key_of(&edge.from_pr_id)?,
-                            copy::SPACED_ARROW,
-                            key_of(&edge.to_pr_id)?
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
+                    .find(|edge| &edge.id == id)
+                    .ok_or_else(|| missing_edge(id))?;
+                let end = |pr: &String| Ok::<_, Error>((pr.clone(), key_of(pr)?));
+                Ok([end(&edge.from_pr_id)?, end(&edge.to_pr_id)?])
             })
-            .transpose()?;
+            .collect::<Result<Vec<_>>>()?;
+        let cycle_line = graph.blocking_cycle.is_some().then(|| {
+            let edges: Vec<_> = cycle
+                .iter()
+                .map(|[from, to]| format!("{}{}{}", from.1, copy::SPACED_ARROW, to.1))
+                .collect();
+            copy::multiplan_cycle(&edges.join(", "))
+        });
         let opacity = vec![1.0; nodes.len()];
-        Ok(Self { nodes, scene, opacity, path_line, cycle_line })
+        Ok(Self { nodes, scene, opacity, path_line, cycle_line, cycle })
     }
 }
 
@@ -766,6 +766,7 @@ pub struct MultiplanTab {
     nearby_query: String,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
+    pub(crate) guide_open: bool,
     reported_cycle: Option<String>,
     window: WindowDraft,
     goal: String,
@@ -810,6 +811,7 @@ impl Default for MultiplanTab {
             nearby_query: String::new(),
             popover: None,
             goal_editing: false,
+            guide_open: false,
             reported_cycle: None,
             window: WindowDraft::of(None),
             goal: String::new(),
@@ -1133,6 +1135,10 @@ impl MultiplanTab {
     fn set_goal_editing(&mut self, editing: bool) {
         self.goal_editing = editing;
         self.goal = self.saved_goal().map_or_else(String::new, str::to_owned);
+    }
+
+    pub fn toggle_guide(&mut self) {
+        self.guide_open = !self.guide_open;
     }
 
     pub fn toggle_goal_editor(&mut self) {

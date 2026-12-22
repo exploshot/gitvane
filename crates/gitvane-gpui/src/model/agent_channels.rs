@@ -25,6 +25,7 @@ pub struct RunBusSnapshot {
     pub mailboxes: Vec<BusMailbox>,
     pub conversation: Vec<BusConversationEntry>,
     pub held: Vec<(BusPrincipalId, Vec<BusDeliverySummary>)>,
+    pub more_held: bool,
 }
 
 pub struct RunToolingSnapshot {
@@ -38,6 +39,7 @@ pub enum ChannelAction {
     SendSteer,
     SetMode(BusPrincipalId, MailboxMode),
     Release(BusPrincipalId, BusDeliveryId),
+    LoadMoreHeld,
     PreviewGrant,
     ToggleTool(GitVaneTool),
     ApproveGrant,
@@ -60,6 +62,7 @@ pub struct AgentChannelsModel {
     draft: String,
     draft_key: String,
     sending: Option<AgentRunId>,
+    extra_held_pages: usize,
 }
 
 pub const MAILBOX_MODES: [MailboxMode; 3] =
@@ -86,9 +89,18 @@ impl AgentChannelsModel {
         self.preview = None;
         self.selected_tools.clear();
         self.sending = None;
+        self.extra_held_pages = 0;
         if previous.is_some() {
             self.draft.clear();
         }
+    }
+
+    pub fn extra_held_pages(&self) -> usize {
+        self.extra_held_pages
+    }
+
+    pub fn load_more_held(&mut self) {
+        self.extra_held_pages += 1;
     }
 
     pub fn live(&self) -> bool {

@@ -416,8 +416,8 @@ pub use multiplan_approval::{
     ensure_build_started, ensure_pull_request_created,
 };
 pub use multiplan_panel::{
-    AskAction, AskDraft, AskField, MultiplanDetailState, MultiplanOptionView, MultiplanPanelInput,
-    MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView,
+    AskAction, AskDraft, AskField, MultiplanCheckView, MultiplanDetailState, MultiplanOptionView,
+    MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice,
     QuestionAction, RepositoryAction,
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};

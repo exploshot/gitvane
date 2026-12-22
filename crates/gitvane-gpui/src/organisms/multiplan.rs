@@ -18,20 +18,21 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID, MULTIPLAN_CREATE_ID,
-    MULTIPLAN_DELETE_CONFIRMATION, MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR,
-    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
-    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX,
-    MULTIPLAN_LENS_ROW_ID, MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX,
-    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX,
-    MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX,
-    MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID,
-    MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID,
-    MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX,
-    MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_CYCLE_FROM_PREFIX, MULTIPLAN_CYCLE_TO_PREFIX, MULTIPLAN_DELETE_CONFIRMATION,
+    MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID,
+    MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR,
+    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_GUIDE_ID, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
+    MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX,
+    MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID,
+    MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
+    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID,
+    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
+    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
+    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
+    MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -184,6 +185,18 @@ fn programme_page(
                 dismiss(on),
             )
         }))
+        .children((!empty).then(|| {
+            button(
+                ButtonKind::Ghost,
+                MULTIPLAN_GUIDE_ID,
+                if tab.guide_open {
+                    copy::MULTIPLAN_GUIDE_HIDE
+                } else {
+                    copy::MULTIPLAN_GUIDE_SHOW
+                },
+                press(tap(on, MultiplanAction::ToggleGuide)),
+            )
+        }))
         .children((editable && !tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
         .children((editable && tab.has_provider_prs()).then(|| {
             offline_actions(
@@ -233,19 +246,29 @@ fn programme_page(
             inline_row().child(add(ButtonKind::Primary)).child(stack_button(on_stack))
         }))
     } else {
-        let page =
-            v_flex().flex_1().min_w_0().gap_3().child(lens_tabs(tab, on)).children(revision).child(
-                dependencies(
-                    graph,
-                    tab,
-                    handlers.canvas_bounds,
-                    handlers.canvas_focus,
-                    handlers.on_canvas,
-                ),
-            );
+        let page = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .child(lens_tabs(tab, on))
+            .children(revision)
+            .children(cycle_links(&view.graph.cycle, on))
+            .child(dependencies(
+                graph,
+                tab,
+                handlers.canvas_bounds,
+                handlers.canvas_focus,
+                handlers.on_canvas,
+            ));
         div().flex().flex_1().gap_3().child(page).child(work_queue(view, tab, on))
     };
-    v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
+    v_flex()
+        .flex_1()
+        .gap_3()
+        .child(header)
+        .children(confirmation)
+        .children((tab.guide_open && !empty).then(guide))
+        .child(body)
 }
 
 fn graph_node(
@@ -505,6 +528,27 @@ fn empty_programme(actions: Option<Div>) -> Div {
     )
     .children(actions)
     .child(guide())
+}
+
+fn cycle_links(edges: &[[(String, String); 2]], on: &Act) -> Option<Div> {
+    let pick = |prefix, (id, key): &(String, String)| {
+        button(
+            ButtonKind::Ghost,
+            prefixed_id(prefix, id),
+            key.clone(),
+            press(tap(on, MultiplanAction::QueueDecide(id.clone()))),
+        )
+    };
+    (!edges.is_empty()).then(|| {
+        inline_row().flex_wrap().child(muted_text(copy::MULTIPLAN_CYCLE)).children(
+            edges.iter().map(|[from, to]| {
+                inline_row()
+                    .child(pick(MULTIPLAN_CYCLE_FROM_PREFIX, from))
+                    .child(muted_text(copy::SPACED_ARROW))
+                    .child(pick(MULTIPLAN_CYCLE_TO_PREFIX, to))
+            }),
+        )
+    })
 }
 
 fn guide() -> Div {

@@ -32,6 +32,10 @@ pub const MULTIPLAN_EMPTY_DETAIL: &str =
 pub const MULTIPLAN_PROGRAMME_EMPTY: &str = "No pull requests in this programme yet";
 pub const MULTIPLAN_PROGRAMME_EMPTY_DETAIL: &str = "Add pull requests or start from a stack. GitVane orders them by dependency and builds them inside your build window.";
 
+pub const MULTIPLAN_GUIDE_SHOW: &str = "Help";
+pub const MULTIPLAN_GUIDE_HIDE: &str = "Hide help";
+pub const MULTIPLAN_CYCLE: &str = "Blocking cycle";
+pub const MULTIPLAN_STEP_DONE: &str = "Done";
 pub const MULTIPLAN_GUIDE: [(&str, &str); 4] = [
     ("Add pull requests", "From any connected repository."),
     ("Check the order", "Dependencies show which pull request must merge first."),
@@ -285,7 +289,7 @@ pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {
 }
 
 pub fn multiplan_cycle(edges: &str) -> String {
-    format!("Blocking cycle {edges}")
+    format!("{MULTIPLAN_CYCLE} {edges}")
 }
 
 pub const MULTIPLAN_LENS_ALL: &str = "All";

@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use shared_types::multiplan::{
@@ -7,12 +8,12 @@ use shared_types::multiplan::{
 };
 use store::{
     ForeignOwner, LocalDirectoryPath, RecordId, RepositoryRecord, StoredSpaceDocument,
-    StoredSpaceLink,
+    StoredSpaceEntryKind, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
-    DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_ROTATION_BYTES,
-    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, SpaceChange, SpaceEntry, UpdateForm,
-    encode_hex,
+    DeviceKey, DocumentIdentity, KeyVault, MAX_PAYLOAD_BYTES, MultiplanDocument,
+    PROGRAMME_ROTATION_BYTES, ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ReplicaDocument,
+    SpaceChange, SpaceEntry, UpdateForm, encode_hex,
 };
 use workspace_runtime::multiplan_actions::create;
 use workspace_runtime::space_programmes::{
@@ -223,22 +224,9 @@ fn noise(seed: usize) -> String {
     (0..60).map(|index| encode_hex(team_docs::RecordId::of(&part(index)).as_bytes())).collect()
 }
 
-fn overgrow(device: &Device, author: &DeviceKey, programme: &DocumentIdentity) {
-    let name = programme.name();
-    let document = MultiplanDocument::named(&name, 1).expect("document");
-    for update in store::list_team_changes(&device.store, &name).expect("stored") {
-        document.merge(&update).expect("merged");
-    }
-    let mut statement = ProgrammeStatement {
-        outline: ProgrammeOutline { title: "Old".to_owned(), goal: None },
-        groups: Vec::new(),
-        plans: Vec::new(),
-        dependencies: Vec::new(),
-        facts: Vec::new(),
-    };
-    while document.snapshot().expect("snapshot").len() <= PROGRAMME_ROTATION_BYTES {
-        let count = statement.plans.len();
-        statement.plans.extend((count..count + 30).map(|index| ProgrammePlan {
+fn noisy_plans(plans: Range<usize>) -> Vec<ProgrammePlan> {
+    plans
+        .map(|index| ProgrammePlan {
             id: index.to_string(),
             key: noise(3 * index),
             title: noise(3 * index + 1),
@@ -248,7 +236,50 @@ fn overgrow(device: &Device, author: &DeviceKey, programme: &DocumentIdentity) {
             size: MultiplanSize::S,
             estimated_minutes: None,
             url: None,
-        }));
+        })
+        .collect()
+}
+
+fn unplanned() -> ProgrammeStatement {
+    ProgrammeStatement {
+        outline: ProgrammeOutline { title: "Old".to_owned(), goal: None },
+        groups: Vec::new(),
+        plans: Vec::new(),
+        dependencies: Vec::new(),
+        facts: Vec::new(),
+    }
+}
+
+fn long_history(team: &Team, programme: &DocumentIdentity) -> Vec<Vec<u8>> {
+    let document = MultiplanDocument::named(&programme.name(), 1).expect("document");
+    let mut statement = unplanned();
+    let (mut logged, mut entries) = (Vec::new(), Vec::new());
+    while document.all_updates().expect("updates").len() <= MAX_PAYLOAD_BYTES * 17 / 16 {
+        let count = 15 * entries.len();
+        statement.plans = noisy_plans(count..count + 15);
+        document.state(&key(READER), Some(&statement)).expect("stated");
+        for update in document.updates_since(&logged).expect("updates") {
+            let form = UpdateForm::Difference;
+            let entry = SpaceEntry::seal(&team.keys, &identity(READER), programme, form, &update);
+            let entry = entry.expect("sealed");
+            let opened = SpaceEntry::open(&entry, &team.keys).expect("opened");
+            logged.extend(opened.spans().expect("spans"));
+            entries.push(entry);
+        }
+    }
+    entries
+}
+
+fn overgrow(device: &Device, author: &DeviceKey, programme: &DocumentIdentity) {
+    let name = programme.name();
+    let document = MultiplanDocument::named(&name, 1).expect("document");
+    for update in store::list_team_changes(&device.store, &name).expect("stored") {
+        document.merge(&update).expect("merged");
+    }
+    let mut statement = unplanned();
+    while document.snapshot().expect("snapshot").len() <= PROGRAMME_ROTATION_BYTES {
+        let count = statement.plans.len();
+        statement.plans.extend(noisy_plans(count..count + 30));
         document.state(author, Some(&statement)).expect("stated");
     }
     let kept = store::claim_team_document(&device.store, &name, REPOSITORY, ForeignOwner::Keep);
@@ -295,17 +326,60 @@ async fn an_outgrown_programme_moves_to_a_new_document_that_only_an_admin_can_op
     team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
     overgrow(&owner, &key(REMOVED), &programme);
     hold(&owner, &git_dir, &base, &["one"]).await;
-    assert_eq!(owner.publish().await, 1);
+    owner.publish().await;
+    reader.pull().await;
+    let logged = store::list_space_entries(&reader.store, &SPACE).expect("entries");
+    let name = programme.name();
+    let old = logged.iter().filter(|(_, row)| row.document.as_ref() == Some(&name));
+    let old: Vec<u64> = old.map(|(seq, _)| *seq).collect();
+    assert!(old.len() > 2);
+    team.log.overwrite(&old).await;
+    assert_ne!(reader.pull().await.unsaved_entries, 0);
+    owner.publish().await;
     let late = team.device(OWNER);
     late.pull().await;
     assert_eq!(shown(&late, OWNER).await, ["one", "two"]);
 
     assert_eq!(reader.publish().await, 1);
-    assert_eq!(owner.make_room().await.expect("room").replaced, 5);
-    assert_eq!(team.log.hashes().len(), 4);
+    owner.make_room().await.expect("room");
+    assert_eq!(team.log.hashes().len(), 7);
     let late = team.device(OWNER);
     late.pull().await;
     assert_eq!(shown(&late, OWNER).await, ["one", "two"]);
     assert_eq!(reader.pull().await.unsaved_entries, 0);
     assert_eq!(reader.publish().await, 0);
+}
+
+#[tokio::test]
+async fn a_full_space_frees_a_long_document_in_parts_and_a_stopped_attempt_is_continued() {
+    let team = Team::new();
+    let owner = team.device(OWNER);
+    let id = rollout().multiplan.id;
+    let programme = DocumentIdentity::programme(space(), &"a".repeat(40), &id).expect("programme");
+    let entries = long_history(&team, &programme);
+    for entry in &entries {
+        team.log.add(entry);
+    }
+    owner.pull().await;
+    let largest = entries.iter().map(Vec::len).max().expect("entries");
+    let log = team.log.clone();
+    team.log.with(|relay| {
+        relay.limit = Some(relay.stored() + 2 * largest);
+        relay.on_put = Some(Box::new(move || log.with(|relay| relay.answers_left = Some(1))));
+    });
+    assert!(owner.make_room().await.is_err());
+    let first = team.log.hashes().last().copied().expect("first part");
+
+    owner.make_room().await.expect("room");
+    let left = team.log.with(|relay| relay.blobs.values().filter(|b| entries.contains(b)).count());
+    assert_eq!(left, 0);
+    let late = team.device(REMOVED);
+    late.pull().await;
+    let rows = store::list_space_entries(&late.store, &SPACE).expect("entries");
+    let copies = rows.iter().map(|(_, row)| row).filter(|row| {
+        row.kind == StoredSpaceEntryKind::FullExport && row.state == StoredSpaceEntryState::Merged
+    });
+    let copies: Vec<_> = copies.map(|row| row.hash).collect();
+    assert_eq!(copies.len(), 2);
+    assert!(copies.contains(&first));
 }

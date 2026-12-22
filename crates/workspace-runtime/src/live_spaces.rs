@@ -71,22 +71,25 @@ pub async fn space_status(replica: &mut SpaceReplica) -> Result<SpaceStatus> {
 }
 
 pub async fn synchronize(
-    store: Arc<SqlStore>,
-    identity: Arc<SpaceIdentity>,
-    space: SpaceId,
+    replica: &mut SpaceReplica,
     transfer: SpaceTransfer,
     account: &mut dyn SpaceAccount,
     log: &mut dyn SpaceLog,
 ) -> Result<SpaceReport> {
-    let mut replica = SpaceReplica::open(store, identity, space).await?;
-    let report = exchange(&mut replica, transfer, account, log).await;
+    replica
+        .run(|open| {
+            open.reconnect();
+            Ok(())
+        })
+        .await?;
+    let report = exchange(replica, transfer, account, log).await;
     let full = matches!(
         report,
         Err(Error::RelaySpace {
             reason: RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded)
         })
     );
-    if full && !log.owns(space).await? {
+    if full && !log.owns(replica.space()).await? {
         return Err(Error::RelaySpace { reason: RelaySpaceError::OwnerMakesRoom });
     }
     report
@@ -217,6 +220,7 @@ struct Track {
     full_until: Option<Instant>,
     stopped: bool,
     reported: Option<&'static str>,
+    unfinished: Option<SpaceReplica>,
 }
 
 impl Track {
@@ -229,6 +233,7 @@ impl Track {
             full_until: None,
             stopped: false,
             reported: None,
+            unfinished: None,
         }
     }
 
@@ -365,6 +370,22 @@ impl<'a> SpaceSchedule<'a> {
         account: &mut dyn SpaceAccount,
         log: &mut dyn SpaceLog,
     ) -> Result<SpaceReport> {
+        let unfinished = self.tracks.get_mut(&space).and_then(|track| track.unfinished.take());
+        let mut replica = match unfinished {
+            Some(replica) => replica,
+            None => self.open(SpaceId::from_bytes(space)).await?,
+        };
+        let report = synchronize(&mut replica, transfer, account, log).await;
+        if report.is_err()
+            && replica.is_intact()
+            && let Some(track) = self.tracks.get_mut(&space)
+        {
+            track.unfinished = Some(replica);
+        }
+        report
+    }
+
+    async fn open(&mut self, space: SpaceId) -> Result<SpaceReplica> {
         let identity = match &self.identity {
             Some(identity) => Arc::clone(identity),
             None => {
@@ -372,8 +393,7 @@ impl<'a> SpaceSchedule<'a> {
                 self.identity.insert(identity).clone()
             }
         };
-        let store = Arc::clone(&self.live.store);
-        synchronize(store, identity, SpaceId::from_bytes(space), transfer, account, log).await
+        SpaceReplica::open(Arc::clone(&self.live.store), identity, space).await
     }
 
     async fn attempt(
@@ -423,6 +443,7 @@ impl<'a> SpaceSchedule<'a> {
             }
             Fault::Stopped => {
                 track.stopped = true;
+                track.unfinished = None;
                 live.announce(space, SpaceEvent::Stopped(error));
                 return Ok(());
             }

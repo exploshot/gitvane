@@ -15,7 +15,7 @@ use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
 const MAX_LISTED_ENTRIES: usize = 1 << 20;
-const MAX_LISTINGS: usize = 4;
+const MAX_LISTINGS: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,10 +97,11 @@ pub(crate) async fn drain(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) ->
     let store = replica.store()?;
     let _puller = store.lock_space(space.as_bytes()).await?;
     for _ in 0..MAX_LISTINGS {
-        if advance(replica, log).await? && !replica.run(|open| Ok(open.must_list_again())).await? {
+        if !advance(replica, log).await? {
+            restore(replica, log).await?;
+        } else if !replica.run(|open| open.must_list_again()).await? {
             return replica.run(|open| open.count_unsaved()).await;
         }
-        restore(replica, log).await?;
     }
     Err(malformed())
 }
@@ -116,42 +117,17 @@ pub(crate) async fn list_again(replica: &mut SpaceReplica, log: &mut dyn SpaceLo
 }
 
 async fn advance(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {
-    let space = replica.space();
-    let (cursor, held) = replica.run(|open| open.position()).await?;
-    let mut tail = list_log(space, log, cursor.saturating_sub(1)).await?;
-    if cursor > 0 {
-        if held.is_none_or(|hash| tail.first() != Some(&(cursor, hash))) {
-            return Ok(false);
-        }
-        tail.remove(0);
-    }
-    read(replica, log, cursor, &tail).await?;
-    if !retry_due(replica, log).await? {
-        return Ok(false);
-    }
-    if !replica.run(|open| open.waits_for_missing()).await? {
-        return Ok(true);
-    }
-    let listed = list_log(space, log, 0).await?;
-    let Some(absent) = replica.run(move |open| open.absent(listed)).await? else {
+    let (after, mut cursor) = replica.run(|open| open.position()).await?;
+    let listed = list_log(replica.space(), log, after).await?;
+    let Some(tail) = replica.run(move |open| open.unread((after, cursor), listed)).await? else {
         return Ok(false);
     };
-    read(replica, log, 0, &absent).await?;
-    retry_due(replica, log).await
-}
-
-async fn read(
-    replica: &mut SpaceReplica,
-    log: &mut dyn SpaceLog,
-    mut after: u64,
-    listed: &[(u64, SpaceHash)],
-) -> Result<()> {
-    for part in listed.chunks(BATCH_ENTRIES) {
+    for part in tail.chunks(BATCH_ENTRIES) {
         let entries = part.to_vec();
         let known = replica.run(move |open| open.known(&entries)).await?;
-        after = take(replica, log, after, part, &known).await?;
+        cursor = take(replica, log, cursor, part, &known).await?;
     }
-    Ok(())
+    retry_due(replica, log).await
 }
 
 async fn retry_due(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<bool> {

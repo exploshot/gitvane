@@ -37,6 +37,7 @@ const REPOSITORY_SEPARATOR: char = '/';
 const BRANCH_SEPARATOR: char = ':';
 const SHARED_REVISION: i64 = 1;
 const UNDATED: i64 = 0;
+const MAX_FIRST_GENERATION: u32 = 1_000;
 const UNREAD_PROGRAMME: &str = "a programme could not be read for its space";
 const UNREAD_REPOSITORY: &str = "a repository of a shared programme is not available";
 
@@ -409,33 +410,85 @@ impl OpenSpace {
         let mut generations: BTreeMap<_, BTreeMap<u32, DocumentIdentity>> = BTreeMap::new();
         for document in store::list_space_documents(&self.store, self.space.as_bytes())? {
             let identity = document_identity(&document)?;
-            let Some((id, generation)) = identity.programme_in(self.space) else {
-                continue;
-            };
-            if generation == 0
-                || handed_over.contains(&document.name)
-                || self.opened_programmes.contains(&document.name)
-            {
+            if let Some((id, generation)) = identity.programme_in(self.space) {
                 let lineage = generations.entry((document.root, id.to_owned())).or_default();
                 lineage.insert(generation, identity);
             }
         }
-        let lineages = generations.into_iter().filter_map(|((_, id), mut held)| {
-            let (generation, current) = held.pop_last()?;
-            Some(Lineage { id, generation, current, earlier: held.into_values().rev().collect() })
+        let lineages = generations.into_iter().filter_map(|((_, id), mut earlier)| {
+            let mut reached: Option<u32> = None;
+            let mut generation = 0;
+            for (&held, document) in earlier.range(1..) {
+                let name = document.name();
+                let follows = reached.map_or(held <= MAX_FIRST_GENERATION, |last| held - 1 == last);
+                if follows && handed_over.contains(&name) {
+                    reached = Some(held);
+                    generation = held;
+                } else if self.opened_programmes.contains(&name) {
+                    generation = held;
+                }
+            }
+            let current = earlier.split_off(&generation).remove(&generation)?;
+            Some(Lineage {
+                id,
+                generation,
+                current,
+                earlier: earlier.into_values().rev().collect(),
+            })
         });
         Ok(lineages.collect())
     }
 
+    pub(crate) fn keep_opened_programmes(&mut self) -> Result<()> {
+        let lineages = self.lineages()?;
+        let opened = lineages.iter().filter(|lineage| lineage.generation > 0);
+        self.opened_programmes.extend(opened.map(|lineage| lineage.current.name()));
+        Ok(())
+    }
+
+    fn settled_generations(&self, lineage: &Lineage) -> Result<BTreeSet<String>> {
+        let mut settled = BTreeSet::new();
+        if lineage.earlier.is_empty() {
+            return Ok(settled);
+        }
+        let arrived = stored_programme(&self.store, &lineage.current.name())?.present()?;
+        let members = self.members();
+        for name in lineage.earlier.iter().rev().map(DocumentIdentity::name) {
+            let authors = stored_programme(&self.store, &name)?.present()?;
+            if authors
+                .iter()
+                .any(|author| members.contains_key(author) && !arrived.contains(author))
+            {
+                break;
+            }
+            settled.insert(name);
+        }
+        Ok(settled)
+    }
+
+    pub(crate) fn retired_programmes(&self) -> Result<BTreeSet<String>> {
+        let mut retired = BTreeSet::new();
+        for lineage in self.lineages()? {
+            if lineage.generation <= MAX_FIRST_GENERATION {
+                retired.extend(self.settled_generations(&lineage)?);
+            }
+        }
+        Ok(retired)
+    }
+
     pub(crate) fn superseded_programmes(&self) -> Result<BTreeSet<String>> {
-        let current: BTreeSet<String> =
-            self.lineages()?.iter().map(|lineage| lineage.current.name()).collect();
+        let mut live = BTreeSet::new();
+        for lineage in self.lineages()? {
+            let settled = self.settled_generations(&lineage)?;
+            let held = lineage.earlier.iter().chain([&lineage.current]);
+            live.extend(held.map(DocumentIdentity::name).filter(|name| !settled.contains(name)));
+        }
         Ok(store::list_space_documents(&self.store, self.space.as_bytes())?
             .into_iter()
             .map(|document| document.name)
             .filter(|name| {
                 TeamDocumentKind::for_document(name) == Some(TeamDocumentKind::Multiplan)
-                    && !current.contains(name)
+                    && !live.contains(name)
             })
             .collect())
     }

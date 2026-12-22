@@ -44,10 +44,25 @@ pub(crate) struct Relay {
     pub(crate) claims: Vec<QuotaClaim>,
     stop: Option<Stop>,
     pub(crate) full: bool,
+    pub(crate) limit: Option<usize>,
     pub(crate) foreign: bool,
     pub(crate) answers_left: Option<usize>,
     pub(crate) loses_answer: bool,
     pub(crate) on_put: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Relay {
+    pub(crate) fn stored(&self) -> usize {
+        self.entries.iter().map(|(_, hash)| self.blobs[hash].len()).sum()
+    }
+
+    fn has_room(&self, added: usize) -> Result<()> {
+        if self.limit.is_some_and(|limit| self.stored() + added > limit) {
+            let reason = RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded);
+            return Err(Error::RelaySpace { reason });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -92,6 +107,12 @@ impl MemoryLog {
 
     pub(crate) fn hashes(&self) -> Vec<SpaceHash> {
         self.with(|relay| relay.entries.iter().map(|(_, hash)| *hash).collect())
+    }
+
+    pub(crate) async fn overwrite(&self, seqs: &[u64]) {
+        let stored = self.with(|relay| relay.blobs[&relay.entries[0].1].clone());
+        let replaced = self.clone().replace(space(), &stored, seqs, QuotaClaim::Normal).await;
+        replaced.expect("replaced");
     }
 
     pub(crate) fn arrange(&self, hashes: &[SpaceHash]) {
@@ -158,6 +179,7 @@ impl SpaceLog for MemoryLog {
                 let reason = RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded);
                 return Err(Error::RelaySpace { reason });
             }
+            relay.has_room(bytes.len())?;
             relay.blobs.insert(hash, bytes.to_vec());
             Ok(hash)
         });
@@ -195,6 +217,8 @@ impl SpaceLog for MemoryLog {
                 let reason = RelaySpaceError::Relay(RelayRefusal::InvalidSeqs);
                 return Err(Error::RelaySpace { reason });
             }
+            let freed: usize = gone.iter().map(|(_, hash)| relay.blobs[hash].len()).sum();
+            relay.has_room(entry.len().saturating_sub(freed))?;
             let next = relay.entries.last().map_or(1, |(seq, _)| seq + 1);
             relay.entries.retain(|held| !gone.contains(held));
             for (_, hash) in &gone {
@@ -652,4 +676,33 @@ async fn a_snapshot_that_leaves_out_an_entry_is_noticed_and_the_entry_is_sent_ag
     late.pull().await;
     assert_eq!(late.threads(), reader.threads());
     assert_eq!(late.threads().len(), 3);
+}
+
+#[tokio::test]
+async fn an_entry_that_an_admin_removed_without_a_snapshot_is_noticed_and_sent_again() {
+    let team = Team::new();
+    let (owner, reader) = (team.device(OWNER), team.device(READER));
+    reader.write("two");
+    reader.publish().await;
+    owner.write("one");
+    owner.publish().await;
+    reader.pull().await;
+    team.log.overwrite(&[3]).await;
+
+    assert_eq!(reader.pull().await.unsaved_entries, 1);
+    assert_eq!(reader.publish().await, 1);
+    let late = team.device(REMOVED);
+    late.pull().await;
+    assert_eq!(late.threads(), reader.threads());
+    assert_eq!(late.threads().len(), 2);
+}
+
+#[tokio::test]
+async fn blobs_that_nobody_can_read_are_removed_from_a_full_space() {
+    let team = Team::new();
+    let noise = [1, 2].map(|byte| team.log.add(&[byte; 4096]));
+    let room = team.device(OWNER).make_room().await.expect("room");
+    assert_eq!(room.replaced, noise.len());
+    assert!(noise.iter().all(|hash| !team.log.hashes().contains(hash)));
+    assert_eq!(team.device(READER).pull().await, PullOutcome::default());
 }

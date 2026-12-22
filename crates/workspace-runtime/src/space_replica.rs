@@ -104,6 +104,10 @@ impl SpaceReplica {
         Ok(Arc::clone(&open.store))
     }
 
+    pub(crate) fn is_intact(&self) -> bool {
+        self.open.is_some()
+    }
+
     pub(crate) async fn run<T, F>(&mut self, work: F) -> Result<T>
     where
         T: Send + 'static,
@@ -211,7 +215,7 @@ impl OpenSpace {
             opened_programmes: BTreeSet::new(),
             generation: stored.generation,
             relisted: false,
-            list_in_doubt: false,
+            list_in_doubt: true,
             vanished: Vec::new(),
             moved,
             outcome: PullOutcome::default(),
@@ -234,14 +238,27 @@ impl OpenSpace {
         Ok(())
     }
 
-    pub(crate) fn position(&mut self) -> Result<(u64, Option<SpaceHash>)> {
+    pub(crate) fn position(&mut self) -> Result<(u64, u64)> {
         let stored = store::get_space(&self.store, self.space.as_bytes())?
             .ok_or_else(|| refuse(RelaySpaceError::NotStored))?;
-        let rows = self.rows()?;
-        self.follow_stored_records(&rows)?;
+        self.follow_stored_records(&self.rows()?)?;
         self.generation = stored.generation;
-        let held = rows.iter().find(|(seq, _)| *seq == stored.cursor).map(|(_, row)| row.hash);
-        Ok((stored.cursor, held))
+        let after = if self.list_in_doubt { 0 } else { stored.cursor.saturating_sub(1) };
+        Ok((after, stored.cursor))
+    }
+
+    pub(crate) fn unread(
+        &mut self,
+        (after, cursor): (u64, u64),
+        mut listed: Vec<(u64, SpaceHash)>,
+    ) -> Result<Option<Vec<(u64, SpaceHash)>>> {
+        let tail = listed.split_off(listed.partition_point(|(seq, _)| *seq <= cursor));
+        let held = self.rows()?.into_iter().map(|(seq, row)| (seq, row.hash));
+        if !held.filter(|(seq, _)| *seq > after && *seq <= cursor).eq(listed) {
+            return Ok(None);
+        }
+        self.list_in_doubt = false;
+        Ok(Some(tail))
     }
 
     pub(crate) fn known(&self, listed: &[(u64, SpaceHash)]) -> Result<BTreeSet<SpaceHash>> {
@@ -267,6 +284,7 @@ impl OpenSpace {
         let taken =
             rows.iter().any(|(seq, row)| places.get(seq).is_some_and(|hash| *hash != row.hash));
         let shorter = rows.last().map(|(seq, _)| seq) > places.last_key_value().map(|(seq, _)| seq);
+        self.keep_opened_programmes()?;
         store::rewind_space_cursor(&self.store, self.space.as_bytes(), listed)?;
         self.outcome.rewound |= lost || taken || shorter;
         self.moved.connected = true;
@@ -284,8 +302,25 @@ impl OpenSpace {
         self.list_in_doubt = true;
     }
 
-    pub(crate) fn must_list_again(&self) -> bool {
-        self.list_in_doubt
+    pub(crate) fn reconnect(&mut self) {
+        self.moved.connected = true;
+        self.relisted = false;
+        self.doubt_list();
+    }
+
+    pub(crate) fn must_list_again(&mut self) -> Result<bool> {
+        if !self.relisted {
+            self.relisted = self.rows()?.iter().any(|(_, row)| {
+                matches!(
+                    row.state,
+                    StoredSpaceEntryState::Pending(
+                        SpacePendingReason::UnknownEpoch | SpacePendingReason::Gap
+                    )
+                )
+            });
+            self.list_in_doubt |= self.relisted;
+        }
+        Ok(self.list_in_doubt)
     }
 
     pub(crate) fn count_unsaved(&mut self) -> Result<()> {
@@ -318,35 +353,6 @@ impl OpenSpace {
                 lost.iter().filter(|row| !held.include(&row.spans)).count();
         }
         Ok(())
-    }
-
-    pub(crate) fn waits_for_missing(&mut self) -> Result<bool> {
-        if !self.relisted {
-            self.relisted = self.rows()?.iter().any(|(_, row)| {
-                matches!(
-                    row.state,
-                    StoredSpaceEntryState::Pending(
-                        SpacePendingReason::UnknownEpoch | SpacePendingReason::Gap
-                    )
-                )
-            });
-            return Ok(self.relisted);
-        }
-        Ok(false)
-    }
-
-    pub(crate) fn absent(
-        &self,
-        listed: Vec<(u64, SpaceHash)>,
-    ) -> Result<Option<Vec<(u64, SpaceHash)>>> {
-        let held: BTreeMap<u64, SpaceHash> =
-            self.rows()?.into_iter().map(|(seq, row)| (seq, row.hash)).collect();
-        let replaced =
-            |(seq, hash): &(u64, SpaceHash)| held.get(seq).is_some_and(|old| old != hash);
-        if listed.iter().any(replaced) {
-            return Ok(None);
-        }
-        Ok(Some(listed.into_iter().filter(|(seq, _)| !held.contains_key(seq)).collect()))
     }
 
     pub(crate) fn is_admin(&self) -> bool {
@@ -402,16 +408,14 @@ impl OpenSpace {
     ) -> Result<Outgoing> {
         let name = document.name();
         let own = *self.identity.device_id().as_bytes();
-        let role = |author: &SpaceHash| self.keys.role_of(DeviceId::from_bytes(*author));
         let rows = self.rows()?;
         let merged: BTreeSet<SpaceHash> = rows
             .iter()
             .filter(|(_, row)| row.state == StoredSpaceEntryState::Merged)
             .map(|(_, row)| row.hash)
             .collect();
-        let mut counted = BTreeSet::new();
         let mut logged: Vec<OperationSpan> = Vec::new();
-        let mut removed_author = false;
+        let mut orphaned = Vec::new();
         for (_, row) in rows {
             if row.document.as_deref() != Some(name.as_str()) {
                 continue;
@@ -422,25 +426,21 @@ impl OpenSpace {
                 }
                 continue;
             }
-            let role = role(&row.author);
-            let export = row.kind == StoredSpaceEntryKind::FullExport;
-            let admin = role.is_some_and(SpaceRole::is_admin);
-            if counted.insert(row.hash) {
-                removed_author = role.is_none() || (removed_author && !(export && admin));
-            }
-            if role.is_some() && (admin || !export) {
-                logged.extend(row.spans);
+            match self.keys.role_of(DeviceId::from_bytes(row.author)) {
+                None => orphaned.push(row.spans),
+                Some(role) if role.is_admin() || row.kind != StoredSpaceEntryKind::FullExport => {
+                    logged.extend(row.spans);
+                }
+                Some(_) => {}
             }
         }
-        let export = removed_author && self.is_admin();
+        let held = HeldOperations::of(&logged);
+        let export = self.is_admin() && orphaned.iter().any(|spans| !held.include(spans));
         let (form, claim) = if export {
             (UpdateForm::FullExport, QuotaClaim::OwnerReserve)
         } else {
             (UpdateForm::Difference, QuotaClaim::Normal)
         };
-        if export {
-            logged.clear();
-        }
         let nothing = Outgoing::Entries { sealed: Vec::new(), claim };
         if exports_only && !export {
             return Ok(nothing);
@@ -509,8 +509,8 @@ impl OpenSpace {
 
     pub(crate) fn finish(&mut self) -> Result<PullOutcome> {
         let now = timestamp()?;
-        let superseded = self.superseded_programmes()?;
         let mut outcome = std::mem::take(&mut self.outcome);
+        let mut gaps = Vec::new();
         for (_, row) in self.rows()? {
             if now.saturating_sub(row.seen_at) < OVERDUE_SECONDS {
                 continue;
@@ -519,13 +519,14 @@ impl OpenSpace {
                 StoredSpaceEntryState::Pending(SpacePendingReason::UnknownEpoch) => {
                     outcome.overdue_records += 1;
                 }
-                StoredSpaceEntryState::Pending(SpacePendingReason::Gap)
-                    if row.document.as_ref().is_none_or(|name| !superseded.contains(name)) =>
-                {
-                    outcome.overdue_gaps += 1;
-                }
+                StoredSpaceEntryState::Pending(SpacePendingReason::Gap) => gaps.push(row.document),
                 _ => {}
             }
+        }
+        if !gaps.is_empty() {
+            let superseded = self.superseded_programmes()?;
+            gaps.retain(|name| name.as_ref().is_none_or(|name| !superseded.contains(name)));
+            outcome.overdue_gaps += gaps.len();
         }
         Ok(outcome)
     }

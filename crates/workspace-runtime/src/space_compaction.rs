@@ -1,15 +1,17 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use shared_errors::Result;
-use shared_types::QuotaClaim;
-use store::{SpaceHash, SpaceRejection, StoredSpaceEntry, StoredSpaceEntryState};
-use team_docs::{DeviceId, DocumentIdentity, SpaceEntry, UpdateForm};
+use shared_types::{OperationSpan, QuotaClaim, SpaceRole};
+use store::{SpaceHash, StoredSpaceEntry, StoredSpaceEntryKind, StoredSpaceEntryState};
+use team_docs::{
+    DeviceId, DocumentIdentity, HeldOperations, MAX_PAYLOAD_BYTES, RecordId, SpaceEntry, SpaceId,
+    UpdateForm,
+};
 
 use crate::space_log::SpaceLog;
-use crate::space_programmes::{Lineage, stored_programme};
-use crate::space_replica::{OpenSpace, SpaceReplica};
-use crate::space_sync::{append_record, drain, list_again};
+use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record};
+use crate::space_sync::{append_record, list_again};
 use crate::team_document_sync::NamedReplica;
 
 const MAX_REPLACED_ENTRIES: usize = 1_000;
@@ -20,7 +22,9 @@ const ENTRY_OVERHEAD_BYTES: u64 = 1024;
 
 #[derive(Default)]
 struct Stack {
+    copies: usize,
     entries: usize,
+    stored: u64,
     bytes: u64,
     largest: u64,
 }
@@ -33,11 +37,20 @@ impl Stack {
     fn surplus_bytes(&self) -> u64 {
         self.bytes - self.largest
     }
+
+    fn needs_parts(&self) -> bool {
+        self.stored > MAX_PAYLOAD_BYTES as u64
+    }
+}
+
+struct Loose<'a> {
+    charge: u64,
+    seq: u64,
+    spans: &'a [OperationSpan],
 }
 
 struct Replacement {
-    first: Vec<u8>,
-    later: Vec<Vec<u8>>,
+    entry: Vec<u8>,
     seqs: Vec<u64>,
 }
 
@@ -49,45 +62,104 @@ fn merged_into(row: &StoredSpaceEntry) -> Option<&str> {
     row.document.as_deref().filter(|_| row.state == StoredSpaceEntryState::Merged)
 }
 
+fn spans_of(rows: &[&StoredSpaceEntry]) -> Vec<OperationSpan> {
+    rows.iter().flat_map(|row| row.spans.iter().copied()).collect()
+}
+
 impl OpenSpace {
-    fn retired_programmes(&self, rows: &[(u64, StoredSpaceEntry)]) -> Result<BTreeSet<String>> {
-        let logged: BTreeSet<&str> = rows.iter().filter_map(|(_, row)| merged_into(row)).collect();
-        let members = self.members();
-        let mut retired = BTreeSet::new();
-        for Lineage { current, mut earlier, .. } in self.lineages()? {
-            earlier.retain(|document| logged.contains(document.name().as_str()));
-            if earlier.is_empty() {
-                continue;
-            }
-            let arrived = stored_programme(&self.store, &current.name())?.present()?;
-            for name in earlier.iter().map(DocumentIdentity::name) {
-                let authors = stored_programme(&self.store, &name)?.present()?;
-                let settled = authors
-                    .iter()
-                    .all(|author| arrived.contains(author) || !members.contains_key(author));
-                if settled {
-                    retired.insert(name);
-                }
+    fn is_garbage(&self, row: &StoredSpaceEntry) -> bool {
+        matches!(row.state, StoredSpaceEntryState::Rejected(_))
+            && self.keys.role_of(DeviceId::from_bytes(row.author)).is_none()
+    }
+
+    fn is_copy(&self, row: &StoredSpaceEntry) -> bool {
+        row.kind == StoredSpaceEntryKind::FullExport
+            && self.keys.role_of(DeviceId::from_bytes(row.author)).is_some_and(SpaceRole::is_admin)
+    }
+
+    fn own_copies<'a>(&self, rows: &[&'a StoredSpaceEntry]) -> Vec<&'a StoredSpaceEntry> {
+        let own = *self.identity.device_id().as_bytes();
+        let mut copies: Vec<&StoredSpaceEntry> = rows
+            .iter()
+            .copied()
+            .filter(|row| self.is_copy(row) && row.author == own && !row.spans.is_empty())
+            .collect();
+        let mut index = 0;
+        while index < copies.len() {
+            let row = copies.remove(index);
+            if !HeldOperations::of(&spans_of(&copies)).include(&row.spans) {
+                copies.insert(index, row);
+                index += 1;
             }
         }
-        Ok(retired)
+        if copies.len() > DOCUMENT_ENTRIES {
+            copies.clear();
+        }
+        copies
     }
 
-    fn garbage(&self, rows: &[(u64, StoredSpaceEntry)]) -> Result<BTreeSet<u64>> {
-        let retired = self.retired_programmes(rows)?;
-        Ok(rows
+    fn stacked<'a>(
+        &self,
+        rows: &'a [(u64, StoredSpaceEntry)],
+        name: &str,
+    ) -> (Vec<OperationSpan>, Vec<Loose<'a>>) {
+        let merged: Vec<&(u64, StoredSpaceEntry)> =
+            rows.iter().filter(|(_, row)| merged_into(row) == Some(name)).collect();
+        let entries: Vec<&StoredSpaceEntry> = merged.iter().map(|(_, row)| row).collect();
+        let copies = self.own_copies(&entries);
+        let mut spans: BTreeMap<SpaceHash, &[OperationSpan]> = BTreeMap::new();
+        for row in &entries {
+            let held = spans.entry(row.hash).or_default();
+            if !row.spans.is_empty() {
+                *held = &row.spans;
+            }
+        }
+        let loose = merged
             .iter()
-            .filter(|(_, row)| {
-                self.is_unreadable(row)
-                    || merged_into(row).is_some_and(|name| retired.contains(name))
+            .filter(|(_, row)| !copies.iter().any(|copy| std::ptr::eq(*copy, row)))
+            .filter_map(|(seq, row)| {
+                let spans = spans.get(&row.hash).copied()?;
+                Some(Loose { charge: charge(row.size), seq: *seq, spans })
             })
-            .map(|(seq, _)| *seq)
-            .collect())
+            .collect();
+        (spans_of(&copies), loose)
     }
 
-    fn is_unreadable(&self, row: &StoredSpaceEntry) -> bool {
-        row.state == StoredSpaceEntryState::Rejected(SpaceRejection::UnknownAuthor)
-            && self.keys.role_of(DeviceId::from_bytes(row.author)).is_none()
+    fn sweep(&self) -> Result<Option<Replacement>> {
+        if !self.is_admin() {
+            return Ok(None);
+        }
+        let rows = self.rows()?;
+        let recorded = rows.iter().find_map(|(seq, row)| {
+            let record = accepted_record(row)?;
+            (RecordId::of(record) == self.keys.head()).then_some((*seq, row.hash, record))
+        });
+        let Some((first, head, record)) = recorded else {
+            return Ok(None);
+        };
+        let retired = self.retired_programmes()?;
+        let mut swept: Vec<(u64, u64)> = rows
+            .iter()
+            .filter(|(seq, row)| {
+                self.is_garbage(row)
+                    || merged_into(row).is_some_and(|name| retired.contains(name))
+                    || (row.hash == head && *seq != first)
+            })
+            .map(|(seq, row)| (charge(row.size), *seq))
+            .collect();
+        for document in self.owned_documents()? {
+            let (logged, loose) = self.stacked(&rows, &document.name());
+            let held = HeldOperations::of(&logged);
+            let covered = loose.iter().filter(|entry| held.include(entry.spans));
+            swept.extend(covered.map(|entry| (entry.charge, entry.seq)));
+        }
+        swept.sort_unstable_by_key(|entry| Reverse(*entry));
+        swept.truncate(MAX_REPLACED_ENTRIES);
+        let freed: u64 = swept.iter().map(|(charge, _)| charge).sum();
+        Ok((charge(record.len() as u64) < freed).then(|| Replacement {
+            entry: record.to_vec(),
+            seqs: swept.into_iter().map(|(_, seq)| seq).collect(),
+        }))
     }
 
     fn replaceable(&self, full: bool) -> Result<Vec<DocumentIdentity>> {
@@ -97,9 +169,13 @@ impl OpenSpace {
         let rows = self.rows()?;
         let mut stacks: BTreeMap<&str, Stack> = BTreeMap::new();
         for (_, row) in &rows {
-            if let Some(document) = merged_into(row) {
-                let stack = stacks.entry(document).or_default();
-                let bytes = charge(row.size);
+            let Some(document) = merged_into(row) else { continue };
+            let stack = stacks.entry(document).or_default();
+            let bytes = charge(row.size);
+            stack.stored = stack.stored.saturating_add(bytes);
+            if self.is_copy(row) {
+                stack.copies += 1;
+            } else {
                 stack.entries += 1;
                 stack.bytes = stack.bytes.saturating_add(bytes);
                 stack.largest = stack.largest.max(bytes);
@@ -110,72 +186,70 @@ impl OpenSpace {
             .into_iter()
             .filter_map(|document| Some((stacks.remove(document.name().as_str())?, document)))
             .collect();
-        let sweep = if full && !self.garbage(&rows)?.is_empty() {
-            documents.iter().min_by_key(|(stack, _)| stack.bytes).map(|(_, held)| held.clone())
-        } else {
-            None
-        };
-        documents.sort_by_key(|(stack, _)| Reverse(stack.surplus_bytes()));
+        documents.sort_by_key(|(stack, _)| (stack.needs_parts(), Reverse(stack.surplus_bytes())));
         let mut entries: usize = documents.iter().map(|(stack, _)| stack.surplus_entries()).sum();
         let mut bytes: u64 = documents.iter().map(|(stack, _)| stack.surplus_bytes()).sum();
         let crowded = entries > SURPLUS_ENTRIES || bytes > SURPLUS_BYTES;
         documents.retain(|(stack, _)| {
             let relieves = crowded && (entries > SURPLUS_ENTRIES / 2 || bytes > SURPLUS_BYTES / 2);
-            let wanted = stack.surplus_entries() > 0
-                && (full || relieves || stack.entries > DOCUMENT_ENTRIES);
+            let stacked = stack.entries > DOCUMENT_ENTRIES || stack.copies > DOCUMENT_ENTRIES;
+            let wanted = stacked || (stack.surplus_entries() > 0 && (full || relieves));
             if wanted {
                 entries -= stack.surplus_entries();
                 bytes -= stack.surplus_bytes();
             }
             wanted
         });
-        let sweep = sweep.filter(|_| documents.is_empty());
-        Ok(documents.into_iter().map(|(_, document)| document).chain(sweep).collect())
+        Ok(documents.into_iter().map(|(_, document)| document).collect())
     }
 
-    fn replacement(
-        &self,
-        document: &DocumentIdentity,
-        sweeps: bool,
-    ) -> Result<Option<Replacement>> {
+    fn replacements(&self, document: &DocumentIdentity) -> Result<Vec<Replacement>> {
         let name = document.name();
         let replica = NamedReplica::stored(&self.store, &name)?;
         if self.owner(document)?.is_none() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let held = replica.document().held_operations();
         let rows = self.rows()?;
-        let covered: BTreeSet<SpaceHash> = rows
-            .iter()
-            .map(|(_, row)| row)
-            .filter(|row| merged_into(row) == Some(name.as_str()))
-            .filter(|row| !row.spans.is_empty() && held.include(&row.spans))
-            .map(|row| row.hash)
-            .collect();
-        let garbage = if sweeps { self.garbage(&rows)? } else { BTreeSet::new() };
-        let mut listed: Vec<(u64, u64)> = rows
-            .iter()
-            .filter(|(seq, row)| covered.contains(&row.hash) || garbage.contains(seq))
-            .map(|(seq, row)| (charge(row.size), *seq))
-            .collect();
-        listed.sort_unstable_by_key(|entry| Reverse(*entry));
-        listed.truncate(MAX_REPLACED_ENTRIES);
-        let form = UpdateForm::FullExport;
-        let sealed = replica
-            .document()
-            .updates_since(&[])?
-            .iter()
-            .map(|payload| SpaceEntry::seal(&self.keys, &self.identity, document, form, payload))
-            .collect::<Result<Vec<_>>>()?;
-        let added: u64 = sealed.iter().map(|entry| charge(entry.len() as u64)).sum();
-        let freed: u64 = listed.iter().map(|(charge, _)| charge).sum();
-        let mut parts = sealed.into_iter();
-        let Some(first) = parts.next().filter(|_| added < freed) else {
-            return Ok(None);
-        };
-        let seqs = listed.into_iter().map(|(_, seq)| seq).collect();
-        Ok(Some(Replacement { first, later: parts.collect(), seqs }))
+        let (mut logged, mut loose) = self.stacked(&rows, &name);
+        loose.sort_unstable_by_key(|entry| Reverse((entry.charge, entry.seq)));
+        let mut replacements = Vec::new();
+        let (mut added, mut freed) = (0, 0);
+        for payload in replica.document().updates_since(&logged)? {
+            let form = UpdateForm::FullExport;
+            let entry = SpaceEntry::seal(&self.keys, &self.identity, document, form, &payload)?;
+            logged.extend(SpaceEntry::open(&entry, &self.keys)?.spans()?);
+            let held = HeldOperations::of(&logged);
+            let mut seqs = Vec::new();
+            loose.retain(|entry| {
+                let covered = seqs.len() < MAX_REPLACED_ENTRIES && held.include(entry.spans);
+                if covered {
+                    seqs.push(entry.seq);
+                    freed += entry.charge;
+                }
+                !covered
+            });
+            added += charge(entry.len() as u64);
+            replacements.push(Replacement { entry, seqs });
+        }
+        if added >= freed {
+            replacements.clear();
+        }
+        Ok(replacements)
     }
+}
+
+async fn replace(
+    space: SpaceId,
+    log: &mut dyn SpaceLog,
+    Replacement { entry, seqs }: Replacement,
+) -> Result<usize> {
+    let claim = QuotaClaim::OwnerReserve;
+    if seqs.is_empty() {
+        append_record(space, log, &entry, claim).await?;
+    } else {
+        log.replace(space, &entry, &seqs, claim).await?;
+    }
+    Ok(seqs.len())
 }
 
 pub(crate) async fn compact(
@@ -183,29 +257,28 @@ pub(crate) async fn compact(
     log: &mut dyn SpaceLog,
     full: bool,
 ) -> Result<usize> {
-    if replica.run(move |open| open.replaceable(full)).await?.is_empty() {
-        return Ok(0);
-    }
+    let crowded = replica
+        .run(move |open| {
+            Ok(!open.replaceable(full)?.is_empty() || (full && open.sweep()?.is_some()))
+        })
+        .await?;
     let space = replica.space();
-    if !log.owns(space).await? {
+    if !crowded || !log.owns(space).await? {
         return Ok(0);
     }
     list_again(replica, log).await?;
     let mut replaced = 0;
+    if let Some(swept) = replica.run(|open| open.sweep()).await? {
+        replaced += replace(space, log, swept).await?;
+        list_again(replica, log).await?;
+    }
     for document in replica.run(move |open| open.replaceable(full)).await? {
-        let sweeps = replaced == 0;
-        let replacement = replica.run(move |open| open.replacement(&document, sweeps)).await?;
-        let Some(Replacement { first, later, seqs }) = replacement else {
-            continue;
-        };
-        for part in &later {
-            append_record(space, log, part, QuotaClaim::OwnerReserve).await?;
+        for part in replica.run(move |open| open.replacements(&document)).await? {
+            replaced += replace(space, log, part).await?;
         }
-        log.replace(space, &first, &seqs, QuotaClaim::OwnerReserve).await?;
-        replaced += seqs.len();
     }
     if replaced > 0 {
-        drain(replica, log).await?;
+        list_again(replica, log).await?;
     }
     Ok(replaced)
 }

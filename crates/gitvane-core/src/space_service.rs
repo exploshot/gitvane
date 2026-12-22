@@ -294,29 +294,25 @@ impl SpaceService {
     }
 
     pub async fn sync(&self, space: SpaceId) -> Result<SpaceReport> {
-        match self.transfer(space, SpaceTransfer::PullAndPublish).await {
+        let mut replica = self.replica(space).await?;
+        match self.transfer(&mut replica, SpaceTransfer::PullAndPublish).await {
             Err(Error::RelaySpace {
                 reason:
                     RelaySpaceError::Relay(
                         RelayRefusal::StorageQuotaExceeded | RelayRefusal::InvalidSeqs,
                     ),
-            }) => self.transfer(space, SpaceTransfer::MakeRoom).await,
+            }) => self.transfer(&mut replica, SpaceTransfer::MakeRoom).await,
             synced => synced,
         }
     }
 
-    async fn transfer(&self, space: SpaceId, transfer: SpaceTransfer) -> Result<SpaceReport> {
-        let identity = self.identity().await?;
+    async fn transfer(
+        &self,
+        replica: &mut SpaceReplica,
+        transfer: SpaceTransfer,
+    ) -> Result<SpaceReport> {
         let mut relay = self.relay.space_connection().await?;
-        synchronize(
-            Arc::clone(&self.store),
-            identity,
-            space,
-            transfer,
-            &mut relay.account,
-            &mut relay.log,
-        )
-        .await
+        synchronize(replica, transfer, &mut relay.account, &mut relay.log).await
     }
 
     pub async fn mark_seen(&self, space: SpaceId, record: RecordId) -> Result<()> {

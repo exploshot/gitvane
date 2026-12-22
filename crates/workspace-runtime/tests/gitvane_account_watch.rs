@@ -465,8 +465,9 @@ async fn a_full_space_gets_room_from_its_owner_and_another_admin_is_told_once_an
             assert_eq!(reader.publish().await, 1);
             team.log.with(|relay| relay.full = true);
             events.send(Ok(Some(AccountEvent::SpaceLog(space())))).unwrap();
-            while synced(&mut notices).await.pulled.merged == 0 {}
-            assert_eq!(admin.threads().len(), 4);
+            while admin.threads().len() < 4 {
+                synced(&mut notices).await;
+            }
             assert_eq!(team.log.hashes().len(), 5);
         } else {
             assert_eq!(synced(&mut notices).await.replaced, 2);

@@ -3,9 +3,10 @@ use shared_errors::{
     CompanionRejection, Error, Result, TransportCause, canonical_error_code, error_class_for_code,
 };
 use shared_types::companion::{
-    COMPANION_CLOSE_BUSY, COMPANION_CLOSE_REFUSED, COMPANION_FRAME_LENGTH_BYTES, CompanionReply,
-    CompanionRequest, CompanionRun, CompanionRunStep, MAX_COMPANION_REPLY_BYTES,
-    MAX_COMPANION_REQUEST_BYTES, companion_frame, companion_frame_length,
+    COMPANION_CLOSE_BUSY, COMPANION_CLOSE_INTERNAL, COMPANION_CLOSE_REFUSED,
+    COMPANION_FRAME_LENGTH_BYTES, CompanionReply, CompanionRequest, CompanionRun, CompanionRunStep,
+    MAX_COMPANION_REPLY_BYTES, MAX_COMPANION_REQUEST_BYTES, companion_frame,
+    companion_frame_length,
 };
 use team_docs::Zeroizing;
 use tokio::sync::Mutex;
@@ -33,6 +34,11 @@ pub(crate) fn failure(connection: &Connection, host: &str) -> Error {
             if close.error_code == VarInt::from_u32(COMPANION_CLOSE_BUSY) =>
         {
             rejected(CompanionRejection::Busy)
+        }
+        Some(ConnectionError::ApplicationClosed(close))
+            if close.error_code == VarInt::from_u32(COMPANION_CLOSE_INTERNAL) =>
+        {
+            rejected(CompanionRejection::HostUnavailable)
         }
         Some(ConnectionError::TimedOut) => lost(host, TransportCause::TimedOut),
         Some(_) => lost(host, TransportCause::Unreachable),

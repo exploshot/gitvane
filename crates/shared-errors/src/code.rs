@@ -433,6 +433,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::LinkInvalid } => "companion_link_invalid", InvalidInput,
     Error::Companion { reason: CompanionRejection::LinkUnsupported } => "companion_link_unsupported", InvalidInput,
     Error::Companion { reason: CompanionRejection::Busy } => "companion_busy", Busy,
+    Error::Companion { reason: CompanionRejection::HostUnavailable } => "companion_host_unavailable", Unavailable,
     Error::Companion { reason: CompanionRejection::ActionUnconfirmed } => "companion_action_unconfirmed", Transport,
     Error::Companion { reason: CompanionRejection::HostRefused } => "companion_host_refused", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,

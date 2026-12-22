@@ -9,8 +9,9 @@ pub use shared_types::companion::{
     COMPANION_ALPN, MAX_COMPANION_REPLY_BYTES, MAX_COMPANION_REQUEST_BYTES,
 };
 use shared_types::companion::{
-    COMPANION_CLOSE_BUSY, COMPANION_CLOSE_REFUSED, COMPANION_FRAME_LENGTH_BYTES, CompanionReply,
-    CompanionRequest, companion_frame, companion_frame_length,
+    COMPANION_CLOSE_BUSY, COMPANION_CLOSE_INTERNAL, COMPANION_CLOSE_REFUSED,
+    COMPANION_FRAME_LENGTH_BYTES, CompanionReply, CompanionRequest, companion_frame,
+    companion_frame_length,
 };
 use team_docs::DeviceId;
 use tokio::sync::{Mutex, Semaphore, mpsc};
@@ -28,6 +29,7 @@ const ADMISSION_INTERVAL: Duration = Duration::from_secs(1);
 const REFUSAL_LINGER: Duration = Duration::from_secs(2);
 const CLOSE_REASON_REFUSED: &[u8] = b"not paired";
 const CLOSE_REASON_BUSY: &[u8] = b"too many sessions";
+const CLOSE_REASON_INTERNAL: &[u8] = b"internal error";
 const REPLY_TOO_LARGE: &str = "companion reply exceeds its size limit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,9 +94,13 @@ impl CompanionGate {
             tracing::warn!(
                 device = %device.fingerprint(),
                 code = error.code(),
-                "companion session refused"
+                "companion session closed"
             );
-            connection.close(VarInt::from_u32(COMPANION_CLOSE_REFUSED), CLOSE_REASON_REFUSED);
+            match error {
+                Error::Companion { reason: CompanionRejection::NotPaired } => connection
+                    .close(VarInt::from_u32(COMPANION_CLOSE_REFUSED), CLOSE_REASON_REFUSED),
+                _ => close_internal(&connection),
+            }
         }
     }
 
@@ -154,6 +160,10 @@ impl CompanionGate {
         }
         paired
     }
+}
+
+pub(crate) fn close_internal(connection: &Connection) {
+    connection.close(VarInt::from_u32(COMPANION_CLOSE_INTERNAL), CLOSE_REASON_INTERNAL);
 }
 
 fn refuse_busy(connection: &Connection) -> Result<()> {

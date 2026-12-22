@@ -19,6 +19,7 @@ pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
 pub const COMPANION_FRAME_LENGTH_BYTES: usize = size_of::<u32>();
 pub const COMPANION_CLOSE_REFUSED: u32 = 1;
 pub const COMPANION_CLOSE_BUSY: u32 = 2;
+pub const COMPANION_CLOSE_INTERNAL: u32 = 3;
 pub const MAX_COMPANION_TEXT_CHARACTERS: usize = 200;
 pub const MAX_PAIRING_ADDRESSES: usize = 4;
 const MAX_PAIRING_LINK_BYTES: usize = 2 * 1024;

@@ -28,6 +28,7 @@ pub enum ConnectionState {
     Reconnecting,
     Offline,
     Busy,
+    Unavailable,
     NotPaired,
 }
 
@@ -37,6 +38,7 @@ enum Phase {
     Reconnecting,
     Offline,
     Busy,
+    Unavailable,
     NotPaired,
 }
 
@@ -47,6 +49,7 @@ impl Phase {
             Self::Reconnecting => ConnectionState::Reconnecting,
             Self::Offline => ConnectionState::Offline,
             Self::Busy => ConnectionState::Busy,
+            Self::Unavailable => ConnectionState::Unavailable,
             Self::NotPaired => ConnectionState::NotPaired,
         }
     }
@@ -55,6 +58,7 @@ impl Phase {
         match error {
             Error::Companion { reason: CompanionRejection::NotPaired } => Self::NotPaired,
             Error::Companion { reason: CompanionRejection::Busy } => Self::Busy,
+            Error::Companion { reason: CompanionRejection::HostUnavailable } => Self::Unavailable,
             _ => otherwise,
         }
     }
@@ -99,7 +103,7 @@ impl CompanionClient {
         let mut driver = self.driver.lock().await;
         if driver.is_some() && self.state() != ConnectionState::NotPaired {
             self.link.phase.send_if_modified(|phase| {
-                let waiting = matches!(phase, Phase::Offline | Phase::Busy);
+                let waiting = matches!(phase, Phase::Offline | Phase::Busy | Phase::Unavailable);
                 if waiting {
                     *phase = Phase::Reconnecting;
                 }
@@ -152,6 +156,7 @@ impl CompanionClient {
         match self.settled(|phase| !matches!(phase, Phase::Reconnecting)).await? {
             Phase::Connected(connection) => Ok(connection),
             Phase::Busy => Err(rejected(CompanionRejection::Busy)),
+            Phase::Unavailable => Err(rejected(CompanionRejection::HostUnavailable)),
             Phase::NotPaired => Err(rejected(CompanionRejection::NotPaired)),
             Phase::Offline | Phase::Reconnecting => {
                 Err(self.link.route.lost(TransportCause::Unreachable))

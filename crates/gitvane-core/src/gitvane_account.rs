@@ -18,7 +18,7 @@ use shared_types::gitvane_account::{
 };
 use workspace_runtime::gitvane_account::{
     AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
-    RelayFuture,
+    RelayFuture, account_status,
 };
 
 const RELAY_URL_NOT_UNICODE: &str = "GitVane account relay url variable is not valid UTF-8";
@@ -85,13 +85,6 @@ pub fn account_service(baked: Option<&'static str>) -> Result<GitVaneAccountServ
     Ok(GitVaneAccountService::new(Arc::new(GitVaneAccountRelay::from_environment(baked)?)))
 }
 
-fn account_status(
-    state: GitVaneConnectionState,
-    device_id: Option<String>,
-) -> GitVaneAccountStatus {
-    GitVaneAccountStatus { state, device_id, enrollment: None, endpoint: None }
-}
-
 fn is_unauthorized(error: &Error) -> bool {
     matches!(error, Error::GitVaneRelayRejected { status_code, .. } if *status_code == UNAUTHORIZED_STATUS)
 }
@@ -134,6 +127,18 @@ impl AccountRelay for GitVaneAccountRelay {
                     GitVaneEnrollmentPoll::Approved { device_id }
                 }
             })
+        })
+    }
+
+    fn local_status(&self) -> Result<GitVaneAccountStatus> {
+        let Some(relay) = self.configured.as_ref() else {
+            return Ok(account_status(GitVaneConnectionState::Unconfigured, None));
+        };
+        Ok(match relay.store.load()? {
+            Some(credential) => {
+                account_status(GitVaneConnectionState::Connected, Some(credential.device_id))
+            }
+            None => account_status(GitVaneConnectionState::Disconnected, None),
         })
     }
 

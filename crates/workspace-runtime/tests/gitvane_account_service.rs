@@ -69,6 +69,13 @@ impl AccountRelay for FakeRelay {
         })
     }
 
+    fn local_status(&self) -> shared_errors::Result<GitVaneAccountStatus> {
+        Ok(status(GitVaneConnectionState::Disconnected, None))
+    }
+    fn watch(&self) -> RelayFuture<'_, Box<dyn workspace_runtime::gitvane_account::AccountWatch>> {
+        Box::pin(async { panic!("watch not used by enrollment tests") })
+    }
+
     fn disconnect(&self) -> RelayFuture<'_, ()> {
         Box::pin(async move {
             self.connected.store(false, Ordering::SeqCst);

@@ -117,6 +117,7 @@ impl QueuedSync {
 struct RunningSync {
     generation: u64,
     handle: AbortHandle,
+    rerun: bool,
 }
 
 struct CoordinatorState {
@@ -322,7 +323,9 @@ impl PullRequestSyncCoordinator {
             .collect();
         let mut queued = 0;
         for key in keys {
-            if !state.queued.contains(&key) {
+            if let Some(running) = state.running.get_mut(&key) {
+                running.rerun = true;
+            } else {
                 queued += usize::from(self.enqueue_locked(&mut state, key));
             }
         }
@@ -397,7 +400,10 @@ impl PullRequestSyncCoordinator {
             let task_key = key.clone();
             let handle =
                 self.runtime.spawn(async move { coordinator.run(task_key, generation).await });
-            state.running.insert(key, RunningSync { generation, handle: handle.abort_handle() });
+            state.running.insert(
+                key,
+                RunningSync { generation, handle: handle.abort_handle(), rerun: false },
+            );
         }
         Ok(())
     }
@@ -422,8 +428,11 @@ impl PullRequestSyncCoordinator {
         let outcome = self.sync(&key).await;
         let current = self.locked().map(|mut state| {
             let owned = state.running.get(&key).is_some_and(|run| run.generation == generation);
-            if owned {
-                state.running.remove(&key);
+            if owned
+                && let Some(running) = state.running.remove(&key)
+                && running.rerun
+            {
+                self.enqueue_locked(&mut state, key.clone());
             }
             owned
         });

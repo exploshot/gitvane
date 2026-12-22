@@ -631,3 +631,60 @@ async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_du
     }
     assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).expect("closed"), 0);
 }
+
+struct GatedEnforcer(tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<()>>);
+
+impl SnapshotBudgetEnforcer for GatedEnforcer {
+    fn enforce(&self, _open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async move {
+            let (release, wait) = tokio::sync::oneshot::channel();
+            self.0.send(release).unwrap();
+            wait.await.unwrap();
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_review_coalesces_hints_into_one_rerun_and_cancel_drops_it() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    cache_pull_request(&store, &repository, CACHED_NUMBER).await;
+    let review = key(&repository, CACHED_NUMBER);
+    open_pull_request_snapshot(&store, review.clone(), "account".to_owned(), OPENED_AT)
+        .await
+        .unwrap();
+    let (calls, mut refreshes) = tokio::sync::mpsc::unbounded_channel();
+    let coordinator = PullRequestSyncCoordinator::new(
+        store,
+        Arc::new(CompleteSources),
+        Arc::new(OpenBudget),
+        Arc::new(GatedEnforcer(calls)),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).unwrap(),
+    );
+    let mut events = coordinator.subscribe();
+    coordinator.prioritize(review.clone(), Default::default()).unwrap();
+    let first = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
+    for _ in 0..10 {
+        assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 0);
+    }
+    first.send(()).unwrap();
+    assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
+    let second = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
+    assert!(refreshes.try_recv().is_err());
+    second.send(()).unwrap();
+    assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
+    assert!(tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.is_err());
+    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 1);
+    let third = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
+    for _ in 0..10 {
+        assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 0);
+    }
+    coordinator.cancel(&review).unwrap();
+    tokio::task::yield_now().await;
+    assert!(third.is_closed());
+    assert_eq!(coordinator.refresh_open_reviews(repository.as_str()).unwrap(), 0);
+    assert!(tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.is_err());
+}

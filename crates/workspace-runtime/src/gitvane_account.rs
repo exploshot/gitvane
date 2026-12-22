@@ -17,7 +17,6 @@ use tokio::time::Instant;
 const REDACTED_CREDENTIAL: &str = "<redacted>";
 const ERASED_BYTE: u8 = 0;
 const MAX_CONSECUTIVE_POLL_FAILURES: u32 = 3;
-const WATCH_TASK_FAILED: &str = "GitVane watch task failed";
 const UNKNOWN_ATTEMPT: &str = "GitVane account connection attempt is not active";
 
 pub type RelayFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
@@ -65,8 +64,11 @@ pub trait AccountRelay: Send + Sync + 'static {
     ) -> RelayFuture<'a, GitVaneEnrollmentPoll>;
     fn status(&self) -> RelayFuture<'_, GitVaneAccountStatus>;
     fn disconnect(&self) -> RelayFuture<'_, ()>;
-    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>> {
-        Box::pin(async { Err(Error::RelayWatch { reason: RelayWatchError::WatchNotSupported }) })
+    fn local_status(&self) -> Result<GitVaneAccountStatus>;
+    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>>;
+    fn watch_jitter(&self) -> u64 {
+        use std::hash::BuildHasher;
+        std::collections::hash_map::RandomState::new().hash_one(())
     }
 }
 
@@ -112,7 +114,7 @@ pub struct GitVaneAccountService {
     next_attempt: AtomicU64,
     enrolling: AtomicBool,
     account: watch::Sender<GitVaneAccountStatus>,
-    revoked: Arc<AtomicBool>,
+    generation: AtomicU64,
     watch_session: Mutex<Option<WatchSession>>,
 }
 
@@ -123,8 +125,8 @@ impl GitVaneAccountService {
             slot: Arc::new(Mutex::new(None)),
             next_attempt: AtomicU64::new(1),
             enrolling: AtomicBool::new(false),
-            account: watch::channel(disconnected_status()).0,
-            revoked: Arc::new(AtomicBool::new(false)),
+            account: watch::channel(account_status(GitVaneConnectionState::Disconnected, None)).0,
+            generation: AtomicU64::new(0),
             watch_session: Mutex::new(None),
         }
     }
@@ -161,21 +163,17 @@ impl GitVaneAccountService {
             enrolled.credential,
             cancel,
             self.account.clone(),
-            self.revoked.clone(),
         ));
         drop(slot);
         Ok(enrollment)
     }
 
     pub async fn status(&self) -> Result<GitVaneAccountStatus> {
-        let mut status = self.read_status().await?;
-        if self.revoked.load(Ordering::Acquire) && status.state == GitVaneConnectionState::Connected
-        {
-            if status.device_id == self.account.borrow().device_id {
-                status.state = GitVaneConnectionState::Revoked;
-            } else {
-                self.revoked.store(false, Ordering::Release);
-            }
+        let generation = self.generation.load(Ordering::Acquire);
+        let status = self.read_status().await?;
+        let _slot = self.slot.lock().await;
+        if self.generation.load(Ordering::Acquire) != generation {
+            return Ok(self.account.borrow().clone());
         }
         publish_account(&self.account, status.clone());
         Ok(status)
@@ -207,12 +205,7 @@ impl GitVaneAccountService {
                 ) {
                     return Ok(existing);
                 }
-                Ok(GitVaneAccountStatus {
-                    state,
-                    device_id: None,
-                    enrollment: None,
-                    endpoint: None,
-                })
+                Ok(account_status(state, None))
             }
         }
     }
@@ -228,20 +221,16 @@ impl GitVaneAccountService {
             .ok_or_else(|| Error::Validation { reason: UNKNOWN_ATTEMPT.to_owned() })?;
         attempt.cancel.notify_one();
         attempt.phase = AttemptPhase::Finished(GitVaneConnectionState::Cancelled);
-        Ok(GitVaneAccountStatus {
-            state: GitVaneConnectionState::Cancelled,
-            device_id: None,
-            enrollment: None,
-            endpoint: None,
-        })
+        Ok(account_status(GitVaneConnectionState::Cancelled, None))
     }
 
     pub async fn disconnect(&self) -> Result<()> {
-        if let Some(attempt) = self.slot.lock().await.take() {
+        let mut slot = self.slot.lock().await;
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(attempt) = slot.take() {
             attempt.cancel.notify_one();
         }
-        self.revoked.store(false, Ordering::Release);
-        publish_account(&self.account, disconnected_status());
+        publish_account(&self.account, account_status(GitVaneConnectionState::Disconnected, None));
         self.relay.disconnect().await
     }
 
@@ -249,28 +238,34 @@ impl GitVaneAccountService {
         &self,
         coordinator: Arc<PullRequestSyncCoordinator>,
     ) -> Result<WatchHints> {
-        self.status().await?;
         let mut session = self.watch_session.lock().await;
-        if let Some(session) = session.as_ref() {
-            if session.task.is_finished() {
-                return Err(Error::Validation { reason: WATCH_TASK_FAILED.to_owned() });
-            }
-            return Ok(WatchHints(session.events.subscribe()));
+        if session.as_ref().is_some_and(|session| session.task.is_finished())
+            && let Some(finished) = session.take()
+        {
+            finished
+                .task
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })??;
         }
-        let permit = WatchPermit::acquire()?;
+        if let Some(session) = session.as_ref() {
+            return Ok(WatchHints(session.events.subscribe(), true));
+        }
+        let slot = self.slot.lock().await;
+        publish_account(&self.account, self.relay.local_status()?);
+        drop(slot);
+        let permit = EnrollingGuard::acquire(&WATCH_ACTIVE)?;
         let (events, receiver) = broadcast::channel(WATCH_HINT_CAPACITY);
         let (cancel, cancelled) = watch::channel(false);
         let task = tokio::spawn(run_watch(
             self.relay.clone(),
             self.account.subscribe(),
             cancelled,
-            self.revoked.clone(),
             coordinator,
             events.clone(),
             permit,
         ));
         *session = Some(WatchSession { events, cancel, task });
-        Ok(WatchHints(receiver))
+        Ok(WatchHints(receiver, true))
     }
 
     pub async fn stop_watch(&self) -> Result<()> {
@@ -279,7 +274,7 @@ impl GitVaneAccountService {
             match session.task.await {
                 Ok(outcome) => outcome?,
                 Err(error) if error.is_cancelled() => {}
-                Err(_) => return Err(Error::Validation { reason: WATCH_TASK_FAILED.to_owned() }),
+                Err(error) => return Err(Error::Validation { reason: error.to_string() }),
             }
         }
         Ok(())
@@ -351,7 +346,6 @@ async fn run_attempt(
     credential: AttemptCredential,
     cancel: Arc<Notify>,
     account: watch::Sender<GitVaneAccountStatus>,
-    revoked: Arc<AtomicBool>,
 ) {
     let outcome = tokio::select! {
         () = cancel.notified() => return,
@@ -373,16 +367,7 @@ async fn run_attempt(
         attempt.phase = AttemptPhase::Finished(state);
         attempt.failure = failure;
         if let Some(device_id) = device_id {
-            revoked.store(false, Ordering::Release);
-            publish_account(
-                &account,
-                GitVaneAccountStatus {
-                    state,
-                    device_id: Some(device_id),
-                    enrollment: None,
-                    endpoint: None,
-                },
-            );
+            publish_account(&account, account_status(state, Some(device_id)));
         }
     }
 }
@@ -390,6 +375,7 @@ async fn run_attempt(
 pub const WATCH_HINT_CAPACITY: usize = 64;
 pub const WATCH_RETRY_BASE: Duration = Duration::from_secs(1);
 pub const WATCH_RETRY_CAP: Duration = Duration::from_secs(60);
+pub const WATCH_STABLE_UPTIME: Duration = Duration::from_secs(30);
 pub const WATCH_SLOW_RETRY: Duration = Duration::from_secs(300);
 const WATCH_DOWN_FAILURES: u32 = 3;
 const WATCH_JITTER_DIVISOR: u64 = 4;
@@ -405,10 +391,13 @@ pub enum WatchHint {
     RefreshEverything,
 }
 
-pub struct WatchHints(broadcast::Receiver<WatchHint>);
+pub struct WatchHints(broadcast::Receiver<WatchHint>, bool);
 
 impl WatchHints {
     pub async fn recv(&mut self) -> Result<WatchHint> {
+        if std::mem::take(&mut self.1) {
+            return Ok(WatchHint::RefreshEverything);
+        }
         match self.0.recv().await {
             Ok(hint) => Ok(hint),
             Err(broadcast::error::RecvError::Lagged(_)) => Ok(WatchHint::RefreshEverything),
@@ -423,29 +412,19 @@ struct WatchSession {
     task: tokio::task::JoinHandle<Result<()>>,
 }
 
-struct WatchPermit;
-
-impl WatchPermit {
-    fn acquire() -> Result<Self> {
-        WATCH_ACTIVE
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| Error::GitVaneAccountBusy)?;
-        Ok(Self)
-    }
+pub fn account_status(
+    state: GitVaneConnectionState,
+    device_id: Option<String>,
+) -> GitVaneAccountStatus {
+    GitVaneAccountStatus { state, device_id, enrollment: None, endpoint: None }
 }
 
-impl Drop for WatchPermit {
-    fn drop(&mut self) {
-        WATCH_ACTIVE.store(false, Ordering::Release);
-    }
-}
-
-fn disconnected_status() -> GitVaneAccountStatus {
-    GitVaneAccountStatus {
-        state: GitVaneConnectionState::Disconnected,
-        device_id: None,
-        enrollment: None,
-        endpoint: None,
+fn send_hint(events: &broadcast::Sender<WatchHint>, hint: WatchHint) {
+    match events.send(hint) {
+        Ok(_) => {}
+        Err(broadcast::error::SendError(_)) => {
+            // New subscribers receive RefreshEverything before reading this channel.
+        }
     }
 }
 
@@ -463,10 +442,9 @@ async fn run_watch(
     relay: Arc<dyn AccountRelay>,
     mut account: watch::Receiver<GitVaneAccountStatus>,
     mut cancel: watch::Receiver<bool>,
-    revoked: Arc<AtomicBool>,
     coordinator: Arc<PullRequestSyncCoordinator>,
     events: broadcast::Sender<WatchHint>,
-    _permit: WatchPermit,
+    _permit: EnrollingGuard<'static>,
 ) -> Result<()> {
     let mut authorized = true;
     loop {
@@ -481,7 +459,7 @@ async fn run_watch(
                 if changed.is_err() { return Ok(()); }
                 authorized = true;
             }
-            outcome = watch_connected(relay.as_ref(), &coordinator, &events, &revoked), if connected && authorized => {
+            outcome = watch_connected(relay.as_ref(), &coordinator, &events), if connected && authorized => {
                 outcome?;
                 authorized = false;
             }
@@ -493,37 +471,39 @@ async fn watch_connected(
     relay: &dyn AccountRelay,
     coordinator: &PullRequestSyncCoordinator,
     events: &broadcast::Sender<WatchHint>,
-    revoked: &AtomicBool,
 ) -> Result<()> {
     let mut failures: u32 = 0;
     let mut errors: u32 = 0;
     loop {
+        let mut watching_since = None;
         let result: Result<()> = async {
             let mut session = relay.watch().await?;
             while let Some(event) = session.next_event().await? {
                 match event {
                     RelayWatchEvent::Watching => {
+                        watching_since.get_or_insert_with(Instant::now);
                         coordinator.report_saas(SaasState::Ok)?;
-                        drop(events.send(WatchHint::RefreshEverything));
+                        send_hint(events, WatchHint::RefreshEverything);
                     }
                     RelayWatchEvent::Hint(hint) => {
-                        failures = 0;
-                        drop(events.send(WatchHint::Repository(hint)));
+                        send_hint(events, WatchHint::Repository(hint));
                     }
                     RelayWatchEvent::Lagged => {
-                        drop(events.send(WatchHint::RefreshEverything));
+                        send_hint(events, WatchHint::RefreshEverything);
                     }
                 }
             }
             Ok(())
         }
         .await;
+        if watching_since.is_some_and(|since| since.elapsed() >= WATCH_STABLE_UPTIME) {
+            failures = 0;
+        }
         let reason = match &result {
             Err(Error::RelayWatch { reason }) => Some(*reason),
             _ => None,
         };
         if reason == Some(RelayWatchError::Unauthorized) {
-            revoked.store(true, Ordering::Release);
             coordinator.report_saas(SaasState::Disabled)?;
             return Ok(());
         }
@@ -543,22 +523,24 @@ async fn watch_connected(
                 reason,
                 Some(RelayWatchError::SessionsExceeded | RelayWatchError::MessagesExceeded)
             ) {
-            WATCH_SLOW_RETRY
+            WATCH_SLOW_RETRY + jitter(WATCH_SLOW_RETRY, relay.watch_jitter())
         } else {
-            retry_delay(failures)
+            retry_delay(failures, relay.watch_jitter())
         };
         tokio::time::sleep(delay).await;
     }
 }
 
-fn retry_delay(failures: u32) -> Duration {
-    use std::hash::BuildHasher;
+fn retry_delay(failures: u32, seed: u64) -> Duration {
     let exponent = failures.saturating_sub(1).min(u64::BITS - 1);
     let ceiling = WATCH_RETRY_BASE
         .as_millis()
         .saturating_mul(1_u128 << exponent)
         .min(WATCH_RETRY_CAP.as_millis()) as u64;
-    let jitter = std::collections::hash_map::RandomState::new().hash_one(failures)
-        % (ceiling / WATCH_JITTER_DIVISOR + 1);
-    Duration::from_millis(ceiling - jitter)
+    let ceiling = Duration::from_millis(ceiling);
+    ceiling - jitter(ceiling, seed)
+}
+
+fn jitter(delay: Duration, seed: u64) -> Duration {
+    Duration::from_millis(1 + seed % (delay.as_millis() as u64 / WATCH_JITTER_DIVISOR))
 }

@@ -1,23 +1,19 @@
 use crate::copy;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum PreviewRuntimeState {
-    #[default]
-    Probing,
-    Available,
-    Missing,
-    Installing,
-    UnavailableInBuild,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PreviewRuntimeState {
+        Probing => (Some(copy::REVIEW_PREVIEW_PROBING),),
+        Available => (None,),
+        Missing => (Some(copy::REVIEW_PREVIEW_RUNTIME_MISSING),),
+        Installing => (Some(copy::REVIEW_PREVIEW_RUNTIME_INSTALLING),),
+        UnavailableInBuild => (Some(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE),),
+    }
+    block: Option<&'static str> = 0;
 }
 
-impl PreviewRuntimeState {
-    pub fn block(self) -> Option<&'static str> {
-        match self {
-            Self::Probing => Some(copy::REVIEW_PREVIEW_PROBING),
-            Self::Available => None,
-            Self::Missing => Some(copy::REVIEW_PREVIEW_RUNTIME_MISSING),
-            Self::Installing => Some(copy::REVIEW_PREVIEW_RUNTIME_INSTALLING),
-            Self::UnavailableInBuild => Some(copy::REVIEW_PREVIEW_BUILD_UNAVAILABLE),
-        }
+impl Default for PreviewRuntimeState {
+    fn default() -> Self {
+        Self::Probing
     }
 }

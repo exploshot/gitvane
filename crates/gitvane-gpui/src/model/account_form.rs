@@ -10,17 +10,38 @@ use crate::copy;
 use crate::element_ids::{ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IntegrationKind {
-    GitHub,
-    GitLab,
-    YouTrack,
-    Jira,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IntegrationTarget {
     Provider(ProviderKind),
     Tracker(TrackerSource),
+}
+
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IntegrationKind {
+        GitHub => (
+            copy::ACCOUNT_GITHUB,
+            IntegrationTarget::Provider(ProviderKind::GitHub),
+            &AccountField::PROVIDER,
+        ),
+        GitLab => (
+            copy::ACCOUNT_GITLAB,
+            IntegrationTarget::Provider(ProviderKind::GitLab),
+            &AccountField::PROVIDER,
+        ),
+        YouTrack => (
+            copy::ACCOUNT_YOUTRACK,
+            IntegrationTarget::Tracker(TrackerSource::YouTrack),
+            &AccountField::YOUTRACK,
+        ),
+        Jira => (
+            copy::ACCOUNT_JIRA,
+            IntegrationTarget::Tracker(TrackerSource::Jira),
+            &AccountField::JIRA,
+        ),
+    }
+    label: &'static str = 0;
+    target: IntegrationTarget = 1;
+    fields: &'static [AccountField] = 2;
 }
 
 impl IntegrationKind {
@@ -31,37 +52,11 @@ impl IntegrationKind {
         }
     }
 
-    fn target(self) -> IntegrationTarget {
-        match self {
-            Self::GitHub => IntegrationTarget::Provider(ProviderKind::GitHub),
-            Self::GitLab => IntegrationTarget::Provider(ProviderKind::GitLab),
-            Self::YouTrack => IntegrationTarget::Tracker(TrackerSource::YouTrack),
-            Self::Jira => IntegrationTarget::Tracker(TrackerSource::Jira),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::GitHub => copy::ACCOUNT_GITHUB,
-            Self::GitLab => copy::ACCOUNT_GITLAB,
-            Self::YouTrack => copy::ACCOUNT_YOUTRACK,
-            Self::Jira => copy::ACCOUNT_JIRA,
-        }
-    }
-
     pub fn is_tracker(self) -> bool {
         matches!(self.target(), IntegrationTarget::Tracker(_))
     }
 
     pub const ALL: [Self; 4] = [Self::GitHub, Self::GitLab, Self::YouTrack, Self::Jira];
-
-    pub fn fields(self) -> &'static [AccountField] {
-        match self {
-            Self::GitHub | Self::GitLab => &AccountField::PROVIDER,
-            Self::YouTrack => &AccountField::YOUTRACK,
-            Self::Jira => &AccountField::JIRA,
-        }
-    }
 }
 
 pub const DEPLOYMENTS: [ProviderDeployment; 2] =

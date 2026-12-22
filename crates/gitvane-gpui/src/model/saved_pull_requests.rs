@@ -103,10 +103,13 @@ pub struct FilterChip {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SavedKind {
-    Filter,
-    View,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SavedKind {
+        Filter => (copy::SAVED_FILTER_SLUG,),
+        View => (copy::SAVED_VIEW_SLUG,),
+    }
+    slug: &'static str = 0;
 }
 
 impl SavedKind {
@@ -114,13 +117,6 @@ impl SavedKind {
         match self {
             Self::Filter => copy::saved_filter_rejected(name),
             Self::View => copy::saved_view_rejected(name),
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Filter => copy::SAVED_FILTER_SLUG,
-            Self::View => copy::SAVED_VIEW_SLUG,
         }
     }
 }
@@ -168,35 +164,38 @@ pub enum SavedField {
     InvalidClause(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClauseField {
-    State,
-    Author,
-    Label,
-    TitleContains,
-    RepoPattern,
-    RepoId,
-    HeadOid,
-    Assignee,
-    ReviewRequested,
-    CiStatus,
-    HasConflict,
-    IsStacked,
-    IsDraft,
-    StackedOnMyBranches,
-    ReviewedBy,
-    ApprovedBy,
-    Involves,
-    Base,
-    Head,
-    Review,
-    HasAssignee,
-    HasLabel,
-    Created,
-    Updated,
-    Merged,
-    Closed,
-    Comments,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ClauseField {
+        State => (copy::SAVED_FIELD_STATE,),
+        Author => (copy::PR_FACET_AUTHOR,),
+        Label => (copy::PR_FACET_LABEL,),
+        TitleContains => (copy::SAVED_FIELD_TITLE,),
+        RepoPattern => (copy::SAVED_FIELD_REPO_PATTERN,),
+        RepoId => (copy::SAVED_FIELD_REPO_ID,),
+        HeadOid => (copy::SAVED_FIELD_HEAD,),
+        Assignee => (copy::PR_FACET_ASSIGNEE,),
+        ReviewRequested => (copy::PR_GROUP_REVIEW,),
+        CiStatus => (copy::SAVED_FIELD_CI,),
+        HasConflict => (copy::SAVED_FIELD_CONFLICT,),
+        IsStacked => (copy::SAVED_FIELD_STACKED,),
+        IsDraft => (copy::SAVED_FIELD_DRAFT,),
+        StackedOnMyBranches => (copy::SAVED_FIELD_STACKED_ON_MINE,),
+        ReviewedBy => (copy::SAVED_FIELD_REVIEWED_BY,),
+        ApprovedBy => (copy::SAVED_FIELD_APPROVED_BY,),
+        Involves => (copy::SAVED_FIELD_INVOLVES,),
+        Base => (copy::SAVED_FIELD_BASE,),
+        Head => (copy::SAVED_FIELD_HEAD_BRANCH,),
+        Review => (copy::SAVED_FIELD_REVIEW,),
+        HasAssignee => (copy::SAVED_FIELD_HAS_ASSIGNEE,),
+        HasLabel => (copy::SAVED_FIELD_HAS_LABEL,),
+        Created => (copy::SAVED_FIELD_CREATED,),
+        Updated => (copy::SAVED_FIELD_UPDATED,),
+        Merged => (copy::SAVED_FIELD_MERGED,),
+        Closed => (copy::SAVED_FIELD_CLOSED,),
+        Comments => (copy::SAVED_FIELD_COMMENTS,),
+    }
+    label: &'static str = 0;
 }
 
 enum Shape {

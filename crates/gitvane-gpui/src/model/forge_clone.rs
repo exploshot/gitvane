@@ -37,32 +37,16 @@ pub enum FirstRun {
     Done,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WizardStep {
-    Welcome,
-    Connect,
-    Choose,
-    Destination,
-}
-
-impl WizardStep {
-    pub fn next(self) -> Option<Self> {
-        match self {
-            Self::Welcome => Some(Self::Connect),
-            Self::Connect => Some(Self::Choose),
-            Self::Choose => Some(Self::Destination),
-            Self::Destination => None,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum WizardStep {
+        Welcome => (Some(Self::Connect), None),
+        Connect => (Some(Self::Choose), Some(Self::Welcome)),
+        Choose => (Some(Self::Destination), Some(Self::Connect)),
+        Destination => (None, Some(Self::Choose)),
     }
-
-    pub fn previous(self) -> Option<Self> {
-        match self {
-            Self::Welcome => None,
-            Self::Connect => Some(Self::Welcome),
-            Self::Choose => Some(Self::Connect),
-            Self::Destination => Some(Self::Choose),
-        }
-    }
+    next: Option<Self> = 0;
+    previous: Option<Self> = 1;
 }
 
 #[derive(Debug, Default)]

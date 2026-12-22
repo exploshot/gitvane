@@ -20,27 +20,16 @@ pub enum FlowTab {
     Simulate,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlowDecision {
-    Approve,
-    Reject,
-    Resume,
-    Stop,
-}
-
-impl FlowDecision {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Approve => copy::FLOW_DECISION_APPROVE,
-            Self::Reject => copy::FLOW_DECISION_REJECT,
-            Self::Resume => copy::FLOW_DECISION_RESUME,
-            Self::Stop => copy::FLOW_DECISION_STOP,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FlowDecision {
+        Approve => (copy::FLOW_DECISION_APPROVE, false),
+        Reject => (copy::FLOW_DECISION_REJECT, true),
+        Resume => (copy::FLOW_DECISION_RESUME, false),
+        Stop => (copy::FLOW_DECISION_STOP, true),
     }
-
-    pub fn destructive(self) -> bool {
-        matches!(self, Self::Reject | Self::Stop)
-    }
+    label: &'static str = 0;
+    destructive: bool = 1;
 }
 
 pub fn allowed_flow_decisions(state: FlowExecutionState) -> Vec<FlowDecision> {
@@ -60,26 +49,25 @@ pub fn allowed_flow_decisions(state: FlowExecutionState) -> Vec<FlowDecision> {
     decisions
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum RunFilter {
-    #[default]
-    All,
-    Running,
-    Completed,
-    Failed,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RunFilter {
+        All => (copy::FLOW_RUNS_FILTER_ALL,),
+        Running => (copy::FLOW_RUNS_FILTER_RUNNING,),
+        Completed => (copy::FLOW_RUNS_FILTER_COMPLETED,),
+        Failed => (copy::FLOW_RUNS_FILTER_FAILED,),
+    }
+    label: &'static str = 0;
+}
+
+impl Default for RunFilter {
+    fn default() -> Self {
+        Self::All
+    }
 }
 
 impl RunFilter {
     pub const EVERY: [Self; 4] = [Self::All, Self::Running, Self::Completed, Self::Failed];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => copy::FLOW_RUNS_FILTER_ALL,
-            Self::Running => copy::FLOW_RUNS_FILTER_RUNNING,
-            Self::Completed => copy::FLOW_RUNS_FILTER_COMPLETED,
-            Self::Failed => copy::FLOW_RUNS_FILTER_FAILED,
-        }
-    }
 
     pub fn admits(self, state: FlowExecutionState) -> bool {
         match self {

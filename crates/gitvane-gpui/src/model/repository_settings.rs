@@ -86,19 +86,13 @@ pub enum RepositorySettingsAction {
     EditTracker(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RevokeRefusal {
-    OpenRepository,
-    Stale,
-}
-
-impl RevokeRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::OpenRepository => copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,
-            Self::Stale => copy::REPO_SETTINGS_REVOKE_STALE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RevokeRefusal {
+        OpenRepository => (copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,),
+        Stale => (copy::REPO_SETTINGS_REVOKE_STALE,),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

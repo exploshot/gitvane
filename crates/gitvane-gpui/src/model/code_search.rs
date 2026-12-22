@@ -11,25 +11,17 @@ use crate::theme;
 const RANGE_SEPARATOR: &str = "..";
 const REVISION_PUNCTUATION: &str = "_-/~^@.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodeSearchStatus {
-    Idle,
-    Searching,
-    Empty,
-    Found,
-    Truncated,
-    Failed,
-}
-
-impl CodeSearchStatus {
-    pub fn line(self) -> Option<&'static str> {
-        match self {
-            Self::Empty => Some(copy::CODE_SEARCH_EMPTY),
-            Self::Found => Some(copy::CODE_SEARCH_FOUND),
-            Self::Truncated => Some(copy::CODE_SEARCH_TRUNCATED),
-            Self::Idle | Self::Searching | Self::Failed => None,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CodeSearchStatus {
+        Idle => (None,),
+        Searching => (None,),
+        Empty => (Some(copy::CODE_SEARCH_EMPTY),),
+        Found => (Some(copy::CODE_SEARCH_FOUND),),
+        Truncated => (Some(copy::CODE_SEARCH_TRUNCATED),),
+        Failed => (None,),
     }
+    line: Option<&'static str> = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

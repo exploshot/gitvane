@@ -13,19 +13,13 @@ const PRERELEASE_SEPARATOR: char = '-';
 const VERSION_SEPARATOR: char = '.';
 pub const RELEASE_MINIMUM_TAGS: usize = 2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReleaseEnd {
-    From,
-    To,
-}
-
-impl ReleaseEnd {
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::From => RELEASE_SLUG_FROM,
-            Self::To => RELEASE_SLUG_TO,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ReleaseEnd {
+        From => (RELEASE_SLUG_FROM,),
+        To => (RELEASE_SLUG_TO,),
     }
+    slug: &'static str = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,25 +32,16 @@ pub enum ReleaseAction {
     OpenKey(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReleaseRefusal {
-    NoTags,
-    TagsUnavailable,
-    TagGone,
-    SelectDifferent,
-    Mismatch,
-}
-
-impl ReleaseRefusal {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::NoTags => copy::RELEASE_NO_TAGS,
-            Self::TagsUnavailable => copy::RELEASE_TAGS_UNAVAILABLE,
-            Self::TagGone => copy::RELEASE_TAG_GONE,
-            Self::SelectDifferent => copy::RELEASE_SELECT_DIFFERENT,
-            Self::Mismatch => copy::RELEASE_UNAVAILABLE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ReleaseRefusal {
+        NoTags => (copy::RELEASE_NO_TAGS,),
+        TagsUnavailable => (copy::RELEASE_TAGS_UNAVAILABLE,),
+        TagGone => (copy::RELEASE_TAG_GONE,),
+        SelectDifferent => (copy::RELEASE_SELECT_DIFFERENT,),
+        Mismatch => (copy::RELEASE_UNAVAILABLE,),
     }
+    line: &'static str = 0;
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]

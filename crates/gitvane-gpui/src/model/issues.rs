@@ -73,59 +73,41 @@ impl IssueOrigin {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueFilter {
-    #[default]
-    Open,
-    Assigned,
-    Mentioned,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IssueFilter {
+        Open => (copy::ISSUES_SCOPE_OPEN, IssueScope::Open),
+        Assigned => (copy::ISSUES_SCOPE_ASSIGNED, IssueScope::Assigned),
+        Mentioned => (copy::ISSUES_SCOPE_MENTIONED, IssueScope::Open),
+    }
+    label: &'static str = 0;
+    tracker_scope: IssueScope = 1;
 }
 
 impl IssueFilter {
     pub const CHOICES: [Self; 3] = [Self::Open, Self::Assigned, Self::Mentioned];
+}
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => copy::ISSUES_SCOPE_OPEN,
-            Self::Assigned => copy::ISSUES_SCOPE_ASSIGNED,
-            Self::Mentioned => copy::ISSUES_SCOPE_MENTIONED,
-        }
-    }
-
-    fn tracker_scope(self) -> IssueScope {
-        match self {
-            Self::Assigned => IssueScope::Assigned,
-            Self::Open | Self::Mentioned => IssueScope::Open,
-        }
+impl Default for IssueFilter {
+    fn default() -> Self {
+        Self::Open
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueStateFilter {
-    #[default]
-    Open,
-    InProgress,
-    Closed,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IssueStateFilter {
+        Open => (copy::ISSUES_FILTER_OPEN, ProviderIssueState::Open),
+        InProgress => (copy::ISSUES_FILTER_IN_PROGRESS, ProviderIssueState::Open),
+        Closed => (copy::ISSUES_FILTER_CLOSED, ProviderIssueState::Closed),
+    }
+    label: &'static str = 0;
+    provider_state: ProviderIssueState = 1;
 }
 
 impl IssueStateFilter {
     const TRACKER: [Self; 2] = [Self::Open, Self::InProgress];
     const PROVIDER: [Self; 3] = [Self::Open, Self::InProgress, Self::Closed];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => copy::ISSUES_FILTER_OPEN,
-            Self::InProgress => copy::ISSUES_FILTER_IN_PROGRESS,
-            Self::Closed => copy::ISSUES_FILTER_CLOSED,
-        }
-    }
-
-    fn provider_state(self) -> ProviderIssueState {
-        match self {
-            Self::Closed => ProviderIssueState::Closed,
-            Self::Open | Self::InProgress => ProviderIssueState::Open,
-        }
-    }
 
     fn admits(self, category: TrackerStateCategory) -> bool {
         match self {
@@ -136,23 +118,29 @@ impl IssueStateFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssueSort {
-    #[default]
-    Updated,
-    Title,
-    Id,
+impl Default for IssueStateFilter {
+    fn default() -> Self {
+        Self::Open
+    }
+}
+
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IssueSort {
+        Updated => (copy::ISSUES_SORT_UPDATED,),
+        Title => (copy::ISSUES_SORT_TITLE,),
+        Id => (copy::ISSUES_SORT_LABEL,),
+    }
+    label: &'static str = 0;
 }
 
 impl IssueSort {
     pub const CHOICES: [Self; 3] = [Self::Updated, Self::Title, Self::Id];
+}
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Updated => copy::ISSUES_SORT_UPDATED,
-            Self::Title => copy::ISSUES_SORT_TITLE,
-            Self::Id => copy::ISSUES_SORT_LABEL,
-        }
+impl Default for IssueSort {
+    fn default() -> Self {
+        Self::Updated
     }
 }
 

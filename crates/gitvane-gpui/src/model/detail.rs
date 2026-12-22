@@ -224,29 +224,18 @@ pub struct FileEntry {
     pub stats_reason: Option<SharedString>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unavailable {
-    Commit,
-    OutsideWindow,
-    Repository(RepositoryUnavailableReason),
-}
-
-impl Unavailable {
-    pub fn line(self) -> &'static str {
-        match self {
-            Self::Commit => copy::DETAIL_COMMIT_MISSING,
-            Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW,
-            Self::Repository(_) => copy::REPOSITORY_UNAVAILABLE,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Unavailable {
+        Commit => (copy::DETAIL_COMMIT_MISSING, copy::DETAIL_COMMIT_MISSING_LINE),
+        OutsideWindow => (copy::DETAIL_OUTSIDE_WINDOW, copy::DETAIL_OUTSIDE_WINDOW_LINE),
+        Repository(reason: RepositoryUnavailableReason) => (
+            copy::REPOSITORY_UNAVAILABLE,
+            super::repository::unavailable_line(reason),
+        ),
     }
-
-    pub fn detail(self) -> &'static str {
-        match self {
-            Self::Commit => copy::DETAIL_COMMIT_MISSING_LINE,
-            Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW_LINE,
-            Self::Repository(reason) => super::repository::unavailable_line(reason),
-        }
-    }
+    line: &'static str = 0;
+    detail: &'static str = 1;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

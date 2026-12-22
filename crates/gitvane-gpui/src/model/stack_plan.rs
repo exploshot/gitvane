@@ -30,37 +30,31 @@ pub struct PlanContext<'a> {
     pub owned: BTreeSet<&'a str>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanSourceKind {
-    Existing,
-    Commits,
-    Empty,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PlanSourceKind {
+        Existing => (
+            copy::STACK_PLAN_SOURCE_EXISTING,
+            StackPlanLayerSource::Existing { branch: String::new() },
+        ),
+        Commits => (
+            copy::STACK_PLAN_SOURCE_COMMITS,
+            StackPlanLayerSource::Commits { oids: Vec::new() },
+        ),
+        Empty => (copy::STACK_PLAN_SOURCE_EMPTY, StackPlanLayerSource::Empty),
+    }
+    label: &'static str = 0;
+    source: StackPlanLayerSource = 1;
 }
 
 impl PlanSourceKind {
     pub const ALL: [Self; 3] = [Self::Existing, Self::Commits, Self::Empty];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Existing => copy::STACK_PLAN_SOURCE_EXISTING,
-            Self::Commits => copy::STACK_PLAN_SOURCE_COMMITS,
-            Self::Empty => copy::STACK_PLAN_SOURCE_EMPTY,
-        }
-    }
 
     fn of(source: &StackPlanLayerSource) -> Self {
         match source {
             StackPlanLayerSource::Existing { .. } => Self::Existing,
             StackPlanLayerSource::Commits { .. } => Self::Commits,
             StackPlanLayerSource::Empty => Self::Empty,
-        }
-    }
-
-    fn source(self) -> StackPlanLayerSource {
-        match self {
-            Self::Existing => StackPlanLayerSource::Existing { branch: String::new() },
-            Self::Commits => StackPlanLayerSource::Commits { oids: Vec::new() },
-            Self::Empty => StackPlanLayerSource::Empty,
         }
     }
 }

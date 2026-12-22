@@ -1,14 +1,17 @@
 use crate::copy;
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphColumn {
-    Refs,
-    Graph,
-    Message,
-    Author,
-    When,
-    Sha,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum GraphColumn {
+        Refs => (copy::GRAPH_COLUMN_REFS,),
+        Graph => (copy::GRAPH_COLUMN_GRAPH,),
+        Message => (copy::GRAPH_COLUMN_MESSAGE,),
+        Author => (copy::GRAPH_COLUMN_AUTHOR,),
+        When => (copy::GRAPH_COLUMN_WHEN,),
+        Sha => (copy::GRAPH_COLUMN_SHA,),
+    }
+    label: &'static str = 0;
 }
 
 const COLLAPSE_ORDER: [GraphColumn; 3] = [GraphColumn::Sha, GraphColumn::When, GraphColumn::Author];

@@ -92,33 +92,21 @@ pub struct RefGroup {
     pub rows: Vec<RefRowView>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RefSectionKind {
-    RemoteHost,
-    Branches,
-    Remotes,
-    Tags,
-    Stashes,
-    Worktrees,
-    Submodules,
-    Subtrees,
-    PullRequests,
-}
-
-impl RefSectionKind {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::RemoteHost => copy::SECTION_REMOTE_HOST,
-            Self::Branches => copy::SECTION_BRANCHES,
-            Self::Remotes => copy::SECTION_REMOTES,
-            Self::Tags => copy::SECTION_TAGS,
-            Self::Stashes => copy::SECTION_STASHES,
-            Self::Worktrees => copy::SECTION_WORKTREES,
-            Self::Submodules => copy::SECTION_SUBMODULES,
-            Self::Subtrees => copy::SECTION_SUBTREES,
-            Self::PullRequests => copy::SECTION_PULL_REQUESTS,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum RefSectionKind {
+        RemoteHost => (copy::SECTION_REMOTE_HOST, "section-remote-host"),
+        Branches => (copy::SECTION_BRANCHES, "section-branches"),
+        Remotes => (copy::SECTION_REMOTES, "section-remotes"),
+        Tags => (copy::SECTION_TAGS, "section-tags"),
+        Stashes => (copy::SECTION_STASHES, "section-stashes"),
+        Worktrees => (copy::SECTION_WORKTREES, "section-worktrees"),
+        Submodules => (copy::SECTION_SUBMODULES, "section-submodules"),
+        Subtrees => (copy::SECTION_SUBTREES, "section-subtrees"),
+        PullRequests => (copy::SECTION_PULL_REQUESTS, "section-pull-requests"),
     }
+    title: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 pub type SectionStates = HashMap<RefSectionKind, bool>;
@@ -205,12 +193,16 @@ impl HeadChip {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OperationKind {
-    Merge,
-    Rebase,
-    CherryPick,
-    Revert,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OperationKind {
+        Merge => (false, copy::OPERATION_MERGE),
+        Rebase => (true, copy::OPERATION_REBASE),
+        CherryPick => (true, copy::OPERATION_CHERRY_PICK),
+        Revert => (false, copy::OPERATION_REVERT),
+    }
+    supports_skip: bool = 0;
+    job_label: &'static str = 1;
 }
 
 impl OperationKind {
@@ -230,19 +222,6 @@ impl OperationKind {
             Some(Self::Merge)
         } else {
             None
-        }
-    }
-
-    pub fn supports_skip(self) -> bool {
-        !matches!(self, Self::Merge | Self::Revert)
-    }
-
-    pub fn job_label(self) -> &'static str {
-        match self {
-            Self::Merge => copy::OPERATION_MERGE,
-            Self::Rebase => copy::OPERATION_REBASE,
-            Self::CherryPick => copy::OPERATION_CHERRY_PICK,
-            Self::Revert => copy::OPERATION_REVERT,
         }
     }
 }
@@ -960,23 +939,18 @@ pub fn stash_index(id: &str) -> Option<usize> {
     id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StashRowAction {
-    Apply,
-    Pop,
-    Drop,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StashRowAction {
+        Apply => (copy::STASH_APPLY,),
+        Pop => (copy::STASH_POP,),
+        Drop => (copy::STASH_DROP,),
+    }
+    label: &'static str = 0;
 }
 
 impl StashRowAction {
     pub const ALL: [Self; 3] = [Self::Apply, Self::Pop, Self::Drop];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Apply => copy::STASH_APPLY,
-            Self::Pop => copy::STASH_POP,
-            Self::Drop => copy::STASH_DROP,
-        }
-    }
 
     pub fn management(self, index: usize) -> Option<ManagementAction> {
         match self {

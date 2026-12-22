@@ -55,10 +55,7 @@ pub fn guest_image_installed(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory.join(GUEST_MANIFEST_PATH)) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
-        }),
+        Err(error) => Err(fingerprint_error(error)),
     }
 }
 
@@ -177,10 +174,7 @@ pub(crate) fn resource_directory_available(directory: &Path) -> Result<bool> {
             reason: MicroVmRefusal::GuestImageUnreadable(std::io::ErrorKind::NotADirectory.into()),
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
-        }),
+        Err(error) => Err(fingerprint_error(error)),
     }
 }
 

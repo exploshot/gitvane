@@ -20,8 +20,8 @@ use shared_types::{
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::dependency_local::now_millis as now;
+use crate::dependency_requests::invalid;
 
-const OPERATION: &str = "dependency insights";
 const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
@@ -56,15 +56,6 @@ pub fn read_scheduled_snapshot<E: DeserializeOwned>(
         return Err(invalid(SCHEDULER_SNAPSHOT_INVALID));
     }
     Ok(Some(snapshot))
-}
-
-fn invalid(detail: &str) -> Error {
-    Error::DependencyInsights {
-        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
-            identifier: OPERATION.to_owned(),
-            detail: detail.to_owned(),
-        },
-    }
 }
 
 async fn read<T: Send + 'static>(

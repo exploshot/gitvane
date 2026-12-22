@@ -447,8 +447,8 @@ pub use sql::{
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
-    set_pinned_repository,
+    list_pinned_repositories, list_recent_repositories, record_recent_repository,
+    remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use sql::{
     StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,

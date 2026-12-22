@@ -1044,6 +1044,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.map",
         "account.gitvane.connect",
         "account.gitvane.disconnect",
+        "settings.set",
         "issue.provider.list",
         "issue.provider.show",
         "issue.jira.transition",

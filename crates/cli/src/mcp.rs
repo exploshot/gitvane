@@ -120,6 +120,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.oauth.cancel",
     "account.gitvane.connect",
     "account.gitvane.disconnect",
+    "settings.set",
     "issue.jira.transition",
     "issue.jira.comment",
     "issue.jira.link-pr",

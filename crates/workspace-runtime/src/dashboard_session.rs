@@ -59,7 +59,6 @@ const SESSION_OPERATION: &str = "dashboard_session";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
 const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
-const RECENT_ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
 
 pub type GrantRestorer = Arc<
     dyn Fn(&store::SqlStore, &RepositoryScope, &str, &Path) -> Result<RestoredGrant> + Send + Sync,
@@ -774,26 +773,18 @@ impl DashboardSession {
     }
 
     async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {
-        let now = unix_millis::now()
+        let opened_at = unix_millis::now()
             .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
-        let listed = recent_repositories::list(&self.store, self.profile).await?;
         let identity = recent_repositories::remote_endpoint_identity(&entry.path)?;
-        let mut entries = Vec::new();
-        for existing in listed {
-            let same_endpoint = identity.is_some()
-                && recent_repositories::remote_endpoint_identity(&existing.path)? == identity;
-            if existing.path != entry.path && !same_endpoint {
-                entries.push(existing);
-            }
-        }
-        let opened_at = entries.iter().try_fold(now, |latest, existing| {
-            existing
-                .opened_at
-                .checked_add(1)
-                .map(|after| latest.max(after))
-                .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
-        })?;
-        entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
-        self.store.record_recent_repositories(self.profile, entries).await
+        self.store
+            .record_recent_repository(
+                self.profile,
+                RecentRepositoryEntry { opened_at, ..entry },
+                move |path| {
+                    Ok(identity.is_some()
+                        && recent_repositories::remote_endpoint_identity(path)? == identity)
+                },
+            )
+            .await
     }
 }

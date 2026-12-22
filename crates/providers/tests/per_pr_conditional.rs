@@ -345,12 +345,13 @@ async fn a_two_page_list_is_not_modified_until_either_page_changes() {
 }
 
 #[tokio::test]
-async fn a_sweep_that_fails_on_page_two_is_refetched_by_the_next_poll() {
+async fn a_page_read_with_an_older_cursor_does_not_complete_the_newer_sweep() {
     let scope = scope();
     let transport = ScriptedTransport::new(vec![
         reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
-        reply(StatusCode::NOT_FOUND, "{}", &[]),
         reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
+        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
     ]);
     let adapter = adapter(&scope, transport.clone());
     let repository = repository(&scope);
@@ -358,17 +359,20 @@ async fn a_sweep_that_fails_on_page_two_is_refetched_by_the_next_poll() {
         adapter.discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, cursor, validator)
     };
 
-    let ConditionalFetch::Fresh { value, validator, .. } =
+    let ConditionalFetch::Fresh { value: older, .. } =
         fetch(PageCursor::First, None).await.unwrap()
     else {
         panic!("expected a fresh page");
     };
-    assert!(fetch(value.cursor().unwrap(), None).await.is_err());
+    let ConditionalFetch::Fresh { validator, .. } = fetch(PageCursor::First, None).await.unwrap()
+    else {
+        panic!("expected a fresh page");
+    };
+    fetch(older.cursor().unwrap(), None).await.unwrap();
     let polled = fetch(PageCursor::First, validator.as_deref()).await.unwrap();
 
     assert!(matches!(polled, ConditionalFetch::Fresh { .. }));
-    assert_eq!(transport.requests.lock().unwrap().len(), 3);
-    assert_eq!(transport.request_header(2, IF_NONE_MATCH), validator);
+    assert_eq!(transport.requests.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]

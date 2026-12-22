@@ -42,6 +42,8 @@ pub enum CompanionRejection {
     LinkUnsupported,
     #[error("too many phones are connected to this computer; try again later")]
     Busy,
+    #[error("the computer has an internal error; try again later")]
+    HostUnavailable,
     #[error("the connection was lost before the computer confirmed the action; look again first")]
     ActionUnconfirmed,
     #[error("the computer refused the request for a reason this app does not know")]

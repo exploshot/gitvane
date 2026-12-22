@@ -193,7 +193,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'dependency_diff_summary', 2),
     ('gitvane-core', 'jira_triage', 2),
     ('store', 'owned_remote_data', 6),
-    ('companion-client', 'host_session', 4),
+    ('companion-client', 'host_session', 5),
 )
 TOOLS_CI_TEST_COUNT = 596
 TOOLS_CI_TEST_DIGEST = 'ff7c637e5ca4bb5ad9fe7cd23567e8db88d5b04b8fd1c5baef2c9faee98ef9c7'
@@ -245,7 +245,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
     'store/owned_remote_data': '39af403ebf9faa6cc73eb47f5801758622c4291927a8cbdea1a84230b9799bf9',
-    'companion-client/host_session': 'f0d23b5321f1d00b1e2060bf56536f4a2d1486d7bf0aac536052c2676af25036',
+    'companion-client/host_session': '0a361f01098bf0432ea2e406d645941f3be56fb82fac0f317e0af684585eecf9',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '7bce87bbba82ca94fd0a74b2bebcfb150211e162908bfe66d6f9f9f33913da5b',

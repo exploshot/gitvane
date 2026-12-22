@@ -256,6 +256,23 @@ async fn a_computer_that_stops_answering_is_noticed_and_reached_again() {
     assert_eq!(client.repositories().await.unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn a_computer_whose_store_fails_is_unavailable_and_stays_paired() {
+    let computer = Computer::start().await;
+    let key = device_key();
+    let stored = computer.remember(&key);
+    let client = CompanionClient::connect(&key, stored, 0).await.unwrap();
+    reach(&client, ConnectionState::Connected).await;
+
+    computer.desktop.store.close().await.unwrap();
+    let failed = client.next_state(ConnectionState::Connected).await.unwrap();
+    assert_eq!(failed, ConnectionState::Unavailable);
+    refused(client.repositories().await, CompanionRejection::HostUnavailable);
+
+    client.resume().await.unwrap();
+    refused(client.repositories().await, CompanionRejection::HostUnavailable);
+}
+
 #[test]
 fn only_a_whole_version_one_link_is_taken() {
     let node = "a".repeat(64);

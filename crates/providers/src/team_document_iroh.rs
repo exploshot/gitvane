@@ -17,7 +17,7 @@ pub use team_docs::{DeviceId, PresenceExchange};
 use team_docs::{DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
-use crate::companion_iroh::{COMPANION_ALPN, CompanionGate, CompanionService};
+use crate::companion_iroh::{COMPANION_ALPN, CompanionGate, CompanionService, close_internal};
 use crate::gitvane_account::{RelayAnswer, RelayOrigin, ask_for_relay};
 use crate::presence_links::PresenceLinks;
 
@@ -472,7 +472,7 @@ impl TeamDocumentEndpoint {
                                 tracing::warn!(code = error.code(), "companion listener failed");
                             }
                         }
-                        None => refuse(&connection),
+                        None => close_internal(&connection),
                     },
                     Err(error) => {
                         tracing::warn!(%error, "team document peer exchange failed");

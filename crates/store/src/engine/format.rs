@@ -25,6 +25,7 @@ use super::{
     repository_settings_migration::migrate_repository_settings,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable, typed_record, write_format_version},
     team_trusted_devices_migration::clear_team_trusted_devices,
+    tool_call_answer_migration::admit_answered_tool_calls,
     transfer,
 };
 use crate::{
@@ -32,7 +33,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 21;
+pub const ENGINE_FORMAT: u32 = 22;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -68,6 +69,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_retired_issue_caches,
     append_default_jira_progress_window,
     clear_team_trusted_devices,
+    admit_answered_tool_calls,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

@@ -26,6 +26,7 @@ mod shared;
 mod snapshot;
 mod table;
 mod team_trusted_devices_migration;
+mod tool_call_answer_migration;
 mod transfer;
 mod write_set;
 

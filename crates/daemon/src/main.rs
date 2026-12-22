@@ -232,7 +232,12 @@ fn run() -> owned_runtime::Result<()> {
     serve(PathBuf::from(argument), false)
 }
 fn write_version() -> Result<()> {
-    writeln!(std::io::stdout().lock(), "{}", env!("CARGO_PKG_VERSION")).map_err(|_| invalid())
+    writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        gitvane_core::build_identity::version_label(option_env!("GITVANE_BUILD_COMMIT"))
+    )
+    .map_err(|_| invalid())
 }
 fn write_probe() -> Result<()> {
     let identity = DaemonProbeIdentity {

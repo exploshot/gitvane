@@ -109,6 +109,7 @@ struct ScriptedSession {
     profile_requests: AtomicUsize,
     lease_requests: AtomicUsize,
     launches: AtomicUsize,
+    tasks: Mutex<Vec<String>>,
     acknowledged: AtomicUsize,
     released: AtomicUsize,
 }
@@ -179,8 +180,9 @@ impl RemoteSession for ScriptedSession {
             RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
                 profile_id,
                 task_id,
-                ..
+                input,
             }) => {
+                self.tasks.lock().unwrap().push(input.as_str().to_owned());
                 self.launches.fetch_add(1, Ordering::SeqCst);
                 Ok(success(launched(profile_id, task_id)))
             }
@@ -304,6 +306,7 @@ fn fixture_with(faults: Faults) -> Fixture {
         profile_requests: AtomicUsize::new(0),
         lease_requests: AtomicUsize::new(0),
         launches: AtomicUsize::new(0),
+        tasks: Mutex::new(Vec::new()),
         acknowledged: AtomicUsize::new(0),
         released: AtomicUsize::new(0),
     });
@@ -581,7 +584,7 @@ fn summaries(mounted: &Mounted, cx: &VisualTestContext) -> Vec<String> {
 }
 
 #[test]
-fn a_remote_endpoint_opens_the_workers_panel_on_request_without_a_load_failure() {
+fn an_unsupported_repository_load_reports_without_blocking_the_workers_panel() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
@@ -589,8 +592,9 @@ fn a_remote_endpoint_opens_the_workers_panel_on_request_without_a_load_failure()
     mounted.view.update(window, |view, cx| view.open_workers(cx));
     settle(window, |cx| support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some());
     assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
-    let shown = summaries(&mounted, window);
-    assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
+    let detail = Error::RepositoryEndpointUnsupported { scheme: "remote" }.to_string();
+    wait_for_entry(&mounted, window, copy::REPOSITORY_LOAD_FAILED);
+    assert_eq!(entries_for(&mounted, window, copy::REPOSITORY_LOAD_FAILED), vec![Some(detail)]);
     drop(mounted.view);
 }
 
@@ -1519,4 +1523,31 @@ fn identical_recents_do_not_notify_the_repository_view() {
     mounted.view.update(window, |view, cx| view.set_recents(Vec::new(), cx));
     window.run_until_parked();
     assert_eq!(notifications.get(), 1);
+}
+||||||| ee3548f839
+
+#[test]
+fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
+    settle(window, |cx| {
+        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+            && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
+    });
+    click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+    window.simulate_input(TYPED_INPUT);
+    window.simulate_input(&"x".repeat(shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES));
+    support::redraw(window);
+    assert!(
+        summaries(&mounted, window).iter().any(|summary| summary == copy::WORKER_INPUT_INVALID)
+    );
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
+    settle(window, |cx| {
+        click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        fixture.session.launches.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(*fixture.session.tasks.lock().unwrap(), vec![TYPED_INPUT.to_owned()]);
 }

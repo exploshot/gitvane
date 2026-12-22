@@ -2255,3 +2255,48 @@ fn subtree_deadline_exhaustion_returns_incomplete_but_other_failures_propagate()
     });
     assert!(matches!(other, Err(Error::OperationTimedOut { operation: "another scan", .. })));
 }
+
+#[test]
+fn local_subtree_push_refuses_upload_before_publishing() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "added.txt", "local change\n");
+    main.add_root_file("outside.txt", "outside\n");
+    main.commit_with_message("local change inside and outside the prefix");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let refused = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        &shared_types::SubtreePushRequest {
+            prefix: "vendor/lib".to_string(),
+            remote_url: destination_directory.path().to_string_lossy().to_string(),
+            git_ref: "split-target".to_string(),
+            configured_remote: None,
+        },
+        &git_engine::MissingCredentialSource,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|phase| {
+            if phase == git_engine::TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Cancelled);
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(refused, Error::Cancelled));
+    assert!(destination.find_reference("refs/heads/split-target").is_err());
+}

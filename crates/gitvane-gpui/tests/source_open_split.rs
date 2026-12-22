@@ -185,3 +185,28 @@ fn the_remote_form_rejects_bad_users_and_paths_and_accepts_ipv6_hosts() {
     assert!(!remote("example.test", "", "/srv/./repo"));
     assert!(!remote("example.test", "", &format!("/{}", "a".repeat(4096))));
 }
+
+#[test]
+fn choosing_a_config_host_preserves_its_effective_user_and_allows_an_override() {
+    let mut form = SourceForm::new(SourceKind::Remote);
+    form.set_hosts(vec![shared_types::remote_connect::SshConfigHost {
+        alias: "builder".to_owned(),
+        hostname: Some("builder.example.test".to_owned()),
+        user: Some("operator".to_owned()),
+        port: None,
+    }]);
+    assert!(form.select_host(0));
+    assert_eq!(form.text(SourceField::User), "operator");
+    assert_eq!(form.directory_request("~").unwrap().user(), Some("operator"));
+    form.set_text(SourceField::User, "reviewer".to_owned());
+    assert_eq!(form.text(SourceField::User), "reviewer");
+    assert_eq!(form.directory_request("~").unwrap().user(), Some("reviewer"));
+    form.set_hosts(vec![shared_types::remote_connect::SshConfigHost {
+        alias: "inherited".to_owned(),
+        hostname: None,
+        user: None,
+        port: None,
+    }]);
+    assert!(form.select_host(0));
+    assert_eq!(form.text(SourceField::User), "");
+}

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
 use shared_types::remote_connect::{RemoteRepositoryEvent, RemoteRepositoryEventKind};
@@ -124,6 +124,36 @@ impl RemoteHealthBoard {
     pub fn health(&self, path: &Path) -> Option<RemoteHealth> {
         path.to_str().and_then(|endpoint| self.observed.get(endpoint)).copied()
     }
+}
+
+pub fn reconnected_repository(
+    path: &Path,
+    label: &str,
+    event: &RemoteRepositoryEvent,
+) -> Result<Option<PathBuf>> {
+    let RemoteRepositoryEventKind::Reconnected { catalog } = event.event() else {
+        return Ok(None);
+    };
+    let endpoint = path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::TAB_PATH_NOT_UTF8.to_owned() })?;
+    let RepositoryEndpoint::Remote { host, .. } = parse_repository_endpoint(endpoint)? else {
+        return Ok(None);
+    };
+    let RepositoryEndpoint::Remote { host: previous, .. } =
+        parse_repository_endpoint(event.endpoint())?
+    else {
+        return Err(Error::InvalidEvent);
+    };
+    if host != previous {
+        return Ok(None);
+    }
+    let Some(repository) =
+        catalog.repositories().iter().find(|repository| repository.label().as_str() == label)
+    else {
+        return if endpoint == event.endpoint() { Err(Error::InvalidCatalog) } else { Ok(None) };
+    };
+    Ok((endpoint != repository.endpoint()).then(|| PathBuf::from(repository.endpoint())))
 }
 
 #[derive(Debug, Default)]

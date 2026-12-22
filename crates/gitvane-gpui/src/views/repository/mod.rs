@@ -900,7 +900,8 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::EndpointUnsupported => {
+            LoadEffect::EndpointUnsupported(detail) => {
+                push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail), cx);
                 self.sync_operation_job(cx);
                 cx.notify();
                 return;

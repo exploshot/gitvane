@@ -62,6 +62,7 @@ const SECOND_BODY: &str = "second daemon build";
 
 #[derive(Clone, Copy)]
 enum Probe {
+    Attach,
     ChangeToken,
     Refused,
     PeerClosed,
@@ -75,7 +76,7 @@ type Gate = Box<dyn Fn(usize) -> Result<(), RemoteConnectError> + Send + Sync>;
 const DAEMON_REPORT: &str = "daemon running: false, exit code: Some(1), stderr: boom";
 
 struct FakeSession {
-    endpoints: Vec<String>,
+    endpoints: Mutex<Vec<String>>,
     probe: Probe,
     probes: Arc<AtomicUsize>,
     shutdowns: Arc<AtomicUsize>,
@@ -130,7 +131,19 @@ const DAEMON_VERSION: &str = "test-daemon";
 
 impl RemoteSession for FakeSession {
     fn endpoints(&self) -> Result<Vec<String>, Error> {
-        Ok(self.endpoints.clone())
+        Ok(self.endpoints.lock().unwrap().clone())
+    }
+
+    fn add_repository(&self, _label: ProtocolText, _path: String) -> SessionFuture<'_, String> {
+        Box::pin(async move {
+            if !matches!(self.probe, Probe::Attach) {
+                return Err(RemoteConnectError::InvalidCatalog);
+            }
+            let mut endpoints = self.endpoints.lock().unwrap();
+            let endpoint = format!("{}-attached-{}", endpoints[0], endpoints.len());
+            endpoints.push(endpoint.clone());
+            Ok(endpoint)
+        })
     }
 
     fn daemon_version(&self) -> String {
@@ -146,7 +159,7 @@ impl RemoteSession for FakeSession {
         self.probes.fetch_add(1, Ordering::SeqCst);
         let probe = self.probe;
         Box::pin(async move {
-            assert!(self.endpoints.contains(&endpoint));
+            assert!(self.endpoints.lock().unwrap().contains(&endpoint));
             assert!(matches!(
                 operation,
                 RepositoryOperation::Read(_) | RepositoryOperation::Transport(_)
@@ -172,7 +185,7 @@ impl RemoteSession for FakeSession {
                     cancellation.cancelled().await;
                     Ok(success(RepositoryResult::Transport(TransportResult::Pull(daemon_pull()))))
                 }
-                Probe::ChangeToken | Probe::TransportPending => Ok(success(
+                Probe::Attach | Probe::ChangeToken | Probe::TransportPending => Ok(success(
                     RepositoryResult::Read(ReadResult::ChangeToken(CHANGE_TOKEN.to_owned())),
                 )),
                 Probe::Refused => Ok(refusal()),
@@ -326,7 +339,7 @@ impl RemoteSessionConnector for FakeConnector {
             let endpoints =
                 (0..(self.catalog_size)(attempt)).map(|_| session_endpoint(attempt)).collect();
             Ok(Arc::new(FakeSession {
-                endpoints,
+                endpoints: Mutex::new(endpoints),
                 probe: self.probe,
                 probes: Arc::clone(&self.probes),
                 shutdowns: Arc::clone(&self.shutdowns),
@@ -923,4 +936,23 @@ async fn cancelling_a_remote_pull_surfaces_the_daemon_outcome() {
     assert!(
         matches!(result.unwrap(), TransportResult::Pull(outcome) if outcome.status == daemon_pull().status)
     );
+}
+
+#[tokio::test]
+async fn same_host_attachment_reuses_the_session_and_shuts_it_down_once() {
+    let connector = FakeConnector::open(Probe::Attach);
+    let (reopener, _) = reopen_over(&connector);
+    let first = reopener.connect(RECENT.to_owned()).await.unwrap();
+    let recent = RECENT.replace("/srv/repo.git", "/srv/another.git");
+    let second = reopener.connect(recent.clone()).await.unwrap();
+    assert_ne!(first, second);
+    assert_eq!(reopener.connect(recent).await.unwrap(), second);
+    assert_eq!(connector.connects(), 1);
+    assert_eq!(reopener.sessions().unwrap().live_endpoints.len(), 2);
+    assert!(Arc::ptr_eq(
+        &reopener.session(&first).unwrap().unwrap(),
+        &reopener.session(&second).unwrap().unwrap()
+    ));
+    reopener.shutdown_all().await.unwrap();
+    assert_eq!(connector.shutdowns(), 1);
 }

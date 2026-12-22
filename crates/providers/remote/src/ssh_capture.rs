@@ -44,7 +44,8 @@ const SSH_TIMED_OUT_PREFIX: &str = "Connection to ";
 const SSH_TIMED_OUT_SUFFIX: &str = " timed out";
 const SSH_CONNECT_PREFIX: &str = "ssh: connect to host ";
 const SSH_RESOLVE_PREFIX: &str = "ssh: Could not resolve hostname ";
-const SSH_RESOLVE_SUFFIX: &str = ": Name or service not known";
+const SSH_RESOLVE_SUFFIXES: [&str; 2] =
+    [": Name or service not known", ": nodename nor servname provided, or not known"];
 const SSH_CLOSED_PREFIX: &str = "Connection closed by ";
 const SSH_PORT_SEPARATOR: &str = " port ";
 const SSH_NEGOTIATION_PREFIX: &str = "Unable to negotiate with ";
@@ -222,9 +223,11 @@ fn unreachable_diagnostic(line: &str) -> bool {
             })
         })
         || line.strip_prefix(SSH_RESOLVE_PREFIX).is_some_and(|detail| {
-            detail
-                .strip_suffix(SSH_RESOLVE_SUFFIX)
-                .is_some_and(|host| !host.is_empty() && !host.chars().any(char::is_whitespace))
+            SSH_RESOLVE_SUFFIXES.iter().any(|&suffix| {
+                detail
+                    .strip_suffix(suffix)
+                    .is_some_and(|host| !host.is_empty() && !host.chars().any(char::is_whitespace))
+            })
         })
         || line.strip_prefix(SSH_CLOSED_PREFIX).is_some_and(|detail| {
             detail.split_once(SSH_PORT_SEPARATOR).is_some_and(|(address, port)| {

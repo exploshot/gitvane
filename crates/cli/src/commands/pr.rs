@@ -1,3 +1,4 @@
+use super::REPOSITORY_PATH_INVALID;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

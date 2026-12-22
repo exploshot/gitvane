@@ -1801,11 +1801,7 @@ fn a_local_tab_shows_only_the_local_pill_and_a_close_control() {
 
 #[test]
 fn a_remote_tab_shows_the_host_chip() {
-    let mut cx = TestAppContext::single();
-    let status =
-        TabStatus::Remote { host: "build-host".to_owned(), health: RemoteHealth::Connected };
-    let window = mount_tab(&mut cx, Some(status));
-    assert_eq!(pills_present(window), [false, true, true]);
+    assert_remote_health_is_mounted(RemoteHealth::Connected, theme::palette().success);
 }
 
 #[test]
@@ -2486,4 +2482,44 @@ fn a_stored_tab_id_at_the_integer_limit_fails_opening_with_one_message() {
     mounted.wait_until("open failure", |mounted| message_count(mounted) > 0);
     assert_eq!(message_count(&mut mounted), 1);
     assert_eq!(mounted.tab_count(), 0);
+}
+
+fn assert_remote_health_is_mounted(health: RemoteHealth, color: u32) {
+    let mut cx = TestAppContext::single();
+    let window =
+        mount_tab(&mut cx, Some(TabStatus::Remote { host: REMOTE_HOST.to_owned(), health }));
+    assert_eq!(pills_present(window), [false, true, true]);
+    let dot =
+        support::bounds(window, gitvane_gpui::element_ids::tab_remote_health_selector(0)).unwrap();
+    let scale = window.update(|window, _| window.scale_factor());
+    let quads = window.update(|window, _| window.painted_quads());
+    assert!(!quads.is_empty());
+    let painted = quads
+        .iter()
+        .find(|quad| {
+            let close = |scaled: f32, expected: gpui::Pixels| {
+                (scaled - f32::from(expected) * scale).abs() <= 1.5
+            };
+            close(quad.bounds.origin.x.0, dot.origin.x)
+                && close(quad.bounds.origin.y.0, dot.origin.y)
+                && close(quad.bounds.size.width.0, dot.size.width)
+                && close(quad.bounds.size.height.0, dot.size.height)
+        })
+        .expect("painted health dot");
+    assert_eq!(painted.background.as_solid(), Some(gpui::Hsla::from(gpui::rgb(color))));
+}
+
+#[test]
+fn a_reconnecting_tab_keeps_its_host_health_and_close_controls() {
+    assert_remote_health_is_mounted(RemoteHealth::Reconnecting, theme::palette().warning);
+}
+
+#[test]
+fn a_disconnected_tab_keeps_its_host_health_and_close_controls() {
+    assert_remote_health_is_mounted(RemoteHealth::Disconnected, theme::palette().danger);
+}
+
+#[test]
+fn a_not_watching_tab_keeps_its_host_health_and_close_controls() {
+    assert_remote_health_is_mounted(RemoteHealth::NotWatching, theme::palette().warning);
 }

@@ -552,7 +552,7 @@ pub use settings::{
 };
 pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
-    WindowControlAction,
+    WindowControlAction, reconnected_repository,
 };
 pub use shell_entries::{
     RepositoryDisplay, ShellEntry, ShellEntryKind, repository_display, shell_entries,

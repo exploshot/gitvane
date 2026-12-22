@@ -141,7 +141,7 @@ fn version_three_handshakes_are_refused_in_both_directions() {
 #[test]
 fn previous_protocol_version_is_rejected_at_handshake() {
     use shared_types::remote_codec::*;
-    const PREVIOUS_VERSION: u16 = 57;
+    const PREVIOUS_VERSION: u16 = 58;
     let (mut hello, mut welcome) = handshake();
     assert_eq!(REMOTE_PROTOCOL_VERSION, PREVIOUS_VERSION + 1);
     hello.protocol_version = PREVIOUS_VERSION;

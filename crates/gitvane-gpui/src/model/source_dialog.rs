@@ -521,25 +521,25 @@ impl SourceForm {
         }
     }
 
-    pub fn directory_request(&self, path: &str) -> Result<RemoteDirectoryRequest> {
+    fn ssh_login(&self) -> Result<(String, Option<String>, u16)> {
         let user = self.text(SourceField::User).trim();
         let port = match self.text(SourceField::Port).trim() {
             EMPTY => SSH_CONFIG_PORT,
             text => text.parse::<u16>().map_err(|_| super::invalid(copy::REMOTE_PORT_INVALID))?,
         };
-        RemoteDirectoryRequest::new(
-            self.text(SourceField::Host).trim().to_owned(),
-            (!user.is_empty()).then(|| user.to_owned()),
-            port,
-            path.to_owned(),
-        )
-        .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+        let host = self.text(SourceField::Host).trim().to_owned();
+        Ok((host, (!user.is_empty()).then(|| user.to_owned()), port))
+    }
+
+    pub fn directory_request(&self, path: &str) -> Result<RemoteDirectoryRequest> {
+        let (host, user, port) = self.ssh_login()?;
+        RemoteDirectoryRequest::new(host, user, port, path.to_owned())
+            .map_err(|error| Error::RemoteConnection { message: error.to_string() })
     }
 
     pub fn ssh_target(&self) -> Result<RemoteDeploymentTarget> {
-        let request = self.directory_request(REMOTE_HOME_ALIAS)?;
-        let port = request.port();
-        RemoteDeploymentTarget::new(request.host, request.user, port)
+        let (host, user, port) = self.ssh_login()?;
+        RemoteDeploymentTarget::new(host, user, port)
             .map_err(|error| Error::RemoteConnection { message: error.to_string() })
     }
 

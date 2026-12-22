@@ -86,7 +86,7 @@ struct UsageScan {
 impl DependencyIndex {
     fn revision(&self, path: &str, revision: &str) -> Result<Arc<RevisionIndex>> {
         let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
-        let oid = resolve(path, revision)?;
+        let oid = git_engine::resolve_revision(path, revision)?;
         let key = (repository.clone(), oid.clone());
         memo(&self.revisions, key, DEPENDENCY_INDEX_CAPACITY, || {
             Ok(RevisionIndex { repository, oid, ..RevisionIndex::default() })
@@ -715,13 +715,6 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
         | Error::RevisionAmbiguous { .. } => Some(DependencyUnavailable::Revision),
         _ => None,
     }
-}
-
-fn resolve(path: &str, revision: &str) -> Result<String> {
-    git_engine::resolve_revision(path, revision).map_err(|error| match error {
-        Error::Validation { .. } => Error::RevisionInvalid { revision: revision.to_owned() },
-        error => error,
-    })
 }
 
 fn inventory_of(

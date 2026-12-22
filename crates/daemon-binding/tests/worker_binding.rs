@@ -406,7 +406,7 @@ fn binding_with_observers(
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::clone(&leases),
-        std::env::temp_dir(),
+        repository._root.path().join(".git/data"),
         repositories,
     )?
     .with_worker_host(worker_host);
@@ -2577,7 +2577,7 @@ fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
         scheduler.clone(),
         ReadServices::default(),
         Arc::clone(&leases),
-        std::env::temp_dir(),
+        root.path().join(".git/data"),
         vec![
             (fixture_text(ROOT_LABEL)?, Arc::new(scope.admit(&main)?)),
             (fixture_text(WORKTREE_LABEL)?, Arc::new(scope.admit(&worktree)?)),

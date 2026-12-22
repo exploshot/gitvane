@@ -130,6 +130,23 @@ fn stored_total(snapshot: &Snapshot, key: &RecordKey) -> Result<BodyTotal> {
     ))
 }
 
+pub(crate) fn retain_comments(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    key: &RecordKey,
+) -> Result<()> {
+    for keyspace in [
+        &PULL_REQUEST_SNAPSHOT_CHECKS,
+        &PULL_REQUEST_SNAPSHOT_FILES,
+        &PULL_REQUEST_SNAPSHOT_COMMITS,
+    ] {
+        writes.delete_prefix(keyspace, key)?;
+    }
+    let total = stored_total(snapshot, key)?;
+    let comments = replaced_bytes::<ProviderReviewComment>(snapshot, key)?;
+    writes.put_if(&PULL_REQUEST_SNAPSHOT_BODY_BYTES, key, total.version, &comments)
+}
+
 impl SqlStore {
     pub async fn commit_snapshot_delta<T: SnapshotBody>(
         &self,

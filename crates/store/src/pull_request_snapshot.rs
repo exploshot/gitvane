@@ -9,6 +9,7 @@ use crate::engine::{
     PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES,
     PULL_REQUEST_SNAPSHOT_MANIFESTS, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::pull_request_snapshot_bodies::retain_comments;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotEvictionOutcome {
@@ -29,6 +30,13 @@ pub(crate) fn body_keyspaces() -> [&'static Keyspace<String>; 4] {
         &PULL_REQUEST_SNAPSHOT_FILES,
         &PULL_REQUEST_SNAPSHOT_COMMITS,
     ]
+}
+
+fn delete_bodies(writes: &mut WriteSet, key: &RecordKey) -> Result<()> {
+    for keyspace in body_keyspaces() {
+        writes.delete_prefix(keyspace, key)?;
+    }
+    writes.delete(&PULL_REQUEST_SNAPSHOT_BODY_BYTES, key)
 }
 
 fn repository_prefix(provider_repository_id: &str) -> RecordKey {
@@ -83,6 +91,7 @@ impl SqlStore {
             let existing = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)?;
             let version = existing.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
             let was_pinned = existing.as_ref().is_some_and(|record| record.value.pinned);
+            let mut writes = WriteSet::new();
             let mut next = match &existing {
                 Some(record)
                     if record.value.head_oid == manifest.head_oid
@@ -90,10 +99,12 @@ impl SqlStore {
                 {
                     record.value.clone()
                 }
-                _ => manifest.clone(),
+                _ => {
+                    retain_comments(snapshot, &mut writes, &key)?;
+                    manifest.clone()
+                }
             };
             next.pinned = was_pinned;
-            let mut writes = WriteSet::new();
             if existing.as_ref().is_none_or(|record| record.value != next) {
                 writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &next)?;
             }
@@ -117,10 +128,7 @@ impl SqlStore {
                 return Ok((WriteSet::new(), SnapshotEvictionOutcome::Protected));
             }
             let mut writes = WriteSet::new();
-            for keyspace in body_keyspaces() {
-                writes.delete_prefix(keyspace, &record_key)?;
-            }
-            writes.delete(&PULL_REQUEST_SNAPSHOT_BODY_BYTES, &record_key)?;
+            delete_bodies(&mut writes, &record_key)?;
             writes.delete_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key, existing.version)?;
             Ok((writes, SnapshotEvictionOutcome::Evicted))
         })

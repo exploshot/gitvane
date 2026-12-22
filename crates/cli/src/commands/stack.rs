@@ -1433,7 +1433,7 @@ async fn submit_recover(
     let operation = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
-            let source = credentials.for_repository(&canonical);
+            let source = credentials.for_repository(&canonical, Arc::default());
             recover_submission_step(
                 &store,
                 &canonical,

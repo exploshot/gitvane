@@ -883,7 +883,7 @@ async fn fetch_linked_commits(
                     Path::new(path),
                     Some(account_scope),
                 )
-                .for_repository(Path::new(path));
+                .for_repository(Path::new(path), Arc::default());
             let outcome =
                 fetch_review_commits(path, &remote_url, &commit_sources, credentials.as_ref());
             scope.validate_repository_admission(&admission)?;

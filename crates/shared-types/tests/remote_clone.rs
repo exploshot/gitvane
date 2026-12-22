@@ -303,6 +303,7 @@ fn clone_progress_frames_round_trip_and_pin_their_wire_shape() -> TestResult {
         CloneJobUpdate::Finished(CloneCompletion::Succeeded {
             head_oid: Some("a".repeat(40)),
             destination: destination()?,
+            checkout_failure: None,
         }),
     )?;
     terminal.validate()?;
@@ -310,6 +311,21 @@ fn clone_progress_frames_round_trip_and_pin_their_wire_shape() -> TestResult {
     assert_eq!(completion["update"]["kind"], "finished");
     assert_eq!(completion["update"]["value"]["type"], "succeeded");
     assert_eq!(completion["update"]["value"]["headOid"], "a".repeat(40));
+
+    assert!(completion["update"]["value"].get("checkoutFailure").is_none());
+    assert_eq!(serde_json::from_value::<CloneProgressFrame>(completion)?, terminal);
+
+    let kept = CloneCompletion::Succeeded {
+        head_oid: Some("a".repeat(40)),
+        destination: destination()?,
+        checkout_failure: Some(CloneCheckoutFailure {
+            detail: Some(ProtocolText::try_from("smudge filter lfs failed".to_owned())?),
+        }),
+    };
+    kept.validate()?;
+    let encoded = serde_json::to_value(&kept)?;
+    assert_eq!(encoded["checkoutFailure"]["detail"], "smudge filter lfs failed");
+    assert_eq!(serde_json::from_value::<CloneCompletion>(encoded)?, kept);
 
     let mut mismatched = running;
     mismatched.protocol_version = REMOTE_PROTOCOL_VERSION + 1;

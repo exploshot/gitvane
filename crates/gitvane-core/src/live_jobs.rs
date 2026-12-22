@@ -1,6 +1,7 @@
 use crate::remote_connections::{
     self, HeadlessRemoteConnection, ReleaseTransportInputs, RemoteCloneFailure, RemoteWorkerFailure,
 };
+use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -106,7 +107,7 @@ impl LiveJobController {
         data_dir: impl Into<workspace_runtime::app_data::DataDirectory>,
     ) -> Self {
         Self {
-            local: LocalCloneRegistry::new(scope),
+            local: LocalCloneRegistry::new(scope, Arc::new(GitConfigCredentials)),
             store_path: data_dir.into(),
             clones: Mutex::new(BTreeMap::new()),
             workers: Mutex::new(BTreeMap::new()),

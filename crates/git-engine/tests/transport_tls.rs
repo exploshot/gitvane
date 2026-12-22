@@ -3,7 +3,10 @@
 use crate::common;
 
 use common::bare_remote::{BareRemoteFixture, MAIN_REF, TRACKED_FILE};
-use git_engine::{CredentialRequest, CredentialSource, FetchRequest, GitCredential, PushRequest};
+use git_engine::{
+    CloneProcess, CredentialRequest, CredentialSource, FetchRequest, GitCredential, PushRequest,
+    RepositoryCredentials,
+};
 use openssl::{
     asn1::Asn1Time,
     bn::BigNum,
@@ -17,10 +20,14 @@ use openssl::{
     },
 };
 use shared_errors::{Error, Result};
+use shared_types::remote_clone::{
+    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl,
+};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    process::Command,
+    path::Path,
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -634,4 +641,129 @@ fn invalid_ca_locations_are_explicit_errors() {
     assert!(matches!(fetch(&fixture, &Credentials::default()), Err(Error::Transport { .. })));
     assert_eq!(server.connections.load(Ordering::SeqCst), 1);
     assert!(server.observed().is_empty());
+}
+
+struct SharedCredentials(Arc<Credentials>);
+
+impl RepositoryCredentials for SharedCredentials {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
+        self.0.clone()
+    }
+}
+
+fn trusted_identity(directory: &Path) -> (X509, PKey<Private>) {
+    let (cert, key) = identity();
+    let ca = directory.join("ca.pem");
+    std::fs::write(&ca, cert.to_pem().unwrap()).unwrap();
+    unsafe { git2::opts::set_ssl_cert_file(&ca) }.unwrap();
+    (cert, key)
+}
+
+fn clone_from(url: &str, destination: &Path, source: &Arc<Credentials>) -> CloneCompletion {
+    CloneProcess::new(
+        CloneUrl::try_from(url.to_owned()).unwrap(),
+        CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
+        CloneCredentialMode::HostCredentials,
+        CloneDepthMode::Full,
+        Arc::new(SharedCredentials(Arc::clone(source))),
+    )
+    .run(|_| {})
+    .unwrap()
+}
+
+fn upload_pack(repository: &Path, advertise: bool, input: &[u8]) -> Vec<u8> {
+    let mut command = Command::new("git");
+    command.args(["upload-pack", "--stateless-rpc"]);
+    if advertise {
+        command.arg("--advertise-refs");
+    }
+    let mut child =
+        command.arg(repository).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    output.stdout
+}
+
+fn authenticated_upload_pack(repository: &Path) -> Reply {
+    let repository = repository.to_path_buf();
+    let unauthorized = challenge();
+    Box::new(move |request| {
+        if !authenticated(request) {
+            return unauthorized(request);
+        }
+        let head = request.windows(4).position(|window| window == b"\r\n\r\n").unwrap();
+        if request.starts_with(b"GET ") {
+            let mut body = packet(b"# service=git-upload-pack\n");
+            body.extend(b"0000");
+            body.extend(upload_pack(&repository, true, b""));
+            return response(
+                "200 OK",
+                "Content-Type: application/x-git-upload-pack-advertisement\r\n",
+                &body,
+            );
+        }
+        response(
+            "200 OK",
+            "Content-Type: application/x-git-upload-pack-result\r\n",
+            &upload_pack(&repository, false, &request[head + 4..]),
+        )
+    })
+}
+
+// see NGG-2705
+#[test]
+fn an_https_clone_authenticates_and_keeps_the_credential_off_disk() {
+    if !ca_case_is_child("an_https_clone_authenticates_and_keeps_the_credential_off_disk") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (cert, key) = trusted_identity(root.path());
+    let fixture = BareRemoteFixture::new("tls-clone");
+    let head = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let replies = (0..8).map(|_| authenticated_upload_pack(fixture.remote.path())).collect();
+    let server = Server::new(&cert, &key, replies);
+    let destination = root.path().join("cloned");
+    let source = Arc::new(Credentials::default());
+
+    let completion = clone_from(&server.url(), &destination, &source);
+
+    let CloneCompletion::Succeeded { head_oid, checkout_failure: None, .. } = completion else {
+        panic!("unexpected completion {completion:?}");
+    };
+    assert_eq!(head_oid, Some(head.to_string()));
+    assert!(destination.join(TRACKED_FILE).is_file());
+    assert_eq!(source.0.load(Ordering::SeqCst), 1);
+    let requests = server.observed();
+    assert!(requests.len() >= 3);
+    assert!(!authenticated(&requests[0]));
+    let config = std::fs::read_to_string(destination.join(".git/config")).unwrap();
+    assert!(config.contains(&server.url()));
+    assert!(!config.contains(TOKEN));
+}
+
+// see NGG-2705
+#[test]
+fn an_https_clone_refuses_a_redirect_and_leaves_nothing_behind() {
+    if !ca_case_is_child("an_https_clone_refuses_a_redirect_and_leaves_nothing_behind") {
+        return;
+    }
+    let trust = tempfile::tempdir().unwrap();
+    let (cert, key) = trusted_identity(trust.path());
+    let parent = tempfile::tempdir().unwrap();
+    let sink = Server::new(&cert, &key, vec![]);
+    let target = format!("{}/info/refs?service=git-upload-pack", sink.url());
+    let server = Server::new(&cert, &key, vec![challenge(), redirect(target)]);
+    let source = Arc::new(Credentials::default());
+
+    let completion = clone_from(&server.url(), &parent.path().join("cloned"), &source);
+
+    let CloneCompletion::Failed { detail: Some(detail), .. } = completion else {
+        panic!("unexpected completion {completion:?}");
+    };
+    assert!(!detail.as_str().contains(TOKEN));
+    assert_eq!(server.observed().len(), 2);
+    assert_eq!(source.0.load(Ordering::SeqCst), 1);
+    assert_eq!(sink.connections.load(Ordering::SeqCst), 0);
+    assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
 }

@@ -81,6 +81,7 @@ fn succeeded(path: &str) -> Result<CloneJobUpdate> {
     Ok(CloneJobUpdate::Finished(CloneCompletion::Succeeded {
         head_oid: Some("a".repeat(HEAD_OID_HEX_DIGITS)),
         destination: destination(path)?,
+        checkout_failure: None,
     }))
 }
 

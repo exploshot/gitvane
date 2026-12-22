@@ -475,7 +475,7 @@ impl DashboardSession {
             Ok(data_dir) => data_dir,
             Err(error) => return CredentialSettlement { result: Err(error), warning: None },
         };
-        let source = credentials.for_repository(&path);
+        let source = credentials.for_repository(&path, Arc::default());
         let result = execute_guarded_transport(
             Arc::clone(&self.scope),
             &self.scheduler,

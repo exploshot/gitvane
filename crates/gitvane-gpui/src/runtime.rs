@@ -867,8 +867,9 @@ impl DashboardRuntime {
     }
 
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        let clones =
-            LocalClones::new(LocalCloneRegistry::new(session.repository_scope()), session.store());
+        let registry =
+            LocalCloneRegistry::new(session.repository_scope(), Arc::new(GitConfigCredentials));
+        let clones = LocalClones::new(registry, session.store());
         Self::new(
             handle,
             session.service().clone(),

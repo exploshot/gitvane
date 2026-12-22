@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::identity::AccountScope;
@@ -116,7 +117,11 @@ impl SubmissionProvider for LinkedSubmissionProvider {
 pub struct SingleSourceCredentials(pub Arc<dyn git_engine::CredentialSource>);
 
 impl git_engine::RepositoryCredentials for SingleSourceCredentials {
-    fn for_repository(&self, _repository: &Path) -> Arc<dyn git_engine::CredentialSource> {
+    fn for_repository(
+        &self,
+        _repository: &Path,
+        _: Arc<AtomicBool>,
+    ) -> Arc<dyn git_engine::CredentialSource> {
         Arc::clone(&self.0)
     }
 }

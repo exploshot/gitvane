@@ -744,7 +744,7 @@ pub(crate) fn insight_failure(error: &Failure) -> Option<InsightUnavailability> 
         Failure::PushUpstream { source }
         | Failure::PartialActions { source, .. }
         | Failure::MicroVmRefused { source, .. } => insight_failure(source),
-        Failure::Clone { .. } | Failure::CloneCancelled => None,
+        Failure::Clone { .. } | Failure::CloneCheckout { .. } | Failure::CloneCancelled => None,
     }
 }
 

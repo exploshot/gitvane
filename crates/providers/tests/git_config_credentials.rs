@@ -2,8 +2,9 @@
 
 use git_engine::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
+    RepositoryCredentials,
 };
-use providers::git_config_credentials::GitConfigCredentialSource;
+use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -231,22 +232,19 @@ fn cancelled_operation_terminates_noninteractive_fill() {
         &format!("#!/bin/sh\nprintf entered > '{}'\nsleep 30\n", entered.display()),
     );
     configure_helper(&repository, &script);
-    let source = std::sync::Arc::new(GitConfigCredentialSource::with_interaction(
-        repository.workdir().unwrap().to_path_buf(),
-        false,
-    ));
-    let guard = source.operation_guard();
-    let worker_source = std::sync::Arc::clone(&source);
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let source = GitConfigCredentials
+        .for_repository(repository.workdir().unwrap(), std::sync::Arc::clone(&cancelled));
     let (result_sender, result_receiver) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        result_sender.send(worker_source.credential(&request())).unwrap();
+        result_sender.send(source.credential(&request())).unwrap();
     });
     let deadline = Instant::now() + HELPER_START_HANG_GUARD;
     while !entered.exists() {
         assert!(Instant::now() < deadline, "credential helper did not start");
         std::thread::yield_now();
     }
-    drop(guard);
+    cancelled.store(true, std::sync::atomic::Ordering::Release);
     let result = result_receiver.recv_timeout(HELPER_CANCEL_HANG_GUARD).unwrap();
     assert!(matches!(
         result,

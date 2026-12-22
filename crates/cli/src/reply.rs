@@ -40,6 +40,8 @@ const CLONE_FAILURE_CODE: &str = "remote_clone";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
 const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
     then gv rebase continue, skip or abort";
+const CLONE_CHECKOUT_MESSAGE: &str =
+    "the repository was cloned, but its files could not be checked out; retry the checkout in";
 const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
 
 pub fn settle_live<T>(
@@ -93,6 +95,7 @@ pub enum Failure {
     PartialActions { source: Box<Failure>, actions: String },
     MicroVmRefused { source: Box<Failure>, refusal: MicroVmRefusal },
     Clone { failure: CloneFailure, detail: Option<String> },
+    CloneCheckout { destination: String, detail: Option<String> },
     CloneCancelled,
 }
 
@@ -178,7 +181,9 @@ impl Failure {
             Self::Clone { failure: CloneFailure::DestinationRefused, .. } => {
                 Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }.code()
             }
-            Self::Clone { .. } | Self::CloneCancelled => CLONE_FAILURE_CODE,
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => {
+                CLONE_FAILURE_CODE
+            }
         }
     }
 
@@ -202,6 +207,7 @@ impl Failure {
                 CloneFailure::HostUnreachable => ErrorClass::Transport,
                 CloneFailure::GitFailed => ErrorClass::Internal,
             },
+            Self::CloneCheckout { .. } => ErrorClass::Internal,
             Self::CloneCancelled => ErrorClass::Refused,
         }
     }
@@ -229,6 +235,10 @@ impl Failure {
                 Some(detail) => format!("local clone {failure:?}: {detail}"),
                 None => format!("local clone {failure:?}"),
             },
+            Self::CloneCheckout { destination, detail } => match detail {
+                Some(detail) => format!("{CLONE_CHECKOUT_MESSAGE} {destination}: {detail}"),
+                None => format!("{CLONE_CHECKOUT_MESSAGE} {destination}"),
+            },
             Self::CloneCancelled => CLONE_CANCELLED_MESSAGE.to_owned(),
         }
     }
@@ -249,7 +259,9 @@ impl Failure {
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
             Self::MicroVmRefused { source, .. } => source.exit_code(),
-            Self::Clone { .. } | Self::CloneCancelled => exit_code(self.class()),
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => {
+                exit_code(self.class())
+            }
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -269,7 +281,7 @@ impl Failure {
             Self::PushUpstream { source } => source.warning(),
             Self::PartialActions { source, .. } => source.warning(),
             Self::MicroVmRefused { source, .. } => source.warning(),
-            Self::Clone { .. } | Self::CloneCancelled => None,
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
         }
     }
 
@@ -280,7 +292,7 @@ impl Failure {
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
             Self::MicroVmRefused { source, .. } => source.git_output(),
-            Self::Clone { .. } | Self::CloneCancelled => None,
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
             _ => None,
         }
     }
@@ -296,9 +308,11 @@ impl Failure {
             Self::PushUpstream { source } | Self::PartialActions { source, .. } => {
                 source.micro_vm_refusal()
             }
-            Self::Remote { .. } | Self::Host { .. } | Self::Clone { .. } | Self::CloneCancelled => {
-                None
-            }
+            Self::Remote { .. }
+            | Self::Host { .. }
+            | Self::Clone { .. }
+            | Self::CloneCheckout { .. }
+            | Self::CloneCancelled => None,
         }
     }
 

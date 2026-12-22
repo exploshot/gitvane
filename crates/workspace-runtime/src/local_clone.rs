@@ -32,8 +32,11 @@ pub struct LocalCloneRegistry {
 }
 
 impl LocalCloneRegistry {
-    pub fn new(scope: Arc<RepositoryScope>) -> Self {
-        Self { jobs: Arc::new(CloneJobRegistry::new()), scope }
+    pub fn new(
+        scope: Arc<RepositoryScope>,
+        credentials: Arc<dyn git_engine::RepositoryCredentials>,
+    ) -> Self {
+        Self { jobs: Arc::new(CloneJobRegistry::new(credentials)), scope }
     }
 
     pub fn start(

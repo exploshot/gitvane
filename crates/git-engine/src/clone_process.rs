@@ -1,7 +1,6 @@
-use std::ffi::{CStr, CString, OsStr, OsString};
+use std::ffi::{CStr, CString, OsString};
 use std::io::Read;
-use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
@@ -11,12 +10,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crate::GitEnvironmentPolicy;
-use crate::credentials::SshTransport;
+use crate::credentials::{RemoteIntent, RepositoryCredentials};
 use crate::git_environment::spawn_error;
-use crate::remotes::{SshContext, SshSession, is_ssh};
+use crate::remotes::{RemoteSession, SshContext, fetch_url, is_filesystem_url};
 use crate::repository::git_err;
 use git2::build::{CheckoutBuilder, RepoBuilder};
-use git2::{ErrorCode, FetchOptions, RemoteCallbacks};
+use git2::{ErrorCode, FetchOptions, Remote, RemoteRedirect, Repository};
 use rustix::fs::{
     AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, statat, unlinkat,
 };
@@ -26,27 +25,15 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, geteuid, kill_process};
 use shared_errors::{Error, RemoteCloneRefusal, Result, TransportCause};
 use shared_types::remote_clone::{
-    CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
-    CloneProgressUpdate, CloneStage, CloneTransport, CloneUrl,
+    CloneCheckoutFailure, CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination,
+    CloneFailure, CloneProgressUpdate, CloneStage, CloneUrl,
 };
 use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText};
 use shared_types::text_safety::is_bidi_control;
 
 pub const GIT_PROGRAM: &str = "git";
 
-const STDERR_FAILURE_MARKERS: [(&str, CloneFailure); 9] = [
-    ("already exists and is not an empty directory", CloneFailure::DestinationConflict),
-    ("permission denied", CloneFailure::AuthenticationRejected),
-    ("authentication failed", CloneFailure::AuthenticationRejected),
-    ("could not read username", CloneFailure::AuthenticationRejected),
-    ("could not read password", CloneFailure::AuthenticationRejected),
-    ("could not resolve host", CloneFailure::HostUnreachable),
-    ("connection refused", CloneFailure::HostUnreachable),
-    ("connection timed out", CloneFailure::HostUnreachable),
-    ("ssh: connect to host", CloneFailure::HostUnreachable),
-];
-
-const STAGE_LABELS: [(&str, CloneStage); 7] = [
+const STAGE_LABELS: [(&str, CloneStage); 8] = [
     ("enumerating objects", CloneStage::Counting),
     ("counting objects", CloneStage::Counting),
     ("compressing objects", CloneStage::Compressing),
@@ -54,16 +41,15 @@ const STAGE_LABELS: [(&str, CloneStage); 7] = [
     ("resolving deltas", CloneStage::Resolving),
     ("updating files", CloneStage::CheckingOut),
     ("checking out files", CloneStage::CheckingOut),
+    ("filtering content", CloneStage::CheckingOut),
 ];
 
-const CLONE_SUBCOMMAND: &str = "clone";
 const PROGRESS_FLAG: &str = "--progress";
-const CHECKOUT_ARGUMENTS: [&str; 4] = ["checkout", "--force", PROGRESS_FLAG, "HEAD"];
-const SSH_CLONE_OPERATION: &str = "remote_clone_ssh";
+const LOCAL_TRANSFER_ARGUMENTS: [&str; 3] = ["clone", "--no-checkout", PROGRESS_FLAG];
+const SHALLOW_TRANSFER_ARGUMENTS: [&str; 2] = ["--depth", "1"];
+const CHECKOUT_ARGUMENTS: [&str; 6] =
+    ["--git-dir=.git", "--work-tree=.", "checkout", "--force", PROGRESS_FLAG, "HEAD"];
 const SHALLOW_TRANSFER_DEPTH: i32 = 1;
-const URL_REWRITE_PREFIX: &str = "url.";
-const URL_REWRITE_SUFFIX: &str = ".insteadof";
-const URL_REWRITE_GLOB: &str = "url\\..*\\.insteadof";
 const ARGUMENT_TERMINATOR: &str = "--";
 
 const PATH_VARIABLE: &str = "PATH";
@@ -95,10 +81,11 @@ const STAGING_CREATE_ATTEMPTS: usize = 16;
 const STAGING_PREFIX: &str = ".gitvane-clone-";
 
 const READER_THREAD_NAME: &str = "gitvane-clone-progress";
-const CLONE_OPERATION: &str = "remote_clone_spawn";
+const CLONE_OPERATION: &str = "remote_clone";
 const CLEANUP_OPERATION: &str = "remote_clone_cleanup";
 const MISSING_ENVIRONMENT_DETAIL: &str =
     "the daemon environment provides neither PATH nor HOME for host credentials";
+const CANCELLED_DETAIL: &str = "the clone was cancelled";
 const MISSING_PIPE_DETAIL: &str = "the clone child exposed no stderr pipe";
 const REMOVAL_DEPTH_DETAIL: &str = "the partial clone destination is nested beyond the sweep limit";
 
@@ -162,12 +149,12 @@ impl CloneCancelHandle {
     }
 }
 
-#[derive(Debug)]
 pub struct CloneProcess {
     url: CloneUrl,
     destination: CloneDestination,
     credential_mode: CloneCredentialMode,
     depth_mode: CloneDepthMode,
+    credentials: Arc<dyn RepositoryCredentials>,
     cancel: CloneCancelHandle,
 }
 
@@ -177,8 +164,10 @@ impl CloneProcess {
         destination: CloneDestination,
         credential_mode: CloneCredentialMode,
         depth_mode: CloneDepthMode,
+        credentials: Arc<dyn RepositoryCredentials>,
     ) -> Self {
-        Self { url, destination, credential_mode, depth_mode, cancel: CloneCancelHandle::new() }
+        let cancel = CloneCancelHandle::new();
+        Self { url, destination, credential_mode, depth_mode, credentials, cancel }
     }
 
     pub fn cancel_handle(&self) -> CloneCancelHandle {
@@ -203,278 +192,186 @@ impl CloneProcess {
         guard: impl FnOnce(&CloneDestination, &OwnedFd) -> Result<G>,
     ) -> Result<CloneCompletion> {
         supported_credential_mode(self.credential_mode)?;
-        let depth_arguments = depth_arguments(self.depth_mode)?;
         let parent = open_destination_parent(&self.destination)?;
         let segment = destination_segment(&self.destination)?;
-        let spawn_guard = guard(&self.destination, &parent)?;
+        let parent_guard = guard(&self.destination, &parent)?;
         match statat(&parent, &segment, AtFlags::SYMLINK_NOFOLLOW) {
             Err(Errno::NOENT) => {}
             Ok(_) => return Err(invalid_destination()),
             Err(error) => return Err(spawn_refusal(error.to_string())),
         }
         let environment = scrubbed_environment()?;
-        let ssh_source = ssh_source(&self.url)?;
-
         let (staging_name, staging) = create_staging_directory(&parent)?;
-        let mut spawn_guard = Some(spawn_guard);
+        drop(parent_guard);
         on_progress(CloneProgressUpdate {
             stage: CloneStage::Starting,
             completed_units: STARTING_UNITS,
             total_units: None,
         });
-        let mut command = Command::new(GIT_PROGRAM);
-        let working_directory = match &ssh_source {
-            None => {
-                command.arg(CLONE_SUBCOMMAND).arg(PROGRESS_FLAG);
-                for argument in depth_arguments {
-                    command.arg(argument);
-                }
-                command.arg(ARGUMENT_TERMINATOR).arg(self.url.as_str());
-                command.arg(staging_name.to_string_lossy().as_ref());
-                &parent
-            }
-            Some(url) => {
-                drop(spawn_guard.take());
-                let path = Path::new(self.destination.parent())
-                    .join(OsStr::from_bytes(staging_name.to_bytes()));
-                let transferred = transfer_over_ssh(
-                    url,
-                    self.url.as_str(),
-                    &path,
-                    self.depth_mode,
-                    &self.cancel,
-                    on_progress,
-                )
-                .and_then(|head| {
-                    let named = openat(&parent, &staging_name, DIRECTORY_FLAGS, Mode::empty())
-                        .map_err(cleanup_errno)?;
-                    ensure_same_directory(&named, &staging)?;
-                    Ok(head)
-                });
-                match transferred {
-                    Ok(TransferredHead::Born) => {}
-                    Ok(TransferredHead::Unborn) => {
-                        return self.promote(&parent, &staging_name, &staging, &segment);
-                    }
-                    Err(error) => {
-                        let mut detail = error.to_string();
-                        if let Err(fault) =
-                            remove_staging_directory(&parent, &staging_name, &staging)
-                        {
-                            push_detail(&mut detail, &fault.to_string());
-                        }
-                        if self.cancel.is_cancelled() {
-                            return Ok(CloneCompletion::Cancelled);
-                        }
-                        return Ok(CloneCompletion::Failed {
-                            failure: transfer_failure(&error),
-                            detail: failure_detail(&detail),
-                        });
-                    }
-                }
-                command.args(CHECKOUT_ARGUMENTS);
-                &staging
-            }
-        };
-        let spawn_parent = match working_directory.as_fd().try_clone_to_owned() {
-            Ok(spawn_parent) => spawn_parent,
+        let transferred =
+            self.transfer(&parent, &staging_name, &staging, &environment, on_progress);
+        let head_oid = match transferred {
+            Ok(head_oid) => head_oid,
             Err(error) => {
-                remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(error.to_string()));
+                let removed = remove_staging_directory(&parent, &staging_name, &staging);
+                if self.cancel.is_cancelled() {
+                    return removed.map(|()| CloneCompletion::Cancelled);
+                }
+                let failure = transfer_failure(&error);
+                let mut detail = failure_reason(error);
+                if let Err(fault) = removed {
+                    push_detail(&mut detail, &fault.to_string());
+                }
+                return Ok(CloneCompletion::Failed { failure, detail: failure_detail(&detail) });
             }
         };
-        unsafe {
-            command.pre_exec(move || {
-                rustix::process::fchdir(&spawn_parent).map_err(std::io::Error::from)
+        let checked_out = match &head_oid {
+            Some(_) => {
+                run_git(&CHECKOUT_ARGUMENTS, &staging, &environment, &self.cancel, on_progress)
+            }
+            None => Ok(()),
+        };
+        let checkout_failure = match checked_out {
+            Ok(()) => None,
+            Err(_) if self.cancel.is_cancelled() => {
+                return remove_staging_directory(&parent, &staging_name, &staging)
+                    .map(|()| CloneCompletion::Cancelled);
+            }
+            Err(error) => {
+                Some(CloneCheckoutFailure { detail: failure_detail(&failure_reason(error)) })
+            }
+        };
+        if let Err(error) = promote_staging(&parent, &staging_name, &segment) {
+            remove_staging_directory(&parent, &staging_name, &staging)?;
+            return Err(match error {
+                Errno::EXIST => invalid_destination(),
+                error => spawn_refusal(error.to_string()),
             });
         }
-        command.env_clear();
-        for (name, value) in environment {
-            command.env(name, value);
-        }
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_error(CLONE_OPERATION, &error));
-            }
-        };
-        drop(spawn_guard.take());
-
-        let stderr = match child.stderr.take() {
-            Some(stderr) => stderr,
-            None => {
-                let outcome = terminate(&mut child)
-                    .map_err(|error| spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({error})")))?;
-                remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({outcome})")));
-            }
-        };
-
-        let (sender, receiver) = channel();
-        let reader = std::thread::Builder::new()
-            .name(READER_THREAD_NAME.to_owned())
-            .spawn(move || read_progress(stderr, &sender));
-        let _reader = match reader {
-            Ok(handle) => handle,
-            Err(error) => {
-                let outcome = terminate(&mut child)
-                    .map_err(|fault| spawn_refusal(format!("{error} ({fault})")))?;
-                remove_staging_directory(&parent, &staging_name, &staging)?;
-                return Err(spawn_refusal(format!("{error} ({outcome})")));
-            }
-        };
-
-        let mut excerpt = String::new();
-        let driven = match drive(&mut child, &receiver, &self.cancel, on_progress, &mut excerpt) {
-            Ok(driven) => driven,
-            Err(error) => {
-                terminate(&mut child).map_err(|fault| spawn_refusal(format!("{error} {fault}")))?;
-                let mut detail = error.to_string();
-                if let Err(fault) = remove_staging_directory(&parent, &staging_name, &staging) {
-                    push_detail(&mut detail, &fault.to_string());
-                }
-                return Ok(CloneCompletion::Failed {
-                    failure: CloneFailure::GitFailed,
-                    detail: failure_detail(&detail),
-                });
-            }
-        };
-
-        match driven {
-            Driven::Cancelled => remove_staging_directory(&parent, &staging_name, &staging)
-                .map(|()| CloneCompletion::Cancelled),
-            Driven::Exited(status) if status.success() => {
-                self.promote(&parent, &staging_name, &staging, &segment)
-            }
-            Driven::Exited(_) => {
-                let failure = classify_clone_failure(&excerpt);
-                let mut detail = excerpt;
-                if let Err(fault) = remove_staging_directory(&parent, &staging_name, &staging) {
-                    push_detail(&mut detail, &fault.to_string());
-                }
-                Ok(CloneCompletion::Failed { failure, detail: failure_detail(&detail) })
-            }
-        }
+        Ok(CloneCompletion::Succeeded { head_oid, destination: self.destination, checkout_failure })
     }
 
-    fn promote(
-        self,
+    fn transfer(
+        &self,
         parent: &OwnedFd,
         staging_name: &CStr,
         staging: &OwnedFd,
-        segment: &CStr,
-    ) -> Result<CloneCompletion> {
-        match promote_staging(parent, staging_name, segment) {
-            Ok(()) => Ok(CloneCompletion::Succeeded {
-                head_oid: cloned_head_oid(self.destination.as_str()),
-                destination: self.destination,
-            }),
-            Err(error) => {
-                remove_staging_directory(parent, staging_name, staging)?;
-                if error == Errno::EXIST {
-                    Err(invalid_destination())
-                } else {
-                    Err(spawn_refusal(error.to_string()))
-                }
+        environment: &[(&'static str, OsString)],
+        on_progress: &mut impl FnMut(CloneProgressUpdate),
+    ) -> Result<Option<String>> {
+        let failed = |error| git_err(CLONE_OPERATION, error);
+        let name = staging_name.to_string_lossy();
+        let path = Path::new(self.destination.parent()).join(&*name);
+        let remote = Remote::create_detached(self.url.as_str()).map_err(failed)?;
+        let repository = if is_filesystem_url(fetch_url(&remote)?) {
+            let mut arguments = LOCAL_TRANSFER_ARGUMENTS.to_vec();
+            if self.depth_mode == CloneDepthMode::Shallow {
+                arguments.extend(SHALLOW_TRANSFER_ARGUMENTS);
             }
-        }
-    }
-}
-
-enum TransferredHead {
-    Born,
-    Unborn,
-}
-
-fn ssh_source(url: &CloneUrl) -> Result<Option<String>> {
-    if url.transport() == CloneTransport::Local {
-        return Ok(None);
-    }
-    let rewritten = rewritten_by_user_config(url.as_str())?;
-    Ok(is_ssh(&rewritten)?.then_some(rewritten))
-}
-
-fn rewritten_by_user_config(url: &str) -> Result<String> {
-    let failed = |error| git_err(SSH_CLONE_OPERATION, error);
-    let config = git2::Config::open_default().map_err(failed)?;
-    let mut entries = config.entries(Some(URL_REWRITE_GLOB)).map_err(failed)?;
-    let mut longest: Option<(usize, String)> = None;
-    while let Some(entry) = entries.next() {
-        let entry = entry.map_err(failed)?;
-        let prefix = entry.value().map_err(failed)?;
-        let base = entry
-            .name()
-            .map_err(failed)?
-            .strip_prefix(URL_REWRITE_PREFIX)
-            .and_then(|name| name.strip_suffix(URL_REWRITE_SUFFIX));
-        let (Some(base), Some(rest)) = (base, url.strip_prefix(prefix)) else {
-            continue;
+            arguments.extend([ARGUMENT_TERMINATOR, self.url.as_str(), &*name]);
+            run_git(&arguments, parent, environment, &self.cancel, on_progress)?;
+            Repository::open(&path).map_err(failed)?
+        } else {
+            self.transfer_over_network(&remote, &path, on_progress)?
         };
-        if longest.as_ref().is_none_or(|(length, _)| prefix.len() > *length) {
-            longest = Some((prefix.len(), format!("{base}{rest}")));
+        let named =
+            openat(parent, staging_name, DIRECTORY_FLAGS, Mode::empty()).map_err(cleanup_errno)?;
+        ensure_same_directory(&named, staging)?;
+        match repository.head() {
+            Ok(head) => Ok(Some(head.peel_to_commit().map_err(failed)?.id().to_string())),
+            Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(None),
+            Err(error) => Err(failed(error)),
         }
     }
-    Ok(match longest {
-        Some((_, rewritten)) => rewritten,
-        None => url.to_owned(),
-    })
+
+    fn transfer_over_network(
+        &self,
+        remote: &Remote<'_>,
+        path: &Path,
+        on_progress: &mut impl FnMut(CloneProgressUpdate),
+    ) -> Result<Repository> {
+        let source = self.credentials.for_repository(path, Arc::clone(&self.cancel.0));
+        let cancelled = || self.cancel.is_cancelled();
+        let context = SshContext {
+            cancelled: Some(&cancelled),
+            ..SshContext::detached(GitEnvironmentPolicy::ScrubInherited)
+        };
+        let session =
+            RemoteSession::open(fetch_url(remote)?, source.as_ref(), RemoteIntent::Fetch, context)?;
+        let (mut callbacks, proxy) = session.connection_options(remote, RemoteIntent::Fetch)?;
+        let mut last_stage = None;
+        let mut last_emitted = Instant::now();
+        callbacks.transfer_progress(move |progress| {
+            let update = transfer_update(&progress);
+            let now = Instant::now();
+            if should_emit(&update, false, last_stage, last_emitted, now) {
+                last_stage = Some(update.stage);
+                last_emitted = now;
+                on_progress(update);
+            }
+            !self.cancel.is_cancelled()
+        });
+        callbacks.sideband_progress(|_| !self.cancel.is_cancelled());
+        let mut options = FetchOptions::new();
+        options.remote_callbacks(callbacks).proxy_options(proxy);
+        options.follow_redirects(RemoteRedirect::None);
+        if self.depth_mode == CloneDepthMode::Shallow {
+            options.depth(SHALLOW_TRANSFER_DEPTH);
+        }
+        let mut checkout = CheckoutBuilder::new();
+        checkout.dry_run();
+        let repository = RepoBuilder::new()
+            .fetch_options(options)
+            .with_checkout(checkout)
+            .clone(self.url.as_str(), path)
+            .map_err(|error| session.error(CLONE_OPERATION, error))?;
+        session.authenticated()?;
+        Ok(repository)
+    }
 }
 
-fn transfer_over_ssh(
-    url: &str,
-    origin: &str,
-    staging: &Path,
-    depth: CloneDepthMode,
+fn run_git(
+    arguments: &[&str],
+    directory: &OwnedFd,
+    environment: &[(&'static str, OsString)],
     cancel: &CloneCancelHandle,
     on_progress: &mut impl FnMut(CloneProgressUpdate),
-) -> Result<TransferredHead> {
-    let cancelled = || cancel.is_cancelled();
-    let context = SshContext {
-        cancelled: Some(&cancelled),
-        ..SshContext::detached(GitEnvironmentPolicy::ScrubInherited)
-    };
-    let session = SshSession::with_policy(url, SshTransport::UserConfig, false, context)?;
-    let mut callbacks = RemoteCallbacks::new();
-    callbacks.ssh_exec(session.exec());
-    let mut last_stage = None;
-    let mut last_emitted = Instant::now();
-    callbacks.transfer_progress(move |progress| {
-        let update = transfer_update(&progress);
-        let now = Instant::now();
-        if should_emit(&update, false, last_stage, last_emitted, now) {
-            last_stage = Some(update.stage);
-            last_emitted = now;
-            on_progress(update);
-        }
-        !cancel.is_cancelled()
-    });
-    let mut options = FetchOptions::new();
-    options.remote_callbacks(callbacks);
-    if depth == CloneDepthMode::Shallow {
-        options.depth(SHALLOW_TRANSFER_DEPTH);
+) -> Result<()> {
+    let working_directory =
+        directory.try_clone().map_err(|error| spawn_refusal(error.to_string()))?;
+    let mut command = Command::new(GIT_PROGRAM);
+    command.args(arguments).env_clear().envs(environment.iter().cloned());
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    unsafe {
+        command.pre_exec(move || {
+            rustix::process::fchdir(&working_directory).map_err(std::io::Error::from)
+        });
     }
-    let mut checkout = CheckoutBuilder::new();
-    checkout.dry_run();
-    let cloned =
-        RepoBuilder::new().fetch_options(options).with_checkout(checkout).clone(origin, staging);
-    session.release()?;
-    let repository = match cloned {
-        Ok(repository) => repository,
+    let mut child = command.spawn().map_err(|error| spawn_error(CLONE_OPERATION, &error))?;
+    let mut excerpt = String::new();
+    let driven = match start_reader(&mut child) {
+        Ok(receiver) => drive(&mut child, &receiver, cancel, on_progress, &mut excerpt),
+        Err(error) => Err(error),
+    };
+    match driven {
+        Ok(Driven::Exited(status)) if status.success() => Ok(()),
+        Ok(Driven::Exited(_)) => Err(spawn_refusal(excerpt)),
+        Ok(Driven::Cancelled) => Err(spawn_refusal(CANCELLED_DETAIL)),
         Err(error) => {
-            return Err(match session.failure(SSH_CLONE_OPERATION, url) {
-                Some(failure) => failure,
-                None => git_err(SSH_CLONE_OPERATION, error),
-            });
+            let outcome = terminate(&mut child)
+                .map_err(|fault| spawn_refusal(format!("{error} ({fault})")))?;
+            Err(spawn_refusal(format!("{error} ({outcome})")))
         }
-    };
-    match repository.head() {
-        Ok(_) => Ok(TransferredHead::Born),
-        Err(error) if error.code() == ErrorCode::UnbornBranch => Ok(TransferredHead::Unborn),
-        Err(error) => Err(git_err(SSH_CLONE_OPERATION, error)),
     }
+}
+
+fn start_reader(child: &mut Child) -> std::io::Result<Receiver<ReaderEvent>> {
+    let stderr = child.stderr.take().ok_or_else(|| std::io::Error::other(MISSING_PIPE_DETAIL))?;
+    let (sender, receiver) = channel();
+    std::thread::Builder::new()
+        .name(READER_THREAD_NAME.to_owned())
+        .spawn(move || read_progress(stderr, &sender))?;
+    Ok(receiver)
 }
 
 fn transfer_update(progress: &git2::Progress<'_>) -> CloneProgressUpdate {
@@ -493,7 +390,9 @@ fn transfer_update(progress: &git2::Progress<'_>) -> CloneProgressUpdate {
 
 fn transfer_failure(error: &Error) -> CloneFailure {
     match error {
-        Error::Authentication { .. } => CloneFailure::AuthenticationRejected,
+        Error::Authentication { .. } | Error::MissingCredential { .. } => {
+            CloneFailure::AuthenticationRejected
+        }
         Error::Transport {
             cause:
                 TransportCause::Dns
@@ -506,14 +405,11 @@ fn transfer_failure(error: &Error) -> CloneFailure {
     }
 }
 
-fn classify_clone_failure(stderr_excerpt: &str) -> CloneFailure {
-    let lowered = stderr_excerpt.to_ascii_lowercase();
-    for (marker, failure) in STDERR_FAILURE_MARKERS {
-        if lowered.contains(marker) {
-            return failure;
-        }
+fn failure_reason(error: Error) -> String {
+    match error {
+        Error::Git { detail, .. } => detail,
+        error => error.to_string(),
     }
-    CloneFailure::GitFailed
 }
 
 fn parse_clone_progress_record(record: &str) -> Option<CloneProgressUpdate> {
@@ -554,16 +450,6 @@ fn parse_units(tail: &str) -> Option<(u32, Option<u32>)> {
 fn supported_credential_mode(mode: CloneCredentialMode) -> Result<()> {
     match mode {
         CloneCredentialMode::HostCredentials => Ok(()),
-    }
-}
-
-const SHALLOW_DEPTH_OPTION: &str = "--depth";
-const SHALLOW_DEPTH_VALUE: &str = "1";
-
-fn depth_arguments(mode: CloneDepthMode) -> Result<Vec<&'static str>> {
-    match mode {
-        CloneDepthMode::Full => Ok(Vec::new()),
-        CloneDepthMode::Shallow => Ok(vec![SHALLOW_DEPTH_OPTION, SHALLOW_DEPTH_VALUE]),
     }
 }
 
@@ -707,13 +593,6 @@ fn directory_children(directory: &OwnedFd) -> Result<Vec<CString>> {
     Ok(children)
 }
 
-fn cloned_head_oid(destination: &str) -> Option<String> {
-    let repository = git2::Repository::open(destination).ok()?;
-    let head = repository.head().ok()?;
-    let commit = head.peel_to_commit().ok()?;
-    Some(commit.id().to_string())
-}
-
 enum ReaderEvent {
     Progress(CloneProgressUpdate),
     Excerpt(String),
@@ -834,19 +713,22 @@ fn read_progress(mut stderr: ChildStderr, events: &Sender<ReaderEvent>) {
             }
         };
         let text = String::from_utf8_lossy(&chunk[..read]);
-        append_excerpt(&mut excerpt, &text);
         for character in text.chars() {
             if character != CARRIAGE_RETURN && character != LINE_FEED {
                 if record.len() + character.len_utf8() > MAX_RECORD_BYTES {
+                    append_excerpt(&mut excerpt, &record);
                     overflowed = true;
                     record.clear();
-                    continue;
                 }
                 record.push(character);
                 continue;
             }
             let finished = record.contains(STAGE_DONE_MARKER);
             let parsed = if overflowed { None } else { parse_clone_progress_record(&record) };
+            if parsed.is_none() {
+                record.push(character);
+                append_excerpt(&mut excerpt, &record);
+            }
             record.clear();
             overflowed = false;
             let Some(update) = parsed else {
@@ -863,6 +745,7 @@ fn read_progress(mut stderr: ChildStderr, events: &Sender<ReaderEvent>) {
             }
         }
     }
+    append_excerpt(&mut excerpt, &record);
     let _undelivered = events.send(ReaderEvent::Excerpt(excerpt));
 }
 
@@ -885,7 +768,9 @@ fn append_excerpt(excerpt: &mut String, chunk: &str) {
         return;
     }
     let overflow = excerpt.len() - STDERR_EXCERPT_BYTES;
-    let boundary = match excerpt.char_indices().find(|(index, _)| *index >= overflow) {
+    let word_end =
+        |(index, character): &(usize, char)| *index >= overflow && character.is_whitespace();
+    let boundary = match excerpt.char_indices().find(word_end) {
         Some((index, _)) => index,
         None => excerpt.len(),
     };

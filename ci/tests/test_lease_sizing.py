@@ -99,7 +99,10 @@ class LeaseSizingTests(unittest.TestCase):
         body = method_body(source, 'gpuiMacosReleaseBinaryBody')
         self.assertIn('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)', body)
         self.assertNotIn('Promise.all', body)
-        self.assertLess(body.index('() => builder.sync()'), body.index('this.daemonMacosBuildBody('))
+        self.assertLess(body.index('() => builder.sync()'),
+                         body.index('for (const daemonTarget of MACOS_PACKAGE_DAEMON_TARGETS)'))
+        self.assertIn('this.macosDaemonBundleBody(', body)
+        self.assertIn('this.daemonBuildBody(', body)
 
     def test_release_targets_request_a_broker_lease_even_with_a_pinned_engine(self):
         source = (ROOT / 'Makefile').read_text()

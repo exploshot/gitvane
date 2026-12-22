@@ -646,20 +646,6 @@ impl SqlStore {
         })
     }
 
-    pub fn clear_preview_mapping(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
-        valid_identity(&identity)?;
-        let key = identity_key(&identity);
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            if let Some(record) = snapshot.get(&PREVIEW_MAPPINGS, &key)?
-                && record.value.generation == generation
-            {
-                writes.delete_if(&PREVIEW_MAPPINGS, &key, record.version)?;
-            }
-            Ok((writes, ()))
-        })
-    }
-
     pub fn read_preview_mapping(
         &self,
         repository_identity: String,

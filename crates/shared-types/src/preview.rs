@@ -7,10 +7,8 @@ use crate::repository_configuration::{
 };
 
 pub const PREVIEW_SCHEMA_VERSION: u16 = 1;
-pub const PREVIEW_ADAPTER_PROTOCOL_VERSION: u16 = 1;
-pub const MAX_PREVIEW_ADAPTER_MESSAGE_BYTES: usize = 8192;
+pub const MAX_PREVIEW_ADAPTER_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_PREVIEW_ADAPTER_INSTANCES: usize = 256;
-pub const MAX_PREVIEW_ADAPTER_ROUTES: usize = 64;
 pub const PREVIEW_OID_BYTES: usize = 40;
 pub const MAX_PREVIEW_ID_BYTES: usize = 256;
 pub const MAX_PREVIEW_PATH_BYTES: usize = 1024;
@@ -89,13 +87,6 @@ pub enum PreviewAdapterCapability {
     MultipleRoots,
 }
 
-pub const PREVIEW_ADAPTER_HOST_CAPABILITIES: [PreviewAdapterCapability; 4] = [
-    PreviewAdapterCapability::SourceMapping,
-    PreviewAdapterCapability::Focus,
-    PreviewAdapterCapability::Routes,
-    PreviewAdapterCapability::MultipleRoots,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PreviewAdapterBuildMode {
@@ -133,62 +124,6 @@ pub struct PreviewRenderedInstance {
 pub struct PreviewRouteCandidate {
     pub route: String,
     pub source: Option<PreviewSourceLocation>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PreviewAdapterMessage {
-    Handshake {
-        #[serde(rename = "protocolVersion")]
-        protocol_version: u16,
-        #[serde(rename = "adapterName")]
-        adapter_name: String,
-        #[serde(rename = "adapterVersion")]
-        adapter_version: String,
-        #[serde(rename = "buildMode")]
-        build_mode: PreviewAdapterBuildMode,
-        capabilities: Vec<PreviewAdapterCapability>,
-    },
-    Mounted(PreviewRenderedInstance),
-    Unmounted {
-        #[serde(rename = "instanceId")]
-        instance_id: String,
-    },
-    Reused(PreviewRenderedInstance),
-    Routes {
-        candidates: Vec<PreviewRouteCandidate>,
-    },
-    Error,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PreviewAdapterHostCommand {
-    Focus {
-        #[serde(rename = "instanceId")]
-        instance_id: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PreviewAdapterEnvelope {
-    pub session_id: String,
-    pub revision: String,
-    pub document_epoch: u64,
-    pub message: PreviewAdapterMessage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

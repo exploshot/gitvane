@@ -43,8 +43,8 @@ use crate::{
     LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, PlatformWebView, Point,
     Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene,
     ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task,
-    WebViewEventSender, WebViewFocusSender, WebViewUnavailable, Window, WindowControlArea, hash,
-    point, px, size,
+    WebViewEventSender, WebViewFocusSender, WebViewScript, WebViewUnavailable, Window,
+    WindowControlArea, hash, point, px, size,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -1459,6 +1459,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn open_web_view(
         &self,
         _port: u16,
+        _script: Option<&WebViewScript>,
         _events: WebViewEventSender,
         _focused: WebViewFocusSender,
     ) -> std::result::Result<Box<dyn PlatformWebView>, WebViewUnavailable> {

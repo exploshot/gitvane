@@ -12,6 +12,7 @@ use workspace_runtime::preview::{
     PreviewReview, PreviewReviewState, cleanup_pending, session_active,
 };
 
+use super::preview_components::PreviewStep;
 use crate::copy;
 
 const LOG_TAIL_LINES: usize = 40;
@@ -40,6 +41,7 @@ pub enum PreviewAction {
     Close,
     Show,
     Navigate(WebViewNavigation),
+    Locate(PreviewStep),
 }
 
 #[derive(Debug, Clone, Default)]

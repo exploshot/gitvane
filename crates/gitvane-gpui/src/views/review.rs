@@ -46,14 +46,14 @@ use crate::model::{
     CommentRef, CommentTarget, CommitCard, ComposerSurface, ConstellationSession,
     DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout, DraftComposer,
     DraftRecoveryAction, InspectionRequest, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
-    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
-    RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
-    canvas_centre, failure_detail, files_failure_reportable, node_file, ownership_window_start,
-    patch_download_name, prepare_files, read_files, refused, replay_held, split_status_diagnostics,
-    thread_slot,
+    OwnershipGapsModel, PreviewFile, PreviewRuntimeState, ProviderReviewModel,
+    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
+    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups,
+    ReviewIntent, ReviewMode, ReviewPanes, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitSide, StatusEffect, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    files_failure_reportable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, split_status_diagnostics, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -413,6 +413,7 @@ impl ReviewView {
     }
 
     fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
+        self.share_reviewed_files(cx);
         let generation = self.model.generation();
         let files = self.model.files_from(from);
         let visible = self.visible_files();
@@ -2015,6 +2016,7 @@ impl ReviewView {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
         }
+        self.share_reviewed_files(cx);
         if let Some(key) = &self.snapshot_key
             && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
         {
@@ -2863,9 +2865,27 @@ impl ReviewView {
         repository: Entity<RepositoryView>,
         cx: &mut Context<Self>,
     ) {
-        self.repository_watch = Some(cx.observe(&repository, |_, _, cx| cx.notify()));
+        self.repository_watch = Some(cx.observe(&repository, |view, repository, cx| {
+            if repository.read(cx).needs_reviewed_files(view.model.target().number) {
+                view.share_reviewed_files(cx);
+            }
+            cx.notify();
+        }));
         self.repository = Some(repository.downgrade());
+        self.share_reviewed_files(cx);
         cx.notify();
+    }
+
+    fn share_reviewed_files(&self, cx: &mut Context<Self>) {
+        let number = self.model.target().number;
+        if let Some(repository) = self.repository.as_ref().and_then(WeakEntity::upgrade)
+            && repository.read(cx).previews(number)
+        {
+            let files: Vec<PreviewFile> =
+                self.model.files().iter().map(PreviewFile::from).collect();
+            let selected = self.model.selected_file().map(PreviewFile::from);
+            repository.update(cx, |view, _| view.set_reviewed_files(files, selected));
+        }
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) {

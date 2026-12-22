@@ -1244,6 +1244,10 @@ impl ProviderReviewModel {
         self.files.get(self.selected?)
     }
 
+    pub fn files(&self) -> &[ProviderChangedFile] {
+        &self.files
+    }
+
     pub fn file_count(&self) -> usize {
         self.files.len()
     }

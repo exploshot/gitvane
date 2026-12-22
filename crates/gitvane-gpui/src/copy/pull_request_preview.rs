@@ -69,6 +69,17 @@ pub const PREVIEW_PAGE_REFUSED: &str =
     "The preview tried to open another address, a new window or a download. GitVane blocked it.";
 pub const PREVIEW_PAGE_UNSUPPORTED: &str =
     "The preview runs, but GitVane cannot show its page on this system yet.";
+pub const PREVIEW_PAGE_OUTDATED: &str = "GitVane can show the preview page on macOS 13.3 or later with the latest Safari update. This Mac runs an older version.";
+pub const PREVIEW_COMPONENTS_GROUP: &str = "pull-request-preview-components";
+pub const PREVIEW_COMPONENTS_FAILED: &str =
+    "The preview runs, but GitVane could not read the components of its page.";
+pub const PREVIEW_FILE_NEW: &str = "New in this pull request.";
+pub const PREVIEW_FILE_REMOVED: &str = "Removed in this pull request.";
+pub const PREVIEW_FILE_ABSENT: &str = "This file is not on the page shown.";
+pub const PREVIEW_FILE_WITHOUT_COMPONENT: &str = "This file has no component to show.";
+pub const PREVIEW_FILE_UNSUPPORTED: &str = "GitVane finds components only in development builds of React 18 or 19, Vue 3.4 or later, and Svelte 4 or 5.";
+pub const PREVIEW_FILE_PREVIOUS: &str = "Show the previous place of this file";
+pub const PREVIEW_FILE_NEXT: &str = "Show the next place of this file";
 pub const PREVIEW_PAGE_UNRESTRICTED: &str =
     "The preview page was not opened because its network access could not be restricted.";
 pub const PREVIEW_PAIR_REFUSED: &str = "Could not start the base and head previews together";
@@ -95,6 +106,14 @@ pub const PREVIEW_COMPARE_BASE_PREFIX: &str = "Base: ";
 pub const PREVIEW_COMPARE_HEAD_PREFIX: &str = "Head: ";
 pub const JOB_LOADING_PREVIEW_COMPARISON: &str = "Loading preview comparison";
 pub const PREVIEW_COMPARISON_FAILED: &str = "Could not load the preview comparison";
+
+pub fn preview_file_position(position: usize, total: usize) -> String {
+    format!("Place {position} of {total}")
+}
+
+pub fn preview_components_limited(limit: usize) -> String {
+    format!("The page has many components. GitVane read the first {limit}.")
+}
 
 pub fn preview_comparison_hidden(count: usize) -> String {
     format!("{count} more changed paths")

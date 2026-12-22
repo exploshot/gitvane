@@ -104,7 +104,9 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefS
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
-use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
+use shared_types::preview::{
+    PreviewAdapterSnapshot, PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable,
+};
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssuePage, ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
@@ -2243,14 +2245,31 @@ impl RepositoryRuntime {
         self.preview_operation(|_| (), move |service, _| preview_host::close(service, identity))
     }
 
-    pub fn preview_page_url(
+    pub fn preview_page_address(
         &self,
         identity: PreviewIdentity,
         generation: u64,
-    ) -> RuntimeFuture<Option<String>> {
+    ) -> RuntimeFuture<Option<(String, String)>> {
         self.preview_operation(
             |_| None,
-            move |service, _| preview_host::page_url(service, identity, generation),
+            move |service, _| preview_host::page_address(service, identity, generation),
+        )
+    }
+
+    pub fn preview_report(
+        &self,
+        session: (PreviewIdentity, u64),
+        source_prefix: String,
+        message: String,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<Option<PreviewAdapterSnapshot>> {
+        self.preview_operation(
+            |_| None,
+            move |service, _| async move {
+                preview_host::report(service, session, source_prefix, message, changed)
+                    .await
+                    .map(Some)
+            },
         )
     }
 

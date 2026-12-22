@@ -8,8 +8,7 @@ use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
 use shared_types::remote_protocol::MAX_DETAIL_CHARACTERS;
 
 use crate::engine::{
-    Engine, PINNED_REPOSITORIES, RECENT_REPOSITORIES, Record, RecordKey, RecordVersion, Snapshot,
-    WriteSet,
+    Engine, PINNED_REPOSITORIES, RECENT_REPOSITORIES, Record, RecordKey, Snapshot, WriteSet,
 };
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
@@ -119,18 +118,13 @@ fn stage_list(
 ) -> Result<()> {
     for (key, record) in stored {
         if !entries.iter().any(|entry| entry.path == record.value.path) {
-            writes.delete_if(&RECENT_REPOSITORIES, key, record.version)?;
+            writes.delete(&RECENT_REPOSITORIES, key)?;
         }
     }
     for entry in entries {
-        let version = stored
-            .iter()
-            .find(|(_, record)| record.value.path == entry.path)
-            .map_or(RecordVersion::ABSENT, |(_, record)| record.version);
-        writes.put_if(
+        writes.put(
             &RECENT_REPOSITORIES,
             &entry_key(profile, &entry.path),
-            version,
             &StoredRecentRepository::new(entry.path.clone(), entry.opened_at),
         )?;
     }

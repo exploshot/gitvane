@@ -113,6 +113,7 @@ const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const MACOS_RELEASE_VOLUME = `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
+const EXCLUSIVE_CARGO_VOLUMES = [CARGO_SHARDED_TEST_VOLUME, MACOS_RELEASE_VOLUME]
 const MEASURE_EXEC = ['python3', '/src/tools/ci/measure_exec.py']
 const CARGO_SNAPSHOT = [...MEASURE_EXEC, 'python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
@@ -507,7 +508,7 @@ export class Ci {
   }
 
   private withCargoTargetCache(container: Container, cacheVolume: string): Container {
-    const options = cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}
+    const options = EXCLUSIVE_CARGO_VOLUMES.includes(cacheVolume) ? { sharing: CacheSharingMode.Locked } : {}
     return container
       .withEnvVariable(CI_LANE_VARIABLE, cacheVolume)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
@@ -1655,14 +1656,18 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const release = devGuestPins === undefined
     const profile = release ? GPUI_PROFILE : DAEMON_DEV_PROFILE
     const output = release ? GPUI_PROFILE : DAEMON_DEV_OUTPUT
+    const binary = `target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY}`
+    const buildAndInstall = [
+      `cargo zigbuild --locked --profile ${profile} -p ${DAEMON_PACKAGE} --bin ${DAEMON_BINARY} --target ${DAEMON_MACOS_TARGET}`,
+      `file ${binary} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`,
+      `cargo build --locked --profile ${profile} -p ${DAEMON_PACKAGE} --bin ${DAEMON_BINARY} --bin verify_daemon_bundle`,
+      `install -D ${binary} ${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`,
+      `python3 /src/tools/ci/daemon_bundle.py ${DAEMON_MACOS_OUTPUT} ${DAEMON_MACOS_TARGET} /src/Cargo.toml target/${output}/verify_daemon_bundle target/${output}/${DAEMON_BINARY}`,
+    ].join('\n')
     const base = this.macosReleaseContainer(source, macosSdk, await this.probedReleaseCargoJobs(source))
     const builder = this.withCargoTargetCache(base, release ? MACOS_RELEASE_VOLUME : `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)
       .with(withDevGuestPins(devGuestPins))
-      .withExec([...MEASURE_EXEC, 'cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
-      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec([...MEASURE_EXEC, 'cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
-      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
-      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${output}/verify_daemon_bundle`, `target/${output}/${DAEMON_BINARY}`])
+      .withExec([...MEASURE_EXEC, 'sh', '-ec', buildAndInstall])
     const bundle = builder.directory(DAEMON_MACOS_OUTPUT)
     await timedStep(`daemon-${DAEMON_MACOS_TARGET}`, () => bundle.sync())
     return bundle

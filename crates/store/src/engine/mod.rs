@@ -18,6 +18,7 @@ mod pull_request_conflict_attempts_migration;
 mod pull_request_refresh_facts_migration;
 mod pull_request_snapshot_body_bytes_migration;
 mod pull_request_snapshot_manifest_migration;
+mod read_set;
 mod registry;
 mod repository_settings_migration;
 mod retention;
@@ -294,11 +295,12 @@ impl Engine {
     ) -> Result<T, Error> {
         let mut remaining = OPTIMISTIC_ATTEMPTS;
         loop {
-            let (writes, staged) = stage(&self.snapshot()?)?;
+            let snapshot = self.snapshot()?;
+            let (writes, staged) = stage(&snapshot)?;
             if writes.is_empty() {
                 return Ok(staged);
             }
-            match self.submit(writes)?.wait() {
+            match self.submit(writes.depending_on(snapshot.into_reads()?))?.wait() {
                 Ok(_) => return Ok(staged),
                 Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
                 Err(error) => return Err(error),

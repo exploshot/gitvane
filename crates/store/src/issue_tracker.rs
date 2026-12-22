@@ -222,16 +222,14 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
                 }
                 _ => {}
             }
-            let version = snapshot.version(&TRACKER_CONNECTIONS, &plain_key(&connection_id))?;
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &TRACKER_CONNECTIONS,
                 &plain_key(&connection_id),
                 &connection_id,
                 &bytes,
                 TRACKER_RECORD_BUDGET_BYTES,
-                version,
             )?;
             Ok((writes, ()))
         })
@@ -399,14 +397,13 @@ pub fn put_repository_tracker_binding(
                 }
             }
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &TRACKER_BINDINGS,
                 &record_key,
                 &key,
                 &bytes,
                 TRACKER_RECORD_BUDGET_BYTES,
-                existing,
             )?;
             Ok((writes, ()))
         })

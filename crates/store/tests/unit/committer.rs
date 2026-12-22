@@ -1,5 +1,5 @@
 use super::super::{
-    DEFAULT_COMMIT_LIMITS, Engine, PROBE_SYNCED, PendingCommit, RecordKey, WriteSet,
+    DEFAULT_COMMIT_LIMITS, Engine, PendingCommit, RecordKey, STACK_PLAN_TITLES, WriteSet,
 };
 use shared_errors::Error;
 use std::time::Duration;
@@ -8,7 +8,7 @@ const BUSY_WAIT: Duration = Duration::from_millis(50);
 
 fn submit(engine: &Engine, key: &RecordKey) -> PendingCommit {
     let mut set = WriteSet::new();
-    set.put(&PROBE_SYNCED, key, &"value".to_owned()).unwrap();
+    set.put(&STACK_PLAN_TITLES, key, &"value".to_owned()).unwrap();
     engine.submit(set).unwrap()
 }
 
@@ -25,8 +25,8 @@ fn a_write_that_timed_out_behind_another_writer_never_lands() {
     blocking.abort().unwrap();
     submit(&engine, &retried).wait().unwrap();
     let snapshot = engine.snapshot().unwrap();
-    assert!(snapshot.get(&PROBE_SYNCED, &retried).unwrap().is_some());
-    assert!(snapshot.get(&PROBE_SYNCED, &withdrawn).unwrap().is_none());
+    assert!(snapshot.get(&STACK_PLAN_TITLES, &retried).unwrap().is_some());
+    assert!(snapshot.get(&STACK_PLAN_TITLES, &withdrawn).unwrap().is_none());
     drop(snapshot);
     engine.close().unwrap();
 }

@@ -234,11 +234,9 @@ fn an_unreadable_rust_import_is_named_and_never_fails_the_review() {
     assert_eq!(cases.len(), 2);
     for (head, named) in cases {
         let fixture = source_fixture("src/lib.rs", "pub fn old() {}\n", head);
-        let analysis = analyze_pull_request(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &fixture.inventory,
-        )
-        .expect("analyze fixture");
+        let (analysis, _) =
+            analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+                .expect("analyze fixture");
         assert_eq!(analysis.summary.contains("src/lib.rs"), named);
     }
 }

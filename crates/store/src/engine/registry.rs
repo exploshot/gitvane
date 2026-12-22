@@ -599,12 +599,6 @@ pub const POOL_HISTORY_RETENTION: Keyspace<StoredPoolHistoryRetention> = Keyspac
 pub const DURABLE_ACCOUNT_REGISTRY: Keyspace<Vec<u8>> =
     Keyspace::new("durable.durable_account_registry", &[0x54, 0x07], 1, DurabilityClass::Synced);
 
-pub const PROBE_SYNCED: Keyspace<String> =
-    Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
-
-pub const PROBE_RELAXED: Keyspace<String> =
-    Keyspace::new("engine.probe_relaxed", &[0x7F, 0x02], 1, DurabilityClass::Relaxed);
-
 pub const REPOSITORIES: Keyspace<RepositoryRecord> =
     Keyspace::new("durable.repositories", &[0x70, 0x01], 1, DurabilityClass::Synced);
 
@@ -973,8 +967,6 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MODEL_POOL_CAPACITY_SAMPLES.descriptor(),
         POOL_HISTORY_RETENTION.descriptor(),
         DURABLE_ACCOUNT_REGISTRY.descriptor(),
-        PROBE_SYNCED.descriptor(),
-        PROBE_RELAXED.descriptor(),
         REPOSITORIES.descriptor(),
         REPOSITORY_BY_GIT_DIR.descriptor(),
         WORKTREES.descriptor(),
@@ -1189,8 +1181,6 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MODEL_POOL_CAPACITY_SAMPLES.prefix(),
     POOL_HISTORY_RETENTION.prefix(),
     DURABLE_ACCOUNT_REGISTRY.prefix(),
-    PROBE_SYNCED.prefix(),
-    PROBE_RELAXED.prefix(),
     REPOSITORIES.prefix(),
     REPOSITORY_BY_GIT_DIR.prefix(),
     WORKTREES.prefix(),

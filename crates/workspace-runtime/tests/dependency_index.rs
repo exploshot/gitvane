@@ -2,7 +2,9 @@ use shared_types::{
     DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyRevision,
     DependencyUsageQuery,
 };
-use workspace_runtime::dependency_reads::{DependencyIndex, read_inventory, read_usages};
+use workspace_runtime::dependency_reads::{
+    DependencyIndex, read_inventory, read_locations, read_usages,
+};
 
 const MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"1.0.0\"\n\n[dependencies]\nserde = \"1\"\nlog = \"0.4\"\n";
 const LOCK: &str = "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\ndependencies = [\"log\", \"serde\"]\n\n[[package]]\nname = \"log\"\nversion = \"0.4.22\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.100\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
@@ -10,12 +12,16 @@ const MANIFEST_PATH: &str = "Cargo.toml";
 const TRACKED_FILES: usize = 3;
 
 fn repository_at(source: &str, directory: &str) -> (tempfile::TempDir, String) {
+    repository_locked(source, directory, LOCK)
+}
+
+fn repository_locked(source: &str, directory: &str, lock: &str) -> (tempfile::TempDir, String) {
     let root = tempfile::tempdir().expect("tempdir");
     let repo = git2::Repository::init(root.path()).expect("init");
     let package = root.path().join(directory);
     std::fs::create_dir_all(package.join("src")).expect("src");
     std::fs::write(package.join(MANIFEST_PATH), MANIFEST).expect("manifest");
-    std::fs::write(package.join("Cargo.lock"), LOCK).expect("lock");
+    std::fs::write(package.join("Cargo.lock"), lock).expect("lock");
     std::fs::write(package.join("src/main.rs"), source).expect("source");
     let mut index = repo.index().expect("index");
     index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("add");
@@ -50,6 +56,31 @@ fn ready(
         panic!("inventory unavailable");
     };
     read.direct.into_iter().map(|row| row.identity).collect()
+}
+
+#[test]
+fn ngg_4159_a_transitive_second_version_is_not_located_at_the_direct_declaration() {
+    let lock = LOCK.replace(
+        "version = \"0.4.22\"\n",
+        "version = \"0.4.22\"\ndependencies = [\"serde 0.9.0\"]\n",
+    );
+    let lock = lock.replace("\"log\", \"serde\"", "\"log\", \"serde 1.0.100\"");
+    let older = "\n[[package]]\nname = \"serde\"\nversion = \"0.9.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let (_root, path) = repository_locked("", "", &format!("{lock}{older}"));
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
+    let serde = ready(&path, &revision, &index)
+        .into_iter()
+        .find(|identity| identity.name == "serde")
+        .expect("serde");
+    let located = |version: &str| {
+        let identity = DependencyIdentity { version: Some(version.to_owned()), ..serde.clone() };
+        read_locations(&path, &revision, &identity, None, &index).expect("locations")
+    };
+    let (direct, transitive) = (located("1.0.100"), located("0.9.0"));
+    assert!(direct.manifest.is_some());
+    assert!(transitive.manifest.is_none());
+    assert_ne!(direct.lockfile.expect("direct").line, transitive.lockfile.expect("older").line);
 }
 
 #[test]

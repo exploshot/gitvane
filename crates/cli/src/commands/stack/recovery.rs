@@ -65,7 +65,7 @@ enum ImportSession {
 }
 
 impl CliImportSource {
-    async fn open(store: &store::SqlStore) -> Result<Self, Failure> {
+    async fn open(store: &Arc<store::SqlStore>) -> Result<Self, Failure> {
         let profiles = store::list_provider_profiles(store)?;
         let mut accounts = Vec::new();
         for profile in profiles.profiles {
@@ -81,10 +81,12 @@ impl CliImportSource {
                 .await?;
             let origin = InstanceOrigin::parse(&profile.account.web_origin)?;
             let session = match &record {
-                Some(_) => match HeadlessConnection::open(&profile, None, SpendCaller::Cli) {
-                    Ok(connection) => ImportSession::Available(Arc::new(connection)),
-                    Err(_) => ImportSession::Unavailable,
-                },
+                Some(_) => {
+                    match HeadlessConnection::connect(store, &profile, None, SpendCaller::Cli) {
+                        Ok(connection) => ImportSession::Available(Arc::new(connection)),
+                        Err(_) => ImportSession::Unavailable,
+                    }
+                }
                 None => ImportSession::Unavailable,
             };
             accounts.push(CliImportAccount {

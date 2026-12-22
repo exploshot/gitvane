@@ -1,7 +1,8 @@
 use crate::common::{gv_in, json_in};
-use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use git2::{Oid, Repository, build::CheckoutBuilder};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use test_support::commit_blob_tree;
 
 const MAIN: &str = "refs/heads/main";
 const FEATURE: &str = "refs/heads/feature";
@@ -24,10 +25,11 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repository");
         let repository = Repository::init(&path).expect("repository");
-        let mut config = repository.config().expect("config");
-        config.set_str("user.name", "Integration fixture").expect("name");
-        config.set_str("user.email", "integration@example.invalid").expect("email");
-        drop(config);
+        test_support::configure_identity(
+            &repository,
+            "Integration fixture",
+            "integration@example.invalid",
+        );
         let base = commit(&repository, MAIN, &[], &[(FILE, BASE)], "base");
         let source = commit(&repository, FEATURE, &[base], &[(FILE, SOURCE)], "source");
         repository.set_head(MAIN).expect("main checkout");
@@ -92,26 +94,8 @@ fn commit(
     files: &[(&str, &str)],
     message: &str,
 ) -> Oid {
-    let mut builder = repository.treebuilder(None).expect("tree builder");
-    for (path, content) in files {
-        let blob = repository.blob(content.as_bytes()).expect("blob");
-        builder.insert(path, blob, 0o100644).expect("tree entry");
-    }
-    let tree = repository.find_tree(builder.write().expect("write tree")).expect("tree");
-    let parents =
-        parents.iter().map(|oid| repository.find_commit(*oid).expect("parent")).collect::<Vec<_>>();
-    let signature =
-        Signature::now("Integration fixture", "integration@example.invalid").expect("signature");
-    repository
-        .commit(
-            Some(reference),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parents.iter().collect::<Vec<_>>(),
-        )
-        .expect("commit")
+    let signature = test_support::signature("Integration fixture", "integration@example.invalid");
+    commit_blob_tree(repository, Some(reference), parents, files, message, &signature)
 }
 
 fn checkout(repository: &Repository) {

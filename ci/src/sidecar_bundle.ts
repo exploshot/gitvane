@@ -2,7 +2,7 @@ import { Directory, type Platform, dag } from '@dagger.io/dagger'
 import { GUEST_ARCHITECTURES, selectGuestArchitecture } from './guest_arch.js'
 
 export const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
-const SIDECAR_SOURCE = ['flake.nix', 'flake.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'nix/**']
+const SIDECAR_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
 export const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false\naccept-flake-config = true'
 
 export async function sidecarBundle(source: Directory, requestedArch: string): Promise<Directory> {

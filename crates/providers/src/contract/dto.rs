@@ -369,15 +369,26 @@ const SPACE: char = ' ';
 const NEWLINE: char = '\n';
 const TAB: char = '\t';
 const CARRIAGE_RETURN: char = '\r';
-const MARKER_PREFIX: &str = "##[";
 const MARKER_CLOSE: char = ']';
+const MARKER_HASHES: &str = "##";
+const MARKER_OPEN: char = '[';
+const MARKERS: [(&str, JobLogMarker); 7] = [
+    ("group", JobLogMarker::Group),
+    ("endgroup", JobLogMarker::EndGroup),
+    ("error", JobLogMarker::Error),
+    ("warning", JobLogMarker::Warning),
+    ("command", JobLogMarker::Command),
+    ("debug", JobLogMarker::Debug),
+    ("notice", JobLogMarker::Notice),
+];
+const BYTE_ORDER_MARK: char = '\u{feff}';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
 const CSI_INTRODUCER: char = '[';
 const OSC_INTRODUCER: char = ']';
 const DCS_INTRODUCER: char = 'P';
 const SGR_FINAL: char = 'm';
-const SGR_PARAMETER_SEPARATOR: char = ';';
+const SGR_PARAMETER_SEPARATORS: [char; 2] = [';', ':'];
 const MAX_SGR_PARAMETER_CHARS: usize = 64;
 const MAX_STRING_SEQUENCE_CHARS: usize = 4096;
 const C1_CONTROL_LOW: u32 = 0x80;
@@ -445,7 +456,9 @@ fn read_control_sequence(
         if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&(next as u32)) {
             return Some((parameters, next));
         }
-        parameters.push(next);
+        if parameters.len() <= MAX_SGR_PARAMETER_CHARS {
+            parameters.push(next);
+        }
     }
     None
 }
@@ -467,21 +480,53 @@ fn skip_string_sequence(characters: &mut std::iter::Peekable<std::str::Chars<'_>
 
 fn is_sgr_parameters(parameters: &str) -> bool {
     parameters.len() <= MAX_SGR_PARAMETER_CHARS
-        && parameters
-            .chars()
-            .all(|character| character.is_ascii_digit() || character == SGR_PARAMETER_SEPARATOR)
+        && parameters.chars().all(|character| {
+            character.is_ascii_digit() || SGR_PARAMETER_SEPARATORS.contains(&character)
+        })
+}
+
+pub fn split_job_log_timestamp(line: &str) -> (Option<&str>, &str) {
+    line.split_once(SPACE)
+        .filter(|(token, _)| chrono::DateTime::parse_from_rfc3339(token).is_ok())
+        .map_or((None, line), |(token, rest)| (Some(token), rest))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JobLogMarker {
+    Group,
+    EndGroup,
+    Error,
+    Warning,
+    Command,
+    Debug,
+    Notice,
+}
+
+pub fn split_job_log_marker(body: &str) -> (Option<JobLogMarker>, &str) {
+    let trimmed = body.trim_start();
+    let (hashed, candidate) =
+        trimmed.strip_prefix(MARKER_HASHES).map_or((false, trimmed), |rest| (true, rest));
+    let named = marker_parts(candidate);
+    for (name, marker) in MARKERS {
+        if let Some((found, rest)) = named
+            && found == name
+            && (hashed || marker == JobLogMarker::Command)
+        {
+            return (Some(marker), rest.trim_start());
+        }
+    }
+    (None, body)
+}
+
+fn marker_parts(body: &str) -> Option<(&str, &str)> {
+    body.strip_prefix(MARKER_OPEN).and_then(|inner| inner.split_once(MARKER_CLOSE))
 }
 
 fn overwrite_prefix_len(line: &str) -> usize {
-    let timestamp = line
-        .split_once(SPACE)
-        .filter(|(token, _)| chrono::DateTime::parse_from_rfc3339(token).is_ok())
-        .map_or(0, |(token, _)| token.len() + SPACE.len_utf8());
-    let marker = line[timestamp..]
-        .strip_prefix(MARKER_PREFIX)
-        .and_then(|inner| inner.find(MARKER_CLOSE))
-        .map_or(0, |close| MARKER_PREFIX.len() + close + MARKER_CLOSE.len_utf8());
-    timestamp + marker
+    let (_, body) = split_job_log_timestamp(line);
+    let rest =
+        body.strip_prefix(MARKER_HASHES).and_then(marker_parts).map_or(body, |(_, rest)| rest);
+    line.len() - rest.len()
 }
 
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
@@ -573,6 +618,14 @@ pub fn failure_excerpt(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+fn search_body(line: &str) -> &str {
+    let (_, body) = split_job_log_timestamp(line.trim_start_matches(BYTE_ORDER_MARK));
+    match split_job_log_marker(body) {
+        (Some(JobLogMarker::EndGroup), _) => "",
+        (_, body) => body,
+    }
+}
+
 fn search_bounded(
     lines: &[JobLogLine],
     query: &str,
@@ -582,7 +635,7 @@ fn search_bounded(
     let mut hits = Vec::new();
     let mut truncated = false;
     'lines: for line in lines {
-        let haystack = visible_text(&line.text).to_ascii_lowercase();
+        let haystack = visible_text(search_body(&line.text)).to_ascii_lowercase();
         let mut start = 0usize;
         while let Some(offset) = haystack[start..].find(&needle) {
             let column = start + offset;

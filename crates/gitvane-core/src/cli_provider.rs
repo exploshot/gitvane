@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use providers::contract::{
     auth::{ApiToken, OsApiCredentialStore},
@@ -6,6 +7,8 @@ use providers::contract::{
     identity,
     time::{Clock, SystemClock},
 };
+use providers::oauth::secret::OsOAuthCredentialStore;
+use providers::oauth::session::OAuthSession;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
@@ -21,7 +24,10 @@ use store::{
     ProviderRepositoryRecord, PullRequestSyncScope, RecordId, SqlStore,
 };
 
-use crate::provider_adapter::{self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission};
+use crate::provider_accounts::session_dependencies;
+use crate::provider_adapter::{
+    self, Adapter, AdapterCredential, ReviewPresence, ReviewSubmission, SessionDependencies,
+};
 use crate::provider_commands::{map_linked_repository, persist_repository_rename, profile_scope};
 use crate::pull_requests::{get_pull_request_details_impl, list_cached_pull_requests_impl};
 use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
@@ -218,6 +224,34 @@ pub async fn find_linked_account(
     })))
 }
 
+pub(crate) async fn persisted_link_profile(
+    sql: &SqlStore,
+    canonical_git_dir: &Path,
+) -> Result<Option<ProviderProfile>> {
+    let path = canonical_git_dir.to_str().ok_or_else(|| invalid(REPOSITORY_UNAVAILABLE))?;
+    let path = LocalDirectoryPath::parse(path)?;
+    let Some(repository) = sql.find_repository_by_canonical_git_dir(path).await? else {
+        return Ok(None);
+    };
+    let Some(link) = sql.find_repository_provider_link_by_local_repository(repository.id).await?
+    else {
+        return Ok(None);
+    };
+    let Some(linked) = sql.find_provider_repository(link.provider_repository_id).await? else {
+        return Ok(None);
+    };
+    let Some(account) = sql.find_provider_account(linked.provider_account_id).await? else {
+        return Ok(None);
+    };
+    for profile in store::list_provider_profiles(sql)?.profiles {
+        let identity = provider_adapter::scope_identity(&profile_scope(&profile)?)?;
+        if same_account(&identity, &account) {
+            return Ok(Some(profile));
+        }
+    }
+    Ok(None)
+}
+
 async fn resolve_existing_link(
     sql: &SqlStore,
     canonical_git_dir: &str,
@@ -313,10 +347,11 @@ impl LinkedAccount {
 
     pub fn connect(
         &self,
+        sql: &Arc<SqlStore>,
         token: Option<ApiToken>,
         caller: SpendCaller,
     ) -> Result<HeadlessConnection> {
-        HeadlessConnection::open(&self.profile, token, caller)
+        HeadlessConnection::connect(sql, &self.profile, token, caller)
     }
 
     pub async fn sync(
@@ -536,28 +571,44 @@ pub async fn save_draft_for_checkout_impl(
 
 pub struct HeadlessConnection {
     adapter: Adapter,
+    session: Option<Arc<OAuthSession>>,
     can_review: bool,
 }
 
 impl HeadlessConnection {
-    pub fn open(
+    pub fn connect(
+        sql: &Arc<SqlStore>,
         profile: &ProviderProfile,
         token: Option<ApiToken>,
         caller: SpendCaller,
     ) -> Result<Self> {
+        let sessions = session_dependencies(Arc::clone(sql), Arc::new(OsOAuthCredentialStore))?;
+        Self::open(profile, token, caller, &sessions)
+    }
+
+    pub fn open(
+        profile: &ProviderProfile,
+        token: Option<ApiToken>,
+        caller: SpendCaller,
+        sessions: &SessionDependencies,
+    ) -> Result<Self> {
         let credential = match token {
             Some(supplied) => AdapterCredential::Supplied(supplied),
-            None => AdapterCredential::Token(provider_adapter::headless_token(
-                profile,
-                &OsApiCredentialStore,
-            )?),
+            None => AdapterCredential::Stored { credentials: &OsApiCredentialStore, sessions },
         };
         let restored = provider_adapter::restore_adapter(profile, credential, caller)?;
         let can_review = provider_adapter::review_permitted(
             restored.adapter.scope().instance().kind(),
             profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),
         );
-        Ok(Self { adapter: restored.adapter, can_review })
+        Ok(Self { adapter: restored.adapter, session: restored.session, can_review })
+    }
+
+    pub async fn refresh_sign_in(&self) -> Result<()> {
+        if let Some(session) = &self.session {
+            session.access_token().await?;
+        }
+        Ok(())
     }
 }
 

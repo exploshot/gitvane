@@ -587,6 +587,21 @@ async fn status_reports_corrupt_indexed_layer() {
 }
 
 #[test]
+fn older_base_pin_is_reported_as_missing() {
+    let root = tempfile::tempdir().expect("data");
+    let architecture = host_architecture().expect("architecture");
+    let (_cache, pin) = fixture_view(root.path(), architecture);
+    assert_ne!(
+        pin.manifest_sha256(),
+        pinned_artifact(architecture, "base").unwrap().manifest_sha256()
+    );
+    assert!(matches!(
+        workspace_runtime::guest_layers::base_manifest(root.path()),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+    ));
+}
+
+#[test]
 fn corrupt_kernel_requires_base_refetch() {
     let root = tempfile::tempdir().expect("root");
     let architecture = host_architecture().expect("architecture");

@@ -1,5 +1,5 @@
 use gitvane_gpui::model::{
-    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, HunkAction, LineAnchor,
+    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, FileState, HunkAction, LineAnchor,
     SourceEditModel, SourceEffect, SourcePhase, WorkingMutation,
 };
 use shared_errors::Error;
@@ -254,4 +254,21 @@ fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
         };
         assert_eq!(carried, selection);
     }
+}
+
+#[test]
+fn file_view_retains_each_unavailable_reason() {
+    let mut state = FileState::default();
+    let refused =
+        Error::FileInspectionRefused { path: "huge.txt".into(), reason: "file exceeds limit" };
+    let expected = refused.to_string();
+    assert!(state.settle(Err(refused)).is_none());
+    assert!(matches!(&state, FileState::Unavailable(Some(reason)) if *reason == expected));
+    state = FileState::read("binary.dat", vec![255]);
+    assert!(matches!(&state, FileState::Unavailable(Some(reason)) if !reason.is_empty()));
+    assert!(
+        matches!(FileState::read("a.txt", b"hello".to_vec()), FileState::Ready(text) if text == "hello")
+    );
+    assert!(state.settle(Err(Error::Validation { reason: "read failed".into() })).is_some());
+    assert!(matches!(state, FileState::Unavailable(None)));
 }

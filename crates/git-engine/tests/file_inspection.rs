@@ -1,5 +1,6 @@
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
@@ -18,12 +19,8 @@ const EXPECTED_RENAME_HISTORY: usize = 2;
 const EXPECTED_MERGE_LINES: usize = 2;
 
 fn commit(repo: &Repository, parents: &[Oid], subject: &str) -> Oid {
-    let mut index = repo.index().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = Signature::now("File history", "file@example.invalid").unwrap();
-    let parents = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect::<Vec<_>>();
-    let borrowed = parents.iter().collect::<Vec<_>>();
-    repo.commit(Some("HEAD"), &signature, &signature, subject, &tree, &borrowed).unwrap()
+    commit_staged_to(repo, Some("HEAD"), parents, subject, &signature)
 }
 
 #[test]

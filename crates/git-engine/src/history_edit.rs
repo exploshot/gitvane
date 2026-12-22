@@ -13,7 +13,8 @@ use crate::{
     },
     repository::{git_err, open_repository},
     revision::reachable_from_head,
-    validation::{repository_operation_in_progress, validated_oid},
+    sequence_state::repository_operation_in_progress,
+    validation::validated_oid,
 };
 
 const HISTORY_EDIT: &str = "apply_history_edit";

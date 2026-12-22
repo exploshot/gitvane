@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px};
+use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, TooltipExt, action_click, button, edit_action,
@@ -14,9 +14,9 @@ use crate::copy;
 use crate::element_ids::{
     PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
-    REPO_PR_LOCAL_SCROLL_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID,
-    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID,
-    REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
+    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_ALL_STATES_ID, REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID,
+    local_pull_request_row_id,
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -230,24 +230,26 @@ fn local_form(
         )
 }
 
-fn local_list(
-    rows: &[LocalRowView],
+fn local_list<'a>(
+    rows: impl IntoIterator<Item = &'a LocalRowView>,
     form: &LocalPullRequestForm,
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    div()
-        .debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(copy::REPO_PR_LOCAL_TITLE))
-        .child(if rows.is_empty() {
-            empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
-        } else {
-            local_rows(rows, on_action)
-        })
-        .child(local_form(form, branches, on_action))
+    let mut rows = rows.into_iter().peekable();
+    v_flex().debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned()).min_h_0().child(
+        v_flex()
+            .gap_1()
+            .child(section_title(copy::REPO_PR_LOCAL_TITLE))
+            .child(if rows.peek().is_none() {
+                empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
+            } else {
+                local_rows(rows, on_action)
+            })
+            .child(local_form(form, branches, on_action))
+            .min_h_0()
+            .scroll_y_fit(REPO_PR_LOCAL_SELECTOR),
+    )
 }
 
 fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
@@ -301,15 +303,8 @@ fn linked(
     let visible = &panel.shown;
     let mut local = view.local.iter().filter(|row| filter.state.admits_local(row)).peekable();
     let local = local.peek().is_some().then(|| {
-        div()
-            .debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned())
-            .flex_none()
-            .child(section_title(copy::REPO_PR_LOCAL_TITLE))
-            .child(
-                local_rows(local, on_action)
-                    .max_h(px(theme::REPO_PR_LOCAL_MAX_HEIGHT_PX))
-                    .scroll_y_fit(REPO_PR_LOCAL_SCROLL_ID),
-            )
+        local_list(local, panel.local_form, &panel.branches, on_action)
+            .max_h(gpui::relative(theme::REPO_PR_LOCAL_MAX_HEIGHT_FRACTION))
     });
     v_flex().flex_1().min_h_0().gap_1().children(local).child(
         if (view.loading || view.paging) && visible.is_empty() {
@@ -340,7 +335,7 @@ fn body_content(
             .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => {
-            local_list(rows, view.local_form, &view.branches, on_action)
+            local_list(rows, view.local_form, &view.branches, on_action).flex_1()
         }
         RepositoryPullRequestsBody::Linked(linked_view) => linked(linked_view, view, on_action),
     }
@@ -380,7 +375,7 @@ pub fn repository_pull_requests_panel(
     header: Div,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    panel_frame(REPO_PR_PANEL_SELECTOR).child(header).child(match view.body {
+    panel_frame(REPO_PR_PANEL_SELECTOR).flex_1().min_h_0().child(header).child(match view.body {
         Some(body) => body_content(body, view, on_action),
         None => unloaded(),
     })

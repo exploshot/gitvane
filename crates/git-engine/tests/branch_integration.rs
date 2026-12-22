@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use test_support::commit_blob_tree;
 
 use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use shared_errors::{BranchIntegrationRejection, Error};
@@ -39,10 +40,11 @@ impl Fixture {
         let directory = tempfile::tempdir().expect("fixture directory");
         let path = directory.path().join("repo");
         let repository = Repository::init(&path).expect("initialize repository");
-        let mut config = repository.config().expect("config");
-        config.set_str("user.name", "Branch integration fixture").expect("name");
-        config.set_str("user.email", "integration@example.test").expect("email");
-        drop(config);
+        test_support::configure_identity(
+            &repository,
+            "Branch integration fixture",
+            "integration@example.test",
+        );
         let base = commit(&repository, MAIN, &[], &[(FILE, BASE_CONTENT)], "base");
         let feature = commit(&repository, FEATURE, &[base], &[(FILE, FEATURE_CONTENT)], "feature");
         repository.set_head(MAIN).expect("main checkout");
@@ -89,26 +91,9 @@ fn commit(
     files: &[(&str, &str)],
     message: &str,
 ) -> Oid {
-    let mut builder = repository.treebuilder(None).expect("tree builder");
-    for (path, contents) in files {
-        let blob = repository.blob(contents.as_bytes()).expect("blob");
-        builder.insert(path, blob, 0o100644).expect("tree entry");
-    }
-    let tree = repository.find_tree(builder.write().expect("write tree")).expect("tree");
-    let parent_commits =
-        parents.iter().map(|oid| repository.find_commit(*oid).expect("parent")).collect::<Vec<_>>();
     let signature = Signature::now("Branch integration fixture", "integration@example.test")
         .expect("signature");
-    repository
-        .commit(
-            Some(reference),
-            &signature,
-            &signature,
-            message,
-            &tree,
-            &parent_commits.iter().collect::<Vec<_>>(),
-        )
-        .expect("commit")
+    commit_blob_tree(repository, Some(reference), parents, files, message, &signature)
 }
 
 fn checkout(repository: &Repository) {
@@ -998,4 +983,60 @@ fn locked_target_keeps_unrelated_local_edits() {
     let read = |path: &str| fs::read_to_string(fixture.path.join(path)).expect("working file");
     assert_eq!(read(FILE), BASE_CONTENT);
     assert_eq!(read(OTHER), "local edit\n");
+}
+
+#[test]
+fn fast_forward_of_the_checked_out_target_runs_the_configured_smudge_filter() {
+    let fixture = Fixture::new();
+    let mut config = fixture.repository.config().expect("config");
+    config.set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'").expect("smudge");
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").expect("clean");
+    let info = fixture.repository.path().join("info");
+    std::fs::create_dir_all(&info).expect("info directory");
+    std::fs::write(info.join("attributes"), "*.txt filter=upper\n").expect("attributes");
+    git_engine::integrate_branches(
+        fixture.path(),
+        &fixture.request(MAIN, fixture.base, BranchIntegrationOperation::FastForward),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("fast-forward");
+    assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+    let content = std::fs::read_to_string(fixture.path.join(FILE)).expect("checked out file");
+    assert_eq!(content, FEATURE_CONTENT.to_uppercase());
+}
+
+#[test]
+fn a_filtered_change_on_the_target_only_does_not_refuse_a_text_conflict() {
+    const ASSET: &str = "asset.bin";
+    let fixture = Fixture::new();
+    let repository = &fixture.repository;
+    let mut config = repository.config().expect("config");
+    config.set_str("filter.upper.smudge", "tr '[:lower:]' '[:upper:]'").expect("smudge");
+    config.set_str("filter.upper.clean", "tr '[:upper:]' '[:lower:]'").expect("clean");
+    let info = repository.path().join("info");
+    std::fs::create_dir_all(&info).expect("info directory");
+    std::fs::write(info.join("attributes"), "*.bin filter=upper\n").expect("attributes");
+    let base_files = [(FILE, BASE_CONTENT), (ASSET, "one\n")];
+    let shared = commit(repository, MAIN, &[fixture.base], &base_files, "shared");
+    let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "one\n")];
+    let parents = [fixture.feature, shared];
+    let feature = commit(repository, FEATURE, &parents, &feature_files, "feature");
+    let main_files = [(FILE, "main\n"), (ASSET, "two\n")];
+    let main = commit(repository, MAIN, &[shared], &main_files, "main");
+    checkout(repository);
+    let request = BranchIntegrationRequest {
+        expected_source_oid: feature.to_string(),
+        ..fixture.request(MAIN, main, BranchIntegrationOperation::Merge)
+    };
+    let outcome = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("merge with a text conflict");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }), "{outcome:?}");
+    let asset = std::fs::read_to_string(fixture.path.join(ASSET)).expect("target asset");
+    assert_eq!(asset, "two\n");
 }

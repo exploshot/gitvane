@@ -2296,6 +2296,7 @@ pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
+pub const REPO_PR_QUERY_SUGGESTION_ROWS_ID: &str = "repo-pr-query-suggestion-rows";
 pub const REPO_PR_REVIEWER_SUGGESTIONS_ID: &str = "repo-pr-reviewer-suggestions";
 const REPO_PR_REVIEWER_SUGGESTION_PREFIX: &str = "repo-pr-reviewer-suggestion-";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
@@ -2343,7 +2344,6 @@ pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
 pub const REPO_PR_CONVERSATION_COMMENT_PREFIX: &str = "repo-pr-conversation-comment-";
 pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
 pub const REPO_PR_ISSUES_ID: &str = "repo-pr-issues";
-pub const REPO_PR_LOCAL_SCROLL_ID: &str = "repo-pr-local-scroll";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
@@ -2478,6 +2478,7 @@ pub fn commit_card_ref_selector(id: &str) -> String {
     format!("{COMMIT_CARD_REF_PREFIX}{id}")
 }
 const REF_FOLDER_PREFIX: &str = "ref-folder-";
+const REMOTE_MENU_PREFIX: &str = "remote-menu-";
 const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
 const SUBTREE_PULL_PREFIX: &str = "subtree-pull-";
 const STASH_APPLY_PREFIX: &str = "stash-apply-";
@@ -2495,6 +2496,10 @@ pub fn ref_folder_selector(key: &str) -> String {
 pub fn ref_folder_id(key: &str) -> SharedString {
     SharedString::from(ref_folder_selector(key))
 }
+pub fn remote_menu_selector(remote: &str) -> String {
+    format!("{REMOTE_MENU_PREFIX}{remote}")
+}
+
 pub fn remote_fetch_selector(remote: &str) -> String {
     format!("{REMOTE_FETCH_PREFIX}{remote}")
 }

@@ -776,7 +776,12 @@ fn file_body(file: FileText<'_>) -> AnyElement {
         FileState::Ready(content) => content,
         FileState::Drawing(preview) => return image_sheet(preview).into_any_element(),
         FileState::Loading => return pending_body(),
-        FileState::Unavailable => return notice_body(copy::FILE_VIEW_UNAVAILABLE, None),
+        FileState::Unavailable(reason) => {
+            return empty_state(copy::FILE_VIEW_UNAVAILABLE, None, DIFF_EMPTY_SELECTOR)
+                .children(reason.clone().map(muted_text))
+                .p_3()
+                .into_any_element();
+        }
     };
     source_editor(SourceEditor {
         path: file.path,

@@ -1340,7 +1340,7 @@ impl DiffModel {
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
-        self.set_revealed(None);
+        self.revealed = None;
         self.reflow();
     }
 
@@ -1585,7 +1585,9 @@ impl DiffModel {
     }
 
     pub fn reveal_file(&mut self, title: &str) -> FileLocation {
-        let listed = self.entries.iter().find(|entry| entry.title.as_ref() == title);
+        let named =
+            |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
+        let listed = self.entries.iter().find(|entry| named(entry.title.as_ref()));
         if let Some(path) = listed.map(|entry| entry.path.clone()) {
             let before = self.focused();
             self.focus = Some(path);
@@ -1596,7 +1598,7 @@ impl DiffModel {
         let row = self
             .rows
             .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title));
+            .position(|row| matches!(row, DiffRow::File(header) if named(&header.title)));
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,

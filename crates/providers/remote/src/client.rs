@@ -28,9 +28,7 @@ use std::sync::{
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Serialize, de::DeserializeOwned};
-use shared_errors::{Error, ErrorClass, Result};
-
-const PROTOCOL_MISMATCH_CODE: &str = "remote_protocol_version_mismatch";
+use shared_errors::{Error, ErrorClass, REMOTE_PROTOCOL_VERSION_MISMATCH_CODE, Result};
 use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
 use shared_types::remote_protocol::{
     CancelMethod, CancelNotification, ClientHello, JsonRpcVersion, ProtocolText,
@@ -693,10 +691,10 @@ fn unreadable_envelope<P, R>(text: &str, pending: &BTreeMap<RequestId, Pending<P
         .and_then(|value| value.as_str().map(str::to_owned));
     match method {
         Some(method) => Error::RemoteCall {
-            code: PROTOCOL_MISMATCH_CODE,
+            code: REMOTE_PROTOCOL_VERSION_MISMATCH_CODE,
             class: ErrorClass::Conflict,
             message: format!(
-                "remote daemon answered {method} in a shape this client cannot read; the daemon may be out of date; reopen the repository to redeploy it"
+                "remote daemon response shape mismatch for {method}; reopen the repository to redeploy it"
             ),
         },
         None => transport("invalid server envelope"),

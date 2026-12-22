@@ -348,3 +348,17 @@ pub fn truncated_preview(head: &str) -> String {
 
 pub const REVIEW_TREE_COLLAPSE: &str = "«";
 pub const REVIEW_TREE_EXPAND: &str = "»";
+
+pub fn review_check_log_find_counter(
+    position: Option<usize>,
+    total: usize,
+    truncated: bool,
+) -> String {
+    if !truncated {
+        return super::find_counter(position, total);
+    }
+    match position {
+        Some(at) => format!("{} of {total}+", at + 1),
+        None => format!("{total}+ results"),
+    }
+}

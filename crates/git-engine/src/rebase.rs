@@ -30,8 +30,9 @@ use crate::{
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     native_rebase::native_rebase_state,
     repository::open_repository,
+    sequence_state::repository_operation_in_progress,
     structural_replay,
-    validation::{repository_operation_in_progress, validated_oid},
+    validation::validated_oid,
 };
 
 const DETACHED_HEAD_REF: &str = "HEAD";
@@ -597,7 +598,7 @@ fn execute_plan(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let source = open_repository(repo_path)?;
+    let source = crate::caller_config::open(repo_path, environment)?;
     let registration_lock = lock_session(&source)?;
     let result = execute_plan_registered(
         &source,
@@ -700,7 +701,7 @@ pub(crate) fn execute_rebase_with_reflog(
     match execute_plan(repo_path, plan, Some(branch), false, reflog_message, environment, policy) {
         Ok(execution) => Ok(execution),
         Err(Error::RebaseConflict { sequencer_path, .. }) => {
-            let source = open_repository(repo_path)?;
+            let source = crate::caller_config::open(repo_path, environment)?;
             read_recovery_registration(
                 &source,
                 &recovery_directory(&source)?.join(registration_name(&sequencer_path)?),
@@ -719,7 +720,7 @@ pub fn continue_rebase_plan(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let source = open_repository(repo_path)?;
+    let source = crate::caller_config::open(repo_path, environment)?;
     let registration_lock = lock_session(&source)?;
     let result = continue_registered(&source, pause, environment, policy);
     release_session(result, registration_lock)
@@ -922,7 +923,7 @@ pub fn cleanup_rebase_session(
     pause: RebasePause,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let source = open_repository(repo_path)?;
+    let source = crate::caller_config::open(repo_path, environment)?;
     let registration_lock = lock_session(&source)?;
     let result = cleanup_registered(&source, &pause, environment);
     release_session(result, registration_lock)
@@ -2550,12 +2551,13 @@ fn source_branch(repository: &Repository) -> Result<String, Error> {
     head.name().map(str::to_string).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))
 }
 
-fn configured_rebase_hook(
-    repository: &Repository,
-    name: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<PathBuf>, Error> {
-    let directory = match crate::git_environment::configured_hooks_path(repository, environment)? {
+fn configured_rebase_hook(repository: &Repository, name: &str) -> Result<Option<PathBuf>, Error> {
+    let config =
+        repository.config().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    let directory = match crate::git_environment::optional_config(
+        config.get_path(crate::git_environment::HOOKS_PATH_CONFIG),
+        REBASE_EXECUTE_STEP,
+    )? {
         Some(path) if path.is_absolute() => path,
         Some(path) => repository
             .workdir()
@@ -2600,7 +2602,7 @@ fn run_pre_rebase_hook(
     upstream: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK, environment)? else {
+    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK)? else {
         return Ok(());
     };
     let status = rebase_hook_command(repository, hook, environment)?
@@ -2619,7 +2621,7 @@ fn run_post_rewrite_hook(
     rewritten: &[(String, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK, environment)? else {
+    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK)? else {
         return Ok(());
     };
     let mut command = rebase_hook_command(repository, hook, environment)?;

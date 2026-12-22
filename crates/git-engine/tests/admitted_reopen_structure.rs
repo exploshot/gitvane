@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
 const MIN_SOURCE_FILES: usize = 40;
-const GATED_CHECKOUT_CALLS: usize = 17;
+const GATED_CHECKOUT_CALLS: usize = 15;
 const CHECKOUT_METHODS: [&str; 3] = ["checkout_tree", "checkout_index", "checkout_head"];
 const CHECKOUT_GATE: &str = "require_unfiltered_checkout";
 const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";
-const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 11] = [
+const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 12] = [
     ("init.rs", 1),
     ("repository.rs", 12),
     ("rebase.rs", 1),
@@ -19,6 +19,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 11] = [
     ("local_pull_request_merge.rs", 2),
     ("agent_snapshot.rs", 3),
     ("submodule_removal.rs", 4),
+    ("merge_cleanup.rs", 2),
 ];
 
 #[derive(Default)]

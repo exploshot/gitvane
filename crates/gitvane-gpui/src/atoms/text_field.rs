@@ -11,6 +11,7 @@ use gpui_component::input::{
     Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, TabSize,
     Textarea, TextareaState,
 };
+use team_docs::Zeroizing;
 
 use super::pressable::ActionHandler;
 use crate::model::SyntaxLanguage;
@@ -145,7 +146,7 @@ impl Surface {
 struct Shared {
     handlers: RefCell<Handlers>,
     last_caret: Cell<Caret>,
-    edits: RefCell<Vec<(Caret, String)>>,
+    edits: RefCell<Vec<(Caret, Zeroizing<String>)>>,
 }
 
 struct FieldState {
@@ -154,9 +155,9 @@ struct FieldState {
     _subscriptions: [Subscription; 2],
 }
 
-fn restore_caret(edits: &[(Caret, String)], accepted: &str) -> Option<Caret> {
+fn restore_caret(edits: &[(Caret, Zeroizing<String>)], accepted: &str) -> Option<Caret> {
     let first_rejected =
-        edits.iter().rposition(|(_, value)| value == accepted).map_or(0, |i| i + 1);
+        edits.iter().rposition(|(_, value)| value.as_str() == accepted).map_or(0, |i| i + 1);
     edits.get(first_rejected).map(|(caret, _)| *caret)
 }
 
@@ -171,7 +172,8 @@ fn dispatch(
     let handlers = shared.handlers.borrow().clone();
     match event {
         InputEvent::Change => {
-            shared.edits.borrow_mut().push((shared.last_caret.get(), value.clone()));
+            let edited = Zeroizing::new(value.clone());
+            shared.edits.borrow_mut().push((shared.last_caret.get(), edited));
             (handlers.edit)(value, window, cx);
         }
         InputEvent::PressEnter { .. } => {

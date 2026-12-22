@@ -26,6 +26,7 @@ mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
 mod bundle;
+mod caller_config;
 mod capped_output;
 mod code_index;
 mod conflicts;
@@ -84,6 +85,7 @@ mod revert;
 mod review_diff;
 mod revision;
 mod scan_checkpoint;
+mod sequence_state;
 pub mod signing;
 mod stack_push;
 mod stack_submission;
@@ -300,10 +302,10 @@ pub use ref_write::{delete_ref, set_ref};
 pub use remote_guard::{is_scp_like_remote_url, validated_fetch_refspec};
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
-    PushOutcome, PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemoteMutationOutcome,
-    RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome,
-    RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase, add_remote,
-    capture_remote_tracking_snapshot, configured_fetch_refspecs,
+    PushOutcome, PushRefspecRequest, PushRequest, REMOTE_SHOW_CREDENTIALS_REQUIRED, RefUpdate,
+    RemoteEntry, RemoteMutationOutcome, RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot,
+    RemoteTrackingSnapshotOutcome, RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase,
+    add_remote, capture_remote_tracking_snapshot, configured_fetch_refspecs,
     configured_remote_credential_identity, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
@@ -373,9 +375,8 @@ pub use submodules::{
     update_submodule_with_credentials,
 };
 pub use subtrees::{
-    SubtreeSource, add_subtree, add_subtree_with_remote, list_subtrees, pull_subtree,
-    pull_subtree_with_remote, push_subtree_with_remote, subtree_push_credential_identity,
-    subtree_source,
+    SubtreeSource, add_subtree_with_remote, list_subtrees, pull_subtree_with_remote,
+    push_subtree_with_remote, subtree_push_credential_identity, subtree_source,
 };
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use team_document_refs::{

@@ -433,7 +433,10 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     let store = store::open_peer_sql_store(&directory)?;
     let mut settings = SettingsScopes {
         app: operational_settings::app_settings(&store)?,
-        signing: git_engine::get_signing_settings(None)?,
+        signing: git_engine::get_signing_settings(
+            None,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )?,
         repository: RepositorySettings::default(),
     };
     let command_name = match command {
@@ -509,6 +512,8 @@ enum SettingsKey {
     WorktreePruneStaleOnOpen,
     FeedbackLastEmail,
     ShowPointer,
+    TeamRelay,
+    TeamRelayUrl,
     SigningFormat,
     SigningKey,
     SigningCommits,
@@ -564,6 +569,8 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
     ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
     ("app.presence.showPointer", SettingsKey::ShowPointer),
+    ("app.presence.relay", SettingsKey::TeamRelay),
+    ("app.presence.relayUrl", SettingsKey::TeamRelayUrl),
     ("signing.format", SettingsKey::SigningFormat),
     ("signing.key", SettingsKey::SigningKey),
     ("signing.commitSign", SettingsKey::SigningCommits),
@@ -708,6 +715,8 @@ impl SettingsKey {
             }
             Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
             Self::ShowPointer => setting_value(&settings.app.presence.show_pointer),
+            Self::TeamRelay => setting_value(&settings.app.presence.relay),
+            Self::TeamRelayUrl => setting_value(&settings.app.presence.relay_url),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
             Self::SigningKey => setting_value(&settings.signing.global.key),
             Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
@@ -992,6 +1001,17 @@ impl SettingsKey {
             Self::ShowPointer => {
                 settings.app.presence.show_pointer =
                     serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::TeamRelay => {
+                settings.app.presence.relay =
+                    serde_json::from_value(string()).map_err(|_| invalid())?
+            }
+            Self::TeamRelayUrl => {
+                settings.app.presence.relay_url = if value == SETTINGS_DEFAULT_VALUE {
+                    String::new()
+                } else {
+                    shared_types::ascii_relay_url(value.to_owned())
+                }
             }
             Self::SigningFormat
             | Self::SigningKey
@@ -1283,11 +1303,12 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
             let store = store::open_peer_sql_store(&directory)?;
             let mut settings = SettingsScopes {
                 app: operational_settings::app_settings(&store)?,
-                signing: git_engine::get_signing_settings(Some(
-                    local.path().to_str().ok_or_else(|| Error::Validation {
+                signing: git_engine::get_signing_settings(
+                    Some(local.path().to_str().ok_or_else(|| Error::Validation {
                         reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-                    })?,
-                ))?,
+                    })?),
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                )?,
                 repository: workspace_runtime::repository_settings::read(
                     &store,
                     metadata.common(),
@@ -1319,11 +1340,12 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                         }
                         signing if signing.signing_config_key().is_some() => {
                             signing.store_signing_value(value)?;
-                            settings.signing = git_engine::get_signing_settings(Some(
-                                local.path().to_str().ok_or_else(|| Error::Validation {
+                            settings.signing = git_engine::get_signing_settings(
+                                Some(local.path().to_str().ok_or_else(|| Error::Validation {
                                     reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-                                })?,
-                            ))?;
+                                })?),
+                                git_engine::GitEnvironmentPolicy::HonourCaller,
+                            )?;
                         }
                         app => {
                             apply_key(&store, Some(metadata.common()), &mut settings, &app, value)?

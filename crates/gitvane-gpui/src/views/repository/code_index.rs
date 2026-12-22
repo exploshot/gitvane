@@ -117,7 +117,7 @@ async fn index_when_quiet(
     (jobs, messages): (&Entity<BackgroundJobs>, &Entity<MessageCentre>),
     cx: &mut AsyncApp,
 ) -> Result<JobOutcome> {
-    wait_for_loads(runtime, jobs, &cancel, cx).await?;
+    wait_for_loads(jobs, &cancel, cx).await;
     if cancel.stopped.get() {
         return Ok(JobOutcome::Cancelled);
     }
@@ -163,21 +163,16 @@ async fn index_slices(
         let total = completed.saturating_add(remaining);
         jobs.update(cx, |jobs, cx| jobs.report(id, completed, Some(total), cx))?;
         if loading(jobs, cx) {
-            wait_for_loads(runtime, jobs, cancel, cx).await?;
+            wait_for_loads(jobs, cancel, cx).await;
         }
     }
 }
 
-async fn wait_for_loads(
-    runtime: &RepositoryRuntime,
-    jobs: &Entity<BackgroundJobs>,
-    cancel: &IndexCancel,
-    cx: &mut AsyncApp,
-) -> Result<()> {
+async fn wait_for_loads(jobs: &Entity<BackgroundJobs>, cancel: &IndexCancel, cx: &mut AsyncApp) {
     loop {
-        runtime.settle(theme::CODE_INDEX_QUIET_WAIT).await?;
+        cx.background_executor().timer(theme::CODE_INDEX_QUIET_WAIT).await;
         if cancel.stopped.get() || !loading(jobs, cx) {
-            return Ok(());
+            return;
         }
     }
 }

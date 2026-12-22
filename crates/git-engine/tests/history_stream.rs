@@ -6,13 +6,11 @@ use shared_errors::Error;
 use shared_types::GraphSeedFilter;
 use std::cell::Cell;
 use std::collections::HashMap;
+use test_support::commit_blob_tree;
 
 fn commit(repo: &Repository, reference: &str, message: &str, time: i64, parents: &[Oid]) -> Oid {
-    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
     let signature = Signature::new("Author", "author@example.test", &Time::new(time, 60)).unwrap();
-    let parents = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect::<Vec<_>>();
-    let parents = parents.iter().collect::<Vec<_>>();
-    repo.commit(Some(reference), &signature, &signature, message, &tree, &parents).unwrap()
+    commit_blob_tree(repo, Some(reference), parents, &[], message, &signature)
 }
 fn fixture() -> (tempfile::TempDir, Repository, Oid) {
     let directory = tempfile::tempdir().unwrap();

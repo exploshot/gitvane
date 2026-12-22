@@ -27,7 +27,7 @@ use crate::stack_provider_binding;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
-    git_config_source, provider_first_credentials,
+    provider_first_credentials, recovery_credentials,
 };
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
@@ -685,13 +685,16 @@ async fn linked_account_lookup(
     Ok(found.lookup)
 }
 
-pub(crate) async fn submission_provider(
+async fn submission_route(
     session: &DashboardSession,
     path: PathBuf,
     warnings: CredentialWarningSink,
-) -> Result<Arc<dyn SubmissionProvider>> {
-    let linked = linked_account_lookup(session, path).await?.into_linked()?;
-    LinkedSubmissionProvider::open(linked, &session.store(), None, warnings).await
+) -> Result<(Arc<dyn SubmissionProvider>, Arc<dyn git_engine::RepositoryCredentials>)> {
+    let store = session.store();
+    let linked = linked_account_lookup(session, path.clone()).await?.into_linked()?;
+    let credentials = provider_first_credentials(&store, &path, &linked.profile)?;
+    let provider = LinkedSubmissionProvider::open(linked, &store, None, warnings).await?;
+    Ok((provider, credentials))
 }
 
 pub(crate) async fn find_submission_provider(
@@ -721,10 +724,9 @@ pub async fn preview_submission(
     warnings: CredentialWarningSink,
 ) -> Result<StackSubmissionPreview> {
     let store = session.store();
-    let provider = submission_provider(session, path.clone(), warnings).await?;
+    let (provider, credentials) = submission_route(session, path.clone(), warnings).await?;
     let canonical = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
-    let credentials = provider_first_credentials(&store, &path);
     run_blocking(STACK_PANEL_READ, move || {
         stack_submission::preview_stack_submission_impl(
             &store,
@@ -748,8 +750,7 @@ pub async fn confirm_submission(
     warnings: CredentialWarningSink,
 ) -> Result<StackSubmissionReceipt> {
     let store = session.store();
-    let provider = submission_provider(session, path.clone(), warnings).await?;
-    let credentials = provider_first_credentials(&store, &path);
+    let (provider, credentials) = submission_route(session, path.clone(), warnings).await?;
     session
         .stack_mutation(
             path,
@@ -778,11 +779,14 @@ pub async fn recover_submission(
     let store = session.store();
     let canonical = session.stack_identity(&path)?;
     let uncertain = find_uncertain_submission(&store, canonical, &stack_id).await?;
-    let provider = match uncertain.needs_provider()? {
-        true => Some(submission_provider(session, path.clone(), warnings).await?),
-        false => None,
+    let (credentials, provider) = if uncertain.needs_provider()? {
+        let (provider, credentials) = submission_route(session, path.clone(), warnings).await?;
+        (credentials, Some(provider))
+    } else {
+        let lookup = linked_account_lookup(session, path.clone()).await?;
+        (recovery_credentials(lookup, &store, &path).await?, None)
     };
-    let source = git_config_source(&path);
+    let source = credentials.for_repository(&path);
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;

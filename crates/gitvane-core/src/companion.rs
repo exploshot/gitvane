@@ -33,15 +33,18 @@ use team_docs::{DeviceId, encode_hex};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use workspace_runtime::agent_history::AgentHistoryService;
+use workspace_runtime::agent_run_remote::{AgentRunOperation, RunInstruction};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard::summarize;
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::flow_service::{self, FlowService};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::repository_operation::RepositoryOperation;
 use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
@@ -52,7 +55,7 @@ use crate::provider_commands::{
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::map_store_pr_state_to_filter;
 use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
-use crate::run_host::{self, RunHost};
+use crate::run_host::{self, RunOwner, RunOwners};
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -73,7 +76,6 @@ const MAX_APPROVALS: usize = 50;
 const RUN_PAGE: u32 = 50;
 const STEP_PAGE: u32 = 100;
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
-const HOST_SEARCH_INTERVAL: Duration = Duration::from_secs(10);
 const ACTIVITY_INTERVAL_MS: i64 = 60_000;
 const ACTION_SETTLE: Duration = Duration::from_secs(5);
 const ACTION_NOTICES: usize = 32;
@@ -126,17 +128,18 @@ impl Right {
     }
 }
 
-struct LiveOutput {
+struct LiveOutput<'a> {
     services: Option<Arc<RunServices>>,
-    host: Option<RunHost>,
-    search_at: Instant,
+    owners: &'a RunOwners,
+    owner: Option<Arc<RunOwner>>,
 }
 
-impl LiveOutput {
+impl LiveOutput<'_> {
     async fn read(
         &mut self,
         run: &AgentRun,
         after: Option<AgentRunLogCursor>,
+        raw: bool,
     ) -> Result<Option<AgentRunLog>> {
         if let Some(services) = &self.services
             && let Some(log) = services.live_log(run.run_id, after)?
@@ -144,31 +147,19 @@ impl LiveOutput {
         {
             return Ok(Some(log));
         }
-        if run.state != RunState::Running {
+        if !raw
+            || !matches!(run.state, RunState::Running | RunState::Pausing | RunState::Cancelling)
+        {
+            self.owner = None;
             return Ok(None);
         }
-        let answered = self.read_from_owner(run, after).await;
-        answered.or_else(|error| {
-            tracing::warn!(code = error.code(), "live run output of the run host is unavailable");
-            self.host = None;
-            Ok(None)
-        })
-    }
-
-    async fn read_from_owner(
-        &mut self,
-        run: &AgentRun,
-        after: Option<AgentRunLogCursor>,
-    ) -> Result<Option<AgentRunLog>> {
-        let common = Path::new(&run.repository_id);
-        if self.host.is_none() && Instant::now() >= self.search_at {
-            self.search_at = Instant::now() + HOST_SEARCH_INTERVAL;
-            self.host = run_host::find(common).await?;
-        }
-        match &self.host {
-            Some(host) => host.log(common, run.run_id, after).await,
-            None => Ok(None),
-        }
+        let owner = match self.owner.take() {
+            Some(owner) => owner,
+            None => self.owners.shared(Path::new(&run.repository_id)).await,
+        };
+        let log = owner.log(run.run_id, after).await;
+        self.owner = Some(owner);
+        Ok(log)
     }
 }
 
@@ -184,6 +175,7 @@ pub struct CompanionHost {
     providers: Arc<ProviderEnvironment>,
     pairing: watch::Sender<Option<Pairing>>,
     acted: broadcast::Sender<CompanionActionRecord>,
+    owners: RunOwners,
 }
 
 impl CompanionHost {
@@ -193,7 +185,8 @@ impl CompanionHost {
         providers: Arc<ProviderEnvironment>,
     ) -> Self {
         let acted = broadcast::Sender::new(ACTION_NOTICES);
-        Self { session, runs, providers, pairing: watch::Sender::new(None), acted }
+        let pairing = watch::Sender::new(None);
+        Self { session, runs, providers, pairing, acted, owners: RunOwners::default() }
     }
 
     pub fn acted(&self) -> broadcast::Receiver<CompanionActionRecord> {
@@ -547,12 +540,16 @@ impl CompanionHost {
         Ok(record)
     }
 
-    async fn require_revision(&self, run_id: AgentRunId, revision: u64) -> Result<RunState> {
+    async fn require_revision(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let run = self.require_run(run_id).await?.run;
         if run.revision != revision {
             return Err(rejected(CompanionRejection::StateChanged));
         }
-        Ok(run.state)
+        Ok(run)
+    }
+
+    fn reads_tool_output(&self, device: &DeviceId) -> Result<bool> {
+        Ok(self.require(device)?.capabilities.contains(&CompanionCapability::ReadToolOutput))
     }
 
     async fn watch(
@@ -567,13 +564,12 @@ impl CompanionHost {
                 tracing::warn!(code = error.code(), "live run output is unavailable");
             })
             .ok();
-        let mut live_output = LiveOutput { services, host: None, search_at: Instant::now() };
+        let mut live_output = LiveOutput { services, owners: &self.owners, owner: None };
         let (mut shown, mut after, mut read) = (None, None, None);
         let mut in_key_block = false;
         loop {
             self.require_run(run_id).await?;
-            let phone = self.require(device)?;
-            let raw = phone.capabilities.contains(&CompanionCapability::ReadToolOutput);
+            let raw = self.reads_tool_output(device)?;
             let detail = history.detail(run_id, after, None, STEP_PAGE).await?;
             for step in &detail.steps {
                 after = Some(step.sequence);
@@ -585,10 +581,10 @@ impl CompanionHost {
                 deliver(replies, CompanionReply::Run { run }).await?;
             }
             if !is_terminal(detail.run.state)
-                && let Some(live) = live_output.read(&detail.run, read).await?
+                && let Some(live) = live_output.read(&detail.run, read, raw).await?
             {
                 read = Some(live.next);
-                let live = if raw {
+                let live = if self.reads_tool_output(device)? {
                     outside_key_block(&live.text, &mut in_key_block).to_owned()
                 } else {
                     agents::agent_messages(&live.text)
@@ -603,6 +599,7 @@ impl CompanionHost {
             }
             if is_terminal(detail.run.state) {
                 let output = history.run_output_text(run_id).await?;
+                let raw = self.reads_tool_output(device)?;
                 let output = output.map(|text| match raw {
                     true => text,
                     false => agents::agent_messages(&text),
@@ -632,7 +629,13 @@ impl CompanionHost {
         redact_for_remote(&paths.redact(text))
     }
 
-    async fn decide(&self, execution: String, revision: u64, approve: bool) -> Result<Work> {
+    async fn decide(
+        &self,
+        execution: String,
+        revision: u64,
+        approve: bool,
+        right: Right,
+    ) -> Result<Work> {
         let store = self.session.store();
         let current = store.get_flow_execution(execution.clone()).await?;
         if self.repository_of(&current).is_none() {
@@ -641,14 +644,34 @@ impl CompanionHost {
         if !waits_for_decision(current.state) || current.revision != revision {
             return Err(rejected(CompanionRejection::ApprovalSettled));
         }
-        let runner = live_flow_runner(
-            (self.runs)()?,
-            Arc::clone(&store),
-            installed_check_guest()?,
-            self.session.repository_scope(),
-        );
-        let service = FlowService::new(store, runner);
+        let services = (self.runs)()?;
+        let owner = match services.bus() {
+            Some(_) => None,
+            None => {
+                let repository = Path::new(&current.package.repository_path);
+                let common = self.session.granted_common(repository)?;
+                Some(self.owners.shared(&common).await)
+            }
+        };
+        let scope = self.session.repository_scope();
         Ok(Box::pin(async move {
+            if let Some(owner) = owner {
+                let probe = RepositoryOperation::Flow(FlowOperation::Get { id: execution.clone() });
+                if let Some(host) = owner.serving(&probe).await? {
+                    let (id, expected_revision) = (execution, revision);
+                    let operation = if approve {
+                        FlowOperation::Approve { id, expected_revision }
+                    } else {
+                        FlowOperation::Reject { id, expected_revision }
+                    };
+                    right.require()?;
+                    return host.request(RepositoryOperation::Flow(operation)).await.map(drop);
+                }
+            }
+            let runner =
+                live_flow_runner(services, Arc::clone(&store), installed_check_guest()?, scope);
+            let service = FlowService::new(store, runner);
+            right.require()?;
             if approve {
                 service.approve_remote(execution, revision).await.map(drop)
             } else {
@@ -657,10 +680,19 @@ impl CompanionHost {
         }))
     }
 
-    async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<Work> {
+    async fn cancel(&self, run_id: AgentRunId, revision: u64, right: Right) -> Result<Work> {
         self.require_revision(run_id, revision).await?;
         let services = (self.runs)()?;
-        Ok(Box::pin(async move { run_host::cancel(&services, run_id, revision).await.map(drop) }))
+        Ok(Box::pin(async move {
+            let admitted = |current: u64| {
+                right.require()?;
+                if current == revision {
+                    return Ok(());
+                }
+                Err(rejected(CompanionRejection::StateChanged))
+            };
+            run_host::cancel(&services, run_id, revision, admitted).await.map(drop)
+        }))
     }
 
     async fn steer(
@@ -675,25 +707,26 @@ impl CompanionHost {
         if body.is_empty() {
             return Err(rejected(CompanionRejection::MalformedRequest));
         }
-        if is_terminal(self.require_revision(run_id, revision).await?) {
+        let run = self.require_revision(run_id, revision).await?;
+        if is_terminal(run.state) {
             return Err(rejected(CompanionRejection::RunNotListening));
         }
         let services = (self.runs)()?;
-        let bus = services.bus().cloned().ok_or(Error::AgentRunHostUnavailable {
-            reason: RunHostUnavailableReason::InitializationFailed,
-        })?;
+        let phone = right.require()?.fingerprint;
+        let instruction = RunInstruction { run_id, phone, body, idempotency_key };
+        if let Some(bus) = services.bus().cloned() {
+            return Ok(Box::pin(async move {
+                services.instruct(bus, instruction, || right.require().map(drop)).await
+            }));
+        }
+        let owner = self.owners.shared(Path::new(&run.repository_id)).await;
+        let probe = RepositoryOperation::AgentRun(AgentRunOperation::Show { run_id });
         Ok(Box::pin(async move {
-            let recipients = services
-                .get_run_bus_mailboxes(bus.clone(), run_id)
-                .await?
-                .into_iter()
-                .map(|mailbox| mailbox.principal_id)
-                .collect::<Vec<_>>();
-            if recipients.is_empty() {
-                return Err(rejected(CompanionRejection::RunNotListening));
-            }
-            let phone = right.require()?.fingerprint;
-            bus.steer_run(run_id, Some(&phone), recipients, body, idempotency_key).await
+            let host = owner.serving(&probe).await?.ok_or(Error::AgentRunHostUnavailable {
+                reason: RunHostUnavailableReason::InitializationFailed,
+            })?;
+            right.require()?;
+            host.agent_run(AgentRunOperation::Steer { revision, instruction }).await.map(drop)
         }))
     }
 
@@ -766,9 +799,11 @@ impl CompanionHost {
     ) -> Result<Work> {
         match action {
             CompanionAction::Decide { execution, revision, approve } => {
-                self.decide(execution, revision, approve).await
+                self.decide(execution, revision, approve, right).await
             }
-            CompanionAction::CancelRun { run_id, revision } => self.cancel(run_id, revision).await,
+            CompanionAction::CancelRun { run_id, revision } => {
+                self.cancel(run_id, revision, right).await
+            }
             CompanionAction::TriggerAgentStep { run_id, revision, text } => {
                 self.steer(run_id, revision, &text, right, idempotency_key).await
             }

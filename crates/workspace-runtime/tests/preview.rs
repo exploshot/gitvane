@@ -3,10 +3,10 @@ use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
     PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewAdapterStatus, PreviewApproval,
-    PreviewCapabilities, PreviewCommand, PreviewIdentity, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewReadiness, PreviewSession, PreviewSessionOutcome,
-    PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    StartPreviewRequest,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationOutcome, PreviewIdentity,
+    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
+    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::path::{Path, PathBuf};
@@ -341,15 +341,53 @@ fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
     let peer = PreviewService::peer(Arc::clone(&store));
     assert_eq!(
         peer.session(identity.clone()).expect("peer status"),
-        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::GuestRuntime)
     );
     assert_eq!(
         peer.stop(identity.clone(), session.generation).expect("peer stop"),
-        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest)
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::GuestRuntime)
     );
     let persisted = store.get_preview_session(identity).expect("stored session").expect("session");
     assert_eq!(persisted.phase, PreviewPhase::Preparing);
     assert_eq!(persisted.generation, session.generation);
+}
+
+#[tokio::test]
+async fn preview_open_without_resources_preserves_authorization_and_foreign_owner_refusal() {
+    let (fixture, generation) =
+        running_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new())).await;
+    let service = PreviewService::from_resources(
+        Arc::clone(&fixture.store),
+        fixture._data.path(),
+        None,
+        Arc::new(InstalledGuestLayers),
+        Arc::new(|_| unreachable!()),
+    );
+    let common = git_engine::repository_metadata(&fixture.request.repository_path)
+        .unwrap()
+        .common()
+        .to_path_buf();
+    let expected_preconditions = service.preflight().await.unwrap();
+    assert!(expected_preconditions.contains(&PreviewUnavailable::Sidecars));
+    let opened = service
+        .open_review(
+            Path::new(&common),
+            &fixture.request.repository_path,
+            &fixture.identity.pull_request_id,
+            &fixture.identity.revision,
+        )
+        .await
+        .unwrap();
+    let workspace_runtime::preview::PreviewReview::Opened(opened) = opened else {
+        panic!("preflight hid the running preview");
+    };
+    assert!(opened.settings.unwrap().local_authorization.is_some());
+    assert_eq!(
+        opened.session,
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::GuestRuntime)
+    );
+    assert_eq!(opened.preconditions, expected_preconditions);
+    fixture.service.stop(fixture.identity, generation).unwrap();
 }
 
 #[test]
@@ -792,6 +830,7 @@ struct LaunchFixture {
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
     service: Arc<PreviewService>,
+    store: Arc<store::SqlStore>,
     identity: PreviewIdentity,
     request: shared_types::preview::StartPreviewRequest,
 }
@@ -832,6 +871,14 @@ fn seed_preview_rows(
 }
 
 fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchFixture {
+    launch_fixture_with_configuration(launcher, clock, true)
+}
+
+fn launch_fixture_with_configuration(
+    launcher: Arc<FakeLauncher>,
+    clock: Arc<FakeClock>,
+    configure: bool,
+) -> LaunchFixture {
     let configured = proposal();
     let directory = tempfile::tempdir().expect("repository directory");
     let repository = Repository::init(directory.path()).expect("repository");
@@ -904,47 +951,49 @@ fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchF
     };
     let service = Arc::new(PreviewService::with_launcher_and_clock(
         Arc::clone(&store),
-        launcher,
+        launcher.clone(),
         clock,
         Arc::new(InstalledGuestLayers),
     ));
-    service
-        .save_proposals(
-            identity.clone(),
-            vec![PreviewProposalLayer {
-                scope: ConfigurationScope::Repository,
-                proposal: configured.clone(),
-            }],
-            shared_types::repository_configuration::ResolutionContext {
-                branch_name: Some(
-                    repository.head().expect("head").shorthand().expect("branch").to_owned(),
-                ),
-                worktree_identity: Some(
-                    shared_types::RepositoryIdentity::from_directory(directory.path())
-                        .expect("worktree identity")
-                        .as_str()
-                        .to_owned(),
-                ),
-            },
-            None,
-        )
-        .expect("proposal");
-    service
-        .authorize(
-            identity.clone(),
-            shared_types::preview::PreviewLocalAuthorization {
-                proposal_sha256: configured.digest().expect("digest"),
-                secret_refs: Vec::new(),
-                allowed_requirements: Vec::new(),
-                allowed_hosts: Vec::new(),
-            },
-        )
-        .expect("authorization");
+    if configure {
+        service
+            .save_proposals(
+                identity.clone(),
+                vec![PreviewProposalLayer {
+                    scope: ConfigurationScope::Repository,
+                    proposal: configured.clone(),
+                }],
+                shared_types::repository_configuration::ResolutionContext {
+                    branch_name: Some(
+                        repository.head().expect("head").shorthand().expect("branch").to_owned(),
+                    ),
+                    worktree_identity: Some(
+                        shared_types::RepositoryIdentity::from_directory(directory.path())
+                            .expect("worktree identity")
+                            .as_str()
+                            .to_owned(),
+                    ),
+                },
+                None,
+            )
+            .expect("proposal");
+        service
+            .authorize(
+                identity.clone(),
+                shared_types::preview::PreviewLocalAuthorization {
+                    proposal_sha256: configured.digest().expect("digest"),
+                    secret_refs: Vec::new(),
+                    allowed_requirements: Vec::new(),
+                    allowed_hosts: Vec::new(),
+                },
+            )
+            .expect("authorization");
+    }
     let request = shared_types::preview::StartPreviewRequest {
         repository_path: directory.path().to_str().expect("path").to_owned(),
         identity: identity.clone(),
     };
-    LaunchFixture { _repository: directory, _data: data, service, identity, request }
+    LaunchFixture { _repository: directory, _data: data, service, store, identity, request }
 }
 
 async fn running_fixture(
@@ -1191,10 +1240,10 @@ async fn launch_teardown_retry_stops_recorded_vm_before_removing_snapshot() {
     launcher.teardown_after_record.store(true, Ordering::SeqCst);
     launcher.refuse_recovery.store(true, Ordering::SeqCst);
     let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
-    assert_eq!(
-        fixture.service.start(fixture.request.clone()).await.expect("start outcome"),
-        PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
-    );
+    assert!(matches!(
+        fixture.service.start(fixture.request.clone()).await,
+        Err(Error::MicroVmTeardown { .. })
+    ));
     let snapshot = launcher.launches.lock().expect("launches")[0]
         .snapshot_path
         .parent()
@@ -1271,4 +1320,88 @@ async fn cancellation_while_guest_is_starting_stops_it_and_removes_snapshot() {
     let launches = launcher.launches.lock().expect("launches");
     assert_eq!(launches.len(), 1);
     assert!(!launches[0].snapshot_path.parent().expect("snapshot").exists());
+}
+
+struct BundleImageLauncher {
+    root: PathBuf,
+}
+
+impl PreviewGuestLauncher for BundleImageLauncher {
+    fn preflight(&self) -> shared_errors::Result<Vec<PreviewUnavailable>> {
+        self.managed_images()?;
+        Ok(Vec::new())
+    }
+
+    fn managed_images(
+        &self,
+    ) -> shared_errors::Result<std::collections::BTreeMap<&'static str, String>> {
+        workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&self.root, &self.root)?
+            .replaceable_preview_launcher()
+            .managed_images()
+    }
+
+    fn launch(
+        &self,
+        _request: PreviewLaunchRequest<'_>,
+        _record: &dyn Fn(agents::microvm::preview::PreviewVmOwnership) -> shared_errors::Result<()>,
+    ) -> shared_errors::Result<Arc<dyn PreviewGuest>> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn preview_configuration_offers_install_for_a_corrupt_image() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    std::fs::create_dir(fixture._data.path().join("guest-image")).unwrap();
+    std::fs::write(fixture._data.path().join("guest-image/manifest.json"), []).unwrap();
+    let service = PreviewService::with_launcher_and_clock(
+        Arc::clone(&fixture.store),
+        Arc::new(BundleImageLauncher { root: fixture._data.path().to_path_buf() }),
+        Arc::new(FakeClock::new()),
+        Arc::new(InstalledGuestLayers),
+    );
+    let outcome = service
+        .read_configuration(&fixture.request.repository_path, &fixture.identity, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::GuestImageInvalid)
+    );
+}
+
+#[tokio::test]
+async fn preview_open_retains_the_preflight_error_alongside_open_data() {
+    let fixture = launch_fixture_with_configuration(
+        Arc::new(FakeLauncher::new()),
+        Arc::new(FakeClock::new()),
+        false,
+    );
+    let service = PreviewService::with_launcher_and_clock(
+        Arc::clone(&fixture.store),
+        Arc::new(BundleImageLauncher { root: fixture._data.path().to_path_buf() }),
+        Arc::new(FakeClock::new()),
+        Arc::new(InstalledGuestLayers),
+    );
+    let expected = service.preflight().await.unwrap_err();
+    let common = git_engine::repository_metadata(&fixture.request.repository_path).unwrap();
+    let opened = service
+        .open_review(
+            common.common(),
+            &fixture.request.repository_path,
+            &fixture.identity.pull_request_id,
+            &fixture.identity.revision,
+        )
+        .await
+        .unwrap();
+    let workspace_runtime::preview::PreviewReview::Opened(opened) = opened else {
+        panic!("review unavailable");
+    };
+    assert_eq!(opened.identity, fixture.identity);
+    assert!(opened.settings.is_none());
+    assert_eq!(opened.session, PreviewSessionOutcome::Absent);
+    let error = opened.preflight_error.unwrap();
+    assert_eq!(error.code(), expected.code());
+    assert_eq!(error.class(), expected.class());
+    assert_eq!(error.to_string(), expected.to_string());
 }

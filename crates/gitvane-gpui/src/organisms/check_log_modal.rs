@@ -217,11 +217,8 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
 }
 
 fn find_control(props: &CheckLogModal<'_>, log: &CheckLog) -> Div {
-    let counter: SharedString = if log.query_pending() {
-        SharedString::default()
-    } else {
-        copy::find_counter(log.position(), log.hit_count()).into()
-    };
+    let counter: SharedString =
+        if log.query_pending() { SharedString::default() } else { log.find_counter().into() };
     counted_input_field(props.find, counter)
         .w(px(theme::CHECK_LOG_FIND_WIDTH_PX))
         .flex_shrink_1()

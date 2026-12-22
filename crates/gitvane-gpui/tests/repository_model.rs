@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use std::path::Path;
 
 use git_engine::OpenSequence;
 use gitvane_gpui::messages::MessageSeverity;
@@ -386,4 +387,105 @@ fn a_superseded_current_load_can_retry_but_never_settles_a_newer_load() {
     assert!(matches!(gate.resolve(retry, Ok(data())), LoadEffect::Ready(_)));
     assert!(!gate.in_flight());
     assert!(matches!(gate.resolve(first, Err(cancelled())), LoadEffect::Stale));
+}
+
+fn reconnect_catalog(session: &str) -> shared_types::remote_connect::RemoteConnectionCatalog {
+    use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+    use shared_types::remote_protocol::{
+        HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
+        RemoteIncarnationId, RemoteSessionId, ServerWelcome,
+    };
+    let version = ProtocolText::try_from("0.1.0".to_owned()).unwrap();
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("fixture-nonce-0001".to_owned()).unwrap(),
+        session_id: RemoteSessionId::try_from(session.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation-0001".to_owned()).unwrap(),
+        daemon_version: version.clone(),
+        request_bytes: 4096,
+        response_bytes: 4096,
+    };
+    let grants = RepositoryGrants {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: CatalogMethod::RepositoryGrants,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        host_grant_id: RemoteGrantId::try_from("fixture-host-grant-0001".to_owned()).unwrap(),
+        repositories: vec![GrantedRepository {
+            grant_id: RemoteGrantId::try_from("fixture-grant-0001".to_owned()).unwrap(),
+            label: ProtocolText::try_from("repo".to_owned()).unwrap(),
+            repository_path: "/srv/repo".to_owned(),
+        }],
+    };
+    let mut catalog = shared_types::remote_connect::RemoteConnectionCatalog::from_authenticated(
+        &welcome, &grants, &version,
+    )
+    .unwrap();
+    catalog
+        .add_repository(
+            RemoteGrantId::try_from("fixture-grant-0002".to_owned()).unwrap(),
+            ProtocolText::try_from("worktree".to_owned()).unwrap(),
+            "/srv/worktree".to_owned(),
+        )
+        .unwrap();
+    catalog
+}
+
+#[test]
+fn reconnect_remaps_every_repository_of_the_old_host_by_its_catalog_label() {
+    use gitvane_gpui::model::{RemoteHealthBoard, reconnected_repository};
+    use shared_types::remote_connect::RemoteDisconnectReason;
+    let old = reconnect_catalog("fixture-session-0001");
+    let new = reconnect_catalog("fixture-session-0002");
+    let other = reconnect_catalog("fixture-session-0003");
+    assert_eq!(old.repositories().len(), 2);
+    assert_eq!(new.repositories().len(), old.repositories().len());
+    let event = old
+        .disconnected(RemoteDisconnectReason::Requested, None)
+        .remove(0)
+        .reconnected(new.clone());
+    let mut board = RemoteHealthBoard::default();
+    board.apply(&event.clone().reconnecting());
+    assert_eq!(
+        board.health(Path::new(event.endpoint())),
+        Some(gitvane_gpui::model::RemoteHealth::Reconnecting)
+    );
+    for event in new.disconnected(RemoteDisconnectReason::Requested, None) {
+        board.apply(&event);
+    }
+    board.apply(&event);
+    assert_eq!(board.health(Path::new(event.endpoint())), None);
+    for (before, after) in old.repositories().iter().zip(new.repositories()) {
+        let path = Path::new(before.endpoint());
+        assert_eq!(
+            reconnected_repository(path, before.label().as_str(), &event).unwrap(),
+            Some(Path::new(after.endpoint()).to_path_buf())
+        );
+        assert_eq!(board.health(Path::new(after.endpoint())), None);
+        let absent = reconnected_repository(path, "absent", &event);
+        if before.endpoint() == event.endpoint() {
+            assert!(matches!(
+                absent,
+                Err(Error::RemoteCall { code: "remote_connect_invalid_catalog", .. })
+            ));
+        } else {
+            assert_eq!(absent.unwrap(), None);
+        }
+    }
+    let unrelated = &other.repositories()[0];
+    assert_eq!(
+        reconnected_repository(Path::new(unrelated.endpoint()), "repo", &event).unwrap(),
+        None
+    );
+    assert_eq!(reconnected_repository(Path::new("/local/repo"), "repo", &event).unwrap(), None);
+    assert_eq!(
+        reconnected_repository(
+            Path::new(old.repositories()[0].endpoint()),
+            "repo",
+            &event.reconnecting()
+        )
+        .unwrap(),
+        None
+    );
 }

@@ -30,3 +30,19 @@ fn bounded(text: &str, limit: usize, kept: impl Fn(char) -> bool) -> String {
         .take(limit)
         .collect()
 }
+
+pub fn sanitize(value: &str) -> String {
+    let mut safe = String::new();
+    for character in value.chars() {
+        match character {
+            '\n' => safe.push_str("\\n"),
+            '\r' => safe.push_str("\\r"),
+            '\t' => safe.push_str("\\t"),
+            value if value.is_control() || is_bidi_control(value) => {
+                safe.extend(value.escape_unicode());
+            }
+            value => safe.push(value),
+        }
+    }
+    safe
+}

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use team_docs::{DeviceKey, encode_hex};
 use uuid::Uuid;
@@ -19,13 +20,15 @@ use crate::oauth::device::{
 use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
 use crate::oauth::secret::OAuthSecret;
 use crate::relay_session::{MessagePace, MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
-use crate::transport::HttpTransport;
+use crate::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
 const KEYCHAIN_SERVICE: &str = "com.gitvane.account.device-token.v1";
 const CREDENTIAL_SEPARATOR: char = '\n';
 const CREDENTIAL_SEPARATOR_BYTE: u8 = b'\n';
 const ERASED_BYTE: u8 = 0;
+const PING_PATH: &str = "ping";
+const PING_TIMEOUT: Duration = Duration::from_secs(3);
 const DEVICES_PATH: &str = "v1/devices";
 const ENROLL_PATH: &str = "v1/devices/enroll";
 const TOKEN_PATH: &str = "v1/devices/enroll/token";
@@ -85,6 +88,26 @@ impl RelayOrigin {
             && candidate.username().is_empty()
             && candidate.password().is_none()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayAnswer {
+    Offered,
+    NotOffered,
+    Unreachable,
+}
+
+pub async fn ask_for_relay(origin: &RelayOrigin) -> Result<RelayAnswer> {
+    let transport = ReqwestTransport::new(TransportConfig {
+        timeout: PING_TIMEOUT,
+        ..TransportConfig::default()
+    })?;
+    let url = origin.url.join(PING_PATH).map_err(|_| malformed())?;
+    Ok(match transport.send(Request::new(Method::GET, url)).await {
+        Ok(response) if response.status.is_success() => RelayAnswer::Offered,
+        Ok(_) => RelayAnswer::NotOffered,
+        Err(_) => RelayAnswer::Unreachable,
+    })
 }
 
 #[derive(Debug)]

@@ -14,6 +14,7 @@ use shared_types::{
     validate_text,
 };
 
+use crate::invalid;
 use crate::patch_header::parse_hunk_header;
 use crate::phase::PhaseTimer;
 
@@ -157,10 +158,6 @@ struct ParsedLine<'patch> {
     new_lineno: Option<u32>,
     raw_content: &'patch [u8],
     no_newline_marker: Option<&'patch [u8]>,
-}
-
-fn invalid(reason: impl Into<String>) -> Error {
-    Error::Validation { reason: reason.into() }
 }
 
 fn capture_validation(result: Result<()>, reason: &'static str) -> Result<()> {

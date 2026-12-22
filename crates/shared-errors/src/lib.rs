@@ -101,9 +101,13 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CheckoutFilterRefusal {
-    #[error("libgit2 cannot execute external filters")]
+    #[error(
+        "this operation cannot execute external filters; abort it if it started and run it with git in a terminal"
+    )]
     Libgit2Checkout,
-    #[error("isolated worktrees cannot execute external filters")]
+    #[error(
+        "isolated worktrees cannot execute external filters; do this work in your own checkout"
+    )]
     IsolatedWorktree,
 }
 
@@ -1051,6 +1055,13 @@ pub enum Error {
     )]
     ProviderAccountInUse { connection_id: String },
 
+    #[error(
+        "guest layer fetch failed: the guest image is missing or no connected GitHub account may \
+         read it (tried {accounts}); connect or reconnect an account with package access \
+         (read:packages) or ask the package owner for access, then retry"
+    )]
+    GuestImageAccessDenied { accounts: String },
+
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 
@@ -1503,8 +1514,8 @@ pub use code::{
     BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, JOB_SUPERSEDED_CODE,
     PEER_DATABASE_NEWER_CODE, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,
     PROVIDER_NOT_FOUND_STATUS, PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE,
-    SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
-    is_repository_unavailable_code,
+    REMOTE_PROTOCOL_VERSION_MISMATCH_CODE, SECONDARY_RATE_LIMITED_CODE, canonical_error_code,
+    error_class_for_code, is_repository_unavailable_code,
 };
 
 mod relay_watch;

@@ -17,18 +17,20 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    GRAPH_BRANCH_NAME_ID, SLUG_BRANCHES, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    commit_row_selector, toolbar_action_id, uncommitted_row_selector,
+    GRAPH_BRANCH_NAME_ID, REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, commit_row_selector, toolbar_action_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::CommitDrafts;
+use gitvane_gpui::model::{CommitDrafts, RowBody, RowView, StatusTone};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::APP_SHELL_CONTEXT;
 use gitvane_gpui::views::{RepositoryHeader, RepositoryView};
 use gpui::prelude::*;
-use gpui::{Context, Entity, Render, TestAppContext, VisualTestContext, Window, div};
+use gpui::{
+    ClipboardItem, Context, Entity, Render, TestAppContext, VisualTestContext, Window, div,
+};
 use providers::transport::SpendCaller;
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
@@ -44,6 +46,7 @@ use shared_types::remote_workers::{
     WorkerProfileLabel, WorkerProfileList, WorkerTaskId,
 };
 use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_actions::{RecentAction, RecentActions};
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -68,6 +71,7 @@ struct ScriptedSession {
     subscriptions: AtomicUsize,
     lease_requests: AtomicUsize,
     launches: AtomicUsize,
+    tasks: Mutex<Vec<String>>,
     acknowledged: AtomicUsize,
 }
 
@@ -137,8 +141,9 @@ impl RemoteSession for ScriptedSession {
             RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
                 profile_id,
                 task_id,
-                ..
+                input,
             }) => {
+                self.tasks.lock().unwrap().push(input.as_str().to_owned());
                 self.launches.fetch_add(1, Ordering::SeqCst);
                 Ok(success(launched(profile_id, task_id)))
             }
@@ -227,6 +232,7 @@ fn fixture() -> Fixture {
         subscriptions: AtomicUsize::new(0),
         lease_requests: AtomicUsize::new(0),
         launches: AtomicUsize::new(0),
+        tasks: Mutex::new(Vec::new()),
         acknowledged: AtomicUsize::new(0),
     });
     let reopener =
@@ -257,6 +263,7 @@ fn fixture() -> Fixture {
 
 struct Mounted {
     view: Entity<RepositoryView>,
+    jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
 }
 
@@ -305,14 +312,14 @@ fn mount(
                     recents: Vec::new(),
                 },
                 shared_messages,
-                jobs,
+                jobs.clone(),
                 drafts,
                 cx,
             )
         }),
     });
     let view = frame.read_with(window, |frame, _| frame.child.clone());
-    (Mounted { view, messages }, window)
+    (Mounted { view, messages, jobs }, window)
 }
 
 #[track_caller]
@@ -492,4 +499,80 @@ fn a_deleted_linked_worktree_is_left_out_of_the_graph_and_raises_no_toast() {
     let shown = summaries(&mounted, window);
     assert!(shown.is_empty());
     drop(mounted.view);
+}
+
+#[test]
+fn identical_recents_do_not_notify_the_repository_view() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    settle(window, |cx| mounted.jobs.read_with(&*cx, |jobs, _| jobs.active_count() == 0));
+    let recents = vec![recent_row("/recent/repository", "repository")];
+    mounted.view.update(window, |view, cx| view.set_recents(recents.clone(), cx));
+    window.run_until_parked();
+    let notifications = Rc::new(std::cell::Cell::new(0));
+    let observed = notifications.clone();
+    let _subscription = window.update(|_, cx| {
+        cx.observe(&mounted.view, move |_, _| {
+            observed.set(observed.get() + 1);
+        })
+    });
+    mounted.view.update(window, |view, cx| view.set_recents(recents, cx));
+    window.run_until_parked();
+    assert_eq!(notifications.get(), 0);
+    mounted.view.update(window, |view, cx| view.set_recents(Vec::new(), cx));
+    window.run_until_parked();
+    assert_eq!(notifications.get(), 1);
+}
+
+#[test]
+fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount(&mut cx, fixture.runtime.clone(), ENDPOINT.into());
+    mounted.view.update(window, |view, cx| view.open_workers(cx));
+    settle(window, |cx| {
+        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+            && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
+    });
+    click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+    window.simulate_input(TYPED_INPUT);
+    let oversized = "x\n".repeat(shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES / 2);
+    window.write_to_clipboard(ClipboardItem::new_string(oversized));
+    window.simulate_keystrokes("secondary-v");
+    support::redraw(window);
+    assert!(
+        summaries(&mounted, window).iter().any(|summary| summary == copy::WORKER_INPUT_INVALID)
+    );
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
+    settle(window, |cx| {
+        click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        fixture.session.launches.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(*fixture.session.tasks.lock().unwrap(), vec![TYPED_INPUT.to_owned()]);
+}
+
+fn recent_row(path: &str, title: &str) -> RowView {
+    RowView {
+        path: path.to_owned(),
+        title: title.to_owned(),
+        display_path: path.to_owned(),
+        host: None,
+        status: StatusTone::Clean,
+        body: RowBody::Loading,
+        actions: RecentActions {
+            primary: RecentAction::Open,
+            secondary: [RecentAction::Remove],
+            current: false,
+        },
+        failure: None,
+        last_opened: None,
+        open_tab: false,
+    }
+}
+
+fn wait_local_ready(window: &mut VisualTestContext) {
+    settle(window, |cx| support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some());
 }

@@ -11,7 +11,7 @@ use crate::{
     },
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
-    validation::{
+    sequence_state::{
         PendingSequence, pending_sequence, refuse_open_sequence, repository_operation_in_progress,
         sequence_head_moved,
     },
@@ -36,8 +36,6 @@ const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
 const GIT_SKIP: &str = "--skip";
 const GIT_QUIT: &str = "--quit";
-const GIT_VAR: &str = "var";
-const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
@@ -51,7 +49,7 @@ pub fn cherry_pick_commits(
     if revisions.is_empty() {
         return Err(validation_error(EMPTY_REVISIONS));
     }
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     if repository_operation_in_progress(&repo)? {
         return Err(validation_error(ACTIVE_OPERATION));
     }
@@ -217,13 +215,8 @@ fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
 }
 
 fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
-    let mut command = git_command(repo, environment)?;
-    command.arg(GIT_VAR).arg(COMMITTER_IDENT);
-    let output =
-        capture_capped_output(&mut command, OPERATION, Some(MAX_OUTPUT_BYTES), MAX_OUTPUT_BYTES)?;
-    if !output.status.success() {
-        return Err(validation_error(MISSING_IDENTITY));
-    }
+    crate::caller_config::signature(repo, environment, false)
+        .map_err(|_| validation_error(MISSING_IDENTITY))?;
     Ok(())
 }
 

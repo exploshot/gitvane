@@ -77,6 +77,17 @@ pub struct PurgeReport {
     pub remotes_containing: Vec<RemoteRef>,
 }
 
+impl PurgeReport {
+    pub fn reported_paths(&self, remainder: impl FnOnce(usize) -> String) -> Vec<String> {
+        let shown = self.removed_paths.len().min(PURGE_REPORTED_PATH_LIMIT);
+        self.removed_paths[..shown]
+            .iter()
+            .map(|path| crate::text_safety::sanitize(path))
+            .chain(self.removed_path_count.checked_sub(shown).filter(|n| *n > 0).map(remainder))
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeManifest {

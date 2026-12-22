@@ -1183,7 +1183,6 @@ pub fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter
 
 pub enum AdapterCredential<'a> {
     Stored { credentials: &'a dyn ApiCredentialStore, sessions: &'a SessionDependencies },
-    Token(ApiToken),
     Supplied(ApiToken),
 }
 
@@ -1236,11 +1235,6 @@ pub fn restore_adapter_with_transport(
         BoundCredential::new(scope.clone(), scope.instance().origin().clone(), scheme, token)
     };
     let (client, session) = match (credential, &profile.oauth) {
-        (AdapterCredential::Token(token), _) => (
-            ApiClient::new(bind(token)?, transport, caller)?
-                .with_credential_source(CredentialSource::Stored)?,
-            None,
-        ),
         (AdapterCredential::Supplied(token), _) => {
             (ApiClient::new(bind(token)?, transport, caller)?, None)
         }
@@ -1270,22 +1264,6 @@ pub fn restore_adapter_with_transport(
         }
     };
     Ok(RestoredAdapter { adapter: Adapter::for_kind(scope.instance().kind(), client)?, session })
-}
-
-// see NGG-505
-pub fn headless_token(
-    profile: &ProviderProfile,
-    credentials: &dyn ApiCredentialStore,
-) -> Result<ApiToken, Error> {
-    let scope = profile_scope(profile)?;
-    let missing = || Error::MissingCredential {
-        host: scope.instance().web_origin().host().to_owned(),
-        username: None,
-    };
-    match &profile.oauth {
-        Some(_) => Err(missing()),
-        None => credentials.load(&scope),
-    }
 }
 
 pub fn review_permitted(kind: identity::ProviderKind, granted: Option<&[String]>) -> bool {

@@ -1556,6 +1556,90 @@ async fn a_next_link_can_not_change_the_filters_of_the_following_request() {
 }
 
 #[tokio::test]
+async fn gitlab_real_next_links_discard_endpoint_ids_and_defaults_before_page_two() {
+    let mut checked = 0;
+    for (segments, sent, next) in [
+        (
+            vec!["groups", "gitlab-org", "projects"],
+            "per_page=2&order_by=last_activity_at&include_subgroups=true",
+            "https://gitlab.com/api/v4/groups/gitlab-org/projects?id=gitlab-org&include_ancestor_groups=false&include_subgroups=true&order_by=last_activity_at&owned=false&page=2&per_page=2&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true",
+        ),
+        (
+            vec!["projects", "gitlab-org/gitlab-runner", "merge_requests"],
+            "per_page=2&state=opened",
+            "https://gitlab.com/api/v4/projects/gitlab-org%2Fgitlab-runner/merge_requests?id=gitlab-org%2Fgitlab-runner&order_by=created_at&page=2&per_page=2&sort=desc&state=opened&with_labels_details=false&with_merge_status_recheck=false",
+        ),
+        (
+            vec!["projects", "gitlab-org/gitlab-runner", "repository", "branches"],
+            "per_page=2",
+            "https://gitlab.com/api/v4/projects/gitlab-org%2Fgitlab-runner/repository/branches?id=gitlab-org%2Fgitlab-runner&page=2&per_page=2",
+        ),
+    ] {
+        let mut reply = response(json!([{"id":1}])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([{"id":2}]))]);
+        let api =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let endpoint = Url::parse(&format!("https://gitlab.com/?{sent}")).unwrap();
+        let query: Vec<_> = endpoint.query_pairs().into_owned().collect();
+        let query: Vec<_> =
+            query.iter().map(|(key, value)| (key.as_str(), value.clone())).collect();
+        let first = api.page(&segments, &query, PageCursor::First).await.unwrap();
+        let second = api.page(&segments, &query, first.cursor().unwrap()).await.unwrap();
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0]["id"], 2);
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        let mut expected = requests[0].url().clone();
+        let mut pairs: Vec<_> =
+            expected.query_pairs().into_owned().filter(|(key, _)| key != "page").collect();
+        pairs.push(("page".to_owned(), "2".to_owned()));
+        expected.set_query(None);
+        expected.query_pairs_mut().extend_pairs(pairs);
+        assert_eq!(first.next.as_ref(), Some(&expected));
+        assert_eq!(requests[1].url(), &expected);
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+#[tokio::test]
+async fn pagination_refuses_added_github_link_parameters_and_added_cursor_parameters() {
+    let mut checked = 0;
+    for kind in [ProviderKind::GitHub, ProviderKind::GitLab] {
+        let scope = account_scope(kind, Deployment::Cloud, "1");
+        let next = scope
+            .instance()
+            .origin()
+            .resolve(
+                &["projects"],
+                &[("per_page", "2".into()), ("page", "2".into()), ("extra", "true".into())],
+            )
+            .unwrap();
+        let transport = ScriptedTransport::new(Vec::new());
+        let api = client(scope.clone(), transport.clone());
+        let query = [("per_page", "2".into())];
+        assert!(api.page(&["projects"], &query, PageCursor::Next(next.clone())).await.is_err());
+        assert_eq!(transport.requests.lock().unwrap().len(), 0);
+        if kind == ProviderKind::GitHub {
+            let mut reply = response(json!([])).unwrap();
+            reply
+                .headers
+                .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+            let transport = ScriptedTransport::new(vec![Ok(reply)]);
+            let api = client(scope, transport.clone());
+            assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err());
+            transport.assert_exhausted(1);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[tokio::test]
 async fn pagination_rejects_a_link_to_an_earlier_page_before_refetching_it() {
     let first_url = "https://gitlab.com/api/v4/projects?per_page=100";
     let second_url = format!("{first_url}&page=2");
@@ -1936,9 +2020,9 @@ mod github_merge_controls {
             run(51, 5, Some("timed_out")),
         ];
 
-        let workflow_runs = [replaced.as_slice(), ended.as_slice()].concat();
         let mut replies = target();
-        replies.push(json!({"workflow_runs": workflow_runs}));
+        let runs = [replaced.as_slice(), ended.as_slice()].concat();
+        replies.push(json!({"workflow_runs": runs}));
         replies.extend([json!({}), json!({}), json!({})]);
         let (github, repo, transport) = adapter(replies);
         let action = Action::RerunFailedChecks;
@@ -2215,4 +2299,28 @@ fn forgejo_reads_a_deleted_head_branch_and_a_relative_status_link() {
         links,
         [Some("https://forgejo.test:8443/forge/group/project/actions/runs/1".to_owned()), None]
     );
+}
+
+#[test]
+fn job_log_searches_only_displayed_body() {
+    use providers::contract::dto::JobLog;
+    let raw = "2026-12-22T10:00:00Z ##[warning] \x1b[38:2::255:0:0mvisible\x1b[0m\n##[endgroup]";
+    let log = JobLog::build("job".into(), raw.as_bytes().to_vec(), Some("visible")).unwrap();
+    assert_eq!(log.lines.len(), 2);
+    assert_eq!(log.search_hits.len(), 1);
+    assert_eq!(log.search_hits[0].column, 1);
+    for query in ["2026", "warning", "endgroup"] {
+        let hidden = JobLog::build("job".into(), raw.as_bytes().to_vec(), Some(query)).unwrap();
+        assert_eq!(hidden.lines.len(), 2);
+        assert!(hidden.search_hits.is_empty(), "{query}");
+    }
+}
+
+#[test]
+fn job_log_preserves_colon_rgb() {
+    let raw = "\x1b[38:2::255:0:0mvisible\x1b[0m";
+    let log = JobLog::build("job".into(), raw.as_bytes().to_vec(), None).unwrap();
+    assert_eq!(log.lines.len(), 1);
+    assert_eq!(log.lines[0].text, raw);
+    assert!(!log.ansi_stripped);
 }

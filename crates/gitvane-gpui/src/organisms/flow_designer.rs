@@ -128,7 +128,7 @@ pub fn flow_designer(
         node_decisions(props, canvas, on_action).into_iter().map(IntoElement::into_any_element),
     );
     let body = canvas_layers(
-        viewport,
+        (viewport, viewport.zoom_percent()),
         scene,
         Some(EdgeLabels { obstacles: &port_rects, strict: true }),
         cards,

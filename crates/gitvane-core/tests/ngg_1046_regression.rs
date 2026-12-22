@@ -1,5 +1,10 @@
-use gitvane_core::provider_adapter::headless_token;
+use std::sync::Arc;
+
+use gitvane_core::provider_accounts::session_dependencies;
+use gitvane_core::provider_adapter::{AdapterCredential, restore_adapter};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
+use providers::oauth::secret::OsOAuthCredentialStore;
+use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
@@ -45,8 +50,14 @@ fn profile() -> ProviderProfile {
 }
 
 #[test]
-fn headless_token_preserves_credential_store_read_failures() {
-    let error = headless_token(&profile(), &FailingCredentialStore)
-        .expect_err("credential store failure must be preserved");
+fn a_restored_adapter_preserves_credential_store_read_failures() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let sessions = session_dependencies(database, Arc::new(OsOAuthCredentialStore)).unwrap();
+    let credential =
+        AdapterCredential::Stored { credentials: &FailingCredentialStore, sessions: &sessions };
+    let error = restore_adapter(&profile(), credential, SpendCaller::Cli)
+        .err()
+        .expect("credential store failure must be preserved");
     assert!(matches!(error, Error::CredentialFile { reason: CREDENTIAL_READ_FAILURE }));
 }

@@ -387,8 +387,8 @@ pub use durable::{
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
     KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
-    StoreIdentity, SurfaceDensity, SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab,
-    WorktreeSettings,
+    StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
+    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
 };
 
 pub use signing::{

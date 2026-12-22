@@ -108,7 +108,21 @@ impl GraphDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, &[bytes], |doc| verify_roots(doc, &[NODES, EDGES], true))?;
+        merge_verified(&self.doc, &[bytes], |doc| {
+            verify_roots(doc, &[NODES, EDGES], true)?;
+            for node in sorted_keys(doc, NODES) {
+                Self::require_identifier(&node)?;
+            }
+            for edge in sorted_keys(doc, EDGES) {
+                let (from, to) = Self::split_edge(&edge)?;
+                Self::require_identifier(from)?;
+                Self::require_identifier(to)?;
+                if from == to {
+                    return Err(rejected(TeamDocumentRejection::SelfEdge));
+                }
+            }
+            Ok(())
+        })?;
         self.repair_dangling_edges()
     }
 
@@ -166,13 +180,13 @@ impl GraphDocument {
 
     fn repair_dangling_edges(&self) -> Result<()> {
         let nodes = self.nodes();
-        let dangling: Vec<String> = sorted_keys(&self.doc, EDGES)
-            .into_iter()
-            .filter(|key| match Self::split_edge(key) {
-                Ok((from, to)) => !Self::contains(&nodes, from) || !Self::contains(&nodes, to),
-                Err(_) => true,
-            })
-            .collect();
+        let mut dangling = Vec::new();
+        for key in sorted_keys(&self.doc, EDGES) {
+            let (from, to) = Self::split_edge(&key)?;
+            if !Self::contains(&nodes, from) || !Self::contains(&nodes, to) {
+                dangling.push(key);
+            }
+        }
         if dangling.is_empty() {
             return Ok(());
         }

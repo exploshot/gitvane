@@ -1,3 +1,4 @@
+use git_fixtures::commit_blob_tree;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,11 +26,8 @@ struct Fixture {
 }
 
 fn commit(repo: &Repository, parents: &[Oid], reference: Option<&str>, message: &str) -> Oid {
-    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
     let signature = Signature::now("Fixture", "fixture@example.test").unwrap();
-    let parents: Vec<_> = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect();
-    let parents: Vec<_> = parents.iter().collect();
-    repo.commit(reference, &signature, &signature, message, &tree, &parents).unwrap()
+    commit_blob_tree(repo, reference, parents, &[], message, &signature)
 }
 
 fn fixture() -> (Fixture, Oid) {

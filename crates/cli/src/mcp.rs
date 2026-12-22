@@ -115,6 +115,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "space.unlink",
     "space.sync",
     "space.delete",
+    "space.take-version",
+    "space.drop-trust",
     "team-document.create",
     "team-document.rebind",
     "team-document.sync",
@@ -216,6 +218,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "stack.submit-recover",
     "stack.land",
     "stack.land-recover",
+    "stack.bind-provider",
 ];
 const BRANCH_DELETE_TOOL: &str = "branch.delete";
 const REMOTE_BRANCH_ARGS: [&str; 2] = ["on_remote", "into"];

@@ -51,3 +51,11 @@ mod prepare_bootstrap {
 mod owned_runtime_tests {
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/owned_runtime.rs"));
 }
+
+mod build_window_tick {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/build_window_tick.rs"));
+
+    mod tests {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/build_window_tick.rs"));
+    }
+}

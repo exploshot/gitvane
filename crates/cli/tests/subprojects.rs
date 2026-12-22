@@ -412,12 +412,17 @@ fn local_mcp_subtree_mutations_refuse_ungranted_local_sources() {
     config.set_str("user.email", common::EMAIL).unwrap();
     drop(config);
     let local = source.path.to_str().unwrap();
-    git_engine::add_subtree(
+    git_engine::add_subtree_with_remote(
         destination.path.to_str().unwrap(),
-        SUBTREE_PREFIX,
-        local,
-        REMOTE_REF,
-        true,
+        &shared_types::SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: local.to_owned(),
+            git_ref: REMOTE_REF.to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
     )
     .unwrap();
     std::fs::write(source.path.join(common::TRACKED), REMOTE_SECOND).unwrap();

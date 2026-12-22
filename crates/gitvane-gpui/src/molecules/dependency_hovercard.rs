@@ -86,7 +86,9 @@ pub fn dependency_hovercard(
     hovercard_frame(
         DEPENDENCY_CARD_SELECTOR,
         header,
-        v_flex().child(dependency_entry(&view.row)),
+        v_flex()
+            .child(muted_text(SharedString::from(view.manifest.clone())))
+            .child(dependency_entry(&view.row)),
         on_details
             .map(|handler| (DEPENDENCY_CARD_DETAILS_ID, copy::DEPENDENCY_DETAILS, Some(handler))),
         None,

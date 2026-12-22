@@ -15,6 +15,7 @@ pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
 pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 pub const JOB_CANCELLED_CODE: &str = "job_cancelled";
 pub const JOB_SUPERSEDED_CODE: &str = "job_superseded";
+pub const REMOTE_PROTOCOL_VERSION_MISMATCH_CODE: &str = "remote_protocol_version_mismatch";
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 const MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE: &str = "multiplan_repository_unavailable";
@@ -265,7 +266,7 @@ define_error_codes! {
     Error::OwnedRemoteDataBusy => "owned_remote_data_busy", Busy,
     Error::FileInspectionRefused { .. } => "file_inspection_refused", Refused,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerUnavailable, .. } => "microvm_guest_layer_unavailable", Unavailable,
-    Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerFetchFailed(_), .. } => "microvm_guest_layer_fetch_failed", Unavailable,
+    Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerFetchFailed(_), .. } | Error::GuestImageAccessDenied { .. } => "microvm_guest_layer_fetch_failed", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::MissingGuestImage, .. } => "microvm_guest_image_missing", Unavailable,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::UserLayerBaseIncompatible, .. } => "microvm_user_layer_base_incompatible", Conflict,
     Error::MicroVmRefused { reason: crate::MicroVmRefusal::GuestLayerInUse, .. } => "microvm_guest_layer_in_use", Busy,
@@ -605,7 +606,7 @@ define_error_codes! {
     Error::RemoteConnection { .. } => "remote_connect", Transport,
     Error::RemoteHostSpecs(_) => "remote_host_specs", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
-    Error::RemoteProtocolVersionMismatch { .. } => "remote_protocol_version_mismatch", Conflict,
+    Error::RemoteProtocolVersionMismatch { .. } => REMOTE_PROTOCOL_VERSION_MISMATCH_CODE, Conflict,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
     Error::RemoteReopenGuardPoisoned => "remote_reopen_guard_poisoned", Internal,

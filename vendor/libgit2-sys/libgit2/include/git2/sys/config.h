@@ -144,6 +144,10 @@ GIT_EXTERN(int) git_config_add_backend(
 	const git_repository *repo,
 	int force);
 
+GIT_EXTERN(int) git_config_add_buffer(
+	git_config *config, const char *contents, size_t len,
+	git_config_level_t level, const git_repository *repo);
+
 /**
  * Options for in-memory configuration backends.
  * @options[version] GIT_CONFIG_BACKEND_MEMORY_OPTIONS_VERSION

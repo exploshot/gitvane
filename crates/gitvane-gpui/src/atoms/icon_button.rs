@@ -21,7 +21,8 @@ pub fn icon_button(
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let palette = theme::palette();
-    let hoverable = on_click.is_some() && !matches!(kind, IconButtonKind::Toggle { .. });
+    let enabled = on_click.is_some();
+    let hoverable = enabled && !matches!(kind, IconButtonKind::Toggle { .. });
     let (frame, color) = match kind {
         IconButtonKind::Chrome => (
             div().size(px(theme::CONTROL_H_LG_PX)).rounded(px(theme::RADIUS_MD_PX)),
@@ -54,6 +55,7 @@ pub fn icon_button(
         Role::Button,
         label,
     )
+    .when(enabled, |button| button.focusable().tab_stop(true))
     .debug_selector(move || id.to_string())
     .hint(label)
     .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.wash_hover))))

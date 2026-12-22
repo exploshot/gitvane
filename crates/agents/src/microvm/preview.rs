@@ -66,6 +66,10 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
+    fn preflight(&self) -> Result<Vec<shared_types::preview::PreviewUnavailable>> {
+        Ok(Vec::new())
+    }
+
     fn managed_image(&self, _toolchain: &str) -> Result<Option<String>> {
         Ok(None)
     }

@@ -59,28 +59,25 @@ fn spliced(content: &str, request: &SuggestionApplyRequest) -> Result<String, Er
     if !unchanged {
         return Err(rejected(SuggestionApplyRejection::LinesChanged));
     }
-    let separator = if content.contains(CRLF) { CRLF } else { LF };
+    let separator = if replaced.iter().any(|segment| segment.ends_with(CRLF)) { CRLF } else { LF };
     let closing = replaced.iter().fold(NO_TERMINATOR, |_, segment| terminator(segment));
     let count = request.replacement.len();
     let mut text = String::with_capacity(content.len());
     text.extend(segments.iter().take(first).copied());
-    for (index, line) in request.replacement.iter().enumerate() {
+    let endings =
+        replaced.iter().map(|segment| terminator(segment)).chain(std::iter::repeat(separator));
+    for ((index, line), ending) in request.replacement.iter().enumerate().zip(endings) {
         text.push_str(line);
         text.push_str(if index + 1 == count {
             closing
+        } else if ending.is_empty() {
+            separator
         } else {
-            line_ending(replaced, index, separator)
+            ending
         });
     }
     text.extend(segments.iter().skip(last + 1).copied());
     Ok(text)
-}
-
-fn line_ending(replaced: &[&str], index: usize, separator: &'static str) -> &'static str {
-    match replaced.get(index).map(|segment| terminator(segment)) {
-        Some(ending) if !ending.is_empty() => ending,
-        _ => separator,
-    }
 }
 
 pub fn apply_suggestion(

@@ -1,10 +1,11 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::gitvane_account::RelayClient;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{BlobHash, RelaySession, RelaySessionEvent};
 use providers::relay_spaces::{RelayRole, RelaySpace};
+use serde::Serialize;
 use shared_errors::{RelayRefusal, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
@@ -16,6 +17,12 @@ use workspace_runtime::space_log::{Replacement, SpaceLog};
 
 fn sequence<A, B: TryFrom<A>>(value: A) -> Result<B> {
     B::try_from(value).map_err(|_| refuse(RelaySpaceError::Malformed))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpaceAccountName {
+    pub provider: String,
+    pub subject: String,
 }
 
 pub(crate) struct RelaySpaceAccount {
@@ -36,6 +43,26 @@ impl RelaySpaceAccount {
 
     pub(crate) async fn delete_space(&self, space: SpaceId) -> Result<()> {
         self.client.delete_space(&self.token, space).await
+    }
+
+    pub(crate) async fn account_names(
+        &self,
+        space: SpaceId,
+    ) -> Result<BTreeMap<String, SpaceAccountName>> {
+        let members = self.client.list_members(&self.token, space).await?;
+        let devices = self.client.list_space_devices(&self.token, space).await?;
+        Ok(devices
+            .into_iter()
+            .filter(|device| device.active)
+            .filter_map(|device| {
+                let member = members.iter().find(|member| member.account == device.account)?;
+                let name = SpaceAccountName {
+                    provider: member.provider.clone(),
+                    subject: member.subject.clone(),
+                };
+                Some((device.endpoint_key?.to_hex(), name))
+            })
+            .collect())
     }
 
     pub(crate) async fn leave_space(&self, space: SpaceId, device: DeviceId) -> Result<()> {

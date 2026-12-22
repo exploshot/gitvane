@@ -4,12 +4,10 @@ use shared_types::{
     EffectiveSigningValues, SigningFormat, SigningSettings, SigningValues, SourcedSigningValue,
 };
 
-use crate::repository::{git_err, open_repository};
+use crate::GitEnvironmentPolicy;
+use crate::repository::git_err;
 
 const OPERATION: &str = "signing_configuration";
-const HOME_VARIABLE: &str = "HOME";
-const GLOBAL_CONFIG_VARIABLE: &str = "GIT_CONFIG_GLOBAL";
-const GLOBAL_CONFIG_FILE: &str = ".gitconfig";
 pub const FORMAT_KEY: &str = "gpg.format";
 pub const KEY_KEY: &str = "user.signingkey";
 pub const COMMIT_KEY: &str = "commit.gpgsign";
@@ -105,37 +103,14 @@ fn sourced_bool(config: &Config, key: &str) -> Result<SourcedSigningValue, Error
     Ok(value)
 }
 
-fn global_config_path() -> Result<std::path::PathBuf, Error> {
-    if let Some(path) = std::env::var_os(GLOBAL_CONFIG_VARIABLE) {
-        return Ok(path.into());
-    }
-    let home =
-        std::env::var_os(HOME_VARIABLE).ok_or_else(|| invalid("the home directory is not set"))?;
-    Ok(std::path::Path::new(&home).join(GLOBAL_CONFIG_FILE))
-}
-
-fn global_level() -> Result<Config, Error> {
-    let mut config = Config::new().map_err(|error| git_err(OPERATION, error))?;
-    if std::env::var_os(GLOBAL_CONFIG_VARIABLE).is_none() {
-        match Config::find_xdg() {
-            Ok(path) => config
-                .add_file(&path, ConfigLevel::XDG, false)
-                .map_err(|error| git_err(OPERATION, error))?,
-            Err(error) if error.code() == ErrorCode::NotFound => {}
-            Err(error) => return Err(git_err(OPERATION, error)),
-        }
-    }
-    config
-        .add_file(&global_config_path()?, ConfigLevel::Global, false)
-        .map_err(|error| git_err(OPERATION, error))?;
-    Ok(config)
-}
-
-pub fn get_signing_settings(repo_path: Option<&str>) -> Result<SigningSettings, Error> {
-    let global = values(&global_level()?)?;
+pub fn get_signing_settings(
+    repo_path: Option<&str>,
+    environment: GitEnvironmentPolicy,
+) -> Result<SigningSettings, Error> {
+    let global = values(&crate::caller_config::global_files(None, false)?)?;
     let effective = match repo_path {
         Some(path) => {
-            let repo = open_repository(path)?;
+            let repo = crate::caller_config::open(path, environment)?;
             let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
             Some(EffectiveSigningValues {
                 format: sourced_with_default(&config, FORMAT_KEY, OPENPGP)?,
@@ -160,7 +135,7 @@ fn valid_program(value: &str) -> bool {
 }
 
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
-    let global = global_level()?;
+    let global = crate::caller_config::global_files(None, true)?;
     let reset = matches!(key, KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY) && value.is_empty();
     let mut removed = Vec::new();
     (|| loop {

@@ -171,9 +171,9 @@ fn svg_pictures_load_no_file_they_name() {
 #[test]
 fn a_drawing_that_cannot_be_drawn_stays_readable_as_text() {
     let conflict = "<<<<<<< ours\n{}\n=======\n{}\n>>>>>>> theirs\n";
-    let state = FileState::read("flow.excalidraw", conflict.into()).expect("text");
+    let state = FileState::read("flow.excalidraw", conflict.into());
     assert!(matches!(state, FileState::Ready(text) if text == conflict));
     let drawn = scene(vec![element("rectangle", json!({}))]);
-    let state = FileState::read("flow.excalidraw", drawn).expect("drawing");
+    let state = FileState::read("flow.excalidraw", drawn);
     assert!(matches!(state, FileState::Drawing(_)));
 }

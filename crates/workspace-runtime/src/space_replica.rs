@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Serialize, Serializer};
@@ -22,7 +23,10 @@ use crate::team_document_sync::{NamedReplica, fold_local_store};
 const OPERATION: &str = "space_sync";
 const MAX_CRASHED_ATTEMPTS: u8 = 2;
 const RETRY: StoredSpaceEntryState = StoredSpaceEntryState::Pending(SpacePendingReason::Gap);
+const REUSED: StoredSpaceEntryState =
+    StoredSpaceEntryState::Rejected(SpaceRejection::ReusedOperation);
 const OVERDUE_SECONDS: i64 = 60 * 60;
+const SETTLE_ROWS: usize = 500;
 
 fn authors_hex<S: Serializer>(
     operations: &[(String, DeviceId)],
@@ -43,6 +47,16 @@ pub struct PullOutcome {
     pub overdue_records: usize,
     pub overdue_gaps: usize,
     pub unsaved_entries: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenVersion {
+    pub document: String,
+    pub copy: PathBuf,
+    #[serde(serialize_with = "devices_hex")]
+    pub refused: Vec<DeviceId>,
+    pub dropped: usize,
 }
 
 pub(crate) struct Arrival {
@@ -269,6 +283,106 @@ impl OpenSpace {
         Ok(listed.iter().map(|(_, hash)| *hash).filter(|hash| held.contains(hash)).collect())
     }
 
+    pub(crate) fn version_entries(&self, name: &str) -> Result<Vec<(u64, SpaceHash)>> {
+        let mut rows = self.rows()?;
+        rows.retain(|(_, row)| row.document.as_deref() == Some(name));
+        if !rows.iter().any(|(_, row)| row.state == REUSED) {
+            return Err(refuse(RelaySpaceError::NoSpaceVersion));
+        }
+        let mut seen = BTreeSet::new();
+        Ok(rows
+            .into_iter()
+            .filter(|(_, row)| {
+                matches!(row.state, StoredSpaceEntryState::Merged | REUSED | RETRY)
+                    && seen.insert(row.hash)
+            })
+            .map(|(seq, row)| (seq, row.hash))
+            .collect())
+    }
+
+    pub(crate) fn take_version(
+        &mut self,
+        name: &str,
+        read: Vec<(SpaceHash, Vec<u8>)>,
+    ) -> Result<TakenVersion> {
+        let document = store::list_space_documents(&self.store, self.space.as_bytes())?
+            .into_iter()
+            .find(|document| document.name == name)
+            .ok_or_else(|| refuse(RelaySpaceError::NoSpaceVersion))?;
+        if self.owner(&document_identity(&document)?)?.is_none() {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere });
+        }
+        let mut waiting = Vec::new();
+        for (hash, bytes) in read {
+            match SpaceEntry::open(&bytes, &self.keys) {
+                Ok(update) => waiting.push((hash, update)),
+                Err(error) => {
+                    refused_state(error)?;
+                }
+            }
+        }
+        let taken = NamedReplica::empty(name)?;
+        let mut applied: BTreeMap<SpaceHash, Vec<OperationSpan>> = BTreeMap::new();
+        loop {
+            let before = waiting.len();
+            let mut gaps = Vec::new();
+            for (hash, update) in waiting {
+                match taken.apply(&update, self.identity.device_id()) {
+                    Ok(()) => {
+                        applied.insert(hash, update.spans()?);
+                    }
+                    Err(error) => {
+                        if refused_state(error)? == RETRY {
+                            gaps.push((hash, update));
+                        }
+                    }
+                }
+            }
+            waiting = gaps;
+            if waiting.len() == before {
+                break;
+            }
+        }
+        if applied.is_empty() {
+            return Err(refuse(RelaySpaceError::NoSpaceVersion));
+        }
+        let held = store::list_team_changes(&self.store, name)?;
+        let own = NamedReplica::stored(&self.store, name)?.document().snapshot()?;
+        let copy = store::keep_team_document_copy(&self.store, &own)?;
+        let snapshot = taken.document().snapshot()?;
+        store::replace_team_changes(&self.store, name, &held, &snapshot)?;
+        let mut refused = Vec::new();
+        let mut dropped = BTreeSet::new();
+        let mut settled = Vec::new();
+        for (seq, row) in self.rows()? {
+            if row.document.as_deref() != Some(name) {
+                continue;
+            }
+            match applied.get(&row.hash) {
+                Some(spans) if row.state == REUSED || row.state == RETRY => {
+                    let state = StoredSpaceEntryState::Merged;
+                    settled.push((seq, StoredSpaceEntry { state, spans: spans.clone(), ..row }));
+                }
+                Some(_) => {}
+                None if row.state == REUSED => {
+                    let author = DeviceId::from_bytes(row.author);
+                    if !refused.contains(&author) {
+                        refused.push(author);
+                    }
+                }
+                None if row.state == StoredSpaceEntryState::Merged => {
+                    dropped.insert(row.hash);
+                }
+                None => {}
+            }
+        }
+        for part in settled.chunks(SETTLE_ROWS) {
+            self.settle(part.to_vec(), Vec::new())?;
+        }
+        let dropped = dropped.len();
+        Ok(TakenVersion { document: name.to_owned(), copy, refused, dropped })
+    }
+
     pub(crate) fn missing_records(&self, present: &BTreeSet<SpaceHash>) -> Result<MissingRecords> {
         let records = self
             .rows()?
@@ -424,7 +538,8 @@ impl OpenSpace {
                 continue;
             }
             if !merged.contains(&row.hash) {
-                if row.author == own && matches!(row.state, StoredSpaceEntryState::Rejected(_)) {
+                let refused = matches!(row.state, StoredSpaceEntryState::Rejected(_));
+                if row.author == own && refused && row.state != REUSED {
                     return Ok(Outgoing::Held);
                 }
                 continue;

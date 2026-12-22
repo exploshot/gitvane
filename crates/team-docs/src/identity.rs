@@ -49,12 +49,11 @@ pub fn device_hex<S: Serializer>(
     serializer.serialize_str(&device.to_hex())
 }
 
-pub fn devices_hex<'a, C, S>(devices: &'a C, serializer: S) -> std::result::Result<S::Ok, S::Error>
-where
-    &'a C: IntoIterator<Item = &'a DeviceId>,
-    S: Serializer,
-{
-    serializer.collect_seq(devices.into_iter().map(DeviceId::to_hex))
+pub fn devices_hex<S: Serializer>(
+    devices: &[DeviceId],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(devices.iter().map(DeviceId::to_hex))
 }
 
 fn decode_hex(hex: &str) -> Result<[u8; KEY_BYTES]> {

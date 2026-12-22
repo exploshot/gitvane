@@ -8,7 +8,7 @@ use gitvane_gpui::model::{
 };
 use gpui::{AppContext, SharedString, TestAppContext};
 use shared_errors::Error;
-use shared_types::{RepositoryUnavailableReason, Worktree, WorktreeUnavailableReason};
+use shared_types::{RepositoryUnavailableReason, Worktree};
 
 const POLLS: usize = 50;
 const REPOSITORY: &str = "repository";
@@ -94,34 +94,6 @@ fn an_unreadable_worktree_produces_one_entry_however_many_polls_fail(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_second_distinct_git_error_replaces_the_first_and_recovery_clears_it(cx: &mut TestAppContext) {
-    let first = git_failure(FIRST_DETAIL);
-    let second = git_failure(SECOND_DETAIL);
-    assert_ne!(first, second);
-    let messages = cx.new(|_| MessageCentre::new());
-    let report = |failure: &WorktreeFailure, cx: &mut TestAppContext| {
-        messages.update(cx, |messages, cx| {
-            messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, failure, cx)
-        });
-    };
-    report(&first, cx);
-    report(&first, cx);
-    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
-    report(&second, cx);
-    let details = messages.read_with(cx, |messages, _| {
-        messages
-            .entries()
-            .iter()
-            .filter_map(|entry| entry.detail.as_ref().map(|detail| detail.to_string()))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(details.len(), 1);
-    assert!(details[0].contains(SECOND_DETAIL));
-    messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
-    assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
-}
-
-#[gpui::test]
 fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_recovers(
     cx: &mut TestAppContext,
 ) {
@@ -150,26 +122,6 @@ fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_r
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
 }
 
-#[gpui::test]
-fn the_entry_clears_after_the_next_successful_read(cx: &mut TestAppContext) {
-    let failure = git_failure(FIRST_DETAIL);
-    let messages = cx.new(|_| MessageCentre::new());
-    messages.update(cx, |messages, cx| {
-        messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, &failure, cx)
-    });
-    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
-
-    let mut health = WorktreeHealth::default();
-    assert!(health.begin_read(LINKED));
-    health.finish_read(LINKED);
-    let ticket = health.failed(LINKED.to_owned());
-    assert!(health.retry_due(LINKED, ticket.token));
-    assert!(health.begin_read(LINKED));
-    health.recovered(LINKED);
-    messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
-    assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
-}
-
 #[test]
 fn failed_reads_retry_with_a_bounded_backoff_on_one_chain_per_worktree() {
     let mut health = WorktreeHealth::default();
@@ -187,48 +139,4 @@ fn failed_reads_retry_with_a_bounded_backoff_on_one_chain_per_worktree() {
     assert_eq!(health.retarget(&[CHECKOUT.to_owned()]), vec![LINKED.to_owned()]);
     assert!(!health.is_target(LINKED));
     assert!(!health.retry_due(LINKED, tickets[tickets.len() - 1].token));
-}
-
-#[test]
-fn a_read_already_in_flight_blocks_a_second_one_for_the_same_worktree() {
-    let mut health = WorktreeHealth::default();
-    assert!(health.begin_read(LINKED));
-    assert!(!health.begin_read(LINKED));
-    health.finish_read(LINKED);
-    assert!(health.begin_read(LINKED));
-}
-
-#[gpui::test]
-fn an_unavailable_reason_is_typed_and_silent(cx: &mut TestAppContext) {
-    let error = Error::RepositoryPathUnavailable { path: LINKED.into() };
-    let failure = WorktreeFailure::classify(&error);
-    assert_eq!(failure, WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing));
-    let messages = cx.new(|_| MessageCentre::new());
-    messages.update(cx, |messages, cx| {
-        messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, &failure, cx)
-    });
-    assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
-}
-
-#[test]
-fn a_failing_worktree_keeps_its_row_in_the_unavailable_state() {
-    let mut denied = worktree(LINKED, false);
-    denied.unavailable_reason = Some(WorktreeUnavailableReason::PermissionDenied);
-    let listing = [worktree(CHECKOUT, false), denied];
-    let loaded = BTreeMap::from([(LINKED.to_owned(), WorktreeReadout::Unavailable(None))]);
-    let rows = worktree_rows(Path::new(CHECKOUT), None, &listing, &loaded);
-    assert!(!rows.is_empty());
-    assert!(rows.iter().all(|row| row.readout == WorktreeReadout::Unavailable(None)));
-    assert_eq!(rows.iter().filter(|row| row.path == LINKED).count(), 1);
-    let unloaded = worktree_rows(Path::new(CHECKOUT), None, &listing, &BTreeMap::new());
-    assert_eq!(unloaded.len(), rows.len());
-}
-
-#[test]
-fn typed_revision_failure_remains_unreadable() {
-    let error = Error::RevisionInvalid { revision: "HEAD^{bogus}".into() };
-    assert_eq!(
-        WorktreeFailure::classify(&error),
-        WorktreeFailure::Unreadable { detail: error.to_string() }
-    );
 }

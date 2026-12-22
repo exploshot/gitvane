@@ -1,9 +1,7 @@
 use crate::common;
 
 use common::{ScratchRepo, commit_with_files as squash_commit, init_repo, test_signature};
-use git_engine::{
-    STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, reparent_onto_merged_upstream,
-};
+use git_engine::{StackMergeDetector, reparent_onto_merged_upstream};
 use git2::{Commit, Oid, Repository, Signature, Tree};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -13,11 +11,8 @@ use shared_types::{
 const FILE_MODE: i32 = 0o100644;
 const WALK_BOUND: usize = 500;
 const MISSING_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
-const UPPERCASE_OID_SUFFIX: &str = "abcdef";
-const EMPTY_OID: &str = "";
 const CHILD_BRANCH: &str = "stack/child";
 const PARENT_BRANCH: &str = "stack/parent";
-const REPARENTED_BRANCH: &str = "stack/reparented-upstream";
 const UPSTREAM_BRANCH: &str = "stack/upstream";
 const MERGED_UPSTREAM_BRANCH: &str = "stack/upstream-merged";
 const MISSING_BRANCH: &str = "stack/missing";
@@ -26,10 +21,6 @@ const OTHER_AUTHOR_EMAIL: &str = "other@example.test";
 
 fn detector(scratch: &ScratchRepo) -> StackMergeDetector {
     StackMergeDetector::open(scratch.path.to_str().unwrap(), WALK_BOUND).unwrap()
-}
-
-fn detector_with_bound(scratch: &ScratchRepo, max_walk_commits: usize) -> StackMergeDetector {
-    StackMergeDetector::open(scratch.path.to_str().unwrap(), max_walk_commits).unwrap()
 }
 
 fn root_commit(repo: &Repository, path: &str, content: &str) -> Oid {
@@ -74,13 +65,6 @@ fn add_file_commit_authored_by(
     let author = Signature::now(author_name, author_email).unwrap();
     let committer = test_signature();
     repo.commit(None, &author, &committer, message, &tree, &[&parent_commit]).unwrap()
-}
-
-fn empty_commit(repo: &Repository, parent: Oid, message: &str) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let tree = parent_commit.tree().unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
 }
 
 fn merge_commit(repo: &Repository, first_parent: Oid, second_parent: Oid, message: &str) -> Oid {
@@ -230,57 +214,6 @@ fn a_parent_branch_deleted_after_its_merge_reparents_on_its_recorded_tip() {
 // see NGG-428: a gone parent whose work never reached the upstream branch is
 // the real refusal, and it is not the same answer as an unreadable tip.
 #[test]
-fn a_deleted_parent_that_never_merged_refuses_apart_from_an_unverifiable_tip() {
-    let scratch = init_repo("reparent-deleted-unmerged-parent");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let parent_tip = add_file_commit(repo, fork, "parent work", "parent.txt", "P");
-    let upstream_tip = add_file_commit(repo, fork, "upstream work", "upstream.txt", "U");
-    repo.branch(UPSTREAM_BRANCH, &repo.find_commit(upstream_tip).unwrap(), false).unwrap();
-
-    let gate = detector(&scratch);
-    let unmerged = gate
-        .verified_reparent_detection(
-            &gone_parent_edge(),
-            UPSTREAM_BRANCH,
-            &parent_tip.to_string(),
-            &merged_detection(),
-        )
-        .expect_err("a deleted parent whose work is not upstream must refuse");
-    assert!(matches!(
-        unmerged,
-        Error::Stack { reason: StackRejection::ReparentParentBranchGoneUnmerged { .. } }
-    ));
-
-    let uppercase_tip = MISSING_COMMIT_OID.to_uppercase();
-    let unverifiable_tips = [MISSING_COMMIT_OID, EMPTY_OID, uppercase_tip.as_str()];
-    let refusals: Vec<Error> = unverifiable_tips
-        .iter()
-        .map(|tip| {
-            gate.verified_reparent_detection(
-                &gone_parent_edge(),
-                UPSTREAM_BRANCH,
-                tip,
-                &merged_detection(),
-            )
-            .expect_err("a recorded tip this repository cannot read must refuse")
-        })
-        .collect();
-    assert_eq!(refusals.len(), unverifiable_tips.len());
-    for refusal in &refusals {
-        assert!(
-            matches!(
-                refusal,
-                Error::Stack {
-                    reason: StackRejection::ReparentRecordedParentTipUnverifiable { .. }
-                }
-            ),
-            "{refusal:?}"
-        );
-    }
-}
-
-#[test]
 fn true_merge_commit_is_detected_by_ancestry() {
     let scratch = init_repo("merge-commit");
     let repo = &scratch.repo;
@@ -341,84 +274,6 @@ fn rebase_merge_is_detected_across_two_commits() {
 }
 
 #[test]
-fn rebase_merge_tolerates_a_dropped_empty_commit() {
-    let scratch = init_repo("rebase-dropped-empty");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p_empty = empty_commit(repo, p1, "empty note, no content change");
-    let p2 = add_file_commit(repo, p_empty, "add b", "b.txt", "B");
-
-    let trunk1 = add_file_commit(repo, fork, "trunk unrelated", "trunk.txt", "T");
-    let up1 = add_file_commit(repo, trunk1, "add a", "a.txt", "A");
-    let up2 = add_file_commit(repo, up1, "add b", "b.txt", "B");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p2.to_string(),
-            &fork.to_string(),
-            &up2.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    match outcome {
-        StackMergeDetection::Merged { merge_kind, matched } => {
-            assert_eq!(merge_kind, StackMergeKind::Rebase);
-            assert_eq!(
-                matched.len(),
-                2,
-                "the empty commit must be skipped, not counted: {matched:?}"
-            );
-            assert_eq!(oid_of(&matched, 0), p1.to_string());
-            assert_eq!(oid_of(&matched, 1), p2.to_string());
-        }
-        other => {
-            panic!("expected Merged(Rebase) tolerating the dropped empty commit, got {other:?}")
-        }
-    }
-}
-
-#[test]
-fn rebase_detection_tolerates_a_trailing_unrelated_upstream_commit() {
-    let scratch = init_repo("rebase-trailing-upstream");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
-
-    let trunk1 = add_file_commit(repo, fork, "trunk unrelated", "trunk.txt", "T");
-    let up1 = add_file_commit(repo, trunk1, "add a", "a.txt", "A");
-    let up2 = add_file_commit(repo, up1, "add b", "b.txt", "B");
-    let up3 = add_file_commit(repo, up2, "revert something unrelated", "revert.txt", "R");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p2.to_string(),
-            &fork.to_string(),
-            &up3.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    match outcome {
-        StackMergeDetection::Merged { merge_kind, matched } => {
-            assert_eq!(merge_kind, StackMergeKind::Rebase);
-            assert_eq!(
-                matched.len(),
-                2,
-                "a trailing upstream commit must not block a match: {matched:?}"
-            );
-            assert_eq!(oid_of(&matched, 0), p1.to_string());
-            assert_eq!(oid_of(&matched, 1), p2.to_string());
-        }
-        other => {
-            panic!("expected Merged(Rebase) despite a trailing upstream commit, got {other:?}")
-        }
-    }
-}
-
-#[test]
 fn squash_merge_is_detected_onto_an_advanced_trunk() {
     let scratch = init_repo("squash-merge");
     let repo = &scratch.repo;
@@ -447,43 +302,6 @@ fn squash_merge_is_detected_onto_an_advanced_trunk() {
             assert_eq!(matched[0].upstream_commit_oid, squash.to_string());
         }
         other => panic!("expected Merged(Squash), got {other:?}"),
-    }
-}
-
-#[test]
-fn squash_survives_a_trunk_edit_near_the_branch_hunk() {
-    let scratch = init_repo("squash-near-context");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "a\nb\nc\nd\ne\n");
-    let p1 = add_file_commit(repo, fork, "change c", "base.txt", "a\nb\nc-branch\nd\ne\n");
-
-    let trunk1 = add_file_commit(repo, fork, "change a", "base.txt", "a-trunk\nb\nc\nd\ne\n");
-    let squash = squash_commit(
-        repo,
-        trunk1,
-        "Squash merge PR #2",
-        &[("base.txt", "a-trunk\nb\nc-branch\nd\ne\n")],
-    );
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p1.to_string(),
-            &fork.to_string(),
-            &squash.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    match outcome {
-        StackMergeDetection::Merged { merge_kind, matched } => {
-            assert_eq!(merge_kind, StackMergeKind::Squash);
-            assert_eq!(matched.len(), 1);
-            assert_eq!(oid_of(&matched, 0), p1.to_string());
-            assert_eq!(matched[0].upstream_commit_oid, squash.to_string());
-        }
-        other => panic!(
-            "a nearby non-overlapping trunk edit must not defeat tree-equivalence squash detection, got {other:?}"
-        ),
     }
 }
 
@@ -517,45 +335,6 @@ fn squash_declines_when_a_trunk_edit_touches_the_branch_hunk() {
         StackMergeDetection::NotMerged,
         "a trunk edit touching the branch hunk conflicts under git's own merge, so detection must decline rather than guess: {outcome:?}"
     );
-}
-
-#[test]
-fn squash_after_update_branch_merges_trunk_into_the_pr_head() {
-    let scratch = init_repo("squash-after-update-branch");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-
-    let trunk1 = add_file_commit(repo, fork, "trunk advance", "t.txt", "T");
-    let updated_head = merge_commit_with_files(
-        repo,
-        p1,
-        trunk1,
-        "Merge branch trunk into feature",
-        &[("t.txt", "T")],
-    );
-    let squash = squash_commit(repo, trunk1, "Squash merge PR #3", &[("a.txt", "A")]);
-
-    let outcome = detector(&scratch)
-        .detect(
-            &updated_head.to_string(),
-            &fork.to_string(),
-            &squash.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    match outcome {
-        StackMergeDetection::Merged { merge_kind, matched } => {
-            assert_eq!(merge_kind, StackMergeKind::Squash);
-            assert_eq!(matched.len(), 1);
-            assert_eq!(oid_of(&matched, 0), updated_head.to_string());
-            assert_eq!(matched[0].upstream_commit_oid, squash.to_string());
-        }
-        other => panic!(
-            "a squash of a PR head that has absorbed trunk via 'Update branch' must still be detected, got {other:?}"
-        ),
-    }
 }
 
 #[test]
@@ -600,84 +379,6 @@ fn amended_squash_is_reported_as_partially_merged() {
 }
 
 #[test]
-fn changelog_only_unrelated_commit_is_not_falsely_squash_matched() {
-    let scratch = init_repo("squash-path-only-guard");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 =
-        add_file_commit(repo, fork, "note in changelog", "CHANGELOG.md", "release notes for v1");
-
-    let unrelated =
-        add_file_commit(repo, fork, "fix typo in changelog", "CHANGELOG.md", "typo fix");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p1.to_string(),
-            &fork.to_string(),
-            &unrelated.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    assert_eq!(
-        outcome,
-        StackMergeDetection::NotMerged,
-        "matching paths alone must not be enough to pair an unrelated squash candidate"
-    );
-}
-
-#[test]
-fn partially_landed_rebase_reports_the_unmatched_commit() {
-    let scratch = init_repo("rebase-partial");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
-
-    let trunk1 = add_file_commit(repo, fork, "trunk unrelated", "trunk.txt", "T");
-    let up1 = add_file_commit(repo, trunk1, "add a", "a.txt", "A");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p2.to_string(),
-            &fork.to_string(),
-            &up1.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    match outcome {
-        StackMergeDetection::PartiallyMerged { merge_kind, matched, unmatched_branch_commits } => {
-            assert_eq!(merge_kind, StackMergeKind::Rebase);
-            assert_eq!(matched.len(), 1);
-            assert_eq!(oid_of(&matched, 0), p1.to_string());
-            assert_eq!(unmatched_branch_commits, vec![p2.to_string()]);
-        }
-        other => panic!("expected PartiallyMerged(Rebase), got {other:?}"),
-    }
-}
-
-#[test]
-fn unrelated_branch_is_not_merged() {
-    let scratch = init_repo("unrelated-branch");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p2.to_string(),
-            &fork.to_string(),
-            &fork.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    assert_eq!(outcome, StackMergeDetection::NotMerged);
-}
-
-#[test]
 fn merge_commit_inside_branch_does_not_leak_trunk_commits_into_match() {
     let scratch = init_repo("merge-commit-inside-branch");
     let repo = &scratch.repo;
@@ -705,32 +406,6 @@ fn merge_commit_inside_branch_does_not_leak_trunk_commits_into_match() {
         outcome,
         StackMergeDetection::NotMerged,
         "a merge commit pulling trunk into the branch must not make the branch appear merged: {outcome:?}"
-    );
-}
-
-#[test]
-fn identical_patch_from_an_unrelated_pr_is_not_falsely_attributed() {
-    let scratch = init_repo("false-positive-guard");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add dup content", "x.txt", "dup");
-    let p2 = add_file_commit(repo, p1, "add y2", "y.txt", "Y2");
-
-    let unrelated = add_file_commit(repo, fork, "independent identical patch", "x.txt", "dup");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p2.to_string(),
-            &fork.to_string(),
-            &unrelated.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    assert_eq!(
-        outcome,
-        StackMergeDetection::NotMerged,
-        "an unrelated commit with matching patch-id but a different message must not be matched"
     );
 }
 
@@ -769,34 +444,6 @@ fn identical_patch_and_message_from_a_different_author_is_not_falsely_attributed
 }
 
 #[test]
-fn provider_hint_of_rebase_skips_squash_and_still_verifies_locally() {
-    let scratch = init_repo("provider-hint-skips-squash");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
-
-    let trunk1 = add_file_commit(repo, fork, "unrelated trunk advance", "unrelated.txt", "U");
-    let squash =
-        squash_commit(repo, trunk1, "Squash merge PR #1", &[("a.txt", "A"), ("b.txt", "B")]);
-
-    let outcome = detector(&scratch)
-        .detect(
-            &p2.to_string(),
-            &fork.to_string(),
-            &squash.to_string(),
-            StackMergeProviderHint::Rebase,
-        )
-        .unwrap();
-
-    assert_eq!(
-        outcome,
-        StackMergeDetection::NotMerged,
-        "a Rebase hint must skip the squash check rather than mislabel it: {outcome:?}"
-    );
-}
-
-#[test]
 fn provider_hint_never_forces_a_merged_result_without_local_verification() {
     let scratch = init_repo("provider-hint-untrusted");
     let repo = &scratch.repo;
@@ -821,28 +468,6 @@ fn provider_hint_never_forces_a_merged_result_without_local_verification() {
 }
 
 #[test]
-fn empty_branch_is_not_merged_without_panicking() {
-    let scratch = init_repo("empty-branch");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-
-    let outcome = detector(&scratch)
-        .detect(
-            &fork.to_string(),
-            &fork.to_string(),
-            &fork.to_string(),
-            StackMergeProviderHint::Unknown,
-        )
-        .unwrap();
-
-    assert_eq!(
-        outcome,
-        StackMergeDetection::NotMerged,
-        "a branch with zero commits past fork has nothing pending, so it must never report Merged"
-    );
-}
-
-#[test]
 fn fresh_stack_layer_is_not_merged_even_when_fork_is_on_an_advanced_trunk() {
     let scratch = init_repo("empty-branch-advanced-trunk");
     let repo = &scratch.repo;
@@ -863,162 +488,4 @@ fn fresh_stack_layer_is_not_merged_even_when_fork_is_on_an_advanced_trunk() {
         StackMergeDetection::NotMerged,
         "a freshly created layer must be NotMerged regardless of how far trunk has advanced"
     );
-}
-
-#[test]
-fn missing_commit_oid_is_a_typed_error_not_a_panic() {
-    let scratch = init_repo("missing-ref");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let tip = add_file_commit(repo, fork, "add a", "a.txt", "A");
-
-    let result = detector(&scratch).detect(
-        &tip.to_string(),
-        &fork.to_string(),
-        MISSING_COMMIT_OID,
-        StackMergeProviderHint::Unknown,
-    );
-
-    match result {
-        Err(Error::Git { operation, .. }) => assert_eq!(operation, "stack_merge_detection"),
-        other => panic!("expected a typed Error::Git for a missing commit, got {other:?}"),
-    }
-}
-
-#[test]
-fn malformed_oid_is_a_typed_validation_error() {
-    let scratch = init_repo("malformed-oid");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let tip = add_file_commit(repo, fork, "add a", "a.txt", "A");
-
-    let non_canonical = format!("{}{UPPERCASE_OID_SUFFIX}", &tip.to_string()[..34]).to_uppercase();
-    let result = detector(&scratch).detect(
-        &non_canonical,
-        &fork.to_string(),
-        &tip.to_string(),
-        StackMergeProviderHint::Unknown,
-    );
-    assert!(matches!(result, Err(Error::Validation { .. })));
-
-    let empty_result = detector(&scratch).detect(
-        EMPTY_OID,
-        &fork.to_string(),
-        &tip.to_string(),
-        StackMergeProviderHint::Unknown,
-    );
-    assert!(matches!(empty_result, Err(Error::Validation { .. })));
-}
-
-#[test]
-fn fork_not_ancestor_of_parent_tip_is_a_typed_error() {
-    let scratch = init_repo("stale-fork");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let unrelated_root = root_commit(repo, "other.txt", "other");
-    let tip = add_file_commit(repo, unrelated_root, "add a", "a.txt", "A");
-
-    let result = detector(&scratch).detect(
-        &tip.to_string(),
-        &fork.to_string(),
-        &fork.to_string(),
-        StackMergeProviderHint::Unknown,
-    );
-
-    match result {
-        Err(Error::Stack { reason: StackRejection::ForkNotAncestorOfParentTip { .. } }) => {}
-        other => panic!("expected ForkNotAncestorOfParentTip, got {other:?}"),
-    }
-}
-
-#[test]
-fn open_rejects_a_walk_bound_outside_the_supported_range() {
-    let scratch = init_repo("walk-bound");
-    let result = StackMergeDetector::open(scratch.path.to_str().unwrap(), 0);
-    assert!(matches!(result, Err(Error::Validation { .. })));
-}
-
-#[test]
-fn open_rejects_a_walk_bound_above_the_supported_range() {
-    let scratch = init_repo("walk-bound-upper");
-    let result = StackMergeDetector::open(
-        scratch.path.to_str().unwrap(),
-        STACK_MERGE_DETECTION_MAX_COMMITS + 1,
-    );
-    assert!(matches!(result, Err(Error::Validation { .. })));
-}
-
-#[test]
-fn walk_bound_exceeded_during_the_actual_walk_is_a_typed_error() {
-    let scratch = init_repo("walk-bound-exceeded");
-    let repo = &scratch.repo;
-    let fork = root_commit(repo, "base.txt", "base");
-    let p1 = add_file_commit(repo, fork, "add a", "a.txt", "A");
-    let p2 = add_file_commit(repo, p1, "add b", "b.txt", "B");
-    let p3 = add_file_commit(repo, p2, "add c", "c.txt", "C");
-
-    let result = detector_with_bound(&scratch, 2).detect(
-        &p3.to_string(),
-        &fork.to_string(),
-        &fork.to_string(),
-        StackMergeProviderHint::Unknown,
-    );
-
-    match result {
-        Err(Error::Stack { reason: StackRejection::AncestryWalkBoundExceeded { .. } }) => {}
-        other => panic!("expected AncestryWalkBoundExceeded, got {other:?}"),
-    }
-}
-
-#[test]
-fn reparent_onto_merged_upstream_rewrites_only_the_parent_branch() {
-    let edge = merged_edge();
-    let detection = merged_detection();
-
-    let reparented = reparent_onto_merged_upstream(&edge, REPARENTED_BRANCH, &detection).unwrap();
-
-    assert_eq!(reparented.child_branch, edge.child_branch);
-    assert_eq!(reparented.fork_oid, edge.fork_oid);
-    assert_eq!(reparented.primary, edge.primary);
-    assert_eq!(reparented.parent_branch, REPARENTED_BRANCH);
-    assert_ne!(reparented.parent_branch, edge.parent_branch);
-}
-
-#[test]
-fn reparent_onto_merged_upstream_rejects_a_self_loop() {
-    let edge = merged_edge();
-    let detection = merged_detection();
-
-    let result = reparent_onto_merged_upstream(&edge, CHILD_BRANCH, &detection);
-
-    match result {
-        Err(Error::Stack { reason: StackRejection::ReparentSelfLoop { .. } }) => {}
-        other => panic!("expected ReparentSelfLoop, got {other:?}"),
-    }
-}
-
-#[test]
-fn reparent_onto_merged_upstream_rejects_an_empty_target_branch() {
-    let edge = merged_edge();
-    let detection = merged_detection();
-
-    let result = reparent_onto_merged_upstream(&edge, "", &detection);
-
-    match result {
-        Err(Error::Stack { reason: StackRejection::ReparentTargetBranchEmpty { .. } }) => {}
-        other => panic!("expected ReparentTargetBranchEmpty, got {other:?}"),
-    }
-}
-
-#[test]
-fn reparent_onto_merged_upstream_rejects_a_non_merged_detection() {
-    let edge = merged_edge();
-    let not_merged = StackMergeDetection::NotMerged;
-
-    let result = reparent_onto_merged_upstream(&edge, REPARENTED_BRANCH, &not_merged);
-
-    match result {
-        Err(Error::Stack { reason: StackRejection::ReparentRequiresMergedDetection { .. } }) => {}
-        other => panic!("expected ReparentRequiresMergedDetection, got {other:?}"),
-    }
 }

@@ -1,7 +1,6 @@
 pub mod advisory;
 #[cfg(unix)]
 mod agent_environment_cache;
-mod agent_stats_cache;
 pub mod guest_layer_cache;
 #[cfg(unix)]
 mod owned_remote_data;
@@ -10,27 +9,23 @@ pub use agent_environment_cache::{
     AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES, AgentEnvironmentCache, AgentEnvironmentCacheStatus,
     SelectedAgentEnvironmentSnapshot,
 };
-pub use agent_stats_cache::{get_agent_run_stats_cache, put_agent_run_stats_cache};
 #[cfg(unix)]
 pub use owned_remote_data::{
     OWNED_REMOTE_DATA_DIRECTORY, OWNED_REMOTE_DATA_LOCK_FILE, OwnedRemoteData,
 };
 mod commit_index;
-#[cfg(feature = "test-support")]
-pub use commit_index::corrupt_commit_index_status_for_test;
 pub use commit_index::{
     COMMIT_INDEX_AGGREGATE_BUDGET_BYTES, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
     COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
     CommitIndexTips, CommitIndexUpdate, CommitPosition, MAX_RANGE_JSON_BYTES,
     append_indexed_commits, append_pinned_layout, begin_commit_index,
     begin_commit_index_with_checkpoint, cleanup_commit_index_batch, commit_index_identity,
-    commit_index_layout_is_complete, commit_index_layout_is_complete_with_reads,
-    evict_pinned_layouts_except_many, finish_commit_index, get_commit_index_membership,
-    get_commit_index_order, get_commit_index_row_origin, get_commit_index_status,
-    get_commit_index_tips, get_commit_layout_inputs, get_commit_position, get_commit_range,
-    get_commit_range_with_pin, get_pinned_layout_coverage, get_repository_indexed_commit_nodes,
-    invalidate_commit_index, put_commit_index_tips, rebind_commit_index_snapshot,
-    replace_commit_index_order,
+    commit_index_layout_is_complete, evict_pinned_layouts_except_many, finish_commit_index,
+    get_commit_index_membership, get_commit_index_order, get_commit_index_row_origin,
+    get_commit_index_status, get_commit_index_tips, get_commit_layout_inputs, get_commit_position,
+    get_commit_range, get_commit_range_with_pin, get_pinned_layout_coverage,
+    get_repository_indexed_commit_nodes, invalidate_commit_index, put_commit_index_tips,
+    rebind_commit_index_snapshot, replace_commit_index_order,
 };
 
 mod account_registry;
@@ -69,17 +64,16 @@ mod durable_blob;
 pub use durable_blob::DurableBlob;
 #[cfg(feature = "test-fixtures")]
 pub use durable_blob::{
-    count_raw_durable_blobs_for_test, delete_raw_durable_blob_for_test,
-    get_raw_durable_blob_for_test, list_raw_durable_blobs_for_test, put_raw_durable_blob_for_test,
-    put_raw_durable_blobs_for_test,
+    count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
+    list_raw_durable_blobs_for_test, put_raw_durable_blob_for_test, put_raw_durable_blobs_for_test,
 };
 mod durable_engine;
 pub mod engine;
 mod error;
 mod graph_insights;
 pub use graph_insights::{
-    CachedCommitHeat, GRAPH_INSIGHTS_CACHE_BUDGET_BYTES, GraphDateBins, get_commit_heat,
-    graph_date_map, graph_date_selection, put_commit_heat,
+    CachedCommitHeat, GraphDateBins, get_commit_heat, graph_date_map, graph_date_selection,
+    put_commit_heat,
 };
 #[cfg(test)]
 #[path = "../tests/unit/bounded_record_codec.rs"]
@@ -135,9 +129,8 @@ pub use local_pull_request_projection::{
     upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
 };
 pub use pr_inbox_filters::{
-    PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
-    StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter, delete_saved_pr_inbox_filter,
-    get_pr_inbox_last_used_filter, load_saved_pr_inbox_filters, set_pr_inbox_last_used_filter,
+    SavedPrInboxFilterLoad, SavedPrInboxFilterRecord, StoredPrInboxLastUsedFilter,
+    StoredSavedPrInboxFilter, delete_saved_pr_inbox_filter, load_saved_pr_inbox_filters,
     upsert_saved_pr_inbox_filter,
 };
 pub use pull_request_deferrals::{
@@ -203,14 +196,10 @@ pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
-#[cfg(feature = "test-support")]
-pub use sql::OverBudgetJob;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };
-#[cfg(feature = "test-support")]
-pub use sql::agent_history::ArtifactSelectorForTest;
 pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX,
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
@@ -268,8 +257,7 @@ pub use cache_engine::{
     compact_cache_engine, inspect_cache_engine, open_cache_engine, verify_cache_engine,
 };
 pub use cache_roles::{
-    CACHE_FILE_LOGICAL_BUDGET_BYTES, CACHE_RETENTION_POLICY, CacheCleanup, CacheCleanupResidue,
-    CacheInstance, CacheRole, cache_aggregate_logical_budget_bytes, open_cache_store,
+    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,
     open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
 };
 pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
@@ -284,8 +272,8 @@ pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_in
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
-    put_app_settings, put_scheduled_advisory_corpus_snapshot, put_window_bounds,
-    put_workspace_session, store_identity, update_app_settings,
+    put_app_settings, put_window_bounds, put_workspace_session, store_identity,
+    update_app_settings,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
@@ -332,8 +320,6 @@ pub use schema::repository_configuration_identity;
 pub use sql::AccountRegistryMutation;
 
 pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
-#[cfg(feature = "test-fixtures")]
-pub use provider_profiles::put_raw_provider_profile_for_test;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
@@ -355,8 +341,6 @@ pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
     require_local_macos_filesystem,
 };
-#[cfg(feature = "test-fixtures")]
-pub use sql::take_review_analysis_page_decode_count;
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
@@ -441,10 +425,9 @@ pub use sql::{
 };
 #[cfg(feature = "test-support")]
 pub use sql::{
-    BusFixture, StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant,
-    StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor,
-    StoredBusThread, StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
-    StoredPoolHistoryRetention,
+    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
+    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
+    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,

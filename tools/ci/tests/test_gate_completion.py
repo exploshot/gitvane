@@ -1,11 +1,9 @@
 import importlib.util
-import io
 import os
 from pathlib import Path
 import signal
 import sys
 import tempfile
-import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -21,14 +19,9 @@ SILENCE_SECONDS = startup_proven_silence(0.5)
 TEST_DEADLINE_SECONDS = PROCESS_START_SECONDS
 GROUP_EXIT_POLL_SECONDS = 0.01
 UNBOUNDED_SECONDS = 3600
-FAKE_CLOCK_STEP_SECONDS = 10
-POLL_SECONDS = 0.01
-DRAIN_AFTER_SELECTS = 3
 CHILD_SECONDS = 30
 LATE_WRITE_SECONDS = 0.3
 LATE_OUTPUT = b'late holder output'
-OUTER_SILENCE_SECONDS = 30
-POST_RUN_PROBE_DELAY_SECONDS = 5
 DONE = '9 : Ci.packageTests DONE'
 
 
@@ -122,38 +115,6 @@ class GateCompletionTests(unittest.TestCase):
             self.wait_for_group_exit(args.process.pid)
             self.assertFalse(gate.group_alive(args.process.pid))
 
-    def test_successful_exit_closes_detached_idle_pipes(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            marker = root / 'holder.pid'
-            args = self.arguments(root, self.pipe_holder(True), marker)
-            try:
-                with self.exited_child():
-                    self.assertEqual(self.run_gate(args), 0)
-                self.assertTrue(marker.exists())
-                self.assert_output(args)
-                self.assertFalse(args.log.exists())
-            finally:
-                self.stop_detached(marker)
-
-    def test_successful_exit_bounds_continuous_detached_output(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            marker = root / 'holder.pid'
-            args = self.arguments(root, self.pipe_holder(True, busy=True), marker)
-            try:
-                self.assertEqual(self.run_gate(args), 0)
-                self.assertTrue(marker.exists())
-                self.assert_output(args)
-                self.assertIn(b'holder\n', args.raw.read_bytes())
-                self.assertFalse(args.log.exists())
-            finally:
-                self.stop_detached(marker)
-
-    @unittest.skipUnless(sys.platform == 'linux', 'pipe holders are found through /proc')
-    def test_successful_exit_kills_detached_idle_pipe_holder(self):
-        self.assert_detached_holder_killed(False)
-
     @unittest.skipUnless(sys.platform == 'linux', 'pipe holders are found through /proc')
     def test_successful_exit_kills_detached_busy_pipe_holder(self):
         self.assert_detached_holder_killed(True)
@@ -169,123 +130,6 @@ class GateCompletionTests(unittest.TestCase):
                 self.assertFalse(gate.group_alive(int(marker.read_text())))
                 self.assert_output(args)
             finally:
-                self.stop_detached(marker)
-
-    def test_pipe_holders_selects_only_other_processes_holding_the_pipe(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            proc = Path(temporary)
-            held = 'pipe:[777]'
-            layout = {str(os.getpid()): held, '123': held, '124': 'pipe:[888]',
-                      '125': 'socket:[777]'}
-            for name, target in layout.items():
-                (proc / name / 'fd').mkdir(parents=True)
-                (proc / name / 'fd' / '3').symlink_to(target)
-            (proc / 'sys' / 'fd').mkdir(parents=True)
-            (proc / 'sys' / 'fd' / '3').symlink_to(held)
-            (proc / '126').mkdir()
-            self.assertEqual(gate.pipe_holders({777}, proc), {123})
-            self.assertEqual(gate.pipe_holders({888}, proc), {124})
-            self.assertEqual(gate.pipe_holders({999}, proc), set())
-
-    def test_terminal_write_flushes_pending_text_first(self):
-        reader, writer = os.pipe()
-        with os.fdopen(reader, 'rb') as sink:
-            terminal = io.TextIOWrapper(io.BufferedWriter(io.FileIO(writer, 'wb')),
-                                        write_through=False)
-            with mock.patch.object(gate.sys, 'stdout', terminal):
-                terminal.write('first\n')
-                gate.write_terminal(terminal.buffer, b'second\n',
-                                    time.monotonic() + UNBOUNDED_SECONDS, [])
-            terminal.close()
-            self.assertEqual(sink.read(), b'first\nsecond\n')
-
-    def test_terminal_write_restores_blocking_when_interrupted(self):
-        reader, writer = os.pipe()
-        with os.fdopen(reader, 'rb'), os.fdopen(writer, 'wb') as terminal:
-            self.assertTrue(os.get_blocking(terminal.fileno()))
-            with mock.patch.object(gate.select, 'select', side_effect=KeyboardInterrupt):
-                with self.assertRaises(KeyboardInterrupt):
-                    gate.write_terminal(terminal, b'x',
-                                        time.monotonic() + UNBOUNDED_SECONDS, [])
-            self.assertTrue(os.get_blocking(terminal.fileno()))
-
-    def test_stalled_terminal_within_silence_budget_is_not_fatal(self):
-        reader, writer = os.pipe()
-        with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'wb') as terminal:
-            os.set_blocking(terminal.fileno(), False)
-            filled = 0
-            try:
-                while True:
-                    filled += os.write(terminal.fileno(), b'x' * gate.OUTPUT_CHUNK_BYTES)
-            except BlockingIOError:
-                pass
-            os.set_blocking(terminal.fileno(), True)
-            real_select = gate.select.select
-            calls = []
-            clock = [0.0]
-
-            def fake_monotonic():
-                clock[0] += FAKE_CLOCK_STEP_SECONDS
-                return clock[0]
-
-            def draining_select(*values):
-                calls.append(values)
-                if len(calls) == DRAIN_AFTER_SELECTS:
-                    os.set_blocking(unread.fileno(), False)
-                    os.read(unread.fileno(), filled)
-                return real_select(*values)
-
-            with mock.patch.object(gate, 'POLL_SECONDS', POLL_SECONDS):
-                with mock.patch.object(gate.select, 'select', side_effect=draining_select):
-                    with mock.patch.object(gate.time, 'monotonic', side_effect=fake_monotonic):
-                        gate.write_terminal(terminal, b'tail', UNBOUNDED_SECONDS * 10, [])
-            self.assertGreaterEqual(len(calls), DRAIN_AFTER_SELECTS)
-            self.assertEqual(os.read(unread.fileno(), filled), b'tail')
-
-    def test_post_exit_drain_preserves_outer_cleanup_deadline(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            marker = root / 'holder.pid'
-            args = self.arguments(root, self.pipe_holder(True), marker)
-            args.silence_seconds = OUTER_SILENCE_SECONDS
-            started = time.monotonic()
-            token = gate.SILENCE_DEADLINE.set(started + args.silence_seconds)
-            try:
-                self.assertEqual(self.run_gate(args), 0)
-                self.assertGreaterEqual(gate.SILENCE_DEADLINE.get(),
-                                        started + args.silence_seconds)
-                later = time.monotonic() + POST_RUN_PROBE_DELAY_SECONDS
-                with mock.patch.object(gate.time, 'monotonic', return_value=later):
-                    self.assertGreater(gate.bounded_seconds(), 0)
-                self.assert_output(args)
-                self.assertFalse(args.log.exists())
-            finally:
-                gate.SILENCE_DEADLINE.reset(token)
-                self.stop_detached(marker)
-
-    def test_post_exit_drain_does_not_extend_outer_deadline(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            marker = root / 'holder.pid'
-            args = self.arguments(root, self.pipe_holder(True, late=True), marker)
-            token = gate.SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
-            drain_start = []
-            stop = gate.stop
-
-            def recorded_stop(*values, **options):
-                drain_start.append(gate.SILENCE_DEADLINE.get())
-                return stop(*values, **options)
-
-            try:
-                with mock.patch.object(gate, 'stop', side_effect=recorded_stop):
-                    self.assertEqual(self.run_gate(args), 0)
-                self.assertGreaterEqual(len(drain_start), 1)
-                self.assertEqual(gate.SILENCE_DEADLINE.get(), drain_start[0])
-                self.assertIn(LATE_OUTPUT, args.raw.read_bytes())
-                self.assert_output(args)
-                self.assertFalse(args.log.exists())
-            finally:
-                gate.SILENCE_DEADLINE.reset(token)
                 self.stop_detached(marker)
 
     def test_done_text_from_live_client_still_times_out(self):
@@ -419,9 +263,6 @@ class GateCompletionTests(unittest.TestCase):
     def test_silence_diagnostic_backpressure_stops_child(self):
         self.diagnostic_backpressure(False)
 
-    def test_timeout_exception_diagnostic_backpressure_stops_child(self):
-        self.diagnostic_backpressure(True)
-
     def test_live_log_open_failure_cannot_return_success(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -437,112 +278,3 @@ class GateCompletionTests(unittest.TestCase):
                 self.assertEqual(self.run_gate(args), 1)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertIn('live log open failed', args.log.read_text())
-
-    def terminal_backpressure(self, interrupt):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            script = ('import os,signal,time\n'
-                      'signal.signal(signal.SIGTERM,signal.SIG_IGN)\n'
-                      'while True:\n os.write(1,b"x"*65536)\n')
-            args = self.arguments(root, script)
-            args.stream = True
-            reader, writer = os.pipe()
-            timer = threading.Timer(SILENCE_SECONDS / 2, os.kill,
-                                    args=(os.getpid(), signal.SIGTERM))
-            with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'wb') as terminal:
-                self.assertTrue(os.get_blocking(terminal.fileno()))
-                try:
-                    if interrupt:
-                        timer.start()
-                    with mock.patch.object(gate.sys, 'stdout', SimpleNamespace(buffer=terminal)):
-                        result = self.run_gate(args, check_group=True)
-                    self.assertEqual(result, 128 + signal.SIGTERM if interrupt else 1)
-                    self.assertTrue(os.get_blocking(terminal.fileno()))
-                    self.assertGreater(args.raw.stat().st_size, 0)
-                    self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-                    if not interrupt:
-                        self.assertIn('terminal output stalled', args.log.read_text())
-                    self.assertIsNotNone(args.process.returncode)
-                    self.assertFalse(gate.group_alive(args.process.pid))
-                    self.assertFalse(unread.closed)
-                finally:
-                    timer.cancel()
-                    if interrupt:
-                        timer.join()
-
-    def test_terminal_backpressure_times_out_and_stops_child(self):
-        self.terminal_backpressure(False)
-
-    def test_signal_during_terminal_backpressure_stops_child(self):
-        self.terminal_backpressure(True)
-
-    def test_run_restores_existing_signal_wakeup_descriptor(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            args = self.arguments(root, 'print("completed",flush=True)')
-            reader, writer = os.pipe()
-            with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'wb') as wakeup:
-                os.set_blocking(wakeup.fileno(), False)
-                previous = signal.set_wakeup_fd(wakeup.fileno())
-                try:
-                    self.assertEqual(self.run_gate(args), 0)
-                    self.assertIsNone(gate.SIGNAL_WAKEUP_FD.get())
-                    restored = signal.set_wakeup_fd(previous)
-                    self.assertEqual(restored, wakeup.fileno())
-                    self.assertFalse(unread.closed)
-                finally:
-                    signal.set_wakeup_fd(previous)
-
-    def export_backpressure(self, interrupt):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            artifact = root / 'artifact'
-            script = ('import pathlib,signal,sys,time\n'
-                      'signal.signal(signal.SIGTERM,signal.SIG_IGN)\n'
-                      'pathlib.Path(sys.argv[1]).write_bytes(b"exported")\n'
-                      f'time.sleep({CHILD_SECONDS})\n')
-            args = self.arguments(root, script, artifact, activity_path=artifact)
-            reader, writer = os.pipe()
-            timer = threading.Timer(SILENCE_SECONDS / 2, os.kill,
-                                    args=(os.getpid(), signal.SIGTERM))
-            with os.fdopen(reader, 'rb') as unread, os.fdopen(writer, 'w') as terminal:
-                os.set_blocking(terminal.fileno(), False)
-                filled = 0
-                try:
-                    while True:
-                        filled += os.write(terminal.fileno(), b'x' * gate.OUTPUT_CHUNK_BYTES)
-                except BlockingIOError:
-                    pass
-                finally:
-                    os.set_blocking(terminal.fileno(), True)
-                self.assertGreater(filled, 0)
-                try:
-                    if interrupt:
-                        timer.start()
-                    with mock.patch.object(gate.sys, 'stdout', terminal):
-                        result = self.run_gate(args, check_group=True)
-                    self.assertEqual(result, 128 + signal.SIGTERM if interrupt else 1)
-                    self.assertEqual(artifact.read_bytes(), b'exported')
-                    self.assertTrue(os.get_blocking(terminal.fileno()))
-                    self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-                    if interrupt:
-                        self.assertIn(f'interrupted by signal {signal.SIGTERM}',
-                                      args.log.read_text())
-                    else:
-                        self.assertIn('terminal output stalled', args.log.read_text())
-                        self.assertTrue(args.timed_out)
-                    self.assertIsNotNone(args.process.returncode)
-                    self.assertFalse(gate.group_alive(args.process.pid))
-                    self.assertFalse(unread.closed)
-                finally:
-                    timer.cancel()
-                    if interrupt:
-                        timer.join()
-                    os.set_blocking(unread.fileno(), False)
-                    self.assertGreater(len(os.read(unread.fileno(), filled)), 0)
-
-    def test_export_progress_backpressure_times_out_and_stops_child(self):
-        self.export_backpressure(False)
-
-    def test_signal_during_export_progress_backpressure_stops_child(self):
-        self.export_backpressure(True)

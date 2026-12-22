@@ -907,9 +907,4 @@ impl ReadResult {
         };
         if valid { Ok(()) } else { Err(invalid(INVALID_RESPONSE)) }
     }
-
-    pub fn reconciled_indexed_history(self, request: &ReadOperation) -> Result<Self> {
-        self.validate_indexed_history(request)?;
-        Ok(self)
-    }
 }

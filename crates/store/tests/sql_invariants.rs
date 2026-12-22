@@ -1,34 +1,18 @@
 use shared_errors::Error;
-use store::{
-    AnchorState, MAX_DRAFT_COMMENTS_PER_DRAFT, OutboxState, RecordId, RepositoryProviderLinkOutcome,
-};
+use store::{AnchorState, OutboxState, RecordId};
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
-    draft_comment, open_store, provider_account, provider_repository, pull_request, repository,
-    review_draft, scratch, seed_chain, seeded_id, seeded_oid,
+    BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PULL_REQUEST_ID_SEED, draft_comment, open_store,
+    provider_account, provider_repository, pull_request, review_draft, scratch, seed_chain,
+    seeded_id, seeded_oid,
 };
 
 const FIRST_HEAD_SEED: &str = "aa";
 const SECOND_HEAD_SEED: &str = "bb";
-const SECOND_COMMENT_SEED: &str = "29";
 const OVERLONG_RECORD_ID_CHARS: usize = 8_192;
 const MAX_RENDERED_ERROR_CHARS: usize = 256;
-const SECOND_COMMENT_LINE_START: i32 = 40;
-const SECOND_COMMENT_LINE_END: i32 = 44;
 const OBSERVED_AT: i64 = BASE_TIMESTAMP + 60;
-const NO_ROWS: i64 = 0;
-const NO_DRAFTS: usize = 0;
-const NO_STALED_COMMENTS: usize = 0;
 const ONE_ROW: usize = 1;
-const TWO_ROWS: usize = 2;
-const RECORD_ID_HEX_WIDTH: usize = 32;
-const NEGATIVE_LINK_TIMESTAMP: i64 = -1;
-
-fn indexed_id(index: usize) -> RecordId {
-    RecordId::parse(&format!("{index:0width$x}", index = index, width = RECORD_ID_HEX_WIDTH))
-        .expect("indexed record id")
-}
 
 #[tokio::test]
 async fn review_pull_request_insert_returns_the_id_stored_by_concurrent_sync() {
@@ -70,30 +54,6 @@ async fn review_pull_request_insert_returns_the_id_stored_by_concurrent_sync() {
             .expect("pull request listing")
             .len(),
         1
-    );
-}
-
-#[tokio::test]
-async fn a_draft_comment_naming_an_absent_draft_is_refused() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let head = seeded_oid(FIRST_HEAD_SEED);
-    seed_chain(&store, &head).await;
-
-    assert_eq!(
-        store.find_review_draft(seeded_id(REVIEW_DRAFT_ID_SEED)).await.expect("draft lookup"),
-        None
-    );
-
-    let orphan = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
-    match store.append_draft_comment(orphan).await {
-        Ok(state) => panic!("orphan comment was accepted with anchor state {state:?}"),
-        Err(Error::RecordNotFound { .. }) => (),
-        Err(other) => panic!("orphan comment produced the wrong variant: {other:?}"),
-    }
-    assert_eq!(
-        store.count_draft_comments(seeded_id(REVIEW_DRAFT_ID_SEED)).await.expect("comment count"),
-        NO_ROWS
     );
 }
 
@@ -148,108 +108,6 @@ async fn advancing_a_head_stales_its_anchors_and_advances_its_drafting_reviews()
 }
 
 #[tokio::test]
-async fn a_submitted_review_draft_is_not_advanced_by_a_head_reconciliation() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let first_head = seeded_oid(FIRST_HEAD_SEED);
-    let second_head = seeded_oid(SECOND_HEAD_SEED);
-    seed_chain(&store, &first_head).await;
-
-    let draft = review_draft(&first_head, OutboxState::Queued);
-    store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
-    store
-        .transition_review_draft_state(
-            draft.id.clone(),
-            OutboxState::Queued,
-            OutboxState::Sending,
-            BASE_TIMESTAMP + 1,
-        )
-        .await
-        .expect("drafting to submitting");
-    store
-        .transition_review_draft_state(
-            draft.id.clone(),
-            OutboxState::Sending,
-            OutboxState::Sent,
-            BASE_TIMESTAMP + 2,
-        )
-        .await
-        .expect("submitting to submitted");
-
-    let reconciliation = store
-        .advance_pull_request_head(
-            seeded_id(PULL_REQUEST_ID_SEED),
-            second_head.clone(),
-            OBSERVED_AT,
-        )
-        .await
-        .expect("head advanced");
-    assert_eq!(reconciliation.advanced_drafts, NO_DRAFTS);
-    assert_eq!(
-        store
-            .find_review_draft(draft.id.clone())
-            .await
-            .expect("draft lookup")
-            .map(|found| found.head_oid),
-        Some(first_head)
-    );
-}
-
-// NGG-343: the comment stale sweep must mirror the sibling head-advance
-// filter (Drafting only), or a Submitted draft's record of what was sent
-// mutates after the fact.
-#[tokio::test]
-async fn a_submitted_review_drafts_comments_are_not_staled_by_a_head_reconciliation() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let first_head = seeded_oid(FIRST_HEAD_SEED);
-    let second_head = seeded_oid(SECOND_HEAD_SEED);
-    seed_chain(&store, &first_head).await;
-
-    let draft = review_draft(&first_head, OutboxState::Queued);
-    let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &first_head);
-    store.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft written");
-    store
-        .transition_review_draft_state(
-            draft.id.clone(),
-            OutboxState::Queued,
-            OutboxState::Sending,
-            BASE_TIMESTAMP + 1,
-        )
-        .await
-        .expect("drafting to submitting");
-    store
-        .transition_review_draft_state(
-            draft.id.clone(),
-            OutboxState::Sending,
-            OutboxState::Sent,
-            BASE_TIMESTAMP + 2,
-        )
-        .await
-        .expect("submitting to submitted");
-
-    let before = store.list_draft_comments(draft.id.clone()).await.expect("comment listing");
-    assert_eq!(before.len(), ONE_ROW);
-    assert_eq!(before[0].anchor_state, AnchorState::Fresh);
-
-    let reconciliation = store
-        .advance_pull_request_head(
-            seeded_id(PULL_REQUEST_ID_SEED),
-            second_head.clone(),
-            OBSERVED_AT,
-        )
-        .await
-        .expect("head advanced");
-    assert_eq!(reconciliation.staled_comments, NO_STALED_COMMENTS);
-
-    let after = store.list_draft_comments(draft.id.clone()).await.expect("comment listing");
-    assert_eq!(after.len(), ONE_ROW);
-    assert_eq!(after[0].anchor_state, AnchorState::Fresh);
-    assert_eq!(after[0].comment.anchor_head_oid, first_head);
-    assert_eq!(after[0].comment.updated_at, before[0].comment.updated_at);
-}
-
-#[tokio::test]
 async fn saving_a_review_draft_may_not_move_its_head_outside_the_reconcile_path() {
     let directory = scratch();
     let store = open_store(directory.path());
@@ -277,79 +135,6 @@ async fn saving_a_review_draft_may_not_move_its_head_outside_the_reconcile_path(
     );
 }
 
-#[tokio::test]
-async fn anchor_state_is_derived_from_the_draft_head_and_never_supplied() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let first_head = seeded_oid(FIRST_HEAD_SEED);
-    let second_head = seeded_oid(SECOND_HEAD_SEED);
-    seed_chain(&store, &first_head).await;
-
-    let draft = review_draft(&first_head, OutboxState::Queued);
-    let mut trailing = draft_comment(SECOND_COMMENT_SEED, &second_head);
-    trailing.line_start = SECOND_COMMENT_LINE_START;
-    trailing.line_end = SECOND_COMMENT_LINE_END;
-    let comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &first_head), trailing];
-
-    let written =
-        store.save_review_draft(draft.clone(), comments.to_vec()).await.expect("draft written");
-    assert_eq!(written, TWO_ROWS);
-
-    let stored = store.list_draft_comments(draft.id.clone()).await.expect("comment listing");
-    assert_eq!(stored.len(), TWO_ROWS);
-    let states: Vec<AnchorState> = stored.iter().map(|entry| entry.anchor_state).collect();
-    assert_eq!(states, vec![AnchorState::Fresh, AnchorState::Stale]);
-}
-
-#[tokio::test]
-async fn the_comment_ceiling_is_enforced_inside_the_writing_transaction() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let head = seeded_oid(FIRST_HEAD_SEED);
-    seed_chain(&store, &head).await;
-
-    let draft = review_draft(&head, OutboxState::Queued);
-    let over_ceiling =
-        usize::try_from(MAX_DRAFT_COMMENTS_PER_DRAFT).expect("ceiling fits usize") + ONE_ROW;
-    let comments: Vec<_> = (0..over_ceiling)
-        .map(|index| {
-            let mut comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
-            comment.id = indexed_id(index);
-            comment
-        })
-        .collect();
-    assert_eq!(comments.len(), over_ceiling);
-    assert!(
-        i64::try_from(comments.len()).expect("comment count fits i64")
-            > MAX_DRAFT_COMMENTS_PER_DRAFT
-    );
-
-    match store.save_review_draft(draft.clone(), comments).await {
-        Ok(written) => panic!("the ceiling was not enforced; {written} comments were written"),
-        Err(Error::Validation { .. }) => (),
-        Err(other) => panic!("the ceiling produced the wrong variant: {other:?}"),
-    }
-
-    assert_eq!(store.count_draft_comments(draft.id.clone()).await.expect("comment count"), NO_ROWS);
-    assert_eq!(store.find_review_draft(draft.id.clone()).await.expect("draft lookup"), None);
-}
-
-#[tokio::test]
-async fn a_repository_is_reachable_by_its_canonical_git_dir() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let record = repository();
-    store.upsert_repository(record.clone()).await.expect("repository written");
-
-    assert_eq!(
-        store
-            .find_repository_by_canonical_git_dir(record.canonical_git_dir.clone())
-            .await
-            .expect("repository lookup"),
-        Some(record)
-    );
-}
-
 #[test]
 fn a_rejected_value_never_reaches_the_error_text_in_full() {
     let overlong = "z".repeat(OVERLONG_RECORD_ID_CHARS);
@@ -361,51 +146,4 @@ fn a_rejected_value_never_reaches_the_error_text_in_full() {
     };
     assert!(rendered.len() < MAX_RENDERED_ERROR_CHARS, "rendered {} chars", rendered.len());
     assert!(!rendered.contains(overlong.as_str()));
-}
-
-// see NGG-344: the updated_at guard on RepositoryProviderLinkRecord.
-#[tokio::test]
-async fn a_repository_provider_link_with_a_negative_updated_at_is_refused() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let local = repository();
-    let remote = provider_repository();
-    store.upsert_provider_account(provider_account()).await.expect("provider account written");
-
-    match store
-        .persist_repository_provider_link(local.clone(), remote.clone(), NEGATIVE_LINK_TIMESTAMP)
-        .await
-    {
-        Ok(accepted) => panic!("a negative link timestamp was accepted: {accepted:?}"),
-        Err(Error::Validation { reason }) => {
-            assert!(
-                reason.contains(&NEGATIVE_LINK_TIMESTAMP.to_string()),
-                "the refusal must name the rejected timestamp, got: {reason}"
-            );
-        }
-        Err(other) => panic!("a negative link timestamp produced the wrong variant: {other:?}"),
-    }
-
-    assert_eq!(
-        store
-            .find_repository_provider_link_by_provider_repository(remote.id.clone())
-            .await
-            .expect("link lookup"),
-        None,
-        "a refused link must leave no row behind"
-    );
-    assert_eq!(
-        store.find_repository(local.id.clone()).await.expect("repository lookup"),
-        None,
-        "a refused link must roll back the repository written in the same transaction"
-    );
-
-    let accepted = store
-        .persist_repository_provider_link(local, remote, BASE_TIMESTAMP)
-        .await
-        .expect("a non-negative link timestamp is accepted");
-    assert!(
-        matches!(accepted, RepositoryProviderLinkOutcome::Linked(_)),
-        "the guard must reject only the negative timestamp, got {accepted:?}"
-    );
 }

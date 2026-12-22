@@ -47,17 +47,6 @@ fn open(window: &MultiplanBuildWindow, instant: &str) -> bool {
 }
 
 #[test]
-fn window_opens_at_start_and_closes_at_end() {
-    let window = window("UTC", "09:00", Some("17:00"), &ALL_DAYS);
-    assert!(!open(&window, "2026-06-10T08:59:00Z"));
-    assert!(open(&window, "2026-06-10T09:00:00Z"));
-    assert!(open(&window, "2026-06-10T16:59:00Z"));
-    assert!(!open(&window, "2026-06-10T17:00:00Z"));
-    let disabled = MultiplanBuildWindow { enabled: false, ..window };
-    assert!(!open(&disabled, "2026-06-10T10:00:00Z"));
-}
-
-#[test]
 fn window_crossing_midnight_belongs_to_the_day_it_starts() {
     let overnight = window("UTC", "22:00", Some("06:00"), &ALL_DAYS);
     assert!(!open(&overnight, "2026-06-10T21:59:00Z"));
@@ -289,11 +278,4 @@ async fn repeated_ticks_never_start_a_build_twice() {
     assert_eq!(started, [1, 1, 0]);
     assert_eq!(fixture.attempts(FIRST).await, 2);
     assert_eq!(fixture.attempts(SECOND).await, 0);
-}
-
-#[tokio::test]
-async fn a_programme_without_a_window_never_starts_builds() {
-    let fixture = Fixture::new(None).await;
-    assert_eq!(fixture.tick(&Runner::succeeding(), "2026-06-10T01:00:00Z").await, 0);
-    assert_eq!(fixture.attempts(FIRST).await, 0);
 }

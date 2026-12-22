@@ -3,7 +3,6 @@ use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
 use providers::advisory::{
@@ -28,9 +27,6 @@ const SECONDS_PER_HOUR: u64 = 3_600;
 const ADVISORY_SYNC_CHECK_INTERVAL: Duration =
     Duration::from_secs(SECONDS_PER_HOUR * shared_types::MIN_ADVISORY_SYNC_CADENCE_HOURS as u64);
 const ADVISORY_IDLE_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
-const SCHEDULER_GENERATION_STEP: u32 = 1;
-const SCHEDULER_STATUS_LOCK: &str = "advisory scheduler status lock is poisoned";
-const SCHEDULER_GENERATION_EXHAUSTED: &str = "advisory scheduler generation is exhausted";
 const SCHEDULER_SNAPSHOT_INVALID: &str = "scheduled advisory corpus snapshot is invalid";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -47,87 +43,6 @@ pub struct ScheduledCorpusSnapshot<E> {
     pub generation: u32,
     pub outcome: Option<AdvisoryCorpusSyncOutcome>,
     pub error: Option<E>,
-}
-
-pub struct AdvisorySchedulerStatus<E> {
-    latest: StdMutex<Option<ScheduledCorpusSnapshot<E>>>,
-}
-
-pub enum SchedulerRestoreState {
-    Available,
-    Unavailable(SchedulerUnavailableReason),
-}
-
-pub enum SchedulerUnavailableReason {
-    MissingSnapshot,
-    RestoreFailed(String),
-}
-
-pub struct RestoredSchedulerStatus<E> {
-    pub status: AdvisorySchedulerStatus<E>,
-    pub state: SchedulerRestoreState,
-}
-
-impl<E> Default for AdvisorySchedulerStatus<E> {
-    fn default() -> Self {
-        Self { latest: StdMutex::new(None) }
-    }
-}
-
-impl<E: Clone> AdvisorySchedulerStatus<E> {
-    pub fn latest(&self) -> shared_errors::Result<Option<ScheduledCorpusSnapshot<E>>> {
-        let latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
-        Ok(latest.clone())
-    }
-
-    pub fn record(
-        &self,
-        result: &Result<AdvisoryCorpusSyncOutcome, E>,
-    ) -> shared_errors::Result<ScheduledCorpusSnapshot<E>> {
-        let mut latest = self.latest.lock().map_err(|_| invalid(SCHEDULER_STATUS_LOCK))?;
-        let previous = latest.as_ref().map_or(0, |snapshot| snapshot.generation);
-        let generation = previous
-            .checked_add(SCHEDULER_GENERATION_STEP)
-            .ok_or_else(|| invalid(SCHEDULER_GENERATION_EXHAUSTED))?;
-        let snapshot = match result {
-            Ok(outcome) => {
-                ScheduledCorpusSnapshot { generation, outcome: Some(outcome.clone()), error: None }
-            }
-            Err(error) => {
-                ScheduledCorpusSnapshot { generation, outcome: None, error: Some(error.clone()) }
-            }
-        };
-        *latest = Some(snapshot.clone());
-        Ok(snapshot)
-    }
-}
-
-impl<E: Clone + DeserializeOwned> AdvisorySchedulerStatus<E> {
-    pub fn from_store(store: &store::SqlStore) -> shared_errors::Result<Self> {
-        Ok(Self { latest: StdMutex::new(read_scheduled_snapshot(store)?) })
-    }
-
-    pub fn restore_or_unavailable(store: &store::SqlStore) -> RestoredSchedulerStatus<E> {
-        let restored =
-            Self::from_store(store).and_then(|status| Ok((status.latest()?.is_some(), status)));
-        match restored {
-            Ok((true, status)) => {
-                RestoredSchedulerStatus { status, state: SchedulerRestoreState::Available }
-            }
-            Ok((false, _)) => RestoredSchedulerStatus {
-                status: Self::default(),
-                state: SchedulerRestoreState::Unavailable(
-                    SchedulerUnavailableReason::MissingSnapshot,
-                ),
-            },
-            Err(error) => RestoredSchedulerStatus {
-                status: Self::default(),
-                state: SchedulerRestoreState::Unavailable(
-                    SchedulerUnavailableReason::RestoreFailed(error.to_string()),
-                ),
-            },
-        }
-    }
 }
 
 pub fn read_scheduled_snapshot<E: DeserializeOwned>(

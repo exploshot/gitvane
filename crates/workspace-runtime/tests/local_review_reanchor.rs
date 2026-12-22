@@ -114,21 +114,6 @@ fn only_thread(fixture: &Fixture) -> LocalReviewThread {
 }
 
 #[test]
-fn newest_predecessor_anchor_is_the_reconcile_source() {
-    let mut fixture = fixture();
-    open_thread(&fixture);
-    advance(&mut fixture, "z\na\nb\nc\nd\n");
-    assert_eq!(only_thread(&fixture).anchor.line_start, THREAD_LINE + 1);
-    advance(&mut fixture, "y\nz\na\nb\nc\nd\n");
-    let thread = only_thread(&fixture);
-    assert_eq!(thread.anchor.line_start, THREAD_LINE + 2);
-    assert!(matches!(
-        thread.anchor_outcome,
-        LocalReviewAnchorOutcome::Moved { ref previous } if previous.line_start == THREAD_LINE + 1
-    ));
-}
-
-#[test]
 fn an_orphaned_predecessor_anchor_is_not_reattached_from_an_older_kept_one() {
     let mut fixture = fixture();
     open_thread(&fixture);

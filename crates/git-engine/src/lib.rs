@@ -102,10 +102,7 @@ pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
 mod tree_search;
-pub use code_index::{
-    BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CODE_INDEX_MAX_CHUNK_BYTES, CodeIndexLimits, SymbolKind,
-    blob_symbols, blob_symbols_with_limits,
-};
+pub use code_index::{BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, SymbolKind, blob_symbols};
 pub use structural_policy::StructuralPolicy;
 mod ref_transaction;
 mod ref_write;
@@ -162,10 +159,7 @@ pub use cherry_pick::{
     cherry_pick_in_progress, continue_cherry_pick, skip_cherry_pick,
 };
 #[cfg(unix)]
-pub use clone_process::{
-    CloneCancelHandle, CloneProcess, GIT_PROGRAM, STDERR_FAILURE_MARKERS, classify_clone_failure,
-    parse_clone_progress_record,
-};
+pub use clone_process::{CloneCancelHandle, CloneProcess, GIT_PROGRAM};
 pub use commit::{
     amend_commit, author_signature_at, create_commit, current_author_signature, get_commit_identity,
 };
@@ -205,10 +199,9 @@ pub use git_environment::GitEnvironmentPolicy;
 pub use graph_layout::layout_commits;
 pub use graph_pages::{
     GraphPageLimits, GraphPageSession, GraphPageStore, GraphParentWalkOptions, GraphRenderState,
-    LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, PinLaneWindow, RenderedGraphPage,
-    StockLogOptions, capture_graph_render_state, capture_streamed_log_selection,
-    pin_requires_reserved_lane, render_graph_page, render_graph_page_with_details,
-    render_graph_page_with_input_state, render_stock_log,
+    LogFilter, LogPageSelection, MAX_STREAMED_LOG_CURSOR_BYTES, RenderedGraphPage, StockLogOptions,
+    capture_graph_render_state, capture_streamed_log_selection, render_graph_page,
+    render_graph_page_with_details, render_graph_page_with_input_state, render_stock_log,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use history_reorder::history_reorder_preflight;
@@ -417,8 +410,8 @@ pub use worktrees::{
     add_worktree_from_start_with_placement, add_worktree_with_placement, current_worktree_branch,
     current_worktree_path, get_worktree_state, get_worktree_states_with_hook, list_worktrees,
     preview_worktree_removal_with_branch, prune_worktrees, prune_worktrees_with, remove_worktree,
-    remove_worktree_registration, remove_worktree_with, remove_worktree_with_branch,
-    set_worktree_lock, validate_worktree_state_paths,
+    remove_worktree_registration, remove_worktree_with_branch, set_worktree_lock,
+    validate_worktree_state_paths,
 };
 
 mod history_stream;
@@ -446,7 +439,6 @@ pub use staging::{
 };
 
 mod mode_evidence;
-pub use mode_evidence::is_mode_only_change;
 
 mod checkout_reservations;
 
@@ -521,8 +513,7 @@ pub use branch_removal::{
 mod stack_merge_detection;
 pub use stack_merge_detection::{
     BoundedCommitWalk, STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector,
-    UpstreamContentContainment, WalkedCommit, evaluate_join_merge_gate,
-    reparent_onto_merged_upstream,
+    UpstreamContentContainment, WalkedCommit, reparent_onto_merged_upstream,
 };
 mod stack_interop;
 pub use stack_interop::{

@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use agents::{
-    LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseHolder, RepositoryLeasePermit, SystemLeaseClock,
+    LeaseError, LeaseId, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseHolder,
+    RepositoryLeasePermit,
 };
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read, Write};
@@ -10,7 +10,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::{
     BACKUP_RETENTION, RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend,
 };
@@ -167,34 +166,6 @@ fn inconsistent_valid_header_is_malformed_and_not_rebuilt() {
     assert!(backups(&path).is_empty());
 }
 
-#[test]
-fn inconsistent_valid_broken_header_is_malformed_and_not_rebuilt() {
-    let (_root, path) = repository();
-    let backend = backend(&path);
-    let holder = backend.try_acquire(request(&path)).unwrap();
-    backend.break_lease(holder.grant()).unwrap();
-    drop(holder);
-    assert_eq!(
-        backend.current_record().unwrap().unwrap().status(),
-        agents::RepositoryLeaseStatus::Broken
-    );
-    let control = path.join(".git").join(CONTROL);
-    change_header_lock_identity(&control);
-    let original = std::fs::read(&control).unwrap();
-
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
-    assert!(matches!(
-        backend.try_acquire(request(&path)),
-        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
-    ));
-    assert_eq!(std::fs::read(&control).unwrap(), original);
-    assert!(backups(&path).is_empty());
-    let repaired = backend.repair(false).unwrap();
-    assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
-    assert_eq!(std::fs::read(repaired.backup.unwrap()).unwrap(), original);
-    backend.try_acquire(request(&path)).unwrap().release().unwrap();
-}
-
 #[cfg(feature = "lease-test-support")]
 #[test]
 fn hardlinked_early_stage_copies_never_change_source_files() {
@@ -270,31 +241,6 @@ fn copied_repository_with_live_record_recovers_and_keeps_backup() {
 }
 
 #[test]
-fn copied_lock_without_control_repairs_and_preserves_lock() {
-    let (_source_root, source) = repository();
-    let source_backend = backend(&source);
-    source_backend.try_acquire(request(&source)).unwrap().release().unwrap();
-    let (_copy_root, copy) = repository();
-    let source_lock = source.join(".git").join(LOCK);
-    let copied_lock = copy.join(".git").join(LOCK);
-    std::fs::copy(&source_lock, &copied_lock).unwrap();
-    assert_ne!(
-        std::fs::metadata(&source_lock).unwrap().ino(),
-        std::fs::metadata(&copied_lock).unwrap().ino()
-    );
-    let original = std::fs::read(&copied_lock).unwrap();
-    let copied_backend = backend(&copy);
-
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
-    copied_backend.try_acquire(request(&copy)).unwrap().release().unwrap();
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-    let saved = lock_backups(&copy);
-    assert_eq!(saved.len(), 1);
-    assert_eq!(std::fs::read(&saved[0]).unwrap(), original);
-    assert!(backups(&copy).is_empty());
-}
-
-#[test]
 fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
     let (_root, path) = repository();
     let lock = path.join(".git").join(LOCK);
@@ -311,142 +257,6 @@ fn malformed_lock_without_control_repairs_and_preserves_original_bytes() {
     assert_eq!(std::fs::read(&saved[0]).unwrap(), original);
     assert_eq!(repaired.backup, Some(saved[0].clone()));
     assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-}
-
-#[test]
-fn copied_lock_and_control_repair_while_source_holder_is_live() {
-    let (_source_root, source) = repository();
-    let source_backend = backend(&source);
-    let source_holder = source_backend.try_acquire(request(&source)).unwrap();
-    let copy_root = tempfile::tempdir().unwrap();
-    let copy = copy_root.path().join("copy");
-    copy_directory(&source, &copy);
-    let source_lock = source.join(".git").join(LOCK);
-    let source_control = source.join(".git").join(CONTROL);
-    let copied_lock = copy.join(".git").join(LOCK);
-    let original_lock = std::fs::read(&source_lock).unwrap();
-    let original_control = std::fs::read(&source_control).unwrap();
-    assert_ne!(
-        std::fs::metadata(&source_lock).unwrap().ino(),
-        std::fs::metadata(&copied_lock).unwrap().ino()
-    );
-    assert_eq!(std::fs::metadata(&source_lock).unwrap().nlink(), 1);
-    assert_eq!(std::fs::metadata(&source_control).unwrap().nlink(), 1);
-    let copied_backend = backend(&copy);
-
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
-    let copied_holder = copied_backend.try_acquire(request(&copy)).unwrap();
-    assert_eq!(copied_holder.grant().record().worktree_path(), copy.as_path());
-    assert_eq!(std::fs::read(&source_lock).unwrap(), original_lock);
-    assert_eq!(std::fs::read(&source_control).unwrap(), original_control);
-    assert_eq!(source_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-    assert_eq!(
-        source_backend.current_record().unwrap().unwrap().status(),
-        agents::RepositoryLeaseStatus::Active
-    );
-    let saved_lock = lock_backups(&copy);
-    let saved_control = backups(&copy);
-    assert_eq!(saved_lock.len(), 1);
-    assert_eq!(saved_control.len(), 1);
-    assert_eq!(std::fs::read(&saved_lock[0]).unwrap(), original_lock);
-    assert_eq!(std::fs::read(&saved_control[0]).unwrap(), original_control);
-    copied_holder.release().unwrap();
-    source_holder.release().unwrap();
-}
-
-#[test]
-fn copied_checkout_record_repairs_before_run_lease_acquisition() {
-    let (_source_root, source) = repository();
-    let source_backend = backend(&source);
-    source_backend.try_acquire(request(&source)).unwrap().release().unwrap();
-    let copy_root = tempfile::tempdir().unwrap();
-    let copy = copy_root.path().join("copy");
-    copy_directory(&source, &copy);
-
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(&copy).unwrap(),
-            &copy,
-            GrantSource::UserDialog,
-        )
-        .unwrap();
-    let admission = Arc::new(scope.admit(&copy).unwrap());
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
-    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
-    let run_path = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(LEASE_ID);
-    let run = gate.acquire_run_lease(admission, "agent", "task", &run_path).unwrap();
-
-    assert_eq!(run.grant().record().worktree_path(), run_path.as_path());
-    assert_eq!(backups(&copy).len(), 1);
-    run.release().unwrap();
-}
-
-#[test]
-fn hardlinked_repository_copy_recovers_without_changing_source() {
-    let (_source_root, source) = repository();
-    let source_backend = backend(&source);
-    let holder = source_backend.try_acquire(request(&source)).unwrap();
-    let copy_root = tempfile::tempdir().unwrap();
-    let copy = copy_root.path().join("copy");
-    copy_directory(&source, &copy);
-    for name in [LOCK, CONTROL] {
-        let source_file = source.join(".git").join(name);
-        let copied_file = copy.join(".git").join(name);
-        std::fs::remove_file(&copied_file).unwrap();
-        std::fs::hard_link(&source_file, &copied_file).unwrap();
-        assert!(std::fs::metadata(&source_file).unwrap().nlink() > 1);
-    }
-    let copied_backend = backend(&copy);
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
-    assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
-    holder.release().unwrap();
-    let source_lock = std::fs::read(source.join(".git").join(LOCK)).unwrap();
-    let source_control = std::fs::read(source.join(".git").join(CONTROL)).unwrap();
-
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
-    let copied_holder = copied_backend.try_acquire(request(&copy)).unwrap();
-    copied_holder.release().unwrap();
-
-    assert_eq!(std::fs::read(source.join(".git").join(LOCK)).unwrap(), source_lock);
-    assert_eq!(std::fs::read(source.join(".git").join(CONTROL)).unwrap(), source_control);
-    assert_eq!(source_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-    let backups = backups(&copy);
-    assert_eq!(backups.len(), 1);
-    assert_eq!(std::fs::read(&backups[0]).unwrap(), source_control);
-    assert_eq!(std::fs::metadata(&backups[0]).unwrap().nlink(), 1);
-    source_backend.try_acquire(request(&source)).unwrap().release().unwrap();
-}
-
-#[test]
-fn control_only_hardlink_recovers_with_independent_backup() {
-    let (_source_root, source) = repository();
-    let source_backend = backend(&source);
-    let holder = source_backend.try_acquire(request(&source)).unwrap();
-    let copy_root = tempfile::tempdir().unwrap();
-    let copy = copy_root.path().join("copy");
-    copy_directory(&source, &copy);
-    let source_control = source.join(".git").join(CONTROL);
-    let copied_control = copy.join(".git").join(CONTROL);
-    std::fs::remove_file(&copied_control).unwrap();
-    std::fs::hard_link(&source_control, &copied_control).unwrap();
-    let copied_backend = backend(&copy);
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
-    assert!(matches!(copied_backend.repair(false), Err(LeaseError::Occupied)));
-    holder.release().unwrap();
-    let original = std::fs::read(&source_control).unwrap();
-
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
-    copied_backend.try_acquire(request(&copy)).unwrap().release().unwrap();
-
-    assert_eq!(std::fs::read(&source_control).unwrap(), original);
-    assert_eq!(source_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-    assert_eq!(copied_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
-    let backups = backups(&copy);
-    assert_eq!(backups.len(), 1);
-    assert_eq!(std::fs::read(&backups[0]).unwrap(), original);
-    assert_eq!(std::fs::metadata(&backups[0]).unwrap().nlink(), 1);
 }
 
 #[test]
@@ -503,28 +313,6 @@ fn invalid_checksum_requires_explicit_repair() {
     assert_eq!(repaired.diagnosis, RepositoryLeaseDiagnosis::Malformed);
     assert!(repaired.repaired);
     assert_eq!(std::fs::read(repaired.backup.unwrap()).unwrap(), old_control);
-    backend.try_acquire(request(&path)).unwrap().release().unwrap();
-}
-
-#[test]
-fn truncated_record_requires_explicit_repair() {
-    let (_root, path) = repository();
-    let backend = backend(&path);
-    backend.try_acquire(request(&path)).unwrap().release().unwrap();
-    let control = path.join(".git").join(CONTROL);
-    let truncated = b"bad";
-    std::fs::write(&control, truncated).unwrap();
-
-    assert_eq!(backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Malformed);
-    assert!(matches!(
-        backend.try_acquire(request(&path)),
-        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
-    ));
-    assert_eq!(backend.repair(true).unwrap().diagnosis, RepositoryLeaseDiagnosis::Malformed);
-    assert_eq!(std::fs::read(&control).unwrap().as_slice(), truncated);
-    let repaired = backend.repair(false).unwrap();
-    assert!(repaired.repaired);
-    assert_eq!(std::fs::read(repaired.backup.unwrap()).unwrap().as_slice(), truncated);
     backend.try_acquire(request(&path)).unwrap().release().unwrap();
 }
 

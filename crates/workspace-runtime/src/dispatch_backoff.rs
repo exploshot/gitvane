@@ -41,8 +41,4 @@ impl DispatchBackoff {
     pub fn retain_queued(&mut self, queued: &HashSet<AgentRunId>) {
         self.entries.retain(|run_id, _| queued.contains(run_id));
     }
-
-    pub fn tracked_runs(&self) -> usize {
-        self.entries.len()
-    }
 }

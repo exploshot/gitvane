@@ -821,22 +821,6 @@ pub async fn resolve_reverse_link_for_remote_url(
         .await
 }
 
-pub async fn resolve_local_repository_id_with_admission<A: ReviewTabRepositoryAdmission>(
-    store: &store::SqlStore,
-    local_repository_id: &str,
-    admission: &A,
-) -> Result<LocalRepositoryIdResolution, Error> {
-    let id = store::RecordId::parse(local_repository_id)?;
-    let Some(repository) = store.find_repository(id).await? else {
-        return Ok(LocalRepositoryIdResolution::Unavailable { reason: LOCAL_REPOSITORY_NOT_FOUND });
-    };
-    let Some(repo_path) = admission.worktree(Path::new(repository.canonical_git_dir.as_str()))?
-    else {
-        return Ok(LocalRepositoryIdResolution::NotAdmitted);
-    };
-    Ok(LocalRepositoryIdResolution::Resolved { repo_path })
-}
-
 pub async fn resolve_local_repository_id(
     store: &store::SqlStore,
     local_repository_id: &str,

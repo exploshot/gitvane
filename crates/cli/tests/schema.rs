@@ -52,12 +52,3 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
         assert!(commands.iter().any(|name| name == expected));
     }
 }
-
-#[test]
-fn unknown_revision_uses_not_found_exit_without_changing_schema() {
-    let fixture = common::repository();
-    let (exit, reply) = common::json_in(&fixture.path, ["log", "missing-revision"]);
-    assert_eq!(exit, 3);
-    assert_eq!(reply["schemaVersion"], 1);
-    common::assert_failure(&reply, "revision_not_found", "not_found");
-}

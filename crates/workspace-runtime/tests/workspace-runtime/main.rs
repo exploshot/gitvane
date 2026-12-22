@@ -16,8 +16,6 @@ mod agent_run_io;
 mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
-#[path = "../agent_settings.rs"]
-mod agent_settings;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../app_data_run_directory.rs"]
@@ -40,16 +38,10 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
-#[path = "../clone_operation_poison.rs"]
-mod clone_operation_poison;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
-#[path = "../credential_settlement.rs"]
-mod credential_settlement;
 #[path = "../dashboard.rs"]
 mod dashboard;
-#[path = "../dashboard_actions.rs"]
-mod dashboard_actions;
 #[path = "../dashboard_filter.rs"]
 mod dashboard_filter;
 #[path = "../dashboard_session.rs"]
@@ -82,8 +74,6 @@ mod flow_prompt;
 mod flow_run_failure;
 #[path = "../flows.rs"]
 mod flows;
-#[path = "../gitvane_account_drop_guard.rs"]
-mod gitvane_account_drop_guard;
 #[path = "../gitvane_account_service.rs"]
 mod gitvane_account_service;
 #[path = "../gitvane_account_watch.rs"]
@@ -138,12 +128,8 @@ mod local_clone;
 mod local_review_create_publish;
 #[path = "../local_review_merge_gate.rs"]
 mod local_review_merge_gate;
-#[path = "../local_review_quality_conversions.rs"]
-mod local_review_quality_conversions;
 #[path = "../local_review_reanchor.rs"]
 mod local_review_reanchor;
-#[path = "../long_read_status.rs"]
-mod long_read_status;
 #[path = "../common/memory_key_vault.rs"]
 mod memory_key_vault;
 #[path = "../merge_recovery_protocol.rs"]
@@ -194,8 +180,6 @@ mod preview;
 mod preview_configuration;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
-#[path = "../pull_request_first_screen_budget.rs"]
-mod pull_request_first_screen_budget;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../pull_request_snapshot_sync.rs"]
@@ -220,12 +204,8 @@ mod remote_job_control;
 mod remote_transport_contract;
 #[path = "../remote_watch.rs"]
 mod remote_watch;
-#[path = "../repository_admission_schedule.rs"]
-mod repository_admission_schedule;
 #[path = "../repository_admission_worktrees.rs"]
 mod repository_admission_worktrees;
-#[path = "../repository_command_options.rs"]
-mod repository_command_options;
 #[path = "../repository_insights.rs"]
 mod repository_insights;
 #[path = "../repository_lease_admin.rs"]
@@ -234,14 +214,10 @@ mod repository_lease_admin;
 mod repository_leases;
 #[path = "../repository_scope.rs"]
 mod repository_scope;
-#[path = "../repository_settings.rs"]
-mod repository_settings;
 #[path = "../repository_watch.rs"]
 mod repository_watch;
 #[path = "../repository_watch_topology.rs"]
 mod repository_watch_topology;
-#[path = "../result_accessors.rs"]
-mod result_accessors;
 #[path = "../review_inventory.rs"]
 mod review_inventory;
 #[path = "../review_precompute.rs"]
@@ -254,8 +230,6 @@ mod settings_watch;
 mod source_registry;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
-#[path = "../status_coalescer_chain_wait.rs"]
-mod status_coalescer_chain_wait;
 #[path = "../support/stored_devices.rs"]
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]
@@ -264,12 +238,8 @@ mod team_document_replica_iroh;
 mod team_thread_mirror;
 #[path = "../transport.rs"]
 mod transport;
-#[path = "../unix_millis.rs"]
-mod unix_millis;
 #[path = "../worker_control.rs"]
 mod worker_control;
-#[path = "../worktree_placement.rs"]
-mod worktree_placement;
 #[path = "../worktree_registry.rs"]
 mod worktree_registry;
 #[path = "../worktree_settings.rs"]

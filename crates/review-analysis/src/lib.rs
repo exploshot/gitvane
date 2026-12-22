@@ -41,10 +41,9 @@ use shared_types::{
     PrInboxRow, PrTeamMembershipStatus, REVIEW_ANALYSIS_SCHEMA_VERSION,
     REVIEW_ORDER_RULE_TABLE_VERSION, RankedInboxRow, ReviewAnalysis, ReviewAnalysisInventory,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnchor, ReviewBranch, ReviewChangeKind,
-    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRuleTable,
-    ReviewPriority, ReviewScoreComponent, ReviewSection, ReviewSectionTree, ReviewStack,
-    ReviewStackCohesion, ReviewStackTree, ReviewTree, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
-    compare_ranked_inbox_rows,
+    ReviewFile, ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRuleTable, ReviewScoreComponent,
+    ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackCohesion, ReviewStackTree,
+    ReviewTree, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE, compare_ranked_inbox_rows,
 };
 
 const FIRST_PUBLICATION_BATCH: usize = 1;
@@ -87,14 +86,6 @@ pub const MAX_REVIEW_ANALYSIS_INVENTORY_FILES: usize = 10_000;
 enum AnchorVerification {
     Rebuild,
     Trusted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewDensityProjection {
-    pub visible_nodes: Vec<ReviewNodeId>,
-    pub expanded_nodes: Vec<ReviewNodeId>,
-    pub folded_nodes: Vec<ReviewNodeId>,
-    pub folded_group_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1724,140 +1715,6 @@ fn validate_analysis_against_diff(
         }
     }
     Ok(())
-}
-
-fn fold_kind(kind: ReviewChangeKind) -> bool {
-    matches!(
-        kind,
-        ReviewChangeKind::Generated
-            | ReviewChangeKind::Formatting
-            | ReviewChangeKind::Imports
-            | ReviewChangeKind::Snapshot
-    )
-}
-
-fn override_matches(overrides: &BTreeSet<ReviewNodeId>, node: &ReviewNodeId) -> bool {
-    overrides.contains(node)
-}
-
-fn validate_density_overrides(
-    files: &BTreeMap<&str, &ReviewFile>,
-    expanded_overrides: &BTreeSet<ReviewNodeId>,
-) -> Result<()> {
-    for node in expanded_overrides {
-        match node {
-            ReviewNodeId::File { file_id } => {
-                if !files.contains_key(file_id.as_str()) {
-                    return Err(invalid("review density override references an unknown file"));
-                }
-            }
-            ReviewNodeId::Section { file_id, section_id } => {
-                let file = files
-                    .get(file_id.as_str())
-                    .ok_or_else(|| invalid("review density override references an unknown file"))?;
-                let section_tree = file.section_tree.as_ref().ok_or_else(|| {
-                    invalid("review density override references an unavailable file section")
-                })?;
-                if !section_tree.sections.iter().any(|section| section.id == section_id.as_str()) {
-                    return Err(invalid("review density override references an unknown section"));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-pub fn project_review_density(
-    analysis: &ReviewAnalysis,
-    density: ReviewDensity,
-    expanded_overrides: &BTreeSet<ReviewNodeId>,
-) -> Result<ReviewDensityProjection> {
-    let inventory = ReviewAnalysisInventory {
-        scope: analysis.scope.clone(),
-        completeness: shared_types::ReviewInventoryCompleteness::Complete,
-        files: analysis
-            .files
-            .iter()
-            .map(|file| shared_types::ReviewInventoryFile {
-                id: file.id.clone(),
-                path: file.path.clone(),
-                previous_path: file.previous_path.clone(),
-                line_coverage: file.line_coverage,
-            })
-            .collect(),
-    };
-    analysis.validated_against(&inventory)?;
-    validate_tree_roots(analysis)?;
-    let files =
-        analysis.files.iter().map(|file| (file.id.as_str(), file)).collect::<BTreeMap<_, _>>();
-    validate_density_overrides(&files, expanded_overrides)?;
-    let section_override_files = expanded_overrides
-        .iter()
-        .filter_map(|node| match node {
-            ReviewNodeId::Section { file_id, .. } => Some(file_id.as_str()),
-            ReviewNodeId::File { .. } => None,
-        })
-        .collect::<BTreeSet<_>>();
-    let mut visible_nodes = Vec::new();
-    let mut expanded_nodes = Vec::new();
-    let mut folded_nodes = Vec::new();
-    for stack in &analysis.stacks {
-        for file_id in &stack.file_ids {
-            let file = files
-                .get(file_id.as_str())
-                .ok_or_else(|| invalid("review projection references an unknown file"))?;
-            let file_node = ReviewNodeId::File { file_id: file.id.clone() };
-            let section_override = section_override_files.contains(file.id.as_str());
-            let file_override =
-                override_matches(expanded_overrides, &file_node) || section_override;
-            let file_visible = match density {
-                ReviewDensity::Ten | ReviewDensity::One => true,
-                ReviewDensity::PointOne => {
-                    file.review_priority == ReviewPriority::Primary || file_override
-                }
-            };
-            if !file_visible {
-                folded_nodes.push(file_node);
-                continue;
-            }
-            visible_nodes.push(file_node.clone());
-            let file_expanded = match density {
-                ReviewDensity::Ten => true,
-                ReviewDensity::One => !fold_kind(file.change_kind),
-                ReviewDensity::PointOne => file.review_priority == ReviewPriority::Primary,
-            } || file_override;
-            let Some(section_tree) = &file.section_tree else {
-                if file_expanded {
-                    expanded_nodes.push(file_node);
-                }
-                continue;
-            };
-            if !file_expanded {
-                folded_nodes.push(file_node);
-                continue;
-            }
-            expanded_nodes.push(file_node);
-            for section in &section_tree.sections {
-                let section_node = ReviewNodeId::Section {
-                    file_id: file.id.clone(),
-                    section_id: section.id.clone(),
-                };
-                let section_visible = match density {
-                    ReviewDensity::Ten => true,
-                    ReviewDensity::One => !fold_kind(section.change_kind),
-                    ReviewDensity::PointOne => section.review_priority == ReviewPriority::Primary,
-                } || override_matches(expanded_overrides, &section_node);
-                if section_visible {
-                    visible_nodes.push(section_node.clone());
-                    expanded_nodes.push(section_node);
-                } else {
-                    folded_nodes.push(section_node);
-                }
-            }
-        }
-    }
-    let folded_group_count = folded_nodes.len();
-    Ok(ReviewDensityProjection { visible_nodes, expanded_nodes, folded_nodes, folded_group_count })
 }
 
 fn available_bool(value: Option<bool>) -> InboxSignalValue {

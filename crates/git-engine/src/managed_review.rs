@@ -397,7 +397,7 @@ fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd
             refused(Rejection::UnsafeDirectory)
         }
     })?;
-    let info = record_stat(|| fstat(&directory)).map_err(storage)?;
+    let info = fstat(&directory).map_err(storage)?;
     if info.st_mode & GROUP_OTHER_PERMISSIONS != 0
         || info.st_uid != rustix::process::geteuid().as_raw()
     {
@@ -408,8 +408,8 @@ fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd
 fn verify_binding(path: &Path, directory: &OwnedFd) -> Result<()> {
     let actual = open(path, DIRECTORY_FLAGS, Mode::empty())
         .map_err(|_| refused(Rejection::UnsafeDirectory))?;
-    let expected = record_stat(|| fstat(directory)).map_err(storage)?;
-    let actual = record_stat(|| fstat(&actual)).map_err(storage)?;
+    let expected = fstat(directory).map_err(storage)?;
+    let actual = fstat(&actual).map_err(storage)?;
     if actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino {
         return Err(refused(Rejection::UnsafeDirectory));
     }
@@ -423,40 +423,6 @@ struct DiskUsage {
 #[cfg(debug_assertions)]
 thread_local! {
     static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
-    static STAT_COUNT: Cell<usize> = const { Cell::new(0) };
-    static PAIR_VERIFICATION_COUNT: Cell<usize> = const { Cell::new(0) };
-}
-#[cfg(debug_assertions)]
-static PAIR_VERIFICATIONS: OnceLock<Mutex<BTreeMap<PathBuf, usize>>> = OnceLock::new();
-
-#[cfg(debug_assertions)]
-pub fn managed_review_repository_verification_count(path: &Path) -> Result<usize> {
-    let counts =
-        PAIR_VERIFICATIONS.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map_err(storage)?;
-    counts.get(path).copied().ok_or_else(|| refused(Rejection::MissingCommit))
-}
-
-fn record_stat<T, E>(
-    operation: impl FnOnce() -> std::result::Result<T, E>,
-) -> std::result::Result<T, E> {
-    #[cfg(debug_assertions)]
-    STAT_COUNT.with(|count| count.set(count.get() + 1));
-    operation()
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_stat_count() -> usize {
-    STAT_COUNT.with(Cell::get)
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_pair_verification_count() -> usize {
-    PAIR_VERIFICATION_COUNT.with(Cell::get)
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_usage_stat_count() -> usize {
-    usage_cache::stat_count()
 }
 
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
@@ -467,7 +433,7 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
-    let directory_info = record_stat(|| fstat(directory)).map_err(storage)?;
+    let directory_info = fstat(directory).map_err(storage)?;
     usage.bytes = usage
         .bytes
         .checked_add(allocated_bytes(&directory_info)?)
@@ -482,8 +448,7 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
         if usage.entries > MAX_DIRECTORY_ENTRIES {
             return Err(budget(Budget::TreeEntries));
         }
-        let info =
-            record_stat(|| statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)).map_err(storage)?;
+        let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(storage)?;
         let kind = FileType::from_raw_mode(info.st_mode);
         if kind == FileType::Directory {
             let child = openat(directory, name, DIRECTORY_FLAGS, Mode::empty())
@@ -629,42 +594,6 @@ struct Flight {
     changed: Condvar,
 }
 static FLIGHTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Flight>>>> = OnceLock::new();
-#[cfg(debug_assertions)]
-pub type PreStageHook = dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync;
-
-#[cfg(debug_assertions)]
-static PRE_STAGE_HOOK: OnceLock<Mutex<Option<Arc<PreStageHook>>>> = OnceLock::new();
-
-#[cfg(debug_assertions)]
-pub fn managed_review_set_pre_stage_hook(hook: Option<Arc<PreStageHook>>) -> Result<()> {
-    let mut current = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?;
-    *current = hook;
-    Ok(())
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_root_lock_available(root: &ManagedReviewRoot) -> Result<bool> {
-    Ok(Lock::try_acquire(&root.directory)?.is_some())
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_stage_exists(
-    root: &ManagedReviewRoot,
-    key: &ManagedReviewKey,
-) -> Result<bool> {
-    let host = child_directory(&root.directory, key.host(), false)?;
-    let stage_name = format!("{}{}", key.remote_id(), STAGING_SUFFIX);
-    exists(&host, &stage_name)
-}
-
-#[cfg(debug_assertions)]
-fn observe_after_stage(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result<()> {
-    let hook = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?.clone();
-    if let Some(hook) = hook {
-        hook(root, key);
-    }
-    Ok(())
-}
 
 fn flight(path: PathBuf) -> Result<Arc<Flight>> {
     let mut flights =
@@ -680,17 +609,6 @@ fn flight(path: PathBuf) -> Result<Arc<Flight>> {
         Arc::new(Flight { state: Mutex::new(FlightState::default()), changed: Condvar::new() });
     flights.insert(path, Arc::clone(&flight));
     Ok(flight)
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_waiter_count(
-    root: &ManagedReviewRoot,
-    request: &ManagedReviewRequest,
-) -> Result<usize> {
-    let path = root.path.join(request.key.host()).join(request.key.remote_id());
-    let flight = flight(path)?;
-    let state = flight.state.lock().map_err(storage)?;
-    Ok(state.waiters)
 }
 
 pub fn ensure_managed_review_repository(
@@ -795,8 +713,6 @@ fn prepare(
         if let Some(repository_lock) = Lock::try_acquire(&directory)? {
             cleanup_stage(root, &host, request.key.host(), &stage_name)?;
             child_directory(&host, &stage_name, true)?;
-            #[cfg(debug_assertions)]
-            observe_after_stage(root, &request.key)?;
             drop(root_lock);
             break (host, directory, repository_lock);
         }
@@ -1004,7 +920,7 @@ pub fn with_managed_review_repository_controlled<T>(
     Ok(result)
 }
 fn exists(directory: &OwnedFd, name: &str) -> Result<bool> {
-    match record_stat(|| statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)) {
+    match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(_) => Ok(true),
         Err(Errno::NOENT) => Ok(false),
         Err(error) => Err(storage(error)),
@@ -1246,15 +1162,6 @@ fn verify_pair(
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
 ) -> Result<()> {
-    #[cfg(debug_assertions)]
-    {
-        PAIR_VERIFICATION_COUNT.with(|count| count.set(count.get() + 1));
-        let mut counts = PAIR_VERIFICATIONS
-            .get_or_init(|| Mutex::new(BTreeMap::new()))
-            .lock()
-            .map_err(storage)?;
-        *counts.entry(repo.path().to_owned()).or_insert(0) += 1;
-    }
     request_objects(repo, request, control)?;
     Ok(())
 }
@@ -1341,7 +1248,7 @@ fn copy_commit(
 }
 
 fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result<DiskUsage> {
-    let objects_bytes = allocated_bytes(&record_stat(|| fstat(objects)).map_err(storage)?)?;
+    let objects_bytes = allocated_bytes(&fstat(objects).map_err(storage)?)?;
     let directory = match openat(objects, prefix, DIRECTORY_FLAGS, Mode::empty()) {
         Ok(directory) => directory,
         Err(Errno::NOENT) => return Ok(DiskUsage { bytes: objects_bytes, entries: 0 }),
@@ -1349,11 +1256,11 @@ fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result
     };
     let mut result = DiskUsage {
         bytes: objects_bytes
-            .checked_add(allocated_bytes(&record_stat(|| fstat(&directory)).map_err(storage)?)?)
+            .checked_add(allocated_bytes(&fstat(&directory).map_err(storage)?)?)
             .ok_or_else(|| budget(Budget::DiskBytes))?,
         entries: 1,
     };
-    match record_stat(|| statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW)) {
+    match statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(info) => {
             result.bytes = result
                 .bytes
@@ -1391,22 +1298,6 @@ fn account_copied_object(
         return Err(budget(Budget::TreeEntries));
     }
     Ok(())
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_account_copy_bytes(
-    current: u64,
-    added: u64,
-    limit_bytes: u64,
-) -> Result<u64> {
-    let mut usage = DiskUsage { bytes: current, entries: 0 };
-    account_copied_object(
-        &mut usage,
-        DiskUsage { bytes: 0, entries: 0 },
-        DiskUsage { bytes: added, entries: 0 },
-        limit_bytes,
-    )?;
-    Ok(usage.bytes)
 }
 
 #[cfg(debug_assertions)]
@@ -1586,15 +1477,6 @@ fn finish_pack_install(
     Ok(())
 }
 
-#[cfg(debug_assertions)]
-pub fn managed_review_finish_pack_install(
-    outcome: Result<()>,
-    installed: &[String],
-    unlink: impl FnMut(&str) -> Result<()>,
-) -> Result<()> {
-    finish_pack_install(outcome, installed, unlink)
-}
-
 fn fetch(
     repo: &Repository,
     request: &ManagedReviewRequest,
@@ -1742,14 +1624,6 @@ fn download_after_advertisement<T>(
         check_advertised_ref_name(name)?;
     }
     download()
-}
-
-#[cfg(debug_assertions)]
-pub fn managed_review_download_after_advertisement<T>(
-    advertised: &[(String, Oid)],
-    download: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    download_after_advertisement(advertised, download)
 }
 
 fn managed_fetch_error(error: Error) -> Error {

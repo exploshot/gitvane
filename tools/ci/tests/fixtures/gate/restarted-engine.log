@@ -1,5 +1,0 @@
-49  : INF connected client-version=v0.21.9 server-version=v0.21.9
-301 : ┆ withExec cargo test --workspace
-302 : ┆ Container.stdout ERROR [0.0s]
-303 : ┆ ! 5j0ytbcvsma5rfjnpobllgvgv: not found
-GraphQLRequestError: 5j0ytbcvsma5rfjnpobllgvgv: not found

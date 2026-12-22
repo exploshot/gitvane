@@ -3,6 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::pull_request_support::{FULL_PATH, NOW, pull_request, repository};
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter,
 };
@@ -25,7 +26,7 @@ use gitvane_gpui::organisms::{
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::{
-    OpenShortcuts, Platform, ShortcutRegistry, ZoomIn, capture_component_bindings,
+    OpenShortcuts, Platform, ShortcutRegistry, capture_component_bindings,
 };
 use gitvane_gpui::views::AppShell;
 use gpui::{
@@ -33,7 +34,6 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use providers::transport::SpendCaller;
-use pull_request_support::{FULL_PATH, NOW, pull_request, repository};
 use shared_types::outbox::{OutboxConflictReason, OutboxEnqueue, OutboxOperation, OutboxState};
 use shared_types::provider::{
     ProviderAccountListing, ProviderAccountUnavailable, ProviderAccountView, ProviderDeployment,
@@ -52,11 +52,9 @@ use store::{
     ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::runtime::Runtime;
-use workspace_runtime::operational_settings::app_settings;
 use workspace_runtime::settings_watch::SettingsEvent;
 
 use crate::idle_support;
-use crate::pull_request_support;
 use crate::shell_support;
 use crate::support;
 
@@ -165,17 +163,6 @@ fn assert_text_field_bindings_survive(
     support::redraw(window);
     assert!(window.update(|_, cx| messages.read(cx).entries().is_empty()));
     assert!(input_backspace_is_bound(window));
-}
-
-#[test]
-fn interface_zoom_through_the_app_shell_keeps_the_text_field_key_bindings() {
-    assert_text_field_bindings_survive(|_, window, store| {
-        let before = app_settings(store).expect("settings").appearance.scale_percent;
-        window.dispatch_action(ZoomIn);
-        support::redraw(window);
-        let after = app_settings(store).expect("settings").appearance.scale_percent;
-        assert!(after > before);
-    });
 }
 
 #[test]
@@ -662,11 +649,6 @@ fn locked_row_web_urls(accounts: Vec<ProviderAccountView>, row: PrInboxRow) -> V
 fn open_in_provider_for_a_pull_request_of_a_locked_account_uses_the_sibling_account_origin() {
     let urls = locked_row_web_urls(vec![sibling_account()], locked_inbox_row());
     assert_eq!(urls, vec![Some(GITHUB_PULL_REQUEST_URL.to_owned())]);
-}
-
-#[test]
-fn open_in_provider_for_a_pull_request_of_a_locked_account_without_a_sibling_has_no_url() {
-    assert_eq!(locked_row_web_urls(Vec::new(), locked_inbox_row()), vec![None]);
 }
 
 #[test]

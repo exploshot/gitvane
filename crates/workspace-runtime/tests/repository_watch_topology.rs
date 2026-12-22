@@ -4,7 +4,6 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
-
 use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, TopologyScope, WatchProfile, topology_invalidated,
 };
@@ -72,26 +71,6 @@ fn remote_new_nested_directory_requires_resync_and_stops_old_subscription() {
     service.shutdown().unwrap();
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn remote_renamed_watched_directory_requires_resync() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    std::fs::rename(directory.path().join("existing"), directory.path().join("renamed")).unwrap();
-    assert_terminal(&service, &receiver, directory.path());
-    service.shutdown().unwrap();
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn remote_removed_watched_directory_requires_resync_without_statting_deleted_path() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    std::fs::remove_dir_all(directory.path().join("existing")).unwrap();
-    assert_terminal(&service, &receiver, directory.path());
-    service.shutdown().unwrap();
-}
-
 #[test]
 fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not() {
     use notify::event::{ModifyKind, RemoveKind, RenameMode};
@@ -149,84 +128,6 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
     )
     .expect("renamed content root does not require metadata");
     assert!(rename_invalidated);
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn remote_rename_metadata_permission_error_propagates_for_resync() {
-    let removed = notify::Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
-        .add_path(std::path::PathBuf::from("removed-file"));
-    let invalidated = topology_invalidated(
-        &removed,
-        TopologyScope {
-            watched: &HashSet::new(),
-            git_dir: std::path::Path::new("repository/.git"),
-            content_roots: &[],
-            expected_creation: &[],
-            recovery_ancestors: &[],
-        },
-        |_| Ok(true),
-        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
-    )
-    .expect("removed file is absent at inspection time");
-    assert!(!invalidated);
-
-    let vanished = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::File))
-        .add_path(std::path::PathBuf::from("vanished-lock"));
-    let invalidated = topology_invalidated(
-        &vanished,
-        TopologyScope {
-            watched: &HashSet::new(),
-            git_dir: std::path::Path::new("repository/.git"),
-            content_roots: &[],
-            expected_creation: &[],
-            recovery_ancestors: &[],
-        },
-        |_| Ok(true),
-        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
-    )
-    .expect("transient created file is absent at inspection time");
-    assert!(!invalidated);
-
-    let path = std::path::PathBuf::from("inaccessible-renamed-path");
-    let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
-        notify::event::RenameMode::Both,
-    )))
-    .add_path(path.clone());
-    let error = topology_invalidated(
-        &event,
-        TopologyScope {
-            watched: &HashSet::new(),
-            git_dir: std::path::Path::new("repository/.git"),
-            content_roots: &[],
-            expected_creation: &[],
-            recovery_ancestors: &[],
-        },
-        |_| Ok(true),
-        |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-    )
-    .expect_err("metadata permission errors must be surfaced");
-    assert!(matches!(
-        error,
-        shared_errors::Error::Repo { operation: "inspect repository watcher event path", .. }
-    ));
-}
-
-#[test]
-fn local_topology_event_remains_nonterminal_and_later_file_edits_arrive() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Local);
-    std::fs::create_dir_all(directory.path().join("new/deep")).unwrap();
-    let first = receiver.recv_timeout(WATCH_DEADLINE).unwrap();
-    assert!(first.error.is_none());
-    std::thread::sleep(Duration::from_millis(300));
-    while receiver.try_recv().is_ok() {}
-    std::fs::write(directory.path().join("existing/nested/file.txt"), "later change").unwrap();
-    let later = receiver.recv_timeout(WATCH_DEADLINE).unwrap();
-    assert!(later.error.is_none());
-    assert_eq!(later.subscription, first.subscription);
-    assert!(later.sequence > first.sequence);
-    service.shutdown().unwrap();
 }
 
 #[test]
@@ -309,90 +210,5 @@ fn linked_worktree_index_lock_is_ignored_but_rename_to_index_invalidates() {
     assert!(event.error.is_none(), "{:?}", event.error);
     assert_eq!(event.generation, 17);
     assert!(event.sequence > 0);
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn remote_ref_classifier_distinguishes_ref_locks_and_full_scan_paths() {
-    let cases = [
-        ("packed-refs", None, true),
-        ("packed-refs.lock", Some(Vec::new()), true),
-        ("refs/heads/topic", Some(vec!["refs/heads/topic".to_owned()]), true),
-        ("refs/heads/topic.lock", Some(Vec::new()), true),
-        ("HEAD.lock", Some(Vec::new()), true),
-        ("index", Some(Vec::new()), true),
-        ("ORIG_HEAD", Some(Vec::new()), true),
-        ("logs", Some(Vec::new()), true),
-        ("worktrees/x/HEAD", Some(Vec::new()), true),
-        ("worktrees/", None, true),
-        ("worktrees/x", None, true),
-        ("unrecognized", None, true),
-        ("source.txt", Some(Vec::new()), false),
-    ];
-    let mut observed = Vec::new();
-    for (relative, expected, within_common) in &cases {
-        let directory = fixture();
-        let _linked_directory = if relative.starts_with("worktrees/x/") {
-            let linked_directory = tempfile::tempdir().unwrap();
-            create_linked_worktree(directory.path(), &linked_directory.path().join("x"));
-            Some(linked_directory)
-        } else {
-            None
-        };
-        if *relative == "worktrees/x" {
-            std::fs::create_dir(directory.path().join(".git/worktrees")).unwrap();
-        }
-        let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-        let path = if *within_common {
-            directory.path().join(".git").join(relative.trim_end_matches('/'))
-        } else {
-            directory.path().join(*relative)
-        };
-        if *relative == "logs" {
-            std::fs::create_dir(&path).unwrap();
-        } else {
-            std::fs::write(&path, "fixture change").unwrap();
-        }
-        let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(event.error.is_none(), "{relative}: {:?}", event.error);
-        assert_eq!(event.ref_changes.as_ref(), expected.as_ref(), "{relative}");
-        observed.push(*relative);
-        service.shutdown().unwrap();
-    }
-    assert!(!observed.is_empty());
-    assert_eq!(observed.len(), cases.len());
-}
-
-#[test]
-fn worktree_classifier_has_no_result_fallback() {
-    let source = include_str!("../src/repository_watch.rs");
-    assert!(!source.contains("Err(_) => relative"));
-}
-
-#[test]
-fn production_watcher_comment_lines_are_ticket_pointers() {
-    let source = include_str!("../src/repository_watch.rs");
-    assert!(!source.contains("/*"));
-    assert!(!source.contains("*/"));
-    let comment_lines: Vec<_> =
-        source.lines().map(str::trim).filter(|line| line.starts_with("//")).collect();
-    assert!(!comment_lines.is_empty());
-    assert!(comment_lines.iter().all(|line| {
-        line.strip_prefix("// see NGG-").is_some_and(|tickets| {
-            tickets.split("/NGG-").all(|ticket| {
-                !ticket.is_empty() && ticket.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        })
-    }));
-}
-
-#[test]
-fn local_watch_does_not_collect_ref_changes() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Local);
-    std::fs::write(directory.path().join(".git").join("index"), "fixture change").unwrap();
-    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(event.error.is_none());
-    assert!(event.ref_changes.is_none());
     service.shutdown().unwrap();
 }

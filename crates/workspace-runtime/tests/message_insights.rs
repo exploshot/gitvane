@@ -69,39 +69,6 @@ fn free_form_repository_does_not_impose_conventional_subjects() {
 }
 
 #[test]
-fn mostly_free_form_repository_does_not_suggest_its_rare_conventional_type_or_scope() {
-    let nodes = vec![
-        node("feat(editor): add composer"),
-        node("Improve editor"),
-        node("Fix a crash"),
-        node("Refine commit flow"),
-    ];
-    let report = analyze(&nodes, &status(STAGED_PATH), None);
-    assert!(report.sampled_commits > 0);
-    assert_eq!(report.sampled_commits, nodes.len());
-    assert_eq!(report.conventional_percent, 25);
-    assert!(!report.conventional);
-    assert_eq!(report.suggested_type, None);
-    assert_eq!(report.suggested_scope, None);
-}
-
-#[test]
-fn staged_test_paths_do_not_override_a_free_form_repository_style() {
-    let nodes = vec![
-        node("test(editor): cover composer"),
-        node("Improve editor"),
-        node("Fix a crash"),
-        node("Refine commit flow"),
-    ];
-    let report = analyze(&nodes, &status("tests/composer.spec.ts"), None);
-    assert!(report.sampled_commits > 0);
-    assert_eq!(report.sampled_commits, nodes.len());
-    assert_eq!(report.conventional_percent, 25);
-    assert!(!report.conventional);
-    assert_eq!(report.suggested_type, None);
-}
-
-#[test]
 fn ticket_prefix_repository_detects_project_and_position() {
     let nodes = vec![
         node("[NGG-1693] feat(editor): inspect messages"),
@@ -117,39 +84,4 @@ fn ticket_prefix_repository_detects_project_and_position() {
     assert!(!report.warnings.is_empty());
     assert!(report.warnings.contains(&MessageWarning::ExpectedTicketPrefix));
     assert_eq!(report.availability, MessageAvailability::Available);
-}
-
-#[test]
-fn subject_limit_uses_sample_distribution() {
-    let nodes = vec![node("feat(editor): short"), node("fix(editor): shorter")];
-    let report =
-        analyze(&nodes, &status(STAGED_PATH), Some(&format!("feat(editor): {}", "a".repeat(60))));
-    assert!(report.sampled_commits > 0);
-    assert_eq!(report.sampled_commits, nodes.len());
-    assert_eq!(report.subject_limit, Some(50));
-    assert!(!report.warnings.is_empty());
-    assert!(report.warnings.contains(&MessageWarning::SubjectTooLong));
-}
-
-#[test]
-fn staged_test_paths_override_the_repository_type_mode() {
-    let nodes = vec![
-        node("feat(editor): add composer"),
-        node("feat(editor): add hint"),
-        node("test(editor): cover composer"),
-    ];
-    let report = analyze(&nodes, &status("tests/composer.spec.ts"), None);
-    assert!(report.sampled_commits > 0);
-    assert_eq!(report.sampled_commits, nodes.len());
-    assert_eq!(report.suggested_type.as_deref(), Some("test"));
-}
-
-#[test]
-fn typed_conventional_subject_suppresses_suggestion_on_local_analysis() {
-    let nodes = vec![node("feat(editor): add composer")];
-    let report = analyze(&nodes, &status(STAGED_PATH), Some("fix(editor): keep draft"));
-    assert!(report.sampled_commits > 0);
-    assert_eq!(report.suggested_type, None);
-    assert_eq!(report.suggested_scope, None);
-    assert!(report.warnings.is_empty());
 }

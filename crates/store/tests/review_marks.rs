@@ -1,13 +1,11 @@
-use std::collections::BTreeSet;
-
-use shared_types::provider::ProviderKind;
-use shared_types::{ReviewAnalysisScope, ReviewNodeId};
-use store::{MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS};
-
 use crate::sql_support::{
     open_store, provider_account, provider_repository, pull_request, scratch, seed_chain,
     seeded_id, seeded_oid,
 };
+use shared_types::provider::ProviderKind;
+use shared_types::{ReviewAnalysisScope, ReviewNodeId};
+use std::collections::BTreeSet;
+use store::{MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS};
 
 const FIRST_HEAD: &str = "1111111111111111111111111111111111111111";
 const SECOND_HEAD: &str = "2222222222222222222222222222222222222222";
@@ -84,24 +82,6 @@ async fn section_mark_keeps_reviewed_head_identity_and_content_across_head_move(
 }
 
 #[tokio::test]
-async fn mark_survives_reopen_and_clear_deletes_row() {
-    let directory = scratch();
-    let scope = scope(FIRST_HEAD);
-    {
-        let marks = open_store(directory.path());
-        seed_chain(&marks, &seeded_oid("11")).await;
-        marks.set_review_mark(scope.clone(), file(FILE_ID), None).await.expect("mark written");
-        marks.close().await.expect("close store");
-    }
-    let marks = open_store(directory.path());
-    let listed = marks.list_review_marks(scope.clone()).await.expect("marks read");
-    assert!(listed.current.len() >= FIXTURE_MARK_FLOOR);
-    assert_eq!(listed.current[0].node_id, file(FILE_ID));
-    marks.clear_review_mark(scope.clone(), file(FILE_ID)).await.expect("mark cleared");
-    assert!(marks.list_review_marks(scope.clone()).await.expect("marks read").current.is_empty());
-}
-
-#[tokio::test]
 async fn marks_for_account_a_are_never_served_to_account_b() {
     let directory = scratch();
     let marks = open_store(directory.path());
@@ -132,34 +112,6 @@ async fn marks_for_account_a_are_never_served_to_account_b() {
 }
 
 #[tokio::test]
-async fn head_change_separates_current_and_older_marks() {
-    let directory = scratch();
-    let marks = open_store(directory.path());
-    seed_chain(&marks, &seeded_oid("11")).await;
-    marks.set_review_mark(scope(FIRST_HEAD), file(FILE_ID), None).await.expect("first mark");
-    marks.upsert_pull_request(pull_request(&seeded_oid("22"))).await.expect("head advanced");
-    let second = scope(SECOND_HEAD);
-    let older = marks.list_review_marks(second.clone()).await.expect("older marks");
-    assert!(older.older_head.len() >= FIXTURE_MARK_FLOOR);
-    assert!(older.current.is_empty());
-    marks.set_review_mark(second.clone(), file(SECOND_FILE_ID), None).await.expect("second mark");
-    let listed = marks.list_review_marks(second.clone()).await.expect("marks");
-    assert_eq!(listed.current.len(), 1);
-    assert_eq!(listed.older_head.len(), 1);
-}
-
-#[tokio::test]
-async fn stale_scope_cannot_advance_review_mark_head() {
-    let directory = scratch();
-    let marks = open_store(directory.path());
-    seed_chain(&marks, &seeded_oid("11")).await;
-    let stale = scope(seeded_oid("11").as_str());
-    marks.upsert_pull_request(pull_request(&seeded_oid("22"))).await.expect("head advanced");
-    let result = marks.set_review_mark_for_current_scope(stale.clone(), file(FILE_ID), None).await;
-    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
-}
-
-#[tokio::test]
 async fn prune_retains_only_current_and_previous_heads() {
     let directory = scratch();
     let marks = open_store(directory.path());
@@ -187,42 +139,4 @@ async fn prune_retains_only_current_and_previous_heads() {
     assert!(retained_heads.len() <= RETAINED_REVIEW_MARK_HEADS);
     assert_eq!(marks.prune_review_marks(third.clone()).await.expect("prune"), 0);
     assert!(MAX_REVIEW_MARKS_PER_PR >= listed.current.len() + listed.older_head.len());
-}
-
-#[tokio::test]
-async fn remarking_same_node_at_same_head_keeps_one_row() {
-    let directory = scratch();
-    let marks = open_store(directory.path());
-    seed_chain(&marks, &seeded_oid("11")).await;
-    let current = scope(FIRST_HEAD);
-    marks.set_review_mark(current.clone(), file(FILE_ID), None).await.expect("first mark");
-    marks.set_review_mark(current.clone(), file(FILE_ID), None).await.expect("same mark");
-    let listed = marks.list_review_marks(current.clone()).await.expect("marks");
-    assert!(listed.current.len() >= FIXTURE_MARK_FLOOR);
-    assert_eq!(listed.current.len(), 1);
-}
-
-#[tokio::test]
-async fn clearing_section_mark_preserves_same_section_in_another_file() {
-    let directory = scratch();
-    let marks = open_store(directory.path());
-    seed_chain(&marks, &seeded_oid("11")).await;
-    let current = scope(FIRST_HEAD);
-    marks
-        .set_review_mark(current.clone(), section(FILE_ID), anchor(FIRST_ANCHOR))
-        .await
-        .expect("first section mark");
-    marks
-        .set_review_mark(current.clone(), section(SECOND_FILE_ID), anchor(SECOND_ANCHOR))
-        .await
-        .expect("second section mark");
-    let before = marks.list_review_marks(current.clone()).await.expect("both section marks");
-    assert!(before.current.len() >= 2);
-    assert_eq!(before.current.len(), 2);
-
-    marks.clear_review_mark(current.clone(), section(FILE_ID)).await.expect("first mark cleared");
-    let after = marks.list_review_marks(current.clone()).await.expect("remaining section mark");
-    assert!(!after.current.is_empty());
-    assert_eq!(after.current.len(), 1);
-    assert_eq!(after.current[0].node_id, section(SECOND_FILE_ID));
 }

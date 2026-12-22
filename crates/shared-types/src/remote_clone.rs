@@ -72,59 +72,6 @@ pub fn consent_declined() -> Error {
     refusal(RemoteCloneRefusal::ConsentDeclined)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RemoteCloneFailureCode {
-    InvalidSchemaVersion,
-    InvalidUrl,
-    EmbeddedCredentials,
-    UnsupportedTransport,
-    InvalidDestination,
-    InvalidFrame,
-    StaleSequence,
-    StageRegressed,
-    JobCapacity,
-    TerminalAlreadyDelivered,
-    ConsentDeclined,
-}
-
-impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
-    fn from(value: RemoteCloneRefusal) -> Self {
-        match value {
-            RemoteCloneRefusal::InvalidSchemaVersion => Self::InvalidSchemaVersion,
-            RemoteCloneRefusal::InvalidUrl => Self::InvalidUrl,
-            RemoteCloneRefusal::EmbeddedCredentials => Self::EmbeddedCredentials,
-            RemoteCloneRefusal::UnsupportedTransport => Self::UnsupportedTransport,
-            RemoteCloneRefusal::InvalidDestination => Self::InvalidDestination,
-            RemoteCloneRefusal::InvalidFrame => Self::InvalidFrame,
-            RemoteCloneRefusal::StaleSequence => Self::StaleSequence,
-            RemoteCloneRefusal::StageRegressed => Self::StageRegressed,
-            RemoteCloneRefusal::JobCapacity => Self::JobCapacity,
-            RemoteCloneRefusal::TerminalAlreadyDelivered => Self::TerminalAlreadyDelivered,
-            RemoteCloneRefusal::ConsentDeclined => Self::ConsentDeclined,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteCloneFailure {
-    schema_version: u16,
-    code: RemoteCloneFailureCode,
-}
-
-impl RemoteCloneFailure {
-    pub fn from_reason(reason: RemoteCloneRefusal) -> Self {
-        Self { schema_version: REMOTE_CLONE_SCHEMA_VERSION, code: reason.into() }
-    }
-    pub fn code(&self) -> RemoteCloneFailureCode {
-        self.code
-    }
-    pub fn schema_version(&self) -> u16 {
-        self.schema_version
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloneTransport {

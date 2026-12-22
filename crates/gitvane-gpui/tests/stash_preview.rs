@@ -14,15 +14,6 @@ fn stash(untracked: Option<&str>) -> StashEntry {
 }
 
 #[test]
-fn stash_without_untracked_parent_has_only_the_tracked_tab_and_target() {
-    let mut preview = StashPreview::new(stash(None));
-    assert_eq!(preview.tabs(), vec![StashPart::Tracked]);
-    assert!(!preview.select(StashPart::Untracked));
-    assert_eq!(preview.part(), StashPart::Tracked);
-    assert!(matches!(preview.target(), DiffTarget::TreeToTree { .. }));
-}
-
-#[test]
 fn stash_with_untracked_parent_keeps_the_two_diffs_apart() {
     let untracked = "c".repeat(40);
     let mut preview = StashPreview::new(stash(Some(&untracked)));

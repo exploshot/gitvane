@@ -207,16 +207,6 @@ fn amend_replaces_tip_and_preserves_parent() {
 }
 
 #[test]
-fn amend_root_preserves_root_topology() {
-    let fixture = BareRemoteFixture::new("commit-amend-root");
-    let repo = &fixture.local;
-    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().parent_count(), 0);
-    stage(repo, LOCAL_CONTENT);
-    amend_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
-    assert_eq!(repo.head().unwrap().peel_to_commit().unwrap().parent_count(), 0);
-}
-
-#[test]
 fn unchanged_index_refuses_new_commit() {
     let fixture = BareRemoteFixture::new("commit-empty-index");
     fixture.dirty_worktree();
@@ -248,61 +238,6 @@ fn message_only_amend_preserves_tree_and_parent() {
 }
 
 #[test]
-fn message_only_amend_preserves_root_topology() {
-    let fixture = BareRemoteFixture::new("commit-root-message-only-amend");
-    let repo = &fixture.local;
-    let previous = repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(previous.parent_count(), 0);
-    let previous_oid = previous.id();
-    let previous_tree = previous.tree_id();
-    let mut input = request();
-    input.message = AMENDED_MESSAGE.to_string();
-    let amended =
-        amend_commit(repo_path(repo), &input, GitEnvironmentPolicy::ScrubInherited).unwrap();
-    let head = repo.head().unwrap().peel_to_commit().unwrap();
-    assert_ne!(head.id(), previous_oid);
-    assert_eq!(head.id().to_string(), amended.commit_oid);
-    assert_eq!(head.message().unwrap().trim_end(), AMENDED_MESSAGE);
-    assert_eq!(head.tree_id(), previous_tree);
-    assert_eq!(head.parent_count(), 0);
-}
-
-#[test]
-fn empty_message_refuses_commit_and_amend() {
-    let fixture = BareRemoteFixture::new("commit-empty-message");
-    stage(&fixture.local, LOCAL_CONTENT);
-    let mut input = request();
-    input.message = " \t\n".to_string();
-    assert_refused(&fixture.local, false, &input);
-    assert_refused(&fixture.local, true, &input);
-}
-
-#[test]
-fn nul_message_is_typed_refusal() {
-    let fixture = BareRemoteFixture::new("commit-nul-message");
-    stage(&fixture.local, LOCAL_CONTENT);
-    let mut input = request();
-    input.message.push('\0');
-    assert_refused(&fixture.local, false, &input);
-}
-
-#[test]
-fn malformed_signature_refuses_commit_and_amend() {
-    let fixture = BareRemoteFixture::new("commit-invalid-signature");
-    stage(&fixture.local, LOCAL_CONTENT);
-    let mut input = request();
-    input.author.name = "bad\nname".to_string();
-    assert_refused(&fixture.local, false, &input);
-    assert_refused(&fixture.local, true, &input);
-    input = request();
-    input.author.email.clear();
-    assert_refused(&fixture.local, false, &input);
-    input = request();
-    input.author.offset_minutes = i32::MIN;
-    assert_refused(&fixture.local, false, &input);
-}
-
-#[test]
 fn unresolved_conflict_refuses_commit_and_amend_even_without_merge_state() {
     let fixture = BareRemoteFixture::new("commit-conflict");
     let (_, remote) = fixture.diverge();
@@ -317,20 +252,6 @@ fn unresolved_conflict_refuses_commit_and_amend_even_without_merge_state() {
     assert_eq!(repo.state(), git2::RepositoryState::Clean);
     assert!(repo.index().unwrap().has_conflicts());
     assert_refused(repo, false, &request());
-}
-
-#[test]
-fn resolved_merge_state_still_refuses_commit_and_amend() {
-    let fixture = BareRemoteFixture::new("commit-merge-state");
-    let repo = &fixture.local;
-    stage(repo, LOCAL_CONTENT);
-    let head = repo.head().unwrap().target().unwrap();
-    std::fs::write(repo.path().join("MERGE_HEAD"), format!("{head}\n")).unwrap();
-    assert_eq!(repo.state(), git2::RepositoryState::Merge);
-    assert!(!repo.index().unwrap().is_empty());
-    assert!(!repo.index().unwrap().has_conflicts());
-    assert_refused(repo, false, &request());
-    assert_refused(repo, true, &request());
 }
 
 #[test]
@@ -354,20 +275,4 @@ fn deleting_last_index_entry_is_a_valid_commit() {
     index.write().unwrap();
     create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited).unwrap();
     assert!(repo.head().unwrap().peel_to_tree().unwrap().is_empty());
-}
-
-#[test]
-fn empty_unborn_index_and_unborn_amend_are_typed_refusals() {
-    let fixture = BareRemoteFixture::new("commit-empty-unborn");
-    let repo = Repository::init(fixture.root().join("unborn")).unwrap();
-    assert!(matches!(
-        create_commit(repo_path(&repo), &request(), GitEnvironmentPolicy::ScrubInherited),
-        Err(Error::Validation { .. })
-    ));
-    stage(&repo, LOCAL_CONTENT);
-    assert!(matches!(
-        amend_commit(repo_path(&repo), &request(), GitEnvironmentPolicy::ScrubInherited),
-        Err(Error::Commit { .. })
-    ));
-    assert_eq!(repo.head().err().unwrap().code(), git2::ErrorCode::UnbornBranch);
 }

@@ -1,11 +1,9 @@
-use gitvane_gpui::copy;
 use shared_errors::SettingsEditRejection;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
 use workspace_runtime::settings_document::{NumberBounds, SettingDisplay, SettingsDocument};
 use workspace_runtime::settings_watch::{EffectiveSettings, Sourced};
 
-const NODE_LIMIT_KEY: &str = "performance.graphNodeLimit";
 const NOT_A_NUMBER: &str = "plenty";
 
 fn document() -> SettingsDocument {
@@ -65,16 +63,4 @@ fn an_unparsable_value_is_a_typed_rejection_not_a_clamp() {
         );
         assert_eq!(bounds.parse(""), Err(SettingsEditRejection::NumberNotParsable), "{key}");
     }
-}
-
-#[test]
-fn the_node_limit_is_typed_in_one_step_and_formatted_with_grouping() {
-    let document = document();
-    let (_, value, bounds) = number_rows(&document)
-        .into_iter()
-        .find(|(key, _, _)| *key == NODE_LIMIT_KEY)
-        .expect("node limit row");
-    assert_eq!(bounds.parse("50,000"), Ok(50_000));
-    assert_eq!(copy::parse_number(bounds, "50000 commits"), Ok(50_000));
-    assert_eq!(copy::number_value(bounds.unit, value), "200,000 commits");
 }

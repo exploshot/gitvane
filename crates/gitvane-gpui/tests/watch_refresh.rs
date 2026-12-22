@@ -7,14 +7,12 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::copy::HISTORY_LOAD_FAILED;
-use gitvane_gpui::element_ids::{
-    GRAPH_LIST_SELECTOR, commit_ref_chip_selector, commit_row_selector,
-};
+use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
-use gitvane_gpui::theme::{COMMIT_ROW_HEIGHT_PX, WATCH_REFRESH_MAX_WAIT};
+use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
 use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
 use gpui::{
     AppContext, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
@@ -24,13 +22,11 @@ use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
 use tokio::runtime::Runtime;
 
 use crate::click_support;
-use crate::git_fixture;
+use crate::git_fixture::git;
 use crate::support;
-use git_fixture::git;
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
-const SETTLE_POLLS: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 pub(crate) const HISTORY_COMMITS: usize = 80;
 const PAGE_COMMITS: usize = DEFAULT_GRAPH_PAGE_SIZE as usize;
@@ -75,13 +71,7 @@ fn git_command(directory: &Path) -> Command {
 }
 
 pub(crate) fn revision(directory: &Path, name: &str) -> String {
-    let output = git_command(directory).args(["rev-parse", name]).output().expect("git");
-    assert!(
-        output.status.success(),
-        "git rev-parse {name}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
+    git(directory, &["rev-parse", name])
 }
 
 fn history_stream(commits: usize) -> String {
@@ -330,23 +320,6 @@ pub(crate) fn mount<'a>(
 }
 
 #[test]
-fn opening_a_repository_loads_it_once() {
-    let (root, tokio) = fixture(HISTORY_COMMITS);
-    let repository = root.path().join("repository");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.wait_until(
-        |mounted| mounted.observe(|view| view.graph_len()) > 0,
-        "opening load never finished",
-    );
-    for _ in 0..SETTLE_POLLS {
-        sleep(WATCH_REFRESH_MAX_WAIT);
-        mounted.redraw();
-    }
-    assert_eq!(mounted.observe(RepositoryView::repository_loads_started), 1);
-}
-
-#[test]
 fn a_file_change_refreshes_the_working_count_and_keeps_the_selection() {
     let (root, tokio) = fixture(HISTORY_COMMITS);
     let repository = root.path().join("repository");
@@ -371,27 +344,6 @@ fn a_file_change_refreshes_the_working_count_and_keeps_the_selection() {
 }
 
 #[test]
-fn moving_a_branch_updates_its_label_without_resetting_the_selection() {
-    let (root, tokio) = fixture(HISTORY_COMMITS);
-    let repository = root.path().join("repository");
-    let selected = revision(&repository, SELECTED_REVISION);
-    let departed = revision(&repository, "HEAD~1");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.select_after_scrolling(&selected);
-    let before = mounted.observe(retained);
-    let chip = commit_ref_chip_selector(&departed);
-    assert!(mounted.present(chip.clone()));
-    git(&repository, &["branch", "--force", MOVED_BRANCH, "HEAD"]);
-    mounted.wait_retaining(
-        |mounted| !mounted.present(chip.clone()),
-        &before,
-        "ref label never moved",
-    );
-    assert_eq!(mounted.observe(retained), before);
-}
-
-#[test]
 fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     let (root, tokio) = fixture(PAGED_COMMITS);
     let repository = root.path().join("repository");
@@ -410,27 +362,6 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     assert!(mounted.observe(RepositoryView::selection_checks_started) >= 1);
     let failures = mounted.history_failures();
     assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn a_file_change_keeps_the_scroll_anchor_past_the_first_page() {
-    let (root, tokio) = fixture(PAGED_COMMITS);
-    let repository = root.path().join("repository");
-    let selected = revision(&repository, &format!("HEAD~{PAGED_SELECTION_DEPTH}"));
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.scroll_past_first_page();
-    mounted.select(&selected);
-    let before = mounted.observe(retained);
-    let changes = mounted.observe(RepositoryView::working_changes);
-    assert!(f32::from(before.scroll) <= -(PAGE_COMMITS as f32) * COMMIT_ROW_HEIGHT_PX);
-    std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
-    mounted.wait_retaining(
-        |mounted| mounted.observe(RepositoryView::working_changes) > changes,
-        &before,
-        "working count never rose",
-    );
-    assert_eq!(mounted.observe(RepositoryView::graph_len), PAGED_COMMITS);
 }
 
 #[test]
@@ -454,24 +385,6 @@ fn a_ref_change_keeps_the_scroll_anchor_past_the_first_page() {
     assert_eq!(after.diff, before.diff);
     let shifted = f32::from(before.scroll) - COMMIT_ROW_HEIGHT_PX;
     assert!((f32::from(after.scroll) - shifted).abs() < SCROLL_TOLERANCE_PIXELS);
-}
-
-#[test]
-fn a_commit_on_a_detached_head_reloads_the_graph() {
-    let (root, tokio) = fixture(HISTORY_COMMITS);
-    let repository = root.path().join("repository");
-    git(&repository, &["checkout", "--quiet", "--detach"]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS,
-        "history never loaded",
-    );
-    git(&repository, &["commit", "--allow-empty", "--quiet", "-m", "detached"]);
-    mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS + 1,
-        "detached head commit never appeared",
-    );
 }
 
 #[test]

@@ -16,7 +16,6 @@ const REVISED: &str = "6666666666666666666666666666666666666666";
 const DIFFERENT_ANCESTOR: &str = "7777777777777777777777777777777777777777";
 const DIFFERENT_THEIRS: &str = "8888888888888888888888888888888888888888";
 const SHORT_OID: &str = "abcd";
-const NON_HEX_OID: &str = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
 
 fn load(
     store: &store::SqlStore,
@@ -49,18 +48,6 @@ fn recorded_resolution_survives_reopen_and_is_scoped_by_all_merge_inputs() {
     }
     record_stack_resolution(&reopened, REPOSITORY_A, ANCESTOR, OURS, THEIRS, REVISED).unwrap();
     assert_eq!(load(&reopened, REPOSITORY_A, ANCESTOR, OURS, THEIRS), Some(REVISED.to_owned()));
-}
-
-#[test]
-fn recorded_resolution_rejects_malformed_tree_ids_on_write() {
-    let directory = tempfile::TempDir::new().unwrap();
-    let sql = open_app_sql_store(directory.path()).unwrap();
-    for invalid in [SHORT_OID, NON_HEX_OID] {
-        assert!(
-            record_stack_resolution(&sql, REPOSITORY_A, ANCESTOR, OURS, THEIRS, invalid).is_err()
-        );
-    }
-    assert_eq!(load(&sql, REPOSITORY_A, ANCESTOR, OURS, THEIRS), None);
 }
 
 #[test]

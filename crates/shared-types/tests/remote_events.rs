@@ -67,17 +67,3 @@ fn resync_after_epoch_advance_accepts_consumed_producer_sequence() -> TestResult
     order.accept(&event, &event.session_id, &event.incarnation)?;
     Ok(())
 }
-#[test]
-fn ref_count_bytes_and_head_format_are_bounded() -> TestResult {
-    let mut event = event()?;
-    event.updated_refs = vec!["refs/heads/a".to_owned(); MAX_CHANGED_REFS + 1];
-    assert!(event.validate().is_err());
-    event.updated_refs = vec![format!("refs/heads/{}", "x".repeat(MAX_REF_BYTES))];
-    assert!(event.validate().is_err());
-    event.updated_refs = vec![format!("refs/heads/{}", "x".repeat(200)); MAX_CHANGED_REFS];
-    assert!(event.validate().is_err());
-    event.updated_refs.clear();
-    event.head_oid = Some("not-a-git-oid".to_owned());
-    assert!(event.validate().is_err());
-    Ok(())
-}

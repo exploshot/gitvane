@@ -79,14 +79,14 @@ use crate::model::{
     ContextLoad, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
     DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffRead, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryPurgeModel,
-    HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
-    Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
-    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
-    OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary,
-    RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    GraphModel, GraphRefAction, GraphRefView, GraphStatus, HistoryPurgeModel, HistoryReorder,
+    HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect,
+    LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
+    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
+    OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect, PageRequest,
+    PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft,
+    RefRowView, RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow, SectionStates,
     SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
@@ -5308,24 +5308,12 @@ impl RepositoryView {
         self.graph_scroll.offset().y
     }
 
-    pub fn repository_loads_started(&self) -> u64 {
-        self.loads.current()
-    }
-
     pub fn selection_checks_started(&self) -> u64 {
         self.selection_checks.started()
     }
 
     pub fn graph_len(&self) -> usize {
         self.graph.len()
-    }
-
-    pub fn graph_display_rows(&self, window: std::ops::Range<usize>) -> Vec<GraphRow> {
-        self.graph.rows(window)
-    }
-
-    pub fn graph_anchor_sha_at(&self, row: usize) -> Option<String> {
-        self.graph.anchor_sha_at(row).map(str::to_owned)
     }
 
     pub fn working_changes(&self) -> Option<usize> {

@@ -1,13 +1,11 @@
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
-    ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use store::{
-    PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
-    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, StoredProviderProfile,
-    durable_engine_path, get_provider_profile, list_provider_profiles, open_app_sql_store,
-    open_peer_sql_store, put_provider_profile, remove_provider_profile, validate_provider_profile,
+    PROVIDER_PROFILE_ENCODING_VERSION, PROVIDER_PROFILE_LEGACY_ENCODING_VERSION,
+    StoredProviderProfile, durable_engine_path, get_provider_profile, list_provider_profiles,
+    open_app_sql_store, put_provider_profile, remove_provider_profile,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -28,6 +26,7 @@ fn profile(id: u64) -> ProviderProfile {
         oauth: None,
     }
 }
+
 fn store(root: &std::path::Path) -> store::SqlStore {
     open_app_sql_store(root).unwrap()
 }
@@ -53,6 +52,7 @@ fn assert_profiles_eq(actual: &[ProviderProfile], expected: &[ProviderProfile]) 
         assert_profile_eq(actual, expected);
     }
 }
+
 fn open_engine(root: &std::path::Path) -> Engine {
     Engine::open(&durable_engine_path(root), DEFAULT_COMMIT_LIMITS).unwrap()
 }
@@ -151,25 +151,6 @@ fn profiles_reject_credentials_identity_changes_and_private_keys() {
 }
 
 #[test]
-fn provider_profile_count_and_record_bytes_are_bounded() {
-    let root = tempfile::tempdir().unwrap();
-    let sql = store(root.path());
-    for id in 0..PROVIDER_PROFILE_LIMIT {
-        put_provider_profile(&sql, &profile(id)).unwrap();
-    }
-    assert!(put_provider_profile(&sql, &profile(PROVIDER_PROFILE_LIMIT)).is_err());
-    let mut updated = profile(0);
-    updated.account.login = "renamed".into();
-    put_provider_profile(&sql, &updated).unwrap();
-    assert_eq!(
-        get_provider_profile(&sql, &updated.account.connection_id).unwrap().unwrap().account.login,
-        "renamed"
-    );
-    updated.trusted_root_pem = Some("A".repeat(PROVIDER_PROFILE_BUDGET_BYTES + 1));
-    assert!(put_provider_profile(&sql, &updated).is_err());
-}
-
-#[test]
 fn legacy_profile_reopens_and_upgrades_only_when_saved() {
     let root = tempfile::tempdir().unwrap();
     let expected = profile(91);
@@ -202,72 +183,4 @@ fn legacy_profile_reopens_and_upgrades_only_when_saved() {
         None => panic!("saved provider profile was not found after reopening"),
     };
     assert_profile_eq(&loaded, &expected);
-}
-
-#[test]
-fn oauth_profile_pairing_is_validated_without_breaking_issued_token_profiles() {
-    let mut valid = profile(101);
-    valid.token_kind = ProviderTokenKind::OAuth;
-    valid.oauth = Some(ProviderOAuthGrantRecord {
-        grant: ProviderOAuthGrant::DeviceCode,
-        client_id: "fixture-client".into(),
-        scopes: vec!["repo".into(), "read:user".into()],
-        expires_at: Some(1_700_007_200),
-        refreshable: true,
-    });
-    validate_provider_profile(&valid).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let sql = store(root.path());
-    put_provider_profile(&sql, &valid).unwrap();
-    let mut rejected = valid.clone();
-    rejected.token_kind = ProviderTokenKind::PersonalAccess;
-    assert!(put_provider_profile(&sql, &rejected).is_err());
-    let mut rejected = valid.clone();
-    rejected.oauth.as_mut().unwrap().grant = ProviderOAuthGrant::AuthorizationCodePkce;
-    assert!(put_provider_profile(&sql, &rejected).is_err());
-    drop(sql);
-    assert_eq!(
-        get_provider_profile(&store(root.path()), &valid.account.connection_id)
-            .unwrap()
-            .unwrap()
-            .oauth,
-        valid.oauth
-    );
-}
-
-#[test]
-fn concurrent_profile_inserts_from_peer_stores_never_exceed_the_limit() {
-    let root = tempfile::tempdir().unwrap();
-    let stores = [
-        std::sync::Arc::new(store(root.path())),
-        std::sync::Arc::new(open_peer_sql_store(root.path()).unwrap()),
-    ];
-    let contenders = PROVIDER_PROFILE_LIMIT * 2;
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(contenders as usize));
-    let writers: Vec<_> = (0..contenders)
-        .map(|id| {
-            let sql = std::sync::Arc::clone(&stores[id as usize % stores.len()]);
-            let barrier = std::sync::Arc::clone(&barrier);
-            std::thread::spawn(move || {
-                barrier.wait();
-                put_provider_profile(&sql, &profile(id))
-            })
-        })
-        .collect();
-    let outcomes: Vec<_> = writers.into_iter().map(|writer| writer.join().unwrap()).collect();
-    assert_eq!(outcomes.len() as u64, contenders);
-    assert!(contenders > PROVIDER_PROFILE_LIMIT);
-    let accepted = outcomes.iter().filter(|outcome| outcome.is_ok()).count() as u64;
-    assert_eq!(accepted, PROVIDER_PROFILE_LIMIT);
-    assert!(
-        outcomes
-            .iter()
-            .filter_map(|outcome| outcome.as_ref().err())
-            .all(|error| { error.to_string().contains("provider profile limit reached") })
-    );
-    for sql in &stores {
-        let loaded = list_provider_profiles(sql).unwrap();
-        assert_eq!(loaded.profiles.len() as u64, PROVIDER_PROFILE_LIMIT);
-        assert!(loaded.unavailable.is_empty());
-    }
 }

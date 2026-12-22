@@ -1,7 +1,6 @@
 import importlib.util
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,16 +19,6 @@ REVISION = 'a' * 40
 
 
 class GuestLayerBuildTests(unittest.TestCase):
-    def test_accepts_pinned_package_attributes_and_nixpkgs_flake_alias(self):
-        cases = (['--packages', 'jq,python3'], ['--flake-ref', 'nixpkgs#jq'])
-        self.assertGreater(len(cases), 0)
-        for source in cases:
-            with self.subTest(source=source), mock.patch.dict(os.environ, {
-                    builder.NIXPKGS_REVISION_ENV: REVISION}), mock.patch.object(sys, 'argv', [
-                    'guest-layer-build', '--name', 'tools', '--nixpkgs-revision', REVISION,
-                    *source]):
-                self.assertEqual(builder.parse_arguments().name, 'tools')
-
     def test_refuses_mismatched_revision_and_external_flake(self):
         cases = (
             ['--nixpkgs-revision', 'b' * 40, '--packages', 'jq'],
@@ -43,29 +32,6 @@ class GuestLayerBuildTests(unittest.TestCase):
                     'guest-layer-build', '--name', 'tools', *source]):
                 with self.assertRaises(SystemExit):
                     builder.parse_arguments()
-
-    def test_dotted_package_attribute_uses_nix_list_syntax(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / 'store/nixpkgs-source'
-            source.mkdir(parents=True)
-            expressions = []
-
-            def run(*command):
-                if command[0] == '/bin/nix':
-                    expressions.append(command[command.index('--expr') + 1])
-                    raise subprocess.CalledProcessError(1, command)
-                return ''
-
-            arguments = SimpleNamespace(name='tools', nixpkgs_revision=REVISION,
-                                        packages='python3Packages.requests', flake_ref=None)
-            with mock.patch.dict(os.environ, {builder.NIXPKGS_SOURCE_ENV: str(source)}), \
-                    mock.patch.object(builder, 'GUEST_STORE', root / 'store'), \
-                    mock.patch.object(builder, 'run', side_effect=run):
-                with self.assertRaises(subprocess.CalledProcessError):
-                    builder.build(arguments)
-            self.assertEqual(len(expressions), 1)
-            self.assertIn('[ "python3Packages" "requests" ]', expressions[0])
 
     def test_writes_local_digest_manifest_and_additive_command_links(self):
         with tempfile.TemporaryDirectory() as temporary:

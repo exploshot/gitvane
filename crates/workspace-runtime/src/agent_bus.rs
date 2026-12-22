@@ -101,10 +101,6 @@ pub struct BusService {
     gui_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
     pending_delivery_read_failure: Arc<AtomicBool>,
-    #[cfg(feature = "test-support")]
-    subscription_finish_failure: Arc<AtomicBool>,
-    #[cfg(feature = "test-support")]
-    reconciled_profile_revision: watch::Sender<u64>,
 }
 
 impl BusService {
@@ -131,10 +127,6 @@ impl BusService {
             gui_receipt_changes,
             #[cfg(feature = "test-support")]
             pending_delivery_read_failure: Arc::new(AtomicBool::new(false)),
-            #[cfg(feature = "test-support")]
-            subscription_finish_failure: Arc::new(AtomicBool::new(false)),
-            #[cfg(feature = "test-support")]
-            reconciled_profile_revision: watch::channel(INITIAL_REVISION).0,
         }
     }
 
@@ -142,24 +134,6 @@ impl BusService {
     pub fn fail_next_pending_delivery_read_for_test(&self) {
         self.pending_delivery_read_failure.store(true, Ordering::Release);
     }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_subscription_finish_for_test(&self) {
-        self.subscription_finish_failure.store(true, Ordering::Release);
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn reconciled_profile_revisions_for_test(&self) -> watch::Receiver<u64> {
-        self.reconciled_profile_revision.subscribe()
-    }
-
-    #[cfg(feature = "test-support")]
-    fn record_reconciled(&self, revision: u64) {
-        self.reconciled_profile_revision.send_replace(revision);
-    }
-
-    #[cfg(not(feature = "test-support"))]
-    fn record_reconciled(&self, _revision: u64) {}
 
     pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
         let id = BusPrincipalId(self.store.register_gui_human().await?);
@@ -672,7 +646,6 @@ impl BusService {
                     if !self.reconcile_until_settled(&mut observed, &mut stopped, report).await? {
                         return Ok(());
                     }
-                    self.record_reconciled(revision);
                 }
                 changed = status.changed() => {
                     changed.map_err(|_| storage_error())?;
@@ -882,10 +855,6 @@ impl BusService {
     }
 
     pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        if self.subscription_finish_failure.swap(false, Ordering::AcqRel) {
-            return Err(storage_error());
-        }
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
             signals.release_recipient(&subscription.recipient)?;

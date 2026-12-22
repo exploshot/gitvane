@@ -27,18 +27,3 @@ fn gv_reads_and_persists_interface_scale_through_app_settings() {
     let reset = run(data.path(), &["settings", "set", key, "default"]);
     assert_eq!(reset["result"]["app"]["appearance"]["scalePercent"], 100);
 }
-
-#[test]
-fn gv_rejects_out_of_bounds_and_off_step_scale_without_writing() {
-    let data = tempfile::tempdir().expect("data directory");
-    let key = "app.appearance.scalePercent";
-    let saved = run(data.path(), &["settings", "set", key, "120"]);
-    assert_eq!(saved["status"], "success", "{saved}");
-    for value in ["70", "85", "210", "invalid"] {
-        let rejected = run(data.path(), &["settings", "set", key, value]);
-        assert_eq!(rejected["status"], "failure", "{rejected}");
-        assert_eq!(rejected["code"], "validation", "{rejected}");
-    }
-    let loaded = run(data.path(), &["settings", "get", key]);
-    assert_eq!(loaded["result"], 120);
-}

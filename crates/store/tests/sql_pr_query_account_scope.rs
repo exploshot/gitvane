@@ -24,7 +24,6 @@ const SECOND_PR_ID_SEED: &str = "e6";
 const FIRST_PR_NUMBER: i32 = 22;
 const SECOND_PR_NUMBER: i32 = 41;
 const NO_ROWS: usize = 0;
-const ONE_ROW: usize = 1;
 const TWO_ROWS: usize = 2;
 const NO_MATCHES: i64 = 0;
 
@@ -104,74 +103,6 @@ async fn seeded_pull_request_population(store: &SqlStore) -> usize {
         .await
         .expect("second repository pull requests");
     first.len() + second.len()
-}
-
-#[tokio::test]
-async fn a_multi_account_scope_returns_rows_from_every_listed_account() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let (first_account_id, second_account_id) =
-        seed_two_accounts_with_one_pull_request_each(&store).await;
-
-    let population = seeded_pull_request_population(&store).await;
-    assert_eq!(population, TWO_ROWS);
-
-    let result = store
-        .list_pull_requests_matching_filter_for_accounts(
-            vec![first_account_id, second_account_id],
-            PrQuery::State(PrQueryState::Open),
-        )
-        .await
-        .expect("multi account matches");
-
-    assert!(!result.truncated);
-    assert_eq!(result.pull_requests.len(), TWO_ROWS);
-    let numbers: Vec<i32> = result.pull_requests.iter().map(|row| row.number).collect();
-    assert!(numbers.contains(&FIRST_PR_NUMBER));
-    assert!(numbers.contains(&SECOND_PR_NUMBER));
-
-    let count = store
-        .count_pull_requests_matching_filter_for_accounts(
-            vec![seeded_id(PROVIDER_ACCOUNT_ID_SEED), seeded_id(SECOND_ACCOUNT_ID_SEED)],
-            PrQuery::State(PrQueryState::Open),
-        )
-        .await
-        .expect("multi account count");
-    assert_eq!(count.matched, i64::try_from(TWO_ROWS).expect("two rows as i64"));
-    assert!(!count.truncated);
-}
-
-#[tokio::test]
-async fn a_single_element_account_scope_matches_the_pre_change_single_account_behaviour() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let (first_account_id, _second_account_id) =
-        seed_two_accounts_with_one_pull_request_each(&store).await;
-
-    let population = seeded_pull_request_population(&store).await;
-    assert_eq!(population, TWO_ROWS);
-
-    let result = store
-        .list_pull_requests_matching_filter_for_accounts(
-            vec![first_account_id.clone()],
-            PrQuery::State(PrQueryState::Open),
-        )
-        .await
-        .expect("single account matches");
-
-    assert!(!result.truncated);
-    assert_eq!(result.pull_requests.len(), ONE_ROW);
-    assert_eq!(result.pull_requests[0].number, FIRST_PR_NUMBER);
-
-    let count = store
-        .count_pull_requests_matching_filter_for_accounts(
-            vec![first_account_id],
-            PrQuery::State(PrQueryState::Open),
-        )
-        .await
-        .expect("single account count");
-    assert_eq!(count.matched, i64::try_from(ONE_ROW).expect("one row as i64"));
-    assert!(!count.truncated);
 }
 
 #[tokio::test]

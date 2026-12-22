@@ -1,20 +1,12 @@
-#[path = "../account_email_logins_cache.rs"]
-mod account_email_logins_cache;
-#[path = "../advisory_lookup_queries.rs"]
-mod advisory_lookup_queries;
 #[path = "../advisory_store.rs"]
 mod advisory_store;
 #[cfg(unix)]
 #[path = "../agent_environment_cache.rs"]
 mod agent_environment_cache;
-#[path = "../agent_run_metrics_reader.rs"]
-mod agent_run_metrics_reader;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
-#[path = "../branch_health_cache.rs"]
-mod branch_health_cache;
 #[path = "../cache_budget.rs"]
 mod cache_budget;
 #[path = "../cache_engine.rs"]
@@ -23,8 +15,6 @@ mod cache_engine;
 mod cache_roles;
 #[path = "../ci_insights_cache.rs"]
 mod ci_insights_cache;
-#[path = "../closed_store.rs"]
-mod closed_store;
 #[path = "../code_index_cache.rs"]
 mod code_index_cache;
 #[path = "../commit_graph_cache.rs"]
@@ -51,16 +41,12 @@ mod engine;
 mod engine_ops;
 #[path = "../engine_safety.rs"]
 mod engine_safety;
-#[path = "../file_inspection_cache.rs"]
-mod file_inspection_cache;
 #[path = "../graph_insights.rs"]
 mod graph_insights;
 #[path = "../guest_layer_cache.rs"]
 mod guest_layer_cache;
 #[path = "../guest_layer_copy.rs"]
 mod guest_layer_copy;
-#[path = "../history_size_cache.rs"]
-mod history_size_cache;
 #[path = "../issue_cache.rs"]
 mod issue_cache;
 #[path = "../issue_cache_migration.rs"]
@@ -89,12 +75,6 @@ mod multiplan_goal_migration;
 mod multiplan_revisions;
 #[path = "../outbox.rs"]
 mod outbox;
-#[path = "../ownership_gaps_cache.rs"]
-mod ownership_gaps_cache;
-#[path = "../pinned_range_allocation.rs"]
-mod pinned_range_allocation;
-#[path = "../pr_flow_insights_cache.rs"]
-mod pr_flow_insights_cache;
 #[path = "../pr_inbox_filters.rs"]
 mod pr_inbox_filters;
 #[path = "../preview.rs"]
@@ -105,8 +85,6 @@ mod provider_profiles;
 mod provider_refresh_lock;
 #[path = "../pull_request_conflict_attempts_migration.rs"]
 mod pull_request_conflict_attempts_migration;
-#[path = "../pull_request_inbox_lock.rs"]
-mod pull_request_inbox_lock;
 #[path = "../pull_request_issue_links.rs"]
 mod pull_request_issue_links;
 #[path = "../pull_request_snapshot.rs"]
@@ -145,16 +123,12 @@ mod sql_dependency_policy;
 mod sql_dropped_entity_change;
 #[path = "../sql_durable_concurrency.rs"]
 mod sql_durable_concurrency;
-#[path = "../sql_durable_list_overflow.rs"]
-mod sql_durable_list_overflow;
 #[path = "../sql_durable_row_bounds.rs"]
 mod sql_durable_row_bounds;
 #[path = "../sql_flows.rs"]
 mod sql_flows;
 #[path = "../sql_invariants.rs"]
 mod sql_invariants;
-#[path = "../sql_job_budget.rs"]
-mod sql_job_budget;
 #[path = "../sql_local_agent_reviews.rs"]
 mod sql_local_agent_reviews;
 #[path = "../sql_local_checks.rs"]
@@ -179,8 +153,6 @@ mod sql_pr_inbox_filters;
 mod sql_pr_query_account_scope;
 #[path = "../sql_profile_changes.rs"]
 mod sql_profile_changes;
-#[path = "../sql_provider_account_bounds.rs"]
-mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]
 mod sql_provider_repository_keys;
 #[path = "../sql_pull_request_cache.rs"]
@@ -207,8 +179,6 @@ mod sql_review_draft_lifecycle;
 mod sql_review_draft_recovery;
 #[path = "../sql_roundtrip.rs"]
 mod sql_roundtrip;
-#[path = "../sql_saved_pr_view_scope.rs"]
-mod sql_saved_pr_view_scope;
 #[path = "../sql_saved_view_filter.rs"]
 mod sql_saved_view_filter;
 #[path = "../sql_stack_operation_repository.rs"]
@@ -223,12 +193,8 @@ mod sql_stack_revision;
 mod sql_support;
 #[path = "../sql_types.rs"]
 mod sql_types;
-#[path = "../sql_validation.rs"]
-mod sql_validation;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
-#[path = "../stack_group_engine.rs"]
-mod stack_group_engine;
 #[path = "../stack_resolution.rs"]
 mod stack_resolution;
 #[path = "../store_busy_retry.rs"]

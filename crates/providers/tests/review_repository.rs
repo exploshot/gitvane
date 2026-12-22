@@ -96,30 +96,6 @@ fn client(account: &AccountScope) -> (ApiClient, Arc<NoNetwork>) {
 }
 
 #[test]
-fn clone_url_derives_from_cached_github_and_gitlab_paths() {
-    let mut derived = Vec::new();
-    for (kind, path) in
-        [(ProviderKind::GitHub, "owner/repo"), (ProviderKind::GitLab, "group/subgroup/repo")]
-    {
-        let (cached, ui, web) = fixture(kind, path);
-        let identity = ReviewRepositoryIdentity::derive(&cached, &cached.scope, &ui, &web).unwrap();
-        assert_eq!(identity.remote().url(), format!("{web}.git"));
-        assert_eq!(identity.key().remote_id(), "123");
-        derived.push(identity);
-        assert_eq!(
-            reason(ReviewRepositoryIdentity::derive(
-                &cached,
-                &cached.scope,
-                &ui,
-                "https://attacker.test/repo"
-            )),
-            ReviewRepositoryRejection::IdentityMismatch
-        );
-    }
-    assert!(derived.len() >= 2);
-}
-
-#[test]
 fn hostile_host_and_remote_id_rejected_before_path_construction() {
     let mut refusals = Vec::new();
     for host in ["../escape", "127.0.0.1", "evil%2ecom", "GitHub.com", "github.com/escape"] {

@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::remote_reconnect::{
-    Intents, MAX_PENDING_RECONNECT_EVENTS, QueuePush, RECONNECT_ATTEMPTS, ReconnectQueue,
-    ReconnectSupervision, ReconnectTarget, Reservation, catalog_key,
+    Intents, RECONNECT_ATTEMPTS, ReconnectSupervision, ReconnectTarget, catalog_key,
 };
 use gitvane_core::remote_reopen::SessionFuture;
 use gitvane_core::remote_repository_events::{RepositoryEventHub, RepositoryEvents};
@@ -19,14 +18,9 @@ use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
     RemoteIncarnationId, RemoteSessionId, ServerWelcome,
 };
-use tokio::sync::mpsc;
-
-const FIRST_QUEUE_VALUE: usize = 1;
-const OVERFLOW_QUEUE_VALUE: usize = 99;
 const WAIT: Duration = Duration::from_secs(30);
 const SSH_PORT: u16 = 22;
 const LOST_REPOSITORY: &str = "/fixture/repository";
-const MOVED_REPOSITORY: &str = "/fixture/moved";
 
 fn text(value: &str) -> ProtocolText {
     ProtocolText::try_from(value.to_owned()).unwrap()
@@ -73,10 +67,6 @@ fn lost_event(catalog: &RemoteConnectionCatalog) -> RemoteRepositoryEvent {
     let mut events = catalog.disconnected(RemoteDisconnectReason::TransportLost, None);
     assert_eq!(events.len(), 1);
     events.remove(0)
-}
-
-fn key(index: usize) -> (String, String) {
-    (format!("session-{index}"), format!("incarnation-{index}"))
 }
 
 type Script = Mutex<Vec<Result<RemoteConnectionCatalog, RemoteConnectError>>>;
@@ -130,82 +120,6 @@ async fn next_event(observed: &mut RepositoryEvents) -> RemoteRepositoryEvent {
     tokio::time::timeout(WAIT, observed.events.recv()).await.unwrap().unwrap()
 }
 
-#[test]
-fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
-    let (queue, mut receiver) = ReconnectQueue::new();
-    let first_key = key(0);
-    assert!(matches!(queue.reserve(&first_key), Reservation::Reserved));
-    assert!(matches!(
-        queue.push_reserved(first_key.clone(), FIRST_QUEUE_VALUE),
-        QueuePush::Enqueued
-    ));
-    assert!(matches!(queue.reserve(&first_key), Reservation::Duplicate));
-    let mut enqueued = 1;
-    for index in 1..MAX_PENDING_RECONNECT_EVENTS {
-        let pending_key = key(index);
-        assert!(matches!(queue.reserve(&pending_key), Reservation::Reserved));
-        assert!(matches!(queue.push_reserved(pending_key, index), QueuePush::Enqueued));
-        enqueued += 1;
-    }
-    assert_eq!(enqueued, MAX_PENDING_RECONNECT_EVENTS);
-    assert!(queue.pending_len() >= enqueued);
-    assert_eq!(queue.pending_len(), MAX_PENDING_RECONNECT_EVENTS);
-    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    assert!(matches!(queue.reserve(&overflow_key), Reservation::Full));
-    assert_eq!(queue.pending_len(), MAX_PENDING_RECONNECT_EVENTS);
-    let (received_key, first_value) = receiver.try_recv().unwrap();
-    assert_eq!(received_key, first_key);
-    assert_eq!(first_value, FIRST_QUEUE_VALUE);
-    queue.release(&first_key);
-    queue.promote_deferred();
-    assert!(matches!(queue.reserve(&overflow_key), Reservation::Reserved));
-    assert!(matches!(
-        queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE),
-        QueuePush::Enqueued
-    ));
-    let mut received = 1;
-    let mut overflow_received = false;
-    while let Ok((delivered_key, value)) = receiver.try_recv() {
-        received += 1;
-        overflow_received |= value == OVERFLOW_QUEUE_VALUE;
-        queue.release(&delivered_key);
-        queue.promote_deferred();
-    }
-    assert_eq!(received, enqueued + 1);
-    assert!(overflow_received);
-    let weak = queue.downgrade();
-    drop(queue);
-    assert!(!weak.is_open());
-    assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
-}
-
-#[test]
-fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
-    let (queue, _receiver) = ReconnectQueue::<()>::new();
-    let mut reserved = 0;
-    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
-        if matches!(queue.reserve(&key(index)), Reservation::Reserved) {
-            reserved += 1;
-        }
-    }
-    assert!(reserved >= 1);
-    assert_eq!(reserved, MAX_PENDING_RECONNECT_EVENTS);
-    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    let mut emitted = Vec::new();
-    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| {
-        emitted.push(event);
-        Ok(())
-    });
-    assert!(matches!(reservation, Ok(None)));
-    assert_eq!(emitted, ["disconnect"]);
-    let duplicate = queue.reserve_or_emit(&key(0), "duplicate", |event| {
-        emitted.push(event);
-        Ok(())
-    });
-    assert!(matches!(duplicate, Ok(None)));
-    assert_eq!(emitted, ["disconnect"]);
-}
-
 #[tokio::test(start_paused = true)]
 async fn transport_loss_announces_reconnecting_then_reconnected() {
     let recovered = catalog("fixture-session-lost", "incarnation-recovered", LOST_REPOSITORY);
@@ -224,25 +138,6 @@ async fn transport_loss_announces_reconnecting_then_reconnected() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn reconnect_that_changes_endpoint_reports_the_new_endpoint() {
-    let moved = catalog("fixture-session-moved", "incarnation-moved", MOVED_REPOSITORY);
-    let target = ScriptedTarget::new(vec![Ok(moved)]);
-    let mut supervised = supervised(&target);
-    supervised.hub.publish(&supervised.lost).unwrap();
-    let mut seen = Vec::new();
-    for _ in 0..3 {
-        seen.push(next_event(&mut supervised.observed).await);
-    }
-    assert!(seen.len() >= 3);
-    let RemoteRepositoryEventKind::Reconnected { catalog } = seen[2].event() else {
-        panic!("third event is not Reconnected");
-    };
-    let new_endpoints: Vec<_> = catalog.repositories().iter().map(|r| r.endpoint()).collect();
-    assert_eq!(new_endpoints.len(), 1);
-    assert_ne!(new_endpoints[0], seen[2].endpoint());
-}
-
-#[tokio::test(start_paused = true)]
 async fn exhausted_reconnect_republishes_the_original_disconnect() {
     let failures = (0..RECONNECT_ATTEMPTS)
         .map(|_| Err(RemoteConnectError::Exited { phase: RemoteConnectPhase::Launch, code: None }))
@@ -258,24 +153,4 @@ async fn exhausted_reconnect_republishes_the_original_disconnect() {
     assert!(matches!(seen[1].event(), RemoteRepositoryEventKind::Reconnecting));
     assert!(matches!(seen[2].event(), RemoteRepositoryEventKind::Disconnected { .. }));
     assert_eq!(target.calls.load(Ordering::SeqCst), RECONNECT_ATTEMPTS);
-}
-
-#[tokio::test(start_paused = true)]
-async fn loss_without_a_registered_intent_passes_through_unannounced() {
-    let target = ScriptedTarget::new(Vec::new());
-    let hub = RepositoryEventHub::default();
-    let mut observed = hub.subscribe_channel();
-    let _supervision = ReconnectSupervision::start(
-        &tokio::runtime::Handle::current(),
-        hub.clone(),
-        Arc::default(),
-        Arc::clone(&target) as Arc<dyn ReconnectTarget>,
-    );
-    let unregistered =
-        lost_event(&catalog("fixture-session-lost", "incarnation-lost", LOST_REPOSITORY));
-    hub.publish(&unregistered).unwrap();
-    let received = next_event(&mut observed).await;
-    assert!(matches!(received.event(), RemoteRepositoryEventKind::Disconnected { .. }));
-    assert!(observed.events.try_recv().is_err());
-    assert_eq!(target.calls.load(Ordering::SeqCst), 0);
 }

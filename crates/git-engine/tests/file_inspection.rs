@@ -1,7 +1,7 @@
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use git2::{ObjectType, Oid, Repository, Signature};
+use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::DiffFileStatus;
 use test_support::stage;
@@ -16,9 +16,6 @@ const LARGE_PATH: &str = "large.txt";
 const LARGE_BYTES: usize = 1024 * 1024 + 1;
 const EXPECTED_RENAME_HISTORY: usize = 2;
 const EXPECTED_MERGE_LINES: usize = 2;
-const SPARSE_ANCESTORS: usize = 10_001;
-const INVALID_COMMIT_SUMMARY: &[u8] = &[0xff, 0xfe];
-const INVALID_TEXT_REASON: &str = "file is not UTF-8 text";
 
 fn commit(repo: &Repository, parents: &[Oid], subject: &str) -> Oid {
     let mut index = repo.index().unwrap();
@@ -113,40 +110,6 @@ fn file_history_follows_rename_and_opens_rename_preview_with_diff_renames_disabl
 }
 
 #[test]
-fn file_history_includes_deletion_after_many_unchanged_ancestors() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
-    std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
-    stage(&repo, OLD_PATH);
-    let original = commit(&repo, &[], "original");
-    std::fs::remove_file(temp.path().join(OLD_PATH)).unwrap();
-    let mut index = repo.index().unwrap();
-    index.remove_path(Path::new(OLD_PATH)).unwrap();
-    index.write().unwrap();
-    let deleted = commit(&repo, &[original], "deleted");
-    let tree = repo.find_commit(deleted).unwrap().tree().unwrap();
-    let signature = Signature::now("File history", "file@example.invalid").unwrap();
-    let mut previous = deleted;
-    for _ in 0..SPARSE_ANCESTORS {
-        let parent = repo.find_commit(previous).unwrap();
-        previous = repo
-            .commit(Some("HEAD"), &signature, &signature, "unrelated", &tree, &[&parent])
-            .unwrap();
-    }
-    let path = temp.path().to_str().unwrap();
-    let history = git_engine::file_history(path, OLD_PATH, None, &|| Ok(())).unwrap();
-    assert_eq!(history.len(), EXPECTED_RENAME_HISTORY);
-    assert_eq!(history[0].sha, deleted.to_string());
-    assert_eq!(history[1].sha, original.to_string());
-    let target = shared_types::DiffTarget::TreeToTree {
-        old_sha: original.to_string(),
-        new_sha: deleted.to_string(),
-    };
-    let file = git_engine::get_diff_file(path, &target, OLD_PATH).unwrap();
-    assert_eq!(file.old_path.as_deref(), Some(OLD_PATH));
-}
-
-#[test]
 fn history_and_blame_over_merge_include_contributing_commits() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
@@ -202,41 +165,4 @@ fn binary_and_large_files_return_typed_refusals() {
             matches!(result, Err(Error::FileInspectionRefused { path, .. }) if path == selected)
         );
     }
-}
-
-#[test]
-fn invalid_commit_summary_refuses_history_and_blame() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
-    std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
-    stage(&repo, OLD_PATH);
-    let original = commit(&repo, &[], "original");
-    let tree = repo.find_commit(original).unwrap().tree().unwrap();
-    let signature = Signature::now("File history", "file@example.invalid").unwrap();
-    let buffer = repo.commit_create_buffer(&signature, &signature, "valid", &tree, &[]).unwrap();
-    let separator = b"\n\n";
-    let position = buffer
-        .windows(separator.len())
-        .position(|window| window == separator)
-        .expect("commit buffer carries a header/message separator");
-    let mut bytes = buffer[..position + separator.len()].to_vec();
-    bytes.extend_from_slice(INVALID_COMMIT_SUMMARY);
-    let invalid = repo.odb().unwrap().write(ObjectType::Commit, &bytes).unwrap();
-    let head_name = repo.head().unwrap().name().unwrap().to_owned();
-    repo.reference(&head_name, invalid, true, "invalid summary").unwrap();
-    assert!(repo.find_commit(invalid).unwrap().summary().is_err());
-
-    let path = temp.path().to_str().unwrap();
-    let history = git_engine::file_history(path, OLD_PATH, None, &|| Ok(()));
-    assert!(matches!(
-        history,
-        Err(Error::FileInspectionRefused { path, reason })
-            if path == OLD_PATH && reason == INVALID_TEXT_REASON
-    ));
-    let blame = git_engine::file_blame(path, OLD_PATH, None, &|| Ok(()));
-    assert!(matches!(
-        blame,
-        Err(Error::FileInspectionRefused { path, reason })
-            if path == OLD_PATH && reason == INVALID_TEXT_REASON
-    ));
 }

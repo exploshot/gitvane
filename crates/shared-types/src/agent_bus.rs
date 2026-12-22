@@ -1,4 +1,3 @@
-use crate::AgentRunId;
 use serde::{Deserialize, Serialize};
 
 pub const INBOX_LIST_TOOL_NAME: &str = "inbox_list";
@@ -73,13 +72,6 @@ pub enum BusProvenance {
     Agent,
     Human,
     ReviewBridge,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BusAddress {
-    pub principal_id: BusPrincipalId,
-    pub run_id: Option<AgentRunId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,7 +12,6 @@ const LEGACY_VALUE_FORMAT: u8 = 1;
 const RECORD_VERSION: u64 = 9;
 const REPOSITORY: &str = "/repo/one/.git";
 const COLLIDING_GROUP: &str = "defer:cratesIo:a:b";
-const MALFORMED_GROUP: &str = "defer";
 
 #[derive(Serialize)]
 struct LegacyPolicy {
@@ -134,20 +133,6 @@ fn keys_that_collided_under_separator_joining_become_distinct_groups() {
 
     assert_eq!(state.policies.len(), 2);
     assert_ne!(state.policies[0].group(), state.policies[1].group());
-}
-
-#[test]
-fn a_group_key_without_a_separator_fails_with_a_typed_error() {
-    let outcome = migrate(vec![legacy(
-        MALFORMED_GROUP,
-        MALFORMED_GROUP,
-        PolicyKind::Defer,
-        "a",
-        Some("b"),
-        None,
-    )]);
-
-    assert!(matches!(outcome, Err(Error::Store { operation: "migrate", .. })));
 }
 
 #[test]

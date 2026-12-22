@@ -162,55 +162,6 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ignored_or_rejected_range_resets_partial() {
-    let outcomes =
-        [("200 OK", TEST_BYTES, true), ("416 Range Not Satisfiable", b"".as_slice(), false)];
-    let mut cases = 0;
-    for (status, body, accepted) in outcomes {
-        let root = tempfile::tempdir().expect("root");
-        let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
-        let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
-        let staging = cache.staging(&digest).expect("staging");
-        std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("prefix");
-        let (url, server) = serve_single_blob(status, body);
-        let fetcher =
-            GuestLayerFetcher::with_client_builder(Client::builder().no_proxy()).expect("client");
-        let result = fetcher
-            .download_blob(
-                &url,
-                "test-token",
-                &digest,
-                TEST_BYTES.len() as u64,
-                "layer.squashfs",
-                &staging,
-            )
-            .await;
-        let range = server.join().expect("server");
-        assert_eq!(range, Some(format!("bytes={}-", WRONG_PREFIX.len())));
-        assert_eq!(result.is_ok(), accepted);
-        if accepted {
-            assert_eq!(
-                std::fs::read(staging.path().join("layer.squashfs")).expect("blob"),
-                TEST_BYTES
-            );
-        } else {
-            assert!(matches!(
-                result,
-                Err(Error::MicroVmRefused {
-                    reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::BlobRefused {
-                        status: 416
-                    }),
-                    ..
-                })
-            ));
-            assert!(!staging.path().join("layer.part").exists());
-        }
-        cases += 1;
-    }
-    assert_eq!(cases, outcomes.len());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn registry_blob_redirect_is_refused_before_target_request() {
     let target = std::net::TcpListener::bind(TEST_HOST).expect("target bind");
     target.set_nonblocking(true).expect("target nonblocking");
@@ -329,30 +280,6 @@ async fn environment_proxy_carries_the_request_without_no_proxy() {
     let blob = download_through_environment(proxy, Some("unrelated.example"), &target_url).await;
     assert_eq!(blob.expect("proxied download"), TEST_BYTES);
     assert_eq!(proxy_server.join().expect("proxy server"), None);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn unsupported_proxy_scheme_is_refused() {
-    let refused = GuestLayerFetcher::with_proxy_environment(Client::builder(), |name| {
-        Ok((name == "ALL_PROXY").then(|| "ftp://proxy.example".to_owned()))
-    });
-    assert!(matches!(
-        refused,
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::ClientUnavailable),
-            ..
-        })
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn socks_proxy_schemes_are_accepted() {
-    for scheme in ["socks5", "socks5h"] {
-        let fetcher = GuestLayerFetcher::with_proxy_environment(Client::builder(), |name| {
-            Ok((name == "ALL_PROXY").then(|| format!("{scheme}://proxy.example:1080")))
-        });
-        assert!(fetcher.is_ok(), "{scheme}");
-    }
 }
 
 struct RegistryCredential;

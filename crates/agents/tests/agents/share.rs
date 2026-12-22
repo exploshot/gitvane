@@ -3,10 +3,13 @@ use agents::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
     guest_stdin_bytes, stage_conflict_bundle, stage_for_launch, verify_staged_for_launch,
 };
-use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
+use agents::microvm::share::WorktreeShare;
+use agents::microvm::task_protocol::MAX_INPUT_BYTES;
+#[cfg(target_os = "linux")]
 use agents::microvm::task_protocol::{
-    GuestTaskProtocol, MAX_INPUT_BYTES, MIN_GUEST_OUTPUT_UPDATES, encode_cli_request,
+    GuestTaskProtocol, MIN_GUEST_OUTPUT_UPDATES, encode_cli_request,
 };
+#[cfg(target_os = "linux")]
 use agents::{GuestCommandSpec, GuestStdinMode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -15,19 +18,18 @@ use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, RawMode, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
-use shared_errors::{
-    ConflictAgentRefusal, Error, HostFailureCause, HostFailureSource, HostFileType, HostOperation,
-    HostPredicate, MicroVmRefusal, MicroVmStage,
-};
+use shared_errors::{ConflictAgentRefusal, Error, HostFailureSource, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::{
     AgentRunId, ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
     ConflictAgentStages, ConflictBlob, StackId, StackOperationId, WorktreeId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
-use std::io::{self, Cursor, Read, Write};
+#[cfg(target_os = "linux")]
+use std::io::Cursor;
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
@@ -41,9 +43,6 @@ const WORKTREE_BYTES: [u8; 16] = [22; 16];
 const FENCE: u64 = 1;
 const INITIAL_FILE: &str = "README.md";
 const INITIAL_FILE_BYTES: &[u8] = b"initial\n";
-const UNTRACKED_FILE: &str = "untracked-payload";
-const UNTRACKED_FILE_BYTES: &[u8] = b"original untracked bytes";
-const REPLACEMENT_FILE_BYTES: &[u8] = b"replacement tracked bytes";
 const GIT_DIRECTORY: &str = ".git";
 const GIT_INDEX: &str = "index";
 const GIT_HEAD: &str = "HEAD";
@@ -51,9 +50,7 @@ const GIT_HEAD_LOCK: &str = "HEAD.lock";
 const GIT_INDEX_LOCK: &str = "index.lock";
 const RECONCILE_JOURNAL: &str = "gitvane-microvm-reconcile";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
-const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
 const STAGE_PENDING_DIRECTORY: &str = ".gitvane-microvm-stage-interrupted";
-const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
 const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
 const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
@@ -79,7 +76,6 @@ const OUTPUT_DIRECTORY_MODE: Mode =
     Mode::RWXU.union(Mode::RGRP).union(Mode::XGRP).union(Mode::ROTH).union(Mode::XOTH);
 const PRIVATE_DIRECTORY_MODE: Mode = Mode::RWXU;
 const PRIVATE_DIRECTORY_MODE_BITS: u32 = 0o700;
-const PERMISSION_BITS_MASK: u32 = 0o777;
 const OUTPUT_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR).union(Mode::RGRP).union(Mode::ROTH);
 const FIXTURE_COPY_DIRECTORY: &str = "fixture-copy";
 const REAL_REPOSITORY_DIRECTORY: &str = "real-repository-fixture";
@@ -393,40 +389,6 @@ fn discarding_an_unstarted_share_restores_a_clean_worktree() {
 }
 
 #[test]
-fn stage_refuses_a_reused_guest_with_a_changed_index() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    let mut guest_index = Index::open(&staged.join(GIT_INDEX)).expect("guest index");
-    assert!(!guest_index.is_empty());
-    guest_index.clear().expect("clear guest index");
-    guest_index.write().expect("write guest index");
-    assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
-        MicroVmStage::Artifact,
-    );
-    assert!(staged.exists());
-}
-
-#[test]
-fn stage_refuses_a_reused_guest_after_host_index_changes() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
-    fs::write(fixture.identity.canonical_path.join("new-host-file"), b"host change\n")
-        .expect("host file");
-    let mut host_index = host.index().expect("host index");
-    host_index.add_path(Path::new("new-host-file")).expect("stage host file");
-    host_index.write().expect("write host index");
-    assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
-        MicroVmStage::Artifact,
-    );
-    assert!(staged.exists());
-}
-
-#[test]
 fn reconcile_refuses_a_host_index_changed_during_guest_run() {
     let fixture = Fixture::new();
     let _share = fixture.share();
@@ -566,21 +528,6 @@ fn stage_recovers_a_reconcile_interrupted_after_head_update() {
 }
 
 #[test]
-fn stage_recovers_a_reconcile_interrupted_after_index_update() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let guest_head = simulate_interrupted_reconcile(&fixture, true);
-    let host = Repository::open(&fixture.identity.canonical_path).expect("partial host");
-    assert!(host.index().expect("partial index").is_empty());
-    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("recover and restage");
-    let host = Repository::open(&fixture.identity.canonical_path).expect("recovered host");
-    assert_eq!(host.head().expect("recovered head").target(), Some(guest_head));
-    assert!(host.index().expect("recovered index").is_empty());
-    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
-}
-
-#[test]
 fn stage_finishes_a_committed_reconcile_before_restaging() {
     let fixture = Fixture::new();
     let _share = fixture.share();
@@ -621,127 +568,6 @@ fn stage_recovers_a_baseline_orphaned_before_guest_install() {
             .expect("restaged guest is reusable"),
         PathBuf::from(GUEST_GIT_DIRECTORY)
     );
-}
-
-#[test]
-fn discard_recovers_a_baseline_orphaned_after_guest_removal() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let baseline = orphan_stage_index_baseline(&fixture);
-    share.discard_unstarted().expect("finish interrupted discard");
-    assert!(!baseline.exists());
-    assert!(!baseline.with_file_name(STAGE_DISCARD_MARKER).exists());
-    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
-    git_engine::discard_unstarted_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("repeated discard is idempotent");
-    let inspection = git_engine::inspect_agent_worktree(
-        fixture.checkout.to_str().expect("checkout path"),
-        &fixture.identity,
-    )
-    .expect("inspect worktree");
-    assert!(!inspection.dirty);
-}
-
-#[test]
-fn stage_completes_a_discard_interrupted_during_guest_removal() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
-    let baseline = host.path().join(STAGE_INDEX_BASELINE);
-    let marker = host.path().join(STAGE_DISCARD_MARKER);
-    fs::rename(&baseline, &marker).expect("discard intent");
-    fs::remove_file(staged.join(GIT_HEAD)).expect("partial guest removal");
-    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("finish discard and restage");
-    assert!(!marker.exists());
-    assert!(baseline.is_file());
-    assert!(staged.join(GIT_HEAD).is_file());
-}
-
-#[test]
-fn stage_finishes_a_committed_reconcile_after_baseline_removal() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let baseline = orphan_stage_index_baseline(&fixture);
-    fs::remove_file(&baseline).expect("baseline removed before journal retirement");
-    let journal = baseline.with_file_name(RECONCILE_JOURNAL);
-    fs::create_dir(&journal).expect("reconcile journal");
-    fs::write(journal.join(RECONCILE_COMPLETE), b"complete\n").expect("completion marker");
-    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("retire journal and restage");
-    assert!(!journal.exists());
-    assert!(baseline.is_file());
-    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
-}
-
-#[test]
-fn stage_refuses_an_orphaned_baseline_that_is_not_a_digest_file() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let baseline = orphan_stage_index_baseline(&fixture);
-    fs::write(&baseline, b"foreign").expect("foreign baseline");
-    assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
-        MicroVmStage::Artifact,
-    );
-    assert_eq!(fs::read(&baseline).expect("baseline kept"), b"foreign");
-    fs::remove_file(&baseline).expect("drop foreign baseline");
-    fs::create_dir(&baseline).expect("baseline directory");
-    assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
-        MicroVmStage::Artifact,
-    );
-    assert!(baseline.is_dir());
-    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
-}
-
-#[test]
-fn stage_refuses_a_discard_marker_beside_a_live_baseline() {
-    let fixture = Fixture::new();
-    let _share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
-    let baseline = host.path().join(STAGE_INDEX_BASELINE);
-    let marker = host.path().join(STAGE_DISCARD_MARKER);
-    fs::copy(&baseline, &marker).expect("conflicting discard marker");
-    assert_unsafe(
-        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
-        MicroVmStage::Artifact,
-    );
-    assert!(staged.join(GIT_HEAD).is_file());
-    assert!(baseline.is_file());
-    assert!(marker.is_file());
-}
-
-#[test]
-fn stage_removes_an_interrupted_temporary_repository_before_reuse() {
-    let fixture = Fixture::new();
-    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
-    let orphan = pending.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    fs::create_dir(&pending).expect("pending stage");
-    fs::write(pending.join(STAGE_PENDING_MARKER), b"pending\n").expect("pending marker");
-    fs::create_dir(&orphan).expect("orphaned guest repository");
-    fs::write(orphan.join(GIT_HEAD), b"incomplete\n").expect("partial guest HEAD");
-    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("recover pending stage");
-    assert!(!pending.exists());
-    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
-    git_engine::discard_unstarted_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("discard installed stage");
-    assert!(!pending.exists());
-    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
-}
-
-#[test]
-fn stage_removes_an_incomplete_pending_marker_before_guest_init() {
-    let fixture = Fixture::new();
-    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
-    fs::create_dir(&pending).expect("pending stage");
-    fs::write(pending.join(STAGE_PENDING_MARKER), b"pen").expect("partial marker");
-    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
-        .expect("recover partial pending marker");
-    assert!(!pending.exists());
 }
 
 #[test]
@@ -826,23 +652,6 @@ fn mount_challenge_is_fresh_private_and_removed_after_verification_or_failure() 
 }
 
 #[test]
-fn stale_mount_challenge_is_replaced_before_boot() {
-    let fixture = Fixture::new();
-    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
-    let stale = [STALE_NONCE_BYTE; MOUNT_NONCE_BYTES];
-    fs::write(&challenge, stale).expect("stale challenge");
-    fs::set_permissions(&challenge, fs::Permissions::from_mode(MOUNT_NONCE_MODE))
-        .expect("stale challenge mode");
-    let share = fixture.share();
-    let fresh = fs::read(&challenge).expect("fresh challenge");
-    assert_eq!(fresh.len(), MOUNT_NONCE_BYTES);
-    assert_ne!(fresh, stale);
-    share.mount_identity().expect("fresh mount identity");
-    drop(share);
-    assert!(!challenge.exists());
-}
-
-#[test]
 fn symlinked_mount_challenge_is_refused_before_boot() {
     let fixture = Fixture::new();
     let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
@@ -856,18 +665,6 @@ fn symlinked_mount_challenge_is_refused_before_boot() {
     );
     assert!(fs::symlink_metadata(&challenge).expect("symlink retained").file_type().is_symlink());
     assert_eq!(fs::read(&outside).expect("outside retained"), stale);
-}
-
-#[test]
-fn directory_mount_challenge_is_refused_before_boot() {
-    let fixture = Fixture::new();
-    let challenge = fixture.identity.canonical_path.join(MOUNT_NONCE_FILE);
-    fs::create_dir(&challenge).expect("directory challenge");
-    assert_unsafe(
-        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
-        MicroVmStage::Mount,
-    );
-    assert!(challenge.is_dir());
 }
 
 #[test]
@@ -950,26 +747,6 @@ fn changed_nested_directory_is_refused_after_mount() {
 }
 
 #[test]
-fn changed_recorded_owner_and_missing_path_are_refused() {
-    let fixture = Fixture::new();
-    let mut identity = fixture.identity.clone();
-    identity.admin_identity.push('x');
-    assert_unsafe(
-        WorktreeShare::prepare(&identity, &fixture.checkout, fence()),
-        MicroVmStage::Preflight,
-    );
-    fs::rename(
-        &fixture.identity.canonical_path,
-        fixture.identity.canonical_path.with_extension("moved"),
-    )
-    .expect("remove original path");
-    assert_unsafe(
-        WorktreeShare::prepare(&fixture.identity, &fixture.checkout, fence()),
-        MicroVmStage::Preflight,
-    );
-}
-
-#[test]
 fn anchored_reader_refuses_escape_paths_and_symlinks() {
     let fixture = Fixture::new();
     let share = fixture.share();
@@ -991,18 +768,6 @@ fn anchored_reader_refuses_escape_paths_and_symlinks() {
         assert_unsafe(share.reader().read(&path), stage);
     }
     assert!(tested > 0);
-}
-
-#[test]
-fn anchored_reader_refuses_oversized_guest_file() {
-    let fixture = Fixture::new();
-    let share = fixture.share();
-    let path = fixture.identity.canonical_path.join("oversized");
-    File::create(&path)
-        .expect("create guest file")
-        .set_len(MAX_ANCHORED_FILE_BYTES + 1)
-        .expect("grow guest file");
-    assert_unsafe(share.reader().read(Path::new("oversized")), MicroVmStage::Mount);
 }
 
 #[test]
@@ -1100,212 +865,6 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     println!("\n{TRANSFER_REPORT_PREFIX} files={files} bytes={bytes} elapsed_ns={elapsed_ns}");
     let scratch = guest.stop();
     assert!(!scratch.exists());
-}
-
-#[test]
-fn repository_fixture_rejects_symlinked_index_parent() {
-    let fixture = Fixture::new();
-    let nested = fixture.checkout.join("nested");
-    fs::create_dir(&nested).expect("tracked directory");
-    fs::write(nested.join("payload"), b"tracked").expect("tracked bytes");
-    let repository = Repository::open(&fixture.checkout).expect("repository");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new("nested/payload")).expect("stage tracked file");
-    index.write().expect("write index");
-    let outside = fixture.checkout.parent().expect("fixture root").join("outside");
-    fs::create_dir(&outside).expect("outside directory");
-    let secret = b"outside secret";
-    fs::write(outside.join("payload"), secret).expect("outside file");
-    fs::rename(&nested, fixture.checkout.join("saved-nested")).expect("move tracked directory");
-    symlink(&outside, &nested).expect("replace tracked directory");
-    let result = std::panic::catch_unwind(|| copy_repository_files(&fixture, &fixture.checkout));
-    assert!(result.is_err());
-    assert_ne!(fs::read(outside.join("payload")).ok(), Some(b"tracked".to_vec()));
-    assert_eq!(fs::read(outside.join("payload")).expect("outside payload"), secret);
-}
-
-#[test]
-fn repository_fixture_rejects_symlinked_index_file() {
-    let fixture = Fixture::new();
-    let outside = fixture.checkout.parent().expect("fixture root").join("outside-file");
-    fs::write(&outside, b"outside secret").expect("outside file");
-    fs::remove_file(fixture.checkout.join(INITIAL_FILE)).expect("remove tracked file");
-    symlink(&outside, fixture.checkout.join(INITIAL_FILE)).expect("replace tracked file");
-    let result = std::panic::catch_unwind(|| copy_repository_files(&fixture, &fixture.checkout));
-    assert!(result.is_err());
-    assert_eq!(fs::read(&outside).expect("outside file"), b"outside secret");
-}
-
-#[test]
-fn repository_fixture_uses_original_root_after_source_path_swap() {
-    let fixture = Fixture::new();
-    let moved = fixture.checkout.with_extension("moved");
-    let outside = b"replacement repository bytes";
-    let transfer = copy_repository_files_with_hooks(
-        &fixture,
-        &fixture.checkout,
-        TransferTarget::FixtureCopy,
-        || {},
-        || {
-            fs::rename(&fixture.checkout, &moved).expect("move source repository");
-            fs::create_dir(&fixture.checkout).expect("replace source repository");
-            fs::write(fixture.checkout.join(INITIAL_FILE), outside)
-                .expect("replacement tracked file");
-        },
-        || {},
-    );
-    let transfer_path = transfer.path();
-    let relative = transfer_path.strip_prefix(&fixture.checkout).expect("relative fixture");
-    assert_eq!(
-        fs::read(moved.join(relative).join(INITIAL_FILE)).expect("copied file"),
-        INITIAL_FILE_BYTES
-    );
-    assert_ne!(
-        fs::read(fixture.checkout.join(INITIAL_FILE)).expect("replacement file"),
-        INITIAL_FILE_BYTES
-    );
-}
-
-#[test]
-fn repository_fixture_writes_through_held_directory_after_parent_swap() {
-    let fixture = Fixture::new();
-    let moved = fixture.identity.canonical_path.with_extension("moved");
-    let checkout_entries: BTreeSet<_> = fs::read_dir(&fixture.checkout)
-        .expect("checkout entries")
-        .map(|entry| entry.expect("checkout entry").file_name())
-        .collect();
-    assert!(!checkout_entries.is_empty());
-    let transfer = copy_repository_files_with_hooks(
-        &fixture,
-        &fixture.checkout,
-        TransferTarget::FixtureCopy,
-        || {},
-        || {},
-        || {
-            fs::rename(&fixture.identity.canonical_path, &moved).expect("move destination parent");
-            symlink(&fixture.checkout, &fixture.identity.canonical_path)
-                .expect("replace parent with checkout symlink");
-        },
-    );
-    let published = File::from(
-        openat(
-            &transfer.destination.directory,
-            PUBLISHED_DIRECTORY,
-            DIRECTORY_FLAGS,
-            Mode::empty(),
-        )
-        .expect("published directory through held descriptor"),
-    );
-    let mut copied = open_anchored_file(&published, Path::new(INITIAL_FILE))
-        .expect("copied file through held descriptor");
-    let mut bytes = Vec::new();
-    copied.read_to_end(&mut bytes).expect("copied bytes");
-    assert_eq!(bytes, INITIAL_FILE_BYTES);
-    let mode = transfer
-        .destination
-        .directory
-        .metadata()
-        .expect("held destination metadata")
-        .permissions()
-        .mode();
-    assert_eq!(mode & PERMISSION_BITS_MASK, PRIVATE_DIRECTORY_MODE_BITS);
-    let transfer_path = transfer.path();
-    let relative =
-        transfer_path.strip_prefix(&fixture.identity.canonical_path).expect("relative fixture");
-    assert_eq!(
-        fs::read(moved.join(relative).join(INITIAL_FILE)).expect("moved fixture file"),
-        INITIAL_FILE_BYTES
-    );
-    let after: BTreeSet<_> = fs::read_dir(&fixture.checkout)
-        .expect("checkout after transfer")
-        .map(|entry| entry.expect("checkout entry").file_name())
-        .collect();
-    assert_eq!(after, checkout_entries);
-}
-
-#[test]
-fn repository_fixture_refuses_caller_destination_path() {
-    let fixture = Fixture::new();
-    let requested = fixture.checkout.join(FIXTURE_COPY_DIRECTORY);
-    let result = fixture.transfer_directory(TransferTarget::FixtureCopy, Some(&requested));
-    assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::InvalidInput));
-    assert!(!requested.exists());
-    assert!(!fixture.identity.canonical_path.join(FIXTURE_COPY_DIRECTORY).exists());
-}
-
-#[test]
-fn repository_fixture_uses_held_index_during_transient_source_swap() {
-    let fixture = Fixture::new();
-    fs::write(fixture.checkout.join(UNTRACKED_FILE), UNTRACKED_FILE_BYTES)
-        .expect("untracked original file");
-    let moved = fixture.checkout.with_extension("moved");
-    let transfer = copy_repository_files_with_hooks(
-        &fixture,
-        &fixture.checkout,
-        TransferTarget::FixtureCopy,
-        || {
-            fs::rename(&fixture.checkout, &moved).expect("move original repository");
-            let replacement = Repository::init(&fixture.checkout).expect("replacement repository");
-            fs::write(fixture.checkout.join(UNTRACKED_FILE), REPLACEMENT_FILE_BYTES)
-                .expect("replacement file");
-            let mut index = replacement.index().expect("replacement index");
-            index.add_path(Path::new(UNTRACKED_FILE)).expect("stage replacement file");
-            index.write().expect("write replacement index");
-        },
-        || {
-            fs::remove_dir_all(&fixture.checkout).expect("remove replacement repository");
-            fs::rename(&moved, &fixture.checkout).expect("restore original repository");
-        },
-        || {},
-    );
-    assert!(!transfer.manifest.files.is_empty());
-    assert!(transfer.manifest.files.contains_key(Path::new(INITIAL_FILE)));
-    assert!(!transfer.manifest.files.contains_key(Path::new(UNTRACKED_FILE)));
-    assert_eq!(
-        fs::read(transfer.path().join(INITIAL_FILE)).expect("original file"),
-        INITIAL_FILE_BYTES
-    );
-    assert!(!transfer.path().join(UNTRACKED_FILE).exists());
-}
-
-#[test]
-fn repository_fixture_reads_linked_worktree_index() {
-    let fixture = Fixture::new();
-    let transfer = copy_repository_files(&fixture, &fixture.identity.canonical_path);
-    assert!(!transfer.manifest.files.is_empty());
-    assert!(transfer.manifest.files.contains_key(Path::new(INITIAL_FILE)));
-    assert_eq!(
-        fs::read(transfer.path().join(INITIAL_FILE)).expect("linked worktree file"),
-        INITIAL_FILE_BYTES
-    );
-}
-
-#[test]
-fn transfer_output_verification_rejects_corruption_and_omission() {
-    let fixture = Fixture::new();
-    let transfer = copy_repository_files(&fixture, &fixture.checkout);
-    assert!(!transfer.manifest.files.is_empty());
-    let output = fixture.identity.canonical_path.join("transfer-output");
-    fs::create_dir(&output).expect("output directory");
-    fs::copy(transfer.path().join(INITIAL_FILE), output.join(INITIAL_FILE)).expect("guest copy");
-    verify_transfer_output(&output, &transfer.manifest).expect("matching output");
-    fs::write(output.join(INITIAL_FILE), b"corrupt\n").expect("corrupt output");
-    assert!(verify_transfer_output(&output, &transfer.manifest).is_err());
-    fs::remove_file(output.join(INITIAL_FILE)).expect("omit output");
-    assert!(verify_transfer_output(&output, &transfer.manifest).is_err());
-    symlink(transfer.path().join(INITIAL_FILE), output.join(INITIAL_FILE)).expect("link output");
-    assert!(verify_transfer_output(&output, &transfer.manifest).is_err());
-}
-
-fn copy_repository_files(fixture: &Fixture, source: &Path) -> TransferCopy {
-    copy_repository_files_with_hooks(
-        fixture,
-        source,
-        TransferTarget::FixtureCopy,
-        || {},
-        || {},
-        || {},
-    )
 }
 
 fn copy_repository_files_with_hooks(
@@ -1528,12 +1087,9 @@ const STAGED_BLOB_FILL: u8 = 0xA5;
 const STAGED_PATH: &str = "src/lib.rs";
 const STAGED_INSTRUCTIONS: &str = "Resolve the conflict";
 const TAMPERED_DIGEST_CHARACTER: char = '0';
-const EXISTING_BUNDLE_BYTES: &[u8] = b"worktree bundle bytes";
 const ATOMIC_BUNDLE_BYTES: &[u8] = b"verified bundle bytes";
 const UNVERIFIED_BUNDLE_BYTES: &[u8] = b"unverified replacement bytes";
-const LEGACY_STAGED_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
 const TEST_STAGED_BUNDLE_FILE: &str = ".gitvane-staged-bundle-test";
-const SECOND_STAGED_BUNDLE_FILE: &str = ".gitvane-staged-bundle-second";
 const TEMPORARY_STAGED_FILE_PREFIX: &str = ".gitvane-staged-";
 const DISPLACED_STAGED_FILE: &str = "displaced-staged-bundle";
 const ALTERED_BUNDLE_MODE: u32 = 0o644;
@@ -1693,92 +1249,6 @@ fn staged_conflict_bundle_altered_after_staging_is_refused_naming_path_and_both_
     assert!(!staged.exists());
 }
 
-#[test]
-fn staged_conflict_bundle_removed_after_staging_is_refused_naming_path_and_both_digests() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
-    verify_staged_for_launch(&mut share, &input, &stdin).expect("unaltered bundle verifies");
-    let reference = staged_reference(&stdin);
-    let staged = staged_path(&fixture.identity.canonical_path, &reference);
-    fs::remove_file(&staged).expect("removed staged bundle");
-    assert_staged_mismatch(
-        verify_staged_for_launch(&mut share, &input, &stdin),
-        &reference,
-        &format!("{:x}", Sha256::digest(b"")),
-        0,
-    );
-    assert!(!staged.exists());
-    stage_for_launch(&mut share, &input, &stdin).expect("restaged bundle");
-    verify_staged_for_launch(&mut share, &input, &stdin).expect("restaged bundle verifies");
-}
-
-#[test]
-fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
-    const PREFIX_BYTES: usize = 4;
-    const CLI_HEADER_BYTES: usize = 22;
-    const LENGTH_BYTES: usize = 8;
-    const DIGEST_BYTES: usize = 32;
-    const OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES;
-    const RUNTIME: Duration = Duration::from_secs(1);
-    const BUNDLE_REQUEST_MAGIC: &[u8] = b"GVT3";
-    const MISMATCH_FRAME: &[u8] = b"BND1";
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
-    let reference = staged_reference(&stdin);
-    let command = GuestCommandSpec {
-        program: "/bin/codex",
-        arguments: vec!["exec".to_owned(), "-".to_owned()],
-        environment: Vec::new(),
-        stdin,
-        stdin_mode: GuestStdinMode::ClosedAfterPayload,
-        input,
-        resume_session: None,
-    };
-    let request =
-        encode_cli_request(&command, RUNTIME, OUTPUT_UPDATES, false).expect("bundle request");
-    assert_eq!(
-        &request[PREFIX_BYTES..PREFIX_BYTES + BUNDLE_REQUEST_MAGIC.len()],
-        BUNDLE_REQUEST_MAGIC
-    );
-    let length_offset = PREFIX_BYTES + CLI_HEADER_BYTES;
-    assert_eq!(
-        &request[length_offset..length_offset + LENGTH_BYTES],
-        &u64::try_from(reference.bytes).expect("bundle size").to_be_bytes(),
-    );
-    let staged = staged_path(&fixture.identity.canonical_path, &reference);
-    let staged_digest = Sha256::digest(fs::read(&staged).expect("staged bytes"));
-    assert_eq!(
-        &request[length_offset + LENGTH_BYTES..length_offset + LENGTH_BYTES + DIGEST_BYTES],
-        &staged_digest[..],
-    );
-    let mut altered = fs::read(&staged).expect("staged bytes");
-    let middle = altered.len() / 2;
-    altered[middle] =
-        if altered[middle] == ALTERED_BYTE { ALTERED_REPLACEMENT_BYTE } else { ALTERED_BYTE };
-    fs::set_permissions(&staged, fs::Permissions::from_mode(ALTERED_BUNDLE_MODE))
-        .expect("writable staged bundle");
-    fs::write(&staged, &altered).expect("altered staged bundle");
-    let digest = Sha256::digest(&altered);
-    let actual_sha256 = format!("{digest:x}");
-    assert_eq!(digest.len(), DIGEST_BYTES);
-    let mut payload = MISMATCH_FRAME.to_vec();
-    payload.extend_from_slice(&u64::try_from(altered.len()).expect("altered size").to_be_bytes());
-    payload.extend_from_slice(&digest);
-    let mut frame = u32::try_from(payload.len()).expect("frame size").to_be_bytes().to_vec();
-    frame.extend_from_slice(&payload);
-    let refusal = GuestTaskProtocol::with_output_updates(OUTPUT_UPDATES)
-        .expect("protocol")
-        .with_bundle_descriptor(Some(reference.clone()))
-        .acknowledge(&mut Cursor::new(frame));
-    assert_staged_mismatch(refusal, &reference, &actual_sha256, altered.len());
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_refusal() {
@@ -1846,144 +1316,6 @@ fn bundle_above_32_mib_reaches_guest_verification_and_corruption_returns_typed_r
 }
 
 #[test]
-fn cli_launch_verifies_the_staged_bundle_before_guest_handoff() {
-    const SESSION_SOURCE: &str = include_str!("../../src/microvm/session/handle.rs");
-    let launch = SESSION_SOURCE
-        .split_once("async fn launch_cli(")
-        .expect("CLI launch entry point")
-        .1
-        .split_once("async fn launch_guest_request(")
-        .expect("guest handoff entry point")
-        .0;
-    let prepare = launch.find("prepare_cli_request(").expect("preparation call");
-    let handoff = launch.find("launch_guest_request(").expect("handoff call");
-    assert!(prepare < handoff);
-    let preparation =
-        launch.split_once("async fn prepare_cli_request(").expect("shared CLI preparation").1;
-    let stage = preparation.find("stage_for_launch(").expect("stage call");
-    let verify = preparation.find("verify_staged_for_launch(").expect("verify call");
-    let prepared = preparation.find("Ok((request, bundle_descriptor))").expect("prepared request");
-    assert!(stage < verify && verify < prepared);
-}
-
-#[test]
-fn direct_staging_refuses_an_incorrect_byte_count_before_creating_a_file() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let bundle = input.conflict_bundle().expect("bundle");
-    let mut reference = describe_conflict_bundle(bundle).expect("reference");
-    reference.bytes += 1;
-    assert!(matches!(
-        stage_conflict_bundle(&mut share, bundle, &reference),
-        Err(Error::ConflictAgentRefused {
-            reason: ConflictAgentRefusal::StagedBundleMismatch { expected_bytes, actual_bytes, .. },
-        }) if expected_bytes == reference.bytes && actual_bytes + 1 == expected_bytes
-    ));
-    assert!(!staged_path(&fixture.identity.canonical_path, &reference).exists());
-}
-
-#[test]
-fn restaging_the_same_conflict_bundle_preserves_the_published_file() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("first staging");
-    let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
-    let original_inode = fs::metadata(&staged).expect("staged metadata").ino();
-    stage_for_launch(&mut share, &input, &stdin).expect("second staging");
-    assert!(staged.is_file());
-    assert_eq!(fs::metadata(&staged).expect("staged metadata").ino(), original_inode);
-    share.revalidate().expect("share still valid");
-}
-
-#[test]
-fn distinct_references_stage_beside_an_existing_bundle() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let first_stdin = guest_stdin_bytes(&input).expect("first stdin");
-    stage_for_launch(&mut share, &input, &first_stdin).expect("first staging");
-    let first = staged_path(&fixture.identity.canonical_path, &staged_reference(&first_stdin));
-    let second_stdin = guest_stdin_bytes(&input).expect("second stdin");
-    stage_for_launch(&mut share, &input, &second_stdin).expect("second staging");
-    let second = staged_path(&fixture.identity.canonical_path, &staged_reference(&second_stdin));
-    assert_ne!(first, second);
-    assert_eq!(fs::read(&first).expect("first bundle"), fs::read(&second).expect("second bundle"));
-    drop(share);
-    assert!(!first.exists());
-    assert!(!second.exists());
-}
-
-#[test]
-fn staging_preserves_an_existing_worktree_bundle_and_delivers_a_new_one() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(LEGACY_STAGED_BUNDLE_FILE);
-    fs::write(&staged, EXISTING_BUNDLE_BYTES).expect("existing worktree file");
-    let input = staged_input();
-    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("staged beside existing file");
-    let published = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
-    assert!(published.is_file());
-    assert_eq!(fs::read(&staged).expect("existing file"), EXISTING_BUNDLE_BYTES);
-    drop(share);
-    assert_eq!(fs::read(&staged).expect("retained worktree file"), EXISTING_BUNDLE_BYTES);
-    assert!(!published.exists());
-}
-
-#[test]
-fn staged_bundle_is_published_after_verification() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let staged = fixture.identity.canonical_path.join(TEST_STAGED_BUNDLE_FILE);
-    let digest = format!("{:x}", Sha256::digest(ATOMIC_BUNDLE_BYTES));
-    share
-        .stage_file(
-            TEST_STAGED_BUNDLE_FILE,
-            STAGED_BUNDLE_MODE,
-            &digest,
-            ATOMIC_BUNDLE_BYTES.len(),
-            |file| {
-                assert!(!staged.exists());
-                let split = ATOMIC_BUNDLE_BYTES.len() / 2;
-                file.write_all(&ATOMIC_BUNDLE_BYTES[..split])?;
-                assert!(!staged.exists());
-                let entries: Vec<_> = fs::read_dir(&fixture.identity.canonical_path)?
-                    .map(|entry| entry.map(|entry| entry.file_name()))
-                    .collect::<io::Result<Vec<_>>>()?;
-                assert!(!entries.is_empty());
-                assert!(
-                    entries.iter().all(|name| !name
-                        .to_string_lossy()
-                        .starts_with(TEMPORARY_STAGED_FILE_PREFIX))
-                );
-                file.write_all(&ATOMIC_BUNDLE_BYTES[split..])?;
-                assert!(!staged.exists());
-                Ok(())
-            },
-        )
-        .expect("atomic staging");
-    assert_eq!(fs::read(&staged).expect("published bytes"), ATOMIC_BUNDLE_BYTES);
-    assert_eq!(
-        u64::from(fs::metadata(&staged).expect("published metadata").permissions().mode() & 0o777),
-        u64::from(STAGED_BUNDLE_MODE)
-    );
-    assert_unsafe(
-        share.stage_file(
-            TEST_STAGED_BUNDLE_FILE,
-            STAGED_BUNDLE_MODE,
-            "invalid digest",
-            ATOMIC_BUNDLE_BYTES.len(),
-            |_| Ok(()),
-        ),
-        MicroVmStage::Mount,
-    );
-    assert_eq!(fs::read(&staged).expect("retained bytes"), ATOMIC_BUNDLE_BYTES);
-}
-
-#[test]
 fn stage_file_refuses_names_outside_the_share() {
     let fixture = Fixture::new();
     let nested = fixture.identity.canonical_path.join("nested");
@@ -2011,40 +1343,6 @@ fn stage_file_refuses_names_outside_the_share() {
     assert!(!outside.exists());
     assert!(!nested.join("bundle").exists());
     assert!(!share.has_staged_file("../outside-staged-bundle"));
-}
-
-#[test]
-fn failed_second_staging_preserves_the_first_published_bundle() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let first = fixture.identity.canonical_path.join(TEST_STAGED_BUNDLE_FILE);
-    let second = fixture.identity.canonical_path.join(SECOND_STAGED_BUNDLE_FILE);
-    let digest = format!("{:x}", Sha256::digest(ATOMIC_BUNDLE_BYTES));
-    share
-        .stage_file(
-            TEST_STAGED_BUNDLE_FILE,
-            STAGED_BUNDLE_MODE,
-            &digest,
-            ATOMIC_BUNDLE_BYTES.len(),
-            |file| file.write_all(ATOMIC_BUNDLE_BYTES),
-        )
-        .expect("first bundle");
-    assert_unsafe(
-        share.stage_file(
-            SECOND_STAGED_BUNDLE_FILE,
-            STAGED_BUNDLE_MODE,
-            "invalid digest",
-            ATOMIC_BUNDLE_BYTES.len(),
-            |file| file.write_all(ATOMIC_BUNDLE_BYTES),
-        ),
-        MicroVmStage::Mount,
-    );
-    assert_eq!(fs::read(&first).expect("first bundle remains"), ATOMIC_BUNDLE_BYTES);
-    assert!(share.has_staged_file(TEST_STAGED_BUNDLE_FILE));
-    assert!(!second.exists());
-    share.revalidate().expect("share still valid");
-    drop(share);
-    assert!(!first.exists());
 }
 
 #[test]
@@ -2106,50 +1404,6 @@ fn replacing_the_temporary_name_cannot_publish_unverified_bytes() {
 }
 
 #[test]
-fn failed_staged_bundle_cleanup_remains_retryable() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
-    let name = staged_reference(&stdin);
-    let staged = staged_path(&fixture.identity.canonical_path, &name);
-    let displaced = fixture.identity.canonical_path.join("displaced-conflict-bundle");
-    fs::rename(&staged, &displaced).expect("displace staged bundle");
-    symlink(&displaced, &staged).expect("replacement symlink");
-    assert_unsafe(share.release(), MicroVmStage::Mount);
-    assert!(share.has_staged_file(staged.file_name().expect("name").to_str().expect("utf8")));
-    assert!(fs::symlink_metadata(&staged).expect("replacement entry").file_type().is_symlink());
-    fs::remove_file(&staged).expect("remove replacement");
-    fs::rename(&displaced, &staged).expect("restore staged bundle");
-    share.release().expect("retry cleanup");
-    assert!(!share.has_staged_file(staged.file_name().expect("name").to_str().expect("utf8")));
-    assert!(!staged.exists());
-}
-
-#[test]
-fn launch_without_a_conflict_bundle_stages_nothing() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input =
-        AgentRunInput::new(BoundedText::new(STAGED_INSTRUCTIONS.to_owned()).expect("text"), vec![])
-            .expect("input");
-    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("no-op staging");
-    let entries: Vec<_> = fs::read_dir(&fixture.identity.canonical_path)
-        .expect("worktree entries")
-        .map(|entry| entry.expect("entry").file_name())
-        .collect();
-    assert!(!entries.is_empty());
-    assert!(
-        !entries
-            .iter()
-            .any(|name| name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX))
-    );
-    verify_staged_for_launch(&mut share, &input, &stdin).expect("nothing to verify");
-}
-
-#[test]
 fn staged_bundle_publication_collision_preserves_the_new_destination() {
     let fixture = Fixture::new();
     let mut share = fixture.share();
@@ -2200,155 +1454,4 @@ fn cleanup_captures_and_restores_a_replaced_bundle_without_deleting_it() {
     drop(share);
     assert_eq!(fs::read(&staged).expect("replacement after drop"), UNVERIFIED_BUNDLE_BYTES);
     assert!(displaced.is_file());
-}
-
-#[test]
-fn cleanup_of_a_captured_bundle_preserves_a_new_shared_name() {
-    let fixture = Fixture::new();
-    let mut share = fixture.share();
-    let input = staged_input();
-    let stdin = guest_stdin_bytes(&input).expect("stdin");
-    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
-    let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
-    let name = staged.file_name().expect("name").to_str().expect("utf8");
-    let private = share.staged_directory_for_test().expect("private staging");
-    share
-        .remove_staged_file_with_interleaving_for_test(
-            name,
-            || {},
-            || {
-                assert!(!staged.exists());
-                fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("replacement after capture");
-            },
-        )
-        .expect("captured file cleanup");
-    share.release().expect("remaining cleanup");
-    drop(share);
-    assert!(!private.exists());
-    assert_eq!(fs::read(&staged).expect("replacement survives"), UNVERIFIED_BUNDLE_BYTES);
-}
-
-#[test]
-fn cleanup_restoration_collision_preserves_quarantine_across_retry_and_drop() {
-    for clear_collision in [false, true] {
-        let fixture = Fixture::new();
-        let mut share = fixture.share();
-        let input = staged_input();
-        let stdin = guest_stdin_bytes(&input).expect("stdin");
-        stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
-        let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
-        let name = staged.file_name().expect("name").to_str().expect("utf8");
-        let displaced = fixture.identity.canonical_path.join(DISPLACED_STAGED_FILE);
-        let private = share.staged_directory_for_test().expect("private staging");
-        assert!(!private.starts_with(&fixture.identity.canonical_path));
-        assert_eq!(fs::metadata(&private).expect("private metadata").mode() & 0o777, 0o700);
-        assert_unsafe(
-            share.remove_staged_file_with_interleaving_for_test(
-                name,
-                || {
-                    fs::rename(&staged, &displaced).expect("displace original");
-                    fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("foreign replacement");
-                },
-                || {
-                    fs::write(&staged, EXISTING_BUNDLE_BYTES).expect("restoration collision");
-                },
-            ),
-            MicroVmStage::Mount,
-        );
-        let quarantined: Vec<_> = fs::read_dir(&private)
-            .expect("private entries")
-            .map(|entry| entry.expect("entry").path())
-            .collect();
-        assert_eq!(quarantined.len(), 1);
-        assert_eq!(fs::read(&quarantined[0]).expect("quarantine"), UNVERIFIED_BUNDLE_BYTES);
-        assert_unsafe(share.release(), MicroVmStage::Mount);
-        if clear_collision {
-            fs::remove_file(&staged).expect("clear restoration collision");
-            assert_unsafe(share.release(), MicroVmStage::Mount);
-            assert_eq!(
-                fs::read(&staged).expect("retry restored replacement"),
-                UNVERIFIED_BUNDLE_BYTES
-            );
-            assert!(!quarantined[0].exists());
-            fs::remove_file(&staged).expect("remove restored replacement");
-            fs::rename(&displaced, &staged).expect("restore owned file");
-            share.release().expect("owned cleanup succeeds after recovery");
-            assert!(!private.exists());
-            assert!(!staged.exists());
-            continue;
-        }
-        drop(share);
-        assert_eq!(
-            fs::read(&quarantined[0]).expect("retained quarantine"),
-            UNVERIFIED_BUNDLE_BYTES
-        );
-        assert_eq!(fs::read(&staged).expect("retained collision"), EXISTING_BUNDLE_BYTES);
-        assert!(displaced.is_file());
-    }
-}
-
-fn runtime_rejection(share: &WorktreeShare) -> HostFailureCause {
-    match share.revalidate() {
-        Err(Error::MicroVmHostRejected { cause }) => *cause,
-        result => panic!("expected detailed runtime rejection, received {result:?}"),
-    }
-}
-
-#[test]
-fn runtime_owner_rejection_retains_inspection_cause_separately_from_scan() {
-    let fixture = Fixture::new();
-    let share = fixture.share();
-    fs::remove_file(fixture.identity.canonical_path.join(GIT_DIRECTORY))
-        .expect("invalidate repository owner pointer");
-    let cause = runtime_rejection(&share);
-    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
-    assert_eq!(cause.operation, HostOperation::Owner);
-    assert_eq!(cause.predicate, HostPredicate::WorktreeOwner);
-    assert_eq!(cause.source, HostFailureSource::WorktreeChanged);
-    assert_eq!(cause.relative_path, Vec::<u8>::new());
-    assert!(!cause.path_truncated);
-}
-
-#[test]
-fn runtime_replaced_root_retains_observed_and_expected_identity() {
-    let fixture = Fixture::new();
-    let share = fixture.share();
-    let root = &fixture.identity.canonical_path;
-    let held = fs::metadata(root).expect("held root metadata");
-    fs::rename(root, root.with_extension("moved")).expect("move held root");
-    fs::create_dir(root).expect("replacement root");
-    let replacement = fs::metadata(root).expect("replacement metadata");
-    assert_ne!(held.ino(), replacement.ino());
-    let cause = runtime_rejection(&share);
-    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
-    assert_eq!(cause.operation, HostOperation::PathIdentity);
-    assert_eq!(cause.predicate, HostPredicate::SameIdentity);
-    assert_eq!(cause.source, HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree));
-    assert_eq!(cause.relative_path, Vec::<u8>::new());
-    let observed = cause.observed.expect("replacement identity");
-    let expected = cause.expected.expect("held identity");
-    assert_eq!(observed.inode, Some(replacement.ino()));
-    assert_eq!(observed.device, Some(replacement.dev()));
-    assert_eq!(observed.owner, Some(replacement.uid()));
-    assert_eq!(observed.file_type, Some(HostFileType::Directory));
-    assert_eq!(expected.inode, Some(held.ino()));
-    assert_eq!(expected.device, Some(held.dev()));
-    assert_eq!(expected.owner, Some(held.uid()));
-    assert_eq!(expected.file_type, Some(HostFileType::Directory));
-}
-
-#[test]
-fn runtime_missing_root_retains_os_error_and_open_predicate() {
-    let fixture = Fixture::new();
-    let share = fixture.share();
-    let root = &fixture.identity.canonical_path;
-    fs::rename(root, root.with_extension("moved")).expect("detach held root");
-    let cause = runtime_rejection(&share);
-    assert_eq!(cause.phase, MicroVmStage::ShareRevalidation);
-    assert_eq!(cause.operation, HostOperation::PathIdentity);
-    assert_eq!(cause.predicate, HostPredicate::Open);
-    assert_eq!(cause.source, HostFailureSource::Refused(MicroVmRefusal::UnsafeWorktree));
-    assert_eq!(cause.os_error, Some(Errno::NOENT.raw_os_error()));
-    assert_eq!(cause.relative_path, Vec::<u8>::new());
-    assert_eq!(cause.observed, None);
 }

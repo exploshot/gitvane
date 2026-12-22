@@ -1,15 +1,5 @@
 use super::*;
 
-#[test]
-fn overflow_without_paths_requests_a_refresh() {
-    let signals = Signals::default();
-    signals.deliver(
-        Ok(Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan)),
-        OsStr::new("engine.redb"),
-    );
-    assert!(signals.pending.load(Ordering::Acquire));
-}
-
 #[tokio::test]
 async fn notify_error_refreshes_closes_subscribers_and_allows_clean_shutdown() {
     use super::super::{

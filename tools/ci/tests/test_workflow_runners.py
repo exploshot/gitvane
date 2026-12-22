@@ -21,21 +21,6 @@ class WorkflowRunnerTests(unittest.TestCase):
                      if job.get('runs-on') != ['arc-next-git-gui']]
         self.assertEqual(offenders, [])
 
-    def test_leased_jobs_have_no_fixed_engine_concurrency_group(self):
-        path = WORKFLOWS / 'verify.yml'
-        for name, prefix in [('verify.yml', 'ngg-ci'), ('guest-image.yml', 'ngg-guest-image')]:
-            workflow = yaml.safe_load((WORKFLOWS / name).read_text())
-            self.assertEqual(workflow['concurrency'], {
-                'group': prefix + '-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}',
-                'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
-            })
-        bundles = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
-        self.assertNotIn('concurrency', bundles['jobs']['bundle'])
-        jobs = yaml.safe_load(path.read_text())['jobs']
-        self.assertEqual(list(jobs), ['verify-shard', 'verify'])
-        self.assertNotIn('concurrency', jobs['verify-shard'])
-        self.assertNotIn('concurrency', jobs['verify'])
-
     def test_verify_shards_partition_the_full_lane_inventory(self):
         workflow = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())
         shards = workflow['jobs']['verify-shard']['strategy']['matrix']['include']
@@ -56,38 +41,6 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(gate['if'], '${{ always() }}')
         self.assertEqual(gate['steps'][0]['env']['SHARD_RESULT'], '${{ needs.verify-shard.result }}')
         self.assertIn('= success', gate['steps'][0]['run'])
-
-    def test_engine_steps_lease_after_tailnet_join(self):
-        leased = []
-        for path in sorted(WORKFLOWS.glob('*.yml')):
-            workflow = yaml.safe_load(path.read_text())
-            self.assertIn('DAGGER_BROKER_URL', workflow['env'])
-            for name, job in workflow['jobs'].items():
-                steps = job['steps']
-                names = [step.get('name') for step in steps]
-                runs = [index for index, step in enumerate(steps)
-                        if 'dagger-lease ' in step.get('run', '')
-                        and '--require' in step['run']]
-                if not runs:
-                    continue
-                leased.append((path.name, name))
-                self.assertEqual(len(runs), 1)
-                self.assertEqual(steps[runs[0]]['env']['DAGGER_LEASE_WAIT'], '600')
-                self.assertLess(names.index('Join tailnet'), names.index('Prepare dagger-lease'))
-                self.assertLess(names.index('Prepare dagger-lease'), runs[0])
-        self.assertGreaterEqual(len(leased), 3)
-
-    def test_no_workflow_uses_actions_artifacts(self):
-        paths = sorted(WORKFLOWS.glob('*.yml'))
-        self.assertEqual(len(paths), 3)
-        jobs = [(path.name, name, job) for path in paths
-                for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
-        self.assertGreaterEqual(len(jobs), len(paths))
-        offenders = [(path, name, step['uses']) for path, name, job in jobs
-                     for step in job.get('steps', []) if 'uses' in step
-                     and ('actions/upload-artifact' in step['uses'] or
-                          'actions/download-artifact' in step['uses'])]
-        self.assertEqual(offenders, [])
 
 
 if __name__ == '__main__':

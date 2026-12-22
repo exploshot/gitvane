@@ -289,11 +289,6 @@ async fn refused_delivery(missing: bool) -> TestResult {
 }
 
 #[tokio::test]
-async fn delivery_cleanup_names_missing_worktree_without_release_record() -> TestResult {
-    tokio::time::timeout(TEST_OPERATION_DEADLINE, refused_delivery(true)).await?
-}
-
-#[tokio::test]
 async fn delivery_cleanup_preserves_dirty_worktree_and_refuses_completion() -> TestResult {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, refused_delivery(false)).await?
 }

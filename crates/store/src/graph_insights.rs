@@ -17,7 +17,6 @@ const MAX_NODE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_STATUS_BYTES: u64 = 4_096;
 const MAX_DATE_CACHE_REPOSITORIES: u64 = 4;
 const MAX_HEAT_CACHE_ENTRIES: u64 = 50_000;
-pub const GRAPH_INSIGHTS_CACHE_BUDGET_BYTES: u64 = 40 * 1024 * 1024;
 const HEAT_ENCODING_VERSION: u8 = 1;
 const HEAT_VERSION_BYTES: usize = size_of::<u8>();
 const HEAT_FIELD_BYTES: usize = size_of::<u64>();

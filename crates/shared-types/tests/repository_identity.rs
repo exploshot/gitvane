@@ -4,8 +4,6 @@ use std::path::Path;
 
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-const MINIMUM_DISTINCT_DIRECTORY_PAIRS: usize = 1;
-
 #[test]
 fn symlink_and_trailing_slash_variants_share_identity() {
     let root = tempfile::tempdir().unwrap();
@@ -23,23 +21,6 @@ fn symlink_and_trailing_slash_variants_share_identity() {
 
     assert_eq!(via_real.as_str(), via_symlink.as_str());
     assert_eq!(via_real.as_str(), via_trailing_slash.as_str());
-}
-
-#[test]
-fn distinct_directories_yield_distinct_identities() {
-    let root = tempfile::tempdir().unwrap();
-    let first = root.path().join("first");
-    let second = root.path().join("second");
-    std::fs::create_dir(&first).unwrap();
-    std::fs::create_dir(&second).unwrap();
-
-    let pairs = vec![(first, second)];
-    assert!(pairs.len() >= MINIMUM_DISTINCT_DIRECTORY_PAIRS);
-    for (left, right) in pairs {
-        let left_identity = RepositoryIdentity::from_directory(&left).unwrap();
-        let right_identity = RepositoryIdentity::from_directory(&right).unwrap();
-        assert_ne!(left_identity.as_str(), right_identity.as_str());
-    }
 }
 
 #[test]

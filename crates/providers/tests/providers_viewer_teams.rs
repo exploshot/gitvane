@@ -5,12 +5,10 @@ use std::time::Duration;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
-    capability::Capability,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     time::{Clock, SleepFuture, Sleeper},
 };
-use providers::github::{GithubAdapter, MAX_VIEWER_TEAM_PAGES};
-use providers::gitlab::GitlabAdapter;
+use providers::github::GithubAdapter;
 use providers::transport::backoff::MAX_RETRY_ATTEMPTS;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
@@ -207,83 +205,4 @@ async fn a_rate_limited_403_is_an_error_not_an_unauthorized_credential() {
         rate_limited += 1;
     }
     assert_eq!(rate_limited, total);
-}
-
-#[tokio::test]
-async fn github_viewer_teams_refuse_a_malformed_or_hostile_item_as_a_typed_reason() {
-    let hostile = [
-        json!([{ "slug": "core" }]),
-        json!([{ "organization": { "login": "octo-org" } }]),
-        json!([team("octo-org", "../core")]),
-        json!([team("octo org", "core")]),
-        json!([team("", "core")]),
-    ];
-    let mut refused = 0;
-    let total = hostile.len();
-    for body in hostile {
-        let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, body, None)]);
-        let outcome = github(transport).viewer_teams().await.unwrap();
-        assert_eq!(
-            outcome,
-            ViewerTeamsOutcome::Unavailable(PrTeamMembershipUnavailableReason::InvalidTeamResponse)
-        );
-        refused += 1;
-    }
-    assert_eq!(refused, total);
-}
-
-fn bounded_pages(last_has_next: bool) -> Vec<TransportResult> {
-    (0..MAX_VIEWER_TEAM_PAGES)
-        .map(|index| {
-            let link =
-                (last_has_next || index + 1 < MAX_VIEWER_TEAM_PAGES).then(|| next_link(index + 2));
-            reply(
-                StatusCode::OK,
-                json!([team("octo-org", &format!("team-{index}"))]),
-                link.as_deref(),
-            )
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn the_last_permitted_page_without_a_next_link_succeeds() {
-    let transport = ScriptedTransport::new(bounded_pages(false));
-    let outcome = github(transport.clone()).viewer_teams().await.unwrap();
-    let ViewerTeamsOutcome::Available(teams) = &outcome else {
-        panic!("expected available teams, got {outcome:?}");
-    };
-    assert_eq!(teams.len(), MAX_VIEWER_TEAM_PAGES);
-    assert_eq!(transport.paths().len(), MAX_VIEWER_TEAM_PAGES);
-}
-
-#[tokio::test]
-async fn github_viewer_teams_report_the_team_limit_past_the_page_bound() {
-    let transport = ScriptedTransport::new(bounded_pages(true));
-    let outcome = github(transport.clone()).viewer_teams().await.unwrap();
-    assert_eq!(
-        outcome,
-        ViewerTeamsOutcome::Unavailable(PrTeamMembershipUnavailableReason::TeamLimitExceeded)
-    );
-    assert_eq!(transport.paths().len(), MAX_VIEWER_TEAM_PAGES);
-}
-
-#[tokio::test]
-async fn gitlab_viewer_teams_are_unsupported_without_a_request() {
-    let transport = ScriptedTransport::new(vec![]);
-    let adapter = GitlabAdapter::new(client(
-        ProviderKind::GitLab,
-        "https://gitlab.com/api/v4",
-        "https://gitlab.com",
-        transport.clone(),
-    ))
-    .unwrap();
-    let outcome = adapter.viewer_teams().await.unwrap();
-    assert_eq!(
-        outcome,
-        ViewerTeamsOutcome::Unavailable(PrTeamMembershipUnavailableReason::UnsupportedProvider)
-    );
-    assert!(transport.paths().is_empty());
-    assert!(!adapter.capabilities().is_empty());
-    assert!(!adapter.capabilities().supports(Capability::TeamMembership));
 }

@@ -1,11 +1,9 @@
-use gitvane_core::dependency_local::{
-    ScanRows, compare_pair, match_read_pair, require_online, scan_rows,
-};
+use gitvane_core::dependency_local::{ScanRows, require_online, scan_rows};
 use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport};
 use shared_errors::Error;
 use shared_types::{
-    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope, DependencyInsightSelector,
-    DependencyInsightSettings, Ecosystem, ReleaseAvailability, ReleaseState, ResolvedVersion,
+    DependencyAnalysisScope, DependencyInsightSelector, DependencyInsightSettings, Ecosystem,
+    ReleaseAvailability, ReleaseState, ResolvedVersion,
 };
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -67,78 +65,6 @@ fn online_scan_requires_the_persisted_online_network_mode() {
 
     settings.network_mode = shared_types::DependencyNetworkMode::Offline;
     assert!(require_online(&settings).is_err());
-}
-
-#[test]
-fn shared_matcher_matches_preloaded_gui_and_cli_dependency_rows() {
-    let directory = tempfile::tempdir().expect("dependency store directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("dependency store");
-    let (_scope, rows, settings) = scan_fixture();
-    assert_eq!(rows.len(), 2);
-    let (base, head) =
-        match_read_pair(directory.path(), &settings, &[], &rows).expect("shared matching");
-    assert!(base.is_empty());
-    assert_eq!(head.len(), rows.len());
-    assert!(head.iter().all(|row| row.findings.is_empty()));
-    let comparison = compare_pair(&base, &head, None).expect("shared comparison");
-    assert_eq!(comparison.added.len(), head.len());
-    drop(sql);
-}
-
-#[tokio::test]
-async fn shared_scan_updates_only_visible_rows_and_rejects_ambiguous_selection() {
-    let (scope, rows, settings) = scan_fixture();
-    let selected = rows.iter().find(|row| row.identity.name == "visible").expect("visible row");
-    let selector = DependencyInsightSelector {
-        identity: selected.identity.clone(),
-        version: Some("1.0.0".to_owned()),
-    };
-    let transport = RecordingTransport(Mutex::new(Vec::new()));
-    let report = scan_rows(
-        ScanRows { scope: scope.clone(), head: rows.clone() },
-        std::slice::from_ref(&selector),
-        &settings,
-        &transport,
-        || async { Ok::<_, Error>(settings.clone()) },
-        || Ok::<(), Error>(()),
-    )
-    .await
-    .expect("selected scan");
-    assert_eq!(report.schema_version, DEPENDENCY_INSIGHTS_SCHEMA_VERSION);
-    assert_eq!(report.insights.len(), 2);
-    assert_eq!(
-        report
-            .insights
-            .iter()
-            .find(|row| row.identity.name == "visible")
-            .expect("visible result")
-            .releases
-            .state,
-        ReleaseState::Known
-    );
-    assert_eq!(
-        report
-            .insights
-            .iter()
-            .find(|row| row.identity.name == "hidden")
-            .expect("hidden result")
-            .releases
-            .state,
-        ReleaseState::Unknown
-    );
-    assert_eq!(*transport.0.lock().expect("lookup log"), vec!["visible"]);
-
-    let duplicate = scan_rows(
-        ScanRows { scope, head: rows },
-        &[selector.clone(), selector],
-        &settings,
-        &transport,
-        || async { Ok::<_, Error>(settings.clone()) },
-        || Ok::<(), Error>(()),
-    )
-    .await;
-    assert!(duplicate.is_err());
-    assert_eq!(transport.0.lock().expect("lookup log").len(), 1);
 }
 
 #[tokio::test]

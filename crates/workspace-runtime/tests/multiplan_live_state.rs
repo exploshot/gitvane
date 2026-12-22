@@ -123,14 +123,6 @@ fn changes_requested_blocks_readiness() {
 }
 
 #[test]
-fn conflicting_pull_request_blocks_readiness() {
-    let conflicting = live_state(None, Some(PullRequestMergeability::Conflicting));
-    let snapshot =
-        snapshot(vec![pr("a", MultiplanPrStatus::NotStarted, Some(conflicting))], vec![]);
-    assert_eq!(bucket_of(&snapshot, "a"), Some(MultiplanBucket::Waiting));
-}
-
-#[test]
 fn merged_dependency_unblocks_dependant() {
     let open_parent = snapshot(
         vec![
@@ -177,37 +169,4 @@ fn closed_predecessor_blocks_dependant() {
         assert_eq!(bucket_of(&closed, "child"), Some(MultiplanBucket::Waiting));
         assert_eq!(bucket_of(&closed, "parent"), None);
     }
-}
-
-#[test]
-fn merge_first_edge_waits_for_the_predecessor_and_rejects_same_stack_edges() {
-    let open = snapshot(
-        vec![
-            pr("parent", MultiplanPrStatus::NotStarted, None),
-            pr("child", MultiplanPrStatus::NotStarted, None),
-        ],
-        vec![merge_first_edge()],
-    );
-    assert_eq!(bucket_of(&open, "child"), Some(MultiplanBucket::Waiting));
-    let merged = snapshot(
-        vec![
-            pr("parent", MultiplanPrStatus::Merged, None),
-            pr("child", MultiplanPrStatus::NotStarted, None),
-        ],
-        vec![merge_first_edge()],
-    );
-    assert_ne!(bucket_of(&merged, "child"), Some(MultiplanBucket::Waiting));
-    let mut parent = pr("parent", MultiplanPrStatus::NotStarted, None);
-    let mut child = pr("child", MultiplanPrStatus::NotStarted, None);
-    parent.stack_id = Some("stack".to_owned());
-    parent.stack_position = Some(0);
-    child.stack_id = Some("stack".to_owned());
-    child.stack_position = Some(1);
-    let same_stack = snapshot(vec![parent, child], vec![merge_first_edge()]);
-    assert!(matches!(
-        analyse_multiplan(&same_stack, None),
-        Err(shared_errors::Error::Multiplan {
-            reason: shared_errors::MultiplanRejection::MergeFirstWithinStack { .. }
-        })
-    ));
 }

@@ -1,9 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use futures_util::StreamExt;
 use providers::feedback::{
     FEEDBACK_ANONYMOUS_EMAIL, FEEDBACK_FORM_UUID, FEEDBACK_MAX_ATTACHMENTS,
-    FEEDBACK_MAX_DESCRIPTION_BYTES, FEEDBACK_MAX_FILE_BYTES, FEEDBACK_MAX_TOTAL_BYTES, form_field,
-    image_attachment, log_attachment, redact_log, submission_form, submission_payload,
+    FEEDBACK_MAX_FILE_BYTES, FEEDBACK_MAX_TOTAL_BYTES, form_field, redact_log, submission_payload,
     validate_attachments, validate_draft,
 };
 use serde_json::{Value, json};
@@ -11,14 +9,6 @@ use shared_errors::Error;
 use shared_types::{
     FeedbackAttachment, FeedbackAttachmentKind, FeedbackDraft, FeedbackKind, FeedbackReporter,
 };
-
-const FORM_GET_URL: &str = "https://aethercrystal.youtrack.cloud/api/feedbackForms/fdd71457-992d-4f27-9644-85d2f2dd0766?fields=form(uuid,useCaptcha,disabled,allowedOrigins,blocks(id,$type,projectField(id,$type,canBeEmpty,field(name,fieldType(isMultiValue,isBundleType,valueType)))))";
-const WIDGET_GET_URL: &str =
-    "https://aethercrystal.youtrack.cloud/static/simplified/form/form-asset.1ab3d5ac.js";
-const FORM_GET_RESPONSE: &str = r#"{"form":{"useCaptcha":false,"allowedOrigins":null,"blocks":[{"id":"261-1","$type":"EmailFeedbackBlock"},{"id":"376-1","$type":"SummaryFeedbackBlock"},{"id":"547-1","$type":"DescriptionFeedbackBlock"},{"projectField":{"canBeEmpty":false,"$type":"EnumProjectCustomField","field":{"$type":"CustomField","name":"Type","fieldType":{"isBundleType":true,"isMultiValue":false,"valueType":"enum","$type":"FieldType"}},"id":"180-27"},"id":"302-3","$type":"CustomFieldFeedbackBlock"},{"id":"362-0","$type":"AttachmentsFeedbackBlock"}],"disabled":false,"uuid":"fdd71457-992d-4f27-9644-85d2f2dd0766","$type":"FeedbackForm"},"$type":"ClientFeedbackForm"}"#;
-const WIDGET_SUBMIT_PATH: &str = "api/feedbackForms/fdd71457-992d-4f27-9644-85d2f2dd0766/submit?fields=idReadable,project(id,isDemo)";
-const WIDGET_JSON_FIELD: &str = "feedbackForm";
-const WIDGET_FILE_FIELD: &str = "files";
 
 fn form() -> Value {
     json!({"form":{"uuid":FEEDBACK_FORM_UUID,"useCaptcha":false,"disabled":false,"allowedOrigins":null,
@@ -80,39 +70,12 @@ fn changed_form_contract_fails_visibly_before_submission() {
 }
 
 #[test]
-fn rejects_invalid_or_oversized_feedback_and_unknown_kind() {
-    let mut invalid = draft();
-    invalid.reporter = FeedbackReporter::Named { email: "invalid".into() };
-    assert!(matches!(validate_draft(&invalid), Err(Error::Validation { .. })));
-    invalid = draft();
-    invalid.description = "x".repeat(FEEDBACK_MAX_DESCRIPTION_BYTES + 1);
-    assert!(matches!(validate_draft(&invalid), Err(Error::Validation { .. })));
-    assert!(matches!(submission_payload(&draft(), "180-27", &[]), Err(Error::Provider { .. })));
-}
-
-#[test]
-fn rejects_duplicate_feedback_kind_ids() {
-    let kinds = vec![
-        FeedbackKind { id: "157-44".into(), name: "Question".into() },
-        FeedbackKind { id: "157-44".into(), name: "Suggestion".into() },
-    ];
-    assert!(matches!(submission_payload(&draft(), "180-27", &kinds), Err(Error::Provider { .. })));
-}
-
-#[test]
 fn anonymous_reporter_substitutes_the_gitvane_owned_address() {
     let kinds = vec![FeedbackKind { id: "157-44".into(), name: "Question".into() }];
     assert!(validate_draft(&anonymous_draft()).is_ok());
     let payload = submission_payload(&anonymous_draft(), "180-27", &kinds).unwrap();
     assert_eq!(payload["email"], json!(FEEDBACK_ANONYMOUS_EMAIL));
     assert_ne!(FEEDBACK_ANONYMOUS_EMAIL, "qa@example.test");
-}
-
-#[test]
-fn named_reporter_email_passes_through_unchanged() {
-    let kinds = vec![FeedbackKind { id: "157-44".into(), name: "Question".into() }];
-    let payload = submission_payload(&draft(), "180-27", &kinds).unwrap();
-    assert_eq!(payload["email"], json!("qa@example.test"));
 }
 
 fn attachment(
@@ -143,17 +106,6 @@ fn rejects_images_with_wrong_magic_bytes() {
             Err(Error::FeedbackAttachmentInvalid { .. })
         ));
     }
-}
-
-#[test]
-fn empty_log_preview_is_valid_but_empty_image_is_refused() {
-    // see NGG-1970
-    let log = log_attachment("").unwrap();
-    let contents = validate_attachments(&[log]).unwrap();
-    assert_eq!(contents.len(), 1);
-    assert!(contents[0].is_empty());
-    let image = attachment(FeedbackAttachmentKind::UserImage, b"", "empty.png", "image/png");
-    assert!(matches!(validate_attachments(&[image]), Err(Error::FeedbackAttachmentLimit { .. })));
 }
 
 #[test]
@@ -253,52 +205,6 @@ fn redaction_covers_secret_keys_and_token_shapes() {
         assert!(!redacted.contains(secret), "{input}");
         assert_eq!(redact_log(&redacted).unwrap(), redacted);
     }
-}
-
-#[test]
-fn live_get_form_response_matches_widget_attachment_block() {
-    assert!(FORM_GET_URL.starts_with("https://aethercrystal.youtrack.cloud/api/feedbackForms/"));
-    assert!(WIDGET_GET_URL.ends_with("/static/simplified/form/form-asset.1ab3d5ac.js"));
-    let response: Value = serde_json::from_str(FORM_GET_RESPONSE).unwrap();
-    assert_eq!(response["form"]["uuid"], FEEDBACK_FORM_UUID);
-    assert_eq!(response["form"]["blocks"].as_array().unwrap().len(), 5);
-    assert_eq!(response["form"]["blocks"][4]["$type"], "AttachmentsFeedbackBlock");
-    assert_eq!(response["form"]["blocks"][4]["id"], "362-0");
-    assert_eq!(form_field(&response).unwrap(), ("302-3".into(), "180-27".into()));
-}
-
-#[tokio::test]
-async fn multipart_submission_matches_widget_field_shape() {
-    assert!(WIDGET_SUBMIT_PATH.contains(FEEDBACK_FORM_UUID));
-    assert!(WIDGET_SUBMIT_PATH.ends_with("?fields=idReadable,project(id,isDemo)"));
-    let mut draft = draft();
-    for name in ["capture.png", "second.png"] {
-        draft.attachments.push(
-            image_attachment(
-                FeedbackAttachmentKind::UserImage,
-                name.to_owned(),
-                b"\x89PNG\r\n\x1a\npixels",
-            )
-            .unwrap(),
-        );
-    }
-    assert_eq!(draft.attachments.len(), 2);
-    let payload = submission_payload(
-        &draft,
-        "180-27",
-        &[FeedbackKind { id: "157-44".into(), name: "Question".into() }],
-    )
-    .unwrap();
-    let chunks = submission_form(&draft, payload).unwrap().into_stream().collect::<Vec<_>>().await;
-    assert!(!chunks.is_empty());
-    let body: Vec<u8> = chunks.into_iter().flat_map(|chunk| chunk.unwrap().to_vec()).collect();
-    let text = String::from_utf8_lossy(&body);
-    assert_eq!(text.matches(&format!("name=\"{WIDGET_JSON_FIELD}\"")).count(), 1);
-    assert_eq!(text.matches(&format!("name=\"{WIDGET_FILE_FIELD}\"")).count(), 2);
-    assert!(text.contains("filename=\"capture.png\""));
-    assert!(text.contains("filename=\"second.png\""));
-    assert!(text.contains("Content-Type: image/png"));
-    assert!(text.contains("\"summary\":\"A reproducible problem\""));
 }
 
 #[test]

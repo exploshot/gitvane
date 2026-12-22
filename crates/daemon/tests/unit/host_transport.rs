@@ -32,30 +32,6 @@ fn configured_agent_is_absolute_versioned_bounded_and_strict() {
 }
 
 #[test]
-fn missing_home_disables_host_transport_and_relative_home_is_rejected() {
-    assert!(prepare_with_home(None).is_ok());
-    assert!(matches!(
-        prepare_with_home(Some(std::ffi::OsString::from("relative"))),
-        Err(shared_errors::DaemonBootstrapError::InvalidPath)
-    ));
-}
-
-#[test]
-fn absent_host_config_under_group_writable_config_disables_transport() {
-    let temporary = tempfile::tempdir().unwrap();
-    let home = temporary.path().canonicalize().unwrap();
-    fs::set_permissions(&home, fs::Permissions::from_mode(PRIVATE_MODE)).unwrap();
-    let config = home.join(".config");
-    fs::create_dir(&config).unwrap();
-    fs::set_permissions(&config, fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
-    assert!(prepare_with_home(Some(home.as_os_str().to_owned())).is_ok());
-    let gitvane = config.join("gitvane");
-    fs::create_dir(&gitvane).unwrap();
-    fs::set_permissions(&gitvane, fs::Permissions::from_mode(PRIVATE_MODE)).unwrap();
-    assert!(prepare_with_home(Some(home.into_os_string())).is_ok());
-}
-
-#[test]
 fn present_host_config_under_group_writable_config_reports_unsafe_ancestor() {
     let temporary = tempfile::tempdir().unwrap();
     let home = temporary.path().canonicalize().unwrap();

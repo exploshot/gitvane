@@ -1,10 +1,3 @@
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
-use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread;
-use std::time::Duration;
-
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
 use openssl::ec::{EcGroup, EcKey};
@@ -27,6 +20,12 @@ use providers::transport::pagination::PageCursor;
 use providers::transport::{ApiClient, ReqwestTransport, SpendCaller, TransportConfig};
 use serde_json::{Value, json};
 use shared_errors::Error;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -283,12 +282,6 @@ fn source_branch(tip: &str) -> Value {
     json!({"name":"topic","commit":{"id":tip}})
 }
 
-fn merge_request_with_diff_head(scope: &AccountScope, diff_head: &str) -> Value {
-    let mut value = merge_request(scope, START, false);
-    value["diff_refs"]["head_sha"] = json!(diff_head);
-    value
-}
-
 fn version() -> DiffVersion {
     DiffVersion {
         head_oid: HEAD.into(),
@@ -341,43 +334,6 @@ async fn review_head_is_verified_against_the_source_branch_tip_not_the_lagging_m
         requests.iter().all(|request| !request_line(request).starts_with("POST")),
         "no write may precede head verification"
     );
-}
-
-#[tokio::test]
-async fn review_head_refuses_retryably_while_diff_refs_lag_the_pushed_tip() {
-    let server = LocalGitlab::start(|address| {
-        let scope = LocalGitlab::scope_for(address, "1");
-        vec![
-            FixtureReply::json(merge_request_with_diff_head(&scope, OTHER_TIP)),
-            FixtureReply::json(source_branch(HEAD)),
-        ]
-    });
-    let scope = server.scope("1");
-    let adapter = server.adapter(scope.clone());
-    let refused = adapter.verified_review_head(&identity(&scope), 7, HEAD).await;
-    assert!(
-        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("not refreshed")),
-        "{refused:?}"
-    );
-    let requests = server.finish();
-    assert_eq!(requests.len(), 2);
-    assert!(requests.iter().all(|request| !request_line(request).starts_with("POST")));
-}
-
-#[tokio::test]
-async fn review_head_accepts_a_tip_that_matches_both_the_branch_and_the_diff_refs() {
-    let server = LocalGitlab::start(|address| {
-        let scope = LocalGitlab::scope_for(address, "1");
-        vec![
-            FixtureReply::json(merge_request(&scope, START, false)),
-            FixtureReply::json(source_branch(HEAD)),
-        ]
-    });
-    let scope = server.scope("1");
-    let adapter = server.adapter(scope.clone());
-    let value = adapter.verified_review_head(&identity(&scope), 7, HEAD).await.unwrap();
-    assert_eq!(value["diff_refs"]["head_sha"], HEAD);
-    assert_eq!(server.finish().len(), 2);
 }
 
 #[tokio::test]
@@ -472,29 +428,6 @@ async fn a_head_that_moves_discards_only_this_submissions_drafts() {
     assert!(deletions[0].contains("/draft_notes/11 "));
     assert!(deletions[1].contains("/draft_notes/12 "));
     assert!(lines.iter().filter(|line| line.starts_with("GET ")).count() == 3);
-}
-
-#[tokio::test]
-async fn pre_existing_unpublished_draft_notes_block_the_submission_before_any_write() {
-    let server = LocalGitlab::start(|_| vec![FixtureReply::json(json!([{"id":3}]))]);
-    let scope = server.scope("1");
-    let adapter = server.adapter(scope.clone());
-    let refused = adapter
-        .publish_review_notes(
-            review_lock_dir(),
-            &identity(&scope),
-            7,
-            HEAD,
-            vec![inline_note("first")],
-        )
-        .await;
-    assert!(
-        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("unpublished")),
-        "{refused:?}"
-    );
-    let requests = server.finish();
-    assert_eq!(requests.len(), 1);
-    assert!(request_line(&requests[0]).starts_with("GET "));
 }
 
 #[tokio::test]

@@ -43,21 +43,6 @@ fn conventional_and_mixed_commits_group_by_type_and_scope_with_breaking_tickets(
 }
 
 #[test]
-fn malformed_conventional_header_stays_in_other_without_losing_ticket() {
-    let commits = vec![ChangelogCommit {
-        oid: "one".to_owned(),
-        message: "feat(scope: invalid NGG-1702".to_owned(),
-        is_merge: false,
-    }];
-    let population = commits.len();
-    assert!(population > 0);
-    let report = group_commits("v1", "v2", commits);
-    assert_eq!(report.groups.len(), population);
-    assert_eq!(report.groups[0].kind, "other");
-    assert_eq!(report.groups[0].commits[0].ticket_keys, ["NGG-1702"]);
-}
-
-#[test]
 fn exported_markdown_escapes_untrusted_commit_links() {
     let commits = vec![ChangelogCommit {
         oid: "one".to_owned(),

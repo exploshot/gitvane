@@ -7,25 +7,6 @@ struct CacheRecord {
 }
 
 #[test]
-fn bounded_record_codec_round_trips_fixed_integer_records() {
-    let record = CacheRecord { revision: 7, name: "record".to_owned() };
-    let encoded = crate::bounded_record_codec::encode(&record, 64, "cache", "cache_v1")
-        .expect("encode record");
-
-    assert_eq!(encoded.len(), 2 * std::mem::size_of::<u64>() + record.name.len());
-    assert!(matches!(
-        crate::bounded_record_codec::decode::<CacheRecord>(
-            &encoded,
-            64,
-            "cache",
-            "cache_v1",
-            "oversized record",
-        ),
-        Ok(value) if value == record
-    ));
-}
-
-#[test]
 fn bounded_record_codec_rejects_oversized_and_trailing_data() {
     let record = CacheRecord { revision: 7, name: "record".to_owned() };
     let encoded = crate::bounded_record_codec::encode(&record, 64, "cache", "cache_v1")

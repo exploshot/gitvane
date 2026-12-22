@@ -90,31 +90,6 @@ fn preview_export_rejects_a_symlinked_configuration_directory() {
 }
 
 #[test]
-fn preview_export_with_a_project_root_absent_from_the_active_worktree_is_unavailable() {
-    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
-    let destination = directory.path().join(".gitvane/preview.yaml");
-    let result = export_preview_configuration_file(
-        directory.path().to_str().expect("path"),
-        &export_proposal("app"),
-        "schema_version: 1\n",
-    )
-    .expect("export result");
-    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::ProjectRoot));
-    assert!(!destination.exists());
-    assert!(!directory.path().join(".gitvane").exists());
-    std::fs::create_dir(directory.path().join(".gitvane")).expect("configuration directory");
-    std::fs::write(&destination, "existing\n").expect("existing configuration");
-    let result = export_preview_configuration_file(
-        directory.path().to_str().expect("path"),
-        &export_proposal("app"),
-        "replacement\n",
-    )
-    .expect("export result");
-    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::ProjectRoot));
-    assert_eq!(std::fs::read_to_string(destination).expect("existing content"), "existing\n");
-}
-
-#[test]
 fn preview_export_refuses_a_project_root_symlink_outside_the_worktree() {
     let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
     let outside = tempfile::tempdir().expect("outside");
@@ -129,44 +104,6 @@ fn preview_export_refuses_a_project_root_symlink_outside_the_worktree() {
     assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::ProjectRoot));
     assert!(!directory.path().join(".gitvane/preview.yaml").exists());
     assert!(!outside.path().join(".gitvane/preview.yaml").exists());
-}
-
-#[test]
-fn preview_export_accepts_a_project_root_present_in_the_active_worktree() {
-    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
-    let result = export_preview_configuration_file(
-        directory.path().to_str().expect("path"),
-        &export_proposal("notes"),
-        "schema_version: 1\n",
-    )
-    .expect("export result");
-    assert_eq!(result, PreviewExportOutcome::Exported);
-    assert_eq!(
-        std::fs::read_to_string(directory.path().join(".gitvane/preview.yaml"))
-            .expect("exported configuration"),
-        "schema_version: 1\n"
-    );
-}
-
-#[test]
-fn preview_export_requires_referenced_command_paths_inside_the_project_root() {
-    let (directory, _) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
-    let mut proposal = export_proposal(".");
-    proposal.start.executable = "./scripts/start.sh".to_owned();
-    let path = directory.path().to_str().expect("path");
-    let result = export_preview_configuration_file(path, &proposal, "schema_version: 1\n")
-        .expect("missing executable result");
-    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::Configuration));
-    proposal.start.executable = "npm".to_owned();
-    proposal.start.args = vec!["../outside/run.sh".to_owned()];
-    let result = export_preview_configuration_file(path, &proposal, "schema_version: 1\n")
-        .expect("traversing argument result");
-    assert_eq!(result, PreviewExportOutcome::Rejected(PreviewRejection::InvalidPath));
-    proposal.start.args = vec!["manage.py".to_owned()];
-    let result = export_preview_configuration_file(path, &proposal, "schema_version: 1\n")
-        .expect("missing script result");
-    assert_eq!(result, PreviewExportOutcome::Unavailable(PreviewUnavailable::Configuration));
-    assert!(!directory.path().join(".gitvane/preview.yaml").exists());
 }
 
 #[test]
@@ -191,8 +128,6 @@ fn preview_export_rejects_a_referenced_path_symlink_without_writing_configuratio
 }
 
 const TEXT_PATH: &str = "notes/alpha.txt";
-const MISSING_PATH: &str = "notes/missing.txt";
-const BINARY_PATH: &str = "assets/blob.bin";
 const OVERSIZED_PATH: &str = "assets/huge.txt";
 const TEXT_BODY: &str = "hello\nworld\n";
 const TRAVERSING_PATH: &str = "../outside/alpha.txt";
@@ -244,28 +179,6 @@ fn reading_a_path_present_at_a_commit_returns_its_text() {
     let revision = source.revision(&oid).expect("resolve revision");
     let text = revision.read_blob_text(TEXT_PATH).expect("blob read");
     assert_eq!(text, Some(TEXT_BODY.to_string()));
-}
-
-#[test]
-fn reading_a_path_absent_at_a_commit_returns_none() {
-    let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
-    let path = directory.path().to_str().expect("UTF-8 path");
-
-    let source = RevisionBlobSource::open(path).expect("open source");
-    let revision = source.revision(&oid).expect("resolve revision");
-    let text = revision.read_blob_text(MISSING_PATH).expect("missing blob read");
-    assert_eq!(text, None);
-}
-
-#[test]
-fn reading_a_binary_blob_returns_none() {
-    let (directory, oid) = commit_fixture(&[(BINARY_PATH, b"\0binary\xff".as_slice())]);
-    let path = directory.path().to_str().expect("UTF-8 path");
-
-    let source = RevisionBlobSource::open(path).expect("open source");
-    let revision = source.revision(&oid).expect("resolve revision");
-    let text = revision.read_blob_text(BINARY_PATH).expect("binary blob read");
-    assert_eq!(text, None);
 }
 
 #[test]

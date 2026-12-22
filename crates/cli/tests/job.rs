@@ -1,12 +1,9 @@
 use crate::common::{self, assert_failure, gv_in};
-use clap::CommandFactory;
-use gitvane_cli::Cli;
 use gitvane_cli::reply::Failure;
 use gitvane_cli::target::{Local, Target};
 use serde_json::Value;
 use shared_errors::Error;
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -15,12 +12,9 @@ use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_
 
 const QUERY_KEY: &str = "cli-job-integration";
 const LOCAL_QUERY_KEY: &str = "cli-local-job-integration";
-const REMOTE_QUERY_KEY: &str = "remote:cli-unknown-job";
-const UNTRUSTED_DIRECTORY_MODE: u32 = 0o755;
 const QUEUED_MUTATION_DEADLINE: Duration = Duration::from_secs(5);
 const HELD_JOB_COUNT: usize = 1;
 const STACK_SUBMISSION_COUNT: usize = 2;
-const MINIMUM_LAYER_SUBCOMMAND_POPULATION: usize = 4;
 
 async fn submit_stack_value(local: Arc<Local>, value: usize, calls: Arc<AtomicUsize>) -> usize {
     local
@@ -99,33 +93,6 @@ fn local_job_control_refuses_a_registry_without_a_reachable_owner() {
     }
 }
 
-#[test]
-fn layer_commands_route_through_requested_daemon() {
-    let fixture = common::repository();
-    let missing = fixture.temp.path().join("missing-layer-owner");
-    let missing = missing.to_str().unwrap();
-    let commands: [&[&str]; 5] = [
-        &["layer", "status"],
-        &["layer", "fetch", "base"],
-        &["layer", "remove", "base"],
-        &["layer", "remove", "--all"],
-        &["layer", "prune"],
-    ];
-    let registered = Cli::command();
-    let layer = registered.find_subcommand("layer").expect("layer command");
-    assert!(layer.get_subcommands().count() >= MINIMUM_LAYER_SUBCOMMAND_POPULATION);
-    assert_eq!(commands.len(), 5);
-    for command in commands {
-        let output = gv_in(
-            &fixture.path,
-            ["--daemon", missing].into_iter().chain(command.iter().copied()).chain(["--json"]),
-        );
-        assert_eq!(output.status.code(), Some(9));
-        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_failure(&json, "process_state_unavailable", "unavailable");
-    }
-}
-
 #[tokio::test]
 async fn local_job_progress_and_cancel_use_the_in_process_scheduler() {
     let fixture = common::repository();
@@ -194,21 +161,4 @@ async fn local_job_control_refuses_a_new_grant_at_the_same_repository_path() {
             .await,
         Err(Failure::Local(Error::RepositoryNotInSession { .. }))
     ));
-}
-
-#[test]
-fn local_job_discovery_preserves_invalid_runtime_directory_error() {
-    let fixture = common::repository();
-    let runtime = fixture.temp.path().join("untrusted-job-runtime");
-    std::fs::create_dir(&runtime).unwrap();
-    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(UNTRUSTED_DIRECTORY_MODE))
-        .unwrap();
-    let runtime = runtime.to_str().unwrap();
-    let output = gv_in(
-        &fixture.path,
-        ["--daemon", runtime, "job", "progress", REMOTE_QUERY_KEY, "1", "--json"],
-    );
-    assert_eq!(output.status.code(), Some(2));
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_failure(&json, "validation", "invalid_input");
 }

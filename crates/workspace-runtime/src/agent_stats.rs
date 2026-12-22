@@ -4,7 +4,6 @@ use std::path::Path;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, RunKind, RunState, validate_agent_run_repository_path,
-    validate_repository_id,
 };
 use shared_types::repository_insights::{
     AgentRunUsage, AgentTypeRunStats, RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome,
@@ -136,18 +135,6 @@ impl StatsAccumulator {
                 .collect(),
         }
     }
-}
-
-pub fn aggregate_agent_runs(
-    repository_id: String,
-    runs: impl IntoIterator<Item = AgentRun>,
-) -> Result<RepositoryAgentRunStats> {
-    validate_repository_id(&repository_id)?;
-    let mut stats = StatsAccumulator::new(repository_id);
-    for run in runs {
-        stats.observe(run, None)?;
-    }
-    Ok(stats.finish())
 }
 
 pub async fn repository_agent_run_stats(

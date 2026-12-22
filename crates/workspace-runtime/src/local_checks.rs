@@ -564,25 +564,6 @@ pub async fn run_review_check_suite_contained_with_gate(
     .await
 }
 
-pub fn unavailable_review_check_suite(
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    validate_review_definitions(pr_id, head_oid, &definitions)?;
-    let started_at = timestamp()?;
-    let mut results = Vec::with_capacity(BUILTIN_LOCAL_CHECK_RESULTS + definitions.len());
-    for ecosystem in DEPENDENCY_ECOSYSTEMS {
-        let (dependency_name, lint_name, _) = review_check_names(ecosystem);
-        results.push(unavailable(dependency_name, REVIEW_SOURCE_UNAVAILABLE));
-        results.push(unavailable(lint_name, REVIEW_SOURCE_UNAVAILABLE));
-    }
-    for definition in definitions {
-        results.push(unavailable(&definition.name, REVIEW_SOURCE_UNAVAILABLE));
-    }
-    Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
-}
-
 pub async fn run_review_check_suite_with_sources(
     repo_path: &str,
     pr_id: &str,

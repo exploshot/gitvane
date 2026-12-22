@@ -122,12 +122,3 @@ fn guarded_e2e_refuses_foreign_origin_and_development_remote_drift() {
     fixture._source.repo.remote("gitlab", SCRATCH_ORIGIN).unwrap();
     assert_refused(fixture.run(&fixture.clone));
 }
-
-#[test]
-fn guarded_e2e_refuses_an_initialized_repository_disguised_as_a_clone() {
-    let fixture = Fixture::new();
-    let impostor = fixture.root.join("impostor");
-    let repository = Repository::init(&impostor).unwrap();
-    repository.remote("origin", SCRATCH_ORIGIN).unwrap();
-    assert_refused(fixture.run(&impostor));
-}

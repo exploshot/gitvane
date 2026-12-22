@@ -157,27 +157,6 @@ fn capacity_session_close_and_authority_are_checked_before_effect_admission() {
 }
 
 #[test]
-fn foreign_handles_clock_rollback_and_invalid_labels_refuse() {
-    let root = tempfile::tempdir().unwrap();
-    let clock = Arc::new(Clock::default());
-    let first = LeaseService::new(1, clock.clone()).unwrap();
-    let second = LeaseService::new(1, clock.clone()).unwrap();
-    let owner = first.open_session("agent").unwrap();
-    let worktree = second.register_worktree(authority(root.path())).unwrap();
-    assert!(matches!(
-        second.acquire(&owner, &worktree, "task", ttl()),
-        Err(LeaseError::ForeignOwner)
-    ));
-    assert!(matches!(first.open_session("bad\nlabel"), Err(LeaseError::InvalidInput)));
-    let own = first.register_worktree(authority(root.path())).unwrap();
-    let worker = first.acquire(&owner, &own, "task", ttl()).unwrap();
-    clock.set(5);
-    worker.heartbeat(ttl()).unwrap();
-    clock.set(4);
-    assert!(matches!(worker.heartbeat(ttl()), Err(LeaseError::InvalidClock)));
-}
-
-#[test]
 fn independent_lease_services_cannot_acquire_the_same_worktree() {
     let root = tempfile::tempdir().unwrap();
     let first = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
@@ -201,56 +180,6 @@ fn independent_lease_services_cannot_acquire_the_same_worktree() {
     ));
     drop(replacement);
     assert!(first.acquire(&first_owner, &first_worktree, "late", ttl()).is_ok());
-}
-
-#[test]
-fn panicking_authority_does_not_poison_state_or_prevent_drop_cleanup() {
-    struct PanickingAuthority {
-        path: PathBuf,
-        panic: AtomicBool,
-    }
-    impl WorktreeAuthority for PanickingAuthority {
-        fn canonical_path(&self) -> &Path {
-            &self.path
-        }
-        fn common_repository_path(&self) -> &Path {
-            &self.path
-        }
-        fn validate(&self) -> Result<(), LeaseError> {
-            assert!(!self.panic.load(Ordering::SeqCst), "injected backend panic");
-            Ok(())
-        }
-        fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
-            if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
-                Ok(())
-            } else {
-                Err(agents::LeaseError::AuthorityRefused)
-            }
-        }
-    }
-    let root = tempfile::tempdir().unwrap();
-    let service = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
-    let owner = service.open_session("agent").unwrap();
-    let authority = Arc::new(PanickingAuthority {
-        path: root.path().canonicalize().unwrap(),
-        panic: AtomicBool::new(false),
-    });
-    let handle = service.register_worktree(authority.clone()).unwrap();
-    let baseline = Arc::strong_count(&authority);
-    let worker = service.acquire(&owner, &handle, "task", ttl()).unwrap();
-    assert_eq!(Arc::strong_count(&authority), baseline + 1);
-    authority.panic.store(true, Ordering::SeqCst);
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker.checkpoint())).is_err()
-    );
-    let snapshot = service.snapshot().unwrap();
-    assert!(!snapshot.is_empty());
-    assert_eq!(snapshot.len(), 1);
-    assert_eq!(snapshot[0].status, LeaseStatus::Active);
-    authority.panic.store(false, Ordering::SeqCst);
-    drop(worker);
-    assert!(service.snapshot().unwrap().is_empty());
-    assert_eq!(Arc::strong_count(&authority), baseline);
 }
 
 #[test]

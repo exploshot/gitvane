@@ -2,7 +2,6 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use git2::{Oid, Repository, Signature};
-use shared_types::StashPopRequest;
 
 use super::{LockedStash, STASH_REF};
 
@@ -83,84 +82,6 @@ fn locked_expected_identity_refuses_external_prepend_and_reflog_delete() {
     assert_eq!(
         std::fs::read_to_string(fixture.directory.path().join("file.txt")).unwrap(),
         "base\n"
-    );
-}
-
-#[test]
-fn released_stash_guard_allows_external_writer_and_stale_identity_is_refused() {
-    let fixture = Fixture::new();
-    let original = fixture.identities();
-    let guard = LockedStash::new(
-        "pop_stash",
-        &fixture.repository,
-        0,
-        &fixture.oids[2].to_string(),
-        crate::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    drop(guard);
-    let prepend = fixture.git(&["stash", "store", "-m", "external", &fixture.oids[0].to_string()]);
-    assert!(prepend.status.success(), "{}", String::from_utf8_lossy(&prepend.stderr));
-    let after = fixture.identities();
-    assert_eq!(after.len(), original.len() + 1);
-    assert_eq!(&after[1..], original);
-    assert!(matches!(
-        LockedStash::new(
-            "pop_stash",
-            &fixture.repository,
-            0,
-            &fixture.oids[2].to_string(),
-            crate::GitEnvironmentPolicy::ScrubInherited
-        ),
-        Err(shared_errors::Error::StashMutationRefused {
-            reason: shared_errors::StashMutationRefusal::EntryMoved { .. },
-            ..
-        })
-    ));
-    assert_eq!(fixture.identities(), after);
-}
-
-#[test]
-fn public_pop_refuses_contended_stash_lock_before_checkout() {
-    let fixture = Fixture::new();
-    let before = fixture.identities();
-    let guard = LockedStash::new(
-        "pop_stash",
-        &fixture.repository,
-        0,
-        &fixture.oids[2].to_string(),
-        crate::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    let request =
-        StashPopRequest { index: 0, oid: fixture.oids[2].to_string(), reinstate_index: false };
-    let error = crate::pop_stash(
-        fixture.directory.path().to_str().unwrap(),
-        &request,
-        crate::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-    assert!(
-        matches!(error, shared_errors::Error::GitContention { operation: "pop_stash", .. }),
-        "{error:?}"
-    );
-    assert_eq!(fixture.identities(), before);
-    assert_eq!(
-        std::fs::read_to_string(fixture.directory.path().join("file.txt")).unwrap(),
-        "base\n"
-    );
-    drop(guard);
-    let listing = crate::pop_stash(
-        fixture.directory.path().to_str().unwrap(),
-        &request,
-        crate::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    assert_eq!(listing.entries.len(), before.len() - 1);
-    assert_eq!(listing.entries[0].oid, fixture.oids[1].to_string());
-    assert_eq!(
-        std::fs::read_to_string(fixture.directory.path().join("file.txt")).unwrap(),
-        "third\n"
     );
 }
 

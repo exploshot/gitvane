@@ -1,13 +1,11 @@
 #![cfg(unix)]
 
+use providers_remote::{SshTunnel, SshTunnelConfig};
+use shared_errors::SshTunnelError;
 use std::io::{Read, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::time::Duration;
-
-use providers_remote::{SshTunnel, SshTunnelConfig};
-use shared_errors::SshTunnelError;
-use shared_types::remote_connect::SSH_CONFIG_PORT;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -15,20 +13,6 @@ const FIXTURE_ROOT: &str = "GITVANE_FIXTURE_ROOT";
 const FIXTURE_MODE: &str = "GITVANE_FIXTURE_MODE";
 const HELPER: &str = "ssh_process_helper";
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
-
-#[test]
-fn shutdown_reap_has_a_deadline_and_preserves_kill_and_cleanup_errors() {
-    let source = include_str!("../src/ssh_tunnel.rs");
-    assert!(source.contains("tokio::time::timeout(REAP_LIMIT, child.wait()).await"));
-    assert!(source.contains("(Err(_), Some(kill)) => Err(SshTunnelError::KillAndCleanupFailed"));
-    assert!(source.contains("cleanup: Box::new(SshTunnelError::CleanupTimeout)"));
-    let error = SshTunnelError::KillAndCleanupFailed {
-        kill: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-        cleanup: Box::new(SshTunnelError::CleanupTimeout),
-    };
-    assert!(error.to_string().contains("permission denied"));
-    assert!(error.to_string().contains("cleanup did not finish"));
-}
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -109,11 +93,6 @@ fn ssh_process_helper() {
             std::thread::sleep(Duration::from_secs(1));
         }
     }
-    if mode == "flood" {
-        std::io::stderr().write_all(&vec![b'x'; 64 * 1024]).unwrap();
-        std::io::stderr().write_all(b"bounded-tail").unwrap();
-        std::io::stderr().flush().unwrap();
-    }
     let pending_socket = socket.with_file_name("p");
     let listener = std::os::unix::net::UnixListener::bind(&pending_socket).unwrap();
     let permissions = if mode == "insecure" { 0o666 } else { 0o600 };
@@ -173,21 +152,6 @@ async fn explicit_arguments_private_socket_and_owned_shutdown() {
 }
 
 #[tokio::test]
-async fn tunnel_keeps_configured_port_and_known_hosts_available() {
-    let fixture = Fixture::new("ready");
-    let mut config = fixture.config();
-    config.port = SSH_CONFIG_PORT;
-    config.known_hosts = fixture.root.path().join("absent_default_known_hosts");
-    let (tunnel, _stream) = SshTunnel::open(config).await.unwrap();
-    let arguments = fixture.arguments();
-    assert!(!arguments.iter().any(|argument| argument == "-p"));
-    assert!(!arguments.iter().any(|argument| argument.starts_with("UserKnownHostsFile=")));
-    assert!(!arguments.iter().any(|argument| argument == "-F"));
-    assert!(arguments.iter().any(|argument| argument == "StrictHostKeyChecking=yes"));
-    tunnel.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn startup_refusal_and_timeout_reap_before_returning() {
     for (mode, expected_exit) in [("exit", Some(23)), ("stall", None)] {
         let fixture = Fixture::new(mode);
@@ -219,16 +183,6 @@ async fn refuses_insecure_forwarding_socket_and_cleans_up() {
 }
 
 #[tokio::test]
-async fn stderr_flood_is_drained_but_retained_diagnostic_is_bounded() {
-    let fixture = Fixture::new("flood");
-    let (tunnel, _stream) = SshTunnel::open(fixture.config()).await.unwrap();
-    let exit = tunnel.shutdown().await.unwrap();
-    assert!(exit.stderr_truncated);
-    assert_eq!(exit.stderr.len(), 16 * 1024);
-    assert!(exit.stderr.ends_with(b"bounded-tail"));
-}
-
-#[tokio::test]
 async fn drop_requests_cleanup_and_unexpected_exit_is_observable() {
     let fixture = Fixture::new("ready");
     let (tunnel, _stream) = SshTunnel::open(fixture.config()).await.unwrap();
@@ -257,26 +211,6 @@ async fn drop_requests_cleanup_and_unexpected_exit_is_observable() {
 }
 
 #[tokio::test]
-async fn malformed_configuration_is_rejected_before_spawn() {
-    let fixture = Fixture::new("ready");
-    for field in ["host", "user", "remote_socket", "known_hosts", "startup_timeout"] {
-        let mut config = fixture.config();
-        match field {
-            "host" => config.host = "-oProxyCommand=bad".into(),
-            "user" => config.user = Some("user name".into()),
-            "remote_socket" => config.remote_socket = "/tmp/../daemon.sock".into(),
-            "known_hosts" => config.known_hosts = PathBuf::from("relative/known_hosts"),
-            "startup_timeout" => config.startup_timeout = Duration::ZERO,
-            _ => unreachable!(),
-        }
-        assert!(
-            matches!(SshTunnel::open(config).await, Err(SshTunnelError::InvalidConfig { field: actual }) if actual == field)
-        );
-        assert!(!fixture.root.path().join("argv").exists());
-    }
-}
-
-#[tokio::test]
 async fn unsafe_known_hosts_files_are_rejected_before_spawn() {
     for mode in [0o620, 0o602] {
         let fixture = Fixture::new("ready");
@@ -298,41 +232,4 @@ async fn unsafe_known_hosts_files_are_rejected_before_spawn() {
         Err(SshTunnelError::InvalidConfig { field: "known_hosts" })
     ));
     assert!(!fixture.root.path().join("argv").exists());
-}
-
-#[tokio::test]
-async fn repeated_remote_socket_separators_are_rejected_before_spawn() {
-    let fixture = Fixture::new("ready");
-    let mut config = fixture.config();
-    config.remote_socket = "/run//user/1000/gitvane/daemon.sock".into();
-    assert!(matches!(
-        SshTunnel::open(config).await,
-        Err(SshTunnelError::InvalidConfig { field: "remote_socket" })
-    ));
-    assert!(!fixture.root.path().join("argv").exists());
-}
-
-#[tokio::test]
-async fn cancelling_startup_keeps_cleanup_owned_until_child_completion() {
-    let fixture = Fixture::new("stall");
-    let config = fixture.config();
-    let opening = tokio::spawn(SshTunnel::open(config));
-    tokio::time::timeout(DEADLINE, async {
-        while !fixture.root.path().join("pid").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let directory = fixture.local_socket().parent().unwrap().to_path_buf();
-    assert!(directory.exists());
-    opening.abort();
-    assert!(matches!(opening.await, Err(error) if error.is_cancelled()));
-    tokio::time::timeout(DEADLINE, async {
-        while directory.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
 }

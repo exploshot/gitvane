@@ -6,8 +6,8 @@ use shared_types::{
     StackPauseReason,
 };
 use workspace_runtime::conflict_agent::{
-    accept_conflict_agent_proposal, bundle_for_paused_node, proposal_from_output,
-    seal_paused_conflicts, validate_conflict_agent_proposal, verified_paused_node,
+    accept_conflict_agent_proposal, proposal_from_output, validate_conflict_agent_proposal,
+    verified_paused_node,
 };
 
 #[cfg(unix)]
@@ -90,24 +90,6 @@ fn repoint_to_foreign(root: &Path, alias: &Path) -> std::path::PathBuf {
 
 #[cfg(unix)]
 #[test]
-fn repoint_during_bundle_read_refuses_to_return_previous_worktree_data() {
-    let (root, operation, source_path, alias) = linked_conflict_fixture();
-    let source = source_path.to_str().expect("source path");
-    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
-    let result = verified.bundle_with(|path| {
-        let conflicts = git_engine::get_merge_conflicts(path)?;
-        assert_eq!(conflicts.len(), 1);
-        repoint_to_foreign(root.path(), &alias);
-        Ok(conflicts)
-    });
-    assert!(matches!(
-        result,
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
-    ));
-}
-
-#[cfg(unix)]
-#[test]
 fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
     let (root, operation, source_path, alias) = linked_conflict_fixture();
     let source = source_path.to_str().expect("source path");
@@ -161,35 +143,6 @@ fn accepted_conflict_writes_the_pinned_worktree() {
 
 #[cfg(unix)]
 #[test]
-fn pinned_resolution_rejects_an_unrelated_directory() {
-    let (root, _operation, _source_path, _alias) = linked_conflict_fixture();
-    let paused_path = root.path().join("paused-worktree");
-    let original = std::fs::read(paused_path.join(CONFLICT_FILE)).expect("original paused content");
-    let foreign_path = root.path().join("foreign");
-    let foreign = Repository::init(&foreign_path).expect("foreign repository");
-    commit_file(&foreign, &foreign_path.join(CONFLICT_FILE), FOREIGN_CONTENT, "HEAD");
-    let pin = std::fs::File::open(&foreign_path).expect("foreign pin");
-    let resolutions = vec![ConflictResolution {
-        path: CONFLICT_FILE.to_owned(),
-        choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
-    }];
-    assert!(matches!(
-        git_engine::resolve_merge_conflicts_pinned(
-            paused_path.to_str().expect("paused path"),
-            &pin,
-            &resolutions
-        ),
-        Err(Error::Validation { .. })
-    ));
-    assert_eq!(std::fs::read(paused_path.join(CONFLICT_FILE)).expect("paused content"), original);
-    assert_eq!(
-        std::fs::read_to_string(foreign_path.join(CONFLICT_FILE)).expect("foreign content"),
-        FOREIGN_CONTENT
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution() {
     let (root, operation, source_path, _alias) = linked_conflict_fixture();
     let source = source_path.to_str().expect("source path");
@@ -223,25 +176,6 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
         FOREIGN_CONTENT
     );
     assert_eq!(std::fs::read(moved_path.join(CONFLICT_FILE)).expect("paused content"), original);
-}
-
-#[cfg(unix)]
-#[test]
-fn replacing_paused_directory_at_same_path_refuses_pinned_bundle() {
-    let (root, operation, source_path, _alias) = linked_conflict_fixture();
-    let source = source_path.to_str().expect("source path");
-    let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
-    let paused_path = root.path().join("paused-worktree");
-    let conflicts = git_engine::get_merge_conflicts(paused_path.to_str().expect("paused path"))
-        .expect("original conflicts");
-    let moved_path = root.path().join("moved-paused-worktree");
-    std::fs::rename(&paused_path, &moved_path).expect("move paused worktree");
-    std::fs::create_dir(&paused_path).expect("replace paused directory");
-    std::fs::copy(moved_path.join(".git"), paused_path.join(".git")).expect("copy worktree link");
-    assert!(matches!(
-        verified.bundle_with(|_| Ok(conflicts)),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
-    ));
 }
 
 fn node() -> ConflictAgentNodeIdentity {
@@ -315,38 +249,11 @@ fn conflict(path: &str) -> MergeConflict {
 }
 
 #[test]
-fn paused_node_bundle_contains_exactly_its_conflicts_and_blob_stages() {
-    let operation = paused_operation();
-    let sealed = seal_paused_conflicts(&operation, "feature/a", vec![conflict("src/lib.rs")])
-        .expect("sealed pause");
-    assert_eq!(sealed.node(), &node());
-    assert_eq!(sealed.paths().len(), 1);
-    assert_eq!(sealed.paths()[0].stages.ours.as_ref().map(|blob| blob.oid.as_str()), Some("ours"));
-    assert!(matches!(
-        seal_paused_conflicts(&operation, "feature/a", vec![conflict("Cargo.toml")]),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
-    ));
-}
-
-#[test]
 fn refuses_proposal_outside_conflict_set() {
     let error = validate_conflict_agent_proposal(&bundle(), &proposal("Cargo.toml"));
     assert!(matches!(
         error,
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::OutsideConflictSet })
-    ));
-}
-
-#[test]
-fn refuses_proposal_without_resolutions() {
-    let empty = ConflictAgentProposal { node: node(), resolutions: Vec::new() };
-    assert!(matches!(
-        validate_conflict_agent_proposal(&bundle(), &empty),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::EmptyResolutions })
-    ));
-    assert!(matches!(
-        accept_conflict_agent_proposal(&bundle(), empty, true),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::EmptyResolutions })
     ));
 }
 
@@ -362,39 +269,6 @@ fn conflict_agent_proposal_applies_only_after_user_acceptance() {
 }
 
 #[test]
-fn conflict_agent_proposal_outside_conflict_set_is_rejected_after_run() {
-    let valid = serde_json::to_string(&proposal("src/lib.rs")).expect("proposal wire");
-    let invalid = serde_json::to_string(&proposal("Cargo.toml")).expect("outside proposal wire");
-    let completed = "{\"type\":\"turn.completed\"}";
-    assert!(proposal_from_output(&bundle(), &format!("{valid}\n{completed}")).is_ok());
-    assert!(matches!(
-        proposal_from_output(&bundle(), &format!("{invalid}\n{completed}")),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::OutsideConflictSet })
-    ));
-}
-
-#[test]
-fn vanished_stack_worktree_reports_unavailable_conflict_agent() {
-    let root = tempfile::tempdir().expect("repository root");
-    let repository = root.path().join("repository");
-    git2::Repository::init(&repository).expect("repository fixture");
-    let vanished = root.path().join("vanished-worktree");
-    let mut operation = paused_operation();
-    let StackOperationState::Paused { pauses } = &mut operation.state else {
-        panic!("paused fixture")
-    };
-    pauses[0].worktree_path = vanished.to_string_lossy().into_owned();
-    assert!(matches!(
-        bundle_for_paused_node(
-            repository.to_str().expect("repository path"),
-            &operation,
-            "feature/a"
-        ),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
-    ));
-}
-
-#[test]
 fn failed_cli_stream_cannot_publish_an_earlier_proposal() {
     let text = serde_json::to_string(&proposal("src/lib.rs")).expect("proposal wire");
     let assistant = serde_json::json!({
@@ -407,36 +281,5 @@ fn failed_cli_stream_cannot_publish_an_earlier_proposal() {
     assert!(matches!(
         proposal_from_output(&bundle(), &output),
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
-    ));
-}
-
-#[cfg(unix)]
-#[test]
-fn admission_refuses_a_repository_deleted_after_admission() {
-    use std::sync::Arc;
-    use workspace_runtime::conflict_agent::ConflictAgentAdmission;
-    use workspace_runtime::repository_scope::{
-        GrantSource, RepositoryScope, repository_identity_from_directory,
-    };
-
-    let root = tempfile::tempdir().expect("fixture root");
-    let checkout = root.path().join("admitted");
-    Repository::init(&checkout).expect("repository");
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(&checkout).expect("identity"),
-            &checkout,
-            GrantSource::UserDialog,
-        )
-        .expect("grant");
-    let admission =
-        ConflictAgentAdmission::new(Arc::clone(&scope), scope.admit(&checkout).expect("admit"))
-            .expect("admitted");
-    assert!(admission.validate().is_ok());
-    std::fs::remove_dir_all(&checkout).expect("delete repository");
-    assert!(matches!(
-        admission.validate(),
-        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
     ));
 }

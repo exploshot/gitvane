@@ -11,10 +11,8 @@ use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput,
     ConnectedDeployment, DaemonArtifactCatalog, DaemonDeploymentConsent, OwnedRemoteConnection,
     REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact,
-    ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig,
-    SshStagingConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
-    daemon_artifact_unavailability, daemon_deployment_consent_request,
-    discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
+    SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact, daemon_artifact_unavailability, daemon_deployment_consent_request,
     stage_remote_resources,
 };
 use shared_errors::{
@@ -204,58 +202,11 @@ pub fn consented_transport(inputs: ConsentedTransportInputs) -> ConsentedTranspo
     ConsentedTransport { consent, config }
 }
 
-pub async fn provision_remote_resources(
-    config: &RemoteTransportConfig,
-    intent: &RemoteConnectIntent,
-    connected_destination: &RemoteDeploymentTarget,
-    observer: Option<&ResourceStagedObserver>,
-) -> Result<ResourceBundleStatus, RemoteConnectError> {
-    let resource_dir = match &config.resource_dir {
-        Some(directory) => directory.clone(),
-        None => return Ok(ResourceBundleStatus::Missing),
-    };
-    let ssh = config.resolve()?;
-    let target = RemoteDeploymentTarget::new(
-        intent.host().to_owned(),
-        intent.user().map(str::to_owned),
-        intent.port(),
-    )?;
-    let ssh_binary = ssh.ssh_binary.clone();
-    let resolution_target = target.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
-    })
-    .await
-    .map_err(|_| RemoteConnectError::SupervisorStopped)??;
-    if &resolved != connected_destination {
-        return Err(RemoteConnectError::InvalidCatalog);
-    }
-    let capabilities = discover_ssh_host_for_consent(
-        &target,
-        &resolved,
-        ssh.ssh_binary.clone(),
-        ssh.known_hosts.clone(),
-        &[],
-    )
-    .await?;
-    let artifact =
-        select_daemon_artifact(&ssh.artifacts, &ssh.rejected_artifacts, capabilities.target())?;
-    let bundle_target = capabilities.target();
-    let resources = tokio::task::spawn_blocking(move || {
-        VerifiedResourceBundle::inspect(&resource_dir, bundle_target)
-    })
-    .await
-    .map_err(|_| RemoteConnectError::SupervisorStopped)?;
-    let deployment = ConnectedDeployment { capabilities, artifact, resources };
-    stage_deployment_resources(ssh, intent, connected_destination, deployment, observer).await
-}
-
 async fn stage_deployment_resources(
     ssh: SshConnectConfig,
     intent: &RemoteConnectIntent,
     connected_destination: &RemoteDeploymentTarget,
     deployment: ConnectedDeployment,
-    observer: Option<&ResourceStagedObserver>,
 ) -> Result<ResourceBundleStatus, RemoteConnectError> {
     let ConnectedDeployment { capabilities, artifact, resources } = deployment;
     let bundle = match resources {
@@ -284,7 +235,7 @@ async fn stage_deployment_resources(
         pinned_proxy_command: connected_destination.proxy_command().map(str::to_owned),
         pinned_proxy_jump: connected_destination.proxy_jump().map(str::to_owned),
     };
-    stage_remote_resources(staging, capabilities, artifact, bundle, &consent, observer).await?;
+    stage_remote_resources(staging, capabilities, artifact, bundle, &consent, None).await?;
     Ok(ResourceBundleStatus::Available)
 }
 
@@ -550,7 +501,6 @@ pub async fn connect_headless_staged(
             &intent,
             connection.connected_destination(),
             deployment,
-            None,
         )
         .await
     }

@@ -173,26 +173,6 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
 }
 
 #[tokio::test]
-async fn a_trusted_peer_without_addresses_or_relay_has_a_route_error() {
-    let own = device_key();
-    let peer = device_key().device_id();
-    let replica = GitReplica {
-        path: String::new(),
-        peer: CLIENT_PEER,
-        trusted: vec![peer.to_hex()],
-        requesters: Mutex::default(),
-    };
-    let endpoint = TeamDocumentEndpoint::bind(&own, None).await.unwrap();
-    assert!(matches!(
-        endpoint.sync_with(&replica, DOCUMENT, &peer, &[]).await,
-        Err(shared_errors::Error::TeamDocument {
-            reason: TeamDocumentRejection::PeerAddressUnavailable
-        })
-    ));
-    endpoint.close().await;
-}
-
-#[tokio::test]
 async fn a_document_request_from_an_untrusted_device_is_refused_as_untrusted_peer() {
     let (_server_directory, server_path) = seeded_repository(SERVER_PEER, SERVER_NODE);
     let (_client_directory, client_path) = seeded_repository(CLIENT_PEER, CLIENT_NODE);

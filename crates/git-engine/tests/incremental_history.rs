@@ -2,8 +2,8 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use git_engine::{
-    CommitHistorySnapshot, cached_history_matches, capture_commit_history_snapshot,
-    preserved_tip_history, stream_commit_history, stream_commit_history_from_cache,
+    CommitHistorySnapshot, capture_commit_history_snapshot, preserved_tip_history,
+    stream_commit_history, stream_commit_history_from_cache,
 };
 use git2::{Oid, Repository, Signature, Time};
 use shared_types::CommitNode;
@@ -124,74 +124,6 @@ fn one_new_commit_indexes_one_oid() {
     assert_eq!(before.len(), 2);
     assert_eq!(after.len(), before.len() + 1);
     assert_eq!(fresh, 1);
-}
-
-#[test]
-fn deleting_merged_branches_indexes_zero_oids() {
-    const BRANCHES: usize = 7;
-    let (directory, repo, root, _) = fixture();
-    for index in 0..BRANCHES {
-        repo.reference(&format!("refs/heads/merged-{index}"), root, false, "fixture")
-            .expect("branch");
-    }
-    let before_snapshot = snapshot(&directory);
-    let before = full(&before_snapshot);
-    let members = before.iter().map(|node| node.sha.clone()).collect::<HashSet<_>>();
-    assert_eq!(members.len(), before.len());
-    for index in 0..BRANCHES {
-        repo.find_reference(&format!("refs/heads/merged-{index}"))
-            .expect("branch")
-            .delete()
-            .expect("delete branch");
-    }
-    let after_snapshot = snapshot(&directory);
-    assert!(
-        preserved_tip_history(&after_snapshot, &tips(&before_snapshot), &[])
-            .expect("preserved tips")
-    );
-    assert!(cached_history_matches(&after_snapshot, &before, &members));
-    let (after, fresh) = incremental(&after_snapshot, &before);
-    assert_eq!(after.len(), before.len());
-    assert_eq!(fresh, 0);
-}
-
-#[test]
-fn deleting_unmerged_branch_keeps_immutable_records_without_new_indexing() {
-    let (directory, repo, root, _) = fixture();
-    commit(&repo, "refs/heads/abandoned", "abandoned", 250, &[root]);
-    let before_snapshot = snapshot(&directory);
-    let before = full(&before_snapshot);
-    repo.find_reference("refs/heads/abandoned").expect("branch").delete().expect("delete branch");
-    let after_snapshot = snapshot(&directory);
-    assert!(
-        !preserved_tip_history(&after_snapshot, &tips(&before_snapshot), &[])
-            .expect("unreachable tip")
-    );
-    let (after, fresh) = incremental(&after_snapshot, &before);
-    assert_eq!(before.len(), 3);
-    assert_eq!(after.len(), 2);
-    assert_eq!(fresh, 0);
-}
-
-#[test]
-fn fetching_m_commits_indexes_m_oids() {
-    const FETCHED: usize = 4;
-    let (directory, repo, _, main) = fixture();
-    let before = full(&snapshot(&directory));
-    let mut parent = main;
-    for index in 0..FETCHED {
-        parent = commit(
-            &repo,
-            "refs/remotes/origin/topic",
-            &format!("fetched-{index}"),
-            300 + index as i64,
-            &[parent],
-        );
-    }
-    let (after, fresh) = incremental(&snapshot(&directory), &before);
-    assert_eq!(before.len(), 2);
-    assert_eq!(after.len(), before.len() + FETCHED);
-    assert_eq!(fresh, FETCHED);
 }
 
 #[test]

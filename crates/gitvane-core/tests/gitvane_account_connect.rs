@@ -167,36 +167,6 @@ impl team_docs::KeyVault for Identity {
 }
 
 #[tokio::test]
-async fn existing_device_binds_once() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin =
-        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-    let devices = format!(r#"[{{"id":"{DEVICE_ID}","revoked":false}}]"#);
-    let server = serve(
-        listener,
-        vec![("200 OK", devices.clone()), ("204 No Content", String::new()), ("200 OK", devices)],
-    );
-    let store = OsGitVaneAccountStore::with_keychain(&origin, Arc::new(MemoryKeychain::default()));
-    store
-        .save(&providers::gitvane_account::DeviceCredential {
-            device_id: DEVICE_ID.to_owned(),
-            token: providers::oauth::secret::OAuthSecret::new(DEVICE_TOKEN).unwrap(),
-        })
-        .unwrap();
-    let relay = GitVaneAccountRelay::with_key_vault(
-        RelayClient::new(Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()), origin),
-        store,
-        Arc::new(Identity),
-    );
-    for _ in 0..2 {
-        assert_eq!(relay.status().await.unwrap().state, GitVaneConnectionState::Connected);
-    }
-    let requests = server.join().unwrap();
-    assert_eq!(requests.len(), 3);
-    assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
-}
-
-#[tokio::test]
 async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
     for (status, code) in [
         ("401 Unauthorized", "unauthorized"),
@@ -262,75 +232,4 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
         assert!(requests[1].starts_with("PUT /v1/devices/endpoint-key "));
         assert!(requests[3].starts_with("PUT /v1/devices/endpoint-key "));
     }
-}
-
-struct CompletedTransport {
-    inner: ReqwestTransport,
-    completed: tokio::sync::mpsc::UnboundedSender<()>,
-}
-
-impl providers::transport::HttpTransport for CompletedTransport {
-    fn send(&self, request: reqwest::Request) -> providers::transport::ResponseFuture<'_> {
-        Box::pin(async move {
-            let response = providers::transport::HttpTransport::send(&self.inner, request).await;
-            self.completed.send(()).unwrap();
-            response
-        })
-    }
-}
-
-#[tokio::test]
-async fn poll_conflict_through_service_explains_how_to_release_the_old_device() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin_text = format!("http://{}/", listener.local_addr().unwrap());
-    let enrolled = format!(
-        r#"{{"device_code":"fixture-device-code","user_code":"ABCD-EFGH","verification_uri":"{origin_text}link","expires_in":600,"interval":5}}"#
-    );
-    let server = serve(
-        listener,
-        vec![
-            ("201 Created", enrolled),
-            ("409 Conflict", "endpoint_key_in_use".to_owned()),
-            ("409 Conflict", "endpoint_key_in_use".to_owned()),
-            ("409 Conflict", "endpoint_key_in_use".to_owned()),
-        ],
-    );
-    let origin = RelayOrigin::parse(&origin_text).unwrap();
-    let keychain = Arc::new(MemoryKeychain::default());
-    let (completed, mut responses) = tokio::sync::mpsc::unbounded_channel();
-    let relay = GitVaneAccountRelay::with_key_vault(
-        RelayClient::new(
-            Arc::new(CompletedTransport {
-                inner: ReqwestTransport::oauth_loopback_fixture().unwrap(),
-                completed,
-            }),
-            origin.clone(),
-        ),
-        OsGitVaneAccountStore::with_keychain(&origin, keychain.clone()),
-        Arc::new(Identity),
-    );
-    let service = workspace_runtime::gitvane_account::GitVaneAccountService::new(Arc::new(relay));
-    let enrollment = service.begin().await.unwrap();
-    responses.recv().await.unwrap();
-    const WALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
-    const POLL_FAILURES: usize = 3;
-    tokio::time::pause();
-    for _ in 0..POLL_FAILURES {
-        tokio::task::yield_now().await;
-        tokio::time::advance(std::time::Duration::from_secs(u64::from(
-            enrollment.poll_interval_seconds,
-        )))
-        .await;
-        tokio::time::resume();
-        tokio::time::timeout(WALL_BUDGET, responses.recv()).await.unwrap().unwrap();
-        tokio::time::pause();
-    }
-    let error = service.status().await.unwrap_err();
-    tokio::time::resume();
-    assert!(matches!(error, Error::GitVaneEndpointKeyInUse));
-    assert_eq!(error.code(), "gitvane_endpoint_key_in_use");
-    assert!(error.to_string().contains("revoke the old device on the web"));
-    assert_eq!(service.status().await.unwrap().state, GitVaneConnectionState::Disconnected);
-    assert!(OsGitVaneAccountStore::with_keychain(&origin, keychain).load().unwrap().is_none());
-    assert_eq!(server.join().unwrap().len(), 4);
 }

@@ -63,8 +63,6 @@ pub struct RunnerOutputStream {
     run_id: AgentRunId,
     last_sequence: u64,
     finished: bool,
-    #[cfg(feature = "test-support")]
-    after_empty_poll: Option<Box<dyn FnOnce() + Send>>,
 }
 
 enum RunnerOutputSource {
@@ -102,13 +100,8 @@ impl RunnerOutputStream {
             RunnerOutputSource::MicroVm(events, status) => loop {
                 match events.try_recv() {
                     Ok(event) => break map_vm_output(event, &mut self.last_sequence)?,
+                    Err(mpsc::error::TryRecvError::Empty) => {}
                     Err(mpsc::error::TryRecvError::Disconnected) => {}
-                    Err(mpsc::error::TryRecvError::Empty) => {
-                        #[cfg(feature = "test-support")]
-                        if let Some(after_empty_poll) = self.after_empty_poll.take() {
-                            after_empty_poll();
-                        }
-                    }
                 }
                 let liveness =
                     observed_liveness(IsolationClass::MicroVm, status.borrow_and_update().clone());
@@ -157,11 +150,6 @@ impl RunnerOutputStream {
             self.finished = true;
         }
         Ok(Some(frame))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn after_empty_poll_for_test(&mut self, callback: impl FnOnce() + Send + 'static) {
-        self.after_empty_poll = Some(Box::new(callback));
     }
 }
 
@@ -344,18 +332,6 @@ pub struct RunnerStopReport {
 }
 
 impl RunnerStopReport {
-    #[cfg(feature = "test-support")]
-    pub fn fenced_for_test(run_id: AgentRunId, attempt: RunAttempt) -> Self {
-        Self {
-            run_id,
-            attempt,
-            verdict: RunnerStopVerdict::Fenced,
-            publication_settled: true,
-            teardown: None,
-            unconfirmed_residue: Vec::new(),
-        }
-    }
-
     pub fn confirmed(&self) -> bool {
         let termination =
             matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced);
@@ -459,11 +435,6 @@ impl Drop for RunHandle {
 
 impl RunHandle {
     #[cfg(feature = "test-support")]
-    pub fn cached_liveness_for_test(&self) -> RunnerLiveness {
-        self.status.borrow().clone()
-    }
-
-    #[cfg(feature = "test-support")]
     pub fn fence_publication_after_stop_for_test(&mut self) {
         let (publication_sender, publication) = watch::channel(PublicationState::Active);
         let (stop_proven, mut stopped) = watch::channel(false);
@@ -562,8 +533,6 @@ impl RunHandle {
                 run_id,
                 last_sequence: UNASSIGNED_EVENT_SEQUENCE,
                 finished: false,
-                #[cfg(feature = "test-support")]
-                after_empty_poll: None,
             })
         })
     }
@@ -999,27 +968,11 @@ pub struct DirectProcessRunner {
     leases: Arc<LeaseService>,
     store: Arc<SqlStore>,
     isolation: IsolationClass,
-    #[cfg(feature = "test-support")]
-    fail_start_after_exit: bool,
-    #[cfg(feature = "test-support")]
-    fail_identity_recording: bool,
-    #[cfg(feature = "test-support")]
-    fail_first_exit_recording: bool,
 }
 
 impl DirectProcessRunner {
     pub fn new(leases: Arc<LeaseService>, store: Arc<SqlStore>) -> Self {
-        Self {
-            leases,
-            store,
-            isolation: IsolationClass::DirectProcess,
-            #[cfg(feature = "test-support")]
-            fail_start_after_exit: false,
-            #[cfg(feature = "test-support")]
-            fail_identity_recording: false,
-            #[cfg(feature = "test-support")]
-            fail_first_exit_recording: false,
-        }
+        Self { leases, store, isolation: IsolationClass::DirectProcess }
     }
 
     pub fn os_sandbox(leases: Arc<LeaseService>, store: Arc<SqlStore>) -> Result<Self> {
@@ -1029,35 +982,6 @@ impl DirectProcessRunner {
         let mut runner = Self::new(leases, store);
         runner.isolation = IsolationClass::OsSandbox;
         Ok(runner)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_start_after_exit_for_test(mut self) -> Self {
-        self.fail_start_after_exit = true;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_identity_recording_for_test(mut self) -> Self {
-        self.fail_identity_recording = true;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_first_exit_recording_for_test(mut self) -> Self {
-        self.fail_first_exit_recording = true;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn observe_wait_for_test(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: RepositoryLeaseFence,
-        result: std::result::Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>>,
-    ) -> RunnerLiveness {
-        observe_direct_process_wait(self.store.as_ref(), run_id, attempt, fence, result).await
     }
 }
 
@@ -1124,14 +1048,6 @@ impl AgentRunner for DirectProcessRunner {
         let leases = Arc::clone(&self.leases);
         let store = Arc::clone(&self.store);
         let isolation = self.isolation;
-        #[cfg(feature = "test-support")]
-        let fail_start_after_exit = self.fail_start_after_exit;
-        #[cfg(feature = "test-support")]
-        let fail_identity_recording = self.fail_identity_recording;
-        #[cfg(feature = "test-support")]
-        let fail_first_exit_recording = self.fail_first_exit_recording;
-        #[cfg(not(feature = "test-support"))]
-        let fail_first_exit_recording = false;
         Box::pin(async move {
             let runtime =
                 tokio::runtime::Handle::try_current().map_err(|_| runner_lost(context.run_id))?;
@@ -1183,10 +1099,6 @@ impl AgentRunner for DirectProcessRunner {
             let recording_store = Arc::clone(&store);
             let recording_runtime = runtime.clone();
             let recorder: ProcessIdentityRecorder = Arc::new(move |identity| {
-                #[cfg(feature = "test-support")]
-                if fail_identity_recording {
-                    return Err(WorkerError::Operation(run_error(AgentRunError::Persistence)));
-                }
                 let identity_json = serde_json::to_string(&identity)
                     .map_err(|_| WorkerError::Operation(runner_lost(run_id)))?;
                 recording_runtime
@@ -1201,15 +1113,9 @@ impl AgentRunner for DirectProcessRunner {
             let exit_store = Arc::clone(&store);
             let exit_runtime = runtime;
             let exit_recorder: ProcessExitRecorder = Arc::new(move || {
-                let initial_write = if fail_first_exit_recording {
-                    Err(run_error(AgentRunError::Persistence))
-                } else {
-                    exit_runtime.block_on(exit_store.record_agent_run_process_exit(
-                        run_id,
-                        attempt,
-                        fence.get(),
-                    ))
-                };
+                let initial_write = exit_runtime.block_on(
+                    exit_store.record_agent_run_process_exit(run_id, attempt, fence.get()),
+                );
                 match initial_write {
                     Ok(()) => Ok(()),
                     Err(error @ Error::AgentRun { reason: AgentRunError::Persistence }) => {
@@ -1275,19 +1181,6 @@ impl AgentRunner for DirectProcessRunner {
                 _ => runner_lost(run_id),
             })?;
             let process = Arc::new(process);
-            #[cfg(feature = "test-support")]
-            let mut output = output;
-            #[cfg(feature = "test-support")]
-            if fail_start_after_exit {
-                loop {
-                    match output.recv().await {
-                        Some(RawOutputUpdate::Finished { .. }) => break,
-                        Some(_) => {}
-                        None => return Err(stop_unconfirmed(run_id)),
-                    }
-                }
-                process.fail_readiness_for_test();
-            }
             if process.wait_started().await.is_err() {
                 process.cancel();
                 return match process.wait().await {

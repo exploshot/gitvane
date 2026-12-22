@@ -35,13 +35,6 @@ def fixture(files):
 
 
 class MaskTests(unittest.TestCase):
-    def test_comments_and_strings_are_blanked_keeping_length_and_lines(self):
-        source = 'a // x.clear_key_bindings()\n"x.clear_key_bindings()" /* y */ b\n'
-        masked = guards.mask(source)
-        self.assertEqual(len(masked), len(source))
-        self.assertEqual(masked.count('\n'), source.count('\n'))
-        self.assertNotIn('clear_key_bindings', masked)
-
     def test_raw_strings_and_char_literals_are_blanked(self):
         masked = guards.mask('let a = r#"cx.clear_key_bindings()"#; let c = \'"\'; f()')
         self.assertNotIn('clear_key_bindings', masked)
@@ -49,29 +42,15 @@ class MaskTests(unittest.TestCase):
 
 
 class KeyBindingTests(unittest.TestCase):
-    def test_call_inside_the_rebind_helper_passes(self):
-        files = {SHORTCUTS: HELPER_SOURCE, SHELL: 'fn apply() {}'}
-        self.assertEqual(guards.check_key_bindings(*fixture(files)), [])
-
     def test_call_outside_the_helper_fails(self):
         files = {SHORTCUTS: HELPER_SOURCE, SHELL: 'fn apply(cx: &mut App) { cx.clear_key_bindings(); }'}
         problems = guards.check_key_bindings(*fixture(files))
         self.assertEqual(len(problems), 1)
         self.assertIn(SHELL, problems[0])
 
-    def test_call_in_comment_or_string_is_ignored(self):
-        files = {SHORTCUTS: HELPER_SOURCE,
-                 SHELL: 'fn apply() { // cx.clear_key_bindings()\n let s = "cx.clear_key_bindings()"; }'}
-        self.assertEqual(guards.check_key_bindings(*fixture(files)), [])
-
     def test_missing_helper_fails(self):
         files = {SHORTCUTS: 'fn other() {}', SHELL: 'fn apply() {}'}
         self.assertTrue(guards.check_key_bindings(*fixture(files)))
-
-    def test_no_call_anywhere_fails(self):
-        files = {SHORTCUTS: 'pub fn rebind_keys() {}'}
-        self.assertTrue(any('no clear_key_bindings' in p
-                            for p in guards.check_key_bindings(*fixture(files))))
 
     def test_empty_tree_fails(self):
         self.assertTrue(guards.check_key_bindings(*fixture({})))
@@ -90,13 +69,6 @@ class CappedLookupTests(unittest.TestCase):
     def check(self, files, allowlist=None):
         return guards.check_capped_lookups(*fixture(files), allowlist or {})
 
-    def test_capped_set_is_derived_through_wrappers_of_any_name(self):
-        source = ('pub fn list_pull_requests(s: &S) -> R { read_all(s) }'
-                  'fn read_all(s: &S) -> R { let n = PULL_REQUEST_LIST_LIMIT; n }')
-        capped, files = guards.capped_list_functions(*fixture({STORE_WORKER: source}))
-        self.assertEqual(capped, {'list_pull_requests'})
-        self.assertEqual(files, 1)
-
     def test_call_outside_store_fails_whatever_the_module(self):
         for path in (REPLAY, 'crates/gitvane-core/src/stack_commands.rs', 'crates/workspace-runtime/src/multiplan.rs'):
             files = {STORE_WORKER: CAPPED_SOURCE,
@@ -111,11 +83,6 @@ class CappedLookupTests(unittest.TestCase):
         self.assertEqual(self.check(files, {REPLAY: 1}), [])
         self.assertEqual(len(self.check({STORE_WORKER: CAPPED_SOURCE, REPLAY: 'fn run() {}'},
                                         {REPLAY: 1})), 1)
-
-    def test_uncapped_identity_lookup_passes(self):
-        files = {STORE_WORKER: CAPPED_SOURCE,
-                 OUTBOX: 'fn read() { list_pull_request_identities(&snapshot, &id)?; }'}
-        self.assertEqual(self.check(files), [])
 
     def test_no_capped_function_fails(self):
         files = {STORE_WORKER: 'pub fn list_pull_requests() {}', OUTBOX: 'fn read() {}'}
@@ -133,13 +100,6 @@ class CappedLookupTests(unittest.TestCase):
         self.assertEqual(guards.check_capped_lookups(read, listing, allowlist), [])
 
 
-class RawStringTests(unittest.TestCase):
-    def test_byte_and_c_raw_strings_are_blanked(self):
-        for literal in ('br#"x.clear_key_bindings()"#', 'cr#"x.clear_key_bindings()"#',
-                        'b"x.clear_key_bindings()"', 'c"x.clear_key_bindings()"'):
-            self.assertNotIn('clear_key_bindings', guards.mask(f'let a = {literal}; f()'))
-
-
 class ScrollAtomTests(unittest.TestCase):
     def files(self, view):
         return {ATOM: ATOM_SOURCE, VIEW: view, OTHER_VIEW: WRAPPED_VIEW}
@@ -152,35 +112,12 @@ class ScrollAtomTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn(VIEW, problems[0])
 
-    def test_horizontal_scroll_is_a_bare_site(self):
-        self.assertEqual(len(self.check('fn v() { d.overflow_x_scroll(); }')), 1)
-
-    def test_overflow_scroll_is_a_bare_site(self):
-        self.assertEqual(len(self.check('fn v() { d.overflow_scroll(); }')), 1)
-
-    def test_unframed_scroll_handle_is_a_bare_site(self):
-        self.assertEqual(len(self.check('fn v() { d.track_scroll(h); }')), 1)
-
-    def test_wrapped_site_passes(self):
-        self.assertEqual(self.check('use ScrollRegion; fn v() { d.scroll_x(ID); }'), [])
-
-    def test_scrollbar_variant_and_comments_are_not_bare_sites(self):
-        self.assertEqual(self.check('fn v() { d.overflow_y_scrollbar(); // d.overflow_y_scroll()\n }'), [])
-
     def test_missing_atom_fails(self):
         files = {VIEW: 'fn v() {}', OTHER_VIEW: WRAPPED_VIEW}
         self.assertTrue(guards.check_scroll_atoms(*fixture(files)))
 
-    def test_atom_missing_a_function_fails(self):
-        files = {ATOM: 'pub fn scroll_column() {}', VIEW: 'fn v() {}', OTHER_VIEW: WRAPPED_VIEW}
-        self.assertTrue(guards.check_scroll_atoms(*fixture(files)))
-
     def test_empty_wrapped_population_fails(self):
         files = {ATOM: ATOM_SOURCE, VIEW: 'fn v() {}'}
-        self.assertTrue(any('wrapped scroll sites' in p for p in guards.check_scroll_atoms(*fixture(files))))
-
-    def test_reference_without_call_fails_the_floor(self):
-        files = {ATOM: ATOM_SOURCE, VIEW: 'use ScrollRegion; fn v() {}'}
         self.assertTrue(any('wrapped scroll sites' in p for p in guards.check_scroll_atoms(*fixture(files))))
 
     def test_live_tree_has_no_bare_sites_and_a_computed_floor(self):

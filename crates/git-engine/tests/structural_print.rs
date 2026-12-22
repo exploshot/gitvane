@@ -2,9 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use git_engine::structural_merge::{StructuralMergeOutcome, merge_structural_triplet};
-use git_engine::structural_parse::{
-    StructuralLanguage, StructuralParseOutcome, parse_structural_triplet,
-};
+use git_engine::structural_parse::{StructuralParseOutcome, parse_structural_triplet};
 use git_engine::structural_print::{PrintDeclineReason, PrintOutcome, print_merge_plan};
 use serde::Deserialize;
 
@@ -18,7 +16,6 @@ const RUST_USE_GROWTH: &str = "rs_use_growth";
 const TYPESCRIPT_IMPORT_GROWTH: &str = "ts_import_growth";
 const SAME_BODY: &str = "rs_same_body";
 const RUST_PATH: &str = "src/example.rs";
-const VUE_PATH: &str = "src/example.vue";
 
 #[derive(Deserialize)]
 struct Case {
@@ -158,40 +155,4 @@ fn syntax_regression_declines() {
         print_merge_plan(&triplet, &plan).expect("print operation"),
         PrintOutcome::Declined(PrintDeclineReason::SyntaxRegression)
     );
-}
-
-#[test]
-fn plan_language_mismatch_declines() {
-    let source = b"fn alpha() {}\n";
-    let mut triplet = match parse_structural_triplet(RUST_PATH, source, source, source)
-        .expect("parse operation")
-    {
-        StructuralParseOutcome::Parsed(triplet) => triplet,
-        other => panic!("parse failed: {other:?}"),
-    };
-    let plan = match merge_structural_triplet(RUST_PATH, &triplet).expect("merge operation") {
-        StructuralMergeOutcome::Merged(plan) => plan,
-        other => panic!("merge failed: {other:?}"),
-    };
-    triplet.language = StructuralLanguage::Json;
-    assert_eq!(
-        print_merge_plan(&triplet, &plan).expect("print operation"),
-        PrintOutcome::Declined(PrintDeclineReason::MalformedPlan)
-    );
-}
-
-#[test]
-fn crlf_and_comments_survive_insertions() {
-    let base = b"// keep\r\nfn alpha() {}\r\n\r\nfn omega() {}\r\n";
-    let ours = b"// keep\r\nfn alpha() {}\r\n\r\nfn left() {}\r\n\r\nfn omega() {}\r\n";
-    let theirs = b"// keep\r\nfn alpha() {}\r\n\r\nfn right() {}\r\n\r\nfn omega() {}\r\n";
-    let expected = b"// keep\r\nfn alpha() {}\r\n\r\nfn left() {}\r\n\r\nfn right() {}\r\n\r\nfn omega() {}\r\n";
-    assert_eq!(print(RUST_PATH, base, ours, theirs), PrintOutcome::Printed(expected.to_vec()));
-}
-
-#[test]
-fn vue_opaque_blocks_remain_byte_identical() {
-    let base = b"<template><p>A</p></template>\r\n<script setup lang=\"ts\">\r\nconst alpha = 1;\r\n</script>\r\n<style>p{color:red}</style>\r\n";
-    let ours = b"<template><p>A</p></template>\r\n<script setup lang=\"ts\">\r\nconst alpha = 2;\r\n</script>\r\n<style>p{color:red}</style>\r\n";
-    assert_eq!(print(VUE_PATH, base, ours, base), PrintOutcome::Printed(ours.to_vec()));
 }

@@ -40,7 +40,5 @@ loro = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
-syn = { workspace = true }
 serde_json = { workspace = true }
 store = { workspace = true, features = ["test-fixtures"] }
-test-support = { workspace = true }

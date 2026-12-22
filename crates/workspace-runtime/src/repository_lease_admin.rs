@@ -99,13 +99,6 @@ pub fn repair_repository_lease(
     backend.repair(dry_run).map_err(lease_error(&admission))
 }
 
-pub fn inspect_live_repository_lease(
-    scope: Arc<RepositoryScope>,
-    admission: Arc<RepositoryAdmission>,
-) -> Result<Option<RepositoryLeaseView>, Error> {
-    live_view(&RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?, &admission)
-}
-
 pub fn inspect_live_worktree_leases(
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -150,7 +143,7 @@ pub fn break_repository_lease(
     lease_id: &str,
 ) -> Result<RepositoryLeaseView, Error> {
     let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
-    break_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
+    break_matching_lease(&backend, &admission, lease_id)
 }
 
 pub fn break_run_repository_lease(
@@ -160,25 +153,14 @@ pub fn break_run_repository_lease(
     lease_id: &str,
 ) -> Result<RepositoryLeaseView, Error> {
     let backend = run_backend(scope, &admission, run_id)?;
-    break_lease_after(&backend, &admission, lease_id, || ()).map(|(view, ())| view)
+    break_matching_lease(&backend, &admission, lease_id)
 }
 
-#[cfg(feature = "lease-test-support")]
-pub fn break_repository_lease_after<T>(
+fn break_matching_lease(
     backend: &RepositoryLocalLeaseBackend,
     admission: &Arc<RepositoryAdmission>,
     lease_id: &str,
-    after_break: impl FnOnce() -> T,
-) -> Result<(RepositoryLeaseView, T), Error> {
-    break_lease_after(backend, admission, lease_id, after_break)
-}
-
-fn break_lease_after<T>(
-    backend: &RepositoryLocalLeaseBackend,
-    admission: &Arc<RepositoryAdmission>,
-    lease_id: &str,
-    after_break: impl FnOnce() -> T,
-) -> Result<(RepositoryLeaseView, T), Error> {
+) -> Result<RepositoryLeaseView, Error> {
     let record = backend
         .current_record()
         .map_err(lease_error(admission))?
@@ -187,10 +169,9 @@ fn break_lease_after<T>(
     let grant = RepositoryLeaseGrant::new(admission.common().to_path_buf(), record)
         .map_err(lease_error(admission))?;
     backend.break_lease(&grant).map_err(lease_error(admission))?;
-    let after = after_break();
     let mut broken = view(grant.record());
     broken.state = RepositoryLeaseState::Broken;
-    Ok((broken, after))
+    Ok(broken)
 }
 
 pub fn retire_broken_repository_lease(

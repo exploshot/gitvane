@@ -18,7 +18,6 @@ pub const MAX_CONDITIONAL_REQUEST_KEY_BYTES: usize = 2_048;
 pub const MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES: usize = 1_024;
 pub const MAX_CONDITIONAL_VALIDATOR_BYTES: usize = 256;
 pub const MAX_CONDITIONAL_VALIDATORS: usize = 64;
-pub const PR_INBOX_CHANGED_EVENT: &str = "pr-inbox-changed";
 
 const INVALID_ACCOUNT_SCOPE: &str = "conditional validator account scope is invalid";
 const INVALID_REQUEST_KEY: &str = "conditional validator request key is invalid";
@@ -233,16 +232,6 @@ pub struct SavedPrInboxFilterPage {
     pub rejected: Vec<SavedPrInboxFilterRejectionDto>,
     pub limit: u32,
     pub truncated: bool,
-}
-
-// see NGG-329: restored on launch when the active filter was never saved
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PrInboxLastUsedFilter {
-    pub bucket: PrInboxBucket,
-    pub filter: PrInboxFilter,
-    pub saved_filter_id: Option<String>,
-    pub updated_at: i64,
 }
 
 // see NGG-336: latest validator per (account scope, request key); no history

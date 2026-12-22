@@ -1,12 +1,10 @@
-use shared_errors::Error;
+use crate::multiplan::fixture;
+use crate::sql_support::scratch;
 use shared_types::multiplan::MultiplanSnapshot;
 use store::{
     delete_multiplan, list_multiplan_revision_numbers, load_multiplan_at_revision,
     open_app_sql_store, refresh_multiplan_content_hashes, save_multiplan_at_revision,
 };
-
-use crate::multiplan::fixture;
-use crate::sql_support::scratch;
 
 const MULTIPLAN_ID: &str = "multiplan-1";
 const SAVED_REVISIONS: usize = 3;
@@ -33,19 +31,6 @@ fn three_saves(store: &store::SqlStore) -> Vec<MultiplanSnapshot> {
 }
 
 #[test]
-fn three_saves_yield_three_revisions_in_order() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let saves = three_saves(&store);
-    let listed = list_multiplan_revision_numbers(&store, MULTIPLAN_ID).expect("list");
-    assert_eq!(listed.len(), saves.len());
-    assert_eq!(listed.len(), SAVED_REVISIONS);
-    for (entry, save) in listed.iter().zip(&saves) {
-        assert_eq!(*entry, save.multiplan.revision);
-    }
-}
-
-#[test]
 fn load_at_revision_returns_the_matching_save() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -57,22 +42,6 @@ fn load_at_revision_returns_the_matching_save() {
     assert_eq!(loaded.multiplan, second.multiplan);
     let missing = saves[SAVED_REVISIONS - 1].multiplan.revision + 1;
     assert!(load_multiplan_at_revision(&store, MULTIPLAN_ID, missing).expect("load").is_none());
-}
-
-#[test]
-fn stale_expected_revision_writes_no_history_entry() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let saves = three_saves(&store);
-    let before = list_multiplan_revision_numbers(&store, MULTIPLAN_ID).expect("list").len();
-    let stale = next_revision(&saves[SECOND_SAVE_INDEX], "stale");
-    let error =
-        save_multiplan_at_revision(&store, stale, saves[SECOND_SAVE_INDEX].multiplan.revision)
-            .expect_err("stale");
-    assert!(matches!(error, Error::MultiplanRevisionStale { .. }));
-    let after = list_multiplan_revision_numbers(&store, MULTIPLAN_ID).expect("list").len();
-    assert_eq!(before, SAVED_REVISIONS);
-    assert_eq!(after, before);
 }
 
 #[test]

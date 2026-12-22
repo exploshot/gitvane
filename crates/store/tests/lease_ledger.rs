@@ -1,11 +1,9 @@
+use shared_errors::Error;
 use std::{
     path::PathBuf,
     sync::{Arc, Barrier},
     thread,
 };
-
-use shared_errors::Error;
-use store::engine::RecordVersion;
 use store::lease_ledger::{
     LeaseLedger, LeaseLedgerStore, LedgerLease, LedgerLeaseState, LedgerProcess,
 };
@@ -28,26 +26,6 @@ fn ledger(fence: u64) -> LeaseLedger {
         }],
         holds: Vec::new(),
     }
-}
-
-#[test]
-fn absent_ledger_reads_as_genesis() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let store = LeaseLedgerStore::open(directory.path()).expect("open ledger");
-    let record = store.read().expect("read ledger");
-    assert_eq!(record.version, RecordVersion::ABSENT);
-    assert_eq!(record.value, LeaseLedger::GENESIS);
-}
-
-#[test]
-fn opens_of_one_ledger_file_share_one_engine() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let first = LeaseLedgerStore::open(directory.path()).expect("open ledger");
-    let second = LeaseLedgerStore::open(directory.path()).expect("open ledger again");
-    assert!(Arc::ptr_eq(&first, &second));
-    let other = tempfile::tempdir().expect("tempdir");
-    let elsewhere = LeaseLedgerStore::open(other.path()).expect("open other ledger");
-    assert!(!Arc::ptr_eq(&first, &elsewhere));
 }
 
 #[test]

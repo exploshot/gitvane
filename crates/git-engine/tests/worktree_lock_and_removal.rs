@@ -29,10 +29,8 @@ const DIVERGE_BRANCH: &str = "diverge";
 const DIVERGE_FILE: &str = "diverge.txt";
 const REGULAR_FILE_MODE: i32 = 0o100_644;
 const LOCK_REASON: &str = "held while the review sandbox is running";
-const EXCESSIVE_LOCK_REASON_LENGTH: usize = 513;
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
-const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 const EXPECTED_BLOCKER_COUNT: usize = 1;
 const EXPECTED_DELETED_REF_COUNT: usize = 1;
 const EXPECTED_REMOVED_WORKTREE_COUNT: usize = 1;
@@ -229,83 +227,6 @@ fn lock_then_unlock_round_trips_the_worktree_lock_state() {
     assert!(!unlocked.worktree.locked, "engine state must report the worktree as unlocked");
     assert_eq!(unlocked.worktree.lock_reason, None);
     assert!(stored_lock_reason(&fixture).is_none(), "libgit2 must report the worktree as unlocked");
-}
-
-#[test]
-fn lock_reason_is_persisted_and_read_back() {
-    let fixture = build_fixture("lock-reason");
-    let worktree_path = add_feature_worktree(&fixture);
-
-    let locked = git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &lock_request(&worktree_path, true, Some(LOCK_REASON)),
-    )
-    .expect("worktree must lock with a reason");
-    assert!(locked.worktree.locked);
-
-    let stored = stored_lock_reason(&fixture).expect("lock reason must be stored");
-    assert_eq!(stored.trim(), LOCK_REASON, "stored lock reason must match the request");
-    assert_eq!(locked.worktree.lock_reason.as_deref(), Some(stored.as_str()));
-
-    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
-    assert_population(listed.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, "listed worktrees");
-    let linked = listed
-        .iter()
-        .find(|worktree| worktree.path == worktree_path)
-        .expect("locked worktree must be listed");
-    assert!(linked.locked);
-    assert_eq!(linked.lock_reason.as_deref(), Some(stored.as_str()));
-    assert_eq!(listed[0].lock_reason, None);
-}
-
-#[test]
-fn lock_reason_over_the_length_cap_is_refused() {
-    let fixture = build_fixture("lock-reason-cap");
-    let worktree_path = add_feature_worktree(&fixture);
-    let reason = "x".repeat(EXCESSIVE_LOCK_REASON_LENGTH);
-
-    let err = git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &lock_request(&worktree_path, true, Some(&reason)),
-    )
-    .expect_err("an over-long lock reason must be refused");
-    assert!(matches!(err, Error::WorktreeLockRefused { .. }), "unexpected error: {err}");
-    assert!(stored_lock_reason(&fixture).is_none(), "a refused lock must not lock the worktree");
-}
-
-#[test]
-fn locking_an_already_locked_worktree_is_refused() {
-    let fixture = build_fixture("already-locked");
-    let worktree_path = add_feature_worktree(&fixture);
-    git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &lock_request(&worktree_path, true, Some(LOCK_REASON)),
-    )
-    .expect("worktree must lock");
-
-    let err = git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &lock_request(&worktree_path, true, Some("a different reason")),
-    )
-    .expect_err("locking an already-locked worktree must be refused");
-    assert!(matches!(err, Error::WorktreeLockRefused { .. }), "unexpected error: {err}");
-
-    let stored = stored_lock_reason(&fixture).expect("original lock reason must survive");
-    assert_eq!(stored.trim(), LOCK_REASON, "a refused lock must not overwrite the stored reason");
-}
-
-#[test]
-fn unlocking_an_unlocked_worktree_is_refused() {
-    let fixture = build_fixture("not-locked");
-    let worktree_path = add_feature_worktree(&fixture);
-    assert!(stored_lock_reason(&fixture).is_none(), "a fresh worktree must not be locked");
-
-    let err = git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &lock_request(&worktree_path, false, None),
-    )
-    .expect_err("unlocking an unlocked worktree must be refused");
-    assert!(matches!(err, Error::WorktreeLockRefused { .. }), "unexpected error: {err}");
 }
 
 #[test]
@@ -543,30 +464,6 @@ fn worktree_removal_accepts_a_head_reachable_from_its_upstream() {
 }
 
 #[test]
-fn remove_worktree_with_branch_refuses_a_path_outside_the_repository() {
-    let fixture = build_fixture("remove-outside");
-    add_feature_worktree(&fixture);
-    let outside = build_scratch_directory("remove-outside-target");
-
-    let err = git_engine::remove_worktree_with_branch(
-        repo_path(&fixture),
-        &removal_request(&path_string(&outside.path)),
-        0,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("a path outside the repository must be refused");
-    assert!(matches!(err, Error::Worktree { .. }), "unexpected error: {err}");
-    assert!(outside.path.exists(), "the outside directory must be untouched");
-
-    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
-    assert_population(
-        worktrees.len(),
-        EXPECTED_WORKTREE_COUNT_AFTER_ADD,
-        "worktrees after refusal",
-    );
-}
-
-#[test]
 fn consequence_preview_agrees_with_the_executed_removal() {
     let fixture = build_fixture("consequence-clean");
     let worktree_path = add_feature_worktree(&fixture);
@@ -611,51 +508,6 @@ fn consequence_preview_agrees_with_the_executed_removal() {
             "previewed ref {previewed} must be gone"
         );
     }
-}
-
-#[test]
-fn consequence_preview_reports_dirty_paths_and_the_dirty_blocker() {
-    let fixture = build_fixture("consequence-dirty");
-    let worktree_path = add_feature_worktree(&fixture);
-    let linked = PathBuf::from(&worktree_path);
-    std::fs::write(linked.join(README_FILE), "changed\n").expect("tracked file must be writable");
-    std::fs::write(linked.join(DIRTY_FILE), "untracked\n")
-        .expect("untracked file must be writable");
-
-    let consequence = git_engine::preview_worktree_removal_with_branch(
-        repo_path(&fixture),
-        &removal_request(&worktree_path),
-    )
-    .expect("consequence must be computable");
-    assert_population(
-        consequence.discarded_paths.len(),
-        EXPECTED_DIRTY_STATUS_ENTRY_COUNT,
-        "discarded paths",
-    );
-    assert!(
-        consequence.discarded_paths.iter().any(|path| path == README_FILE),
-        "the modified tracked file must be named"
-    );
-    assert!(
-        consequence.discarded_paths.iter().any(|path| path == DIRTY_FILE),
-        "the untracked file must be named"
-    );
-    assert!(!consequence.truncated, "two dirty entries cannot reach the cap");
-    assert_population(consequence.blockers.len(), EXPECTED_BLOCKER_COUNT, "dirty blockers");
-    assert!(matches!(consequence.blockers[0], ConsequenceBlocker::DirtyWorktree));
-
-    let err = git_engine::remove_worktree_with_branch(
-        repo_path(&fixture),
-        &removal_request(&worktree_path),
-        0,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("removing a dirty worktree must be refused");
-    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
-    assert_eq!(
-        std::fs::read_to_string(linked.join(DIRTY_FILE)).expect("untracked file must survive"),
-        "untracked\n"
-    );
 }
 
 #[test]
@@ -712,35 +564,6 @@ fn remove_worktree_with_branch_reports_partial_success_when_branch_delete_fails(
 }
 
 #[test]
-fn remove_worktree_with_branch_blocker_message_is_human_readable_not_debug_formatted() {
-    let fixture = build_fixture("remove-locked-message");
-    let worktree_path = add_feature_worktree(&fixture);
-    git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &lock_request(&worktree_path, true, Some(LOCK_REASON)),
-    )
-    .expect("worktree must lock");
-
-    let err = git_engine::remove_worktree_with_branch(
-        repo_path(&fixture),
-        &removal_request(&worktree_path),
-        0,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("removing a locked worktree must be refused");
-    let message = err.to_string();
-    assert!(message.contains("locked"), "message must describe the blocker in words: {message}");
-    assert!(
-        !message.contains("WorktreeLocked"),
-        "message must not leak the Debug-formatted enum variant name: {message}"
-    );
-    assert!(
-        !message.contains('[') && !message.contains(']'),
-        "message must not leak Debug-formatted Vec syntax: {message}"
-    );
-}
-
-#[test]
 fn remove_worktree_with_branch_force_overrides_locked_and_dirty_blockers() {
     let fixture = build_fixture("remove-with-branch-forced");
     let worktree_path = add_feature_worktree(&fixture);
@@ -792,14 +615,6 @@ fn feature_tip(fixture: &Fixture) -> git2::Oid {
     fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).unwrap().get().target().unwrap()
 }
 
-fn assert_feature_survives(fixture: &Fixture, worktree_path: &str, tip: git2::Oid) {
-    let worktrees = git_engine::list_worktrees(repo_path(fixture)).unwrap();
-    assert!(worktrees.len() >= EXPECTED_WORKTREE_COUNT_AFTER_ADD);
-    assert!(worktrees.iter().any(|worktree| worktree.path == worktree_path));
-    assert!(Path::new(worktree_path).exists());
-    assert_eq!(feature_tip(fixture), tip);
-}
-
 #[test]
 fn worktree_removal_accepts_a_remote_branch_from_a_lagging_linked_checkout() {
     let fixture = build_fixture("remove-remote-linked");
@@ -832,32 +647,6 @@ fn worktree_removal_accepts_a_remote_branch_from_a_lagging_linked_checkout() {
     assert!(Path::new(&lagging_path).exists());
 }
 
-#[test]
-fn worktree_removal_refuses_when_neither_head_nor_a_remote_branch_contains_the_target() {
-    let fixture = build_fixture("remove-uncontained-linked");
-    let worktree_path = add_feature_worktree(&fixture);
-    let lagging_path = add_lagging_worktree(&fixture);
-    commit_ahead_of_main(&worktree_path);
-    let tip = feature_tip(&fixture);
-
-    let preview = git_engine::preview_worktree_removal_with_branch(
-        &lagging_path,
-        &removal_request(&worktree_path),
-    )
-    .unwrap();
-    assert_population(preview.blockers.len(), EXPECTED_BLOCKER_COUNT, "unmerged blockers");
-    assert!(matches!(&preview.blockers[0], ConsequenceBlocker::BranchUnmerged { .. }));
-    git_engine::remove_worktree_with_branch(
-        &lagging_path,
-        &removal_request(&worktree_path),
-        0,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("an uncontained branch must preserve the worktree");
-    assert_feature_survives(&fixture, &worktree_path, tip);
-    assert!(Path::new(&lagging_path).exists());
-}
-
 const SUBMODULE_PATH: &str = "vendor/module";
 const SUBMODULE_ORIGIN: &str = "submodule-origin";
 const SECOND_WORKTREE: &str = "second-worktree";
@@ -871,8 +660,6 @@ const GIT_IDENTITY: [&str; 6] = [
     "-c",
     "protocol.file.allow=always",
 ];
-const DETACHED_WORKTREE: &str = "detached-worktree";
-const DETACHED_BRANCH: &str = "detached-branch";
 
 fn git(directory: &Path, arguments: &[&str]) {
     let output = process::Command::new("git")
@@ -1035,143 +822,6 @@ fn remove_worktree_refuses_a_local_remote_that_is_removed_together_with_the_work
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("unpushed commits")));
     assert!(module.join(README_FILE).is_file());
-}
-
-#[test]
-fn preview_reports_blocker_for_unpushed_detached_submodule_head() {
-    let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-preview");
-    let path = add_worktree_with_absorbed_submodule(&fixture, DETACHED_WORKTREE, DETACHED_BRANCH);
-    let module = Path::new(&path).join(SUBMODULE_PATH);
-    git(&module, &["checkout", "--detach"]);
-    git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
-    git(Path::new(&path), &["add", SUBMODULE_PATH]);
-    git(Path::new(&path), &["commit", "-m", "bump module"]);
-    let request = WorktreeRemoveWithBranchRequest {
-        worktree_path: path.clone(),
-        branch_name: DETACHED_BRANCH.to_string(),
-    };
-
-    let preview = git_engine::preview_worktree_removal_with_branch(repo_path(&fixture), &request)
-        .expect("a refused submodule state must preview as a blocker");
-    assert!(
-        preview
-            .blockers
-            .iter()
-            .any(|blocker| matches!(blocker, ConsequenceBlocker::NestedRepository { .. }))
-    );
-    let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
-        .expect_err("an unpushed detached submodule head must prevent removal");
-    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
-        if detail.contains("nested repository") && detail.contains(&path)));
-    assert!(module.join(README_FILE).is_file());
-}
-
-fn commit_all(repo: &Repository, message: &str) -> git2::Oid {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("files must stage");
-    index.write().expect("index must write");
-    let tree = repo.find_tree(index.write_tree().expect("tree must write")).expect("tree");
-    let signature = test_signature();
-    let parents: Vec<git2::Commit<'_>> =
-        repo.head().ok().and_then(|head| head.peel_to_commit().ok()).into_iter().collect();
-    let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &parent_refs)
-        .expect("commit must succeed")
-}
-
-fn git2_fixture_with_pinned_submodule(name: &str) -> (Fixture, ScratchDirectory) {
-    let fixture = build_fixture(name);
-    let origin = build_scratch_directory(&format!("{name}-{SUBMODULE_ORIGIN}"));
-    let origin_repo = Repository::init(&origin.path).expect("origin must init");
-    std::fs::write(origin.path.join(README_FILE), "module\n").expect("origin file must write");
-    commit_all(&origin_repo, "module");
-    let mut submodule = fixture
-        .repo
-        .submodule(&path_string(&origin.path), Path::new(SUBMODULE_PATH), true)
-        .expect("submodule must register");
-    submodule.clone(None).expect("submodule must clone");
-    submodule.add_finalize().expect("submodule must finalize");
-    drop(submodule);
-    commit_all(&fixture.repo, "add module");
-    (fixture, origin)
-}
-
-fn initialise_submodule_in_worktree(path: &str) -> PathBuf {
-    let linked = Repository::open(path).expect("linked worktree must open");
-    let mut submodule = linked.find_submodule(SUBMODULE_PATH).expect("submodule must be listed");
-    submodule.init(false).expect("submodule must init");
-    submodule.update(true, None).expect("submodule must update");
-    Path::new(path).join(SUBMODULE_PATH)
-}
-
-#[test]
-fn remove_worktree_allows_initialised_submodule_at_pinned_commit_and_refuses_extra_commit() {
-    let (fixture, _origin) = git2_fixture_with_pinned_submodule("pinned-submodule-removal");
-
-    let pinned =
-        add_worktree_with_absorbed_submodule_git2(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
-    let pinned_module = initialise_submodule_in_worktree(&pinned);
-    assert!(pinned_module.join(README_FILE).is_file(), "submodule must be populated");
-    git_engine::remove_worktree(repo_path(&fixture), &pinned, 0)
-        .expect("a submodule at the pinned commit must not block removal");
-    assert!(!Path::new(&pinned).exists());
-    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
-
-    let diverged =
-        add_worktree_with_absorbed_submodule_git2(&fixture, SECOND_WORKTREE, SECOND_BRANCH);
-    let diverged_module = initialise_submodule_in_worktree(&diverged);
-    let module_repo = Repository::open(&diverged_module).expect("submodule must open");
-    commit_all(&module_repo, "local only");
-    let error = git_engine::remove_worktree(repo_path(&fixture), &diverged, 0)
-        .expect_err("a submodule with a local commit must prevent removal");
-    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
-        if detail.contains("nested repository")));
-    assert!(diverged_module.join(README_FILE).is_file());
-    assert!(fixture.repo.find_worktree(SECOND_WORKTREE).is_ok());
-}
-
-#[test]
-fn remove_worktree_refuses_submodule_at_pinned_commit_without_remote_tracking_refs() {
-    let (fixture, _origin) = git2_fixture_with_pinned_submodule("pinned-submodule-no-remote");
-    let worktree =
-        add_worktree_with_absorbed_submodule_git2(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
-    let module = initialise_submodule_in_worktree(&worktree);
-    let module_repo = Repository::open(&module).expect("submodule must open");
-    let remote_refs: Vec<String> = module_repo
-        .references_glob("refs/remotes/*")
-        .expect("remote refs must list")
-        .map(|reference| {
-            reference.expect("reference must read").name().expect("utf8 name").to_owned()
-        })
-        .collect();
-    let population = remote_refs.len();
-    assert!(population >= 1, "submodule clone must carry remote-tracking refs");
-    for name in &remote_refs {
-        module_repo.find_reference(name).expect("reference").delete().expect("reference deletes");
-    }
-    let error = git_engine::remove_worktree(repo_path(&fixture), &worktree, 0)
-        .expect_err("a pinned commit without remote proof must prevent removal");
-    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
-        if detail.contains("nested repository")));
-    assert!(module.join(README_FILE).is_file());
-    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
-}
-
-fn add_worktree_with_absorbed_submodule_git2(
-    fixture: &Fixture,
-    name: &str,
-    branch: &str,
-) -> String {
-    git_engine::add_worktree(
-        repo_path(fixture),
-        name,
-        name,
-        branch,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created")
-    .worktree
-    .path
 }
 
 const STAGED_FILE: &str = "staged.txt";

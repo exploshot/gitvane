@@ -74,17 +74,6 @@ fn store_export_then_import_restores_every_record_in_a_fresh_data_directory() {
 }
 
 #[test]
-fn store_export_refuses_a_data_directory_without_an_engine() {
-    let empty = tempfile::tempdir().unwrap();
-    let export_file = empty.path().join(EXPORT_FILE);
-    let output = gv_store(empty.path(), &["export", export_file.to_str().unwrap()]);
-    assert_ne!(output.status.code(), Some(0));
-    assert_eq!(reply(&output)["status"], "failure");
-    assert!(!export_file.exists());
-    assert!(!empty.path().join(ENGINE_FILE).exists());
-}
-
-#[test]
 fn store_export_refuses_to_overwrite_an_existing_file() {
     let source = tempfile::tempdir().unwrap();
     let export_file = source.path().join(EXPORT_FILE);

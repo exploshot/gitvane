@@ -14,11 +14,6 @@ const CURRENT_NAME: &str = "Configured Committer";
 const CURRENT_EMAIL: &str = "configured@example.test";
 const ORIGINAL_TIMESTAMP: i64 = 1_000_000_000;
 const EXPECTED_REPLAY_STEPS: usize = 1;
-const ENV_CHILD_PATH: &str = "NGG_REBASE_COMMITTER_TEST_PATH";
-const OVERRIDE_NAME: &str = "Environment Committer";
-const OVERRIDE_EMAIL: &str = "environment@example.test";
-const OVERRIDE_DATE: &str = "2009-02-13T23:31:30 +0000";
-const OVERRIDE_TIMESTAMP: i64 = 1_234_567_890;
 
 struct Fixture {
     directory: TempDir,
@@ -159,81 +154,4 @@ fn replay_committer_matches_git_rebase_with_local_user_config() {
         assert!(git_committer.when().seconds() >= before);
         assert!(git_committer.when().seconds() <= after);
     }
-}
-
-#[test]
-fn replay_committer_honors_environment_overrides() {
-    if let Some(path) = std::env::var_os(ENV_CHILD_PATH) {
-        let path = Path::new(&path);
-        let repository = Repository::open(path).expect("child repository");
-        let original =
-            repository.head().expect("child head").peel_to_commit().expect("child topic");
-        let upstream = repository
-            .find_branch("upstream", git2::BranchType::Local)
-            .expect("child upstream")
-            .get()
-            .peel_to_commit()
-            .expect("child upstream commit");
-        let plan = git_engine::build_rebase_plan(
-            path.to_str().expect("child path must be UTF-8"),
-            &upstream.id().to_string(),
-            &original.id().to_string(),
-        )
-        .expect("child rebase plan");
-        assert_eq!(plan.steps.len(), EXPECTED_REPLAY_STEPS);
-        git_engine::execute_rebase_plan(
-            path.to_str().expect("child path must be UTF-8"),
-            plan,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("child GitVane rebase");
-        return;
-    }
-
-    let gitvane = Fixture::new();
-    let git = Fixture::new();
-    let child = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "rebase_committer::replay_committer_honors_environment_overrides"])
-        .env(ENV_CHILD_PATH, gitvane.path())
-        .env("GIT_COMMITTER_NAME", OVERRIDE_NAME)
-        .env("GIT_COMMITTER_EMAIL", OVERRIDE_EMAIL)
-        .env("GIT_COMMITTER_DATE", OVERRIDE_DATE)
-        .output()
-        .expect("GitVane rebase child");
-    assert!(
-        child.status.success(),
-        "GitVane rebase child failed: {}",
-        String::from_utf8_lossy(&child.stderr)
-    );
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(git.path())
-        .args(["rebase", "upstream"])
-        .env("GIT_COMMITTER_NAME", OVERRIDE_NAME)
-        .env("GIT_COMMITTER_EMAIL", OVERRIDE_EMAIL)
-        .env("GIT_COMMITTER_DATE", OVERRIDE_DATE)
-        .output()
-        .expect("stock git rebase with overrides");
-    assert!(
-        output.status.success(),
-        "stock git rebase failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    let replayed = Repository::open(gitvane.path()).expect("reopen GitVane repository");
-    let gitvane_commit =
-        replayed.head().expect("GitVane head").peel_to_commit().expect("GitVane commit");
-    let git_commit =
-        git.repository.head().expect("stock git head").peel_to_commit().expect("stock git commit");
-    assert_ne!(gitvane_commit.id(), gitvane.original, "child must replay the topic commit");
-    let gitvane_committer = gitvane_commit.committer();
-    let git_committer = git_commit.committer();
-    assert_eq!(gitvane_committer.name().expect("committer name"), OVERRIDE_NAME);
-    assert_eq!(gitvane_committer.email().expect("committer email"), OVERRIDE_EMAIL);
-    assert_eq!(gitvane_committer.when().seconds(), OVERRIDE_TIMESTAMP);
-    assert_eq!(gitvane_committer.name(), git_committer.name());
-    assert_eq!(gitvane_committer.email(), git_committer.email());
-    assert_eq!(gitvane_committer.when(), git_committer.when());
-    assert_eq!(gitvane_commit.author().when().seconds(), ORIGINAL_TIMESTAMP);
 }

@@ -278,11 +278,7 @@ pub struct HistoryIndexService {
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     validated_layouts: Arc<Mutex<HashSet<String>>>,
-    #[cfg(feature = "test-support")]
-    layout_validation_reads: Arc<AtomicUsize>,
     hotspot_memo: Mutex<HashMap<HotspotKey, HotspotSlot>>,
-    #[cfg(feature = "test-support")]
-    hotspot_analyses: AtomicUsize,
     retirement_failures: Mutex<Vec<(HistoryOwner, Error)>>,
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
@@ -537,8 +533,6 @@ struct IndexWork {
     worker_guard: Arc<Mutex<()>>,
     worker_key: String,
     validated_layouts: Arc<Mutex<HashSet<String>>>,
-    #[cfg(feature = "test-support")]
-    layout_validation_reads: Arc<AtomicUsize>,
     token: String,
     cancel: Arc<AtomicBool>,
     total: Arc<AtomicU64>,
@@ -826,8 +820,6 @@ fn index_snapshot(
         worker_guard,
         worker_key,
         validated_layouts,
-        #[cfg(feature = "test-support")]
-        layout_validation_reads,
         token,
         cancel,
         total,
@@ -850,13 +842,8 @@ fn index_snapshot(
                 .map_err(|_| invalid("history layout validation lock poisoned"))?
                 .contains(&worker_key);
             if !validated {
-                let (complete, _reads) = store::commit_index_layout_is_complete_with_reads(
-                    &db,
-                    &worker_key,
-                    &status.snapshot,
-                )?;
-                #[cfg(feature = "test-support")]
-                layout_validation_reads.fetch_add(_reads, Ordering::AcqRel);
+                let complete =
+                    store::commit_index_layout_is_complete(&db, &worker_key, &status.snapshot)?;
                 if complete {
                     validated_layouts
                         .lock()
@@ -1560,8 +1547,6 @@ impl HistoryIndexService {
     ) -> Result<crate::file_hotspots::FileHotspots> {
         use crate::file_hotspots::{FileHotspots, MAX_HOTSPOT_COMMITS, MAX_HOTSPOT_SOURCE_BYTES};
 
-        #[cfg(feature = "test-support")]
-        self.hotspot_analyses.fetch_add(1, Ordering::AcqRel);
         let Some(status) =
             self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
         else {
@@ -1753,11 +1738,7 @@ impl HistoryIndexService {
             entries: Arc::new(Mutex::new(HashMap::new())),
             pin_guards: Mutex::new(HashMap::new()),
             validated_layouts: Arc::new(Mutex::new(HashSet::new())),
-            #[cfg(feature = "test-support")]
-            layout_validation_reads: Arc::new(AtomicUsize::new(0)),
             hotspot_memo: Mutex::new(HashMap::new()),
-            #[cfg(feature = "test-support")]
-            hotspot_analyses: AtomicUsize::new(0),
             retirement_failures: Mutex::new(Vec::new()),
             retiring: Mutex::new(HashMap::new()),
             retiring_pin_workers: AtomicUsize::new(0),
@@ -1777,16 +1758,6 @@ impl HistoryIndexService {
 
     pub fn subscribe_progress(&self) -> watch::Receiver<HashMap<String, u64>> {
         self.progress_changes.subscribe()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn layout_validation_reads_for_test(&self) -> usize {
-        self.layout_validation_reads.load(Ordering::Acquire)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn hotspot_analyses_for_test(&self) -> usize {
-        self.hotspot_analyses.load(Ordering::Acquire)
     }
 
     fn ensure_running(&self) -> Result<()> {
@@ -2014,8 +1985,6 @@ impl HistoryIndexService {
             let worker_guard = Arc::clone(&pin_guard);
             let worker_key = store_key;
             let validated_layouts = Arc::clone(&self.validated_layouts);
-            #[cfg(feature = "test-support")]
-            let layout_validation_reads = Arc::clone(&self.layout_validation_reads);
             std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
@@ -2043,8 +2012,6 @@ impl HistoryIndexService {
                         worker_guard,
                         worker_key: worker_key.clone(),
                         validated_layouts: Arc::clone(&validated_layouts),
-                        #[cfg(feature = "test-support")]
-                        layout_validation_reads,
                         token,
                         cancel,
                         total,

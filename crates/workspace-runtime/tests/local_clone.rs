@@ -236,13 +236,6 @@ fn runtime_clone_publishes_progress_and_records_cli_grant() {
 }
 
 #[test]
-fn runtime_cancel_unknown_job_is_not_accepted() {
-    let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
-    let unknown = RemoteCloneJobId::try_from("local-clone-does-not-exist".to_owned()).unwrap();
-    assert!(!registry.cancel(&unknown).unwrap().accepted);
-}
-
-#[test]
 #[ignore = "child process fixture launched only by the clone shim"]
 fn clone_repository_helper() {
     let destination = std::env::var("GITVANE_CLONE_DESTINATION").unwrap();

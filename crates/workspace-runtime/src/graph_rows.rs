@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
@@ -31,7 +30,6 @@ pub struct GraphRows {
     open_lanes: BTreeMap<usize, BTreeMap<String, usize>>,
     block_reach: Vec<usize>,
     lane_count: usize,
-    scanned: Cell<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,10 +186,6 @@ impl GraphRows {
         self.layout.get(index).map(|row| row.lane)
     }
 
-    pub fn take_scanned(&self) -> usize {
-        self.scanned.take()
-    }
-
     pub fn lineage_rows(&self, sha: &str, mode: GraphHoverLineage) -> Option<HashSet<usize>> {
         if mode == GraphHoverLineage::Off {
             return None;
@@ -250,7 +244,6 @@ impl GraphRows {
             })
             .chain(first_row..origin + end);
         for child_row in reaching {
-            self.scanned.set(self.scanned.get() + 1);
             let child = &self.layout[child_row - origin];
             for edge in &child.edges {
                 for row in child.row.max(first_row)..=edge.parent_row.min(last_row) {
@@ -282,10 +275,8 @@ impl GraphRows {
         let beyond = self.origin + self.layout.len();
         for (child_row, lane) in self.open_edges().filter(|(child, _)| *child <= last_row) {
             let child = &self.layout[child_row - self.origin];
-            let free_rows = (child_row + 1..=last_row).take_while(|row| {
-                self.scanned.set(self.scanned.get() + 1);
-                self.layout[row - self.origin].lane != lane
-            });
+            let free_rows = (child_row + 1..=last_row)
+                .take_while(|row| self.layout[row - self.origin].lane != lane);
             for row in (child_row..child_row + 1).chain(free_rows).filter(|row| *row >= first_row) {
                 rails[row - first_row].segments.push(open_segment(
                     child,
@@ -362,7 +353,6 @@ impl GraphRows {
             self.nodes.push_front(node);
         }
         self.origin = start;
-        self.scanned.set(self.scanned.get() + count);
         Ok(())
     }
 
@@ -422,7 +412,6 @@ impl GraphRows {
                 .enumerate()
                 .map(|(offset, node)| (node.sha.clone(), origin + first + offset)),
         );
-        self.scanned.set(self.scanned.get() + page.nodes.len());
         self.nodes.extend(page.nodes);
         self.snapshot = Some(page.snapshot_id);
         self.cursor = page.next_cursor;

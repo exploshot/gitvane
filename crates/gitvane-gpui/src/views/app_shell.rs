@@ -2556,10 +2556,6 @@ impl AppShell {
         )
     }
 
-    pub fn palette_active(&self, cx: &App) -> Option<usize> {
-        self.palette.active(self.palette_entries(cx).len())
-    }
-
     fn run_target(&mut self, target: PaletteTarget, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_palette(window, cx);
         match target {

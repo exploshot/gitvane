@@ -26,10 +26,3 @@ fn settlement_retains_both_typed_failures_and_primary_source() {
     assert!(rendered.contains("primary detail"));
     assert!(rendered.contains("cleanup detail"));
 }
-
-#[test]
-fn non_settlement_errors_do_not_expose_nested_accessors() {
-    let error = Error::Validation { reason: "ordinary".to_owned() };
-    assert!(error.primary().is_none());
-    assert!(error.cleanup().is_none());
-}

@@ -50,20 +50,6 @@ pub fn sign_in_registry_with_transport(
     ))
 }
 
-pub async fn deliver_oauth_callback_with_session(
-    registry: &Arc<SignInRegistry>,
-    directory: &Path,
-    url: &str,
-) -> shared_errors::Result<()> {
-    match registry.deliver_callback(url).await {
-        Ok(()) => Ok(()),
-        Err(Error::OAuthCallbackUnmatched) => {
-            deliver_oauth_callback_to_session(directory, url).await
-        }
-        Err(error) => Err(error),
-    }
-}
-
 use providers::oauth::attempt::MESSAGE_BROWSER as BROWSER_UNAVAILABLE;
 const SESSION_REPLY_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 pub const SESSION_TIMEOUT: std::time::Duration =

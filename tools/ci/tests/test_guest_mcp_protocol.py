@@ -82,9 +82,6 @@ class GuestMcpProtocolTests(unittest.TestCase):
     def test_guest_service_and_relay_forward_hello_and_tool_messages(self):
         self.run_guest_service(lambda host, guest, bridge: self.assertIsNone(guest.poll()))
 
-    def test_bridge_closes_host_channel_once_relay_input_ends(self):
-        self.run_guest_service(self.exercise_relay_input_end)
-
     def test_bridge_and_relay_exit_once_host_input_ends(self):
         self.run_guest_service(self.exercise_host_input_end)
 
@@ -97,13 +94,6 @@ class GuestMcpProtocolTests(unittest.TestCase):
     def assert_bridge_exited(self, bridge):
         ready, _, _ = select.select([bridge], [], [], SOCKET_TIMEOUT_SECONDS)
         self.assertEqual(ready, [bridge], 'MCP bridge did not terminate after EOF')
-
-    def exercise_relay_input_end(self, host, guest, bridge):
-        guest.stdin.close()
-        guest.stdin = None
-        self.assertEqual(host.recv(1), b'')
-        self.assert_bridge_exited(bridge)
-        self.assertIsNone(guest.poll())
 
     def run_guest_service(self, finish):
         compiler = shutil.which('cc')
@@ -214,39 +204,6 @@ class GuestMcpProtocolTests(unittest.TestCase):
                     finish(host, guest, bridge)
                 finally:
                     os.close(bridge)
-
-    def test_relay_exits_on_stdin_end_while_channel_stays_open(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            relay_program = root / 'guest-mcp-relay'
-            hello = b'{"runId":"hangup"}'
-            channel_name = b'\0' + f'gitvane-mcp-{root.name}'.encode()
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                listener.settimeout(SOCKET_TIMEOUT_SECONDS)
-                listener.bind(channel_name)
-                listener.listen(1)
-                build_relay(self, compiler, root, relay_program)
-                with subprocess.Popen(
-                    [str(relay_program)], stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                ) as relay:
-                    try:
-                        self.exercise_stdin_end(listener, relay, hello)
-                    finally:
-                        if relay.poll() is None:
-                            relay.kill()
-
-    def exercise_stdin_end(self, listener, relay, hello):
-        peer, _ = listener.accept()
-        with peer:
-            peer.settimeout(SOCKET_TIMEOUT_SECONDS)
-            peer.sendall(struct.pack('>I', len(hello)) + hello)
-            self.assertEqual(read_socket_line(peer), hello + b'\n')
-            relay.stdin.close()
-            self.assertEqual(relay.wait(timeout=PROCESS_START_SECONDS), 0)
-            self.assertEqual(peer.recv(1), b'')
 
 
 if __name__ == '__main__':

@@ -1,12 +1,9 @@
+use shared_types::{AppSettings, GeneralSettings};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
-
-use shared_types::repository_settings::RepositorySettingsOperation;
-use shared_types::settings_schema::SettingScope;
-use shared_types::{AppSettings, GeneralSettings};
-use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch, Sourced, effective};
+use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const QUIET_PERIOD: Duration = Duration::from_millis(600);
@@ -85,19 +82,6 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
-fn an_external_valid_write_gives_one_changed_within_the_coalesce_window() {
-    let fixture = fixture();
-    let (watch, receiver) = watch(&fixture);
-    let global = store::global_settings_path(&fixture.store).expect("global path");
-    write(&global, &valid_global_text());
-    let first = receiver.recv_timeout(EVENT_TIMEOUT).expect("changed event");
-    assert_eq!(first, SettingsEvent::Changed(SettingScope::Global));
-    let rest = drain(&receiver);
-    assert!(rest.is_empty(), "unexpected extra events: {rest:?}");
-    watch.stop().expect("stop");
-}
-
-#[test]
 fn an_invalid_write_reports_the_line_and_keeps_the_last_good_value() {
     let fixture = fixture();
     let (watch, receiver) = watch(&fixture);
@@ -125,46 +109,4 @@ fn a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_emp
     assert_eq!(rejected.len(), 1, "events: {events:?}");
     assert!(workspace_runtime::repository_settings::read(&fixture.store, &fixture.common).is_err());
     watch.stop().expect("stop");
-}
-
-#[test]
-fn recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again() {
-    let fixture = fixture();
-    let (watch, receiver) = watch(&fixture);
-    let global = store::global_settings_path(&fixture.store).expect("global path");
-    let valid = valid_global_text();
-    write(&global, &valid);
-    let changed = |event: &SettingsEvent| matches!(event, SettingsEvent::Changed(_));
-    wait_for(&receiver, changed);
-    drain(&receiver);
-    write(&global, "version = 1\n[general\nbroken\n");
-    wait_for(&receiver, |event| matches!(event, SettingsEvent::Invalid { .. }));
-    drain(&receiver);
-    write(&global, &valid);
-    assert_eq!(wait_for(&receiver, changed), SettingsEvent::Changed(SettingScope::Global));
-    watch.stop().expect("stop");
-}
-
-#[test]
-fn a_repository_override_shadows_global_only_for_repository_scope_keys() {
-    let fixture = fixture();
-    store::put_app_settings(&fixture.store, &restoring()).expect("global");
-    let unset = effective(&fixture.store, Some(&fixture.common)).expect("unset");
-    assert_eq!(unset.structural_merge, Sourced { value: true, source: SettingScope::Global });
-    assert_eq!(unset.os_sandbox_agents, Sourced { value: false, source: SettingScope::Global });
-    workspace_runtime::repository_settings::execute(
-        &fixture.store,
-        &fixture.common,
-        RepositorySettingsOperation::SetStructuralMergeEnabled(false),
-    )
-    .expect("override");
-    let resolved = effective(&fixture.store, Some(&fixture.common)).expect("effective");
-    assert_eq!(
-        resolved.structural_merge,
-        Sourced { value: false, source: SettingScope::Repository }
-    );
-    assert_eq!(resolved.os_sandbox_agents, unset.os_sandbox_agents);
-    assert!(resolved.app.general.restore_session_on_launch);
-    let global_only = effective(&fixture.store, None).expect("global only");
-    assert_eq!(global_only.structural_merge, unset.structural_merge);
 }

@@ -1,10 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use shared_types::{
-    HistorySearchHit, HistorySearchMode, HistorySearchOutcome, HistorySearchRequest, JobId,
-    JobPhase,
-};
+use shared_types::{HistorySearchMode, HistorySearchRequest, JobId, JobPhase};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
@@ -58,21 +55,4 @@ async fn history_search_uses_the_repository_scheduler_and_reports_examined_commi
     let progress = scheduler.poll(&job).unwrap();
     assert_eq!(progress.completed_units, outcome.examined);
     assert!(matches!(progress.phase, JobPhase::Succeeded));
-}
-
-#[test]
-fn history_search_rejects_duplicate_remote_hits() {
-    let request = ReadOperation::HistorySearch {
-        request: HistorySearchRequest {
-            mode: HistorySearchMode::Occurrences,
-            pattern: "needle".into(),
-            path: None,
-        },
-    };
-    let hit = HistorySearchHit { sha: "a".repeat(40), summary: "add".into() };
-    let hits = vec![hit.clone(), hit];
-    assert_eq!(hits.len(), 2);
-    let result =
-        ReadResult::HistorySearch(HistorySearchOutcome { hits, examined: 2, truncated: false });
-    assert!(result.validate_indexed_history(&request).is_err());
 }

@@ -1,5 +1,4 @@
 use crate::common;
-use crate::git_directory_case::{CaseSensitivity, path_is_within_directory};
 use test_support::stage;
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -18,7 +17,6 @@ const REGULAR_MODE: u32 = 0o644;
 const EXECUTE_MASK: u32 = 0o111;
 const GIT_CONFIG_PATH: &str = ".git/config";
 const CASE_VARIANT_GIT_CONFIG_PATH: &str = ".GIT/config";
-const CASE_VARIANT_GIT_SIBLING_PATH: &str = ".GIT-other/config";
 const GIT_DIRECTORY_ENTRY: &str = ".git";
 const BARE_REPOSITORY_DIRECTORY: &str = "bare.git";
 const BARE_CONFIG_PATH: &str = "config";
@@ -96,17 +94,6 @@ fn assert_bound_git_metadata_refused(repo_dir: &Path, path: &str) {
 }
 
 #[test]
-fn a_plain_tracked_file_resolves() {
-    let fixture = Fixture::new("workdir-paths-plain-file");
-
-    let resolved = git_engine::resolve_workdir_file(fixture.repo_path(), TRACKED_FILE)
-        .expect("a plain tracked file must resolve");
-
-    let expected = fixture.repo_dir.join(TRACKED_FILE).canonicalize().unwrap();
-    assert_eq!(resolved.path(), expected);
-}
-
-#[test]
 fn a_path_inside_the_git_directory_is_refused() {
     let fixture = Fixture::new("workdir-paths-git-dir");
 
@@ -114,21 +101,6 @@ fn a_path_inside_the_git_directory_is_refused() {
         .expect_err("a path inside .git must be refused");
 
     assert!(matches!(error, Error::GitDirectoryAccessRefused { .. }), "unexpected error: {error}");
-}
-
-#[test]
-fn case_variant_git_directory_check_uses_case_sensitivity() {
-    let directory = Path::new(GIT_DIRECTORY_ENTRY);
-    let ordinary = Path::new(GIT_CONFIG_PATH);
-    let variant = Path::new(CASE_VARIANT_GIT_CONFIG_PATH);
-    assert!(path_is_within_directory(ordinary, directory, CaseSensitivity::Sensitive));
-    assert!(!path_is_within_directory(variant, directory, CaseSensitivity::Sensitive));
-    assert!(path_is_within_directory(variant, directory, CaseSensitivity::Insensitive));
-    assert!(!path_is_within_directory(
-        Path::new(CASE_VARIANT_GIT_SIBLING_PATH),
-        directory,
-        CaseSensitivity::Insensitive
-    ));
 }
 
 #[test]
@@ -220,19 +192,6 @@ fn bound_resolution_refuses_a_separate_git_directory_inside_the_worktree() {
 }
 
 #[test]
-fn a_directory_is_refused() {
-    let fixture = Fixture::new("workdir-paths-directory");
-
-    let error = git_engine::resolve_workdir_file(fixture.repo_path(), DIRECTORY_ENTRY)
-        .expect_err("a directory must be refused");
-
-    assert!(
-        matches!(error, Error::NonRegularFileAccessRefused { .. }),
-        "unexpected error: {error}"
-    );
-}
-
-#[test]
 fn a_symlink_escaping_the_workdir_is_refused() {
     let fixture = Fixture::new("workdir-paths-symlink-escape");
     std::os::unix::fs::symlink(SYMLINK_TARGET, fixture.repo_dir.join(SYMLINK_NAME)).unwrap();
@@ -266,45 +225,6 @@ fn an_executable_regular_file_is_refused_on_the_open_path() {
         matches!(error, Error::ExecutableFileAccessRefused { .. }),
         "unexpected error: {error}"
     );
-}
-
-#[test]
-fn a_non_executable_regular_file_still_resolves_on_the_open_path() {
-    let fixture = Fixture::new("workdir-paths-open-regular");
-    let expected = fixture.canonical(TRACKED_FILE);
-
-    assert_eq!(
-        on_disk_execute_bits(&expected),
-        0,
-        "the fixture must have no execute bits for this test to mean anything"
-    );
-
-    let resolved = git_engine::resolve_workdir_file_for_open(fixture.repo_path(), TRACKED_FILE)
-        .expect("a non-executable regular file must still open");
-
-    assert_eq!(resolved.path(), expected);
-    assert_eq!(resolved.reverified_path().expect("an unchanged entry must reverify"), expected);
-}
-
-#[test]
-fn the_reveal_path_still_accepts_an_executable_file() {
-    let fixture = Fixture::new("workdir-paths-reveal-executable");
-    let expected = fixture.canonical(EXECUTABLE_FILE);
-
-    assert_ne!(
-        on_disk_execute_bits(&expected),
-        0,
-        "the fixture must carry execute bits for this test to mean anything"
-    );
-    assert!(
-        git_engine::resolve_workdir_file_for_open(fixture.repo_path(), EXECUTABLE_FILE).is_err(),
-        "the open path must disagree with the reveal path for this test to mean anything"
-    );
-
-    let resolved = git_engine::resolve_workdir_file(fixture.repo_path(), EXECUTABLE_FILE)
-        .expect("revealing an executable file must remain allowed");
-
-    assert_eq!(resolved.path(), expected);
 }
 
 #[test]

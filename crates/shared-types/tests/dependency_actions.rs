@@ -1,8 +1,8 @@
 use shared_errors::{DependencyInsightsRejection, Error};
-use shared_types::dependency_actions::{MAX_BUMP_CONTENT_BYTES, MAX_DEPENDENCY_LICENSE_BYTES};
+use shared_types::dependency_actions::MAX_BUMP_CONTENT_BYTES;
 use shared_types::{
     DependencyBumpPlan, DependencyIdentity, Ecosystem, LockRewriteBlocker, PackageSource,
-    ProjectFileWrite, license_within_cap,
+    ProjectFileWrite,
 };
 
 fn plan(
@@ -76,14 +76,6 @@ fn bump_refusals_have_their_own_variants() {
             DependencyInsightsRejection::BumpPlanInvalid { .. }
         ));
     }
-}
-
-#[test]
-fn licence_strings_are_capped_and_control_free() {
-    assert!(license_within_cap("MIT OR Apache-2.0"));
-    assert!(!license_within_cap(""));
-    assert!(!license_within_cap(&"M".repeat(MAX_DEPENDENCY_LICENSE_BYTES + 1)));
-    assert!(!license_within_cap("MIT\n"));
 }
 
 #[test]

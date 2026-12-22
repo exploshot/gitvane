@@ -2,8 +2,6 @@
 use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
@@ -233,29 +231,6 @@ where
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
-pub fn json_in_with_git_location<I, S>(
-    repository: &Path,
-    other: &Path,
-    arguments: I,
-) -> (i32, Value)
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(arguments)
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .env("GIT_DIR", other.join(".git"))
-        .env("GIT_WORK_TREE", other)
-        .env("GIT_INDEX_FILE", other.join(".git/index"))
-        .output()
-        .unwrap();
-    assert_json_stderr(&output.stderr, false);
-    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
-}
-
 fn assert_json_stderr(stderr: &[u8], diff: bool) {
     if !diff {
         assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(stderr));
@@ -269,20 +244,6 @@ fn assert_json_stderr(stderr: &[u8], diff: bool) {
         let total: u32 = total.parse().expect("total diff units");
         assert!(completed <= total, "{line}");
     }
-}
-
-#[cfg(unix)]
-pub fn install_noisy_failing_hook(repo: &git2::Repository, name: &str) {
-    let hooks = repo.workdir().unwrap().join("test-hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
-    let hook = hooks.join(name);
-    std::fs::write(
-        &hook,
-        "#!/bin/sh\ni=0\nwhile [ \"$i\" -lt 5000 ]; do printf x >&2; i=$((i+1)); done\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
 }
 
 pub fn assert_success(reply: &Value, command: &str, operation: &str) {

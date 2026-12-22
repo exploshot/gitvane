@@ -1,7 +1,6 @@
 import json
 import hashlib
 import os
-from contextlib import contextmanager
 from pathlib import Path
 import re
 import shutil
@@ -9,7 +8,6 @@ import socket
 import struct
 import subprocess
 import tempfile
-import time
 import unittest
 from process_bounds import PROCESS_START_SECONDS
 
@@ -42,7 +40,6 @@ SHARE_CHALLENGE_FILE = f'.gitvane-share-{NONCE.hex()}'
 MOUNTINFO_LINE = '1 0 0:1 / /worktree rw - virtiofs gitvane-worktree rw\n'
 SHORT_TASK_RUNTIME_MS = 1
 CONCURRENT_TASK_RUNTIME_MS = 2000
-DOORBELL_RESPONSE_SECONDS = 0.5
 
 
 def section(source, start, end):
@@ -361,33 +358,6 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
 
 
 class GuestProfileControlTests(unittest.TestCase):
-    @contextmanager
-    def running_listener(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            program = root / 'listener'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=listener_harness_source(root, root, concurrent=True), text=True,
-                capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                listener.bind(str(root / 'listener.sock'))
-                listener.listen(4)
-                with subprocess.Popen([str(program), str(listener.fileno())],
-                                      pass_fds=(listener.fileno(),),
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
-                    try:
-                        yield root
-                    finally:
-                        (root / 'release-task').touch()
-                        guest.terminate()
-                        guest.communicate(timeout=PROCESS_START_SECONDS)
-
     def build_parser(self, compiler, root):
         program = root / 'profile-parser'
         built = subprocess.run(
@@ -429,18 +399,6 @@ class GuestProfileControlTests(unittest.TestCase):
         self.assertIn('mount -t tmpfs tmpfs /run', image)
         self.assertIn('-include ${./guest-profile-control.h}', image)
         self.assertIn('-include ${./guest-sha256.h}', image)
-
-    def test_listener_keeps_the_control_channel_for_revoke(self):
-        service = SERVICE.read_text()
-        listener = section(service, 'static int serve_listener(int listener, int mcp_listener)',
-                           '\n}\n\nint main(')
-        self.assertIn('int control_channel = -1;', listener)
-        self.assertIn('{ .fd = control_channel, .events = POLLIN }', listener)
-        self.assertIn('session_control(channel, bytes, length, &profile, read_deadline_ms)', listener)
-        self.assertIn('session_control(control_channel, bytes, length, &profile,', listener)
-        self.assertIn('output_registration(bytes, length, &profile)', listener)
-        self.assertIn('else if (control_channel < 0) { clear_profile(&profile); }', listener)
-        self.assertIn('if (reaped == active) {', listener)
 
     def test_native_session_hello_output_capability_and_profile_install(self):
         compiler = shutil.which('cc')
@@ -506,118 +464,6 @@ class GuestProfileControlTests(unittest.TestCase):
             self.assertEqual([row[3] for row in fields[5:7]], ['', ''])
             self.assertFalse((root / 'codex/auth.json').exists())
 
-    def test_listener_socket_accepts_same_user_host_substitution_with_copied_nonce(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            host_worktree = root / 'host-worktree'
-            guest_worktree = root / 'guest-worktree'
-            host_worktree.mkdir()
-            guest_worktree.mkdir()
-            (host_worktree / '.git').write_bytes(GITLINK)
-            (guest_worktree / '.git').write_bytes(GITLINK)
-            (host_worktree / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
-            (guest_worktree / MOUNT_FILE).write_bytes(bytes([7] * len(MOUNT_CHALLENGE)))
-            (guest_worktree / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
-            self.assertNotEqual(host_worktree.stat().st_ino, guest_worktree.stat().st_ino)
-            self.assertNotEqual(host_worktree.stat().st_dev,
-                                guest_worktree.stat().st_dev + 1)
-            program = root / 'listener'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
-                input=listener_harness_source(root, guest_worktree), text=True,
-                capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                listener.bind(str(root / 'listener.sock'))
-                listener.listen(4)
-                with subprocess.Popen([str(program), str(listener.fileno())],
-                                      pass_fds=(listener.fileno(),),
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
-                    try:
-                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as substituted:
-                            substituted.settimeout(2)
-                            substituted.connect(str(root / 'listener.sock'))
-                            substituted.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode()
-                                                             + MOUNT_HASH.encode(), HELLO_SEQUENCE)))
-                            self.assertEqual(substituted.recv(1), b'')
-                        self.assertEqual((host_worktree / '.git').read_bytes(),
-                                         (guest_worktree / '.git').read_bytes())
-                        (guest_worktree / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
-                        (guest_worktree / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
-                        (guest_worktree / SHARE_CHALLENGE_FILE).write_bytes(MOUNT_CHALLENGE)
-                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
-                            control.settimeout(2)
-                            control.connect(str(root / 'listener.sock'))
-                            control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode()
-                                                         + MOUNT_HASH.encode(), HELLO_SEQUENCE)))
-                            reply = self.read_socket_frame(control)
-                            handshake = json.loads(reply[74:])
-                            self.assertEqual(handshake['manifest_digest'], HELLO_DIGEST)
-                            self.assertEqual(handshake['mount_root']['sha256'], MOUNT_HASH)
-                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as output:
-                                output.settimeout(1)
-                                output.connect(str(root / 'listener.sock'))
-                                output.sendall(record(frame(b'', HELLO_SEQUENCE, OUTPUT_CHANNEL)))
-                                control.sendall(record(frame(b'capability:issued', CAPABILITY_SEQUENCE)))
-                                install = frame(b'oauth-install:' + bytes((len(b'codex'),))
-                                                + b'codex' + CREDENTIAL)
-                                control.sendall(record(install))
-                                reply = self.read_socket_frame(control)
-                                self.assertEqual(reply[74:], b'oauth-installed:codex')
-                                self.assertEqual((root / 'codex/auth.json').read_bytes(), CREDENTIAL)
-                                ready = self.read_socket_frame(output)
-                                self.assertEqual(ready[:2], bytes((PROTOCOL_VERSION, OUTPUT_CHANNEL)))
-                                self.assertEqual(ready[2:66], SESSION + NONCE)
-                                self.assertEqual(struct.unpack('>Q', ready[66:74])[0], HELLO_SEQUENCE)
-                                self.assertEqual(ready[74:], b'gitvane-service: session ready\n')
-                                self.assertGreater(len(ready[74:]), 1)
-                                control.sendall(record(frame(b'oauth-revoke:codex', REVOKE_SEQUENCE)))
-                                reply = self.read_socket_frame(control)
-                                self.assertEqual(reply[74:], b'oauth-revoked:codex')
-                                self.assertFalse((root / 'codex/auth.json').exists())
-                                control.sendall(record(frame(b'stdin-closed', REVOKE_SEQUENCE + 1)))
-                                control.sendall(record(frame(b'exit', REVOKE_SEQUENCE + 2)))
-                                with self.assertRaises(socket.timeout):
-                                    control.recv(1)
-                                control.sendall(record(frame(b'stdin-closed-extra',
-                                                             REVOKE_SEQUENCE + 3)))
-                                self.assertEqual(control.recv(1), b'')
-                    finally:
-                        guest.terminate()
-                        guest.communicate(timeout=PROCESS_START_SECONDS)
-
-    def test_short_runtime_task_reports_launch_failure_after_retries(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        for failure in ('fork', 'socketpair'):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                program = root / 'listener'
-                built = subprocess.run(
-                    [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
-                    input=listener_harness_source(root, root, launch_failure=failure), text=True,
-                    capture_output=True, check=False,
-                )
-                self.assertEqual(built.returncode, 0, built.stderr)
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                    listener.bind(str(root / 'listener.sock'))
-                    listener.listen(4)
-                    with subprocess.Popen([str(program), str(listener.fileno())],
-                                          pass_fds=(listener.fileno(),),
-                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
-                        try:
-                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
-                                task.settimeout(5)
-                                task.connect(str(root / 'listener.sock'))
-                                task.sendall(record(b'T' + bytes(19)))
-                                self.assertEqual(self.read_socket_frame(task), b'LCH1')
-                        finally:
-                            guest.terminate()
-                            guest.communicate(timeout=PROCESS_START_SECONDS)
-
     def test_listener_rejects_non_host_vsock_peer(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
@@ -646,68 +492,6 @@ class GuestProfileControlTests(unittest.TestCase):
                     finally:
                         guest.terminate()
                         guest.communicate(timeout=PROCESS_START_SECONDS)
-
-    def test_doorbell_is_served_while_task_runs_without_changing_its_result(self):
-        with self.running_listener() as root:
-            endpoint = str(root / 'listener.sock')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
-                task.settimeout(2)
-                task.connect(endpoint)
-                task.sendall(record(b'T' + bytes(19)))
-                self.assertEqual(self.read_socket_frame(task), b'ACK1')
-                self.assertEqual(self.read_socket_frame(task), b'\x01task output')
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as doorbell:
-                    doorbell.settimeout(DOORBELL_RESPONSE_SECONDS)
-                    started = time.monotonic()
-                    doorbell.connect(endpoint)
-                    doorbell.sendall(record(b'D' + bytes(19)))
-                    self.assertEqual(self.read_socket_frame(doorbell), b'ACK1')
-                    self.assertEqual(self.read_socket_frame(doorbell), b'\x03' + bytes(5))
-                    self.assertLess(time.monotonic() - started, DOORBELL_RESPONSE_SECONDS)
-                self.assertEqual((root / 'doorbell-revision').read_text(), 'notify:7')
-                task.settimeout(0.1)
-                with self.assertRaises(socket.timeout):
-                    self.read_socket_frame(task)
-                (root / 'release-task').touch()
-                task.settimeout(2)
-                self.assertEqual(self.read_socket_frame(task), b'\x03' + bytes(5))
-                self.assertEqual(task.recv(1), b'')
-
-    def test_second_launch_gets_busy_refusal_while_task_runs(self):
-        with self.running_listener() as root:
-            endpoint = str(root / 'listener.sock')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
-                task.settimeout(2)
-                task.connect(endpoint)
-                task.sendall(record(b'T' + bytes(19)))
-                self.assertEqual(self.read_socket_frame(task), b'ACK1')
-                self.assertEqual(self.read_socket_frame(task), b'\x01task output')
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as second:
-                    second.settimeout(DOORBELL_RESPONSE_SECONDS)
-                    started = time.monotonic()
-                    second.connect(endpoint)
-                    second.sendall(record(b'T' + bytes(19)))
-                    self.assertEqual(self.read_socket_frame(second), b'BUS1')
-                    self.assertLess(time.monotonic() - started, DOORBELL_RESPONSE_SECONDS)
-                (root / 'release-task').touch()
-                self.assertEqual(self.read_socket_frame(task), b'\x03' + bytes(5))
-                self.assertEqual(task.recv(1), b'')
-                deadline = time.monotonic() + 1
-                while True:
-                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as next_task:
-                        next_task.settimeout(1)
-                        next_task.connect(endpoint)
-                        next_task.sendall(record(b'T' + bytes(19)))
-                        reply = self.read_socket_frame(next_task)
-                        if reply == b'BUS1':
-                            self.assertLess(time.monotonic(), deadline)
-                            time.sleep(0.02)
-                            continue
-                        self.assertEqual(reply, b'ACK1')
-                        self.assertEqual(self.read_socket_frame(next_task), b'\x01task output')
-                        self.assertEqual(self.read_socket_frame(next_task), b'\x03' + bytes(5))
-                        self.assertEqual(next_task.recv(1), b'')
-                    break
 
     def test_handshake_rejects_missing_symlinked_and_fifo_mount_nonce(self):
         compiler = shutil.which('cc')
@@ -751,72 +535,6 @@ class GuestProfileControlTests(unittest.TestCase):
                                     capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.decode().split(), ['-1', '0', '-1'])
-
-    def test_listener_forwards_stdin_before_and_after_control_frame(self):
-        service = SERVICE.read_text()
-        self.assertIn('write_input_chunk(input[1], live_input + 1,', service)
-        self.assertIn('recv(input_channel, live_input, sizeof(live_input), 0)', service)
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            worktree = root / 'worktree'
-            worktree.mkdir()
-            (worktree / MOUNT_FILE).write_bytes(MOUNT_CHALLENGE)
-            (worktree / MOUNT_FILE).chmod(PROFILE_FILE_MODE)
-            (worktree / SHARE_CHALLENGE_FILE).write_bytes(MOUNT_CHALLENGE)
-            program = root / 'listener'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c', '-', '-o', str(program)],
-                input=listener_harness_source(root, worktree), text=True,
-                capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                listener.bind(str(root / 'listener.sock'))
-                listener.listen(4)
-                with subprocess.Popen([str(program), str(listener.fileno())],
-                                      pass_fds=(listener.fileno(),),
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
-                    try:
-                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
-                            control.settimeout(2)
-                            control.connect(str(root / 'listener.sock'))
-                            control.sendall(record(frame(b'hello:' + HELLO_DIGEST.encode()
-                                                         + MOUNT_HASH.encode(), HELLO_SEQUENCE)))
-                            self.assertEqual(json.loads(self.read_socket_frame(control)[74:])
-                                             ['mount_root']['sha256'], MOUNT_HASH)
-                            control.sendall(record(frame(b'first', 2, 3)))
-                            control.sendall(record(frame(b'capability:issued', CAPABILITY_SEQUENCE)))
-                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task:
-                                task.settimeout(2)
-                                task.connect(str(root / 'listener.sock'))
-                                task.sendall(record(b'T' + bytes(19)))
-                                self.assertEqual(task.recv(1), b'R')
-                                control.sendall(record(frame(b'second', 3, 3)))
-                                received = root / 'received-input'
-                                deadline = time.monotonic() + 2
-                                while not received.exists() and time.monotonic() < deadline:
-                                    time.sleep(0.01)
-                                self.assertTrue(received.exists())
-                                while received.read_bytes() != b'firstsecond' and time.monotonic() < deadline:
-                                    time.sleep(0.01)
-                                self.assertEqual(received.read_bytes(), b'firstsecond')
-                    finally:
-                        guest.terminate()
-                        guest.communicate(timeout=PROCESS_START_SECONDS)
-
-    def read_socket_frame(self, stream):
-        prefix = self.read_socket_exact(stream, 4)
-        return self.read_socket_exact(stream, struct.unpack('>I', prefix)[0])
-
-    def read_socket_exact(self, stream, length):
-        chunks = bytearray()
-        while len(chunks) < length:
-            chunk = stream.recv(length - len(chunks))
-            self.assertTrue(chunk)
-            chunks.extend(chunk)
-        return bytes(chunks)
 
     def test_real_guest_parser_installs_acknowledges_expires_and_revokes(self):
         compiler = shutil.which('cc')

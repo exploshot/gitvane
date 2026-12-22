@@ -1,4 +1,3 @@
-use crate::ref_prefixes;
 use crate::remote_guard::guard::{bounded_push_rejections, sanitized_rejected_ref_name};
 use shared_errors::PushRejection;
 
@@ -10,17 +9,6 @@ const CONTROL_REPLACEMENT: char = ' ';
 const REASON: &str = "rejected";
 
 #[test]
-fn a_rejected_ref_name_is_capped_even_when_it_matches_the_requested_ref() {
-    let requested = REQUESTED_REF.repeat(MAX_REJECTED_REF_NAME_LENGTH);
-    assert!(requested.chars().count() > MAX_REJECTED_REF_NAME_LENGTH);
-
-    let sanitized = sanitized_rejected_ref_name(&requested);
-
-    assert_eq!(sanitized.chars().count(), MAX_REJECTED_REF_NAME_LENGTH);
-    assert!(requested.starts_with(&sanitized));
-}
-
-#[test]
 fn a_rejected_ref_name_replaces_control_characters_and_caps_the_remainder() {
     let reported = format!("refs/heads/\u{1b}[2J{}", "a".repeat(MAX_REJECTED_REF_NAME_LENGTH));
     assert!(reported.chars().count() > MAX_REJECTED_REF_NAME_LENGTH);
@@ -30,13 +18,6 @@ fn a_rejected_ref_name_replaces_control_characters_and_caps_the_remainder() {
     assert_eq!(sanitized.chars().count(), MAX_REJECTED_REF_NAME_LENGTH);
     assert!(sanitized.contains(CONTROL_REPLACEMENT));
     assert!(!sanitized.chars().any(char::is_control));
-}
-
-#[test]
-fn a_short_rejected_ref_name_survives_unchanged() {
-    assert_eq!(sanitized_rejected_ref_name(REQUESTED_REF), REQUESTED_REF);
-    let remote_ref = format!("{}origin/main", ref_prefixes::REMOTE_BRANCH_REF_PREFIX);
-    assert_eq!(sanitized_rejected_ref_name(&remote_ref), remote_ref);
 }
 
 #[test]

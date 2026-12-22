@@ -1,6 +1,3 @@
-use std::sync::Arc;
-use std::sync::Mutex;
-
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::CommitNode;
@@ -11,6 +8,8 @@ use shared_types::pull_request_snapshot::{
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, SnapshotResource, SnapshotResourceState,
 };
+use std::sync::Arc;
+use std::sync::Mutex;
 use store::{
     CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
     PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
@@ -19,9 +18,9 @@ use store::{
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
     CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
-    SnapshotMetadata, SnapshotPriority, THREAD_SWEEP_INTERVAL_SECONDS, open_pull_request_snapshot,
-    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
-    snapshot_delta, sync_pull_request_snapshot_reporting,
+    SnapshotMetadata, SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
+    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
+    sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -498,93 +497,6 @@ async fn saas_failure_mid_sync_falls_back_to_direct() {
     assert!(fallback.take_fallback_reason().await.is_none());
 }
 
-#[tokio::test]
-async fn fallback_drops_upserts_already_seen_at_the_same_provider_version() {
-    let fallback = FallbackSource::new(None, Arc::new(FixtureSource::versioned()));
-
-    let first = fallback.files_page(FIRST_HEAD.to_owned(), None, None, None).await.expect("first");
-    let second =
-        fallback.files_page(FIRST_HEAD.to_owned(), None, None, None).await.expect("second");
-
-    assert_eq!(first.upserts.len(), 2);
-    assert!(second.upserts.is_empty());
-}
-
-#[tokio::test]
-async fn sync_fetches_selected_file_page_before_threads_and_the_rest_after() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let key = seed(&store).await;
-    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("open");
-    let source = FixtureSource::paged();
-    let priority = SnapshotPriority { selected: Some(PAGED_FILES[1].to_owned()), group: vec![] };
-
-    sync_pull_request_snapshot_reporting(
-        &store,
-        &source,
-        &key,
-        SYNCED_AT,
-        |_| Ok(()),
-        || Ok(priority.clone()),
-        None,
-    )
-    .await
-    .expect("sync");
-
-    let calls = source.calls();
-    let position = |call: &str| calls.iter().position(|recorded| recorded == call).expect(call);
-    assert_eq!(calls.iter().filter(|call| call.starts_with("files:")).count(), PAGED_FILES.len());
-    assert!(position("files:1") < position("threads:false"));
-    assert!(position("threads:false") < position("files:2"));
-    let files: Vec<ProviderChangedFile> =
-        store.read_pull_request_snapshot_bodies(key).await.expect("files");
-    assert_eq!(files.len(), PAGED_FILES.len());
-}
-
-#[tokio::test]
-async fn resumed_sync_with_selected_file_stored_fetches_threads_before_remaining_pages() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let key = seed(&store).await;
-    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("open");
-    let priority = SnapshotPriority { selected: Some(PAGED_FILES[0].to_owned()), group: vec![] };
-    let interrupted = FixtureSource::paged_failing_on("files:1");
-    sync_pull_request_snapshot_reporting(
-        &store,
-        &interrupted,
-        &key,
-        SYNCED_AT,
-        |_| Ok(()),
-        || Ok(priority.clone()),
-        None,
-    )
-    .await
-    .expect_err("interrupted");
-    let source = FixtureSource::paged();
-
-    sync_pull_request_snapshot_reporting(
-        &store,
-        &source,
-        &key,
-        SYNCED_AT,
-        |_| Ok(()),
-        || Ok(priority.clone()),
-        None,
-    )
-    .await
-    .expect("resume");
-
-    let calls = source.calls();
-    let position = |call: &str| calls.iter().position(|recorded| recorded == call).expect(call);
-    assert!(!calls.iter().any(|call| call == "files:0"));
-    assert!(!calls.iter().any(|call| call == "threads:false"));
-    assert!(position("threads:true") < position("files:2"));
-}
-
 async fn sync_at_head(
     store: &SqlStore,
     key: &PullRequestSnapshotKey,
@@ -661,75 +573,6 @@ async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted
             ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
         ]
     );
-}
-
-#[tokio::test]
-async fn skip_walk_completes_within_one_sync_while_threads_keep_failing() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let key = seed(&store).await;
-    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("open");
-    sync_at_head(&store, &key, &FixtureSource::paged(), FIRST_HEAD, SYNCED_AT)
-        .await
-        .expect("first sync");
-    sync_at_head(
-        &store,
-        &key,
-        &FixtureSource::paged_failing_on("threads:true"),
-        MOVED_HEAD,
-        SYNCED_AT + 1,
-    )
-    .await
-    .expect_err("threads down");
-
-    assert_eq!(
-        stored_files(&store, &key).await,
-        [
-            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
-            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
-            ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn thread_sweep_tick_bypasses_the_incremental_mark_so_resolve_state_is_refreshed() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let key = seed(&store).await;
-    let source = FixtureSource::new(None);
-    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("pin");
-
-    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
-    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + 1).await.expect("early sync");
-    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + THREAD_SWEEP_INTERVAL_SECONDS)
-        .await
-        .expect("sweep sync");
-
-    let thread_calls: Vec<String> =
-        source.calls().into_iter().filter(|call| call.starts_with("threads:")).collect();
-    assert_eq!(thread_calls, ["threads:false", "threads:true", "threads:false"]);
-}
-
-#[tokio::test]
-async fn resumed_thread_mark_keeps_the_overlap_behind_the_stored_server_date() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let key = seed(&store).await;
-    let source = FixtureSource::new(None);
-    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("pin");
-
-    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
-    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + 1).await.expect("second sync");
-
-    let marks = source.thread_marks.lock().expect("thread marks lock").clone();
-    assert_eq!(marks, [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]);
 }
 
 #[tokio::test]

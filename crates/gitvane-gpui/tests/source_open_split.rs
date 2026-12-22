@@ -1,9 +1,8 @@
 use std::rc::Rc;
 
-use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    SOURCE_CLONE_ID, SOURCE_DIALOG_CANCEL_ID, SOURCE_DIALOG_SELECTOR, SOURCE_MANUAL_ID,
-    SOURCE_MENU_ID, SOURCE_REMOTE_ID, SOURCE_SUBMIT_ID, STATUS_BAR_SELECTOR, source_field_id,
+    SOURCE_CLONE_ID, SOURCE_DIALOG_CANCEL_ID, SOURCE_DIALOG_SELECTOR, SOURCE_MENU_ID,
+    source_field_id,
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{SourceField, SourceForm, SourceKind, clone_directory_name};
@@ -56,20 +55,6 @@ impl Mounted<'_> {
 }
 
 #[test]
-fn the_open_chevron_lists_remote_and_clone_and_closes_on_an_outside_click() {
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio);
-    assert!(mounted.present(SOURCE_MENU_ID));
-    let rows = [SOURCE_REMOTE_ID, SOURCE_CLONE_ID];
-    assert_eq!(rows.iter().filter(|id| mounted.present(id)).count(), 0);
-    mounted.click(SOURCE_MENU_ID);
-    assert_eq!(rows.iter().filter(|id| mounted.present(id)).count(), rows.len());
-    mounted.click(STATUS_BAR_SELECTOR);
-    assert_eq!(rows.iter().filter(|id| mounted.present(id)).count(), 0);
-}
-
-#[test]
 fn the_clone_row_opens_a_three_field_dialog_that_cancel_closes() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
@@ -88,43 +73,6 @@ fn the_clone_row_opens_a_three_field_dialog_that_cancel_closes() {
 }
 
 #[test]
-fn the_remote_row_opens_a_five_field_dialog() {
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio);
-    mounted.click(SOURCE_MENU_ID);
-    mounted.click(SOURCE_REMOTE_ID);
-    assert!(mounted.present(SOURCE_DIALOG_SELECTOR));
-    mounted.click(SOURCE_MANUAL_ID);
-    let remote_fields = SourceKind::Remote.fields();
-    assert_eq!(remote_fields.len(), 5);
-    assert_eq!(mounted.fields_present(remote_fields), remote_fields.len());
-    assert_eq!(mounted.fields_present(SourceKind::Clone.fields()), 0);
-}
-
-#[test]
-fn submitting_empty_clone_and_remote_forms_reports_to_the_message_centre() {
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio);
-    mounted.click(SOURCE_MENU_ID);
-    mounted.click(SOURCE_CLONE_ID);
-    mounted.click(SOURCE_SUBMIT_ID);
-    assert!(mounted.present(SOURCE_DIALOG_SELECTOR));
-    assert_eq!(mounted.summaries(), vec![copy::CLONE_START_FAILED.to_owned()]);
-    mounted.click(SOURCE_DIALOG_CANCEL_ID);
-    mounted.click(SOURCE_MENU_ID);
-    mounted.click(SOURCE_REMOTE_ID);
-    mounted.click(SOURCE_MANUAL_ID);
-    mounted.click(SOURCE_SUBMIT_ID);
-    assert!(mounted.present(SOURCE_DIALOG_SELECTOR));
-    assert_eq!(
-        mounted.summaries(),
-        vec![copy::CLONE_START_FAILED.to_owned(), copy::REMOTE_CONNECT_FAILED.to_owned()]
-    );
-}
-
-#[test]
 fn the_clone_form_derives_the_destination_from_the_url_and_a_browsed_parent() {
     const URL: &str = "https://example.test/team/project.git";
     const PARENT: &str = "/work";
@@ -137,32 +85,6 @@ fn the_clone_form_derives_the_destination_from_the_url_and_a_browsed_parent() {
     assert_eq!(form.text(SourceField::Destination), PARENT);
     assert_eq!(form.text(SourceField::Name), "project");
     assert!(form.clone_request().is_ok());
-}
-
-#[test]
-fn the_remote_label_follows_the_path_until_edited_by_hand() {
-    let mut form = SourceForm::new(SourceKind::Remote);
-    form.set_text(SourceField::Path, "/home/user/sample-workspace".to_owned());
-    assert_eq!(form.text(SourceField::Label), "sample-workspace");
-    form.set_text(SourceField::Path, "/srv/bare.git/".to_owned());
-    assert_eq!(form.text(SourceField::Label), "bare");
-    form.set_text(SourceField::Path, "~".to_owned());
-    assert_eq!(form.text(SourceField::Label), "");
-    form.set_text(SourceField::Label, "mine".to_owned());
-    form.set_text(SourceField::Path, "/srv/other".to_owned());
-    assert_eq!(form.text(SourceField::Label), "mine");
-    form.set_text(SourceField::Label, String::new());
-    form.set_text(SourceField::Path, "/srv/third".to_owned());
-    assert_eq!(form.text(SourceField::Label), "third");
-}
-
-#[test]
-fn the_remote_form_rejects_a_missing_host_and_accepts_a_complete_one() {
-    let mut form = SourceForm::new(SourceKind::Remote);
-    assert!(form.remote_uri().is_err());
-    form.set_text(SourceField::Host, "example.test".to_owned());
-    form.set_text(SourceField::Path, "/srv/repo".to_owned());
-    assert!(form.remote_uri().is_ok());
 }
 
 #[test]

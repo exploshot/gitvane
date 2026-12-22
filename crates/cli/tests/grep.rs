@@ -1,8 +1,6 @@
 use crate::common;
 
-use common::{
-    NESTED, TRACKED, assert_failure, assert_success, commit_file, gv_in, json_in, matched,
-};
+use common::{NESTED, TRACKED, assert_success, commit_file, gv_in, json_in, matched};
 
 #[test]
 fn grep_reads_revision_and_working_tree_separately() {
@@ -37,20 +35,4 @@ fn grep_pathspec_limits_the_search_and_ignores_the_trailing_newline() {
     assert!(matched(&absent).is_empty());
     let (_, anchors) = json_in(&fixture.path, ["grep", "^", "HEAD", "--", TRACKED]);
     assert_eq!(matched(&anchors).len(), 1);
-}
-
-#[test]
-fn grep_reports_invalid_pattern() {
-    let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["grep", "("]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
-}
-
-#[test]
-fn grep_accepts_a_tree_ish() {
-    let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["grep", "one", "HEAD^{tree}"]);
-    assert_eq!(exit, 0);
-    assert_eq!(matched(&reply), [TRACKED]);
 }

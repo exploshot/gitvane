@@ -230,22 +230,6 @@ fn key(repo_id: &str) -> Result<[u8; 32], Error> {
     Ok(Sha256::digest(repo_id.as_bytes()).into())
 }
 
-#[cfg(feature = "test-support")]
-pub fn corrupt_commit_index_status_for_test(db: &Database, repo_id: &str) -> Result<(), Error> {
-    const INVALID_STATUS_BYTES: &[u8] = &[0xff];
-    let repository_key = key(repo_id)?;
-    let write = db.begin_write().map_err(failure)?;
-    {
-        let mut metadata = write.open_table(META).map_err(failure)?;
-        metadata
-            .get(repository_key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index status fixture is missing"))?;
-        metadata.insert(repository_key.as_slice(), INVALID_STATUS_BYTES).map_err(failure)?;
-    }
-    write.commit().map_err(failure)
-}
-
 fn validate_snapshot(snapshot: &str) -> Result<(), Error> {
     if snapshot.is_empty() || snapshot.len() > MAX_SNAPSHOT_BYTES {
         return Err(failure("invalid commit snapshot length"));
@@ -1113,43 +1097,32 @@ pub fn commit_index_layout_is_complete(
     repo_id: &str,
     snapshot: &str,
 ) -> Result<bool, Error> {
-    commit_index_layout_is_complete_with_reads(db, repo_id, snapshot).map(|(complete, _)| complete)
-}
-
-pub fn commit_index_layout_is_complete_with_reads(
-    db: &Database,
-    repo_id: &str,
-    snapshot: &str,
-) -> Result<(bool, usize), Error> {
-    let mut reads = 0;
     let repository_key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = match read.open_table(META) {
         Ok(table) => table,
-        Err(redb::TableError::TableDoesNotExist(_)) => return Ok((false, reads)),
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
         Err(error) => return Err(failure(error)),
     };
     let Some(value) = metadata.get(repository_key.as_slice()).map_err(failure)? else {
-        return Ok((false, reads));
+        return Ok(false);
     };
     let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
     require_snapshot(&status, snapshot)?;
     let mapping = row_order(&read, &repository_key)?;
     if mapping.count()? != status.indexed_count {
-        return Ok((false, reads));
+        return Ok(false);
     }
     let rows = read.open_table(ROWS).map_err(failure)?;
     let layouts = read.open_table(LAYOUT).map_err(failure)?;
     for span in &mapping.spans {
         for offset in 0..span.len {
             let physical = physical_row(span.first, offset)?;
-            reads += 1;
             if rows.get((repository_key.as_slice(), physical)).map_err(failure)?.is_none() {
-                return Ok((false, reads));
+                return Ok(false);
             }
-            reads += 1;
             if layouts.get((repository_key.as_slice(), physical)).map_err(failure)?.is_none() {
-                return Ok((false, reads));
+                return Ok(false);
             }
         }
     }
@@ -1157,11 +1130,9 @@ pub fn commit_index_layout_is_complete_with_reads(
         .range((repository_key.as_slice(), 0)..=(repository_key.as_slice(), u64::MAX))
         .map_err(failure)?
     {
-        reads += 1;
         let (row_key, _) = record.map_err(failure)?;
-        reads += 1;
         if layouts.get(row_key.value()).map_err(failure)?.is_none() {
-            return Ok((false, reads));
+            return Ok(false);
         }
     }
     let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
@@ -1183,28 +1154,26 @@ pub fn commit_index_layout_is_complete_with_reads(
         .map_err(failure)?
     {
         let (coverage_key, covered) = record.map_err(failure)?;
-        reads += 1;
         let pin_bytes = coverage_key.value().1;
         if pin_bytes.len() != PIN_KEY_BYTES {
-            return Ok((false, reads));
+            return Ok(false);
         }
         let mut pin = [0; PIN_KEY_BYTES];
         pin.copy_from_slice(pin_bytes);
         for ordinal in 0..covered.value() {
-            reads += 1;
             let Some((row_key, _)) = pinned_rows.next().transpose().map_err(failure)? else {
-                return Ok((false, reads));
+                return Ok(false);
             };
             if row_key.value() != (repository_key.as_slice(), pin_row_key(&pin, ordinal).as_slice())
             {
-                return Ok((false, reads));
+                return Ok(false);
             }
         }
     }
     if pinned_rows.next().transpose().map_err(failure)?.is_some() {
-        return Ok((false, reads));
+        return Ok(false);
     }
-    Ok((true, reads))
+    Ok(true)
 }
 
 pub fn invalidate_commit_index(db: &Database, repo_id: &str, snapshot: &str) -> Result<(), Error> {

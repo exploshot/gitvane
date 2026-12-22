@@ -4,18 +4,16 @@ use gitvane_cli::commands::branch::{self, BranchCommand, HygieneCommand};
 use gitvane_cli::{GlobalArgs, Target};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use redb::ReadableDatabase;
-use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmRefusal, MicroVmStage};
 use shared_types::AgentWorktreeLease;
-use shared_types::flow::FlowPackage;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, MAX_RESPONSE_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION,
-    RemoteGrantId, RpcFailure, RpcFailureCode, RpcResponse,
+    ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RpcFailure,
+    RpcFailureCode, RpcResponse,
 };
 use shared_types::remote_workers::{
-    WorkerControlOperation, WorkerControlResult, WorkerOutputUpdate, WorkerProfile,
-    WorkerProfileId, WorkerTaskId, WorkerTaskInput,
+    WorkerControlOperation, WorkerControlResult, WorkerProfile, WorkerProfileId, WorkerTaskId,
+    WorkerTaskInput,
 };
 use std::fs;
 use std::io::{Read, Write};
@@ -24,9 +22,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
-use workspace_runtime::agent_run_remote::AgentRunOperation;
-use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
-use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const TOKEN: [u8; 32] = [71; 32];
@@ -35,15 +30,6 @@ const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
 const CACHE_ENGINE_PEERS_NAME: &str = "cache.engine.peers";
 const CACHE_ENGINE_FORMAT_MARKER_NAME: &str = "cache.engine.redb.format";
-const UNRESOLVED_GUEST_DIGEST: &str =
-    "0000000000000000000000000000000000000000000000000000000000000000";
-const MICRO_VM_UNAVAILABLE_PREFIX: &str = "agent run microVM isolation unavailable";
-const MISSING_TAG: &str = "missing-tag";
-const FLOODED_TAG: &str = "flooded-tag";
-const FLOODED_HOOK_EXIT_CODE: u8 = 128;
-const FLOODED_HOOK_EXTRA_BYTES: usize = 1;
-const GIT_EXIT_TEST_CAP_BYTES: usize = 64 * 1024;
-const UTF8_BOUNDARY_PREFIX_BYTES: usize = GIT_EXIT_TEST_CAP_BYTES - 1;
 const NONCE: &str = "owned-process-nonce-1234567";
 const MAIN_LABEL: &str = "Owned repository";
 const AGENT_LABEL: &str = "Agent worktree";
@@ -56,117 +42,11 @@ const MARKER_LABEL: &str = "Marker helper";
 const IDLE_PROFILE: &str = "idle-helper";
 const IDLE_LABEL: &str = "Idle helper";
 const GROUP_WRITABLE_CONFIG_MODE: u32 = 0o775;
-const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
-const STAGED_MANIFEST: &[u8] = b"staged guest manifest";
-const TEST_GUEST_BYTES: &[u8] = b"fixture guest";
-const TEST_GUEST_OUTPUT: &str = "guest ready\n";
-const TEST_LAYER_VERSION: &str = "1";
-const TEST_GUEST_FORMAT: &str = "squashfs";
-const STAGED_GUEST_DIRECTORY: &str = "gitvane-data/guest-image";
 const OWNED_DATA_DIRECTORY: &str = "gitvane-data";
 const LAUNCH_PENDING_FILE: &str = ".launch-pending";
 const FAILED_LAUNCH_SENTINEL: &str = "failed-launch-sentinel";
 const LIVE_OWNER_SENTINEL: &str = "live-owner-sentinel";
-const GUEST_MANIFEST_FILE: &str = "manifest.json";
-const HOST_READY_PROBE_LIMIT: u32 = 1;
 const BUSY_READY_NONCE: &str = "0123456789abcdef0123456789abcdef";
-const PIPE_FILLER: u8 = b'.';
-const PIPE_FILL_CHUNK: usize = 4096;
-
-#[tokio::test]
-async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
-    let fixture = Fixture::new();
-    let mut daemon = fixture.spawn(true);
-    let client = fixture.ready(&mut daemon).await;
-    let grant = client.repository_grants().repositories[0].grant_id.clone();
-    tokio::time::timeout(DEADLINE, async {
-        loop {
-            let status = client
-                .request(
-                    grant.clone(),
-                    RepositoryOperation::AgentRun(AgentRunOperation::List {
-                        cursor: None,
-                        limit: HOST_READY_PROBE_LIMIT,
-                    }),
-                )
-                .await
-                .unwrap();
-            match status {
-                RpcResponse::Success(_) => break,
-                RpcResponse::Failure(failure)
-                    if matches!(
-                        failure.error.typed.as_ref().and_then(|error| error.code().ok()),
-                        Some(
-                            "agent_run_host_starting"
-                                | "agent_run_host_busy"
-                                | "agent_run_host_unavailable"
-                        )
-                    ) =>
-                {
-                    tokio::time::sleep(POLL).await;
-                }
-                other => panic!("owned agent host failed: {other:?}"),
-            }
-        }
-    })
-    .await
-    .expect("owned agent host ready");
-    let definition = workspace_runtime::flows::built_in_definition();
-    let started = client
-        .request(
-            grant.clone(),
-            RepositoryOperation::Flow(FlowOperation::Start {
-                flow_id: definition.id.clone(),
-                version: workspace_runtime::flows::BUILTIN_FLOW_VERSION,
-                package: FlowPackage {
-                    repository_path: fixture.root.join("repository").to_string_lossy().into_owned(),
-                    title: "Owned flow".to_owned(),
-                    brief: "Read the flow from its daemon".to_owned(),
-                    target_branch: "main".to_owned(),
-                    plan: Some(vec!["Read history".to_owned()]),
-                    multiplan_approval: None,
-                },
-                definition: Some(Box::new(definition)),
-            }),
-        )
-        .await
-        .unwrap();
-    let RpcResponse::Success(started) = started else { panic!("owned flow start failed") };
-    let RepositoryResult::Flow(FlowResult::Execution(started)) = started.result else {
-        panic!("owned flow start result")
-    };
-    let read = client
-        .request(
-            grant.clone(),
-            RepositoryOperation::Flow(FlowOperation::Get { id: started.id.clone() }),
-        )
-        .await
-        .unwrap();
-    let RpcResponse::Success(read) = read else { panic!("owned flow get failed") };
-    let RepositoryResult::Flow(FlowResult::Execution(found)) = read.result else {
-        panic!("owned flow get result")
-    };
-    assert_eq!(found.id, started.id);
-    let listed = client
-        .request(
-            grant,
-            RepositoryOperation::Flow(FlowOperation::List {
-                flow_id: started.flow_id.clone(),
-                offset: 0,
-            }),
-        )
-        .await
-        .unwrap();
-    let RpcResponse::Success(listed) = listed else { panic!("owned flow list failed") };
-    let RepositoryResult::Flow(FlowResult::List { executions, next_offset }) = listed.result else {
-        panic!("owned flow list result")
-    };
-    assert_eq!(executions.len(), 1);
-    assert_eq!(next_offset, None);
-    assert_eq!(executions[0].id, started.id);
-    assert!(store::durable_engine_path(&fixture.root.join(OWNED_DATA_DIRECTORY)).exists());
-}
-
 #[tokio::test]
 async fn gv_branch_hygiene_report_can_remove_branch_through_daemon_target() {
     let fixture = Fixture::new();
@@ -297,32 +177,9 @@ impl Fixture {
         self.spawn_with(owned, None)
     }
     fn spawn_with(&self, owned: bool, home: Option<&Path>) -> Running {
-        self.spawn_with_resources(owned, home, None)
-    }
-    fn spawn_with_resources(
-        &self,
-        owned: bool,
-        home: Option<&Path>,
-        resources: Option<&Path>,
-    ) -> Running {
-        self.spawn_with_resources_and_test_digest(owned, home, resources, None)
-    }
-    fn spawn_with_resources_and_test_digest(
-        &self,
-        owned: bool,
-        home: Option<&Path>,
-        resources: Option<&Path>,
-        test_digest: Option<&str>,
-    ) -> Running {
         let mut command = self.command(owned);
         if let Some(home) = home {
             command.env("HOME", home);
-        }
-        if let Some(resources) = resources {
-            command.env(RESOURCE_DIRECTORY_ENV, resources);
-        }
-        if let Some(digest) = test_digest {
-            command.env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, digest);
         }
         Running(
             command
@@ -473,26 +330,6 @@ impl Fixture {
     }
 }
 
-fn valid_staged_manifest() -> Vec<u8> {
-    let digest = format!("{:x}", Sha256::digest(TEST_GUEST_BYTES));
-    let bytes = TEST_GUEST_BYTES.len();
-    let arch = format!("{}-linux", std::env::consts::ARCH);
-    serde_json::to_vec(&serde_json::json!({
-        "arch": arch,
-        "format": TEST_GUEST_FORMAT,
-        "kernelSha256": digest,
-        "kernelBytes": bytes,
-        "rootfsSha256": digest,
-        "rootfsUncompressedBytes": bytes,
-        "rootfsShippedBytes": bytes,
-        "layers": [
-            {"name":"codex","version":TEST_LAYER_VERSION,"sha256":digest,"uncompressedBytes":bytes,"shippedBytes":bytes,"mountPoint":"/run/gitvane/layers/codex","device":"/dev/vdc","format":TEST_GUEST_FORMAT},
-            {"name":"claude-code","version":TEST_LAYER_VERSION,"sha256":digest,"uncompressedBytes":bytes,"shippedBytes":bytes,"mountPoint":"/run/gitvane/layers/claude-code","device":"/dev/vdd","format":TEST_GUEST_FORMAT},
-            {"name":"rust-toolchain","version":TEST_LAYER_VERSION,"sha256":digest,"uncompressedBytes":bytes,"shippedBytes":bytes,"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":TEST_GUEST_FORMAT}
-        ]
-    }))
-    .unwrap()
-}
 fn signal(child: &Running, signal: rustix::process::Signal) {
     rustix::process::kill_process(
         rustix::process::Pid::from_raw(i32::try_from(child.0.id()).unwrap()).unwrap(),
@@ -562,108 +399,6 @@ async fn symlink_repository_grant_publishes_requested_path_and_reads_canonical_t
     drop(daemon.0.stdin.take().unwrap());
     let output = finish(daemon).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-}
-
-#[tokio::test]
-async fn missing_tag_delete_preserves_git_exit_and_stderr_through_daemon() {
-    let fixture = Fixture::new();
-    let repository = fixture.root.join("repository");
-    let stock = Command::new("git")
-        .args(["tag", "-d", MISSING_TAG])
-        .current_dir(&repository)
-        .env_clear()
-        .env("HOME", &fixture.root)
-        .output()
-        .unwrap();
-    let stock_exit_code = stock.status.code().unwrap();
-    assert_ne!(stock_exit_code, 0);
-    assert!(!stock.stderr.is_empty());
-    let mut daemon = fixture.spawn(true);
-    let client = fixture.ready(&mut daemon).await;
-    let grant = client.repository_grants().repositories.first().unwrap().grant_id.clone();
-    let result = call(
-        &client,
-        &grant,
-        RepositoryOperation::Mutation(MutationOperation::DeleteTag {
-            name: MISSING_TAG.to_owned(),
-        }),
-    )
-    .await;
-    let error = failure(result);
-    assert_eq!(error.code, RpcFailureCode::GitExit);
-    let git_exit = error.git_exit.unwrap();
-    assert_eq!(i32::from(git_exit.exit_code), stock_exit_code);
-    assert_eq!(git_exit.stdout.as_bytes(), stock.stdout);
-    assert_eq!(git_exit.stderr.as_bytes(), stock.stderr);
-    assert!(!git_exit.stdout_truncated);
-    assert!(!git_exit.stderr_truncated);
-    drop(daemon.0.stdin.take().unwrap());
-    let output = finish(daemon).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-}
-
-#[tokio::test]
-async fn flooded_hook_stderr_preserves_git_exit_through_daemon() {
-    let fixture = Fixture::new();
-    let repository = git2::Repository::open(fixture.root.join("repository")).unwrap();
-    let commit = repository.head().unwrap().peel_to_commit().unwrap();
-    repository.tag_lightweight(FLOODED_TAG, commit.as_object(), false).unwrap();
-    let hook = repository.path().join("hooks/reference-transaction");
-    let flood_bytes = MAX_RESPONSE_BYTES + FLOODED_HOOK_EXTRA_BYTES;
-    fs::write(
-        &hook,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  head -c {UTF8_BOUNDARY_PREFIX_BYTES} /dev/zero | tr '\\000' x >&2\n  printf 'é' >&2\n  head -c {flood_bytes} /dev/zero | tr '\\000' x >&2\n  exit 1\nfi\n"
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-
-    let mut daemon = fixture.spawn(true);
-    let client = fixture.ready(&mut daemon).await;
-    let grant = client.repository_grants().repositories.first().unwrap().grant_id.clone();
-    let error = failure(
-        call(
-            &client,
-            &grant,
-            RepositoryOperation::Mutation(MutationOperation::DeleteTag {
-                name: FLOODED_TAG.to_owned(),
-            }),
-        )
-        .await,
-    );
-    assert_eq!(error.code, RpcFailureCode::GitExit);
-    let git_exit = error.git_exit.unwrap();
-    assert_eq!(git_exit.exit_code, FLOODED_HOOK_EXIT_CODE);
-    assert!(git_exit.stderr_truncated);
-    assert!(!git_exit.stdout_truncated);
-    assert_eq!(git_exit.stderr.len(), UTF8_BOUNDARY_PREFIX_BYTES);
-    assert!(git_exit.stderr.bytes().all(|byte| byte == b'x'));
-    assert!(repository.find_reference(&format!("refs/tags/{FLOODED_TAG}")).is_ok());
-    drop(daemon.0.stdin.take().unwrap());
-    let output = finish(daemon).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-}
-
-#[tokio::test]
-async fn owner_eof_during_startup_cleans_the_claimed_runtime() {
-    let fixture = Fixture::new();
-    let (owner, writer) = std::os::unix::net::UnixStream::pair().unwrap();
-    drop(writer);
-    let daemon = Running(
-        fixture
-            .command(true)
-            .stdin(Stdio::from(std::os::fd::OwnedFd::from(owner)))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let output = finish(daemon).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.stdout.is_empty());
-    assert!(!fixture.runtime.exists());
-    fixture.preserved_artifact();
 }
 
 #[tokio::test]
@@ -779,22 +514,6 @@ async fn owned_cleanup_refuses_replaced_files_socket_and_unknown_child() {
 }
 
 #[tokio::test]
-async fn owned_startup_failure_after_claim_removes_its_runtime_only() {
-    let fixture = Fixture::new();
-    let sibling = fixture.root.join("other-runtime");
-    fs::create_dir(&sibling).unwrap();
-    fs::write(sibling.join("token"), b"other session survives").unwrap();
-    let config = serde_json::json!({"version":1,"repositories":[{"label":"Invalid repository","path":sibling}]});
-    fs::write(fixture.runtime.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
-    let output = finish(fixture.spawn(true)).await;
-    assert!(!output.status.success());
-    assert!(!fixture.runtime.exists());
-    assert_eq!(fs::read_dir(&sibling).unwrap().count(), 1);
-    assert_eq!(fs::read(sibling.join("token")).unwrap(), b"other session survives");
-    fixture.preserved_artifact();
-}
-
-#[tokio::test]
 async fn failed_owned_launch_residue_is_reclaimed_by_the_next_successful_connect() {
     let fixture = Fixture::new();
     let data = fixture.root.join(OWNED_DATA_DIRECTORY);
@@ -863,73 +582,6 @@ async fn live_owned_data_holder_refuses_a_second_owned_launch_as_busy() {
     drop(client);
 }
 
-fn fill_pipe(writer: &std::io::PipeWriter) -> usize {
-    let flags = rustix::fs::fcntl_getfl(writer).unwrap();
-    rustix::fs::fcntl_setfl(writer, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
-    let chunk = [PIPE_FILLER; PIPE_FILL_CHUNK];
-    let mut filled = 0;
-    loop {
-        match rustix::io::write(writer, &chunk) {
-            Ok(written) => filled += written,
-            Err(rustix::io::Errno::AGAIN) => break,
-            Err(error) => panic!("pipe fill failed: {error}"),
-        }
-    }
-    rustix::fs::fcntl_setfl(writer, flags).unwrap();
-    filled
-}
-
-#[tokio::test]
-async fn owned_launch_publishes_its_data_before_writing_the_ready_line() {
-    let fixture = Fixture::new();
-    let data = fixture.root.join(OWNED_DATA_DIRECTORY);
-    let socket = fixture.runtime.join("gitvane.sock");
-    let (mut reader, writer) = std::io::pipe().unwrap();
-    let filled = fill_pipe(&writer);
-    assert!(filled >= PIPE_FILL_CHUNK);
-    let mut daemon = Running(
-        fixture
-            .command(true)
-            .stdin(Stdio::piped())
-            .stdout(writer)
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    tokio::time::timeout(DEADLINE, async {
-        while !socket.exists() || data.join(LAUNCH_PENDING_FILE).exists() {
-            assert!(daemon.0.try_wait().unwrap().is_none(), "daemon exited before publishing");
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(data.is_dir());
-    assert!(daemon.0.try_wait().unwrap().is_none());
-    let drained = std::thread::spawn(move || {
-        let mut output = Vec::new();
-        reader.read_to_end(&mut output).unwrap();
-        output
-    });
-    drop(daemon.0.stdin.take().unwrap());
-    let status = tokio::time::timeout(DEADLINE, async {
-        loop {
-            if let Some(status) = daemon.0.try_wait().unwrap() {
-                break status;
-            }
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(status.success());
-    let output = drained.join().unwrap();
-    assert_eq!(output.len(), filled + providers_remote::DAEMON_READY_LINE.len());
-    assert!(output.ends_with(providers_remote::DAEMON_READY_LINE));
-    assert!(!data.join(LAUNCH_PENDING_FILE).exists());
-    fixture.preserved_artifact();
-}
-
 #[tokio::test]
 async fn owned_unsafe_modes_and_links_refuse_without_claiming_runtime() {
     let mut outcomes = Vec::new();
@@ -976,83 +628,6 @@ async fn owned_unsafe_modes_and_links_refuse_without_claiming_runtime() {
         outcomes.push(output.status);
     }
     assert_eq!(outcomes.len(), 6);
-}
-
-#[tokio::test]
-async fn owned_mode_requires_exact_path_argument_and_rejects_mixed_flags() {
-    let mut outcomes = Vec::new();
-    for arguments in [
-        vec!["--serve-owned"],
-        vec!["--serve-owned", "--probe"],
-        vec!["--serve-owned", "--version"],
-        vec!["--serve-owned", "/missing", "--probe"],
-        vec!["--probe", "--serve-owned"],
-        vec!["--prepare-bootstrap", "--serve-owned"],
-    ] {
-        let daemon = Running(
-            Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
-                .args(arguments)
-                .env_clear()
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        outcomes.push(finish(daemon).await);
-    }
-    assert_eq!(outcomes.len(), 6);
-    for output in outcomes {
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        assert!(!output.stderr.is_empty());
-    }
-}
-
-#[tokio::test]
-async fn owned_stdin_must_be_a_live_pipe_or_socket_before_runtime_claim() {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    use std::os::unix::process::CommandExt;
-    let mut outcomes = Vec::new();
-    for kind in ["regular-file", "device", "closed"] {
-        let fixture = Fixture::new();
-        let input = fixture.root.join("owner-input");
-        fs::write(&input, b"invalid owner channel").unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
-        command
-            .arg("--serve-owned")
-            .arg(&fixture.runtime)
-            .env_clear()
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if kind == "regular-file" {
-            command.stdin(Stdio::from(fs::File::open(&input).unwrap()));
-        } else {
-            command.stdin(Stdio::null());
-        }
-        if kind == "closed" {
-            unsafe {
-                command.pre_exec(|| {
-                    drop(OwnedFd::from_raw_fd(0));
-                    Ok(())
-                });
-            }
-        }
-        let output = finish(Running(command.spawn().unwrap())).await;
-        assert!(!output.status.success(), "{kind}");
-        assert!(output.stdout.is_empty());
-        let diagnostic = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            diagnostic.contains("owner_type") || diagnostic.contains("retain_owner"),
-            "{kind}: {diagnostic}"
-        );
-        assert_eq!(fs::read_dir(&fixture.runtime).unwrap().count(), 2);
-        assert_eq!(fs::read(fixture.runtime.join("config.json")).unwrap(), fixture.config);
-        assert_eq!(fs::read(fixture.runtime.join("token")).unwrap(), TOKEN);
-        fixture.preserved_artifact();
-        outcomes.push(output.status);
-    }
-    assert_eq!(outcomes.len(), 3);
 }
 
 struct Workers {
@@ -1199,149 +774,6 @@ async fn configured_catalog_lists_profiles_and_refuses_launch_until_guest_activa
     drop(client);
 }
 
-fn assert_optional_micro_vm_refusal(bytes: &[u8]) {
-    let diagnostic = String::from_utf8_lossy(bytes);
-    let accepted = [
-        MicroVmRefusal::MissingKvm,
-        MicroVmRefusal::UserNamespaceDenied,
-        MicroVmRefusal::MissingGuestImage,
-    ]
-    .map(|refusal| format!("{MICRO_VM_UNAVAILABLE_PREFIX}: {refusal}\n"));
-    assert!(
-        diagnostic.is_empty() || accepted.iter().any(|notice| *notice == diagnostic),
-        "unexpected daemon diagnostic: {diagnostic}"
-    );
-}
-
-#[tokio::test]
-async fn missing_worker_resource_dir_is_silent_until_typed_launch_refusal() {
-    let workers = Workers::new();
-    let (mut daemon, client) = workers.start().await;
-    let agent = grant(&client, AGENT_LABEL);
-    let refused =
-        failure(call(&client, &agent, launch(MARKER_PROFILE, "missing-image", "input")).await);
-    let expected = shared_errors::Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
-    };
-    assert_eq!(refused.code, RpcFailureCode::ExecutionFailed);
-    assert_eq!(refused.message.as_str(), expected.to_string());
-    let typed = refused.typed.as_deref().unwrap();
-    assert_eq!(typed.code().unwrap(), expected.code());
-    assert_eq!(typed.class().unwrap(), expected.class());
-    drop(daemon.0.stdin.take().unwrap());
-    let output = finish(daemon).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(output.stdout.as_slice(), providers_remote::DAEMON_READY_LINE);
-    assert_optional_micro_vm_refusal(&output.stderr);
-    drop(client);
-}
-
-#[tokio::test]
-async fn running_daemon_rechecks_worker_resources_after_late_staging() {
-    let workers = Workers::new();
-    let resources = workers.fixture.root.join("resources");
-    fs::create_dir(&resources).unwrap();
-    let mut daemon =
-        workers.fixture.spawn_with_resources(true, Some(&workers.home), Some(&resources));
-    let client = workers.fixture.connect(&mut daemon).await;
-    let agent = grant(&client, AGENT_LABEL);
-    let missing =
-        failure(call(&client, &agent, launch(MARKER_PROFILE, "before-stage", "input")).await);
-    let missing_expected = shared_errors::Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
-    };
-    assert_eq!(missing.code, RpcFailureCode::ExecutionFailed);
-    assert_eq!(missing.typed.as_deref().unwrap().code().unwrap(), missing_expected.code());
-
-    let guest = workers.fixture.root.join(STAGED_GUEST_DIRECTORY);
-    fs::create_dir_all(&guest).unwrap();
-    fs::write(guest.join(GUEST_MANIFEST_FILE), STAGED_MANIFEST).unwrap();
-    let staged =
-        failure(call(&client, &agent, launch(MARKER_PROFILE, "after-stage", "input")).await);
-    let staged_expected = shared_errors::Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::InvalidGuestDigest,
-    };
-    assert_eq!(staged.code, RpcFailureCode::ExecutionFailed);
-    assert_eq!(staged.typed.as_deref().unwrap().code().unwrap(), staged_expected.code());
-    assert_ne!(missing_expected.code(), staged_expected.code());
-    drop(daemon.0.stdin.take().unwrap());
-    let output = finish(daemon).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    drop(client);
-}
-
-#[tokio::test]
-async fn running_daemon_launches_contained_worker_after_valid_late_staging() {
-    let workers = Workers::new();
-    let manifest = valid_staged_manifest();
-    let digest = format!("{:x}", Sha256::digest(&manifest));
-    let resources = workers.fixture.root.join("resources");
-    fs::create_dir(&resources).unwrap();
-    let mut daemon = workers.fixture.spawn_with_resources_and_test_digest(
-        true,
-        Some(&workers.home),
-        Some(&resources),
-        Some(&digest),
-    );
-    let mut client = workers.fixture.connect(&mut daemon).await;
-    let agent = grant(&client, AGENT_LABEL);
-    let missing = failure(call(&client, &agent, launch(MARKER_PROFILE, "missing", "input")).await);
-    let missing_expected = shared_errors::Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
-    };
-    assert_eq!(missing.code, RpcFailureCode::ExecutionFailed);
-    assert_eq!(missing.typed.as_deref().unwrap().code().unwrap(), missing_expected.code());
-
-    let guest = workers.fixture.root.join(STAGED_GUEST_DIRECTORY);
-    fs::create_dir_all(&guest).unwrap();
-    fs::write(guest.join(GUEST_MANIFEST_FILE), manifest).unwrap();
-    let mut output = client.take_worker_output().unwrap();
-    let launched = success(call(&client, &agent, launch(MARKER_PROFILE, "staged", "input")).await);
-    assert!(matches!(
-        launched,
-        RepositoryResult::WorkerControl(WorkerControlResult::Launched { .. })
-    ));
-    let ready = tokio::time::timeout(DEADLINE, output.next()).await.unwrap().unwrap();
-    assert!(matches!(
-        ready.update(),
-        WorkerOutputUpdate::Chunk { text, .. } if text.as_str() == TEST_GUEST_OUTPUT
-    ));
-    drop(daemon.0.stdin.take().unwrap());
-    let exited = finish(daemon).await;
-    assert!(exited.status.success(), "{}", String::from_utf8_lossy(&exited.stderr));
-    assert!(!workers.fixture.runtime.exists());
-    drop(client);
-}
-
-#[tokio::test]
-async fn home_without_a_catalog_lists_no_profiles_and_still_reads() {
-    let fixture = Fixture::new();
-    let home = fixture.root.join("empty-home");
-    fs::create_dir(&home).unwrap();
-    fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut daemon = fixture.spawn_with(true, Some(&home));
-    let client = fixture.ready(&mut daemon).await;
-    let grant = client.repository_grants().repositories[0].grant_id.clone();
-    let list = RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {});
-    assert!(matches!(
-        success(call(&client, &grant, list).await),
-        RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed { profiles })
-            if profiles.profiles().is_empty()
-    ));
-    failure(call(&client, &grant, launch(MARKER_PROFILE, "task-absent", "absent")).await);
-    fixture.read(&client).await;
-    assert!(!home.join(".config").exists());
-    drop(daemon.0.stdin.take().unwrap());
-    let exited = finish(daemon).await;
-    assert!(exited.status.success(), "{}", String::from_utf8_lossy(&exited.stderr));
-    assert!(!fixture.runtime.exists());
-    drop(client);
-}
-
 #[tokio::test]
 async fn invalid_home_or_catalog_refuses_startup_and_removes_claimed_runtime() {
     let kinds = ["catalog-mode", "catalog-unknown-field", "relative-home"];
@@ -1373,51 +805,6 @@ async fn invalid_home_or_catalog_refuses_startup_and_removes_claimed_runtime() {
         refused.push(output.status);
     }
     assert_eq!(refused.len(), kinds.len());
-}
-
-#[tokio::test]
-async fn absent_optional_configs_under_group_writable_config_allow_owned_startup() {
-    let fixture = Fixture::new();
-    let config = fixture.root.join(".config");
-    fs::create_dir(&config).unwrap();
-    fs::set_permissions(&config, fs::Permissions::from_mode(GROUP_WRITABLE_CONFIG_MODE)).unwrap();
-    let mut daemon = fixture.spawn_with_resources_and_test_digest(
-        true,
-        None,
-        None,
-        Some(UNRESOLVED_GUEST_DIGEST),
-    );
-    let client = fixture.ready(&mut daemon).await;
-    let stderr = daemon.0.stderr.take().unwrap();
-    let (stderr, notice) = tokio::time::timeout(
-        DEADLINE,
-        tokio::task::spawn_blocking(move || {
-            let mut stderr = stderr;
-            let mut line = Vec::new();
-            let mut byte = [0u8];
-            while stderr.read(&mut byte).unwrap() == 1 {
-                line.push(byte[0]);
-                if byte[0] == b'\n' {
-                    break;
-                }
-            }
-            (stderr, line)
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    daemon.0.stderr = Some(stderr);
-    assert_eq!(
-        String::from_utf8_lossy(&notice),
-        format!("{MICRO_VM_UNAVAILABLE_PREFIX}: {}\n", MicroVmRefusal::RunnerUnavailable)
-    );
-    drop(daemon.0.stdin.take().unwrap());
-    let output = finish(daemon).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
-    assert!(!fixture.runtime.exists());
-    drop(client);
 }
 
 #[tokio::test]

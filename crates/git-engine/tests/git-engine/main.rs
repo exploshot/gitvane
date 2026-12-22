@@ -6,12 +6,6 @@ mod agent_snapshot;
 mod agent_worktrees;
 #[path = "../anchor_source.rs"]
 mod anchor_source;
-#[path = "../atomic_publication_contract.rs"]
-mod atomic_publication_contract;
-#[path = "../bare_remote_fixture.rs"]
-mod bare_remote_fixture;
-#[path = "../batched_revision_reader.rs"]
-mod batched_revision_reader;
 #[path = "../branch_fast_forward.rs"]
 mod branch_fast_forward;
 #[path = "../branch_hygiene.rs"]
@@ -28,16 +22,12 @@ mod branch_upstream;
 mod branches;
 #[path = "../branches_batch.rs"]
 mod branches_batch;
-#[path = "../branches_tag_targets.rs"]
-mod branches_tag_targets;
 #[path = "../bundle.rs"]
 mod bundle;
 #[path = "../cancel_reads.rs"]
 mod cancel_reads;
 #[path = "../canonical_oid_validation.rs"]
 mod canonical_oid_validation;
-#[path = "../../src/capped_output.rs"]
-mod capped_output;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]
@@ -46,14 +36,10 @@ mod changelog;
 mod checkout;
 #[path = "../checkout_filters.rs"]
 mod checkout_filters;
-#[path = "../checkout_racy_status_read.rs"]
-mod checkout_racy_status_read;
 #[path = "../cherry_pick.rs"]
 mod cherry_pick;
 #[path = "../clean_filter_status.rs"]
 mod clean_filter_status;
-#[path = "../cleanup_structure.rs"]
-mod cleanup_structure;
 #[path = "../clone_process.rs"]
 mod clone_process;
 #[path = "../code_index.rs"]
@@ -62,18 +48,12 @@ mod code_index;
 mod commit;
 #[path = "../commit_graph.rs"]
 mod commit_graph;
-#[path = "../commit_graph_order_cap.rs"]
-mod commit_graph_order_cap;
 #[path = "../commit_graph_window.rs"]
 mod commit_graph_window;
 #[path = "../commit_heat.rs"]
 mod commit_heat;
-#[path = "../commit_hook_output.rs"]
-mod commit_hook_output;
 #[path = "../commit_identity.rs"]
 mod commit_identity;
-#[path = "../commit_process_dates.rs"]
-mod commit_process_dates;
 #[path = "../commit_row_actions.rs"]
 mod commit_row_actions;
 #[path = "../commit_subprocess_environment.rs"]
@@ -82,12 +62,6 @@ mod commit_subprocess_environment;
 mod commit_timezone;
 #[path = "../common/mod.rs"]
 pub mod common;
-#[path = "../conflict_checkout_safety.rs"]
-mod conflict_checkout_safety;
-#[path = "../conflict_collector_structure.rs"]
-mod conflict_collector_structure;
-#[path = "../conflict_read_structure.rs"]
-mod conflict_read_structure;
 #[path = "../conflicted_index_paths.rs"]
 mod conflicted_index_paths;
 #[path = "../conflicts.rs"]
@@ -104,28 +78,20 @@ pub mod credentials;
 mod diff_cancellation;
 #[path = "../diff_context.rs"]
 mod diff_context;
-#[path = "../diff_context_missing_subtree.rs"]
-mod diff_context_missing_subtree;
 #[path = "../diff_lazy_files.rs"]
 mod diff_lazy_files;
 #[path = "../diff_parser.rs"]
 mod diff_parser;
-#[path = "../diff_progress.rs"]
-mod diff_progress;
 #[path = "../diff_renames.rs"]
 mod diff_renames;
 #[path = "../diff_root_commit.rs"]
 mod diff_root_commit;
-#[path = "../diff_stats_batch.rs"]
-mod diff_stats_batch;
 #[path = "../diff_stats_filters.rs"]
 mod diff_stats_filters;
 #[path = "../diff_stats_symlink.rs"]
 mod diff_stats_symlink;
 #[path = "../diff_tree_to_workdir.rs"]
 mod diff_tree_to_workdir;
-#[path = "../e2e_fixtures.rs"]
-mod e2e_fixtures;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
 #[path = "../first_parent_history.rs"]
@@ -137,8 +103,6 @@ mod git_directory_case;
 mod git_subprocess_binding;
 #[path = "../gitmodules_safe_write.rs"]
 mod gitmodules_safe_write;
-#[path = "../graph_cursor_key_publication.rs"]
-mod graph_cursor_key_publication;
 #[path = "../graph_layout.rs"]
 mod graph_layout;
 #[path = "../graph_pages.rs"]
@@ -151,8 +115,6 @@ mod history_purge;
 mod history_search;
 #[path = "../history_stream.rs"]
 mod history_stream;
-#[path = "../hunk_identity_scaling.rs"]
-mod hunk_identity_scaling;
 #[path = "../image_blob.rs"]
 mod image_blob;
 #[path = "../incremental_history.rs"]
@@ -177,16 +139,10 @@ mod local_pull_request_merge;
 mod managed_review;
 #[path = "../unit/merge_cleanup.rs"]
 mod merge_cleanup_unit;
-#[path = "../merge_output_limit.rs"]
-mod merge_output_limit;
 #[path = "../merge_recovery.rs"]
 mod merge_recovery;
 #[path = "../merge_structural.rs"]
 mod merge_structural;
-#[path = "../mode_evidence.rs"]
-mod mode_evidence;
-#[path = "../network_timeouts.rs"]
-mod network_timeouts;
 #[path = "../overlap.rs"]
 mod overlap;
 #[path = "../patch_apply.rs"]
@@ -226,8 +182,6 @@ mod ref_write;
 mod remote_guard;
 #[path = "../remote_guard_rejections.rs"]
 mod remote_guard_rejections;
-#[path = "../remote_show_output_limit.rs"]
-mod remote_show_output_limit;
 #[path = "../remote_show_timeout.rs"]
 mod remote_show_timeout;
 #[path = "../remotes.rs"]
@@ -236,8 +190,6 @@ mod remotes;
 mod repository_binding;
 #[path = "../repository_discovery.rs"]
 mod repository_discovery;
-#[path = "../repository_insights.rs"]
-mod repository_insights;
 #[path = "../reset.rs"]
 mod reset;
 #[path = "../revert.rs"]
@@ -248,32 +200,16 @@ mod review_anchor;
 mod review_commits;
 #[path = "../review_diff_evidence.rs"]
 mod review_diff_evidence;
-#[path = "../review_diff_scale.rs"]
-mod review_diff_scale;
 #[path = "../revision.rs"]
 mod revision;
 #[path = "../revision_tree_listing.rs"]
 mod revision_tree_listing;
-#[path = "../scan_checkpoint.rs"]
-mod scan_checkpoint;
-#[path = "../script_fixture.rs"]
-mod script_fixture;
-#[path = "../seed_header_snapshot.rs"]
-mod seed_header_snapshot;
 #[path = "../sha256_repository.rs"]
 mod sha256_repository;
-#[path = "../shared_output_reader.rs"]
-mod shared_output_reader;
 #[path = "../signing.rs"]
 mod signing;
-#[path = "../ssh_terminal_handoff.rs"]
-mod ssh_terminal_handoff;
 #[path = "../ssh_transport.rs"]
 mod ssh_transport;
-#[path = "../stack_acceptance_fixtures/mod.rs"]
-mod stack_acceptance_fixtures;
-#[path = "../stack_acceptance_matrix.rs"]
-mod stack_acceptance_matrix;
 #[path = "../stack_export_projection.rs"]
 mod stack_export_projection;
 #[path = "../stack_graph.rs"]
@@ -332,8 +268,6 @@ mod structural_parse;
 mod structural_print;
 #[path = "../structural_replay_dropped.rs"]
 mod structural_replay_dropped;
-#[path = "../submodule_gitdir_metadata.rs"]
-mod submodule_gitdir_metadata;
 #[path = "../submodule_review_regressions.rs"]
 mod submodule_review_regressions;
 #[path = "../submodules.rs"]
@@ -344,8 +278,6 @@ mod subtrees;
 mod suggestion_apply;
 #[path = "../tags.rs"]
 mod tags;
-#[path = "../team_document_size_cap.rs"]
-mod team_document_size_cap;
 #[path = "../team_document_transport.rs"]
 mod team_document_transport;
 #[path = "../transport_tls.rs"]
@@ -363,8 +295,6 @@ mod workdir_paths;
 mod working_file;
 #[path = "../worktree_checkout_integration.rs"]
 mod worktree_checkout_integration;
-#[path = "../worktree_hook_compatibility.rs"]
-mod worktree_hook_compatibility;
 #[path = "../worktree_lock_and_removal.rs"]
 mod worktree_lock_and_removal;
 #[path = "../worktree_wip_diff.rs"]

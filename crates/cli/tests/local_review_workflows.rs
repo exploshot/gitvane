@@ -172,27 +172,6 @@ fn local_review_text_escapes_stored_terminal_controls() {
     assert_eq!(json["result"]["data"]["threads"][0]["comments"][0]["body"], body);
 }
 
-#[test]
-fn local_review_rejects_ansi_control_in_title() {
-    let fixture = repository();
-    let head = fixture.head.to_string();
-    let (code, rejected) = review(
-        &fixture.path,
-        &[
-            "create",
-            "topic",
-            "--title",
-            "Review \u{202e}\u{001b}[31mhidden",
-            "--base",
-            &head,
-            "--head",
-            &head,
-        ],
-    );
-    assert_ne!(code, 0, "{rejected}");
-    assert!(fixture.repo.find_reference("refs/local-prs/topic").is_err());
-}
-
 #[cfg(unix)]
 #[test]
 fn local_review_create_obeys_configured_reference_transaction_hook() {

@@ -11,7 +11,6 @@ use crate::engine::{
     REVIEW_MARK_HEADS, REVIEW_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::RecordId;
-use crate::sql::repositories::review_analysis;
 use crate::sql::store::{find_provider_repository, find_pull_request};
 
 pub const MAX_REVIEW_MARK_NODE_ID_BYTES: usize = 256;
@@ -25,7 +24,6 @@ const INVALID_HEAD: &str = "review mark head oid is empty or too long";
 const INVALID_ANCHOR: &str = "review mark content anchor is invalid";
 const MARK_LIMIT: &str = "review mark limit reached for pull request";
 const INVALID_SCOPE: &str = "review mark scope does not name an owned pull request";
-const STALE_SCOPE: &str = "review mark scope is no longer current";
 const FILE_KIND: &str = "file";
 const SECTION_KIND: &str = "section";
 const EMPTY_SECTION: &str = "";
@@ -196,27 +194,6 @@ fn owner_matches(snapshot: &Snapshot, scope: &ReviewAnalysisScope) -> Result<boo
         && repository.provider_account_id.as_str() == scope.provider_account_id)
 }
 
-fn current_comparison(
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<(String, String)>> {
-    if !owner_matches(snapshot, scope)? {
-        return Ok(None);
-    }
-    let pull_request_id = RecordId::parse(&scope.pull_request_id)?;
-    let Some(pull_request) = find_pull_request(snapshot, &pull_request_id)? else {
-        return Ok(None);
-    };
-    Ok(review_analysis::current_comparison(snapshot, &pull_request_id)?
-        .filter(|comparison| comparison.head_oid == pull_request.head_oid)
-        .map(|comparison| {
-            (
-                comparison.head_oid.as_str().to_owned(),
-                comparison.effective_base_oid.as_str().to_owned(),
-            )
-        }))
-}
-
 impl SqlStore {
     async fn require_owned_scope(&self, scope: &ReviewAnalysisScope) -> Result<()> {
         validate_head(scope)?;
@@ -227,21 +204,6 @@ impl SqlStore {
             return Err(Error::Validation { reason: INVALID_SCOPE.to_owned() });
         }
         Ok(())
-    }
-
-    async fn require_current_scope(&self, scope: &ReviewAnalysisScope) -> Result<()> {
-        validate_head(scope)?;
-        let owned = scope.clone();
-        let durable = self.durable_handle();
-        let current = self.read(move || current_comparison(&durable.snapshot()?, &owned)).await?;
-        match current {
-            Some((head_oid, base_oid))
-                if head_oid == scope.head_oid && base_oid == scope.base_oid =>
-            {
-                Ok(())
-            }
-            Some(_) | None => Err(Error::Validation { reason: STALE_SCOPE.to_owned() }),
-        }
     }
 
     fn put_mark(
@@ -278,18 +240,6 @@ impl SqlStore {
         let parts = node_parts(&node_id)?;
         validate_anchor(&parts, content_anchor.as_deref())?;
         self.require_owned_scope(&scope).await?;
-        self.put_mark(&scope, &parts, content_anchor)
-    }
-
-    pub async fn set_review_mark_for_current_scope(
-        &self,
-        scope: ReviewAnalysisScope,
-        node_id: ReviewNodeId,
-        content_anchor: Option<String>,
-    ) -> Result<()> {
-        let parts = node_parts(&node_id)?;
-        validate_anchor(&parts, content_anchor.as_deref())?;
-        self.require_current_scope(&scope).await?;
         self.put_mark(&scope, &parts, content_anchor)
     }
 

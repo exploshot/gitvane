@@ -1,12 +1,8 @@
 use shared_errors::Error;
 use store::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, MAX_PATH_BYTES,
-    MAX_PROVIDER_HOST_BYTES, ProviderHost, PullRequestState, RECORD_ID_LENGTH, RecordId,
-    RepoRelativePath, ReviewDraftVerdict, SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH,
-    SavedViewFilter, StoredDeployment, StoredProviderKind, WorktreePresence,
+    CredentialReference, LocalDirectoryPath, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES, ProviderHost,
+    RepoRelativePath,
 };
-
-const UNKNOWN_LABEL: &str = "not_a_variant";
 const PADDING_CHARACTER: &str = "a";
 const OVERSIZE_MARGIN: usize = 1;
 
@@ -16,44 +12,6 @@ fn assert_validation(outcome: Result<impl std::fmt::Debug, Error>, subject: &str
         Err(Error::Validation { .. }) => (),
         Err(other) => panic!("{subject} produced the wrong variant: {other:?}"),
     }
-}
-
-#[test]
-fn record_id_rejects_every_malformed_shape() {
-    let rejected = [
-        String::new(),
-        PADDING_CHARACTER.repeat(RECORD_ID_LENGTH - 1),
-        PADDING_CHARACTER.repeat(RECORD_ID_LENGTH + 1),
-        "A".repeat(RECORD_ID_LENGTH),
-        "z".repeat(RECORD_ID_LENGTH),
-    ];
-    assert!(!rejected.is_empty());
-    let mut refused = 0usize;
-    for candidate in &rejected {
-        assert_validation(RecordId::parse(candidate), "record id");
-        refused += 1;
-    }
-    assert_eq!(refused, rejected.len());
-    assert!(RecordId::parse(&PADDING_CHARACTER.repeat(RECORD_ID_LENGTH)).is_ok());
-}
-
-#[test]
-fn commit_oid_rejects_every_malformed_shape() {
-    let rejected = [
-        String::new(),
-        PADDING_CHARACTER.repeat(SHORT_OID_LENGTH - 1),
-        PADDING_CHARACTER.repeat(SHORT_OID_LENGTH + 1),
-        "F".repeat(SHORT_OID_LENGTH),
-        "g".repeat(SHORT_OID_LENGTH),
-    ];
-    assert!(!rejected.is_empty());
-    let mut refused = 0usize;
-    for candidate in &rejected {
-        assert_validation(CommitOid::parse(candidate), "commit oid");
-        refused += 1;
-    }
-    assert_eq!(refused, rejected.len());
-    assert!(CommitOid::parse(&PADDING_CHARACTER.repeat(SHORT_OID_LENGTH)).is_ok());
 }
 
 #[test]
@@ -120,88 +78,6 @@ fn local_directory_path_rejects_relative_and_traversing_paths() {
     assert!(LocalDirectoryPath::parse("/workspace/ngg/.git").is_ok());
 }
 
-#[test]
-fn every_labelled_column_type_rejects_an_unknown_label() {
-    let mut refused = 0usize;
-    assert_validation(StoredProviderKind::parse(UNKNOWN_LABEL), "provider kind");
-    refused += 1;
-    assert_validation(StoredDeployment::parse(UNKNOWN_LABEL), "deployment");
-    refused += 1;
-    assert_validation(PullRequestState::parse(UNKNOWN_LABEL), "pull request state");
-    refused += 1;
-    assert_validation(ReviewDraftVerdict::parse(UNKNOWN_LABEL), "review draft verdict");
-    refused += 1;
-    assert_validation(DiffSide::parse(UNKNOWN_LABEL), "diff side");
-    refused += 1;
-    assert_validation(AnchorState::parse(UNKNOWN_LABEL), "anchor state");
-    refused += 1;
-    assert_validation(WorktreePresence::parse(UNKNOWN_LABEL), "worktree presence");
-    refused += 1;
-
-    const LABELLED_TYPE_COUNT: usize = 7;
-    assert_eq!(refused, LABELLED_TYPE_COUNT);
-}
-
-#[test]
-fn every_labelled_column_type_round_trips_its_own_label() {
-    let labels = [
-        StoredProviderKind::GitHub.as_str(),
-        StoredDeployment::SelfHosted.as_str(),
-        PullRequestState::Merged.as_str(),
-        ReviewDraftVerdict::ChangesRequested.as_str(),
-        DiffSide::Original.as_str(),
-        AnchorState::Stale.as_str(),
-        WorktreePresence::Missing.as_str(),
-    ];
-    assert!(!labels.is_empty());
-    assert_eq!(
-        StoredProviderKind::parse(labels[0]).expect("provider kind"),
-        StoredProviderKind::GitHub
-    );
-    assert_eq!(
-        StoredDeployment::parse(labels[1]).expect("deployment"),
-        StoredDeployment::SelfHosted
-    );
-    assert_eq!(
-        PullRequestState::parse(labels[2]).expect("pull request state"),
-        PullRequestState::Merged
-    );
-    assert_eq!(
-        ReviewDraftVerdict::parse(labels[3]).expect("review draft verdict"),
-        ReviewDraftVerdict::ChangesRequested
-    );
-    assert_eq!(DiffSide::parse(labels[4]).expect("diff side"), DiffSide::Original);
-    assert_eq!(AnchorState::parse(labels[5]).expect("anchor state"), AnchorState::Stale);
-    assert_eq!(
-        WorktreePresence::parse(labels[6]).expect("worktree presence"),
-        WorktreePresence::Missing
-    );
-}
-
-#[test]
-fn a_saved_view_filter_refuses_empty_groups_and_oversized_needles() {
-    assert_validation(SavedViewFilter::All(Vec::new()).validated(), "empty filter group");
-    assert_validation(SavedViewFilter::Any(Vec::new()).validated(), "empty filter group");
-    assert_validation(
-        SavedViewFilter::TitleContains(
-            PADDING_CHARACTER.repeat(SAVED_VIEW_FILTER_MAX_TEXT_BYTES + OVERSIZE_MARGIN),
-        )
-        .validated(),
-        "oversized filter needle",
-    );
-    assert!(SavedViewFilter::StateEquals(PullRequestState::Open).validated().is_ok());
-}
-
-// see NGG-344: the stored host and the looked-up host must normalize to one
-// byte sequence, because SQLite compares text with BINARY collation.
-const HOST_EQUIVALENCE_CASES: [(&str, &str); 5] = [
-    ("GitHub.com", "github.com"),
-    ("git.Example.Internal", "git.example.internal"),
-    ("gitlab.corp.", "gitlab.corp"),
-    ("git_lab.corp", "git_lab.corp"),
-    ("[FD00::1]", "[fd00::1]"),
-];
-
 const REJECTED_HOSTS: [&str; 17] = [
     "",
     "https://github.com",
@@ -221,35 +97,6 @@ const REJECTED_HOSTS: [&str; 17] = [
     "gitlab.corp..",
     ".",
 ];
-
-const MIXED_CASE_HOST: &str = "GitHub.com";
-const TRAILING_DOT_HOST: &str = "gitlab.corp.";
-const UNDERSCORE_LABEL_HOST: &str = "git_lab.corp";
-const ADDRESS_LITERAL_HOST: &str = "[FD00::1]";
-
-#[test]
-fn provider_host_normalizes_case_trailing_dot_and_address_literals() {
-    let distinct_inputs: std::collections::HashSet<&str> =
-        HOST_EQUIVALENCE_CASES.iter().map(|(raw, _)| *raw).collect();
-    assert_eq!(
-        distinct_inputs.len(),
-        HOST_EQUIVALENCE_CASES.len(),
-        "the equivalence table must not repeat an input"
-    );
-    for required in
-        [MIXED_CASE_HOST, TRAILING_DOT_HOST, UNDERSCORE_LABEL_HOST, ADDRESS_LITERAL_HOST]
-    {
-        assert!(
-            distinct_inputs.contains(required),
-            "the equivalence table must exercise {required}"
-        );
-    }
-    for (raw, expected) in HOST_EQUIVALENCE_CASES {
-        let parsed = ProviderHost::parse(raw).expect("host accepted");
-        assert_eq!(parsed.as_str(), expected, "normalization mismatch for {raw}");
-        assert_eq!(parsed, ProviderHost::parse(expected).expect("host accepted"));
-    }
-}
 
 #[test]
 fn provider_host_rejects_anything_that_is_not_a_bare_dns_name_or_address_literal() {

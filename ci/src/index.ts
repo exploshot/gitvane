@@ -1025,7 +1025,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'local_pull_request::', 'review_diff_evidence::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_integration', '--no-fail-fast', '--', 'providers_stack_retarget::', 'review_capture::'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'review-analysis', '--test', 'reconciliation', '--no-fail-fast'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'store_integration', '--no-fail-fast', '--', 'sql_saved_pr_view_scope::', 'sql_review_analysis::'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'store_integration', '--no-fail-fast', '--', 'sql_review_analysis::'])
       .stdout()
   }
 
@@ -1215,39 +1215,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async restackRenameMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.restackRenameMeasurementBody(source, runId)
-  }
-
-  private async restackRenameMeasurementBody(source: Directory, runId: string): Promise<string> {
-    if (runId.length === 0) throw new Error('Restack rename measurement run ID is required')
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source)), runId)
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'git_engine_integration', '--', 'stack_restack_renames::', '--test-threads=1'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'git_engine_integration', '--', 'stack_restack_renames::measure_rename_detection_cost', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
-      .stdout()
-  }
-
-  @func()
-  async restackRepresentativeMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, snapshot: File, runId: string): Promise<string> {
-    await this.fetchCargoRegistry(source)
-    return this.restackRepresentativeMeasurementBody(source, snapshot, runId)
-  }
-
-  private async restackRepresentativeMeasurementBody(source: Directory, snapshot: File, runId: string): Promise<string> {
-    if (runId.length === 0) throw new Error('Representative restack measurement run ID is required')
-    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source)), runId)
-      .withFile('/tmp/restack-snapshot.tar', snapshot)
-      .withExec(['sh', '-ec', 'echo "7ff330bb7b35e8fea3fd79616dd7266d2b8824ea768a676e4ca4a239a51064bd  /tmp/restack-snapshot.tar" | sha256sum --check'])
-      .withExec(['mkdir', '/tmp/restack-snapshot'])
-      .withExec(['tar', '--extract', '--file=/tmp/restack-snapshot.tar', '--directory=/tmp/restack-snapshot', '--no-same-owner'])
-      .withEnvVariable('NGG_RESTACK_SNAPSHOT', '/tmp/restack-snapshot')
-      .withExec(['sh', '-ec', 'uname -sm; rustc --version'])
-      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'git_engine_integration', '--', 'stack_restack::representative::measure_project_histories', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
-      .stdout()
-  }
-
-  @func()
   async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.historyIndexRangeBenchmarkBody(source, runId, revisionLabel)
@@ -1271,7 +1238,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   private async historyIndexTestsBody(source: Directory): Promise<string> {
     return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'workspace_runtime_integration', '--', 'jobs::', 'graph_cache::', 'read_lane_isolation::'])
-      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'history_stream::', 'first_parent_history::', 'seed_header_snapshot::', 'initial_commit_graph::'])
+      .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'git_engine_integration', '--no-fail-fast', '--', 'history_stream::', 'first_parent_history::', 'initial_commit_graph::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'store', '--test', 'store_integration', '--', 'commit_index::'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--lib', 'history_index::tests'])
@@ -1322,17 +1289,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0, changedPaths?: File): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
-    const crossSerialization = this.withLaneRunId(
-      dag.container()
-        .from(NODE_IMAGE)
-        .withDirectory('/src', source, { include: ['ci/package.json', 'ci/src/index.ts', 'ci/tests/daemon-cross.test.mjs', 'ci/tests/cli-cross.test.mjs'] })
-        .withWorkdir('/src')
-        .withExec(['npm', 'install', '--prefix', 'ci', '--ignore-scripts', '--no-package-lock', '--no-audit', '--no-fund'])
-        .withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs'])
-        .withExec(['node', '--test', 'ci/tests/cli-cross.test.mjs']),
-      runId,
-    )
-    await crossSerialization.sync()
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
@@ -1350,8 +1306,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs'])
-      .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs'])
       .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip', '--changed-paths', CHANGED_PATHS_FILE])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])

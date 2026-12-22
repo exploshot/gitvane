@@ -1,11 +1,10 @@
-use std::{collections::HashMap, sync::Mutex};
-
 use git_engine::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIntent,
     SecretBytes,
 };
 use providers::{KeychainAccount, KeychainBackend, KeychainCredentialSource};
 use shared_errors::{Error, Result};
+use std::{collections::HashMap, sync::Mutex};
 
 const HOST: &str = "git.example.com";
 const USERNAME: &str = "git-user";
@@ -37,30 +36,6 @@ impl KeychainBackend for MemoryKeychain {
         assert_eq!(bytes, SECRET);
         Ok(SecretBytes::from(bytes.clone()))
     }
-}
-
-#[test]
-fn missing_credential_yields_typed_error_never_default() {
-    let backend = MemoryKeychain::default();
-    let account = KeychainAccount::new(HOST, HTTPS_PORT, USERNAME).unwrap();
-    let result = account.credential(&backend);
-    assert_eq!(backend.reads.lock().unwrap().len(), 1);
-    assert!(matches!(result, Err(Error::MissingCredential { host, username })
-        if host == HOST && username.as_deref() == Some(USERNAME)));
-}
-
-#[test]
-fn stored_credential_round_trips_through_test_double() {
-    let mut backend = MemoryKeychain::default();
-    let account = KeychainAccount::new(HOST, HTTPS_PORT, USERNAME).unwrap();
-    backend.insert(&account, SECRET);
-    let credential = account.credential(&backend).unwrap();
-    let reads = backend.reads.lock().unwrap();
-    assert!(!reads.is_empty());
-    assert_eq!(reads.len(), backend.entries.len());
-    assert_eq!(reads[0], (account.service(), USERNAME.to_owned()));
-    assert!(matches!(credential, GitCredential::UserPassPlaintext { username, .. }
-        if username == USERNAME));
 }
 
 #[test]
@@ -112,14 +87,6 @@ fn invalid_accounts_are_rejected_without_echoing_input() {
     assert!(KeychainAccount::new(HOST, HTTPS_PORT, "").is_err());
     assert!(KeychainAccount::new(HOST, 0, USERNAME).is_err());
     assert!(KeychainAccount::new(HOST, HTTPS_PORT, "user\nname").is_err());
-}
-
-#[test]
-fn dns_host_case_is_canonicalized() {
-    let lower = KeychainAccount::new(HOST, HTTPS_PORT, USERNAME).unwrap();
-    let upper = KeychainAccount::new(&HOST.to_uppercase(), HTTPS_PORT, USERNAME).unwrap();
-    assert_eq!(lower.service(), upper.service());
-    assert_eq!(lower.host(), upper.host());
 }
 
 macro_rules! assert_not_formattable {

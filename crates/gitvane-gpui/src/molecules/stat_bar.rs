@@ -24,12 +24,6 @@ pub fn segment_bar(segments: &[(usize, u32)]) -> Div {
         .children(segments.iter().flat_map(|(count, color)| cells(*count, *color)))
 }
 
-pub fn ci_bar(cells: [usize; 3]) -> Div {
-    let palette = theme::palette();
-    let [passed, failed, pending] = cells;
-    segment_bar(&[(passed, palette.success), (failed, palette.danger), (pending, palette.warning)])
-}
-
 pub fn change_bar(counts: LineCounts) -> Div {
     let segments = counts.cells();
     let palette = theme::palette();

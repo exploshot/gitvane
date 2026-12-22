@@ -486,19 +486,6 @@ impl RepositoryScope {
         Ok(entries.entries.get(&identity).and_then(|grant| grant.granted_common.clone()))
     }
 
-    pub fn has_grant_for_common_directory(
-        &self,
-        common_directory: &Path,
-    ) -> shared_errors::Result<bool> {
-        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
-        Ok(entries.entries.values().any(|grant| {
-            grant
-                .granted_metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata.common() == common_directory)
-        }))
-    }
-
     pub fn admitted_worktree_for_common_directory(
         &self,
         common_directory: &Path,
@@ -568,21 +555,6 @@ impl RepositoryScope {
     ) -> shared_errors::Result<()> {
         let prepared = Self::prepare_grant(identity, canonical, granted)?;
         let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
-        Self::insert_prepared(&mut entries, prepared)?;
-        Ok(())
-    }
-
-    pub fn try_grant_repository_identity(
-        &self,
-        identity: RepositoryIdentity,
-        canonical: &Path,
-        granted: GrantSource,
-    ) -> shared_errors::Result<()> {
-        let prepared = Self::prepare_grant(identity, canonical, granted)?;
-        let mut entries = self.entries.try_write().map_err(|error| match error {
-            std::sync::TryLockError::WouldBlock => shared_errors::Error::RepositoryScopeBusy,
-            std::sync::TryLockError::Poisoned(_) => scope_lock_poisoned(),
-        })?;
         Self::insert_prepared(&mut entries, prepared)?;
         Ok(())
     }
@@ -1290,13 +1262,6 @@ impl RepositoryAdmission {
         }
         self.with_binding(|| operation(&directory))
     }
-
-    pub fn with_workdir_binding<T>(
-        &self,
-        operation: impl FnOnce(PathBuf) -> shared_errors::Result<T>,
-    ) -> shared_errors::Result<T> {
-        self.with_binding(|| operation(self.canonical.clone()))
-    }
 }
 
 impl RepositoryScope {
@@ -1319,7 +1284,7 @@ impl RepositoryScope {
     }
 
     pub fn admit(&self, path: &Path) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, || {}, || {})
+        self.admit_after_authorization(path, || {})
     }
 
     #[cfg(feature = "test-support")]
@@ -1328,23 +1293,13 @@ impl RepositoryScope {
         path: &Path,
         checkpoint: impl FnOnce(),
     ) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, checkpoint, || {})
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn admit_with_metadata_checkpoint(
-        &self,
-        path: &Path,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<RepositoryAdmission> {
-        self.admit_after_authorization(path, || {}, checkpoint)
+        self.admit_after_authorization(path, checkpoint)
     }
 
     fn admit_after_authorization(
         &self,
         path: &Path,
         checkpoint: impl FnOnce(),
-        metadata_checkpoint: impl FnOnce(),
     ) -> shared_errors::Result<RepositoryAdmission> {
         let grant = match self.authorize_repository(path) {
             Ok(grant) => grant,
@@ -1379,7 +1334,6 @@ impl RepositoryScope {
             _ => git_engine::repository_metadata(text)
                 .map_err(|error| unavailable_at(error, path))?,
         };
-        metadata_checkpoint();
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
             pin_authorized_directory(path, &canonical, &grant)?;
@@ -1457,23 +1411,6 @@ impl RepositoryScope {
         &self,
         admission: &RepositoryAdmission,
     ) -> shared_errors::Result<()> {
-        self.validate_repository_admission_after_authorization(admission, || {})
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn validate_repository_admission_with_authorization_checkpoint(
-        &self,
-        admission: &RepositoryAdmission,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<()> {
-        self.validate_repository_admission_after_authorization(admission, checkpoint)
-    }
-
-    fn validate_repository_admission_after_authorization(
-        &self,
-        admission: &RepositoryAdmission,
-        checkpoint: impl FnOnce(),
-    ) -> shared_errors::Result<()> {
         if !std::sync::Arc::ptr_eq(&self.authority, &admission.authority) {
             return Err(refuse_repository(&admission.local));
         }
@@ -1481,7 +1418,6 @@ impl RepositoryScope {
         if current_grant != admission.grant {
             return Err(refuse_repository(&admission.local));
         }
-        checkpoint();
         let current = admission.local.canonicalize().map_err(|error| {
             classify_registered_repository_metadata_error(&admission.local, error, true)
         })?;

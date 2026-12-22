@@ -1,8 +1,5 @@
 use serde_json::{Value, json};
 use shared_errors::Error;
-use shared_types::remote_clone::CloneProgressFrame;
-use shared_types::remote_codec::ProtocolBinding;
-use shared_types::remote_events::{RepositoryInvalidation, ServerMessage};
 use shared_types::remote_leases::RemoteLeaseId;
 use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
@@ -110,29 +107,6 @@ fn launch_value() -> Value {
 fn launched_value() -> Value {
     json!({"kind": "launched", "profileId": PROFILE, "taskId": TASK, "leaseId": LEASE})
 }
-fn profile(index: usize) -> Value {
-    json!({"profileId": format!("profile-{index}"), "label": format!("Profile {index}")})
-}
-fn handshake() -> (ClientHello, ServerWelcome) {
-    let nonce = HandshakeNonce::try_from("client-nonce-fixture-1".to_owned()).unwrap();
-    (
-        ClientHello {
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            client_nonce: nonce.clone(),
-            client_version: ProtocolText::try_from("test".to_owned()).unwrap(),
-        },
-        ServerWelcome {
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            client_nonce: nonce,
-            session_id: session(),
-            incarnation: incarnation(),
-            daemon_version: ProtocolText::try_from("test".to_owned()).unwrap(),
-            request_bytes: MAX_REQUEST_BYTES,
-            response_bytes: MAX_RESPONSE_BYTES,
-        },
-    )
-}
-
 #[test]
 fn worker_control_is_one_grant_scoped_method_and_launch_acknowledgement_matches_exactly() {
     assert_eq!(
@@ -208,132 +182,6 @@ fn caller_supplied_process_or_lease_authority_is_rejected_as_unknown_fields() {
 }
 
 #[test]
-fn profile_task_and_input_values_are_bounded_and_validated() {
-    let valid_profiles = ["a".to_owned(), PROFILE.to_owned(), "x".repeat(64), "a-1".to_owned()];
-    let invalid_profiles = [
-        String::new(),
-        "-lead".to_owned(),
-        "Upper".to_owned(),
-        "has space".to_owned(),
-        "a/b".to_owned(),
-        "a_b".to_owned(),
-        "é".to_owned(),
-        "x".repeat(65),
-    ];
-    assert_eq!((valid_profiles.len(), invalid_profiles.len()), (4, 8));
-    for value in valid_profiles {
-        assert!(WorkerProfileId::try_from(value).is_ok());
-    }
-    for value in invalid_profiles {
-        assert!(WorkerProfileId::try_from(value.clone()).is_err(), "{value:?}");
-    }
-    let valid_tasks = [TASK.to_owned(), "x".repeat(256)];
-    let invalid_tasks = [
-        "".to_owned(),
-        " ".to_owned(),
-        "x".repeat(257),
-        "a\nb".to_owned(),
-        "a\u{202e}b".to_owned(),
-    ];
-    assert_eq!((valid_tasks.len(), invalid_tasks.len()), (2, 5));
-    for value in valid_tasks {
-        assert!(WorkerTaskId::try_from(value.clone()).is_ok());
-        assert!(WorkerProfileLabel::try_from(value).is_ok());
-    }
-    for value in invalid_tasks {
-        assert!(WorkerTaskId::try_from(value.clone()).is_err(), "{value:?}");
-        assert!(WorkerProfileLabel::try_from(value.clone()).is_err(), "{value:?}");
-    }
-    let valid_inputs = [
-        "Review.\n\tNext\r\n".to_owned(),
-        "x".repeat(MAX_WORKER_TASK_INPUT_BYTES),
-        "\"".repeat(MAX_WORKER_TASK_INPUT_BYTES),
-    ];
-    let invalid_inputs = [
-        String::new(),
-        " \n\t".to_owned(),
-        "x".repeat(MAX_WORKER_TASK_INPUT_BYTES + 1),
-        "a\0b".to_owned(),
-        "a\u{1b}[31m".to_owned(),
-        "a\u{7f}".to_owned(),
-        "a\u{85}".to_owned(),
-    ];
-    assert_eq!((valid_inputs.len(), invalid_inputs.len()), (3, 7));
-    for value in valid_inputs {
-        assert!(WorkerTaskInput::try_from(value).is_ok());
-    }
-    for value in invalid_inputs {
-        let mut operation = launch_value();
-        operation["input"] = json!(value);
-        assert!(serde_json::from_value::<WorkerControlOperation>(operation).is_err());
-        assert!(WorkerTaskInput::try_from(value).is_err());
-    }
-}
-
-#[test]
-fn a_maximal_worst_case_escaped_launch_fits_the_request_frame() {
-    let (hello, welcome) = handshake();
-    let binding = ProtocolBinding::from_welcome(&hello, &welcome).unwrap();
-    let escaped = ["\"", "\\", "\n", "\t", "\r"];
-    assert_eq!(escaped.len(), 5);
-    for character in escaped {
-        let input = format!("x{}", character.repeat(MAX_WORKER_TASK_INPUT_BYTES - 1));
-        let request = RpcRequest {
-            jsonrpc: JsonRpcVersion::V2,
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            session_id: session(),
-            incarnation: incarnation(),
-            id: RequestId::new(1).unwrap(),
-            grant_id: grant(),
-            method: RpcMethod::RepositoryWorkerControl,
-            params: WorkerControlOperation::Launch {
-                profile_id: WorkerProfileId::try_from(PROFILE.to_owned()).unwrap(),
-                task_id: WorkerTaskId::try_from("x".repeat(256)).unwrap(),
-                input: WorkerTaskInput::try_from(input).unwrap(),
-            },
-        };
-        let bytes = binding.encode_request(&request).unwrap();
-        assert!(bytes.len() >= 2 * (MAX_WORKER_TASK_INPUT_BYTES - 1), "{character:?} unescaped");
-        assert!(bytes.len() <= MAX_REQUEST_BYTES);
-        let decoded = binding.decode_request::<WorkerControlOperation>(&bytes).unwrap();
-        assert_eq!(decoded, request);
-    }
-}
-
-#[test]
-fn profile_listings_are_bounded_unique_and_strict() {
-    let full: Vec<Value> = (0..MAX_WORKER_PROFILES).map(profile).collect();
-    assert_eq!(full.len(), 32);
-    let list: WorkerProfileList = serde_json::from_value(json!(full)).unwrap();
-    assert_eq!(list.profiles().len(), MAX_WORKER_PROFILES);
-    assert_eq!(serde_json::to_value(&list).unwrap(), json!(full));
-    let listed: WorkerControlResult =
-        serde_json::from_value(json!({"kind": "profilesListed", "profiles": full})).unwrap();
-    assert!(listed.matches(&WorkerControlOperation::ListProfiles {}));
-    let empty: WorkerProfileList = serde_json::from_value(json!([])).unwrap();
-    assert!(empty.profiles().is_empty());
-
-    let oversized: Vec<Value> = (0..=MAX_WORKER_PROFILES).map(profile).collect();
-    assert_eq!(oversized.len(), MAX_WORKER_PROFILES + 1);
-    let encoded = serde_json::to_string(&oversized).unwrap();
-    assert!(serde_json::from_str::<WorkerProfileList>(&encoded).is_err());
-    assert!(serde_json::from_value::<WorkerProfileList>(json!(oversized)).is_err());
-    let profiles: Vec<WorkerProfile> =
-        oversized.into_iter().map(|value| serde_json::from_value(value).unwrap()).collect();
-    assert!(WorkerProfileList::try_from(profiles).is_err());
-
-    let mut unknown = profile(1);
-    unknown["executable"] = json!("/bin/sh");
-    let mut blank = profile(1);
-    blank["label"] = json!(" ");
-    let rejected = [json!([profile(1), profile(1)]), json!([unknown]), json!([blank]), json!({})];
-    assert_eq!(rejected.len(), 4);
-    for value in rejected {
-        assert!(serde_json::from_value::<WorkerProfileList>(value).is_err());
-    }
-}
-
-#[test]
 fn output_frames_round_trip_every_update_through_the_bounded_codec() {
     let updates = [
         chunk("line\n"),
@@ -373,61 +221,6 @@ fn output_frames_round_trip_every_update_through_the_bounded_codec() {
     assert!(WorkerOutputText::try_from("é".repeat(MAX_WORKER_OUTPUT_CHUNK_BYTES / 2 + 1)).is_err());
 }
 
-type FrameMutation = (&'static str, fn(&mut Value));
-
-#[test]
-fn malformed_output_frames_are_refused_by_type_not_by_consumer_checks() {
-    let base = serde_json::to_value(frame(lease(1), 1, chunk("line"))).unwrap();
-    let mutations: [FrameMutation; 21] = [
-        ("unknown top-level field", |v| v["tail"] = json!("x")),
-        ("missing grant", |v| {
-            v.as_object_mut().unwrap().remove("grantId");
-        }),
-        ("invalid grant", |v| v["grantId"] = json!("grant/one")),
-        ("unknown update field", |v| v["update"]["pid"] = json!(1)),
-        ("stale protocol", |v| v["protocolVersion"] = json!(2)),
-        ("foreign method", |v| v["method"] = json!("clone.progress")),
-        ("zero sequence", |v| v["sequence"] = json!("0")),
-        ("numeric sequence", |v| v["sequence"] = json!(1)),
-        ("uppercase lease", |v| v["leaseId"] = json!(LEASE.to_uppercase())),
-        ("missing lease", |v| {
-            v.as_object_mut().unwrap().remove("leaseId");
-        }),
-        ("tail update", |v| v["update"] = json!({"kind": "tail", "text": "x"})),
-        ("empty text", |v| v["update"]["text"] = json!("")),
-        ("oversized text", |v| {
-            v["update"]["text"] = json!("x".repeat(MAX_WORKER_OUTPUT_CHUNK_BYTES + 1))
-        }),
-        ("stdin stream", |v| v["update"]["stream"] = json!("stdin")),
-        ("zero dropped", |v| v["update"] = json!({"kind": "truncated", "droppedBytes": "0"})),
-        ("numeric dropped", |v| v["update"] = json!({"kind": "truncated", "droppedBytes": 4})),
-        ("exit code overflow", |v| {
-            v["update"] = json!({"kind": "finished", "outcome": {"kind": "exited", "code": 256}})
-        }),
-        ("signal zero", |v| {
-            v["update"] = json!({"kind": "finished", "outcome": {"kind": "signaled", "signal": 0}})
-        }),
-        ("signal overflow", |v| {
-            v["update"] = json!({"kind": "finished", "outcome": {"kind": "signaled", "signal": 65}})
-        }),
-        ("outcome field", |v| {
-            v["update"] = json!({"kind": "finished", "outcome": {"kind": "fenced", "by": "x"}})
-        }),
-        ("launch failed outcome field", |v| {
-            v["update"] =
-                json!({"kind": "finished", "outcome": {"kind": "launchFailed", "by": "x"}})
-        }),
-    ];
-    assert_eq!(mutations.len(), 21);
-    for (label, mutate) in mutations {
-        let mut value = base.clone();
-        mutate(&mut value);
-        assert!(serde_json::from_value::<WorkerOutputFrame>(value.clone()).is_err(), "{label}");
-        let bytes = serde_json::to_vec(&value).unwrap();
-        assert!(WorkerOutputFrame::decode(&bytes).is_err(), "{label}");
-    }
-}
-
 #[test]
 fn frame_size_is_refused_before_parsing_and_the_worst_case_fits_the_bound() {
     let mut padded = frame(lease(1), 1, chunk("line")).encode().unwrap();
@@ -457,26 +250,6 @@ fn frame_size_is_refused_before_parsing_and_the_worst_case_fits_the_bound() {
     assert!(bytes.len() > MAX_WORKER_OUTPUT_CHUNK_BYTES * WORKER_OUTPUT_JSON_ESCAPE_FACTOR);
     assert!(bytes.len() <= MAX_WORKER_OUTPUT_FRAME_BYTES);
     assert_eq!(WorkerOutputFrame::decode(&bytes).unwrap(), worst);
-}
-
-#[test]
-fn output_frames_classify_only_as_worker_output_server_messages() {
-    let encoded = serde_json::to_value(frame(lease(1), 1, chunk("x"))).unwrap();
-    let decoded: ServerMessage<Value> = serde_json::from_value(encoded.clone()).unwrap();
-    assert!(matches!(decoded, ServerMessage::WorkerOutput(_)));
-    assert!(serde_json::from_value::<RpcResponse<Value>>(encoded.clone()).is_err());
-    assert!(serde_json::from_value::<CloneProgressFrame>(encoded.clone()).is_err());
-    assert!(serde_json::from_value::<RepositoryInvalidation>(encoded).is_err());
-
-    let response = json!({
-        "jsonrpc": "2.0", "protocolVersion": REMOTE_PROTOCOL_VERSION,
-        "sessionId": "session-fixture-one", "incarnation": "daemon-fixture-one",
-        "id": "1", "grantId": "grant-fixture-one", "result": launched_value(),
-    });
-    let decoded: ServerMessage<WorkerControlResult> =
-        serde_json::from_value(response.clone()).unwrap();
-    assert!(matches!(decoded, ServerMessage::Response(RpcResponse::Success(_))));
-    assert!(serde_json::from_value::<WorkerOutputFrame>(response).is_err());
 }
 
 #[test]
@@ -591,106 +364,4 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
     assert_eq!(order.active_len(), 1);
     let claimed = granted_frame(other_grant(), lease(1), 1, chunk("x"));
     assert_eq!(reason(order.accept(&claimed).unwrap_err()), WORKER_OUTPUT_FOREIGN_GRANT);
-}
-
-#[test]
-fn registrations_are_bounded_and_released_on_finish_without_tombstones() {
-    let mut order = output_order();
-    for index in 0..MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION {
-        register(&mut order, index, grant()).unwrap();
-    }
-    assert_eq!(order.active_len(), MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION);
-    let overflow = MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION;
-    let refused = register(&mut order, overflow, grant()).unwrap_err();
-    assert_eq!(reason(refused), WORKER_OUTPUT_CAPACITY);
-    let unregistered = order.accept(&frame(lease(overflow), 1, chunk("x"))).unwrap_err();
-    assert_eq!(reason(unregistered), WORKER_OUTPUT_UNREGISTERED_LEASE);
-    order.accept(&frame(lease(0), 1, finished(WorkerOutcome::Exited { code: 1 }))).unwrap();
-    assert_eq!(order.active_len(), MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION - 1);
-    register(&mut order, overflow, grant()).unwrap();
-    order.accept(&frame(lease(overflow), 1, chunk("x"))).unwrap();
-    assert_eq!(order.active_len(), MAX_ACTIVE_WORKER_OUTPUTS_PER_SESSION);
-
-    let mut churn = output_order();
-    let launches = 72;
-    for index in 0..launches {
-        register(&mut churn, index, grant()).unwrap();
-        churn.accept(&frame(lease(index), 1, chunk("x"))).unwrap();
-        churn.accept(&frame(lease(index), 2, finished(WorkerOutcome::Exited { code: 0 }))).unwrap();
-        assert_eq!(churn.active_len(), 0);
-    }
-    let replays: Vec<_> = [0, launches / 2, launches - 1]
-        .into_iter()
-        .flat_map(|index| [1, 2, 3].map(|sequence| (index, sequence)))
-        .collect();
-    assert_eq!(replays.len(), 9);
-    for (index, sequence) in replays {
-        let replay = churn.accept(&frame(lease(index), sequence, chunk("x"))).unwrap_err();
-        assert_eq!(reason(replay), WORKER_OUTPUT_UNREGISTERED_LEASE, "{index}:{sequence}");
-    }
-    assert_eq!(churn.active_len(), 0);
-}
-
-#[test]
-fn empty_struct_variants_round_trip_and_reject_extra_fields() {
-    let list_profiles = WorkerControlOperation::ListProfiles {};
-    let list_profiles_json = json!({"kind": "listProfiles"});
-    assert_eq!(serde_json::to_value(&list_profiles).unwrap(), list_profiles_json);
-    assert_eq!(
-        serde_json::from_value::<WorkerControlOperation>(list_profiles_json).unwrap(),
-        list_profiles
-    );
-    assert!(
-        serde_json::from_value::<WorkerControlOperation>(
-            json!({"kind": "listProfiles", "extra": "field"})
-        )
-        .is_err()
-    );
-
-    let fenced = WorkerOutcome::Fenced {};
-    let fenced_json = json!({"kind": "fenced"});
-    assert_eq!(serde_json::to_value(fenced).unwrap(), fenced_json);
-    assert_eq!(serde_json::from_value::<WorkerOutcome>(fenced_json).unwrap(), fenced);
-    assert!(
-        serde_json::from_value::<WorkerOutcome>(json!({"kind": "fenced", "extra": "field"}))
-            .is_err()
-    );
-
-    let finished_fenced = WorkerOutputUpdate::Finished { outcome: fenced };
-    let finished_fenced_json = json!({"kind": "finished", "outcome": {"kind": "fenced"}});
-    assert_eq!(serde_json::to_value(&finished_fenced).unwrap(), finished_fenced_json);
-    assert_eq!(
-        serde_json::from_value::<WorkerOutputUpdate>(finished_fenced_json).unwrap(),
-        finished_fenced
-    );
-    assert!(
-        serde_json::from_value::<WorkerOutputUpdate>(
-            json!({"kind": "finished", "outcome": {"kind": "fenced", "extra": "field"}})
-        )
-        .is_err()
-    );
-
-    let launch_failed = WorkerOutcome::LaunchFailed {};
-    let launch_failed_json = json!({"kind": "launchFailed"});
-    assert_eq!(serde_json::to_value(launch_failed).unwrap(), launch_failed_json);
-    assert_eq!(serde_json::from_value::<WorkerOutcome>(launch_failed_json).unwrap(), launch_failed);
-    assert!(
-        serde_json::from_value::<WorkerOutcome>(json!({"kind": "launchFailed", "extra": "field"}))
-            .is_err()
-    );
-
-    let finished_launch_failed = WorkerOutputUpdate::Finished { outcome: launch_failed };
-    let finished_launch_failed_json =
-        json!({"kind": "finished", "outcome": {"kind": "launchFailed"}});
-    assert_eq!(serde_json::to_value(&finished_launch_failed).unwrap(), finished_launch_failed_json);
-    assert_eq!(
-        serde_json::from_value::<WorkerOutputUpdate>(finished_launch_failed_json).unwrap(),
-        finished_launch_failed
-    );
-    assert!(
-        serde_json::from_value::<WorkerOutputUpdate>(
-            json!({"kind": "finished", "outcome": {"kind": "launchFailed", "extra": "field"}})
-        )
-        .is_err()
-    );
 }

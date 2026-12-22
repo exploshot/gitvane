@@ -90,11 +90,6 @@ impl OverlapCoordinator {
             .map(|previous| previous + 1)
             .map_err(|_| Error::Validation { reason: OVERLAP_SEQUENCE_EXHAUSTED.to_owned() })
     }
-
-    pub fn retained_counts(&self) -> Result<(usize, usize, usize), Error> {
-        let state = self.state.lock().map_err(|_| coordinator_error())?;
-        Ok((state.repositories.len(), state.aliases.len(), state.idle_sequences.len()))
-    }
 }
 
 impl OverlapBegin {

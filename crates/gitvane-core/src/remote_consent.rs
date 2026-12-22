@@ -307,19 +307,6 @@ impl DeploymentConsentService {
         self.preview(target, environment.ssh_binary.clone(), environment.known_hosts.clone()).await
     }
 
-    pub async fn prepare_resources(
-        &self,
-        target: RemoteDeploymentTarget,
-        environment: &ConsentEnvironment,
-    ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
-        self.preview_resources(
-            target,
-            environment.ssh_binary.clone(),
-            environment.known_hosts.clone(),
-        )
-        .await
-    }
-
     pub async fn on_blocking<T: Send + 'static>(
         self: &Arc<Self>,
         task: impl FnOnce(&Self) -> Result<T> + Send + 'static,

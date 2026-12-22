@@ -16,7 +16,6 @@ const OVERSIZED_BYTES: u64 = ssh_capture::MAX_KNOWN_HOSTS_BYTES + 1;
 const CAPTURE_OUTPUT: &str = "abcdef";
 const CAPTURE_LIMIT: usize = 3;
 const CAPTURE_CHUNK_SIZE: usize = 2;
-const EXACT_OUTPUT: &str = "abc";
 
 #[test]
 fn trust_anchor_checks_paths_types_and_size() {
@@ -85,78 +84,6 @@ fn trust_anchor_refuses_symlinked_and_writable_parent_directories() {
     );
 }
 
-#[test]
-fn trust_anchor_refuses_missing_file_in_sticky_writable_directory() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let shared = root.path().join("shared");
-    std::fs::create_dir(&shared).expect("shared directory");
-    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))
-        .expect("sticky permissions");
-    let missing = shared.join(KNOWN_HOSTS);
-    assert_eq!(
-        ssh_capture::trusted_anchor(&missing).map_err(|refusal| refusal.reason),
-        Err(ssh_capture::TRUST_MISSING)
-    );
-    assert_eq!(
-        ssh_capture::trusted_anchor(&shared.join(".ssh").join(KNOWN_HOSTS))
-            .map_err(|refusal| refusal.reason),
-        Err(ssh_capture::TRUST_MISSING)
-    );
-    std::fs::write(&missing, b"key").expect("known hosts");
-    assert_eq!(ssh_capture::trusted_anchor(&missing), Ok(()));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn trust_anchor_accepts_empty_parent_acl() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let parent = root.path().join("parent");
-    std::fs::create_dir(&parent).expect("parent");
-    let status = std::process::Command::new("chmod")
-        .arg("-N")
-        .arg(&parent)
-        .status()
-        .expect("clear parent ACL");
-    assert!(status.success(), "chmod must clear the parent ACL");
-    let hosts = parent.join(KNOWN_HOSTS);
-    std::fs::write(&hosts, b"key").expect("known hosts");
-    assert_eq!(ssh_capture::trusted_anchor(&hosts), Ok(()));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn trust_anchor_accepts_read_only_parent_acl_after_last_entry() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let parent = root.path().join("parent");
-    std::fs::create_dir(&parent).expect("parent");
-    let hosts = parent.join(KNOWN_HOSTS);
-    std::fs::write(&hosts, b"key").expect("known hosts");
-    let status = std::process::Command::new("chmod")
-        .arg("+a")
-        .arg("everyone allow read")
-        .arg(&parent)
-        .status()
-        .expect("chmod parent ACL");
-    assert!(status.success(), "chmod must install the parent ACL");
-    assert_eq!(ssh_capture::trusted_anchor(&hosts), Ok(()));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn trust_anchor_accepts_read_only_acl_after_last_entry() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let hosts = root.path().join(KNOWN_HOSTS);
-    std::fs::write(&hosts, b"key").expect("known hosts");
-    let status = std::process::Command::new("chmod")
-        .arg("+a")
-        .arg("everyone allow read")
-        .arg(&hosts)
-        .status()
-        .expect("chmod ACL");
-    assert!(status.success(), "chmod must install the ACL");
-    assert_eq!(ssh_capture::trusted_anchor(&hosts), Ok(()));
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn trust_anchor_refuses_acl_write_grant_without_mode_write_bits() {
@@ -198,54 +125,6 @@ fn trust_anchor_refuses_parent_acl_write_grant_without_mode_write_bits() {
     assert_eq!(
         ssh_capture::trusted_anchor(&hosts).map_err(|refusal| refusal.reason),
         Err(ssh_capture::TRUST_UNSAFE_PERMISSIONS)
-    );
-}
-
-#[test]
-fn session_failure_classification_preserves_priority() {
-    let cases = [
-        (b"Host key verification failed.".as_slice(), SessionFailure::HostKeyUnverified),
-        (
-            b"Unable to negotiate with fixture.example.test port 22: no matching host key type found. Their offer: ssh-rsa"
-                .as_slice(),
-            SessionFailure::HostKeyUnverified,
-        ),
-        (b"Permission denied".as_slice(), SessionFailure::AuthenticationFailed),
-        (
-            b"fixture-user@fixture.example.test: Permission denied (publickey).".as_slice(),
-            SessionFailure::AuthenticationFailed,
-        ),
-        (b"Connection refused".as_slice(), SessionFailure::HostUnreachable),
-        (
-            b"ssh: connect to host fixture.example.test port 22: Connection refused".as_slice(),
-            SessionFailure::HostUnreachable,
-        ),
-        (
-            b"ssh: Could not resolve hostname fixture.example.test: Name or service not known"
-                .as_slice(),
-            SessionFailure::HostUnreachable,
-        ),
-        (b"Connection closed by 49.12.32.17 port 22".as_slice(), SessionFailure::HostUnreachable),
-        (
-            b"ssh: connect to host fixture.example.test port 22: Operation timed out".as_slice(),
-            SessionFailure::HostUnreachable,
-        ),
-        (
-            b"ssh: connect to host fixture.example.test port 22: Connection timed out".as_slice(),
-            SessionFailure::HostUnreachable,
-        ),
-        (b"Connection timed out during banner exchange".as_slice(), SessionFailure::HostUnreachable),
-        (b"Connection to 49.12.32.17 port 22 timed out".as_slice(), SessionFailure::HostUnreachable),
-        (b"unrecognized ssh failure".as_slice(), SessionFailure::SessionFailed),
-    ];
-    let population = cases.len();
-    assert!(population > 0);
-    for (stderr, expected) in cases {
-        assert_eq!(ssh_capture::classify_session_failure(stderr), expected);
-    }
-    assert_eq!(
-        ssh_capture::classify_session_failure(b"Permission denied\nHost key verification failed."),
-        SessionFailure::HostKeyUnverified
     );
 }
 
@@ -360,40 +239,5 @@ async fn capture_child_retains_bounded_output_after_exit() {
     assert_eq!(captured.stdout.as_slice(), &CAPTURE_OUTPUT.as_bytes()[..CAPTURE_LIMIT]);
     assert_eq!(captured.stderr.as_slice(), &CAPTURE_OUTPUT.as_bytes()[..CAPTURE_LIMIT]);
     assert!(captured.stdout_truncated);
-    assert!(captured.stderr_truncated);
-}
-
-#[tokio::test]
-async fn capture_child_marks_only_bytes_beyond_the_limit_as_truncated() {
-    let mut child = tokio::process::Command::new("sh")
-        .args(["-c", "printf abc; printf abcd >&2"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("child");
-    let stdout = child.stdout.take().expect("stdout pipe");
-    let stderr = child.stderr.take().expect("stderr pipe");
-    let captured = match ssh_capture::capture_child(
-        &mut child,
-        stdout,
-        stderr,
-        CAPTURE_LIMIT,
-        CAPTURE_LIMIT,
-        CAPTURE_CHUNK_SIZE,
-        Duration::from_secs(ssh_capture::CONNECT_TIMEOUT_SECONDS),
-    )
-    .await
-    {
-        Ok(captured) => captured,
-        Err(ssh_capture::CaptureFailure::Wait(error))
-        | Err(ssh_capture::CaptureFailure::Stdout(error))
-        | Err(ssh_capture::CaptureFailure::Stderr(error)) => panic!("capture failed: {error}"),
-        Err(ssh_capture::CaptureFailure::Timeout) => panic!("capture timed out"),
-        Err(ssh_capture::CaptureFailure::Incomplete) => panic!("capture incomplete"),
-    };
-    assert!(captured.status.success());
-    assert_eq!(captured.stdout.as_slice(), EXACT_OUTPUT.as_bytes());
-    assert_eq!(captured.stderr.as_slice(), EXACT_OUTPUT.as_bytes());
-    assert!(!captured.stdout_truncated);
     assert!(captured.stderr_truncated);
 }

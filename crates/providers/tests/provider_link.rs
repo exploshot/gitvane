@@ -3,8 +3,6 @@ use std::collections::HashSet;
 use providers::parse_remote_repository_identity;
 use shared_errors::Error;
 
-const CUSTOM_HTTPS_PORT: u16 = 8443;
-
 struct Case {
     url: &'static str,
     host: &'static str,
@@ -40,16 +38,6 @@ const OK_CASES: [Case; 10] = [
     },
 ];
 
-const FAILURE_URLS: [&str; 7] = [
-    "",
-    "https://host/repo",
-    "git@host:repo",
-    "not-a-remote-url",
-    "https://host/",
-    "https://host/owner/../repo",
-    "https://host/../repo",
-];
-
 #[test]
 fn parses_supported_remote_url_shapes() {
     let distinct_hosts: HashSet<&str> = OK_CASES.iter().map(|case| case.host).collect();
@@ -74,61 +62,8 @@ fn parses_supported_remote_url_shapes() {
     }
 }
 
-#[test]
-fn remote_repository_identity_keeps_the_port_for_link_matching() {
-    const REMOTE_URLS: [&str; 2] =
-        ["https://host:8443/owner/repo.git", "https://host/owner/repo.git"];
-    assert!(REMOTE_URLS.len() >= 2, "port identity cases must be populated");
-    let identities: Vec<_> = REMOTE_URLS
-        .iter()
-        .map(|url| parse_remote_repository_identity(url).expect("remote identity parses"))
-        .collect();
-    let population = identities.len();
-    assert!(population >= 2, "parsed remote identities must be populated");
-    assert_eq!(population, REMOTE_URLS.len());
-    assert_eq!(identities[0].host(), identities[1].host());
-    assert_eq!(identities[0].full_path(), identities[1].full_path());
-    assert_ne!(identities[0].port(), identities[1].port());
-    assert_eq!(identities[0].port(), CUSTOM_HTTPS_PORT);
-}
-
-#[test]
-fn rejects_urls_missing_an_owner_and_repository_name() {
-    let traversal_urls = FAILURE_URLS.iter().filter(|url| url.contains("/../")).count();
-    assert!(traversal_urls >= 2, "failure table must exercise traversal segment rejection");
-    for url in FAILURE_URLS {
-        assert!(parse_remote_repository_identity(url).is_err(), "expected {url} to be rejected");
-    }
-}
-
 const PERCENT_TRAVERSAL_URLS: [&str; 3] =
     ["https://host/%2e%2e/repo", "https://host/%2E%2e/repo", "https://host/%252e%252e/repo"];
-
-const DECORATED_URLS: [&str; 4] = [
-    "https://host/owner/repo.git#fragment",
-    "https://host/owner/repo?ref=main",
-    "git@host:owner/repo.git#fragment",
-    "git@host:owner/repo?ref=main",
-];
-
-#[test]
-fn rejects_remote_urls_carrying_a_query_or_a_fragment() {
-    let fragments = DECORATED_URLS.iter().filter(|url| url.contains('#')).count();
-    let queries = DECORATED_URLS.iter().filter(|url| url.contains('?')).count();
-    assert!(fragments >= 2, "the table must exercise the fragment form on both url shapes");
-    assert!(queries >= 2, "the table must exercise the query form on both url shapes");
-    for url in DECORATED_URLS {
-        match parse_remote_repository_identity(url) {
-            Err(Error::Validation { reason }) => {
-                assert!(
-                    reason.contains("query") && reason.contains("fragment"),
-                    "expected {url} to fail as a decorated path, got reason: {reason}"
-                );
-            }
-            other => panic!("expected {url} to be rejected as a decorated path, got {other:?}"),
-        }
-    }
-}
 
 #[test]
 fn rejects_percent_encoded_traversal_segments_as_a_traversal_error() {

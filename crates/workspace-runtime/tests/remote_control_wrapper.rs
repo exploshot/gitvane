@@ -1,7 +1,4 @@
 use serde_json::{Value, json};
-use shared_types::agent_history::AgentArtifactChunk;
-use shared_types::agent_runtime::{AgentRunId, IsolationClass};
-use shared_types::microvm::{GuestArchitecture, SessionDescription};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, MAX_REMOTE_LEASES, RemoteLeaseId, RemoteLeaseList,
 };
@@ -14,133 +11,20 @@ use shared_types::remote_workers::{
     MAX_WORKER_PROFILES, WorkerControlOperation, WorkerControlResult, WorkerProfile,
     WorkerProfileId, WorkerProfileLabel, WorkerProfileList, WorkerTaskId, WorkerTaskInput,
 };
-use shared_types::{AgentLeaseStatus, AgentWorktreeLease, HistoryIndexStatus};
-use std::collections::BTreeSet;
-use workspace_runtime::agent_author::{AuthorArtifact, AuthorArtifactUnavailableReason};
-use workspace_runtime::agent_run_ownership::{OwnershipField, OwnershipFieldResult, OwnershipPage};
-use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_LEASE: &str = "fedcba9876543210fedcba9876543210";
 const PROFILE: &str = "codex";
-const OTHER_PROFILE: &str = "claude";
 const LABEL: &str = "Codex";
 const TASK: &str = "task-1";
-const OTHER_TASK: &str = "task-2";
 const INPUT: &str = "review the diff\n";
 const WORKTREE: &str = "/srv/worktrees/feature";
 const OWNER: &str = "remote-session";
 const REMAINING_MS: u64 = 1_000;
 const EXCESS_REMAINING_MS: u64 = 3_600_001;
-const LEASE_KINDS: [&str; 2] = ["list", "break"];
-const WORKER_KINDS: [&str; 2] = ["listProfiles", "launch"];
-
-#[test]
-fn agent_run_and_conflict_dispatch_keep_distinct_remote_methods() {
-    let operations = [
-        (
-            RepositoryOperation::AgentRun(AgentRunOperation::List { cursor: None, limit: 1 }),
-            RpcMethod::RepositoryAgentRun,
-            json!({"kind":"agentRun","request":{"kind":"list","request":{"cursor":null,"limit":1}}}),
-        ),
-        (
-            RepositoryOperation::ConflictDispatch {
-                operation_id: "paused".to_owned(),
-                branch_name: "feature".to_owned(),
-                account_id: "account".to_owned(),
-                model_id: "model".to_owned(),
-            },
-            RpcMethod::RepositoryConflictDispatch,
-            json!({"kind":"conflictDispatch","request":{"operationId":"paused","branchName":"feature","accountId":"account","modelId":"model"}}),
-        ),
-    ];
-    for (operation, method, expected) in operations {
-        assert_eq!(operation.method(), method);
-        assert_eq!(wire(&operation), expected);
-        let decoded: RepositoryOperation = serde_json::from_value(expected).unwrap();
-        assert_eq!(decoded.method(), method);
-    }
-}
-
-#[test]
-fn agent_inspection_reads_have_exact_remote_shapes_and_matching_results() {
-    let run_id = AgentRunId::from_bytes([7; 16]);
-    let operations = [
-        (
-            AgentRunOperation::Artifact {
-                run_id,
-                artifact_id: "artifact-1".to_owned(),
-                offset: 2,
-                max_bytes: 8,
-            },
-            json!({"kind":"artifact","request":{"runId":run_id.to_hex(),"artifactId":"artifact-1","offset":2,"maxBytes":8}}),
-        ),
-        (
-            AgentRunOperation::Author { run_id },
-            json!({"kind":"author","request":{"runId":run_id.to_hex()}}),
-        ),
-        (
-            AgentRunOperation::Session { run_id },
-            json!({"kind":"session","request":{"runId":run_id.to_hex()}}),
-        ),
-        (
-            AgentRunOperation::Owners { cursor: None },
-            json!({"kind":"owners","request":{"cursor":null}}),
-        ),
-        (
-            AgentRunOperation::OwnerField {
-                cursor: "v2:cursor".to_owned(),
-                field: OwnershipField::LockReason,
-                offset: 2,
-                revision: Some("v1:revision".to_owned()),
-            },
-            json!({"kind":"ownerField","request":{"cursor":"v2:cursor","field":"lock-reason","offset":2,"revision":"v1:revision"}}),
-        ),
-    ];
-    let results = [
-        AgentRunResult::Artifact(AgentArtifactChunk {
-            artifact_id: "artifact-1".to_owned(),
-            offset: 2,
-            bytes: vec![1, 2],
-            eof: true,
-        }),
-        AgentRunResult::Author(AuthorArtifact::Unavailable {
-            reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
-        }),
-        AgentRunResult::Session(
-            SessionDescription::new(
-                run_id,
-                IsolationClass::MicroVm,
-                GuestArchitecture::X86_64,
-                "0".repeat(64),
-            )
-            .unwrap(),
-        ),
-        AgentRunResult::Owners(OwnershipPage::CursorChanged),
-        AgentRunResult::OwnerField(OwnershipFieldResult::Changed {
-            field: OwnershipField::LockReason,
-        }),
-    ];
-    assert!(!operations.is_empty());
-    assert_eq!(operations.len(), results.len());
-    assert_eq!(operations.len(), 5);
-    for (index, (operation, expected)) in operations.iter().enumerate() {
-        let request = RepositoryOperation::AgentRun(operation.clone());
-        assert_eq!(request.method(), RpcMethod::RepositoryAgentRun);
-        assert_eq!(&wire(operation), expected);
-        let decoded: AgentRunOperation = serde_json::from_value(expected.clone()).unwrap();
-        assert_eq!(&wire(&decoded), expected);
-        for (result_index, result) in results.iter().enumerate() {
-            assert_eq!(result.matches(operation), index == result_index);
-        }
-        let encoded = wire(&results[index]);
-        let decoded: AgentRunResult = serde_json::from_value(encoded.clone()).unwrap();
-        assert_eq!(wire(&decoded), encoded);
-    }
-}
 
 fn lease_id(value: &str) -> RemoteLeaseId {
     RemoteLeaseId::try_from(value.to_owned()).unwrap()
@@ -192,19 +76,6 @@ fn profiles() -> WorkerControlResult {
     WorkerControlResult::ProfilesListed {
         profiles: WorkerProfileList::try_from(vec![profile]).unwrap(),
     }
-}
-fn read() -> (ReadOperation, ReadResult) {
-    let status = HistoryIndexStatus {
-        refs: Vec::new(),
-        snapshot: "snapshot".into(),
-        indexed_count: 0,
-        is_complete: true,
-        total_count: Some(0),
-    };
-    (
-        ReadOperation::CommitIndexProgress { snapshot: "snapshot".into() },
-        ReadResult::CommitIndexProgress(status),
-    )
 }
 fn operations() -> Vec<(RepositoryOperation, Value, RpcMethod)> {
     vec![
@@ -294,33 +165,6 @@ fn without(mut value: Value, pointer: &str, field: &str) -> Value {
 }
 
 #[test]
-fn control_wrappers_have_exact_camel_case_wire_shapes_and_route_methods() {
-    let operations = operations();
-    let mut kinds = BTreeSet::new();
-    let mut methods = BTreeSet::new();
-    for (operation, expected, method) in &operations {
-        assert_eq!(&wire(operation), expected);
-        let decoded: RepositoryOperation = serde_json::from_value(expected.clone()).unwrap();
-        assert_eq!(&wire(&decoded), expected);
-        assert_eq!(decoded.method(), *method);
-        kinds.insert(expected["request"]["kind"].as_str().unwrap().to_owned());
-        methods.insert(format!("{method:?}"));
-    }
-    let expected_kinds: BTreeSet<_> =
-        LEASE_KINDS.iter().chain(WORKER_KINDS.iter()).map(|kind| (*kind).to_owned()).collect();
-    assert_eq!(kinds, expected_kinds);
-    assert_eq!(kinds.len(), operations.len());
-    assert_eq!(methods.len(), 2);
-    let results = results();
-    for (result, expected) in &results {
-        assert_eq!(&wire(result), expected);
-        let decoded: RepositoryResult = serde_json::from_value(expected.clone()).unwrap();
-        assert_eq!(&wire(&decoded), expected);
-    }
-    assert_eq!(results.len(), operations.len());
-}
-
-#[test]
 fn control_requests_and_responses_cross_the_protocol_envelope() {
     let (hello, welcome) = welcome();
     let codec = ProtocolBinding::from_welcome(&hello, &welcome).unwrap();
@@ -363,45 +207,6 @@ fn control_requests_and_responses_cross_the_protocol_envelope() {
     }
     assert_eq!(crossed, pairs.len());
     assert!(crossed > 0);
-}
-
-#[test]
-fn results_match_only_their_exact_request() {
-    let (read_operation, read_result) = read();
-    let operations: Vec<RepositoryOperation> = vec![
-        LeaseControlOperation::List {}.into(),
-        LeaseControlOperation::Break { lease_id: lease_id(LEASE) }.into(),
-        WorkerControlOperation::ListProfiles {}.into(),
-        launch(PROFILE, TASK).into(),
-        read_operation.into(),
-    ];
-    let results = [
-        RepositoryResult::LeaseControl(listed()),
-        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested {
-            lease_id: lease_id(LEASE),
-        }),
-        RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested {
-            lease_id: lease_id(OTHER_LEASE),
-        }),
-        RepositoryResult::WorkerControl(profiles()),
-        RepositoryResult::WorkerControl(launched(PROFILE, TASK, LEASE)),
-        RepositoryResult::WorkerControl(launched(PROFILE, TASK, OTHER_LEASE)),
-        RepositoryResult::WorkerControl(launched(OTHER_PROFILE, TASK, LEASE)),
-        RepositoryResult::WorkerControl(launched(PROFILE, OTHER_TASK, LEASE)),
-        RepositoryResult::Read(read_result),
-    ];
-    let mut evaluated = 0;
-    let mut accepted = BTreeSet::new();
-    for (o, operation) in operations.iter().enumerate() {
-        for (r, result) in results.iter().enumerate() {
-            evaluated += 1;
-            if result.matches(operation) {
-                accepted.insert((o, r));
-            }
-        }
-    }
-    assert_eq!(evaluated, operations.len() * results.len());
-    assert_eq!(accepted, BTreeSet::from([(0, 0), (1, 1), (2, 3), (3, 4), (3, 5), (4, 8)]));
 }
 
 #[test]

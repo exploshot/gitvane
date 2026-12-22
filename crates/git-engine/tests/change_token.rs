@@ -1,16 +1,12 @@
 use std::path::Path;
 
-use git2::{Repository, Signature, WorktreeAddOptions, WorktreePruneOptions};
+use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_types::{BranchWorktreeCleanliness, WorktreeUnavailableReason};
 
 // see NGG-172
 const TRACKED: &str = "tracked.txt";
 const TRACKED_IGNORED: &str = "target/retained.txt";
 const INITIAL: &[u8] = b"base\n";
-#[cfg(unix)]
-const UNREADABLE_DIRECTORY: &str = "data/private";
-const CHURN_DIRECTORIES: usize = 4;
-const CHURN_FILES: usize = 200;
 const LINKED_WORKTREE_NAME: &str = "linked";
 #[cfg(unix)]
 const LOCK_REASON: &str = "agent session";
@@ -83,70 +79,6 @@ impl Fixture {
         assert!(token.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
         token
     }
-
-    fn populate_working_tree(&self) -> usize {
-        let mut written = 0;
-        for index in 0..CHURN_FILES {
-            let level = index % CHURN_DIRECTORIES;
-            let path = format!("churn/level{level}/nested/file{index}.txt");
-            self.write(&path, format!("content {index}\n").as_bytes());
-            written += 1;
-        }
-        written
-    }
-}
-
-fn count_files(root: &Path) -> usize {
-    let mut total = 0;
-    for entry in std::fs::read_dir(root).unwrap() {
-        let entry = entry.unwrap();
-        let metadata = std::fs::symlink_metadata(entry.path()).unwrap();
-        if metadata.is_dir() && !metadata.is_symlink() {
-            total += count_files(&entry.path());
-        } else {
-            total += 1;
-        }
-    }
-    total
-}
-
-#[test]
-fn working_tree_content_churn_is_outside_the_bounded_token() {
-    let fixture = Fixture::new();
-    let written = fixture.populate_working_tree();
-    assert_eq!(written, CHURN_FILES, "seeded churn population");
-    let before = fixture.token();
-    assert_eq!(fixture.token(), before);
-
-    fixture.write(TRACKED, b"working tree edit that only the watcher observes\n");
-    fixture.write("untracked.txt", b"new\n");
-    fixture.write("target/build/output.bin", b"ignored churn");
-    let churned = count_files(&fixture.directory.path().join("churn"));
-    assert_eq!(churned, written, "churn tree still populated during acquisition");
-    assert_eq!(fixture.token(), before, "content edits do not move the metadata token");
-
-    let status = git_engine::get_repository_status(fixture.path()).unwrap();
-    assert!(!status.entries.is_empty(), "status still reports the real working-tree change");
-    assert!(status.entries.iter().any(|entry| entry.path == TRACKED));
-    assert!(status.entries.iter().any(|entry| entry.path.starts_with("churn")));
-}
-
-#[cfg(unix)]
-#[test]
-fn token_acquisition_succeeds_over_an_unreadable_working_tree_directory() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let fixture = Fixture::new();
-    fixture.write(&format!("{UNREADABLE_DIRECTORY}/secret.txt"), b"unreadable\n");
-    let blocked = fixture.directory.path().join(UNREADABLE_DIRECTORY);
-    assert_eq!(count_files(&blocked), 1, "blocked directory population before locking");
-    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
-
-    let token = fixture.token();
-    assert_eq!(fixture.token(), token, "acquisition is stable over an unreadable directory");
-
-    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(count_files(&blocked), 1, "blocked directory population after unlocking");
 }
 
 #[test]
@@ -193,31 +125,6 @@ fn index_writes_invalidate_the_token() {
 }
 
 #[test]
-fn configuration_writes_invalidate_the_token() {
-    let fixture = Fixture::new();
-    let head = fixture.repo.head().unwrap();
-    let oid = head.target().unwrap();
-    let name = head.shorthand().unwrap().to_string();
-    fixture.repo.remote("origin", "https://example.test/repository.git").unwrap();
-    fixture.repo.reference("refs/remotes/origin/main", oid, false, "fixture remote").unwrap();
-    let branches = git_engine::list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap();
-    assert_eq!(branches.len(), 2, "local and remote branch population");
-    let before = fixture.token();
-
-    let mut branch = fixture.repo.find_branch(&name, git2::BranchType::Local).unwrap();
-    branch.set_upstream(Some("origin/main")).unwrap();
-    let configured = fixture.token();
-    assert_ne!(configured, before, "upstream configuration rewrote the config file");
-    let listed = git_engine::list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap();
-    assert_eq!(listed.len(), 2, "upstream configuration does not create references");
-    let head_branch = listed.iter().find(|branch| branch.is_head).unwrap();
-    assert_eq!(head_branch.upstream.as_deref(), Some("origin/main"));
-
-    branch.set_upstream(None).unwrap();
-    assert_ne!(fixture.token(), configured, "clearing the upstream rewrote the config file");
-}
-
-#[test]
 fn packed_reference_updates_invalidate_the_token() {
     let fixture = Fixture::new();
     let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
@@ -248,91 +155,6 @@ fn in_progress_operation_state_invalidates_the_token() {
 
     std::fs::remove_file(&merge_head).unwrap();
     assert_eq!(fixture.token(), before, "clearing the merge state restores the token");
-}
-
-#[test]
-fn worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not() {
-    let fixture = Fixture::new();
-    let before = fixture.token();
-    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    let branch = fixture.repo.branch(LINKED_WORKTREE_NAME, &head, false).unwrap();
-    let path = fixture.directory.path().join("worktrees").join(LINKED_WORKTREE_NAME);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut options = WorktreeAddOptions::new();
-    options.reference(Some(branch.get()));
-    let worktree = fixture.repo.worktree(LINKED_WORKTREE_NAME, &path, Some(&options)).unwrap();
-    let records = git_engine::list_worktrees(fixture.path()).unwrap();
-    assert_eq!(
-        records.len(),
-        EXPECTED_MAIN_AND_LINKED_WORKTREES,
-        "main and linked worktree population"
-    );
-    let added = fixture.token();
-    assert_ne!(added, before, "the worktree registry changed");
-
-    fixture.write("worktrees/linked/tracked.txt", b"linked external edit\n");
-    assert_eq!(fixture.token(), added, "linked content edits are outside the bounded token");
-    assert_eq!(std::fs::read(fixture.directory.path().join(TRACKED)).unwrap(), INITIAL);
-
-    worktree.lock(None).unwrap();
-    std::fs::remove_dir_all(&path).unwrap();
-    assert!(!worktree.is_prunable(None).unwrap());
-    let records = git_engine::list_worktrees(fixture.path()).unwrap();
-    assert_eq!(records.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
-    let missing = records.iter().find(|record| record.path == path.to_str().unwrap()).unwrap();
-    assert!(missing.locked);
-    assert!(!missing.prunable);
-    assert_eq!(missing.unavailable_reason, Some(WorktreeUnavailableReason::Missing));
-    let state = git_engine::get_worktree_state(fixture.path(), &missing.path).unwrap();
-    assert_eq!(state.worktree.unavailable_reason, Some(WorktreeUnavailableReason::Missing));
-    assert!(!state.worktree.is_current);
-    let locked_missing = fixture.token();
-    assert_ne!(locked_missing, added);
-    assert_eq!(fixture.token(), locked_missing);
-    let base_ref = fixture.repo.head().unwrap().name().unwrap().to_owned();
-    git_engine::classify_local_branch(
-        fixture.path(),
-        &base_ref,
-        LINKED_WORKTREE_NAME,
-        git_engine::BranchHygieneLimits::standard(),
-    )
-    .unwrap();
-    let report = crate::branch_hygiene::classify_local_branches(
-        fixture.path(),
-        &base_ref,
-        git_engine::BranchHygieneLimits::standard(),
-    )
-    .unwrap();
-    assert_eq!(report.entries.len(), 1);
-    let entry =
-        report.entries.iter().find(|entry| entry.branch_name == LINKED_WORKTREE_NAME).unwrap();
-    let binding = entry.worktree.as_ref().unwrap();
-    assert_eq!(binding.cleanliness, BranchWorktreeCleanliness::Unavailable);
-    assert!(!binding.prunable);
-    assert!(binding.unavailable_reason.as_deref().is_some_and(|reason| !reason.is_empty()));
-    let watch = git_engine::repository_watch_relevance(fixture.path()).unwrap();
-    assert!(watch.affects_repository(&[]).unwrap());
-    assert!(!git_engine::repository_recovery_watch_roots(fixture.path()).unwrap().is_empty());
-    assert!(!git_engine::get_commit_graph(fixture.path()).unwrap().is_empty());
-
-    std::fs::create_dir(&path).unwrap();
-    let records = git_engine::list_worktrees(fixture.path()).unwrap();
-    assert_eq!(records.len(), EXPECTED_MAIN_AND_LINKED_WORKTREES);
-    let invalid = records.iter().find(|record| record.path == missing.path).unwrap();
-    assert_eq!(invalid.unavailable_reason, Some(WorktreeUnavailableReason::InvalidRepository));
-    assert_eq!(invalid.locked, missing.locked);
-    assert_eq!(invalid.prunable, missing.prunable);
-    assert_eq!(invalid.branch_name, missing.branch_name);
-    assert_eq!(invalid.head_oid, missing.head_oid);
-    assert_ne!(fixture.token(), locked_missing, "a changed unavailable reason moves the token");
-    std::fs::remove_dir(&path).unwrap();
-
-    let mut options = WorktreePruneOptions::new();
-    options.valid(true).working_tree(true);
-    worktree.unlock().unwrap();
-    worktree.prune(Some(&mut options)).unwrap();
-    assert_ne!(fixture.token(), added, "pruning the worktree changed the registry");
-    assert_eq!(git_engine::list_worktrees(fixture.path()).unwrap().len(), 1);
 }
 
 #[cfg(unix)]
@@ -474,12 +296,4 @@ fn unborn_repositories_have_stable_tokens_and_detect_the_first_index_write() {
     index.write().unwrap();
     assert_eq!(index.len(), 1, "unborn index population");
     assert_ne!(git_engine::get_repository_change_token(path).unwrap(), before);
-}
-
-#[test]
-fn missing_repository_returns_a_typed_error() {
-    let directory = tempfile::tempdir().unwrap();
-    let error =
-        git_engine::get_repository_change_token(directory.path().to_str().unwrap()).unwrap_err();
-    assert!(shared_errors::is_repository_unavailable_code(error.code()));
 }

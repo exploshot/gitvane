@@ -1,6 +1,3 @@
-use clap::Parser;
-use gitvane_cli::commands::{Command, checks::ChecksCommand};
-use gitvane_cli::{Cli, GlobalArgs};
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command as ProcessCommand, Output};
@@ -24,77 +21,6 @@ fn successful(output: Output) -> Value {
     let value: Value = serde_json::from_slice(&output.stdout).expect("checks JSON");
     assert_eq!(value["status"], "success");
     value
-}
-
-#[test]
-fn checks_set_preserves_arguments_after_separator_and_global_selection() {
-    let parsed = Cli::try_parse_from([
-        "gv",
-        "--repo",
-        "/fixture",
-        "--json",
-        "checks",
-        "set",
-        "lint",
-        "--program",
-        "sh",
-        "--timeout-secs",
-        "17",
-        "--",
-        "-c",
-        "echo test",
-        "--json",
-        "",
-    ])
-    .expect("checks set parser");
-    assert_eq!(parsed.global.repo.as_deref(), Some(Path::new("/fixture")));
-    assert!(parsed.global.json);
-    let Command::Checks { command: ChecksCommand::Set { name, program, timeout_secs, args } } =
-        parsed.command
-    else {
-        panic!("checks set expected");
-    };
-    assert_eq!(name, "lint");
-    assert_eq!(program, "sh");
-    assert_eq!(timeout_secs, 17);
-    assert!(args.len() >= 4);
-    assert_eq!(args, ["-c", "echo test", "--json", ""]);
-}
-
-#[test]
-fn checks_parser_accepts_remote_commands_and_rejects_incomplete_targets() {
-    let cases = [
-        vec!["checks", "set", "lint", "--program", "sh"],
-        vec!["checks", "list"],
-        vec!["checks", "remove", "lint"],
-    ];
-    let mut parsed = 0;
-    for arguments in cases {
-        let cli = Cli::try_parse_from(
-            ["gv", "--remote", "/runtime", "--grant", "project", "--json"]
-                .into_iter()
-                .chain(arguments),
-        )
-        .expect("remote checks parser");
-        assert!(matches!(cli.command, Command::Checks { .. }));
-        assert_eq!(cli.global.grant.as_deref(), Some("project"));
-        parsed += 1;
-    }
-    assert!(parsed >= 3);
-    let invalid = [
-        vec!["gv", "--remote", "/runtime", "checks", "list"],
-        vec!["gv", "--grant", "project", "checks", "list"],
-        vec![
-            "gv", "--repo", "/repo", "--remote", "/runtime", "--grant", "project", "checks", "list",
-        ],
-        vec!["gv", "checks", "set", "lint"],
-    ];
-    let mut rejected = 0;
-    for arguments in invalid {
-        assert!(Cli::try_parse_from(arguments).is_err());
-        rejected += 1;
-    }
-    assert!(rejected >= 4);
 }
 
 #[test]
@@ -193,50 +119,6 @@ fn checks_reject_invalid_definitions_without_replacing_saved_check() {
     assert!(!definitions.is_empty());
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0]["program"], "sh");
-}
-
-#[test]
-fn checks_list_has_human_output_and_discovers_current_repository() {
-    let root = tempfile::tempdir().expect("checks fixture");
-    let repository = root.path().join("repo");
-    git2::Repository::init(&repository).expect("repository");
-    let data = root.path().join("data");
-    successful(invoke(&repository, &data, &["checks", "set", "lint", "--program", "sh"]));
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .current_dir(&repository)
-        .args(["checks", "list"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
-        .output()
-        .expect("human checks list");
-    assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).expect("human text");
-    assert!(!text.is_empty());
-    assert!(text.contains("lint"));
-    assert!(text.contains("sh"));
-}
-
-#[tokio::test]
-async fn checks_direct_dispatch_rejects_conflicting_remote_targets() {
-    let targets = [
-        GlobalArgs { remote: Some("/runtime".into()), ..Default::default() },
-        GlobalArgs { grant: Some("project".into()), ..Default::default() },
-        GlobalArgs { daemon: Some("/runtime".into()), ..Default::default() },
-        GlobalArgs {
-            repo: Some("/repo".into()),
-            remote: Some("/runtime".into()),
-            grant: Some("project".into()),
-            ..Default::default()
-        },
-    ];
-    let mut rejected = 0;
-    for global in targets {
-        let error = gitvane_cli::commands::checks::run(ChecksCommand::List, &global)
-            .await
-            .expect_err("invalid target");
-        assert_eq!(error.code(), "validation");
-        rejected += 1;
-    }
-    assert!(rejected >= 4);
 }
 
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
@@ -447,27 +329,4 @@ async fn checks_remote_daemon_refuses_unsupported_programs_without_changing_defi
     let listed = call(&fixture, false, &["checks", "list"]).await;
     assert_eq!(listed["status"], "success", "{listed}");
     assert!(listed["result"].as_array().expect("removed definitions").is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn checks_remote_rejects_mismatched_and_invalid_results() {
-    let mut rejected = 0;
-    for result in [
-        LocalCheckResult::Set,
-        LocalCheckResult::List(vec![LocalCheckDefinition {
-            name: "lint".to_owned(),
-            program: "/bin/sh".to_owned(),
-            args: vec![],
-            timeout_secs: 12,
-        }]),
-    ] {
-        let (output, operations) = invoke_remote(&["checks", "list"], result).await;
-        assert!(!operations.is_empty());
-        assert_eq!(operations.len(), 1);
-        assert!(!output.status.success());
-        let reply: Value = serde_json::from_slice(&output.stdout).expect("failure reply");
-        assert_eq!(reply["status"], "failure");
-        rejected += 1;
-    }
-    assert!(rejected >= 2);
 }

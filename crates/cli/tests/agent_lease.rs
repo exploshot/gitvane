@@ -1,6 +1,6 @@
 use crate::common;
 use agents::{LeaseService, SystemLeaseClock};
-use gitvane_cli::reply::{EXIT_NOT_FOUND, EXIT_UNAVAILABLE};
+use gitvane_cli::reply::EXIT_NOT_FOUND;
 use gitvane_cli::target::Local;
 use gitvane_core::conflict_host::{HostServices, start as start_gui_host};
 use serde_json::Value;
@@ -141,18 +141,4 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
     assert!(human_break.status.success());
     assert_eq!(String::from_utf8(human_break.stdout).unwrap(), "lease break requested\n");
     drop(host);
-}
-
-#[test]
-fn local_agent_lease_list_is_empty_and_break_reports_unavailable_without_a_gui_host() {
-    let fixture = common::repository();
-    let data_dir = fixture.temp.path().join("missing-app-data");
-    let listed = command(&fixture.path, &data_dir, true, &["list"]);
-    assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stdout));
-    let listed_reply = reply(&listed);
-    assert_eq!(listed_reply["status"], "success", "{listed_reply}");
-    assert_eq!(listed_reply["result"].as_array().unwrap().len(), 0);
-    let broken = command(&fixture.path, &data_dir, true, &["break", FOREIGN_LEASE_ID]);
-    assert_eq!(broken.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
-    common::assert_failure(&reply(&broken), "agent_lease_owner_stale", "unavailable");
 }

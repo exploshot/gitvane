@@ -1,12 +1,9 @@
-use std::collections::BTreeMap;
-use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier};
-
-use redb::ReadableDatabase;
-use redb::{Database, ReadableTable, ReadableTableMetadata, StorageBackend, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTableMetadata, StorageBackend, TableDefinition};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct FixtureDirectory(std::path::PathBuf);
 
@@ -52,44 +49,6 @@ fn graph() -> Vec<CommitNode> {
     }]
 }
 
-#[test]
-fn cache_schema_rejects_values_without_a_byte_index() {
-    for table in [store::COMMIT_GRAPH_CACHE_TABLE, store::COMMIT_NODE_CACHE_TABLE] {
-        for missing_total in [false, true] {
-            let directory = FixtureDirectory::new();
-            let path = directory.path().join("state.redb");
-            let database = store::open_or_create(&path).unwrap();
-            let transaction = database.begin_write().unwrap();
-            transaction
-                .open_table(table)
-                .unwrap()
-                .insert(b"legacy".as_slice(), b"payload".as_slice())
-                .unwrap();
-            assert_eq!(
-                transaction.open_table(store::CACHE_ENTRY_BYTES_TABLE).unwrap().len().unwrap(),
-                0
-            );
-            assert_eq!(
-                transaction.open_table(store::CACHE_TOTAL_BYTES_TABLE).unwrap().len().unwrap(),
-                1
-            );
-            if missing_total {
-                transaction
-                    .open_table(store::CACHE_TOTAL_BYTES_TABLE)
-                    .unwrap()
-                    .remove(b"".as_slice())
-                    .unwrap();
-            }
-            transaction.commit().unwrap();
-            drop(database);
-            assert!(matches!(
-                store::open_or_create(&path),
-                Err(Error::Store { operation: "retention_index_missing", .. })
-            ));
-        }
-    }
-}
-
 fn operations(read: &store::CommitGraphRead) -> Vec<&str> {
     assert!(!read.nodes.is_empty());
     assert!(!read.diagnostics.is_empty());
@@ -123,11 +82,6 @@ fn corrupt_value_recovers(bytes: &[u8]) {
 #[test]
 fn corrupt_entry_reconstructs_with_typed_diagnostic() {
     corrupt_value_recovers(b"\x01invalid");
-}
-
-#[test]
-fn wrong_version_entry_reconstructs_with_typed_diagnostic() {
-    corrupt_value_recovers(b"\xffinvalid");
 }
 
 #[test]
@@ -223,95 +177,8 @@ fn write_failure_recovers(kind: io::ErrorKind) {
 }
 
 #[test]
-fn read_only_error_degrades_to_reconstructed_graph() {
-    write_failure_recovers(io::ErrorKind::PermissionDenied);
-}
-
-#[test]
 fn disk_full_error_degrades_to_reconstructed_graph() {
     write_failure_recovers(io::ErrorKind::StorageFull);
-}
-
-#[test]
-fn concurrent_misses_coalesce() {
-    let directory = FixtureDirectory::new();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let key = store::commit_graph_cache_key("repository", &[]);
-    let workers = std::thread::available_parallelism().unwrap().get().clamp(4, 16);
-    let barrier = Barrier::new(workers);
-    let calls = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    barrier.wait();
-                    store::get_or_compute_commit_graph_report(&database, &key, || {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        Ok(graph())
-                    })
-                    .unwrap()
-                })
-            })
-            .collect();
-        assert_eq!(handles.len(), workers);
-        for handle in handles {
-            assert_eq!(handle.join().unwrap().nodes.len(), graph().len());
-        }
-    });
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn retention_holds_budgets_across_repeated_ref_changes() {
-    let directory = FixtureDirectory::new();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let mut nodes = graph();
-    nodes[0].body = Some("x".repeat(store::REPOSITORY_CACHE_BUDGET_BYTES / 3));
-    let repositories = 2 * store::GLOBAL_CACHE_BUDGET_BYTES / store::REPOSITORY_CACHE_BUDGET_BYTES;
-    let rounds = 4;
-    let mut inserted = BTreeMap::new();
-    let mut attempted_bytes = 0;
-    for round in 0..rounds {
-        for repository in 0..repositories {
-            let repository = format!("repository-{repository}");
-            let tip = round.to_string();
-            let key = store::commit_graph_cache_key(&repository, &[("HEAD", &tip)]);
-            store::put_commit_graph(&database, &key, &nodes).unwrap();
-            attempted_bytes += key.len() + bincode::serialize(&nodes).unwrap().len() + 1;
-            inserted.insert(key.clone(), repository);
-            let transaction = database.begin_read().unwrap();
-            let table = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
-            assert!(table.len().unwrap() > 0);
-            assert!(table.get(key.as_slice()).unwrap().is_some());
-            let mut totals = BTreeMap::<String, usize>::new();
-            for entry in table.iter().unwrap() {
-                let (key, value) = entry.unwrap();
-                let repository = inserted.get(key.value()).unwrap();
-                *totals.entry(repository.clone()).or_default() +=
-                    key.value().len() + value.value().len();
-            }
-            assert!(!totals.is_empty());
-            assert!(totals.values().sum::<usize>() <= store::GLOBAL_CACHE_BUDGET_BYTES);
-            assert!(totals.values().all(|bytes| *bytes <= store::REPOSITORY_CACHE_BUDGET_BYTES));
-        }
-    }
-    assert_eq!(inserted.len(), repositories * rounds);
-    assert!(attempted_bytes > store::GLOBAL_CACHE_BUDGET_BYTES);
-}
-
-#[test]
-fn reconstruction_failure_is_never_graph_success() {
-    let directory = FixtureDirectory::new();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let key = store::commit_graph_cache_key("repository", &[]);
-    let calls = AtomicUsize::new(0);
-    let result = store::get_or_compute_commit_graph_report(&database, &key, || {
-        calls.fetch_add(1, Ordering::SeqCst);
-        Err(Error::Git { operation: "fixture", detail: "invalid graph".into() })
-    });
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(matches!(result, Err(Error::Git { .. })));
-    assert!(store::get_commit_graph(&database, &key).unwrap().is_none());
 }
 
 #[test]

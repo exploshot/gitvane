@@ -28,14 +28,6 @@ const DASHBOARD_OPERATION: &str = "dashboard";
 const UNEXPECTED_READ_RESULT: &str = "dashboard read returned an unexpected result";
 const STATUS_MEMO_TTL: Duration = Duration::from_secs(30);
 
-#[cfg(feature = "test-support")]
-static STATUS_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(feature = "test-support")]
-pub fn dashboard_status_reads_for_test() -> usize {
-    STATUS_READS.load(std::sync::atomic::Ordering::Acquire)
-}
-
 type MemoToken = (u64, Option<u64>);
 
 #[derive(Default)]
@@ -240,8 +232,6 @@ impl DashboardSource for RuntimeDashboardSource {
                     .into_status()
                 })
                 .await?;
-            #[cfg(feature = "test-support")]
-            STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             self.statuses.remember(token, &path, &status)?;
             Ok(status)
         })

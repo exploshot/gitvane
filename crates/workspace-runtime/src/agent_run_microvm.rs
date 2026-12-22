@@ -674,26 +674,6 @@ impl MicroVmBundle {
         )
     }
 
-    #[cfg(all(target_os = "macos", feature = "test-support"))]
-    pub fn locate_with_diskutil_for_test(
-        resource_dir: &Path,
-        app_data_dir: &Path,
-        app_device: u64,
-        diskutil_path: &Path,
-        trusted_manifest_digest: &str,
-    ) -> Result<Self> {
-        let limits = configured_resource_limits()?;
-        Self::locate_with_verifier(
-            resource_dir,
-            app_data_dir,
-            limits,
-            Some(trusted_manifest_digest),
-            true,
-            |_, root| verify_external_scratch_with(root, app_device, diskutil_path),
-            |artifacts| artifacts,
-        )
-    }
-
     fn locate_with_verifier<F, G>(
         resource_dir: &Path,
         app_data_dir: &Path,
@@ -1208,27 +1188,6 @@ fn verify_external_scratch(app_data_dir: &Path, root: &ScratchRoot) -> Result<()
     let app_device = fs::metadata(app_data_dir)
         .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?
         .dev();
-    verify_external_scratch_with(root, app_device, Path::new(DISKUTIL_PATH))
-}
-
-#[cfg(target_os = "macos")]
-fn run_diskutil(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new(path)
-        .args(args)
-        .output()
-        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
-    if !output.status.success() {
-        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
-    }
-    Ok(output.stdout)
-}
-
-#[cfg(target_os = "macos")]
-fn verify_external_scratch_with(
-    root: &ScratchRoot,
-    app_device: u64,
-    diskutil_path: &Path,
-) -> Result<()> {
     let scratch_device = root.device()?;
     if scratch_device == app_device {
         return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
@@ -1238,10 +1197,10 @@ fn verify_external_scratch_with(
         return Err(artifact_error(MicroVmRefusal::ScratchRootInvalid));
     }
     let info_args = [DISKUTIL_INFO_ARGS[0], DISKUTIL_INFO_ARGS[1], mounted_device.as_str()];
-    let info = run_diskutil(diskutil_path, &info_args)?;
+    let info = run_diskutil(&info_args)?;
     let internal: bool = disk_property(&info, DISK_INTERNAL_KEY).map_err(scratch_root_invalid)?;
     let device: String = disk_property(&info, DISK_DEVICE_KEY).map_err(scratch_root_invalid)?;
-    let physical = run_diskutil(diskutil_path, &DISKUTIL_EXTERNAL_PHYSICAL_ARGS)?;
+    let physical = run_diskutil(&DISKUTIL_EXTERNAL_PHYSICAL_ARGS)?;
     let physical_devices: Vec<String> =
         disk_property(&physical, DISK_LIST_KEY).map_err(scratch_root_invalid)?;
     let mounted_identifier = mounted_device
@@ -1250,7 +1209,7 @@ fn verify_external_scratch_with(
     let stores = if physical_devices.iter().any(|device| device == mounted_identifier) {
         Vec::new()
     } else {
-        let apfs = run_diskutil(diskutil_path, &DISKUTIL_APFS_LIST_ARGS)?;
+        let apfs = run_diskutil(&DISKUTIL_APFS_LIST_ARGS)?;
         apfs_physical_stores(&apfs, mounted_identifier).map_err(scratch_root_invalid)?
     };
     verify_external_scratch_device(
@@ -1263,6 +1222,18 @@ fn verify_external_scratch_with(
         &stores,
     )
     .map_err(scratch_root_invalid)
+}
+
+#[cfg(target_os = "macos")]
+fn run_diskutil(args: &[&str]) -> Result<Vec<u8>> {
+    let output = Command::new(DISKUTIL_PATH)
+        .args(args)
+        .output()
+        .map_err(|_| artifact_error(MicroVmRefusal::UnsafeWorktree))?;
+    if !output.status.success() {
+        return Err(artifact_error(MicroVmRefusal::UnsafeWorktree));
+    }
+    Ok(output.stdout)
 }
 
 #[cfg(target_os = "macos")]

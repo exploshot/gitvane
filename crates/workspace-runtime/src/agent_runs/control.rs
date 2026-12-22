@@ -240,11 +240,6 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Cancelling));
         }
         if matches!(action, Control::Cancel) && record.run.state == RunState::Queued {
-            #[cfg(feature = "test-support")]
-            if let Some(gate) = &self.before_queued_cancel_transition {
-                gate.reached.notify_one();
-                gate.release.notified().await;
-            }
             let cancelled = match transition_record_async(
                 self.store.as_ref(),
                 &record,

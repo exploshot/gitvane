@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
 
 use git2::{ObjectType, Oid};
 use shared_errors::{Error, Result, StructuralIdentityRejection};
@@ -72,12 +71,6 @@ const TYPESCRIPT_NAMED_ENTITIES: &[&str] = &[
 pub struct RepositoryPath(String);
 
 impl RepositoryPath {
-    pub fn from_path(path: &Path) -> Result<Self> {
-        let text =
-            path.to_str().ok_or_else(|| rejected(StructuralIdentityRejection::PathInvalid))?;
-        Self::parse(text)
-    }
-
     pub fn parse(path: &str) -> Result<Self> {
         let malformed = path.is_empty()
             || path.len() > MAX_REGION_PATH_BYTES
@@ -321,22 +314,6 @@ impl RegionIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinRegionIdentity {
-    primary: RegionIdentity,
-    secondary: RegionIdentity,
-}
-
-impl JoinRegionIdentity {
-    pub fn primary(&self) -> &RegionIdentity {
-        &self.primary
-    }
-
-    pub fn secondary(&self) -> &RegionIdentity {
-        &self.secondary
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct IndexedEntity {
     key: EntityKey,
     node: usize,
@@ -483,18 +460,6 @@ impl RegionIndex {
         self.select(base, bytes, lines, |entity| {
             entity.bytes.contains(&bytes)
                 && (bytes.start != bytes.end || bytes.start < entity.bytes.end)
-        })
-    }
-
-    pub fn join_region_at_lines(
-        &self,
-        lines: LineSpan,
-        primary: &RegionIndex,
-        secondary: &RegionIndex,
-    ) -> Result<JoinRegionIdentity> {
-        Ok(JoinRegionIdentity {
-            primary: self.region_at_lines(lines, primary)?,
-            secondary: self.region_at_lines(lines, secondary)?,
         })
     }
 

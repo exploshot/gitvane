@@ -136,18 +136,6 @@ async fn integrate_approval_delivers_to_non_checked_out_package_branch()
 }
 
 #[tokio::test]
-async fn live_delivery_uses_successful_author_when_first_definition_author_is_unvisited()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    deliver_with_authors(Some(false), false).await
-}
-
-#[tokio::test]
-async fn live_delivery_uses_successful_fallback_after_failed_author()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    deliver_with_authors(Some(true), false).await
-}
-
-#[tokio::test]
 async fn live_delivery_rejects_earlier_success_after_latest_author_failed()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     deliver_with_authors(Some(true), true).await

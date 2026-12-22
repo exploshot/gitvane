@@ -164,11 +164,6 @@ impl RunServices {
         if record.run.state != RunState::Queued {
             return Ok(());
         }
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.fallback_after_account_acquire {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
         lease.release()?;
         self.drain_queue_locked(None).await?;
         #[cfg(feature = "test-support")]

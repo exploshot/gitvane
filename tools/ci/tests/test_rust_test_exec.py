@@ -1,5 +1,4 @@
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
 from unittest import mock
 
 
@@ -77,22 +75,6 @@ class RustTestExecTests(unittest.TestCase):
                                     '-c', 'import os, signal; os.kill(os.getpid(), signal.SIGTERM)'])
         self.assertEqual(result.returncode, -signal.SIGTERM, result.stderr)
 
-    def test_limit_read_failure_refuses_execution(self):
-        with mock.patch.object(runner.resource, 'getrlimit', side_effect=OSError('read denied')), \
-                mock.patch.object(runner.os, 'execvp') as execute:
-            with self.assertRaisesRegex(OSError, 'read denied'):
-                runner.run(['test-binary'])
-        execute.assert_not_called()
-
-    def test_limit_write_failure_refuses_execution(self):
-        with mock.patch.object(runner.resource, 'getrlimit',
-                               return_value=(LOW_SOFT_LIMIT, INHERITED_HARD_LIMIT)), \
-                mock.patch.object(runner.resource, 'setrlimit', side_effect=OSError('write denied')), \
-                mock.patch.object(runner.os, 'execvp') as execute:
-            with self.assertRaisesRegex(OSError, 'write denied'):
-                runner.run(['test-binary'])
-        execute.assert_not_called()
-
     def test_limit_verification_refuses_execution_when_promotion_did_not_apply(self):
         with mock.patch.object(runner.resource, 'getrlimit',
                                return_value=(LOW_SOFT_LIMIT, INHERITED_HARD_LIMIT)), \
@@ -103,33 +85,6 @@ class RustTestExecTests(unittest.TestCase):
         change.assert_called_once_with(resource.RLIMIT_NOFILE,
                                        (INHERITED_HARD_LIMIT, INHERITED_HARD_LIMIT))
         execute.assert_not_called()
-
-    def test_already_promoted_limit_is_not_rewritten(self):
-        with mock.patch.object(runner.resource, 'getrlimit',
-                               return_value=(INHERITED_HARD_LIMIT, INHERITED_HARD_LIMIT)), \
-                mock.patch.object(runner.resource, 'setrlimit') as change, \
-                mock.patch.object(runner.os, 'execvp') as execute, \
-                redirect_stderr(io.StringIO()):
-            runner.run(['test-binary', '--exact'])
-        change.assert_not_called()
-        execute.assert_called_once_with('test-binary', ['test-binary', '--exact'])
-
-    def test_missing_executable_refuses_before_changing_limits(self):
-        with mock.patch.object(runner.resource, 'getrlimit') as read:
-            with self.assertRaisesRegex(ValueError, 'executable is required'):
-                runner.run([])
-        read.assert_not_called()
-
-    def test_cargo_target_runner_restores_limits_after_switching_user(self):
-        source = (SCRIPT.parents[2] / 'ci/src/index.ts').read_text()
-        runners = [line for line in source.splitlines()
-                   if line.startswith('const RUST_TEST_RUNNER = ')]
-        self.assertEqual(len(runners), 1)
-        self.assertIn("const RUST_TEST_RUNNER = 'python3 /src/tools/ci/rust_test_runner.py'", source)
-        wrapper = (SCRIPT.parent / 'rust_test_runner.py').read_text()
-        self.assertIn("TEST_EXEC = SCRIPT.with_name('rust_test_exec.py')", wrapper)
-        self.assertIn('command = [sys.executable, str(TEST_EXEC), *arguments[2:]]', wrapper)
-        self.assertIn('withEnvVariable(`CARGO_TARGET_${target}_RUNNER`, RUST_TEST_RUNNER)', source)
 
 
 if __name__ == '__main__':

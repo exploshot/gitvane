@@ -230,10 +230,6 @@ impl DashboardView {
         cx.notify();
     }
 
-    pub fn is_reopening(&self, path: &str) -> bool {
-        self.reopening.contains(path)
-    }
-
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
         let summary = SharedString::from(summary.to_owned());
         self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));

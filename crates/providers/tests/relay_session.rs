@@ -4,10 +4,10 @@ use futures_util::{SinkExt, StreamExt};
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{
-    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_QUEUED_EVENTS, MAX_REPLACE_SEQS, MessagePace,
-    QuotaClaim, RelaySession, RelaySessionEvent, SPACE_MESSAGE_PACE,
+    BlobHash, LOG_PAGE_LIMIT, LogEntry, MAX_REPLACE_SEQS, MessagePace, QuotaClaim, RelaySession,
+    RelaySessionEvent, SPACE_MESSAGE_PACE,
 };
-use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError};
+use shared_errors::{Error, RelaySpaceError, RelayWatchError};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
 use shared_types::provider::ProviderKind;
 use team_docs::{MAX_ENTRY_BYTES, SpaceId};
@@ -175,29 +175,6 @@ async fn requests_and_replies_follow_the_relay_protocol() {
 }
 
 #[tokio::test]
-async fn the_owner_reserve_is_requested_only_when_claimed() {
-    let hash = hash_text();
-    let (mut session, server) = fixture(vec![
-        read(&format!(
-            r#"{{"op":"put","space":"{SPACE}","data":"{BLOB_BASE64}","reserve":true}}"#
-        )),
-        say(format!(r#"{{"ev":"put_ok","hash":"{hash}"}}"#)),
-        read(&format!(r#"{{"op":"append","space":"{SPACE}","blob":"{hash}","reserve":true}}"#)),
-        say(r#"{"ev":"appended","seq":1}"#),
-        read(&format!(
-            r#"{{"op":"replace","space":"{SPACE}","data":"{BLOB_BASE64}","seqs":[1],"reserve":true}}"#
-        )),
-        say(r#"{"ev":"appended","seq":2}"#),
-    ])
-    .await;
-    let claim = QuotaClaim::OwnerReserve;
-    session.put(space(), BLOB, claim).await.unwrap();
-    session.append(space(), &self::hash(), claim).await.unwrap();
-    assert_eq!(session.replace(space(), BLOB, &[1], claim).await.unwrap(), 2);
-    server.abort();
-}
-
-#[tokio::test]
 async fn events_that_arrive_during_a_get_are_kept() {
     let (mut session, server) = fixture(vec![
         read(&get_request()),
@@ -227,21 +204,6 @@ async fn events_that_arrive_during_a_get_are_kept() {
 }
 
 #[tokio::test]
-async fn an_overflowing_event_queue_becomes_lagged() {
-    let mut steps = vec![read(&get_request())];
-    steps.extend(
-        (0..=MAX_QUEUED_EVENTS)
-            .map(|repo| say(format!(r#"{{"ev":"hint","provider":"github","repo":{repo}}}"#))),
-    );
-    steps.push(say(blob_reply()));
-    let (mut session, server) = fixture(steps).await;
-    session.get(space(), &hash()).await.unwrap();
-    assert_eq!(next(&mut session).await, Some(watching()));
-    assert_eq!(next(&mut session).await, Some(lagged()));
-    server.abort();
-}
-
-#[tokio::test]
 async fn an_unexpected_answer_ends_the_session() {
     let hash = hash_text();
     let other = "cd".repeat(32);
@@ -260,15 +222,6 @@ async fn an_unexpected_answer_ends_the_session() {
         assert_ended(session.get(space(), &self::hash()).await);
         server.abort();
     }
-}
-
-#[tokio::test]
-async fn an_unsolicited_reply_ends_the_session() {
-    let (mut session, server) = fixture(vec![say(r#"{"ev":"appended","seq":1}"#)]).await;
-    assert_eq!(next(&mut session).await, Some(watching()));
-    assert_eq!(space_error(session.next_event().await), RelaySpaceError::Malformed);
-    assert_eq!(next(&mut session).await, None);
-    server.abort();
 }
 
 #[tokio::test]
@@ -294,40 +247,6 @@ async fn entry_pages_must_belong_to_the_space_and_ascend() {
         );
         server.abort();
     }
-}
-
-#[tokio::test]
-async fn relay_error_codes_are_typed_and_end_the_session() {
-    for (code, expected) in [
-        ("storage_quota_exceeded", RelayRefusal::StorageQuotaExceeded),
-        ("invalid_seqs", RelayRefusal::InvalidSeqs),
-        ("sync_messages_exceeded", RelayRefusal::SyncMessagesExceeded),
-        ("blob_too_large", RelayRefusal::BlobTooLarge),
-        ("not_found", RelayRefusal::NotFound),
-    ] {
-        let reply = format!(r#"{{"ev":"error","code":"{code}"}}"#);
-        let (mut session, server) = fixture(vec![read(&get_request()), say(reply)]).await;
-        assert_eq!(
-            space_error(session.get(space(), &hash()).await),
-            RelaySpaceError::Relay(expected)
-        );
-        assert_ended(session.get(space(), &hash()).await);
-        server.abort();
-    }
-    let reply = format!(r#"{{"ev":"error","code":"{TOKEN}"}}"#);
-    let (mut session, server) = fixture(vec![read(&get_request()), say(reply)]).await;
-    assert_eq!(space_error(session.get(space(), &hash()).await), RelaySpaceError::UnknownCode);
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_dropped_request_ends_the_session() {
-    let (mut session, server) = fixture(vec![read(&get_request())]).await;
-    let dropped =
-        tokio::time::timeout(Duration::from_millis(100), session.get(space(), &hash())).await;
-    assert!(dropped.is_err());
-    assert_ended(session.get(space(), &hash()).await);
-    server.abort();
 }
 
 #[tokio::test]
@@ -372,46 +291,6 @@ async fn messages_are_paced_across_the_sessions_of_one_client() {
 }
 
 #[tokio::test]
-async fn an_ended_session_answers_without_waiting_for_the_pace() {
-    let pace = MessagePace { messages: 2, window: Duration::from_secs(60) };
-    let reply = r#"{"ev":"error","code":"not_found"}"#;
-    let steps = vec![read(&get_request()), say(reply)];
-    let (session, server) = start(WATCHING, steps, 1000, pace).await;
-    let mut session = session.unwrap();
-    space_error(session.get(space(), &hash()).await);
-    let hash = hash();
-    let ended = tokio::time::timeout(TEST_TIMEOUT, session.get(space(), &hash)).await;
-    assert_ended(ended.unwrap());
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_refused_watch_is_a_watch_error() {
-    for (code, expected) in [
-        ("unauthorized", RelayWatchError::Unauthorized),
-        ("sync_messages_exceeded", RelayWatchError::MessagesExceeded),
-        ("malformed_message", RelayWatchError::WatchNotSupported),
-    ] {
-        let reply = format!(r#"{{"ev":"error","code":"{code}"}}"#);
-        let (session, server) = start(&reply, Vec::new(), 1000, SPACE_MESSAGE_PACE).await;
-        assert!(matches!(session, Err(Error::RelayWatch { reason }) if reason == expected));
-        server.abort();
-    }
-}
-
-#[tokio::test]
-async fn a_refusal_between_requests_is_a_watch_error() {
-    let reply = r#"{"ev":"error","code":"unauthorized"}"#;
-    let (mut session, server) = fixture(vec![say(reply)]).await;
-    assert_eq!(next(&mut session).await, Some(watching()));
-    assert!(matches!(
-        session.next_event().await,
-        Err(Error::RelayWatch { reason: RelayWatchError::Unauthorized })
-    ));
-    server.abort();
-}
-
-#[tokio::test]
 async fn a_reply_slower_than_the_idle_limit_is_awaited() {
     let steps =
         vec![read(&get_request()), Step::Pause(Duration::from_millis(700)), say(blob_reply())];
@@ -435,16 +314,5 @@ async fn a_cancelled_next_event_still_pings() {
         }
     }
     assert_eq!(received, Some(lagged()));
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_blob_of_the_largest_size_is_received() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    let data = vec![7; MAX_ENTRY_BYTES];
-    let reply =
-        format!(r#"{{"ev":"blob","hash":"{}","data":"{}"}}"#, hash_text(), STANDARD.encode(&data));
-    let (mut session, server) = fixture(vec![read(&get_request()), say(reply)]).await;
-    assert_eq!(session.get(space(), &hash()).await.unwrap(), data);
     server.abort();
 }

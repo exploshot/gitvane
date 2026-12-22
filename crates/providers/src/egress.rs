@@ -176,11 +176,6 @@ pub enum EgressDecision {
     Refused(EgressRefusal),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EgressEventOverflow {
-    pub dropped: u64,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EgressEvent {
     pub session: MicroVmSessionId,
@@ -351,7 +346,7 @@ impl HttpTransport for PinnedHttpsTransport {
             {
                 return receive_upstream_websocket(response, key).await;
             }
-            receive_upstream_response_streaming_with_contract(response, timeouts).await
+            receive_upstream_response(response, timeouts).await
         })
     }
 }
@@ -484,27 +479,9 @@ pub async fn receive_upstream_websocket(
     })
 }
 
-pub async fn receive_upstream_response(response: reqwest::Response) -> Result<HttpResponse> {
-    receive_upstream_response_with_contract(response, egress_timeout_contract()?, false).await
-}
-
-pub async fn receive_upstream_response_streaming(
-    response: reqwest::Response,
-) -> Result<HttpResponse> {
-    receive_upstream_response_streaming_with_contract(response, egress_timeout_contract()?).await
-}
-
-async fn receive_upstream_response_streaming_with_contract(
-    response: reqwest::Response,
-    timeouts: EgressTimeoutContract,
-) -> Result<HttpResponse> {
-    receive_upstream_response_with_contract(response, timeouts, true).await
-}
-
-async fn receive_upstream_response_with_contract(
+async fn receive_upstream_response(
     mut response: reqwest::Response,
     timeouts: EgressTimeoutContract,
-    stream_body: bool,
 ) -> Result<HttpResponse> {
     let status = response.status().as_u16();
     let location = response
@@ -530,71 +507,48 @@ async fn receive_upstream_response_with_contract(
         })
         .transpose()?
         == Some(true);
-    if streaming || stream_body {
-        let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
-        tokio::spawn(async move {
-            let mut total = 0_usize;
-            let deadline = if streaming {
-                None
-            } else {
-                Some(tokio::time::Instant::now() + Duration::from_secs(timeouts.total_seconds))
+    let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
+    tokio::spawn(async move {
+        let mut total = 0_usize;
+        let deadline = if streaming {
+            None
+        } else {
+            Some(tokio::time::Instant::now() + Duration::from_secs(timeouts.total_seconds))
+        };
+        loop {
+            let inter_chunk_deadline = tokio::time::Instant::now() + inter_chunk_timeout;
+            let chunk_deadline = match deadline {
+                Some(total_deadline) => total_deadline.min(inter_chunk_deadline),
+                None => inter_chunk_deadline,
             };
-            loop {
-                let inter_chunk_deadline = tokio::time::Instant::now() + inter_chunk_timeout;
-                let chunk_deadline = match deadline {
-                    Some(total_deadline) => total_deadline.min(inter_chunk_deadline),
-                    None => inter_chunk_deadline,
-                };
-                let chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()).await;
-                let chunk = match chunk {
-                    Ok(Ok(Some(chunk))) => chunk,
-                    Ok(Ok(None)) => break,
-                    Ok(Err(_)) | Err(_) => {
-                        let _ = sender.send(Err(refused())).await;
-                        return;
-                    }
-                };
-                total = match total.checked_add(chunk.len()) {
-                    Some(length) if length <= MAX_RESPONSE_BYTES => length,
-                    _ => {
-                        let _ = sender.send(Err(refused())).await;
-                        return;
-                    }
-                };
-                for part in chunk.chunks(STREAM_CHUNK_BYTES) {
-                    if sender.send(Ok(Some(part.to_vec()))).await.is_err() {
-                        return;
-                    }
+            let chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()).await;
+            let chunk = match chunk {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(Ok(None)) => break,
+                Ok(Err(_)) | Err(_) => {
+                    let _ = sender.send(Err(refused())).await;
+                    return;
+                }
+            };
+            total = match total.checked_add(chunk.len()) {
+                Some(length) if length <= MAX_RESPONSE_BYTES => length,
+                _ => {
+                    let _ = sender.send(Err(refused())).await;
+                    return;
+                }
+            };
+            for part in chunk.chunks(STREAM_CHUNK_BYTES) {
+                if sender.send(Ok(Some(part.to_vec()))).await.is_err() {
+                    return;
                 }
             }
-            let _ = sender.send(Ok(None)).await;
-        });
-        let body =
-            if streaming { EgressBody::Streaming(receiver) } else { EgressBody::Chunked(receiver) };
-        return Ok(HttpResponse { status, location, body });
-    }
-    let bytes = tokio::time::timeout(Duration::from_secs(timeouts.total_seconds), async {
-        let mut bytes = Vec::new();
-        while let Some(chunk) = tokio::time::timeout(
-            Duration::from_secs(timeouts.inter_chunk_seconds),
-            response.chunk(),
-        )
-        .await
-        .map_err(|_| refused())?
-        .map_err(|_| refused())?
-        {
-            let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
-            if length > MAX_RESPONSE_BYTES {
-                return Err(refused());
-            }
-            bytes.extend_from_slice(&chunk);
         }
-        Ok(bytes)
-    })
-    .await
-    .map_err(|_| refused())??;
-    Ok(HttpResponse { status, location, body: EgressBody::Complete(bytes) })
+        let _ = sender.send(Ok(None)).await;
+    });
+    let body =
+        if streaming { EgressBody::Streaming(receiver) } else { EgressBody::Chunked(receiver) };
+    Ok(HttpResponse { status, location, body })
 }
 
 pub struct EgressExchange {
@@ -1255,21 +1209,16 @@ impl PinnedDestination {
 
 struct EgressEventBuffer {
     events: VecDeque<EgressEvent>,
-    overflow: EgressEventOverflow,
 }
 
 impl EgressEventBuffer {
     fn new() -> Self {
-        Self {
-            events: VecDeque::with_capacity(MAX_EGRESS_EVENTS),
-            overflow: EgressEventOverflow { dropped: 0 },
-        }
+        Self { events: VecDeque::with_capacity(MAX_EGRESS_EVENTS) }
     }
 
     fn push(&mut self, event: EgressEvent) {
         if self.events.len() == MAX_EGRESS_EVENTS {
             let _ = self.events.pop_front();
-            self.overflow.dropped += 1;
         }
         self.events.push_back(event);
     }
@@ -1302,10 +1251,6 @@ impl EgressProxy {
 
     pub fn events(&self) -> &VecDeque<EgressEvent> {
         &self.events.events
-    }
-
-    pub fn event_overflow(&self) -> EgressEventOverflow {
-        self.events.overflow
     }
 
     pub fn authorize(
@@ -1547,10 +1492,6 @@ impl Gateway {
 
     pub fn events(&self) -> &VecDeque<EgressEvent> {
         &self.events.events
-    }
-
-    pub fn event_overflow(&self) -> EgressEventOverflow {
-        self.events.overflow
     }
 
     pub fn open(

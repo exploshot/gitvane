@@ -61,11 +61,4 @@ impl TrackerPreviewResult {
             _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
         }
     }
-
-    pub fn into_cancelled(self) -> Result<()> {
-        match self {
-            Self::Cancelled => Ok(()),
-            _ => Err(Error::Validation { reason: UNEXPECTED_PREVIEW_RESULT.to_owned() }),
-        }
-    }
 }

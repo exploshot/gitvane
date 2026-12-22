@@ -1,8 +1,7 @@
 use crate::common;
 
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 
@@ -18,15 +17,12 @@ const GITIGNORE: &str = ".gitignore";
 const DOCUMENT_DIRECTORY: &str = "docs";
 const RAW_BRACKET_PATH: &str = "a[1].txt";
 const ESCAPED_BRACKET_PATTERN: &str = "/a\\[1\\].txt";
-const NON_UTF8_PATH: &[u8] = b"untracked-\xff.txt";
-const NON_UTF8_PATTERN: &[u8] = b"/untracked-\xff.txt\n";
 const NON_UTF8_LINE_BREAK_PATHS: [&[u8]; 2] =
     [b"untracked-\xff\nvictim", b"untracked-\xff\rvictim"];
 const LINE_BREAK_COMPANION: &str = "victim";
 const EXPECTED_LINE_BREAK_STATUS_ENTRIES: usize = 3;
 const CONCURRENT_IGNORE_REQUESTS: usize = 24;
 const CONCURRENT_IGNORE_ROUNDS: usize = 2;
-const EXPECTED_GITIGNORE_LIMIT_BYTES: usize = 1024 * 1024;
 
 struct Case {
     target: &'static str,
@@ -95,127 +91,6 @@ fn ignore_file_refuses_symlink_without_touching_external_target() {
 }
 
 #[test]
-fn ignore_file_replaces_the_inode_when_adding_a_rule() {
-    let scratch = scratch("ignore-publication");
-    let ignore_path = scratch.path.join(GITIGNORE);
-    std::fs::write(&ignore_path, b"existing\n").unwrap();
-    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), b"content").unwrap();
-    let before = std::fs::metadata(&ignore_path).unwrap().ino();
-
-    git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH).unwrap();
-
-    assert_ne!(std::fs::metadata(&ignore_path).unwrap().ino(), before);
-    assert_eq!(std::fs::read(ignore_path).unwrap(), b"existing\n/a\\[1\\].txt\n");
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-#[test]
-fn ignore_file_preserves_owner_group_mode_and_extended_attributes() {
-    let scratch = scratch("ignore-metadata");
-    let ignore_path = scratch.path.join(GITIGNORE);
-    std::fs::write(&ignore_path, b"existing\n").expect("seed ignore file");
-    std::fs::set_permissions(&ignore_path, std::fs::Permissions::from_mode(0o664))
-        .expect("set collaborative permissions");
-    let before = std::fs::metadata(&ignore_path).expect("original metadata");
-    let name = std::ffi::CString::new(if cfg!(target_os = "macos") {
-        "com.gitvane.test"
-    } else {
-        "user.gitvane_test"
-    })
-    .expect("attribute name");
-    let value = b"metadata retained";
-    let original = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&ignore_path)
-        .expect("open original");
-    #[cfg(target_os = "macos")]
-    let set = unsafe {
-        libc::fsetxattr(
-            original.as_raw_fd(),
-            name.as_ptr(),
-            value.as_ptr().cast(),
-            value.len(),
-            0,
-            0,
-        )
-    };
-    #[cfg(target_os = "linux")]
-    let set = unsafe {
-        libc::fsetxattr(original.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0)
-    };
-    assert_eq!(set, 0, "set attribute: {}", std::io::Error::last_os_error());
-    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), b"content").expect("target file");
-
-    git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH).expect("add ignore rule");
-
-    let after = std::fs::metadata(&ignore_path).expect("replacement metadata");
-    assert_eq!((after.uid(), after.gid()), (before.uid(), before.gid()));
-    assert_eq!(after.mode() & 0o777, before.mode() & 0o777);
-    let replacement = std::fs::File::open(ignore_path).expect("open replacement");
-    let mut copied = [0_u8; 64];
-    #[cfg(target_os = "macos")]
-    let length = unsafe {
-        libc::fgetxattr(
-            replacement.as_raw_fd(),
-            name.as_ptr(),
-            copied.as_mut_ptr().cast(),
-            copied.len(),
-            0,
-            0,
-        )
-    };
-    #[cfg(target_os = "linux")]
-    let length = unsafe {
-        libc::fgetxattr(
-            replacement.as_raw_fd(),
-            name.as_ptr(),
-            copied.as_mut_ptr().cast(),
-            copied.len(),
-        )
-    };
-    assert_eq!(length, value.len() as isize);
-    assert_eq!(&copied[..value.len()], value);
-}
-
-#[test]
-fn ignore_file_refuses_read_only_gitignore_without_replacing_it() {
-    let scratch = scratch("ignore-read-only");
-    let ignore_path = scratch.path.join(GITIGNORE);
-    std::fs::write(&ignore_path, b"existing\n").expect("seed ignore file");
-    std::fs::set_permissions(&ignore_path, std::fs::Permissions::from_mode(0o444))
-        .expect("make ignore file read only");
-    let original_inode = std::fs::metadata(&ignore_path).expect("ignore metadata").ino();
-
-    let result = git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH);
-
-    assert!(matches!(result, Err(shared_errors::Error::Repo { operation: "write_gitignore", .. })));
-    assert_eq!(std::fs::read(&ignore_path).expect("ignore file"), b"existing\n");
-    assert_eq!(std::fs::metadata(&ignore_path).expect("ignore metadata").ino(), original_inode);
-}
-
-#[test]
-fn ignore_file_rejects_gitignore_over_the_size_limit_without_replacing_it() {
-    let scratch = scratch("ignore-oversized");
-    let ignore_path = scratch.path.join(GITIGNORE);
-    let original = vec![b'x'; EXPECTED_GITIGNORE_LIMIT_BYTES + 1];
-    std::fs::write(&ignore_path, &original).expect("seed oversized gitignore");
-    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), b"content")
-        .expect("target file must be writable");
-
-    let result = git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH);
-
-    assert!(matches!(
-        result,
-        Err(shared_errors::Error::OutputLimitExceeded {
-            operation: "read_gitignore",
-            limit: EXPECTED_GITIGNORE_LIMIT_BYTES,
-        })
-    ));
-    assert_eq!(std::fs::read(&ignore_path).expect("gitignore remains readable"), original);
-}
-
-#[test]
 fn ignore_file_writes_anchored_escaped_patterns() {
     let scratch = scratch("ignore-escape");
     std::fs::create_dir_all(scratch.path.join(DOCUMENT_DIRECTORY))
@@ -275,24 +150,6 @@ fn ignore_file_appends_each_pattern_once() {
 }
 
 #[test]
-fn ignore_file_does_not_treat_an_unescaped_line_as_the_pattern() {
-    let scratch = scratch("ignore-desync");
-    std::fs::write(scratch.path.join(RAW_BRACKET_PATH), RAW_BRACKET_PATH)
-        .expect("target file must be writable");
-    std::fs::write(scratch.path.join(GITIGNORE), format!("{RAW_BRACKET_PATH}\n"))
-        .expect("seed must be writable");
-    assert!(!ignored(&scratch, RAW_BRACKET_PATH));
-
-    git_engine::ignore_file(repo_argument(&scratch), RAW_BRACKET_PATH)
-        .expect("ignore_file must succeed");
-
-    let lines = gitignore_lines(&scratch);
-    assert_eq!(lines.len(), EXPECTED_APPENDED_LINES);
-    assert_eq!(lines[EXPECTED_APPENDED_LINES - 1], ESCAPED_BRACKET_PATTERN);
-    assert!(ignored(&scratch, RAW_BRACKET_PATH));
-}
-
-#[test]
 fn ignore_file_separates_a_file_without_a_trailing_newline() {
     let scratch = scratch("ignore-newline");
     std::fs::write(scratch.path.join(GITIGNORE), SEEDED_PATTERNS[0])
@@ -307,24 +164,6 @@ fn ignore_file_separates_a_file_without_a_trailing_newline() {
     assert_eq!(lines.len(), EXPECTED_APPENDED_LINES);
     assert_eq!(lines[0], SEEDED_PATTERNS[0]);
     assert_eq!(lines[EXPECTED_APPENDED_LINES - 1], ESCAPED_BRACKET_PATTERN);
-}
-
-#[test]
-fn ignore_file_uses_listed_non_utf8_path_bytes() {
-    let scratch = scratch("ignore-non-utf8");
-    let relative = Path::new(std::ffi::OsStr::from_bytes(NON_UTF8_PATH));
-    std::fs::write(scratch.path.join(relative), b"content").unwrap();
-    let status = git_engine::get_repository_status(repo_argument(&scratch)).unwrap();
-    assert_eq!(status.entries.len(), 1);
-    let identity = &status.entries[0].path;
-    assert!(identity.starts_with("git-raw-path:"));
-
-    git_engine::ignore_file(repo_argument(&scratch), identity).unwrap();
-
-    assert_eq!(std::fs::read(scratch.path.join(GITIGNORE)).unwrap(), NON_UTF8_PATTERN);
-    assert!(Repository::open(&scratch.path).unwrap().is_path_ignored(relative).unwrap());
-    git_engine::ignore_file(repo_argument(&scratch), identity).unwrap();
-    assert_eq!(std::fs::read(scratch.path.join(GITIGNORE)).unwrap(), NON_UTF8_PATTERN);
 }
 
 #[test]

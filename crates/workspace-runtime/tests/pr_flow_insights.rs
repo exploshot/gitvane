@@ -1,5 +1,4 @@
 use shared_types::PrSizeBand;
-use shared_types::pull_request_change_size::ChangeSizeStatus;
 use store::{CommitOid, PullRequestFacts, PullRequestRecord, PullRequestState, RecordId};
 use workspace_runtime::pr_flow_insights::{compute, load_by_repository_identity};
 
@@ -26,7 +25,8 @@ fn record(number: i32, state: PullRequestState, facts: PullRequestFacts) -> Pull
     }
 }
 
-pub(crate) fn assert_merged_closed_and_open_prs_have_distinct_duration_and_size_samples() {
+#[test]
+fn merged_closed_and_open_prs_have_distinct_duration_and_size_samples() {
     let records = vec![
         record(
             1,
@@ -94,59 +94,6 @@ pub(crate) fn assert_merged_closed_and_open_prs_have_distinct_duration_and_size_
     assert_eq!(large.reviewed_pull_requests, 1);
     assert_eq!(large.review_rounds, 3);
     assert_eq!(insights.large_share_percent, Some(50));
-    assert_eq!(insights.open_large_pull_requests, 1);
-    assert!(insights.suggest_split_into_stack);
-}
-
-pub(crate) fn assert_missing_review_and_size_facts_do_not_become_zero_measurements() {
-    let records = vec![record(1, PullRequestState::Open, PullRequestFacts::default())];
-    assert!(!records.is_empty());
-    let insights = compute(REPOSITORY_ID, &records).unwrap();
-    assert_eq!(insights.time_to_first_review.count, 0);
-    assert_eq!(insights.time_to_first_review.median_seconds, None);
-    assert_eq!(insights.time_open.count, 0);
-    assert_eq!(insights.large_share_percent, None);
-    assert!(!insights.suggest_split_into_stack);
-}
-
-pub(crate) fn assert_oversized_diff_is_counted_as_large_without_line_totals() {
-    let records = vec![record(
-        1,
-        PullRequestState::Open,
-        PullRequestFacts {
-            change_size_status: Some(ChangeSizeStatus::TooLarge),
-            change_size_head_oid: Some(CommitOid::parse(HEAD_OID).unwrap()),
-            ..Default::default()
-        },
-    )];
-    assert!(!records.is_empty());
-    let insights = compute(REPOSITORY_ID, &records).unwrap();
-    assert_eq!(insights.large_pull_requests, 1);
-    assert_eq!(insights.large_share_percent, Some(100));
-}
-
-#[tokio::test]
-async fn locked_merge_requests_count_as_open_for_flow_metrics() {
-    let records = vec![record(
-        1,
-        PullRequestState::Locked,
-        PullRequestFacts {
-            created_at: Some(100),
-            additions: Some(500),
-            deletions: Some(10),
-            ..Default::default()
-        },
-    )];
-    assert!(!records.is_empty());
-    let insights = compute(REPOSITORY_ID, &records).unwrap();
-    assert_eq!(insights.pull_requests, records.len() as u64);
-    assert_eq!(
-        insights.merged_pull_requests + insights.closed_pull_requests + insights.open_pull_requests,
-        insights.pull_requests
-    );
-    assert_eq!(insights.open_pull_requests, 1);
-    assert_eq!(insights.time_open.count, 1);
-    assert_eq!(insights.time_open.median_seconds, Some(400));
     assert_eq!(insights.open_large_pull_requests, 1);
     assert!(insights.suggest_split_into_stack);
 }

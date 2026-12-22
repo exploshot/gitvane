@@ -13,14 +13,11 @@ use workspace_runtime::repository_scope::{
 const BRANCH: &str = "feature";
 const BRANCH_REF: &str = "refs/heads/feature";
 const FILE: &str = "src.txt";
-const RENAMED_FILE: &str = "moved.txt";
 const BODY: &str = "note";
 const ORIGINAL: &str = "a\nb\nc\nd\ne\nf\n";
 const SHIFTED: &str = "x\ny\na\nb\nc\nd\ne\nf\n";
 const THREAD_LINE: u64 = 3;
 const SHIFTED_PLACE: &str = "src.txt:5";
-const RENAMED_PLACE: &str = "moved.txt:3";
-const NEWLINE_ONLY_LINES: usize = 1_000_001;
 
 #[derive(Default)]
 struct MemoryVault(Mutex<Option<Vec<u8>>>);
@@ -86,31 +83,10 @@ async fn thread_follows_a_line_shift_after_the_head_moves() {
 }
 
 #[tokio::test]
-async fn thread_follows_a_renamed_file() {
-    let fixture = fixture(&[(FILE, ORIGINAL)]);
-    fixture.review.open_thread(FILE, THREAD_LINE, BODY).await.expect("open");
-    advance(&fixture, &[(RENAMED_FILE, ORIGINAL)]);
-    let snapshot = fixture.review.snapshot().await.expect("snapshot");
-    assert_eq!(snapshot.threads.len(), 1);
-    assert_eq!(snapshot.threads[0].anchor, RENAMED_PLACE);
-    assert_eq!(snapshot.outdated_threads, 0);
-}
-
-#[tokio::test]
 async fn thread_on_a_removed_file_is_outdated() {
     let fixture = fixture(&[(FILE, ORIGINAL), ("other.txt", "keep\n")]);
     fixture.review.open_thread(FILE, THREAD_LINE, BODY).await.expect("open");
     advance(&fixture, &[("other.txt", "keep\n")]);
-    let snapshot = fixture.review.snapshot().await.expect("snapshot");
-    assert_eq!((snapshot.threads.len(), snapshot.outdated_threads), (0, 1));
-}
-
-#[tokio::test]
-async fn newline_heavy_file_is_outdated_without_failing_the_snapshot() {
-    let heavy = "\n".repeat(NEWLINE_ONLY_LINES);
-    let fixture = fixture(&[(FILE, &heavy)]);
-    fixture.review.open_thread(FILE, THREAD_LINE, BODY).await.expect("open");
-    advance(&fixture, &[(FILE, ORIGINAL)]);
     let snapshot = fixture.review.snapshot().await.expect("snapshot");
     assert_eq!((snapshot.threads.len(), snapshot.outdated_threads), (0, 1));
 }

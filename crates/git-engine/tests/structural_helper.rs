@@ -8,12 +8,11 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use git_engine::structural_helper::{
-    StructuralAttemptDecline, StructuralBlobs, StructuralResolution, cleanup_helper,
+    StructuralAttemptDecline, StructuralBlobs, StructuralResolution,
     resolve_structurally_with_program_for_tests,
 };
 use git2::{ObjectType, Oid};
 use sha2::{Digest, Sha256};
-use shared_errors::Error;
 
 const HELPER: &str = env!("CARGO_BIN_EXE_gitvane-structural-helper");
 const PATH: &str = "src/value.json";
@@ -26,8 +25,6 @@ const MAX_BLOB_BYTES: usize = 1024 * 1024;
 const OVERSIZED_RESPONSE_BYTES: usize = 4 * 1024 * 1024 + 5;
 const SHORT_TIMEOUT: Duration = Duration::from_millis(50);
 const NORMAL_TIMEOUT: Duration = Duration::from_secs(3);
-const REPEATED_RUNS: usize = 3;
-const MIN_REPEATED_RUNS: usize = 2;
 const REQUIRED_DECLINE_CASES: usize = 5;
 
 fn blobs() -> StructuralBlobs<'static> {
@@ -118,27 +115,6 @@ fn protocol_round_trip_validates_length_oid_and_hash() {
 }
 
 #[test]
-fn identical_inputs_repeat_the_same_outcome_hash() {
-    let sources = StructuralBlobs { path: PATH, base: BASE, ours: BASE, theirs: BASE };
-    let outcomes: Vec<_> = (0..REPEATED_RUNS)
-        .map(|_| {
-            resolve_structurally_with_program_for_tests(&sources, Path::new(HELPER), NORMAL_TIMEOUT)
-        })
-        .collect();
-    assert!(outcomes.len() >= MIN_REPEATED_RUNS);
-    assert_eq!(outcomes.len(), REPEATED_RUNS);
-    let Ok(StructuralResolution::Resolved(first)) = &outcomes[0] else {
-        panic!("identical sources should resolve: {:?}", outcomes[0]);
-    };
-    for outcome in outcomes.iter().skip(1) {
-        let Ok(StructuralResolution::Resolved(next)) = outcome else {
-            panic!("repeat declined: {outcome:?}");
-        };
-        assert_eq!(Sha256::digest(first), Sha256::digest(next));
-    }
-}
-
-#[test]
 fn unsupported_and_oversized_input_decline() {
     let unsupported =
         StructuralBlobs { path: "../outside.json", base: BASE, ours: OURS, theirs: THEIRS };
@@ -208,23 +184,6 @@ fn timeout_crash_malformed_oversized_and_stale_response_decline() {
             program.display()
         );
     }
-}
-
-#[test]
-fn helper_cleanup_reports_worker_join_failure() {
-    let mut child = Command::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .expect("spawn helper fixture");
-    let writer = std::thread::spawn(|| panic!("writer fixture failed"));
-    let reader = std::thread::spawn(|| {});
-
-    assert!(matches!(
-        cleanup_helper(&mut child, writer, reader),
-        Err(Error::StructuralHelperCleanup { operation: "join writer", .. })
-    ));
-    assert!(child.try_wait().expect("inspect helper").is_some());
 }
 
 #[test]

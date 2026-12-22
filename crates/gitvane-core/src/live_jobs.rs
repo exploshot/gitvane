@@ -93,8 +93,6 @@ impl CloneProgressPublisher for LocalPublisher {
 pub struct LiveJobController {
     local: LocalCloneRegistry,
     store_path: workspace_runtime::app_data::DataDirectory,
-    verification_probe: Option<workspace_runtime::guest_layers::VerificationProbe>,
-    operation_lock_probe: Option<store::guest_layer_cache::OperationLockProbe>,
     clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
     workers: Mutex<BTreeMap<u64, WorkerEntry>>,
     imports: workspace_runtime::guest_layer_import::LayerImports,
@@ -110,34 +108,12 @@ impl LiveJobController {
         Self {
             local: LocalCloneRegistry::new(scope),
             store_path: data_dir.into(),
-            verification_probe: None,
-            operation_lock_probe: None,
             clones: Mutex::new(BTreeMap::new()),
             workers: Mutex::new(BTreeMap::new()),
             imports: workspace_runtime::guest_layer_import::LayerImports::default(),
             clone_capacity: LiveCapacity::default(),
             worker_capacity: LiveCapacity::default(),
         }
-    }
-
-    pub fn with_verification_probe(
-        scope: Arc<RepositoryScope>,
-        data_dir: std::path::PathBuf,
-        probe: workspace_runtime::guest_layers::VerificationProbe,
-    ) -> Self {
-        let mut controller = Self::with_data_dir(scope, data_dir);
-        controller.verification_probe = Some(probe);
-        controller
-    }
-
-    pub fn with_operation_lock_probe(
-        scope: Arc<RepositoryScope>,
-        data_dir: std::path::PathBuf,
-        probe: store::guest_layer_cache::OperationLockProbe,
-    ) -> Self {
-        let mut controller = Self::with_data_dir(scope, data_dir);
-        controller.operation_lock_probe = Some(probe);
-        controller
     }
 
     pub async fn execute(&self, operation: LiveOperation) -> Result<LiveResult> {
@@ -173,12 +149,7 @@ impl LiveJobController {
             }
             LiveOperation::LayerStatus => {
                 let data = self.store_path.path()?;
-                workspace_runtime::guest_layers::status_with_probe(
-                    data,
-                    self.verification_probe.clone(),
-                )
-                .await
-                .map(LiveResult::LayerStatus)
+                workspace_runtime::guest_layers::status(data).await.map(LiveResult::LayerStatus)
             }
             LiveOperation::LayerFetch { name } => {
                 let data = self.store_path.path()?;
@@ -237,24 +208,13 @@ impl LiveJobController {
             LiveOperation::LayerPrune => {
                 let data = self.store_path.path()?;
                 self.imports.expire()?;
-                workspace_runtime::guest_layers::prune_with_lock_probe(
-                    data,
-                    None,
-                    self.operation_lock_probe.clone(),
-                )
-                .await
-                .map(LiveResult::LayerPruned)
+                workspace_runtime::guest_layers::prune(data).await.map(LiveResult::LayerPruned)
             }
             LiveOperation::LayerRemove { name } => {
                 let data = self.store_path.path()?;
-                workspace_runtime::guest_layers::remove_with_lock_probe(
-                    data,
-                    name,
-                    None,
-                    self.operation_lock_probe.clone(),
-                )
-                .await
-                .map(LiveResult::LayerRemoved)
+                workspace_runtime::guest_layers::remove(data, name)
+                    .await
+                    .map(LiveResult::LayerRemoved)
             }
             LiveOperation::UserLayerStatus => {
                 let data = self.store_path.path()?;

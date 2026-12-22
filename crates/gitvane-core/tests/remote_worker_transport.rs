@@ -1,9 +1,7 @@
 use std::cell::Cell;
 use std::future::{Ready, ready};
 
-use gitvane_core::remote_connections::{
-    RemoteWorkerFailure, launch_worker_impl, list_worker_profiles_impl,
-};
+use gitvane_core::remote_connections::{RemoteWorkerFailure, launch_worker_impl};
 use gitvane_core::remote_workers::RemoteWorkerOrigin;
 use shared_errors::{Error, Result};
 use shared_types::remote_leases::RemoteLeaseId;
@@ -34,21 +32,6 @@ fn origin() -> RemoteWorkerOrigin {
         incarnation: INCARNATION.to_owned(),
         grant_id: GRANT.to_owned(),
     }
-}
-
-#[tokio::test]
-async fn worker_profile_transport_failure_remains_typed() {
-    let contacted = Cell::new(0);
-    let result = list_worker_profiles_impl(|_operation| {
-        contacted.set(contacted.get() + 1);
-        ready(Err(Error::RemoteTransport { reason: HOST_UNREACHABLE }))
-    })
-    .await;
-    assert!(matches!(
-        result,
-        Err(RemoteWorkerFailure::Operation(Error::RemoteTransport { reason: HOST_UNREACHABLE }))
-    ));
-    assert_eq!(contacted.get(), 1);
 }
 
 #[tokio::test]

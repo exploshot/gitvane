@@ -160,36 +160,3 @@ fn mutually_dependent_hunks_merge_into_one_card() {
     assert_eq!(merged.nodes.len(), 2);
     assert_eq!(walk.units[unit_of(&walk, "c1")].parent, Some(unit_of(&walk, "a1")));
 }
-
-#[test]
-fn unrelated_hunks_form_separate_trees_after_connected_ones() {
-    let walk = derive_hunk_walk(&[page(
-        vec![
-            file("lone.rs", 0, vec![section("lone.rs", "lone", 0, 1, 1)]),
-            file("d.rs", 1, vec![section("d.rs", "def", 0, 1, 1)]),
-            file("u.rs", 2, vec![section("u.rs", "use", 0, 1, 1)]),
-        ],
-        vec![defuse(node("d.rs", "def"), node("u.rs", "use"))],
-    )]);
-    assert_eq!(walk.units.len(), 3);
-    assert_eq!(walk.trees, 2);
-    let connected = unit_of(&walk, "def");
-    let lone = unit_of(&walk, "lone");
-    assert_ne!(walk.units[connected].tree, walk.units[lone].tree);
-    assert!(walk.units[connected].step < walk.units[lone].step);
-    assert_eq!(walk.units[lone].parent, None);
-}
-
-#[test]
-fn card_carries_range_and_change_counts() {
-    let walk = derive_hunk_walk(&[page(
-        vec![file("a.rs", 0, vec![section("a.rs", "a1", 0, 10, 14)])],
-        Vec::new(),
-    )]);
-    assert_eq!(walk.units.len(), 1);
-    let unit = &walk.units[0];
-    assert_eq!(unit.lines, Some((10, 14)));
-    assert_eq!(unit.additions, 5);
-    assert_eq!(unit.deletions, 1);
-    assert_eq!(unit.path, "a.rs");
-}

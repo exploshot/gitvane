@@ -1,6 +1,4 @@
 use std::collections::{BTreeSet, HashMap};
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{
@@ -423,62 +421,11 @@ pub struct ProviderService {
     mutation_lock: tokio::sync::Mutex<()>,
     restore_lock: tokio::sync::Mutex<()>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
-    review_reconciliation: Arc<ReviewReconciliationQueue>,
     restore_gate: ProviderRestoreGate,
     caller: SpendCaller,
 }
 
-type ReviewReconciliationWork = Pin<Box<dyn Future<Output = ()> + Send>>;
-
-#[derive(Default)]
-struct ReviewReconciliationQueue {
-    state: tokio::sync::Mutex<ReviewReconciliationState>,
-}
-
-#[derive(Default)]
-struct ReviewReconciliationState {
-    in_flight: Option<tokio::task::JoinHandle<()>>,
-    pending: Option<ReviewReconciliationWork>,
-}
-
-impl ReviewReconciliationQueue {
-    async fn enqueue(self: &Arc<Self>, work: ReviewReconciliationWork) {
-        let mut state = self.state.lock().await;
-        state.pending = Some(work);
-        if state.in_flight.as_ref().is_some_and(|task| !task.is_finished()) {
-            return;
-        }
-        let queue = Arc::clone(self);
-        state.in_flight = Some(tokio::spawn(async move {
-            queue.run().await;
-        }));
-    }
-
-    async fn run(&self) {
-        loop {
-            let work = {
-                let mut state = self.state.lock().await;
-                match state.pending.take() {
-                    Some(work) => work,
-                    None => {
-                        state.in_flight = None;
-                        return;
-                    }
-                }
-            };
-            work.await;
-        }
-    }
-}
-
 impl ProviderService {
-    pub async fn enqueue_review_reconciliation(
-        &self,
-        work: impl Future<Output = ()> + Send + 'static,
-    ) {
-        self.review_reconciliation.enqueue(Box::pin(work)).await;
-    }
-
     pub fn new(
         database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
@@ -523,7 +470,6 @@ impl ProviderService {
             mutation_lock: tokio::sync::Mutex::new(()),
             restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
-            review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
             restore_gate: ProviderRestoreGate::default(),
             caller,
         })
@@ -583,18 +529,6 @@ impl ProviderService {
 
     pub async fn restore(&self) -> Result<ProviderAccountListing, Error> {
         self.restore_inner(None).await
-    }
-
-    pub fn begin_restore(&self) -> bool {
-        self.restore_gate.begin()
-    }
-
-    pub fn finish_restore(&self, succeeded: bool) {
-        self.restore_gate.finish(succeeded);
-    }
-
-    pub fn allow_restore_retry(&self) -> bool {
-        self.restore_gate.allow_retry()
     }
 
     pub async fn restore_once(&self) -> Result<ProviderRestoreOutcome, Error> {
@@ -1089,22 +1023,6 @@ impl ProviderService {
         let mut state = self.state.lock().await;
         state.connections.insert(connection_id.clone(), connection);
         state.account_ids.insert(connection_id, provider_account_id.as_str().to_owned());
-    }
-
-    pub async fn disconnect_test_connection(&self, connection_id: &str) -> Result<(), Error> {
-        let mut state = self.state.lock().await;
-        if state.connections.remove(connection_id).is_none() {
-            return Err(Error::ProviderAccountNotConnected);
-        }
-        if let Some(account_id) = state.account_ids.remove(connection_id) {
-            self.fact_refresh.cancel(&account_id).await;
-        }
-        Ok(())
-    }
-
-    pub async fn install_unregistered_test_connection(&self, connection: Arc<Connection>) {
-        let connection_id = connection.account.connection_id.clone();
-        self.state.lock().await.connections.insert(connection_id, connection);
     }
 
     // see NGG-329

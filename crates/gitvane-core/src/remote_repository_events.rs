@@ -52,10 +52,6 @@ impl RepositoryEventHub {
         }
     }
 
-    pub fn subscribe_for_life(&self, deliver: DeliverEvent) {
-        self.register(deliver);
-    }
-
     pub fn subscribe_channel(&self) -> RepositoryEvents {
         let (sender, events) = mpsc::unbounded_channel();
         let subscription = self.subscribe(Arc::new(move |event| {
@@ -79,10 +75,6 @@ impl RepositoryEventHub {
             };
         }
         outcome
-    }
-
-    pub fn subscriber_count(&self) -> usize {
-        locked(&self.subscribers).delivery.len()
     }
 }
 

@@ -34,7 +34,7 @@ use shared_types::text_safety::is_bidi_control;
 
 pub const GIT_PROGRAM: &str = "git";
 
-pub const STDERR_FAILURE_MARKERS: [(&str, CloneFailure); 9] = [
+const STDERR_FAILURE_MARKERS: [(&str, CloneFailure); 9] = [
     ("already exists and is not an empty directory", CloneFailure::DestinationConflict),
     ("permission denied", CloneFailure::AuthenticationRejected),
     ("authentication failed", CloneFailure::AuthenticationRejected),
@@ -530,7 +530,7 @@ fn transfer_failure(error: &Error) -> CloneFailure {
     }
 }
 
-pub fn classify_clone_failure(stderr_excerpt: &str) -> CloneFailure {
+fn classify_clone_failure(stderr_excerpt: &str) -> CloneFailure {
     let lowered = stderr_excerpt.to_ascii_lowercase();
     for (marker, failure) in STDERR_FAILURE_MARKERS {
         if lowered.contains(marker) {
@@ -540,7 +540,7 @@ pub fn classify_clone_failure(stderr_excerpt: &str) -> CloneFailure {
     CloneFailure::GitFailed
 }
 
-pub fn parse_clone_progress_record(record: &str) -> Option<CloneProgressUpdate> {
+fn parse_clone_progress_record(record: &str) -> Option<CloneProgressUpdate> {
     let trimmed = record.trim();
     let body = match trimmed.strip_prefix(REMOTE_PREFIX) {
         Some(rest) => rest.trim_start(),

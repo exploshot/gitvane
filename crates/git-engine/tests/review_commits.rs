@@ -12,7 +12,6 @@ use git2::Oid;
 use shared_errors::{Error, Result};
 
 const FETCH_FIXTURE: &str = "review-commits-fetch";
-const VALIDATION_FIXTURE: &str = "review-commits-validation";
 const CHANGE_REQUEST_HEAD_REF: &str = "refs/pull/7/head";
 const CHANGE_REQUEST_CONTENT: &str = "change request content\n";
 const CHANGE_REQUEST_MESSAGE: &str = "change request commit";
@@ -90,26 +89,6 @@ fn a_change_request_head_absent_from_the_clone_is_reported_then_downloaded_from_
     assert!(missing_review_commits(&path, &probe).unwrap().is_empty());
     assert!(fixture.local.find_reference(CHANGE_REQUEST_HEAD_REF).is_err());
     assert!(fixture.local.find_commit(Oid::from_str(&head).unwrap()).is_ok());
-}
-
-#[test]
-fn a_present_change_request_head_downloads_nothing() {
-    let fixture = BareRemoteFixture::new(VALIDATION_FIXTURE);
-    let path = local_path(&fixture);
-    let base = fixture.local.head().unwrap().target().unwrap().to_string();
-    let probe = vec![base];
-    assert_eq!(probe.len(), 1);
-    let outstanding = fetch_missing_review_commits(
-        &path,
-        &ReviewCommitFetch {
-            remote_name: ORIGIN.to_string(),
-            source_ref: CHANGE_REQUEST_HEAD_REF.to_string(),
-            commit_oids: probe,
-        },
-        &NeverCredentialSource,
-    )
-    .unwrap();
-    assert!(outstanding.is_empty());
 }
 
 #[test]

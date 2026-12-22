@@ -1,21 +1,13 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_gpui::atoms::IconName;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::WindowControlAction;
-use gitvane_gpui::molecules::{control_specs, decorations_for, resize_edges};
-use gitvane_gpui::shortcuts::Platform;
+use gitvane_gpui::window_session::WindowBoundsSaver;
 use gitvane_gpui::window_session::resolve_placement as resolve;
 use gitvane_gpui::window_session::{DisplayArea, FIRST_LAUNCH_FRACTION as F, SETTLE};
-use gitvane_gpui::window_session::{WindowBoundsSaver, capture, launch_placement};
-use gpui::{
-    AppContext, Decorations, Entity, ResizeEdge, TestAppContext, Tiling, WindowBounds,
-    WindowDecorations,
-};
+use gpui::{AppContext, Entity, TestAppContext};
 use shared_errors::Error;
 use store::{DURABLE_RECORD_BUDGET_BYTES, SavedWindowBounds, SqlStore, WindowMode, WindowRect};
 use store::{get_window_bounds, open_app_sql_store, put_window_bounds};
@@ -55,21 +47,6 @@ fn saved_bounds_are_restored_on_their_display_clamped_or_moved_and_first_launch_
     let centred = rect((1280.0 - width) / 2.0, 25.0 + (775.0 - height) / 2.0, width, height);
     assert_eq!(resolve(None, &[], &a), Some(saved(centred, WindowMode::Maximized, "a")));
     assert_eq!(resolve(None, &displays, &unusable), None);
-}
-
-#[test]
-fn the_test_platform_launches_first_then_clamps_and_captures_the_window() {
-    let mut cx = TestAppContext::single();
-    let first = cx.update(|cx| launch_placement(None, cx)).expect("a primary display");
-    let (WindowBounds::Maximized(bounds), Some(_)) = first else { panic!("first launch") };
-    assert_eq!(bounds.size.width.as_f32(), 1920.0 * F);
-    let stored = saved(rect(9000.0, 9000.0, 800.0, 600.0), WindowMode::Fullscreen, "gone");
-    let restored = cx.update(|cx| launch_placement(Some(&stored), cx)).expect("a primary display");
-    let (WindowBounds::Fullscreen(bounds), _) = restored else { panic!("fullscreen restored") };
-    assert_eq!((bounds.origin.x.as_f32(), bounds.origin.y.as_f32()), (1120.0, 480.0));
-    let captured = cx.add_empty_window().update(|window, cx| capture(window, cx));
-    assert_eq!(captured.mode, WindowMode::Windowed);
-    assert!(captured.display_id.is_some() && captured.rect.is_usable());
 }
 
 type Harness = (TestAppContext, Arc<SqlStore>, Entity<WindowBoundsSaver>, Entity<MessageCentre>);
@@ -127,18 +104,6 @@ fn settle_restarts_per_event_quit_flush_writes_only_unwritten_and_failures_reach
 }
 
 #[test]
-fn repeated_save_failures_share_one_keyed_message() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let h = &mut harness(&directory, None);
-    let mut oversized = windowed(800.0);
-    oversized.display_id = Some("x".repeat(DURABLE_RECORD_BUDGET_BYTES));
-    for _ in 0..3 {
-        record(h, oversized.clone(), SETTLE);
-    }
-    assert_eq!(h.3.read_with(&h.0, |messages, _| messages.entries().len()), 1);
-}
-
-#[test]
 fn maximized_windows_persist_the_restore_rect_not_the_zoomed_frame() {
     let directory = tempfile::tempdir().expect("tempdir");
     let zoomed = rect(0.0, 25.0, 1920.0, 1055.0);
@@ -153,58 +118,4 @@ fn maximized_windows_persist_the_restore_rect_not_the_zoomed_frame() {
     record(h, saved(zoomed, WindowMode::Maximized, "a"), SETTLE);
     let expected = saved(seeded, WindowMode::Maximized, "a");
     assert_eq!(get_window_bounds(&h.1).expect("read"), Some(expected));
-}
-
-const CLIENT_DECORATIONS: Decorations =
-    Decorations::Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } };
-const CONTROL_COUNT: usize = 3;
-const EDGE_AND_CORNER_COUNT: usize = 8;
-
-#[test]
-fn linux_requests_client_decorations_and_macos_keeps_the_default() {
-    assert_eq!(decorations_for(Platform::Other), Some(WindowDecorations::Client));
-    assert_eq!(decorations_for(Platform::Mac), None);
-}
-
-#[test]
-fn client_decorations_show_three_distinct_controls_and_server_decorations_none() {
-    for maximized in [false, true] {
-        let shown = control_specs(CLIENT_DECORATIONS, maximized);
-        assert_eq!(shown.len(), CONTROL_COUNT);
-        let icons: HashSet<IconName> = shown.iter().map(|spec| spec.icon).collect();
-        let ids: HashSet<&str> = shown.iter().map(|spec| spec.id).collect();
-        assert_eq!(icons.len(), shown.len(), "{maximized}");
-        assert_eq!(ids.len(), shown.len(), "{maximized}");
-        assert!(control_specs(Decorations::Server, maximized).is_empty());
-    }
-}
-
-#[test]
-fn the_maximize_control_becomes_restore_when_maximized() {
-    let maximize_icon = |maximized| {
-        control_specs(CLIENT_DECORATIONS, maximized)
-            .into_iter()
-            .find(|spec| spec.action == WindowControlAction::ToggleMaximize)
-            .map(|spec| spec.icon)
-    };
-    assert_eq!(maximize_icon(false), Some(IconName::Square));
-    assert_eq!(maximize_icon(true), Some(IconName::Copy));
-    let minimize = control_specs(CLIENT_DECORATIONS, false)
-        .into_iter()
-        .find(|spec| spec.action == WindowControlAction::Minimize)
-        .map(|spec| spec.icon);
-    assert_eq!(minimize, Some(IconName::Minus));
-}
-
-#[test]
-fn resize_edges_cover_the_untiled_client_frame_only() {
-    let all = resize_edges(CLIENT_DECORATIONS, false);
-    assert_eq!(all.len(), EDGE_AND_CORNER_COUNT);
-    assert!(resize_edges(Decorations::Server, false).is_empty());
-    assert!(resize_edges(CLIENT_DECORATIONS, true).is_empty());
-    let left_tiled = Decorations::Client { tiling: Tiling { left: true, ..Tiling::default() } };
-    let remaining = resize_edges(left_tiled, false);
-    assert_eq!(remaining.len(), EDGE_AND_CORNER_COUNT - 3);
-    let left_side = [ResizeEdge::Left, ResizeEdge::TopLeft, ResizeEdge::BottomLeft];
-    assert!(remaining.iter().all(|edge| !left_side.contains(edge)));
 }

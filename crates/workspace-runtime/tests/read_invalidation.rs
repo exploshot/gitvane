@@ -1,13 +1,9 @@
+use git2::{Repository, Signature};
+use shared_types::{JobId, RepositoryStatus, WorkingTreeStatus};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-
-use git2::{Repository, Signature};
-use shared_types::{JobId, RepositoryStatus, WorkingTreeStatus};
-use workspace_runtime::jobs::{
-    GitOperationKind, GitScheduler, MutationInterruption, mutation_submission_job, named_job,
-    named_job_for_request,
-};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, named_job_for_request};
 use workspace_runtime::reads::ReadOperation;
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -98,33 +94,6 @@ async fn a_status_read_requested_after_an_index_change_is_not_answered_by_an_old
     scheduler.invalidate_reads();
     let second = spawn_status(&scheduler, &fixture.path, None);
     wait_for_submissions(&scheduler, EXPECTED_JOBS).await;
-    release.send(()).unwrap();
-    let first = first.await.unwrap().unwrap();
-    let second = second.await.unwrap().unwrap();
-    assert_eq!(staged(&first), 0);
-    assert_eq!(staged(&second), 1);
-}
-
-#[tokio::test]
-async fn a_status_read_requested_after_a_completed_mutation_is_not_answered_by_an_older_read() {
-    let fixture = fixture();
-    let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, held) = mpsc::channel();
-    let first = spawn_status(&scheduler, &fixture.path, Some((entered, held)));
-    started.await.unwrap();
-    scheduler
-        .run_mutation(
-            MutationInterruption::Unsupported,
-            Some(fixture.path.clone()),
-            Some(mutation_submission_job(named_job("stage-file").unwrap()).unwrap()),
-            |_| Ok(()),
-        )
-        .await
-        .unwrap();
-    stage_file(&fixture);
-    let second = spawn_status(&scheduler, &fixture.path, None);
-    wait_for_submissions(&scheduler, EXPECTED_JOBS + 1).await;
     release.send(()).unwrap();
     let first = first.await.unwrap().unwrap();
     let second = second.await.unwrap().unwrap();

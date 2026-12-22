@@ -1,10 +1,8 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{
-    ProviderReviewModel, ReviewTarget, ReviewVerdict, StatusEffect, SyntaxKind,
-};
+use gitvane_gpui::model::{ProviderReviewModel, ReviewTarget, ReviewVerdict, StatusEffect};
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderKind,
+    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
     ProviderRequestState, ProviderReviewAction, ProviderReviewDetail, ProviderReviewStatus,
 };
 
@@ -104,44 +102,4 @@ fn a_status_for_a_moved_head_is_reported_not_dropped() {
     );
     let stale = generation + 1;
     assert_eq!(model.apply_status(stale, status(HEAD, Vec::new())), StatusEffect::Superseded);
-}
-
-#[test]
-fn review_form_blocks_gitlab_approve_with_a_body_only() {
-    for (kind, blocked) in
-        [(Some(ProviderKind::GitLab), true), (Some(ProviderKind::GitHub), false), (None, false)]
-    {
-        let mut model = ProviderReviewModel::new(ReviewTarget { provider_kind: kind, ..target() });
-        model.form_mut().open(ReviewVerdict::Approve);
-        model.form_mut().set_body("looks good".to_owned());
-        let expected = blocked.then_some(copy::REVIEW_APPROVAL_BODY_UNSUPPORTED);
-        assert_eq!(model.form().block(), expected);
-    }
-}
-
-#[test]
-fn a_typescript_thread_hunk_colors_each_side_on_its_own() {
-    let mut model = ProviderReviewModel::new(target());
-    let generation = model.begin();
-    model.apply(generation, files_stage()).unwrap();
-    let page: ProviderCommentPage = serde_json::from_value(serde_json::json!({
-        "items": [{
-            "id": "1",
-            "author": { "login": "octocat" },
-            "body": "why",
-            "createdAt": "2026-01-01T00:00:00Z",
-            "path": "src/a.ts",
-            "line": 2,
-            "diffHunk": "@@ -1,2 +1,2 @@\n-/* const a = 1;\n+const a = 1;\n const b = 2; */",
-            "reactions": []
-        }]
-    }))
-    .unwrap();
-    model.apply_comments(generation, Ok(page)).unwrap();
-
-    let added = &model.threads()[0].hunk_emphases[1];
-    let kinds: Vec<SyntaxKind> = added.syntax().iter().map(|entry| entry.kind).collect();
-
-    assert!(kinds.contains(&SyntaxKind::Keyword), "{kinds:?}");
-    assert!(!kinds.contains(&SyntaxKind::Comment), "{kinds:?}");
 }

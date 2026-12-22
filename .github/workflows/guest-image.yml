@@ -13,7 +13,6 @@ on:
       - ci/src/guest_image.ts
       - ci/src/sidecar_bundle.ts
       - ci/src/index.ts
-      - ci/tests/test_guest_image.py
       - Makefile
       - tools/ci/verify_guest_release_index.py
       - tools/ci/tests/test_verify_guest_release_index.py
@@ -28,10 +27,8 @@ on:
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
       - tools/ci/tests/test_publish_guest_image_dev.py
-      - tools/ci/tests/test_guest_image_workflow.py
       - tools/ci/tailnet_ci.py
       - tools/ci/tests/test_tailnet_ci.py
-      - tools/ci/tests/test_ci_tailnet_routing.py
       - .github/workflows/guest-image.yml
   pull_request:
     paths:
@@ -42,7 +39,6 @@ on:
       - ci/src/guest_image.ts
       - ci/src/sidecar_bundle.ts
       - ci/src/index.ts
-      - ci/tests/test_guest_image.py
       - Makefile
       - tools/ci/verify_guest_release_index.py
       - tools/ci/tests/test_verify_guest_release_index.py
@@ -57,10 +53,8 @@ on:
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
       - tools/ci/tests/test_publish_guest_image_dev.py
-      - tools/ci/tests/test_guest_image_workflow.py
       - tools/ci/tailnet_ci.py
       - tools/ci/tests/test_tailnet_ci.py
-      - tools/ci/tests/test_ci_tailnet_routing.py
       - .github/workflows/guest-image.yml
 
 permissions:

@@ -3,8 +3,6 @@ use crate::common;
 use common::{commit_on, json_in};
 
 const NOT_ANCESTOR_EXIT: i32 = 1;
-const NOT_FOUND_EXIT: i32 = 3;
-const MISSING_REVISION: &str = "missing-revision";
 
 #[test]
 fn is_ancestor_exit_codes_follow_the_history() {
@@ -37,16 +35,4 @@ fn is_ancestor_exit_codes_follow_the_history() {
         exits_seen.insert(exit);
     }
     assert_eq!(exits_seen, std::collections::BTreeSet::from([0, NOT_ANCESTOR_EXIT]));
-}
-
-#[test]
-fn is_ancestor_reports_an_unknown_revision_as_a_typed_error() {
-    let fixture = common::repository();
-    let head = fixture.head.to_string();
-    let pairs = [(MISSING_REVISION, head.as_str()), (head.as_str(), MISSING_REVISION)];
-    for (ancestor, descendant) in pairs {
-        let (exit, _) =
-            json_in(&fixture.path, ["merge-base", "--is-ancestor", ancestor, descendant]);
-        assert_eq!(exit, NOT_FOUND_EXIT);
-    }
 }

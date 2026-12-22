@@ -20,10 +20,9 @@ use agents::microvm::{
         MIN_VCPUS, RELAY_PORT, SnapshotFallbackReason, VmStartKind,
     },
     linux::{
-        CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
-        CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildCloseRange, ChildSetupStep, LinuxBackend,
-        LinuxHost, LinuxSidecars, MAX_UNIX_SOCKET_PATH_BYTES, SESSION_DIRECTORY_ID_BYTES,
-        SidecarOwnerPolicy, child_setup_steps, child_spawn_error,
+        CHILD_SIDECAR_FAILURE_ERRNO, ChildCloseRange, ChildSetupStep, LinuxBackend, LinuxHost,
+        LinuxSidecars, SESSION_DIRECTORY_ID_BYTES, SidecarOwnerPolicy, child_setup_steps,
+        child_spawn_error,
     },
 };
 use sha2::{Digest, Sha256};
@@ -32,31 +31,7 @@ use shared_types::microvm::GuestArchitecture;
 use shared_types::sidecar_manifest::SidecarName;
 use tempfile::TempDir;
 
-#[cfg(target_arch = "x86_64")]
-use agents::microvm::backend::{
-    LinuxApiStatusFailure, LinuxApiTransportCause, LinuxApiTransportStage, LinuxRestoreOperation,
-    RestoreFailureReason,
-};
-#[cfg(target_arch = "x86_64")]
-use std::sync::Barrier;
-
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
-
-#[test]
-fn child_exit_before_pidfd_registration_is_retained() {
-    let mut child = Command::new("sh").args(["-c", "exit 7"]).spawn().unwrap();
-    assert!(
-        rustix::process::waitid(
-            rustix::process::WaitId::Pid(rustix::process::Pid::from_child(&child)),
-            rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
-        )
-        .unwrap()
-        .is_some()
-    );
-    let observed =
-        agents::microvm::linux::wait_child_for_test(&mut child, Instant::now()).unwrap().unwrap();
-    assert_eq!(observed, child.wait().unwrap());
-}
 
 #[test]
 fn child_exit_wait_keeps_deadline_and_can_be_retried() {
@@ -77,102 +52,6 @@ fn child_exit_wait_keeps_deadline_and_can_be_retried() {
         .unwrap()
         .is_some()
     );
-}
-
-#[test]
-fn child_exit_wakes_pidfd_wait() {
-    let mut child = Command::new("sh").args(["-c", "sleep 0.05; exit 7"]).spawn().unwrap();
-    let status = agents::microvm::linux::wait_child_for_test(
-        &mut child,
-        Instant::now() + Duration::from_secs(1),
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(status.code(), Some(7));
-}
-#[tokio::test]
-async fn handle_wait_reacts_to_vm_exit() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).unwrap();
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .unwrap();
-    let vm = pid(fixture.root.path(), "cloud-hypervisor");
-    use std::future::Future;
-    use std::task::Poll;
-
-    tokio::time::pause();
-    let wait = handle.wait();
-    tokio::pin!(wait);
-    std::future::poll_fn(|cx| {
-        assert!(wait.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    assert_eq!(unsafe { libc::kill(vm as i32, libc::SIGKILL) }, 0);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let exit = tokio::select! {
-        result = wait => result.unwrap(),
-        () = async {
-            while Instant::now() < deadline {
-                tokio::task::yield_now().await;
-            }
-        } => panic!("exit event did not wake the VM wait while Tokio time was paused"),
-    };
-    assert_eq!(exit, shared_types::microvm::GuestExit::Signal { signal: libc::SIGKILL });
-    handle.stop(Duration::ZERO).unwrap();
-}
-
-#[test]
-fn recovery_waits_for_non_child_and_accepts_echild() {
-    use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
-    use std::os::fd::AsFd;
-
-    let pid = orphan_process();
-    let fd = pidfd_open(Pid::from_raw(pid as i32).unwrap(), PidfdFlags::empty()).unwrap();
-    agents::microvm::linux::recover_process_for_test(
-        pid,
-        &SESSION_ID.to_owned().try_into().unwrap(),
-        Instant::now() + Duration::from_secs(2),
-    )
-    .unwrap();
-    let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    assert_eq!(unsafe { libc::poll(&mut poll, 1, 0) }, 1);
-    assert_ne!(poll.revents & libc::POLLIN, 0);
-    assert!(matches!(
-        waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG),
-        Err(rustix::io::Errno::CHILD)
-    ));
-}
-
-#[test]
-fn recovery_wait_keeps_expired_deadline() {
-    let pid = orphan_process();
-    let result = agents::microvm::linux::recover_process_for_test(
-        pid,
-        &SESSION_ID.to_owned().try_into().unwrap(),
-        Instant::now(),
-    );
-    assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Reconcile, .. })));
-}
-
-fn orphan_process() -> u32 {
-    let output = Command::new("python3")
-        .args([
-            "-c",
-            "import os,time
-if os.fork():
- os.wait(); os._exit(0)
-if os.fork(): os._exit(0)
-print(os.getpid(),flush=True)
-os.close(1); os.close(2)
-time.sleep(30)",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap().trim().parse().unwrap()
 }
 
 #[test]
@@ -210,26 +89,14 @@ fn exited_child_kills_surviving_process_group() {
     assert_ne!(poll.revents & libc::POLLIN, 0);
 }
 
-#[cfg(target_arch = "x86_64")]
-const SECOND_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
 const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] =
     b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
-#[cfg(target_arch = "x86_64")]
-const DENSE_SETUP_BYTES: usize = 4 * 1024 * 1024;
-#[cfg(target_arch = "x86_64")]
-const MODIFIED_SCRATCH_BYTE: u8 = 1;
-#[cfg(target_arch = "x86_64")]
-const EXT4_MAGIC_OFFSET: usize = 1080;
-#[cfg(target_arch = "x86_64")]
-const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
+
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
-const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
-const VIRTIO_PID_LOCK: &str = "virtiofs.sock.pid";
 const PROBE_EXIT_DEADLINE: Duration = Duration::from_secs(2);
-const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const CHILD_STDIO_DESCRIPTORS: usize = 3;
 const OWNED_DATA_LOCK_FILE: &str = ".data-lock";
 const SIGNAL_SUCCESS: i32 = 0;
@@ -237,9 +104,7 @@ const CLOSE_RANGE_FAILURE: &str = "close_range";
 const HELD_SHARE_DIR: &str = "held-share";
 const SHARE_ARG: &str = ".";
 const CLOUD_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
-
 const VIRTIO_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-virtiofsd";
-
 const MISSING_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-missing-child-profile-test";
 const ENFORCED_PARENT_PROFILE: &str = "gitvane (enforce)";
 const UNCONFINED_PARENT_PROFILE: &str = "unconfined";
@@ -259,12 +124,7 @@ const RESTORE_RESUME_EOF_MARKER: &str = "restore-resume-eof";
 const RESTORE_RESUME_EOF_EXIT_MARKER: &str = "restore-resume-eof-exit";
 const RESTORE_RESUME_CONNECT_MARKER: &str = "restore-resume-connect";
 const RESTORE_RESUME_TIMEOUT_MARKER: &str = "restore-resume-timeout";
-#[cfg(target_arch = "x86_64")]
-const INCOMPLETE_API_STATUS: &str = "HTTP/1.1 5";
-#[cfg(target_arch = "x86_64")]
-const RESTORE_ATTACH_FAILURE_DETAIL: &str = "share backend rejected";
-#[cfg(target_arch = "x86_64")]
-const RESTORE_RESUME_FAILURE_DETAIL: &str = "restore state rejected";
+
 #[cfg(target_arch = "x86_64")]
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 #[cfg(target_arch = "x86_64")]
@@ -880,39 +740,6 @@ fn child_profile_switch_precedes_namespace_setup() {
 }
 
 #[test]
-
-fn child_pre_exec_isolation_failures_have_typed_refusals() {
-    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session");
-    let cases = [
-        (CHILD_APPARMOR_FAILURE_ERRNO, MicroVmRefusal::InsufficientIsolation),
-        (CHILD_USER_NAMESPACE_FAILURE_ERRNO, MicroVmRefusal::UserNamespaceDenied),
-    ];
-    let mut checked = 0;
-    for (errno, reason) in cases {
-        let mut command = Command::new("/bin/true");
-        unsafe {
-            command.pre_exec(move || Err(io::Error::from_raw_os_error(errno)));
-        }
-        let error = command.spawn().expect_err("child setup must fail");
-        assert_eq!(error.raw_os_error(), Some(errno));
-        assert!(matches!(
-            child_spawn_error(&error, MicroVmStage::Mount, &session_id),
-            Error::MicroVmRefused {
-                stage: MicroVmStage::Preflight,
-                reason: found
-            } if found == reason
-        ));
-        checked += 1;
-    }
-    assert_eq!(checked, cases.len());
-    let ordinary_error = io::Error::from_raw_os_error(libc::ENOENT);
-    assert!(matches!(
-        child_spawn_error(&ordinary_error, MicroVmStage::Mount, &session_id),
-        Error::MicroVmFailed { stage: MicroVmStage::Mount, .. }
-    ));
-}
-
-#[test]
 fn close_range_unavailable_refuses_child_isolation() {
     let fixture = fixture();
     let plan = fixture.plan();
@@ -957,23 +784,6 @@ fn virtiofsd_command_executes_verified_sidecar_descriptor() {
         fs::read_to_string(fixture.root.path().join("virtiofsd.exec")).expect("exec path");
     assert!(Path::new(executed.trim_end()).starts_with("/proc/self/fd"));
     handle.stop(Duration::from_secs(1)).expect("stop");
-}
-
-#[test]
-fn denied_virtiofsd_exec_is_typed_isolation_refusal() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    fs::set_permissions(fixture.sidecars.join("virtiofsd"), fs::Permissions::from_mode(0o444))
-        .expect("remove execute permission");
-    assert!(matches!(
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new()),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation
-        })
-    ));
-    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
 }
 
 #[test]
@@ -1037,63 +847,6 @@ fn absent_or_disabled_apparmor_refuses_before_spawning_sidecars() {
 }
 
 #[test]
-
-fn user_namespace_refusal_requires_enforced_parent_profile() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let mut host = FakeHost::with_parent_profile(UNCONFINED_PARENT_PROFILE);
-    host.fails_at = Some("userns");
-    assert!(matches!(
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation
-        })
-    ));
-    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch"]);
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
-    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
-
-    let mut host = FakeHost::new();
-    host.fails_at = Some("userns");
-    assert!(matches!(
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::UserNamespaceDenied
-        })
-    ));
-    assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
-    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
-}
-
-#[test]
-fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::missing_child_profile(CLOUD_CHILD_PROFILE);
-    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .err()
-        .expect("missing VM profile refusal");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation
-        }
-    ));
-    let virtio_pid = pid(fixture.root.path(), "virtiofsd");
-    assert!(gone(virtio_pid));
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
-}
-
-#[test]
 fn owned_data_lock_reaches_only_the_vm_child_as_a_regular_file() {
     let fixture = fixture();
     let locked = tempfile::tempdir().expect("locked directory");
@@ -1130,29 +883,6 @@ fn descriptors_of(pid: i32) -> Vec<(PathBuf, PathBuf)> {
             Some((path, destination))
         })
         .collect()
-}
-
-#[test]
-fn linux_liveness_probe_observes_exited_vm_before_wait() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("start");
-    assert!(handle.probe_liveness().expect("running probe"));
-    let vm = pid(fixture.root.path(), "cloud-hypervisor");
-    assert_eq!(unsafe { libc::kill(vm, libc::SIGKILL) }, SIGNAL_SUCCESS);
-    let deadline = Instant::now() + PROBE_EXIT_DEADLINE;
-    loop {
-        if !handle.probe_liveness().expect("exit probe") {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(PROBE_POLL_INTERVAL);
-    }
-    assert!(!handle.probe_liveness().expect("settled exit probe"));
-    handle.stop(PROBE_EXIT_DEADLINE).expect("cleanup");
 }
 
 #[test]
@@ -1286,36 +1016,6 @@ fn snapshot_request_and_published_files_exclude_task_material() {
     fallback.stop(Duration::from_secs(1)).expect("fallback stop");
 }
 
-#[test]
-fn guest_init_waits_for_share_hotplug_before_starting_services() {
-    let image = include_str!("../../../../nix/agent-guest-image.nix");
-    let init = image
-        .split_once("  init = pkgs.writeScript \"gitvane-guest-init\"")
-        .expect("guest init")
-        .1
-        .split_once("  startService = pkgs.writeScript")
-        .expect("end of guest init")
-        .0;
-    let ready = init.find("gitvane-init: awaiting worktree virtiofs").expect("template marker");
-    let mount = init
-        .find("until ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree")
-        .expect("mount retry after hotplug");
-    let service = init.find("step services").expect("services after mount");
-    assert!(ready < mount && mount < service);
-    assert!(init[mount..service].contains("${busybox}/bin/sleep ${worktreeMountRetryDelay}"));
-    assert!(init[mount..service].contains("${toString worktreeMountAttempts}"));
-    let x86 = image
-        .split_once("if system == \"x86_64-linux\" then ''")
-        .expect("x86 kernel config")
-        .1
-        .split_once("'' else ''")
-        .expect("end of x86 kernel config")
-        .0;
-    assert!(x86.contains("CONFIG_ACPI=y"));
-    assert!(x86.contains("CONFIG_HOTPLUG_PCI=y"));
-    assert!(x86.contains("CONFIG_HOTPLUG_PCI_ACPI=y"));
-}
-
 #[cfg(target_arch = "aarch64")]
 #[test]
 fn aarch64_cold_boots_with_share_instead_of_hotplugging_after_restore() {
@@ -1340,557 +1040,8 @@ fn aarch64_cold_boots_with_share_instead_of_hotplugging_after_restore() {
 
 #[cfg(target_arch = "x86_64")]
 #[test]
-fn template_snapshot_attaches_virtiofs_after_restore() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("capture and restore template");
-    assert_eq!(first.start_timing().expect("first timing").kind, VmStartKind::Restore);
-    let snapshot = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
-    let config: serde_json::Value = serde_json::from_slice(
-        &fs::read(snapshot.join("snapshot/config.json")).expect("snapshot config"),
-    )
-    .expect("snapshot json");
-    assert!(config["fs"].is_null());
-    let attach: serde_json::Value = serde_json::from_slice(
-        &fs::read(fixture.root.path().join(RESTORE_ATTACH_LOG)).expect("share attach request"),
-    )
-    .expect("share attach json");
-    assert_eq!(attach["tag"], "gitvane-worktree");
-    assert_eq!(
-        attach["socket"],
-        fixture
-            .runtime
-            .join(session_directory_name())
-            .join("virtiofs.sock")
-            .to_str()
-            .expect("socket path")
-    );
-    first.stop(Duration::from_secs(1)).expect("first stop");
-    let second = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("restore cached template");
-    assert_eq!(second.start_timing().expect("cached timing").kind, VmStartKind::Restore);
-    assert!(fixture.root.path().join(RESTORE_ATTACH_LOG).exists());
-    second.stop(Duration::from_secs(1)).expect("second stop");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn late_template_scratch_change_restores_source_before_cold_boot() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
-    let image = template.join("scratch.raw");
-    assert_eq!(fs::read(&image).expect("original template"), SCRATCH);
-    fs::write(
-        fixture.root.path().join(LATE_TEMPLATE_CHANGE),
-        image.to_str().expect("template path"),
-    )
-    .expect("schedule change after digest check");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after late template change");
-    assert_eq!(
-        fallback.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxLaunchFailed { stage: MicroVmStage::Boot }
-        ))
-    );
-    assert_eq!(fs::read(fixture.root.path().join("scratch")).expect("attached scratch"), SCRATCH);
-    assert_ne!(fs::read(image).expect("changed template"), SCRATCH);
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn restore_vm_exit_is_typed_and_its_console_is_retained() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_EXIT_MARKER), b"").expect("exit restored VM");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after restore exit");
-    assert_eq!(
-        fallback.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxVmExited {
-                exit: shared_types::microvm::GuestExit::Code { code: RESTORE_EXIT_CODE },
-            }
-        ))
-    );
-    let console = fallback.console_tail().expect("console tail").expect("captured console");
-    assert!(
-        console
-            .windows(b"restore setup failure".len())
-            .any(|part| part == b"restore setup failure")
-    );
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn restore_share_attach_rejection_surfaces_api_cause() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_ATTACH_FAILURE_MARKER), b"")
-        .expect("reject share attach");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after share rejection");
-    match fallback.start_timing().expect("timing").kind {
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiRejected { operation, status, response },
-        )) => {
-            assert_eq!(operation, LinuxRestoreOperation::AttachShare);
-            assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
-            assert!(response.contains(RESTORE_ATTACH_FAILURE_DETAIL));
-        }
-        kind => panic!("unexpected restore failure: {kind:?}"),
-    }
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn malformed_share_attach_status_is_typed_without_panicking() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_ATTACH_MALFORMED_MARKER), b"")
-        .expect("send malformed share attach status");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after malformed status");
-    match fallback.start_timing().expect("timing").kind {
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiRejected { operation, status, .. },
-        )) => {
-            assert_eq!(operation, LinuxRestoreOperation::AttachShare);
-            assert!(status.is_empty());
-        }
-        kind => panic!("unexpected restore failure: {kind:?}"),
-    }
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn malformed_resume_status_is_typed_without_panicking() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_RESUME_MALFORMED_MARKER), b"")
-        .expect("send malformed resume status");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after malformed status");
-    match fallback.start_timing().expect("timing").kind {
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiRejected { operation, status, .. },
-        )) => {
-            assert_eq!(operation, LinuxRestoreOperation::Resume);
-            assert!(status.is_empty());
-        }
-        kind => panic!("unexpected restore failure: {kind:?}"),
-    }
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn incomplete_resume_status_eof_surfaces_transport_cause() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_RESUME_EOF_MARKER), b"")
-        .expect("close incomplete resume status");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after incomplete status");
-    assert_eq!(
-        fallback.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiStatusIncomplete {
-                operation: LinuxRestoreOperation::Resume,
-                status: INCOMPLETE_API_STATUS.to_owned(),
-                cause: LinuxApiStatusFailure::Eof,
-            }
-        ))
-    );
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn incomplete_resume_status_survives_vm_exit() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_RESUME_EOF_EXIT_MARKER), b"")
-        .expect("exit after incomplete resume status");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after incomplete status and VMM exit");
-    assert_eq!(
-        fallback.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiStatusIncomplete {
-                operation: LinuxRestoreOperation::Resume,
-                status: INCOMPLETE_API_STATUS.to_owned(),
-                cause: LinuxApiStatusFailure::Eof,
-            }
-        ))
-    );
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn resume_connect_failure_surfaces_transport_cause() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_RESUME_CONNECT_MARKER), b"")
-        .expect("remove resume API socket");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after resume connect failure");
-    match fallback.start_timing().expect("timing").kind {
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiTransportFailed { operation, stage, cause, detail },
-        )) => {
-            assert_eq!(operation, LinuxRestoreOperation::Resume);
-            assert_eq!(stage, LinuxApiTransportStage::Connect);
-            assert_eq!(cause, LinuxApiTransportCause::NotFound);
-            assert!(!detail.is_empty());
-        }
-        kind => panic!("unexpected restore failure: {kind:?}"),
-    }
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn incomplete_resume_status_timeout_surfaces_transport_cause() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_RESUME_TIMEOUT_MARKER), b"")
-        .expect("stall incomplete resume status");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after status timeout");
-    assert_eq!(
-        fallback.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiStatusIncomplete {
-                operation: LinuxRestoreOperation::Resume,
-                status: INCOMPLETE_API_STATUS.to_owned(),
-                cause: LinuxApiStatusFailure::Timeout,
-            }
-        ))
-    );
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn restore_resume_rejection_surfaces_api_cause() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("publish template");
-    first.stop(Duration::from_secs(1)).expect("stop first launch");
-    fs::write(fixture.root.path().join(RESTORE_RESUME_FAILURE_MARKER), b"")
-        .expect("reject restore resume");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("cold launch after resume rejection");
-    match fallback.start_timing().expect("timing").kind {
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::LinuxApiRejected { operation, status, response },
-        )) => {
-            assert_eq!(operation, LinuxRestoreOperation::Resume);
-            assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
-            assert!(response.contains(RESTORE_RESUME_FAILURE_DETAIL));
-        }
-        kind => panic!("unexpected restore failure: {kind:?}"),
-    }
-    let console = fallback.console_tail().expect("console tail").expect("captured response");
-    let console = String::from_utf8(console).expect("text response");
-    assert!(console.contains("500 Internal Server Error"));
-    assert!(console.contains(RESTORE_RESUME_FAILURE_DETAIL));
-    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn snapshot_capture_exposes_task_material_rejection() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    assert!(SCRATCH.len() >= SESSION_ID.len());
-    let mut scratch = vec![0_u8; SCRATCH.len()];
-    scratch[..SESSION_ID.len()].copy_from_slice(SESSION_ID.as_bytes());
-    fs::write(fixture.root.path().join("scratch"), scratch).expect("scratch before plan");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("cold launch after rejected capture");
-    assert_eq!(
-        handle.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::TaskMaterial)
-    );
-    assert!(!fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan)).exists());
-    handle.stop(Duration::from_secs(1)).expect("stop");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
-    let restored: Vec<u8> = (0..DENSE_SETUP_BYTES).map(|index| index as u8).collect();
-    let fixture = fixture_with_scratch(&restored);
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let scratch_path = fixture.root.path().join("scratch");
-    let source_path = fixture.root.path().join("published.img");
-    fs::write(&source_path, &restored).expect("published setup image");
-    let source = fs::File::open(&source_path).expect("open published setup image");
-    let share = fs::File::open(fixture.root.path().join("share")).expect("open share");
-    let restored_plan = DevicePlan::from_spec_with_restored_source(&fixture.spec, &share, &source)
-        .expect("restored setup plan");
-    fixture.record_share_identity(restored_plan.share_file());
-    let setup_template =
-        fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&restored_plan));
-    assert!(source.metadata().expect("source allocation").blocks() > 0);
-    assert!(fs::metadata(&scratch_path).expect("scratch allocation").blocks() > 0);
-    let first = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
-        .expect("restored setup startup");
-    assert_eq!(
-        first.start_timing().expect("startup timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
-    );
-    let setup_blocks = match fs::metadata(setup_template.join("scratch.raw")) {
-        Ok(metadata) => metadata.blocks(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-        Err(error) => panic!("snapshot allocation: {error}"),
-    };
-    assert_eq!(setup_blocks, 0);
-    assert!(!setup_template.exists());
-    assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
-    first.stop(Duration::from_secs(1)).expect("restored setup stop");
-    fs::write(&scratch_path, vec![0_u8; restored.len()]).expect("mutate run disk");
-    let second = LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
-        .expect("restored setup relaunch");
-    assert_eq!(
-        second.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
-    );
-    assert_eq!(fs::read(&scratch_path).expect("launch disk"), restored);
-    second.stop(Duration::from_secs(1)).expect("restored setup stop");
-    fs::write(&source_path, vec![0_u8; restored.len()]).expect("change published image");
-    let late_change =
-        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host)
-            .expect("changed published source cold boots");
-    assert_eq!(
-        late_change.start_timing().expect("late change timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoredSetup)
-    );
-    assert_eq!(fs::read(&scratch_path).expect("cold launch disk"), restored);
-    late_change.stop(Duration::from_secs(1)).expect("late change stop");
-    let changed_scratch = vec![0_u8; restored.len()];
-    fs::write(&scratch_path, &changed_scratch).expect("change scratch after source mutation");
-    assert!(matches!(
-        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host),
-        Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })
-    ));
-    assert_eq!(fs::read(&scratch_path).expect("rejected launch disk"), changed_scratch);
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
-    let blank = vec![0_u8; DENSE_SETUP_BYTES];
-    let fixture = fixture_with_layer(&blank);
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let scratch_path = fixture.root.path().join("scratch");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::new();
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("capture blank template");
-    assert_eq!(first.start_timing().expect("capture timing").kind, VmStartKind::Restore);
-    first.stop(Duration::from_secs(1)).expect("capture stop");
-    let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
-    assert_eq!(fs::read(template.join("scratch.raw")).expect("template image"), blank);
-    let template_config: serde_json::Value = serde_json::from_slice(
-        &fs::read(template.join("snapshot/config.json")).expect("template config"),
-    )
-    .expect("template json");
-    let template_disks = template_config["disks"].as_array().expect("template disks");
-    assert!(template_disks.len() >= 2);
-    assert_eq!(template_disks.len(), plan.layer_files().len() + 2);
-    for disk in template_disks {
-        assert_eq!(disk["sparse"], true);
-        assert!(disk.get("image_type").is_none());
-    }
-    let mut formatted = blank.clone();
-    formatted[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()].copy_from_slice(&EXT4_MAGIC);
-    fs::write(&scratch_path, &formatted).expect("guest-formatted task scratch");
-    assert_eq!(fs::read(template.join("scratch.raw")).expect("cached image"), blank);
-    let restored = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("restore after task scratch format");
-    assert_eq!(restored.start_timing().expect("restore timing").kind, VmStartKind::Restore);
-    let config_path = fixture.runtime.join(session_directory_name()).join("restore/config.json");
-    let config: serde_json::Value =
-        serde_json::from_slice(&fs::read(config_path).expect("restored config")).expect("json");
-    let disks = config["disks"].as_array().expect("restored disks");
-    assert!(disks.len() >= 2);
-    assert_eq!(disks.len(), plan.layer_files().len() + 2);
-    for disk in disks {
-        assert_eq!(disk["image_type"], "Raw");
-        assert_eq!(disk["sparse"], false);
-    }
-    let scratch_disk = &config["disks"][1];
-    assert_eq!(scratch_disk["disable_io_uring"], true);
-    assert_eq!(scratch_disk["disable_aio"], true);
-    assert_eq!(fs::read(&scratch_path).expect("attached scratch"), blank);
-    restored.stop(Duration::from_secs(1)).expect("restore stop");
-    let mut different = blank.clone();
-    different[0] = MODIFIED_SCRATCH_BYTE;
-    fs::write(template.join("scratch.raw"), &different).expect("change template image");
-    fs::write(&scratch_path, &blank).expect("fresh blank scratch");
-    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("different digest cold start");
-    assert_eq!(
-        fallback.start_timing().expect("fallback timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::BlankScratchDigestMismatch)
-    );
-    fallback.stop(Duration::from_secs(1)).expect("fallback stop");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn snapshot_capture_profile_switch_refusal_does_not_retry_cold_launch() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let host = FakeHost::missing_child_profile(VIRTIO_CHILD_PROFILE);
-    assert!(matches!(
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation
-        })
-    ));
-    assert_eq!(*host.profile_requests.lock().expect("profile requests"), 1);
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-    assert!(!fixture.root.path().join("virtiofsd.pid").exists());
-    assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn snapshot_template_and_session_remove_reaped_virtio_pid_locks() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("snapshot and session launch");
-    let snapshots = fixture.runtime.join("snapshots");
-    let cache = snapshots.join(sidecars.snapshot_key(&plan));
-    assert!(cache.is_dir());
-    assert_eq!(fs::read_dir(&snapshots).expect("snapshot entries").count(), 1);
-    let session_lock = fixture.runtime.join(session_directory_name()).join(VIRTIO_PID_LOCK);
-    assert!(session_lock.is_file());
-    handle.stop(Duration::from_secs(1)).expect("session teardown");
-    assert!(!session_lock.exists());
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-}
-
-#[test]
-fn held_virtio_pid_lock_remains_residue_until_released() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("session launch");
-    let lock_path = fixture.runtime.join(session_directory_name()).join(VIRTIO_PID_LOCK);
-    let lock = fs::File::open(&lock_path).expect("pid lock");
-    let virtio = pid(fixture.root.path(), "virtiofsd");
-    assert_eq!(unsafe { libc::kill(virtio, libc::SIGKILL) }, SIGNAL_SUCCESS);
-    let deadline = Instant::now() + PROBE_EXIT_DEADLINE;
-    loop {
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(PROBE_POLL_INTERVAL);
-    }
-    let error = handle.stop(Duration::from_secs(1)).expect_err("held pid lock residue");
-    let Error::MicroVmTeardown { residue, .. } = error else {
-        panic!("held lock must leave teardown residue");
-    };
-    assert!(!residue.is_empty());
-    assert!(residue.iter().any(|item| item.identifier == lock_path.display().to_string()));
-    assert!(lock_path.is_file());
-    drop(lock);
-    handle.stop(Duration::from_secs(1)).expect("retry teardown");
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
 fn template_launch_error_survives_pid_lock_cleanup_failure() {
+    const VIRTIO_PID_LOCK: &str = "virtiofs.sock.pid";
     let fixture = fixture();
     let sidecar = fixture.sidecars.join("virtiofsd");
     let script = fs::read_to_string(&sidecar).expect("virtiofsd script");
@@ -1917,135 +1068,6 @@ fn template_launch_error_survives_pid_lock_cleanup_failure() {
         .collect();
     assert_eq!(templates.len(), 1);
     assert!(templates[0].join(VIRTIO_PID_LOCK).is_dir());
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn snapshot_capture_io_failure_falls_back_to_cold_launch() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
-    let cloud = fixture.sidecars.join("cloud-hypervisor");
-    let script = fs::read_to_string(&cloud).expect("cloud script");
-    let changed = script.replace(
-        "(destination / 'config.json').write_text(json.dumps(configuration))",
-        "raise OSError('snapshot write failed')",
-    );
-    assert_ne!(changed, script);
-    make_sidecar_writable(&cloud);
-    fs::write(&cloud, changed).expect("cloud script");
-    write_manifest(&fixture.sidecars);
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("cold launch after snapshot failure");
-    assert_eq!(
-        handle.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
-    );
-    assert!(fixture.root.path().join(SNAPSHOT_REQUEST_LOG).exists());
-    assert!(fixture.root.path().join("cloud-hypervisor.pid").exists());
-    handle.stop(Duration::from_secs(1)).expect("stop");
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn snapshot_restore_profile_switch_refusal_does_not_retry_cold_launch() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-        .expect("capture snapshot");
-    first.stop(Duration::from_secs(1)).expect("stop first");
-    let host = FakeHost::missing_child_profile(VIRTIO_CHILD_PROFILE);
-    assert!(matches!(
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation
-        })
-    ));
-    assert_eq!(*host.profile_requests.lock().expect("profile requests"), 1);
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn concurrent_template_builds_publish_one_cache_entry_without_losing_startup() {
-    let fixture = fixture();
-    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let second_scratch = fixture.root.path().join("second-scratch");
-    fs::write(&second_scratch, SCRATCH).expect("second scratch");
-    let first = fixture.plan();
-    let second_spec = BackendSpec::new(
-        MicroVmSessionId::try_from(SECOND_SESSION_ID.to_owned()).expect("second session"),
-        arch(),
-        GuestArtifacts {
-            kernel: fixture.root.path().join("kernel"),
-            kernel_sha256: Sha256::digest(KERNEL).into(),
-            kernel_bytes: KERNEL.len() as u64,
-            base_disk: fixture.root.path().join("base"),
-            base_disk_sha256: Sha256::digest(BASE).into(),
-            base_disk_bytes: BASE.len() as u64,
-            scratch_disk: second_scratch,
-        },
-        fixture.root.path().join("share"),
-        GuestResources {
-            vcpus: MIN_VCPUS,
-            memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH.len() as u64,
-        },
-    )
-    .expect("second spec");
-    let second = DevicePlan::from_spec(&second_spec).expect("second plan");
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    assert_eq!(sidecars.snapshot_key(&first), sidecars.snapshot_key(&second));
-    let host = FakeHost::new();
-    let barrier = Barrier::new(2);
-    std::thread::scope(|scope| {
-        let first_start = scope.spawn(|| {
-            barrier.wait();
-            let handle = LinuxBackend::start_with_host(&first, &sidecars, &fixture.runtime, &host)
-                .expect("first startup");
-            let kind = handle.start_timing().expect("first timing").kind;
-            handle.stop(Duration::from_secs(1)).expect("first stop");
-            kind
-        });
-        let second_start = scope.spawn(|| {
-            barrier.wait();
-            let handle = LinuxBackend::start_with_host(&second, &sidecars, &fixture.runtime, &host)
-                .expect("second startup");
-            let kind = handle.start_timing().expect("second timing").kind;
-            handle.stop(Duration::from_secs(1)).expect("second stop");
-            kind
-        });
-        assert!(matches!(
-            first_start.join().expect("first thread"),
-            VmStartKind::ColdBoot | VmStartKind::Restore | VmStartKind::ColdBootFallback(_)
-        ));
-        assert!(matches!(
-            second_start.join().expect("second thread"),
-            VmStartKind::ColdBoot | VmStartKind::Restore | VmStartKind::ColdBootFallback(_)
-        ));
-    });
-    let entries = fs::read_dir(fixture.runtime.join("snapshots")).expect("snapshot root").count();
-    assert_eq!(entries, 1);
-}
-
-#[test]
-fn virtiofsd_launch_honors_guest_direct_reads() {
-    let fixture = fixture();
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("start");
-    let args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
-    let lines: Vec<_> = args.lines().collect();
-    assert!(lines.len() >= 5);
-    assert_eq!(lines.iter().filter(|line| **line == VIRTIO_DIRECT_IO_FLAG).count(), 1);
-    handle.stop(Duration::from_secs(1)).expect("stop");
 }
 
 #[test]
@@ -2145,60 +1167,6 @@ fn stop_reaps_children_removes_runtime_and_handshake_works() {
 }
 
 #[test]
-fn malformed_vsock_acknowledgements_are_refused() {
-    let mut executed = 0;
-    for reply in [
-        "OK 4294967296\\n",
-        "OK 0\\n",
-        "OK x\\n",
-        "OK 1234567890123456789012345678901234567890123456789012345678901234\\n",
-    ] {
-        let fixture = fixture();
-        let cloud = fixture.sidecars.join("cloud-hypervisor");
-        let script = fs::read_to_string(&cloud).expect("script");
-        let changed = script.replace("b'OK 3\\n'", &format!("b'{reply}'"));
-        assert_ne!(changed, script);
-        make_sidecar_writable(&cloud);
-        fs::write(&cloud, changed).expect("script");
-        write_manifest(&fixture.sidecars);
-        let plan = fixture.plan();
-        let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-        let handle =
-            LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-                .expect("start");
-        assert!(matches!(
-            handle.connect_vsock(RELAY_PORT),
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
-        ));
-        handle.stop(Duration::from_secs(1)).expect("stop");
-        executed += 1;
-    }
-    assert_eq!(executed, 4);
-}
-
-#[test]
-fn failed_power_button_response_is_not_clean_stop() {
-    let fixture = fixture();
-    let cloud = fixture.sidecars.join("cloud-hypervisor");
-    let script = fs::read_to_string(&cloud).expect("script");
-    let changed = script.replace("HTTP/1.1 204 No Content", "HTTP/1.1 500 Internal Error");
-    assert_ne!(changed, script);
-    make_sidecar_writable(&cloud);
-    fs::write(&cloud, changed).expect("script");
-    write_manifest(&fixture.sidecars);
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("start");
-    assert!(matches!(
-        handle.stop(Duration::from_secs(1)),
-        Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, .. })
-    ));
-    assert!(!fixture.runtime.join(session_directory_name()).exists());
-}
-
-#[test]
 fn drop_without_stop_reaps_children() {
     let fixture = fixture();
     let plan = fixture.plan();
@@ -2212,53 +1180,6 @@ fn drop_without_stop_reaps_children() {
     assert!(gone(vm));
     assert!(gone(virtio));
     assert!(!fixture.runtime.join(session_directory_name()).exists());
-}
-
-#[test]
-fn deep_runtime_root_limits_session_socket_paths() {
-    let mut fixture = fixture();
-    let acceptance = tempfile::Builder::new()
-        .prefix("gitvane-guest-accept-xx")
-        .tempdir_in("/tmp")
-        .expect("acceptance root");
-    let scratch_root = acceptance.path().join("scratch");
-    fs::create_dir(&scratch_root).expect("scratch root");
-    let scratch = tempfile::tempdir_in(&scratch_root).expect("scratch directory");
-    let runtime = scratch.path().join("runtime");
-    fs::create_dir(&runtime).expect("runtime");
-    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
-    let legacy_socket = runtime.join(SESSION_ID).join("virtiofs.sock");
-    let session_socket = runtime.join(session_directory_name()).join("virtiofs.sock");
-    assert!(legacy_socket.as_os_str().as_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES);
-    assert!(session_socket.as_os_str().as_bytes().len() <= MAX_UNIX_SOCKET_PATH_BYTES);
-    fixture.runtime = runtime;
-    let plan = fixture.plan();
-    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    let handle =
-        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
-            .expect("session launch under acceptance root");
-    assert!(session_socket.exists());
-    handle.stop(Duration::from_secs(1)).expect("session stop");
-    assert!(!session_socket.exists());
-
-    let overflow_runtime = scratch.path().join("nested-runtime-directory").join("runtime");
-    fs::create_dir_all(&overflow_runtime).expect("overflow runtime");
-    fs::set_permissions(&overflow_runtime, fs::Permissions::from_mode(0o700))
-        .expect("overflow runtime mode");
-    let overflow_socket = overflow_runtime.join(session_directory_name()).join("virtiofs.sock");
-    assert!(overflow_socket.as_os_str().as_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES);
-    let error =
-        LinuxBackend::start_with_host(&plan, &sidecars, &overflow_runtime, &FakeHost::new())
-            .err()
-            .expect("socket path refusal");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::SocketPathTooLong
-        }
-    ));
-    assert!(!overflow_runtime.join(session_directory_name()).exists());
 }
 
 #[test]

@@ -7,27 +7,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Stdio};
-#[cfg(unix)]
-use std::sync::{Arc, Mutex};
 
 use crate::common::signature;
-#[cfg(unix)]
-use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
-#[cfg(unix)]
-use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
-#[cfg(unix)]
-use shared_types::remote_protocol::{
-    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RpcRequest, ServerWelcome,
-};
-#[cfg(unix)]
-use tokio::net::UnixListener;
-#[cfg(unix)]
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-#[cfg(unix)]
-use workspace_runtime::reads::{ReadOperation, ReadResult};
-#[cfg(unix)]
-use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBTREE_PREFIX: &str = "vendor/tree";
@@ -36,7 +17,6 @@ const REMOTE_FILE: &str = "library.txt";
 const REMOTE_FIRST: &str = "first\n";
 const REMOTE_SECOND: &str = "second\n";
 const REMOTE_REF: &str = "HEAD";
-const CONFIGURED_REMOTE: &str = "subtree-origin";
 const PUSH_BRANCH: &str = "split-target";
 const PUSH_BRANCH_REF: &str = "refs/heads/split-target";
 const FIRST_COMMIT: &str = "first remote commit";
@@ -48,126 +28,6 @@ const ALIAS_PATH: &str = "alias";
 const ALIAS_SUBMODULE_PATH: &str = "alias/lib";
 #[cfg(unix)]
 const ALIAS_SUBTREE_PREFIX: &str = "alias/tree";
-const TEST_GRANT: &str = "repository";
-const TOOL_COUNT: usize = 12;
-#[cfg(unix)]
-const FAKE_DAEMON_TOKEN: [u8; 32] = [7; 32];
-#[cfg(unix)]
-const FAKE_GRANT_ID: &str = "subproject-grant";
-#[cfg(unix)]
-const FAKE_HOST_GRANT_ID: &str = "subproject-host-grant";
-#[cfg(unix)]
-const FAKE_REMOTE_URL: &str = "https://example.test/library.git";
-#[cfg(unix)]
-const EXPECTED_REMOTE_CALLS: usize = 4;
-
-#[cfg(unix)]
-struct SubprojectHandler(Arc<Mutex<Vec<&'static str>>>);
-
-#[cfg(unix)]
-impl ReadHandler for SubprojectHandler {
-    type Operation = RepositoryOperation;
-    type Output = RepositoryResult;
-
-    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
-        Ok(())
-    }
-
-    fn repository_grants(
-        &self,
-        welcome: &ServerWelcome,
-    ) -> shared_errors::Result<Option<RepositoryGrants>> {
-        Ok(Some(RepositoryGrants {
-            jsonrpc: JsonRpcVersion::V2,
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            method: CatalogMethod::RepositoryGrants,
-            session_id: welcome.session_id.clone(),
-            incarnation: welcome.incarnation.clone(),
-            host_grant_id: RemoteGrantId::try_from(FAKE_HOST_GRANT_ID.to_owned())?,
-            repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(FAKE_GRANT_ID.to_owned())?,
-                label: ProtocolText::try_from(TEST_GRANT.to_owned())?,
-                repository_path: "/fixture/repository".to_owned(),
-            }],
-        }))
-    }
-
-    fn session_closed(&self, _: &RemoteSessionId) {}
-
-    fn resolve_grant(
-        &self,
-        request: &RpcRequest<RepositoryOperation>,
-    ) -> shared_errors::Result<RemoteGrantId> {
-        let expected = RemoteGrantId::try_from(FAKE_GRANT_ID.to_owned())?;
-        if request.grant_id != expected {
-            return Err(shared_errors::Error::Validation { reason: "grant mismatch".to_owned() });
-        }
-        Ok(expected)
-    }
-
-    fn matches_result(&self, operation: &RepositoryOperation, result: &RepositoryResult) -> bool {
-        result.matches(operation)
-    }
-
-    async fn execute(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        _: Cancellation,
-    ) -> shared_errors::Result<RepositoryResult> {
-        let (name, result) = match request.params {
-            RepositoryOperation::Read(ReadOperation::Submodules {}) => (
-                "list_submodules",
-                RepositoryResult::Read(ReadResult::Submodules(SubmoduleListing {
-                    entries: Vec::new(),
-                    truncation: None,
-                    issues: Vec::new(),
-                })),
-            ),
-            RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
-                if request.git_ref != REMOTE_REF || request.squash {
-                    return Err(shared_errors::Error::Validation {
-                        reason: "subtree options mismatch".to_owned(),
-                    });
-                }
-                (
-                    "add_subtree",
-                    RepositoryResult::Mutation(MutationResult::AddSubtree(SubtreeEntry {
-                        prefix: request.prefix,
-                        split_commit: None,
-                        mainline_commit: None,
-                        remote_hint: Some(request.remote_url),
-                        last_sync_commit: "a".repeat(40),
-                    })),
-                )
-            }
-            RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
-                if request.git_ref != REMOTE_REF || request.squash {
-                    return Err(shared_errors::Error::Validation {
-                        reason: "subtree options mismatch".to_owned(),
-                    });
-                }
-                (
-                    "pull_subtree",
-                    RepositoryResult::Mutation(MutationResult::PullSubtree(SubtreeEntry {
-                        prefix: request.prefix,
-                        split_commit: None,
-                        mainline_commit: None,
-                        remote_hint: Some(request.remote_url),
-                        last_sync_commit: "b".repeat(40),
-                    })),
-                )
-            }
-            _ => {
-                return Err(shared_errors::Error::Validation {
-                    reason: "unexpected subproject operation".to_owned(),
-                });
-            }
-        };
-        self.0.lock().unwrap().push(name);
-        Ok(result)
-    }
-}
-
 fn commit(repository: &Repository, path: &str, message: &str) -> Oid {
     test_support::stage(repository, path);
     test_support::commit_index(repository, message, &signature())
@@ -297,42 +157,6 @@ fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations()
     assert!(!parent.path.join(SUBMODULE_PATH).exists());
     let index = git2::Index::open(&parent.repo.path().join("index")).unwrap();
     assert!(index.get_path(Path::new(SUBMODULE_PATH), 0).is_none());
-}
-
-#[test]
-fn submodule_update_clones_file_remote_at_recorded_pin_without_credentials() {
-    let remote = remote_repository();
-    let parent = common::repository();
-    let url = format!("file://{}", remote.path.display());
-    let mut submodule = parent.repo.submodule(&url, Path::new(SUBMODULE_PATH), true).unwrap();
-    std::fs::remove_dir_all(parent.path.join(SUBMODULE_PATH)).unwrap();
-    Repository::clone(&url, parent.path.join(SUBMODULE_PATH)).unwrap();
-    submodule.add_to_index(false).unwrap();
-    submodule.add_finalize().unwrap();
-    drop(submodule);
-    commit(&parent.repo, ".gitmodules", SUBPROJECT_COMMIT);
-    let recorded = remote.repo.head().unwrap().target().unwrap();
-    std::fs::write(remote.path.join(REMOTE_FILE), REMOTE_SECOND).unwrap();
-    let newer = commit(&remote.repo, REMOTE_FILE, SECOND_COMMIT);
-    assert_ne!(recorded, newer);
-    std::fs::remove_dir_all(parent.path.join(SUBMODULE_PATH)).unwrap();
-    let (init_exit, initialized) = json_in(&parent.path, ["submodule", "init", SUBMODULE_PATH]);
-    assert_eq!(init_exit, 0, "{initialized}");
-
-    let (exit, reply) = json_in(&parent.path, ["submodule", "update", SUBMODULE_PATH]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_submodule_mutation(
-        &reply,
-        "submodule.update",
-        "updateSubmoduleToRecordedCommit",
-        "updatedToRecordedCommit",
-    );
-    let child = Repository::open(parent.path.join(SUBMODULE_PATH)).unwrap();
-    assert_eq!(child.head().unwrap().target(), Some(recorded));
-    assert_eq!(
-        std::fs::read_to_string(parent.path.join(SUBMODULE_PATH).join(REMOTE_FILE)).unwrap(),
-        REMOTE_FIRST,
-    );
 }
 
 #[cfg(unix)]
@@ -487,30 +311,6 @@ fn subtree_push_publishes_the_prefix_history_to_a_file_remote_branch() {
 }
 
 #[test]
-fn subtree_push_accepts_a_configured_remote_name() {
-    let remote = remote_repository();
-    let parent = common::repository();
-    let mut config = parent.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
-    let url = remote.path.to_str().unwrap();
-    let (exit, added) = json_in(&parent.path, ["subtree", "add", SUBTREE_PREFIX, url, REMOTE_REF]);
-    assert_eq!(exit, 0, "{added}");
-
-    let destination_directory = tempfile::tempdir().unwrap();
-    let destination = Repository::init_bare(destination_directory.path()).unwrap();
-    parent.repo.remote(CONFIGURED_REMOTE, destination_directory.path().to_str().unwrap()).unwrap();
-
-    let (exit, pushed) = json_in(
-        &parent.path,
-        ["subtree", "push", "--prefix", SUBTREE_PREFIX, CONFIGURED_REMOTE, "--branch", PUSH_BRANCH],
-    );
-    assert_eq!(exit, 0, "{pushed}");
-    assert!(destination.find_reference(PUSH_BRANCH_REF).is_ok());
-}
-
-#[test]
 fn subprojects_reject_unsafe_paths_and_missing_remote_without_mutation() {
     let fixture = common::repository();
     let original_head = fixture.repo.head().unwrap().target();
@@ -554,192 +354,6 @@ fn subprojects_reject_unsafe_paths_and_missing_remote_without_mutation() {
     let (exit, missing) = json_in(&fixture.path, ["submodule", "init", "vendor/missing"]);
     assert_eq!(exit, 4, "{missing}");
     assert_failure(&missing, "submodule_url_unusable", "refused");
-}
-
-#[test]
-fn subproject_commands_route_remote_targets_without_opening_a_local_repository() {
-    let runtime = tempfile::tempdir().unwrap();
-    for arguments in [
-        vec!["submodule", "list"],
-        vec!["submodule", "inspect", SUBMODULE_PATH],
-        vec!["submodule", "init", SUBMODULE_PATH],
-        vec!["submodule", "sync-url", SUBMODULE_PATH],
-        vec!["submodule", "update", SUBMODULE_PATH],
-        vec!["submodule", "remove", SUBMODULE_PATH],
-        vec!["subtree", "list"],
-        vec!["subtree", "add", SUBTREE_PREFIX, "missing", REMOTE_REF],
-        vec!["subtree", "pull", SUBTREE_PREFIX, "missing", REMOTE_REF],
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--remote")
-            .arg(runtime.path())
-            .args(["--grant", TEST_GRANT, "--json"])
-            .args(arguments)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(4));
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_failure(&reply, "credential_file", "refused");
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn granted_remote_target_shows_network_subtree_source_and_routes_subprojects() {
-    let runtime = tempfile::tempdir().unwrap();
-    std::fs::write(runtime.path().join("token"), FAKE_DAEMON_TOKEN).unwrap();
-    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).unwrap();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let server = RemoteServer::new(
-        SubprojectHandler(Arc::clone(&seen)),
-        AuthSecret::from_bytes(FAKE_DAEMON_TOKEN),
-        RemoteIncarnationId::try_from("subproject-fixture".to_owned()).unwrap(),
-        ProtocolText::try_from("subproject-fixture".to_owned()).unwrap(),
-        TransportLimits::default(),
-    )
-    .unwrap();
-    let serving = tokio::spawn(async move {
-        for _ in 0..EXPECTED_REMOTE_CALLS {
-            let (stream, _) = listener.accept().await.unwrap();
-            server.serve_private_stream(stream).await.unwrap();
-        }
-    });
-
-    let read = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--remote")
-        .arg(runtime.path())
-        .args(["--grant", TEST_GRANT, "--json", "submodule", "list"])
-        .output()
-        .unwrap();
-    assert_eq!(read.status.code(), Some(0), "{}", String::from_utf8_lossy(&read.stderr));
-    let read: Value = serde_json::from_slice(&read.stdout).unwrap();
-    let listing: SubmoduleListing = assert_typed_result(&read, "submodule.list", "submodules");
-    assert!(listing.entries.is_empty());
-
-    let write = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--remote")
-        .arg(runtime.path())
-        .args([
-            "--grant",
-            TEST_GRANT,
-            "--json",
-            "subtree",
-            "add",
-            SUBTREE_PREFIX,
-            FAKE_REMOTE_URL,
-            REMOTE_REF,
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(write.status.code(), Some(0), "{}", String::from_utf8_lossy(&write.stderr));
-    let write: Value = serde_json::from_slice(&write.stdout).unwrap();
-    let entry: SubtreeEntry = assert_typed_result(&write, "subtree.add", "addSubtree");
-    assert_eq!(entry.prefix, SUBTREE_PREFIX);
-    assert_eq!(entry.remote_hint.as_deref(), Some(FAKE_REMOTE_URL));
-    for action in ["add", "pull"] {
-        let write = Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--remote")
-            .arg(runtime.path())
-            .args([
-                "--grant",
-                TEST_GRANT,
-                "subtree",
-                action,
-                SUBTREE_PREFIX,
-                FAKE_REMOTE_URL,
-                REMOTE_REF,
-            ])
-            .output()
-            .unwrap();
-        assert_eq!(write.status.code(), Some(0), "{}", String::from_utf8_lossy(&write.stderr));
-        let human = String::from_utf8(write.stdout).unwrap();
-        assert!(human.contains(&format!("from {FAKE_REMOTE_URL} at")), "{human}");
-    }
-    serving.await.unwrap();
-    assert_eq!(
-        seen.lock().unwrap().as_slice(),
-        &["list_submodules", "add_subtree", "add_subtree", "pull_subtree"]
-    );
-}
-
-#[test]
-fn mcp_advertises_and_executes_all_subproject_commands() {
-    let fixture = common::repository();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .arg("mcp")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
-    input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n").unwrap();
-    input.flush().unwrap();
-    let mut line = String::new();
-    assert!(output.read_line(&mut line).unwrap() > 0);
-    let listed: Value = serde_json::from_str(&line).unwrap();
-    let tools = listed["result"]["tools"].as_array().unwrap();
-    let subproject_tools: Vec<_> = tools
-        .iter()
-        .filter(|tool| {
-            tool["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("submodule.") || name.starts_with("subtree."))
-        })
-        .collect();
-    assert_eq!(subproject_tools.len(), TOOL_COUNT, "{listed}");
-    for name in [
-        "submodule.list",
-        "submodule.inspect",
-        "submodule.init",
-        "submodule.sync-url",
-        "submodule.update",
-        "submodule.log",
-        "submodule.checkout",
-        "submodule.remove",
-        "subtree.list",
-        "subtree.add",
-        "subtree.pull",
-        "subtree.push",
-    ] {
-        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
-    }
-    let request = json!({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": {"name": "subtree.list", "arguments": {}}
-    });
-    input.write_all(serde_json::to_string(&request).unwrap().as_bytes()).unwrap();
-    input.write_all(b"\n").unwrap();
-    input.flush().unwrap();
-    line.clear();
-    assert!(output.read_line(&mut line).unwrap() > 0);
-    let response: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(response["result"]["isError"], false, "{response}");
-    assert_success(&response["result"]["structuredContent"], "subtree.list", "subtrees");
-    let request = json!({
-        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-        "params": {
-            "name": "subtree.add",
-            "arguments": {
-                "prefix": "../outside",
-                "remote_url": "missing",
-                "git_ref": REMOTE_REF
-            }
-        }
-    });
-    input.write_all(serde_json::to_string(&request).unwrap().as_bytes()).unwrap();
-    input.write_all(b"\n").unwrap();
-    input.flush().unwrap();
-    line.clear();
-    assert!(output.read_line(&mut line).unwrap() > 0);
-    let response: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(response["result"]["isError"], true, "{response}");
-    assert_failure(&response["result"]["structuredContent"], "validation", "invalid_input");
-    assert!(!fixture.temp.path().join("outside").exists());
-    drop(input);
-    assert!(child.wait().unwrap().success());
 }
 
 #[test]

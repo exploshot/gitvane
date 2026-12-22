@@ -52,10 +52,9 @@ mod worker;
 
 #[cfg(feature = "test-support")]
 pub use bus::fixture::{
-    BusFixture, StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant,
-    StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor,
-    StoredBusThread, StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
-    StoredPoolHistoryRetention,
+    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
+    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
+    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
 };
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
@@ -84,8 +83,6 @@ pub use filter::{
     UnsupportedPredicate, parse_persisted_filter, unsupported_predicate,
     unsupported_predicate_error, validate_supported,
 };
-#[cfg(feature = "test-support")]
-pub use job_budget::OverBudgetJob;
 pub use job_budget::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 pub use limits::{
     DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, LOCAL_PULL_REQUEST_PROJECTION_LIST_LIMIT,
@@ -161,8 +158,6 @@ pub use repositories::pr_query::{
 };
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
-#[cfg(feature = "test-fixtures")]
-pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };

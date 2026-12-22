@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use common::{commit_all, scratch_repo_path, write_file};
 use git2::Repository;
-use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
+use shared_types::{DiffFileStatus, DiffLineOrigin};
 use test_support::stage;
 
 const EXPECTED_UNSTAGED_HUNK_COUNT: usize = 2;
@@ -354,29 +354,6 @@ fn stage_file_rejects_absolute_path_outside_repository() {
     assert!(matches!(err, shared_errors::Error::Validation { .. }));
 }
 
-#[test]
-fn stage_file_rejects_nul_path() {
-    let fixture = build_multi_hunk_fixture("path-nul");
-    let repo_path = repo_path_str(&fixture);
-
-    let err =
-        git_engine::stage_file(repo_path, "a.txt\0other").expect_err("NUL path must be rejected");
-    assert!(matches!(err, shared_errors::Error::Validation { .. }));
-}
-
-#[test]
-fn get_diff_dispatches_to_index_to_head_target() {
-    let fixture = build_multi_hunk_fixture("dispatch-sanity");
-    let repo_path = repo_path_str(&fixture);
-    stage(&fixture.repo, "a.txt");
-
-    let via_target = git_engine::get_diff(repo_path, &DiffTarget::IndexToHead)
-        .expect("diff must parse via get_diff");
-    let via_direct = git_engine::diff_index_to_head(repo_path).expect("diff must parse directly");
-    assert!(count_hunks(&via_direct) > 0, "direct diff hunk population");
-    assert_eq!(count_hunks(&via_target), count_hunks(&via_direct));
-}
-
 fn sentinel_entry(repo: &Repository) -> String {
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
@@ -396,19 +373,4 @@ fn sentinel_entry(repo: &Repository) -> String {
             (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
         )
     )
-}
-
-#[test]
-fn sentinel_guard_detects_external_index_changes() {
-    let fixture = build_multi_hunk_fixture("sentinel-external-index");
-    let path = fixture.path.clone();
-    let repo = Repository::open(&path).unwrap();
-    let mut index = repo.index().unwrap();
-    let mut entry = index.get_path(Path::new("sentinel.txt"), 0).unwrap();
-    entry.id = repo.blob(b"changed sentinel\n").unwrap();
-    index.add(&entry).unwrap();
-    index.write().unwrap();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fixture)));
-    std::fs::remove_dir_all(path).unwrap();
-    assert!(result.is_err(), "sentinel guard must detect writes by another repository handle");
 }

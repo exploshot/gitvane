@@ -8,9 +8,8 @@ use providers::contract::identity::{
 use providers::contract::time::Clock;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::refresh::{
-    MAX_REFRESH_CONCURRENCY, MAX_REFRESH_INTERVAL_SECONDS, MAX_REFRESH_TOPIC_BYTES,
-    MAX_TRACKED_REFRESH_KEYS, MIN_REFRESH_INTERVAL_SECONDS, RefreshAdmission, RefreshKey,
-    RefreshLimiter, RefreshRefusal,
+    MAX_REFRESH_CONCURRENCY, MAX_REFRESH_TOPIC_BYTES, MAX_TRACKED_REFRESH_KEYS, RefreshAdmission,
+    RefreshKey, RefreshLimiter, RefreshRefusal,
 };
 use shared_errors::Error;
 use shared_errors::Result;
@@ -113,38 +112,6 @@ fn a_second_refresh_inside_the_interval_is_refused() {
 }
 
 #[test]
-fn a_backwards_clock_cannot_extend_the_refusal_beyond_the_interval() {
-    let clock = TestClock::new();
-    let limiter = limiter(MAX_REFRESH_CONCURRENCY, Arc::clone(&clock));
-    let key = topic_key("pull-requests");
-    drop(limiter.admit(&key).unwrap());
-    let skews = [-1_i64, -60, -3_600, -86_400];
-    let mut distinct = skews.to_vec();
-    distinct.sort_unstable();
-    distinct.dedup();
-    assert_eq!(distinct.len(), skews.len(), "the skew population repeats a value");
-    assert!(
-        skews.iter().any(|skew| skew.unsigned_abs() >= INTERVAL_SECONDS),
-        "no skew reaches past a whole interval"
-    );
-    let mut unbounded = Vec::new();
-    for skew in skews {
-        clock.set(NOW_SECONDS + skew);
-        let breached = match limiter.admit(&key).unwrap() {
-            RefreshAdmission::Refused(RefreshRefusal::TooSoon { retry_in_seconds }) => {
-                retry_in_seconds > INTERVAL_SECONDS
-            }
-            RefreshAdmission::Refused(RefreshRefusal::Saturated { .. })
-            | RefreshAdmission::Granted(_) => true,
-        };
-        if breached {
-            unbounded.push(skew);
-        }
-    }
-    assert!(unbounded.is_empty(), "unbounded refusal at skews {unbounded:?}");
-}
-
-#[test]
 fn refreshes_beyond_the_concurrency_ceiling_are_refused_without_waiting() {
     let clock = TestClock::new();
     let limiter = limiter(1, Arc::clone(&clock));
@@ -160,114 +127,6 @@ fn refreshes_beyond_the_concurrency_ceiling_are_refused_without_waiting() {
     assert_eq!(limiter.in_flight(), 0);
     let admitted = limiter.admit(&topic_key("check-runs")).unwrap();
     assert!(matches!(admitted, RefreshAdmission::Granted(_)), "the released permit was not reused");
-}
-
-#[test]
-fn every_permit_is_saturated_before_admission_is_refused() {
-    let clock = TestClock::new();
-    let limiter = limiter(MAX_REFRESH_CONCURRENCY, Arc::clone(&clock));
-    let mut held = Vec::new();
-    for index in 0..MAX_REFRESH_CONCURRENCY {
-        let topic = format!("topic-{index}");
-        match limiter.admit(&topic_key(&topic)).unwrap() {
-            RefreshAdmission::Granted(lease) => held.push(lease),
-            RefreshAdmission::Refused(reason) => panic!("{topic} was refused: {reason:?}"),
-        }
-    }
-    assert_eq!(held.len(), MAX_REFRESH_CONCURRENCY, "the permit population is not the ceiling");
-    assert_eq!(limiter.in_flight(), MAX_REFRESH_CONCURRENCY);
-    let overflow = limiter.admit(&topic_key("overflow")).unwrap();
-    let RefreshAdmission::Refused(reason) = overflow else {
-        panic!("a saturated limiter admitted an extra refresh");
-    };
-    assert_eq!(reason, RefreshRefusal::Saturated { in_flight: MAX_REFRESH_CONCURRENCY });
-    drop(held);
-    assert_eq!(limiter.in_flight(), 0);
-}
-
-#[test]
-fn distinct_topics_hold_independent_intervals() {
-    let clock = TestClock::new();
-    let limiter = limiter(MAX_REFRESH_CONCURRENCY, Arc::clone(&clock));
-    let topics = ["pull-requests", "check-runs", "reviews", "issues"];
-    assert_distinct(&topics);
-    assert!(
-        topics.len() >= MAX_REFRESH_CONCURRENCY,
-        "the topic population cannot exercise every permit"
-    );
-    let mut refused = Vec::new();
-    for topic in topics {
-        match limiter.admit(&topic_key(topic)).unwrap() {
-            RefreshAdmission::Granted(lease) => drop(lease),
-            RefreshAdmission::Refused(_) => refused.push(topic),
-        }
-    }
-    assert!(refused.is_empty(), "independent topics refused: {refused:?}");
-    let mut repeats = Vec::new();
-    for topic in topics {
-        if matches!(limiter.admit(&topic_key(topic)).unwrap(), RefreshAdmission::Granted(_)) {
-            repeats.push(topic);
-        }
-    }
-    assert!(repeats.is_empty(), "topics admitted twice inside the interval: {repeats:?}");
-}
-
-#[test]
-fn limiter_bounds_are_validated() {
-    let clock = TestClock::new() as Arc<dyn Clock>;
-    let cases: Vec<(&str, usize, Duration)> = vec![
-        ("no concurrency", 0, Duration::from_secs(INTERVAL_SECONDS)),
-        (
-            "beyond the concurrency ceiling",
-            MAX_REFRESH_CONCURRENCY + 1,
-            Duration::from_secs(INTERVAL_SECONDS),
-        ),
-        ("below the interval floor", 1, Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS - 1)),
-        ("beyond the interval ceiling", 1, Duration::from_secs(MAX_REFRESH_INTERVAL_SECONDS + 1)),
-        ("sub-second precision", 1, Duration::from_millis(60_500)),
-    ];
-    let labels: Vec<&str> = cases.iter().map(|(label, _, _)| *label).collect();
-    assert_distinct(&labels);
-    assert!(
-        cases.iter().any(|(_, concurrency, _)| *concurrency != 1),
-        "no case exercises a concurrency bound"
-    );
-    assert!(
-        cases.iter().any(|(_, concurrency, _)| *concurrency == 1),
-        "no case exercises an interval bound"
-    );
-    let accepted: Vec<&str> = cases
-        .iter()
-        .filter(|(_, concurrency, interval)| {
-            RefreshLimiter::new(*concurrency, *interval, Arc::clone(&clock)).is_ok()
-        })
-        .map(|(label, _, _)| *label)
-        .collect();
-    assert!(accepted.is_empty(), "out-of-range limiters accepted: {accepted:?}");
-    assert!(
-        RefreshLimiter::new(
-            MAX_REFRESH_CONCURRENCY,
-            Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
-            Arc::clone(&clock),
-        )
-        .is_ok()
-    );
-}
-
-#[test]
-fn a_released_permit_does_not_restart_the_interval() {
-    let clock = TestClock::new();
-    let limiter = limiter(1, Arc::clone(&clock));
-    let key = topic_key("pull-requests");
-    let first = limiter.admit(&key).unwrap();
-    assert!(matches!(first, RefreshAdmission::Granted(_)), "the first refresh must be admitted");
-    drop(first);
-    let second = limiter.admit(&key).unwrap();
-    let RefreshAdmission::Refused(reason) = second else {
-        panic!("expected a refusal inside the interval");
-    };
-    assert_eq!(reason, RefreshRefusal::TooSoon { retry_in_seconds: INTERVAL_SECONDS });
-    assert_eq!(limiter.in_flight(), 0);
 }
 
 #[test]

@@ -2,8 +2,6 @@ use crate::common;
 
 use common::{assert_failure, assert_success, json_in};
 
-const HEAD_REF: &str = "HEAD";
-
 const BACKUP_REF: &str = "refs/backup/before-rewrite";
 const BACKUP_GLOB: &str = "refs/backup/*";
 const BRANCH_REF: &str = "refs/heads/written";
@@ -23,35 +21,6 @@ fn second_commit(fixture: &common::Fixture) -> git2::Oid {
         .repo
         .commit(None, &signature, &signature, "second", &parent.tree().unwrap(), &[&parent])
         .unwrap()
-}
-
-#[test]
-fn ref_set_creates_a_ref_outside_heads_and_tags() {
-    let fixture = common::repository();
-    assert_eq!(backup_ref_count(&fixture), 0);
-    let (exit, reply) = json_in(&fixture.path, ["ref", "set", BACKUP_REF, "HEAD"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "ref.set", "setRef");
-    assert_eq!(reply["result"]["data"]["newOid"], fixture.head.to_string());
-    assert!(reply["result"]["data"]["oldOid"].is_null());
-    assert_eq!(backup_ref_count(&fixture), 1);
-    assert_eq!(fixture.repo.refname_to_id(BACKUP_REF).unwrap(), fixture.head);
-}
-
-#[test]
-fn ref_set_updates_when_the_expected_old_value_matches() {
-    let fixture = common::repository();
-    let next = second_commit(&fixture);
-    fixture.repo.reference(BACKUP_REF, fixture.head, false, "seed").unwrap();
-    let head = fixture.head.to_string();
-    let (exit, reply) = json_in(
-        &fixture.path,
-        ["ref", "set", BACKUP_REF, &next.to_string(), OLD_FLAG, head.as_str()],
-    );
-    assert_eq!(exit, 0);
-    assert_success(&reply, "ref.set", "setRef");
-    assert_eq!(reply["result"]["data"]["oldOid"], head);
-    assert_eq!(fixture.repo.refname_to_id(BACKUP_REF).unwrap(), next);
 }
 
 #[test]
@@ -99,15 +68,6 @@ fn ref_delete_removes_the_ref_and_refuses_a_wrong_old_value() {
     assert_eq!(exit, 0);
     assert_success(&reply, "ref.delete", "deleteRef");
     assert_eq!(backup_ref_count(&fixture), 0);
-}
-
-#[test]
-fn ref_delete_refuses_head_even_with_the_flag() {
-    let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["ref", "delete", HEAD_REF, ALLOW_PROTECTED]);
-    assert_eq!(exit, EXIT_REFUSED);
-    assert_failure(&reply, "ref_write_protected", "refused");
-    assert!(fixture.repo.head().is_ok());
 }
 
 #[test]

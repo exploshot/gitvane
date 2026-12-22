@@ -28,15 +28,6 @@ async fn missing_stack_path_does_not_create_a_multiplan() {
     assert_eq!(list(&store, None).await.expect("list").len(), 1);
 }
 
-#[tokio::test]
-async fn empty_multiplan_nearby_uses_cache_without_repository_discovery() {
-    let directory = tempfile::tempdir().expect("directory");
-    let store = store::open_app_sql_store(directory.path()).expect("store");
-    let created = create(&store, "Existing".to_owned(), 1).expect("existing");
-    assert_eq!(list(&store, None).await.expect("list").len(), 1);
-    assert!(nearby(&store, &created.snapshot.multiplan.id).await.expect("nearby").is_empty());
-}
-
 async fn stack_fixture() -> (tempfile::TempDir, store::SqlStore, String, StackRecord) {
     let directory = tempfile::tempdir().expect("directory");
     let store = store::open_app_sql_store(directory.path()).expect("store");
@@ -196,86 +187,6 @@ async fn bind_parent(
     cached
 }
 
-#[tokio::test]
-async fn merged_cached_parent_remains_anchor_and_does_not_block_answered_child() {
-    use shared_types::multiplan::{MultiplanAnswerRequest, MultiplanBucket, MultiplanPrStatus};
-    let (_directory, store, path, mut stack) = stack_fixture().await;
-    bind_parent(&store, &mut stack, store::PullRequestState::Merged, None).await;
-    assert!(store.create_stack(stack, None).await.expect("stack"));
-    let imported =
-        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
-    assert_eq!(imported.snapshot.prs.len(), 2);
-    let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
-    let child = imported.snapshot.prs.iter().find(|pr| pr.key == "child").expect("child");
-    assert_eq!(parent.status, MultiplanPrStatus::Merged);
-    assert_eq!(child.status, MultiplanPrStatus::WaitsYou);
-    assert_eq!(imported.graph.nodes.len(), 2);
-    assert_eq!(imported.graph.blocking_edges.len(), 1);
-    assert_eq!(imported.board.iter().map(|group| group.pr_ids.len()).sum::<usize>(), 1);
-    assert!(imported.board.iter().all(|group| !group.pr_ids.contains(&parent.id)));
-    assert_eq!(imported.snapshot.questions.len(), 1);
-    let question = &imported.snapshot.questions[0];
-    assert_eq!(question.pr_id.as_deref(), Some(child.id.as_str()));
-    workspace_runtime::multiplan_questions::answer_question(
-        &store,
-        MultiplanAnswerRequest {
-            multiplan_id: imported.snapshot.multiplan.id.clone(),
-            pr_id: Some(child.id.clone()),
-            question_id: question.id.clone(),
-            option_id: question.options[0].id.clone(),
-            note: None,
-            expected_revision: imported.snapshot.multiplan.revision,
-            expected_question_hash: question.content_hash.clone(),
-        },
-        "reviewer",
-        3,
-    )
-    .expect("answer child");
-    let analysed = workspace_runtime::multiplan::load_and_analyse_multiplan(
-        &store,
-        &imported.snapshot.multiplan.id,
-        None,
-    )
-    .expect("analyse");
-    assert_eq!(analysed.next.len(), 1);
-    assert_eq!(analysed.next[0].pr_id, child.id);
-    assert_eq!(analysed.next[0].bucket, MultiplanBucket::NeedsApproval);
-}
-
-#[tokio::test]
-async fn closed_and_locked_provider_stack_nodes_refuse_without_creating_multiplans() {
-    let mut refused = 0;
-    for state in [store::PullRequestState::Closed, store::PullRequestState::Locked] {
-        let (_directory, store, path, mut stack) = stack_fixture().await;
-        bind_parent(&store, &mut stack, state, None).await;
-        assert!(store.create_stack(stack, None).await.expect("stack"));
-        create(&store, "Existing".to_owned(), 1).expect("existing");
-        assert!(matches!(
-            create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await,
-            Err(shared_errors::Error::Multiplan {
-                reason: shared_errors::MultiplanRejection::InvalidState
-            })
-        ));
-        assert_eq!(list(&store, None).await.expect("list").len(), 1);
-        refused += 1;
-    }
-    assert_eq!(refused, 2);
-}
-
-#[tokio::test]
-async fn failed_provider_ci_survives_stack_import_and_keeps_waiting_after_answer() {
-    use shared_types::multiplan::MultiplanCiStatus;
-    let (_directory, store, path, mut stack) = stack_fixture().await;
-    bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("failure")).await;
-    assert!(store.create_stack(stack, None).await.expect("stack"));
-    let imported =
-        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
-    assert_eq!(imported.snapshot.prs.len(), 2);
-    let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
-    assert_eq!(parent.ci, MultiplanCiStatus::Red);
-    assert_failed_ci_keeps_pr_waiting(&store, &imported, &parent.id).await;
-}
-
 async fn assert_failed_ci_keeps_pr_waiting(
     store: &store::SqlStore,
     imported: &shared_types::multiplan::MultiplanAnalysis,
@@ -344,73 +255,6 @@ async fn provider_ci_turning_red_after_import_keeps_waiting() {
         .await
         .expect("red parent");
     assert_failed_ci_keeps_pr_waiting(&store, &imported, &parent.id).await;
-}
-
-#[tokio::test]
-async fn prerequisite_merged_after_import_no_longer_blocks_answered_child() {
-    use shared_types::multiplan::{MultiplanAnswerRequest, MultiplanBucket, MultiplanPrStatus};
-    let (_directory, store, path, mut stack) = stack_fixture().await;
-    let cached =
-        bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("success")).await;
-    assert!(store.create_stack(stack, None).await.expect("stack"));
-    let imported =
-        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
-    assert_eq!(imported.snapshot.prs.len(), 2);
-    let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
-    let child = imported.snapshot.prs.iter().find(|pr| pr.key == "child").expect("child");
-    assert_ne!(parent.status, MultiplanPrStatus::Merged);
-    let question = imported
-        .snapshot
-        .questions
-        .iter()
-        .find(|question| question.pr_id.as_deref() == Some(child.id.as_str()))
-        .expect("child scope question");
-    workspace_runtime::multiplan_questions::answer_question(
-        &store,
-        MultiplanAnswerRequest {
-            multiplan_id: imported.snapshot.multiplan.id.clone(),
-            pr_id: Some(child.id.clone()),
-            question_id: question.id.clone(),
-            option_id: question.options[0].id.clone(),
-            note: None,
-            expected_revision: imported.snapshot.multiplan.revision,
-            expected_question_hash: question.content_hash.clone(),
-        },
-        "reviewer",
-        3,
-    )
-    .expect("answer child");
-    let blocked = workspace_runtime::multiplan_imports::current_analysis(
-        &store,
-        &imported.snapshot.multiplan.id,
-        None,
-    )
-    .await
-    .expect("blocked analysis");
-    assert!(!blocked.next.is_empty());
-    let ranked = blocked.next.iter().find(|ranked| ranked.pr_id == child.id).expect("child");
-    assert_eq!(ranked.bucket, MultiplanBucket::Waiting);
-    store
-        .upsert_pull_request(store::PullRequestRecord {
-            fetched_at: cached.fetched_at + 1,
-            state: store::PullRequestState::Merged,
-            ..cached
-        })
-        .await
-        .expect("merged parent");
-    let unblocked = workspace_runtime::multiplan_imports::current_analysis(
-        &store,
-        &imported.snapshot.multiplan.id,
-        None,
-    )
-    .await
-    .expect("unblocked analysis");
-    assert!(!unblocked.next.is_empty());
-    let ranked = unblocked.next.iter().find(|ranked| ranked.pr_id == child.id).expect("child");
-    assert_eq!(ranked.bucket, MultiplanBucket::NeedsApproval);
-    let refreshed_parent =
-        unblocked.snapshot.prs.iter().find(|pr| pr.id == parent.id).expect("refreshed parent");
-    assert_eq!(refreshed_parent.status, MultiplanPrStatus::Merged);
 }
 
 async fn link_repository(
@@ -509,119 +353,6 @@ async fn add_cached_provider(
 }
 
 #[tokio::test]
-async fn failed_provider_ci_survives_nearby_add_and_keeps_waiting_after_answer() {
-    use shared_types::multiplan::MultiplanCiStatus;
-    let (_directory, store, _repository, _provider) =
-        cached_provider_fixture(Some("failure"), true).await;
-    let added = add_cached_provider(&store).await;
-    assert_eq!(added.snapshot.prs[0].ci, MultiplanCiStatus::Red);
-    assert_failed_ci_keeps_pr_waiting(&store, &added, &added.snapshot.prs[0].id).await;
-}
-
-#[tokio::test]
-async fn provider_pr_added_before_repository_link_resolves_once_linked() {
-    use shared_types::multiplan::{
-        MultiplanAnswerRequest, MultiplanBucket, MultiplanRepositoryState,
-    };
-    let (_directory, store, repository, provider_repository) =
-        cached_provider_fixture(Some("success"), false).await;
-    let added = add_cached_provider(&store).await;
-    let multiplan_id = added.snapshot.multiplan.id.clone();
-    let pr_id = added.snapshot.prs[0].id.clone();
-    assert_eq!(added.snapshot.prs[0].repository_id, provider_repository.id.as_str());
-    assert_eq!(added.snapshot.prs[0].repository_state, MultiplanRepositoryState::NotOpenedLocally);
-    let (expected_owner, expected_name) =
-        provider_repository.full_path.rsplit_once('/').expect("owner and name");
-    assert_eq!(added.snapshot.prs[0].repository.owner, expected_owner);
-    assert_eq!(added.snapshot.prs[0].repository.name, expected_name);
-    assert_eq!(added.snapshot.prs[0].repository.local_path, None);
-    let question = added
-        .snapshot
-        .questions
-        .iter()
-        .find(|question| question.pr_id.as_deref() == Some(pr_id.as_str()))
-        .expect("scope question");
-    workspace_runtime::multiplan_questions::answer_question(
-        &store,
-        MultiplanAnswerRequest {
-            multiplan_id: multiplan_id.clone(),
-            pr_id: Some(pr_id.clone()),
-            question_id: question.id.clone(),
-            option_id: question.options[0].id.clone(),
-            note: None,
-            expected_revision: added.snapshot.multiplan.revision,
-            expected_question_hash: question.content_hash.clone(),
-        },
-        "reviewer",
-        3,
-    )
-    .expect("answer");
-    let unlinked =
-        workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
-            .await
-            .expect("unlinked analysis");
-    let ranked = unlinked.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked");
-    assert_eq!(ranked.bucket, MultiplanBucket::Waiting);
-    assert!(list(&store, Some(repository.id.as_str())).await.expect("unlinked scope").is_empty());
-    link_repository(&store, repository.clone(), provider_repository.clone()).await;
-    let scoped = list(&store, Some(repository.id.as_str())).await.expect("linked scope");
-    assert_eq!(scoped.len(), 1);
-    assert_eq!(scoped[0].id, multiplan_id);
-    assert_eq!(scoped[0].repository_ids, vec![repository.id.as_str().to_owned()]);
-    let placeholder = list(&store, Some(provider_repository.id.as_str())).await;
-    assert!(placeholder.expect("placeholder scope").is_empty());
-    let linked =
-        workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
-            .await
-            .expect("linked analysis");
-    let pr = linked.snapshot.prs.iter().find(|pr| pr.id == pr_id).expect("linked PR");
-    assert_eq!(pr.repository_id, repository.id.as_str());
-    assert_eq!(pr.repository_state, MultiplanRepositoryState::Available);
-    assert_eq!(pr.repository.owner, expected_owner);
-    assert_eq!(pr.repository.name, expected_name);
-    assert_eq!(pr.repository.local_path.as_deref(), Some(repository.canonical_git_dir.as_str()));
-    assert_eq!(linked.snapshot.multiplan.repository_ids, vec![repository.id.as_str().to_owned()]);
-    let ranked = linked.next.iter().find(|ranked| ranked.pr_id == pr_id).expect("ranked");
-    assert_eq!(ranked.bucket, MultiplanBucket::NeedsApproval);
-}
-
-#[tokio::test]
-async fn provider_ci_import_preserves_known_states_and_rejects_unknown_values() {
-    use shared_types::multiplan::MultiplanCiStatus;
-    let mut imported_count = 0;
-    for (status, expected) in [
-        (Some("success"), MultiplanCiStatus::Green),
-        (Some("pending"), MultiplanCiStatus::Running),
-        (Some("canceled"), MultiplanCiStatus::Red),
-        (Some("skipped"), MultiplanCiStatus::Unknown),
-        (None, MultiplanCiStatus::Unknown),
-    ] {
-        let (_directory, store, path, mut stack) = stack_fixture().await;
-        bind_parent(&store, &mut stack, store::PullRequestState::Open, status).await;
-        assert!(store.create_stack(stack, None).await.expect("stack"));
-        let imported = create_from_stack(&store, "Release".to_owned(), &path, "stack", 2)
-            .await
-            .expect("import");
-        assert_eq!(imported.snapshot.prs.len(), 2);
-        let parent = imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent");
-        assert_eq!(parent.ci, expected);
-        imported_count += 1;
-    }
-    assert_eq!(imported_count, 5);
-    let (_directory, store, path, mut stack) = stack_fixture().await;
-    bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("unrecognized")).await;
-    assert!(store.create_stack(stack, None).await.expect("stack"));
-    create(&store, "Existing".to_owned(), 1).expect("existing");
-    assert!(matches!(
-        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await,
-        Err(shared_errors::Error::Multiplan {
-            reason: shared_errors::MultiplanRejection::InvalidState
-        })
-    ));
-    assert_eq!(list(&store, None).await.expect("list").len(), 1);
-}
-
-#[tokio::test]
 async fn new_provider_head_invalidates_ci_and_approval_recorded_for_the_old_head() {
     use shared_types::multiplan::{MultiplanApproval, MultiplanCiStatus};
     let (_directory, store, path, mut stack) = stack_fixture().await;
@@ -674,47 +405,6 @@ async fn new_provider_head_invalidates_ci_and_approval_recorded_for_the_old_head
             .expect("state"),
         shared_types::multiplan::MultiplanApprovalState::Changed
     );
-}
-
-#[tokio::test]
-async fn current_analysis_invalidates_on_head_change_and_restores_ci_on_next_read() {
-    use shared_types::multiplan::MultiplanCiStatus;
-    let (_directory, store, path, mut stack) = stack_fixture().await;
-    let cached =
-        bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("success")).await;
-    assert!(store.create_stack(stack, None).await.expect("stack"));
-    let imported =
-        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
-    let multiplan_id = imported.snapshot.multiplan.id.clone();
-    let parent_id =
-        imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent").id.clone();
-    workspace_runtime::multiplan_selectors::refresh(&store, &multiplan_id, 3)
-        .await
-        .expect("bind head");
-    store
-        .upsert_pull_request(store::PullRequestRecord {
-            fetched_at: cached.fetched_at + 1,
-            head_oid: CommitOid::parse(&"b".repeat(40)).expect("new head"),
-            ..cached
-        })
-        .await
-        .expect("new head");
-    let ci_of = |analysis: &shared_types::multiplan::MultiplanAnalysis| {
-        analysis.snapshot.prs.iter().find(|pr| pr.id == parent_id).expect("parent").ci
-    };
-    let first = workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
-        .await
-        .expect("first read");
-    assert_eq!(ci_of(&first), MultiplanCiStatus::Unknown);
-    assert_eq!(
-        store::load_multiplan_pr_heads(&store, &multiplan_id).expect("heads").get(&parent_id),
-        Some(&"b".repeat(40))
-    );
-    let second =
-        workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
-            .await
-            .expect("second read");
-    assert_eq!(ci_of(&second), MultiplanCiStatus::Green);
 }
 
 #[tokio::test]

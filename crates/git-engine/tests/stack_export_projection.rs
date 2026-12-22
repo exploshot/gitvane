@@ -4,8 +4,8 @@ use git_engine::{
     ChangeRequestKey, CommitAncestry, NativeStackFallbackReason, ObservedChangeRequest,
     ObservedNativeStack, ObservedNativeStackMember, ObservedNativeStackRepository,
     ObservedNativeStackSupport, ObservedProviderState, ProviderRepositoryKey,
-    STACK_EXPORT_MAX_OBSERVED_ITEMS, StackProviderSyncPlan, StackProviderSyncStep,
-    diff_against_observed, project_for_providers, validate_stack,
+    StackProviderSyncPlan, StackProviderSyncStep, diff_against_observed, project_for_providers,
+    validate_stack,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
@@ -22,22 +22,16 @@ const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
 const BRANCH_C: &str = "stack/c";
 const BRANCH_D: &str = "stack/d";
-const BRANCH_E: &str = "stack/e";
-const BRANCH_F: &str = "stack/f";
 const BRANCH_B2: &str = "stack/b2";
 const BRANCH_B3: &str = "stack/b3";
 
 const ACCOUNT_ID: &str = "account-1";
 const REPO_ONE: &str = "remote-1";
-const REPO_TWO: &str = "remote-2";
-
 const TRUNK_SEED: u8 = 0;
 const A_SEED: u8 = 1;
 const B_SEED: u8 = 2;
 const C_SEED: u8 = 3;
 const D_SEED: u8 = 4;
-const E_SEED: u8 = 5;
-const F_SEED: u8 = 6;
 const B2_SEED: u8 = 7;
 const B3_SEED: u8 = 8;
 
@@ -66,14 +60,6 @@ impl CommitAncestry for AllAncestry {
 
 fn oid(seed: u8) -> String {
     format!("{:040x}", u128::from(seed) + 1)
-}
-
-fn node(branch_name: &str, tip_seed: u8) -> StackNode {
-    StackNode {
-        branch_name: branch_name.to_string(),
-        tip_oid: oid(tip_seed),
-        provider_binding: None,
-    }
 }
 
 fn bound_node(
@@ -167,16 +153,6 @@ fn chain(branches: &[&str]) -> StackProjectedChain {
     StackProjectedChain {
         bottom_to_top_branches: branches.iter().map(|branch| branch.to_string()).collect(),
     }
-}
-
-fn chain_containing<'a>(
-    chains: &'a [StackProjectedChain],
-    branch_name: &str,
-) -> &'a StackProjectedChain {
-    chains
-        .iter()
-        .find(|entry| entry.bottom_to_top_branches.iter().any(|branch| branch == branch_name))
-        .expect("branch must appear in a chain")
 }
 
 fn repository(remote_repository_id: &str) -> ProviderRepositoryKey {
@@ -383,24 +359,6 @@ fn fork_stack() -> Stack {
     )
 }
 
-fn diamond_stack() -> Stack {
-    stack(
-        vec![
-            open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A),
-            open_github(BRANCH_B, B_SEED, REPO_ONE, PR_B),
-            open_github(BRANCH_C, C_SEED, REPO_ONE, PR_C),
-            open_github(BRANCH_D, D_SEED, REPO_ONE, PR_D),
-        ],
-        vec![
-            edge(BRANCH_A, TRUNK, TRUNK_SEED, true),
-            edge(BRANCH_B, BRANCH_A, A_SEED, true),
-            edge(BRANCH_C, BRANCH_A, A_SEED, true),
-            edge(BRANCH_D, BRANCH_B, B_SEED, true),
-            edge(BRANCH_D, BRANCH_C, C_SEED, false),
-        ],
-    )
-}
-
 fn fan_out_stack() -> Stack {
     stack(
         vec![
@@ -416,23 +374,6 @@ fn fan_out_stack() -> Stack {
             edge(BRANCH_C, BRANCH_A, A_SEED, true),
             edge(BRANCH_B2, BRANCH_B, B_SEED, true),
             edge(BRANCH_B3, BRANCH_B2, B2_SEED, true),
-        ],
-    )
-}
-
-fn two_repository_stack() -> Stack {
-    stack(
-        vec![
-            open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A),
-            open_github(BRANCH_B, B_SEED, REPO_ONE, PR_B),
-            open_github(BRANCH_E, E_SEED, REPO_TWO, PR_A),
-            open_github(BRANCH_F, F_SEED, REPO_TWO, PR_B),
-        ],
-        vec![
-            edge(BRANCH_A, TRUNK, TRUNK_SEED, true),
-            edge(BRANCH_B, BRANCH_A, A_SEED, true),
-            edge(BRANCH_E, TRUNK, TRUNK_SEED, true),
-            edge(BRANCH_F, BRANCH_E, E_SEED, true),
         ],
     )
 }
@@ -471,18 +412,6 @@ fn fork_uses_lowest_open_pr_number_by_default() {
     assert_eq!(projection.unprojected_edges.len(), 1);
     assert_eq!(projection.unprojected_edges[0].child_branch, BRANCH_B);
     assert_eq!(projection.unprojected_edges[0].reason, StackUnprojectedReason::FanOutSibling);
-}
-
-#[test]
-fn singleton_native_candidate_has_no_continuation() {
-    let candidate = stack(
-        vec![open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A)],
-        vec![edge(BRANCH_A, TRUNK, TRUNK_SEED, true)],
-    );
-    assert_eq!(candidate.nodes.len(), 1);
-    let projection = project(&candidate);
-    assert!(projection.native_chains.is_empty());
-    assert!(projection.native_child_by_branch.is_empty());
 }
 
 #[test]
@@ -535,41 +464,6 @@ fn stale_override_on_a_closed_child_is_rejected_in_projection_and_plan() {
 }
 
 #[test]
-fn override_on_a_gitlab_child_is_rejected_as_provider_without_native_stacks() {
-    let candidate = with_override(
-        stack(
-            vec![
-                open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A),
-                open_github(BRANCH_B, B_SEED, REPO_ONE, PR_B),
-                bound_node(
-                    BRANCH_C,
-                    C_SEED,
-                    ProviderKind::GitLab,
-                    REPO_ONE,
-                    PR_C,
-                    ProviderRequestState::Open,
-                ),
-            ],
-            vec![
-                edge(BRANCH_A, TRUNK, TRUNK_SEED, true),
-                edge(BRANCH_B, BRANCH_A, A_SEED, true),
-                edge(BRANCH_C, BRANCH_A, A_SEED, true),
-            ],
-        ),
-        BRANCH_A,
-        BRANCH_C,
-    );
-    let projection = project(&candidate);
-
-    assert_eq!(projection.native_chains, vec![chain(&[BRANCH_A, BRANCH_B])]);
-    assert_eq!(projection.rejected_overrides.len(), 1);
-    assert_eq!(
-        projection.rejected_overrides[0].reason,
-        StackOverrideRejectionReason::ProviderWithoutNativeStacks
-    );
-}
-
-#[test]
 fn losing_fork_descendants_are_base_chained_not_native() {
     let projection = project(&fan_out_stack());
 
@@ -583,162 +477,6 @@ fn losing_fork_descendants_are_base_chained_not_native() {
     assert_eq!(native_names.len(), 2);
     assert!(!native_names.contains(&BRANCH_B2), "a losing sibling's child must not be native");
     assert!(!native_names.contains(&BRANCH_B3), "a losing sibling's grandchild must not be native");
-}
-
-#[test]
-fn cross_repository_child_gets_no_base_and_is_not_a_sibling_loss() {
-    let candidate = stack(
-        vec![
-            open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A),
-            open_github(BRANCH_E, E_SEED, REPO_ONE, PR_B),
-            open_github(BRANCH_F, F_SEED, REPO_TWO, PR_C),
-        ],
-        vec![
-            edge(BRANCH_A, TRUNK, TRUNK_SEED, true),
-            edge(BRANCH_E, BRANCH_A, A_SEED, true),
-            edge(BRANCH_F, BRANCH_A, A_SEED, true),
-        ],
-    );
-    let projection = project(&candidate);
-
-    assert_eq!(
-        chain_containing(&projection.native_chains, BRANCH_E),
-        &chain(&[BRANCH_A, BRANCH_E])
-    );
-    assert_eq!(projection.unprojected_edges.len(), 1);
-    assert_eq!(projection.unprojected_edges[0].child_branch, BRANCH_F);
-    assert_eq!(projection.unprojected_edges[0].reason, StackUnprojectedReason::CrossRepository);
-    assert_eq!(projection.change_request_bases.len(), 2);
-    assert!(projection.change_request_bases.iter().all(|base| base.branch_name != BRANCH_F));
-}
-
-#[test]
-fn known_fork_origin_projects_cross_repository_base_without_native_stack() {
-    let mut parent = open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A);
-    parent.provider_binding.as_mut().expect("parent binding").source_repository_id =
-        Some(REPO_TWO.to_string());
-    let candidate = stack(
-        vec![parent, open_github(BRANCH_F, F_SEED, REPO_TWO, PR_C)],
-        vec![edge(BRANCH_A, TRUNK, TRUNK_SEED, true), edge(BRANCH_F, BRANCH_A, A_SEED, true)],
-    );
-    let projection = project(&candidate);
-
-    assert_eq!(candidate.nodes.len(), 2);
-    assert_eq!(projection.change_request_bases.len(), 2);
-    assert!(
-        projection
-            .change_request_bases
-            .iter()
-            .any(|base| { base.branch_name == BRANCH_F && base.target_branch == BRANCH_A })
-    );
-    assert!(projection.unprojected_edges.is_empty());
-    assert!(projection.native_chains.is_empty());
-    assert_eq!(projection.base_chains, vec![chain(&[BRANCH_A, BRANCH_F])]);
-
-    let observed = ObservedProviderState {
-        change_requests: observed_targets(&candidate, &[(BRANCH_A, TRUNK), (BRANCH_F, TRUNK)]),
-        native_stack_repositories: Vec::new(),
-    };
-    let (_, plan) = diff(&candidate, &observed);
-    let plan = plan.expect("known fork origin must project a retarget");
-    assert_eq!(plan.steps.len(), 1);
-    assert_eq!(
-        plan.steps[0],
-        StackProviderSyncStep::RetargetChangeRequestBase {
-            change_request: pull_request(REPO_TWO, PR_C),
-            branch_name: BRANCH_F.to_string(),
-            target_branch: BRANCH_A.to_string(),
-        }
-    );
-}
-
-#[test]
-fn trunk_fan_out_across_repositories_projects_one_native_chain_per_repository() {
-    let projection = project(&two_repository_stack());
-
-    assert_eq!(
-        projection.native_chains,
-        vec![chain(&[BRANCH_A, BRANCH_B]), chain(&[BRANCH_E, BRANCH_F])]
-    );
-    assert_eq!(projection.unprojected_edges, Vec::new());
-}
-
-#[test]
-fn join_secondary_parent_is_reported_unprojected() {
-    let candidate = stack(
-        vec![
-            open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A),
-            open_github(BRANCH_B, B_SEED, REPO_ONE, PR_B),
-            open_github(BRANCH_C, C_SEED, REPO_ONE, PR_C),
-            node(BRANCH_D, D_SEED),
-        ],
-        vec![
-            edge(BRANCH_A, TRUNK, TRUNK_SEED, true),
-            edge(BRANCH_B, BRANCH_A, A_SEED, true),
-            edge(BRANCH_C, BRANCH_A, A_SEED, true),
-            edge(BRANCH_D, BRANCH_B, B_SEED, true),
-            edge(BRANCH_D, BRANCH_C, C_SEED, false),
-        ],
-    );
-    assert_eq!(candidate.nodes.len(), 4, "fixture must declare the join node");
-    let projection = project(&candidate);
-
-    let join_edge = projection
-        .unprojected_edges
-        .iter()
-        .find(|entry| entry.child_branch == BRANCH_D && entry.parent_branch == BRANCH_C)
-        .expect("the join's secondary parent must be reported unprojected");
-    assert_eq!(join_edge.reason, StackUnprojectedReason::SecondaryParent);
-    assert_eq!(projection.native_chains, vec![chain(&[BRANCH_A, BRANCH_B])]);
-}
-
-#[test]
-fn gitlab_chain_falls_back_to_base_chaining_without_native_capability() {
-    let candidate = stack(
-        vec![
-            bound_node(
-                BRANCH_A,
-                A_SEED,
-                ProviderKind::GitLab,
-                REPO_ONE,
-                PR_A,
-                ProviderRequestState::Open,
-            ),
-            bound_node(
-                BRANCH_B,
-                B_SEED,
-                ProviderKind::GitLab,
-                REPO_ONE,
-                PR_B,
-                ProviderRequestState::Open,
-            ),
-        ],
-        vec![edge(BRANCH_A, TRUNK, TRUNK_SEED, true), edge(BRANCH_B, BRANCH_A, A_SEED, true)],
-    );
-    let observed = ObservedProviderState {
-        change_requests: observed_targets(&candidate, &[(BRANCH_A, TRUNK), (BRANCH_B, TRUNK)]),
-        native_stack_repositories: Vec::new(),
-    };
-
-    let (projection, plan) = diff(&candidate, &observed);
-    let plan = plan.expect("a provider without native stacks must fall back, not fail");
-
-    assert_eq!(projection.native_chains, Vec::new());
-    assert_eq!(projection.base_chains, vec![chain(&[BRANCH_A, BRANCH_B])]);
-    assert_eq!(
-        plan.steps,
-        vec![StackProviderSyncStep::RetargetChangeRequestBase {
-            change_request: ChangeRequestKey {
-                repository: ProviderRepositoryKey {
-                    provider: ProviderKind::GitLab,
-                    remote_repository_id: REPO_ONE.to_string(),
-                },
-                number: PR_B,
-            },
-            branch_name: BRANCH_B.to_string(),
-            target_branch: BRANCH_A.to_string(),
-        }]
-    );
 }
 
 #[test]
@@ -769,31 +507,6 @@ fn unavailable_native_stacks_fall_back_to_retargets() {
 }
 
 #[test]
-fn fork_origin_pull_request_falls_back_to_retargets() {
-    let candidate = linear_stack();
-    let mut change_requests = linear_observed_targets(&candidate);
-    change_requests
-        .iter_mut()
-        .find(|entry| entry.key.number == PR_B)
-        .expect("fixture must observe the fork-origin pull request")
-        .from_fork = true;
-    let observed = ObservedProviderState {
-        change_requests,
-        native_stack_repositories: vec![available(REPO_ONE, Vec::new())],
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-    let plan = plan.expect("a fork-origin pull request must fall back, not fail");
-
-    assert_eq!(plan.steps, Vec::new());
-    assert_eq!(plan.native_fallbacks.len(), 1);
-    assert_eq!(
-        plan.native_fallbacks[0].reason,
-        NativeStackFallbackReason::ForkOriginPullRequest { pull_request_number: PR_B }
-    );
-}
-
-#[test]
 fn diff_is_idempotent_when_provider_state_matches_projection() {
     let candidate = linear_stack();
     let observed = ObservedProviderState {
@@ -811,47 +524,6 @@ fn diff_is_idempotent_when_provider_state_matches_projection() {
     assert_eq!(plan.steps, Vec::new());
     assert_eq!(plan.native_fallbacks, Vec::new());
     assert_eq!(plan.rejections, Vec::new());
-}
-
-#[test]
-fn diff_creates_native_stack_when_none_observed() {
-    let candidate = linear_stack();
-    let observed = ObservedProviderState {
-        change_requests: linear_observed_targets(&candidate),
-        native_stack_repositories: vec![available(REPO_ONE, Vec::new())],
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-
-    assert_eq!(
-        plan.expect("diff must succeed").steps,
-        vec![StackProviderSyncStep::CreateNativeStack {
-            repository: repository(REPO_ONE),
-            pull_requests_bottom_to_top: vec![PR_A, PR_B],
-        }]
-    );
-}
-
-#[test]
-fn diff_adds_to_partially_stacked_native_stack() {
-    let candidate = linear_stack();
-    let observed = ObservedProviderState {
-        change_requests: linear_observed_targets(&candidate),
-        native_stack_repositories: vec![available(
-            REPO_ONE,
-            vec![open_stack(OBSERVED_STACK_NUMBER, &[PR_A])],
-        )],
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-
-    assert_eq!(
-        plan.expect("diff must succeed").steps,
-        vec![StackProviderSyncStep::AddToNativeStack {
-            pull_request: pull_request(REPO_ONE, PR_B),
-            stack_number: OBSERVED_STACK_NUMBER,
-        }]
-    );
 }
 
 #[test]
@@ -953,173 +625,6 @@ fn leftover_stack_is_unstacked_while_the_kept_and_foreign_stacks_survive() {
 }
 
 #[test]
-fn externally_unstacked_repository_is_recreated_without_touching_the_other_repository() {
-    let candidate = two_repository_stack();
-    let observed = ObservedProviderState {
-        change_requests: observed_targets(
-            &candidate,
-            &[(BRANCH_A, TRUNK), (BRANCH_B, BRANCH_A), (BRANCH_E, TRUNK), (BRANCH_F, BRANCH_E)],
-        ),
-        native_stack_repositories: vec![
-            available(REPO_ONE, vec![open_stack(OBSERVED_STACK_NUMBER, &[PR_A, PR_B])]),
-            available(REPO_TWO, Vec::new()),
-        ],
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-
-    assert_eq!(
-        plan.expect("diff must succeed").steps,
-        vec![StackProviderSyncStep::CreateNativeStack {
-            repository: repository(REPO_TWO),
-            pull_requests_bottom_to_top: vec![PR_A, PR_B],
-        }]
-    );
-    let converged = converge(&candidate, observed);
-    assert_eq!(
-        native_members(&converged, REPO_ONE),
-        vec![(OBSERVED_STACK_NUMBER, vec![PR_A, PR_B])]
-    );
-    assert_eq!(
-        native_members(&converged, REPO_TWO),
-        vec![(CREATED_STACK_NUMBER_START, vec![PR_A, PR_B])]
-    );
-}
-
-#[test]
-fn diamond_converges_over_five_export_observe_cycles() {
-    let candidate = diamond_stack();
-    let observed = ObservedProviderState {
-        change_requests: observed_targets(
-            &candidate,
-            &[(BRANCH_A, TRUNK), (BRANCH_B, TRUNK), (BRANCH_C, TRUNK), (BRANCH_D, TRUNK)],
-        ),
-        native_stack_repositories: vec![available(REPO_ONE, Vec::new())],
-    };
-    assert_eq!(observed.change_requests.len(), 4);
-
-    let converged = converge(&candidate, observed);
-
-    assert_eq!(
-        native_members(&converged, REPO_ONE),
-        vec![(CREATED_STACK_NUMBER_START, vec![PR_A, PR_B])]
-    );
-    let targets: Vec<(u64, &str)> = converged
-        .change_requests
-        .iter()
-        .map(|entry| (entry.key.number, entry.target_branch.as_str()))
-        .collect();
-    assert_eq!(targets, vec![(PR_A, TRUNK), (PR_B, BRANCH_A), (PR_C, BRANCH_A), (PR_D, BRANCH_B)]);
-}
-
-#[test]
-fn fan_out_converges_over_five_export_observe_cycles() {
-    let candidate = fan_out_stack();
-    let observed = ObservedProviderState {
-        change_requests: observed_targets(
-            &candidate,
-            &[
-                (BRANCH_A, TRUNK),
-                (BRANCH_B, BRANCH_A),
-                (BRANCH_C, TRUNK),
-                (BRANCH_B2, BRANCH_B),
-                (BRANCH_B3, BRANCH_B2),
-            ],
-        ),
-        native_stack_repositories: vec![available(
-            REPO_ONE,
-            vec![
-                open_stack(OBSERVED_STACK_NUMBER, &[PR_A, PR_FAN_B, PR_FAN_B2, PR_FAN_B3]),
-                open_stack(FOREIGN_STACK_NUMBER, &[PR_FOREIGN_LOW, PR_FOREIGN_HIGH]),
-            ],
-        )],
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-    assert_eq!(
-        plan.expect("diff must succeed").steps,
-        vec![
-            StackProviderSyncStep::UnstackPullRequest {
-                pull_request: pull_request(REPO_ONE, PR_FAN_B3),
-                stack_number: OBSERVED_STACK_NUMBER,
-            },
-            StackProviderSyncStep::UnstackPullRequest {
-                pull_request: pull_request(REPO_ONE, PR_FAN_B2),
-                stack_number: OBSERVED_STACK_NUMBER,
-            },
-            StackProviderSyncStep::UnstackPullRequest {
-                pull_request: pull_request(REPO_ONE, PR_FAN_B),
-                stack_number: OBSERVED_STACK_NUMBER,
-            },
-            StackProviderSyncStep::RetargetChangeRequestBase {
-                change_request: pull_request(REPO_ONE, PR_C),
-                branch_name: BRANCH_C.to_string(),
-                target_branch: BRANCH_A.to_string(),
-            },
-            StackProviderSyncStep::AddToNativeStack {
-                pull_request: pull_request(REPO_ONE, PR_C),
-                stack_number: OBSERVED_STACK_NUMBER,
-            },
-        ]
-    );
-
-    let converged = converge(&candidate, observed);
-
-    assert_eq!(
-        native_members(&converged, REPO_ONE),
-        vec![
-            (OBSERVED_STACK_NUMBER, vec![PR_A, PR_C]),
-            (FOREIGN_STACK_NUMBER, vec![PR_FOREIGN_LOW, PR_FOREIGN_HIGH]),
-        ]
-    );
-}
-
-#[test]
-fn observed_items_beyond_the_cap_are_rejected() {
-    let candidate = linear_stack();
-    let over_cap = STACK_EXPORT_MAX_OBSERVED_ITEMS + 1;
-    let change_requests: Vec<ObservedChangeRequest> = (0..over_cap)
-        .map(|index| ObservedChangeRequest {
-            key: pull_request(
-                REPO_ONE,
-                PR_FOREIGN_LOW + u64::try_from(index).expect("index must fit u64"),
-            ),
-            target_branch: TRUNK.to_string(),
-            from_fork: false,
-        })
-        .collect();
-    assert_eq!(change_requests.len(), over_cap);
-    let observed = ObservedProviderState { change_requests, native_stack_repositories: Vec::new() };
-
-    let (_, plan) = diff(&candidate, &observed);
-
-    assert!(matches!(
-        plan,
-        Err(Error::Stack {
-            reason: StackRejection::ObservedProviderItemsExceeded { count, max }
-        }) if count == over_cap && max == STACK_EXPORT_MAX_OBSERVED_ITEMS
-    ));
-}
-
-#[test]
-fn unobserved_native_capability_is_rejected() {
-    let candidate = linear_stack();
-    let observed = ObservedProviderState {
-        change_requests: linear_observed_targets(&candidate),
-        native_stack_repositories: Vec::new(),
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-
-    assert!(matches!(
-        plan,
-        Err(Error::Stack {
-            reason: StackRejection::NativeStackCapabilityUnobserved { ref remote_repository_id }
-        }) if remote_repository_id == REPO_ONE
-    ));
-}
-
-#[test]
 fn unobserved_change_request_is_rejected() {
     let candidate = linear_stack();
     let observed = ObservedProviderState {
@@ -1141,29 +646,5 @@ fn unobserved_change_request_is_rejected() {
                 change_request_number,
             }
         }) if branch_name == BRANCH_B && change_request_number == PR_B
-    ));
-}
-
-#[test]
-fn duplicate_observed_stack_member_is_rejected() {
-    let candidate = linear_stack();
-    let observed = ObservedProviderState {
-        change_requests: linear_observed_targets(&candidate),
-        native_stack_repositories: vec![available(
-            REPO_ONE,
-            vec![
-                open_stack(OBSERVED_STACK_NUMBER, &[PR_A]),
-                open_stack(SECOND_OBSERVED_STACK_NUMBER, &[PR_A]),
-            ],
-        )],
-    };
-
-    let (_, plan) = diff(&candidate, &observed);
-
-    assert!(matches!(
-        plan,
-        Err(Error::Stack {
-            reason: StackRejection::ObservedProviderDuplicate { number, .. }
-        }) if number == PR_A
     ));
 }

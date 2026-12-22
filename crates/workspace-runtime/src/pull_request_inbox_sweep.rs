@@ -109,40 +109,6 @@ impl PullRequestInboxGate {
         lock
     }
 
-    pub async fn retire_account(&self, connection_id: &str) {
-        let lock = {
-            let accounts = self.accounts.lock().await;
-            accounts.get(connection_id).and_then(Weak::upgrade)
-        };
-        if let Some(lock) = lock {
-            let _held = lock.lock().await;
-            let mut accounts = self.accounts.lock().await;
-            if accounts
-                .get(connection_id)
-                .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&lock)))
-            {
-                if Arc::strong_count(&lock) == 1 {
-                    accounts.remove(connection_id);
-                }
-                self.next_polls.lock().await.remove(connection_id);
-            }
-        } else {
-            let mut accounts = self.accounts.lock().await;
-            if accounts.get(connection_id).and_then(Weak::upgrade).is_none() {
-                accounts.remove(connection_id);
-                self.next_polls.lock().await.remove(connection_id);
-            }
-        }
-    }
-
-    pub async fn account_poll_due(&self, connection_id: &str, now: i64) -> bool {
-        let next_polls = self.next_polls.lock().await;
-        match next_polls.get(connection_id) {
-            Some((next_poll, _)) => now >= *next_poll,
-            None => true,
-        }
-    }
-
     pub async fn schedule_account_poll(&self, connection_id: &str, next_poll: i64, interval: u32) {
         self.next_polls.lock().await.insert(connection_id.to_owned(), (next_poll, Some(interval)));
     }
@@ -189,10 +155,6 @@ impl PullRequestInboxGate {
             earliest = Some(earliest.map_or(remaining, |current: u32| current.min(remaining)));
         }
         Ok(earliest)
-    }
-
-    pub async fn retained_account_count(&self) -> usize {
-        self.accounts.lock().await.len()
     }
 }
 

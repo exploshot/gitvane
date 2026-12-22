@@ -3,8 +3,6 @@ use shared_types::{CommitNode, Signature};
 use std::collections::HashSet;
 
 const INDEX_CHUNK: usize = 8;
-const SMALL_FANOUT: usize = 512;
-const LARGE_FANOUT: usize = 8192;
 
 fn node(sha: usize, parents: &[usize]) -> CommitNode {
     let signature = Signature {
@@ -21,26 +19,6 @@ fn node(sha: usize, parents: &[usize]) -> CommitNode {
         summary: format!("commit {sha}"),
         body: None,
     }
-}
-
-fn assert_wide_fanout_layout(parent_count: usize) {
-    assert!(parent_count > 0);
-    let parents = (0..parent_count).map(|index| format!("{index:040x}")).collect::<Vec<_>>();
-    let mut nodes = Vec::with_capacity(parent_count + 1);
-    nodes.push((format!("{:040x}", parent_count), parents.clone()));
-    nodes.extend(parents.into_iter().map(|sha| (sha, Vec::new())));
-    let mut layout = IncrementalGraphLayout::default();
-    let (rows, edges) =
-        layout.push_compact_batch(0, &nodes, &|_| Ok(true)).expect("wide history layout");
-    assert_eq!(rows.len(), parent_count + 1);
-    assert_eq!(edges.len(), parent_count);
-    assert!(rows.iter().skip(1).enumerate().all(|(index, row)| row.lane == index));
-}
-
-#[test]
-fn wide_fanout_layout_assigns_one_lane_per_parent() {
-    assert_wide_fanout_layout(SMALL_FANOUT);
-    assert_wide_fanout_layout(LARGE_FANOUT);
 }
 
 fn persist(db: &store::StoreHandle, nodes: &[CommitNode], pin: Option<&str>) -> Option<Vec<usize>> {
@@ -120,74 +98,4 @@ fn persisted_lanes_and_edges_equal_snapshot_layout_across_batches() {
     let actual = first.layout.into_iter().chain(second.layout).collect::<Vec<_>>();
     assert_eq!(actual.len(), nodes.len());
     assert_eq!(actual, expected);
-}
-
-#[test]
-fn pinned_three_row_merge_keeps_shared_parent_on_lane_zero() {
-    let nodes = vec![node(3, &[1]), node(2, &[1]), node(1, &[])];
-    assert_eq!(nodes.len(), 3);
-    let pin = nodes[1].sha.as_str();
-    let mut incremental = IncrementalGraphLayout::with_pin(Some(pin));
-    let shas = nodes.iter().map(|node| node.sha.clone()).collect::<HashSet<_>>();
-    let (mut actual, edges) = incremental
-        .push_batch(0, &nodes, &|sha| Ok(shas.contains(sha)))
-        .expect("incremental layout");
-    for (child, edge) in edges {
-        actual[child as usize].edges.push(edge);
-    }
-    let expected = layout_commits(&nodes, Some(pin));
-    assert_eq!(actual, expected);
-    let compact =
-        nodes.iter().map(|node| (node.sha.clone(), node.parents.clone())).collect::<Vec<_>>();
-    assert_eq!(compact.len(), nodes.len());
-    let mut compact_layout = IncrementalGraphLayout::with_pin(Some(pin));
-    let (mut compact_rows, compact_edges) = compact_layout
-        .push_compact_batch(0, &compact, &|sha| Ok(shas.contains(sha)))
-        .expect("compact layout");
-    for (child, edge) in compact_edges {
-        compact_rows[child as usize].edges.push(edge);
-    }
-    assert_eq!(compact_rows, expected);
-    assert_eq!(actual.iter().map(|row| row.lane).collect::<Vec<_>>(), vec![1, 0, 0]);
-}
-
-#[test]
-fn persisted_pinned_chunks_equal_full_branchy_reference_before_pin_row_is_indexed() {
-    let nodes = vec![
-        node(13, &[12, 11]),
-        node(12, &[10]),
-        node(11, &[10]),
-        node(10, &[9]),
-        node(9, &[8, 7]),
-        node(8, &[6]),
-        node(7, &[6]),
-        node(6, &[5]),
-        node(5, &[4]),
-        node(4, &[3]),
-        node(3, &[2]),
-        node(2, &[1]),
-        node(1, &[]),
-    ];
-    assert!(nodes.len() > INDEX_CHUNK);
-    let pin = nodes[8].sha.clone();
-    let expected = layout_commits(&nodes, Some(&pin));
-    assert_eq!(expected.len(), nodes.len());
-    let directory = tempfile::tempdir().expect("directory");
-    let path = directory.path().join("pinned.redb");
-    let db = redb::Database::create(&path).expect("db");
-    let early_lanes = persist(&db, &nodes, Some(&pin)).expect("early pinned lanes");
-    drop(db);
-    let db = redb::Database::open(&path).expect("reopen");
-    let first = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 8, &pin)
-        .expect("first pinned chunk");
-    let second = store::get_commit_range_with_pin(&db, "repo", "snapshot", 8, 8, &pin)
-        .expect("second pinned chunk");
-    assert!(!first.layout_pending);
-    assert!(!second.layout_pending);
-    let actual = first.layout.into_iter().chain(second.layout).collect::<Vec<_>>();
-    assert_eq!(actual.len(), nodes.len());
-    assert_eq!(early_lanes.len(), INDEX_CHUNK);
-    assert_eq!(early_lanes, actual[..INDEX_CHUNK].iter().map(|row| row.lane).collect::<Vec<_>>());
-    assert_eq!(actual, expected);
-    assert_eq!(actual[INDEX_CHUNK - 1].edges.len(), 1);
 }

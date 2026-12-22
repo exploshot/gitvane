@@ -46,7 +46,6 @@ const ONE: usize = 1;
 struct Rewrite<'a> {
     repo: &'a Repository,
     request: &'a PurgeRequest,
-    visit: &'a dyn Fn(ObjectType, Oid),
     regexes: Vec<Regex>,
     objects: HashMap<Oid, (ObjectType, Vec<u8>)>,
     trees: HashMap<(Oid, Vec<u8>), Oid>,
@@ -97,7 +96,7 @@ pub fn purge_history_with_checkpoint(
     environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
 ) -> Result<PurgeReport, Error> {
-    purge_history_inner(path, request, environment, checkpoint, &|| Ok(()), &|_, _| {})
+    purge_history_inner(path, request, environment, checkpoint, &|| Ok(()))
 }
 
 pub fn purge_history_with_publication(
@@ -107,16 +106,7 @@ pub fn purge_history_with_publication(
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
 ) -> Result<PurgeReport, Error> {
-    purge_history_inner(path, request, environment, checkpoint, begin_publication, &|_, _| {})
-}
-
-pub fn purge_history_with_visit_observer(
-    path: &Path,
-    request: &PurgeRequest,
-    environment: GitEnvironmentPolicy,
-    visit: &dyn Fn(ObjectType, Oid),
-) -> Result<PurgeReport, Error> {
-    purge_history_inner(path, request, environment, &|_, _| Ok(()), &|| Ok(()), visit)
+    purge_history_inner(path, request, environment, checkpoint, begin_publication)
 }
 
 fn purge_history_inner(
@@ -125,7 +115,6 @@ fn purge_history_inner(
     environment: GitEnvironmentPolicy,
     checkpoint: &dyn Fn(usize, usize) -> Result<(), Error>,
     begin_publication: &dyn Fn() -> Result<(), Error>,
-    visit: &dyn Fn(ObjectType, Oid),
 ) -> Result<PurgeReport, Error> {
     let repo = opened(path)?;
     validate_request(request)?;
@@ -143,7 +132,6 @@ fn purge_history_inner(
     let mut rewrite = Rewrite {
         repo: &repo,
         request,
-        visit,
         regexes: compiled_regexes(request)?,
         objects: HashMap::new(),
         trees: HashMap::new(),
@@ -1025,7 +1013,6 @@ impl Rewrite<'_> {
         if let Some(found) = self.trees.get(&key) {
             return Ok(*found);
         }
-        (self.visit)(ObjectType::Tree, oid);
         let tree = self.repo.find_tree(oid).map_err(|error| object_error(oid, error))?;
         let mut changed = false;
         let mut entries: Vec<(Vec<u8>, i32, Oid)> = Vec::new();
@@ -1100,7 +1087,6 @@ impl Rewrite<'_> {
         if let Some(next) = self.blobs.get(&oid) {
             return Ok(*next);
         }
-        (self.visit)(ObjectType::Blob, oid);
         let odb = self.repo.odb().map_err(|error| git_err(OPERATION, error))?;
         let object = odb.read(oid).map_err(|error| object_error(oid, error))?;
         let mut bytes = object.data().to_vec();

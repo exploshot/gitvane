@@ -2268,15 +2268,6 @@ pub fn reap_child_for_test(child: Child) -> bool {
     child.is_none() && residue.is_empty()
 }
 
-#[cfg(feature = "test-support")]
-pub fn recover_process_for_test(
-    pid: u32,
-    session: &MicroVmSessionId,
-    deadline: Instant,
-) -> Result<()> {
-    recover_process_until(&process_proof(pid, session)?, session, deadline)
-}
-
 fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
     let identity = crate::process::process_identity_with_executable(pid)
         .map_err(|_| failed(MicroVmStage::Boot, session))?;
@@ -2335,14 +2326,7 @@ pub fn linux_process_exited_for_test(identity: &str, session: &MicroVmSessionId)
 }
 
 fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
-    recover_process_until(proof, session, Instant::now() + FORCED_STOP_TIMEOUT)
-}
-
-fn recover_process_until(
-    proof: &ProcessProof,
-    session: &MicroVmSessionId,
-    deadline: Instant,
-) -> Result<()> {
+    let deadline = Instant::now() + FORCED_STOP_TIMEOUT;
     let failure = || failed(MicroVmStage::Reconcile, session);
     let pid = i32::try_from(proof.pid).map_err(|_| failure())?;
     if pid < MIN_SIGNALABLE_PID || proof.start_ticks == 0 {

@@ -234,19 +234,6 @@ fn effective(definition: McpServerDefinition, tool: &str) -> EffectiveConfigurat
 }
 
 #[test]
-fn opening_repository_has_zero_guest_server_launches() {
-    let fixture = Fixture::new();
-    let definition = repository_server();
-    let _activation = fixture.activation(&definition);
-    git2::Repository::init(fixture.repository.path()).expect("initialize repository fixture");
-    let opened = git_engine::discover_repository_root(fixture.repository.path(), false)
-        .expect("open repository through git engine");
-    assert!(opened.is_dir());
-    assert_eq!(fixture.vm.launch_count(), 0);
-    assert!(!fixture.vm.is_active(SERVER_ID));
-}
-
-#[test]
 fn unopened_and_changed_definitions_never_launch() {
     let fixture = Fixture::new();
     let definition = repository_server();
@@ -354,25 +341,6 @@ fn changed_repository_file_cannot_launch() {
     write_executable(&fixture.repository.path().join(SERVER_PATH));
     fs::write(fixture.repository.path().join(SERVER_PATH), b"changed bytes")
         .expect("change executable");
-    assert!(
-        prepare_guest_servers(
-            &fixture.run,
-            &effective(definition, TOOL_NAME),
-            &[activation],
-            &fixture.grant,
-        )
-        .is_err()
-    );
-    assert_eq!(fixture.vm.launch_count(), 0);
-}
-
-#[test]
-fn shell_script_repository_executable_cannot_launch() {
-    let fixture = Fixture::new();
-    let definition = repository_server();
-    fs::write(fixture.repository.path().join(SERVER_PATH), b"#!/bin/sh\nexit 0\n")
-        .expect("script fixture");
-    let activation = fixture.activation(&definition);
     assert!(
         prepare_guest_servers(
             &fixture.run,

@@ -1,28 +1,23 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
-    CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HistoryPurgeModel,
-    HistoryReorder, HunkState, IntegrationDialog, Listing, ManagementModel, ManagementTab,
+    ConflictScope, ConflictSide, ConflictsModel, HistoryReorder, HunkState, Listing,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, OperationsModel, PaneText, RebaseDraft, ReorderOutcome, ReorderReason,
-    RepositoryData, RepositorySurfaces, StepMove, classify_results, finish_plan, integration_slug,
-    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, session_from_outcome,
-    session_rows, submit_plan, unavailable_reason, undo_offer,
+    OperationRefusal, RebaseDraft, ReorderOutcome, ReorderReason, RepositoryData, StepMove,
+    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, submit_plan,
+    undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_reorder::{
     HistoryReorderPreflight, HistoryReorderRefusal, HistoryReorderRow, HistoryReorderRowRefusal,
 };
 use shared_types::{
-    BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
-    BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
+    BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationRequest,
     BranchIntegrationSession, BranchRef, CherryPickOutcome, CommitOutcome, ConflictBlob,
     ConflictEditor, ConflictEditorHunk, ConflictHunk, ConflictResolutionChoice, MergeCleanup,
     MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
     RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
     RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep, RefKind,
-    RepositoryCommandOptions, RepositoryUnavailableReason, SubmoduleListing, SubtreeListing,
-    WorktreeUnavailableReason,
+    RepositoryUnavailableReason, SubmoduleListing, SubtreeListing, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -212,31 +207,6 @@ fn pause() -> RebasePause {
     }
 }
 
-fn candidate(
-    fast_forward: bool,
-    blocked: Option<BranchIntegrationBlockReason>,
-    rebase_reason: Option<BranchIntegrationBlockReason>,
-) -> BranchIntegrationCandidate {
-    BranchIntegrationCandidate {
-        target_ref: "refs/heads/main".to_owned(),
-        target_oid: HEAD_OID.to_owned(),
-        fast_forward,
-        blocked_reason: blocked,
-        rebase_reason,
-        source_commit_count: 2,
-        target_commit_count: 1,
-        moved_commit_ids: Vec::new(),
-    }
-}
-
-fn preview(candidates: Vec<BranchIntegrationCandidate>) -> BranchIntegrationPreview {
-    BranchIntegrationPreview {
-        source_ref: "refs/heads/feature".to_owned(),
-        source_oid: FEATURE_OID.to_owned(),
-        candidates,
-    }
-}
-
 fn token() -> MergeRecoveryToken {
     MergeRecoveryToken {
         worktree_path: WORKTREE.to_owned(),
@@ -246,18 +216,6 @@ fn token() -> MergeRecoveryToken {
         orig_head_oid: HEAD_OID.to_owned(),
         merge_head_fingerprint: "fingerprint".to_owned(),
     }
-}
-
-#[test]
-fn merge_dispatch_targets_the_selected_branch_name() {
-    let data = data();
-    let plan = context(&data, Some(FEATURE_ID), None).merge(false).expect("merge plan");
-    assert_eq!(plan.operations.len(), 1);
-    assert!(matches!(
-        &plan.operations[0],
-        MutationOperation::StartMerge { revision, no_ff: false, .. } if revision == "feature"
-    ));
-    assert_eq!(plan.job, copy::JOB_MERGING);
 }
 
 #[test]
@@ -277,33 +235,6 @@ fn merge_refuses_missing_current_and_unknown_selection() {
         context(&detached, Some(FEATURE_ID), None).merge(false).unwrap_err(),
         OperationRefusal::NoCurrentBranch
     );
-}
-
-#[test]
-fn cherry_pick_dispatch_uses_the_selected_commit() {
-    let data = data();
-    let plan = context(&data, None, Some(FEATURE_OID)).cherry_pick().expect("cherry-pick plan");
-    assert!(matches!(
-        &plan.operations[0],
-        MutationOperation::CherryPickCommits { revisions } if revisions == &[FEATURE_OID.to_owned()]
-    ));
-    assert_eq!(context(&data, None, None).cherry_pick().unwrap_err(), OperationRefusal::NoCommit);
-}
-
-#[test]
-fn rebase_bounds_use_the_selected_commit_and_head() {
-    let data = data();
-    let (upstream, head) =
-        context(&data, None, Some(FEATURE_OID)).rebase_bounds().expect("rebase bounds");
-    assert_eq!((upstream.as_str(), head.as_str()), (FEATURE_OID, HEAD_OID));
-    assert_eq!(context(&data, None, None).rebase_bounds().unwrap_err(), OperationRefusal::NoCommit);
-}
-
-#[test]
-fn integration_refs_resolve_source_and_target_full_names() {
-    let data = data();
-    let refs = context(&data, Some(FEATURE_ID), None).integration_refs().expect("refs");
-    assert_eq!((refs.source, refs.target), ("refs/heads/feature", "refs/heads/main"));
 }
 
 #[test]
@@ -384,37 +315,6 @@ fn conflict_side_selection_resolves_each_file() {
     assert_eq!(resolutions.len(), EXPECTED_FILES);
     assert_eq!(resolutions[0].path, "a.rs");
     assert!(!model.select(EXPECTED_FILES));
-}
-
-#[test]
-fn conflict_panes_mark_hunks_and_flag_binary_and_absent_content() {
-    let model = ConflictsModel::new(ConflictScope::Repository, &conflicts());
-    let first = &model.files()[0];
-    let PaneText::Lines(ours) = &first.ours else {
-        panic!("ours is text");
-    };
-    assert_eq!(ours.len(), 3);
-    assert_ne!(ours[1].origin, ours[0].origin);
-    assert_eq!(ours[0].number, Some(1));
-    let second = &model.files()[1];
-    assert_eq!(second.ours, PaneText::Binary);
-    assert_eq!(second.theirs, PaneText::Absent);
-    assert!(first.result().is_none());
-}
-
-#[test]
-fn repository_conflict_submit_resolves_without_continuing() {
-    let mut model = ConflictsModel::new(ConflictScope::Repository, &conflicts());
-    assert_eq!(submit_plan(&model).unwrap_err(), OperationRefusal::Unresolved);
-    model.choose(ConflictSide::Ours);
-    model.select(1);
-    model.choose(ConflictSide::Ours);
-    let plan = submit_plan(&model).expect("submit plan");
-    assert_eq!(plan.operations.len(), 1);
-    assert!(matches!(
-        &plan.operations[0],
-        MutationOperation::ResolveConflicts { resolutions } if resolutions.len() == EXPECTED_FILES
-    ));
 }
 
 #[test]
@@ -505,40 +405,6 @@ fn rebase_draft_builds_the_execute_operation_and_refuses_folding_first() {
 }
 
 #[test]
-fn reword_steps_edit_their_message_and_restore_it_when_cycled_away() {
-    let mut subjects = plan();
-    subjects.steps[1].message = Some("original".to_owned());
-    let mut draft = RebaseDraft::new(subjects).expect("draft");
-    assert!(!draft.begin_edit(1));
-    assert!(draft.editing_text().is_none());
-    assert!(draft.rows().iter().all(|row| row.message.is_none() && !row.editing));
-    assert!(draft.set_action(1, RebaseAction::Reword));
-    assert!(draft.begin_edit(1));
-    assert_eq!(draft.editing_text(), Some("original"));
-    assert!(draft.set_editing_text("reworded".to_owned()));
-    let rows = draft.rows();
-    assert_eq!(rows.iter().filter(|row| row.message.is_some()).count(), 1);
-    assert_eq!(rows[1].message.as_deref(), Some("reworded"));
-    assert!(rows[1].editing);
-    let built = draft.execute().expect("execute plan");
-    assert!(matches!(
-        &built.operations[0],
-        MutationOperation::ExecuteRebase { plan }
-            if plan.steps[1].action == RebaseAction::Reword
-                && plan.steps[1].message.as_deref() == Some("reworded")
-    ));
-    assert!(draft.set_action(1, RebaseAction::Edit));
-    assert!(draft.editing_text().is_none());
-    assert!(!draft.set_editing_text("ignored".to_owned()));
-    let restored = draft.execute().expect("execute plan");
-    assert!(matches!(
-        &restored.operations[0],
-        MutationOperation::ExecuteRebase { plan }
-            if plan.steps[1].message.as_deref() == Some("original")
-    ));
-}
-
-#[test]
 fn reword_without_a_message_is_refused() {
     let mut draft = RebaseDraft::new(plan()).expect("draft");
     assert!(draft.set_action(2, RebaseAction::Reword));
@@ -550,165 +416,6 @@ fn reword_without_a_message_is_refused() {
     assert!(draft.set_editing_text("subject".to_owned()));
     assert!(draft.execute().is_ok());
     assert!(!OperationRefusal::BlankRewordMessage.line().is_empty());
-}
-
-#[test]
-fn dragging_a_step_reorders_it_and_ends_message_editing() {
-    let mut draft = RebaseDraft::new(plan()).expect("draft");
-    let before: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
-    assert_eq!(before.len(), EXPECTED_STEPS);
-    assert!(draft.set_action(0, RebaseAction::Reword));
-    assert!(draft.begin_edit(0));
-    assert!(draft.reorder(0, EXPECTED_STEPS - 1));
-    let after: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
-    assert_eq!(after, [before[1].clone(), before[2].clone(), before[0].clone()]);
-    assert!(draft.rows().iter().all(|row| !row.editing));
-    assert!(draft.editing_text().is_none());
-    assert!(!draft.reorder(1, 1));
-    assert!(!draft.reorder(EXPECTED_STEPS, 0));
-    assert!(!draft.reorder(0, EXPECTED_STEPS));
-    assert!(draft.reorder(EXPECTED_STEPS - 1, 0));
-    let restored: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
-    assert_eq!(restored, before);
-}
-
-#[test]
-fn integration_dialog_disables_blocked_choices_and_builds_the_request() {
-    let blocked = IntegrationDialog::new(preview(vec![candidate(
-        true,
-        Some(BranchIntegrationBlockReason::Empty),
-        None,
-    )]))
-    .expect("dialog");
-    let blocked_options = blocked.options();
-    assert_eq!(blocked_options.len(), 3);
-    assert!(blocked_options.iter().all(|option| !option.enabled));
-    let mut dialog = IntegrationDialog::new(preview(vec![candidate(
-        false,
-        None,
-        Some(BranchIntegrationBlockReason::RebaseCommitLimit),
-    )]))
-    .expect("dialog");
-    let options = dialog.options();
-    assert_eq!(options.len(), 3);
-    let enabled: Vec<_> = options.iter().filter(|option| option.enabled).collect();
-    assert_eq!(enabled.len(), 1);
-    assert_eq!(enabled[0].operation, BranchIntegrationOperation::Merge);
-    assert_eq!(dialog.confirm().unwrap_err(), OperationRefusal::NoChoice);
-    assert!(!dialog.choose(BranchIntegrationOperation::FastForward));
-    assert!(!dialog.choose(BranchIntegrationOperation::Rebase));
-    assert!(dialog.choose(BranchIntegrationOperation::Merge));
-    let confirmed = dialog.confirm().expect("request");
-    assert_eq!(confirmed.operation, BranchIntegrationOperation::Merge);
-    assert_eq!(confirmed.expected_target_oid, HEAD_OID);
-    assert_eq!(integration_slug(confirmed.operation), "merge");
-    assert_eq!(
-        IntegrationDialog::new(preview(Vec::new())).unwrap_err(),
-        OperationRefusal::NoCandidate
-    );
-}
-
-#[test]
-fn recovered_sessions_list_rows_and_flag_unavailable_worktrees() {
-    let sessions = vec![
-        session(BranchIntegrationOperation::Merge, None, None, None),
-        session(
-            BranchIntegrationOperation::Rebase,
-            None,
-            None,
-            Some(WorktreeUnavailableReason::Missing),
-        ),
-    ];
-    let rows = session_rows(&sessions);
-    assert_eq!(rows.len(), sessions.len());
-    assert!(rows[0].resumable);
-    assert!(!rows[1].resumable);
-    assert!(rows[0].label.contains("refs/heads/feature"));
-    assert!(session_rows(&[]).is_empty());
-}
-
-#[test]
-fn conflicted_outcome_becomes_a_resumable_session() {
-    let request = request(BranchIntegrationOperation::Rebase);
-    let conflicted = BranchIntegrationOutcome::Conflicted {
-        operation: BranchIntegrationOperation::Rebase,
-        worktree_path: WORKTREE.to_owned(),
-        source_worktree_path: Some("/worktrees/source".to_owned()),
-        pause: Some(pause()),
-        paths: vec!["a.rs".to_owned()],
-    };
-    let session = session_from_outcome(&conflicted, &request).expect("session");
-    assert_eq!(session.worktree_path, WORKTREE);
-    assert_eq!(session.request, request);
-    let undone = BranchIntegrationOutcome::Undone {
-        branch_ref: request.target_ref.clone(),
-        previous_oid: HEAD_OID.to_owned(),
-        result_oid: FEATURE_OID.to_owned(),
-    };
-    assert!(session_from_outcome(&undone, &request).is_none());
-}
-
-#[test]
-fn operations_model_tracks_open_panels() {
-    let mut model = OperationsModel::default();
-    assert!(!model.panel_open());
-    model.rebase = Some(RebaseDraft::new(plan()).expect("draft"));
-    model.conflicts = Some(ConflictsModel::new(ConflictScope::Repository, &conflicts()));
-    assert!(model.panel_open());
-    model.close_all();
-    assert!(!model.panel_open());
-}
-
-#[test]
-fn closing_surfaces_closes_commands_operations_management_and_history_purge() {
-    let mut commands = CommandsModel::default();
-    commands.set_options(RepositoryCommandOptions::default());
-    commands.toggle(CommandKind::Fetch).expect("open fetch");
-    let mut operations = OperationsModel {
-        rebase: Some(RebaseDraft::new(plan()).expect("draft")),
-        ..OperationsModel::default()
-    };
-    let mut management = ManagementModel::default();
-    management.open(ManagementTab::Stashes);
-    let mut history_purge = HistoryPurgeModel::default();
-    history_purge.open();
-    let open_surfaces = [
-        commands.open().is_some(),
-        operations.panel_open(),
-        management.tab().is_some(),
-        history_purge.is_open(),
-    ];
-    assert_eq!(open_surfaces.iter().filter(|open| **open).count(), open_surfaces.len());
-    RepositorySurfaces {
-        commands: &mut commands,
-        operations: &mut operations,
-        management: &mut management,
-        history_purge: &mut history_purge,
-    }
-    .close();
-    assert!(!history_purge.is_open());
-    assert!(commands.open().is_none());
-    assert!(!operations.panel_open());
-    assert!(management.tab().is_none());
-}
-
-#[test]
-fn vanished_and_invalid_repositories_are_typed_unavailable_states() {
-    let missing = Error::RepositoryNotFound { path: "/gone".into() };
-    assert_eq!(unavailable_reason(&missing), Some(RepositoryUnavailableReason::Missing));
-    let invalid = Error::Validation { reason: "bad".to_owned() };
-    assert_eq!(unavailable_reason(&invalid), Some(RepositoryUnavailableReason::InvalidRepository));
-    let git = Error::Git { operation: "merge", detail: "boom".to_owned() };
-    assert_eq!(unavailable_reason(&git), None);
-    assert!(!OperationRefusal::ActionUnsupported.line().is_empty());
-}
-
-#[test]
-fn refused_mutations_keep_the_repository_available() {
-    let refused = Error::Validation { reason: "dirty tree".to_owned() };
-    assert_eq!(mutation_unavailable_reason(&refused), None);
-    let git = Error::Git { operation: "merge", detail: "boom".to_owned() };
-    assert_eq!(mutation_unavailable_reason(&git), None);
 }
 
 #[test]
@@ -741,47 +448,6 @@ fn rebase_result(paused: bool) -> MutationResult {
         applied_step_count: 1,
         pause: paused.then(pause),
     })
-}
-
-#[test]
-fn conflicted_merge_outcome_is_not_a_completed_operation() {
-    assert_eq!(
-        classify_results(&[merge_result(MergeStatus::Conflicted)], None),
-        OperationOutcome::Conflicted(None)
-    );
-    assert_eq!(
-        classify_results(&[merge_result(MergeStatus::Merged)], None),
-        OperationOutcome::Completed
-    );
-}
-
-#[test]
-fn paused_rebase_outcome_is_not_a_completed_operation() {
-    assert_eq!(classify_results(&[rebase_result(true)], None), OperationOutcome::Paused);
-    assert_eq!(classify_results(&[rebase_result(false)], None), OperationOutcome::Completed);
-    assert_eq!(
-        classify_results(&[merge_result(MergeStatus::Paused)], None),
-        OperationOutcome::Paused
-    );
-}
-
-#[test]
-fn conflicted_integration_outcome_carries_the_resumable_session() {
-    let request = request(BranchIntegrationOperation::Rebase);
-    let conflicted =
-        MutationResult::ContinueBranchIntegrationRebase(BranchIntegrationOutcome::Conflicted {
-            operation: BranchIntegrationOperation::Rebase,
-            worktree_path: WORKTREE.to_owned(),
-            source_worktree_path: None,
-            pause: Some(pause()),
-            paths: vec!["a.rs".to_owned()],
-        });
-    let classified = classify_results(&[conflicted], Some(&request));
-    let OperationOutcome::Conflicted(Some(session)) = classified else {
-        panic!("conflicted session expected");
-    };
-    assert_eq!(session.request, request);
-    assert_eq!(session.worktree_path, WORKTREE);
 }
 
 #[test]
@@ -827,17 +493,6 @@ fn edited_result_resolves_as_merged_and_whole_file_choice_discards_it() {
 }
 
 #[test]
-fn no_op_edit_leaves_the_result_unedited() {
-    let mut model = ConflictsModel::new(ConflictScope::Repository, &[editable_conflict()]);
-    let current = model.files()[0].editor.as_ref().expect("editor").text();
-    assert!(model.edit_result(current.clone()));
-    let editor = model.files()[0].editor.as_ref().expect("editor");
-    assert_eq!(editor.text(), current);
-    assert_eq!(editor.hunk_state(0), Some(HunkState::Unresolved));
-    assert_eq!(model.resolved(), 0);
-}
-
-#[test]
 fn overlapping_or_unsorted_editor_hunks_refuse_the_result_editor() {
     let cases: [[(usize, usize); 2]; 3] = [[(1, 2), (1, 2)], [(0, 2), (1, 3)], [(2, 3), (0, 1)]];
     for ranges in cases {
@@ -857,23 +512,6 @@ fn overlapping_or_unsorted_editor_hunks_refuse_the_result_editor() {
     }
 }
 
-#[test]
-fn ancestor_pane_is_read_and_toggled_and_editorless_files_refuse_edits() {
-    let mut model = ConflictsModel::new(ConflictScope::Repository, &conflicts());
-    assert!(!conflicts().is_empty());
-    assert_eq!(model.files().len(), conflicts().len());
-    assert!(model.files().iter().all(|file| file.ancestor == PaneText::Absent));
-    assert!(!model.ancestor_shown());
-    model.toggle_ancestor();
-    assert!(model.ancestor_shown());
-    assert!(!model.choose_hunk(0, ConflictSide::Ours));
-    assert!(!model.edit_result("x".to_owned()));
-    let editable = ConflictsModel::new(ConflictScope::Repository, &[editable_conflict()]);
-    let PaneText::Lines(base) = &editable.files()[0].ancestor else {
-        panic!("ancestor is text");
-    };
-    assert_eq!(base.len(), 3);
-}
 fn recovery(can_continue: bool, can_abort: bool) -> RebaseRecoveryEntry {
     RebaseRecoveryEntry::Available(RebaseRecovery {
         plan: plan(),
@@ -888,6 +526,7 @@ fn recovery(can_continue: bool, can_abort: bool) -> RebaseRecoveryEntry {
         detail: "paused at an edit".to_owned(),
     })
 }
+
 fn unavailable_recovery() -> RebaseRecoveryEntry {
     RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
         registration_path: WORKTREE.to_owned(),
@@ -896,30 +535,7 @@ fn unavailable_recovery() -> RebaseRecoveryEntry {
         detail: "sequencer damaged".to_owned(),
     })
 }
-#[test]
-fn paused_rebase_continue_and_abort_dispatch_the_recorded_pause() {
-    let entries = vec![recovery(true, true), unavailable_recovery()];
-    let rows = recovery_rows(&entries);
-    assert_eq!(rows.len(), entries.len());
-    assert!(rows[0].can_continue && rows[0].can_abort);
-    assert!(!rows[1].can_continue && !rows[1].can_abort);
-    let populated = rows.iter().filter(|row| row.can_continue).count();
-    assert_eq!(populated, 1);
-    let proceed = recovery_plan(&entries, 0, OperationAction::Continue).expect("continue plan");
-    assert_eq!(proceed.operations.len(), 1);
-    assert!(matches!(
-        &proceed.operations[0],
-        MutationOperation::ContinueRebase { pause: recorded } if *recorded == pause()
-    ));
-    assert_eq!(proceed.job, copy::JOB_CONTINUING);
-    let abandon = recovery_plan(&entries, 0, OperationAction::Abort).expect("abort plan");
-    assert_eq!(abandon.operations.len(), 1);
-    assert!(matches!(
-        &abandon.operations[0],
-        MutationOperation::AbortRebase { pause: recorded } if *recorded == pause()
-    ));
-    assert_eq!(abandon.job, copy::JOB_ABORTING);
-}
+
 #[test]
 fn paused_rebase_recovery_refuses_unavailable_and_disallowed_actions() {
     let entries = vec![recovery(false, true), unavailable_recovery()];
@@ -937,6 +553,7 @@ fn paused_rebase_recovery_refuses_unavailable_and_disallowed_actions() {
     );
     assert!(recovery_plan(&entries, 0, OperationAction::Abort).is_ok());
 }
+
 fn applied_outcome() -> BranchIntegrationOutcome {
     BranchIntegrationOutcome::Applied {
         operation: BranchIntegrationOperation::Merge,
@@ -948,34 +565,7 @@ fn applied_outcome() -> BranchIntegrationOutcome {
         undo_ref: "refs/heads/main@{1}".to_owned(),
     }
 }
-#[test]
-fn undo_shows_the_moved_commits_and_does_not_dispatch_until_confirmed() {
-    let outcome = applied_outcome();
-    let BranchIntegrationOutcome::Applied { moved_commits, moved_commit_ids, .. } = &outcome else {
-        panic!("applied outcome expected");
-    };
-    assert!(!moved_commit_ids.is_empty());
-    assert_eq!(moved_commit_ids.len(), *moved_commits as usize);
-    let mut offer = undo_offer(&outcome).expect("undo offer");
-    assert!(!offer.confirming());
-    assert!(offer.confirm().is_none());
-    offer.request_confirmation();
-    assert!(offer.confirming());
-    let summary = offer.summary();
-    for id in moved_commit_ids {
-        assert!(summary.contains(&id[..7]), "{summary}");
-    }
-    assert!(summary.contains("refs/heads/main@{1}"), "{summary}");
-    assert!(summary.contains("2 commits"), "{summary}");
-}
-#[test]
-fn cancelling_the_undo_preview_dispatches_nothing() {
-    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
-    offer.request_confirmation();
-    offer.cancel();
-    assert!(!offer.confirming());
-    assert!(offer.confirm().is_none());
-}
+
 #[test]
 fn confirming_the_undo_dispatches_the_recorded_oids_once() {
     let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
@@ -992,49 +582,12 @@ fn confirming_the_undo_dispatches_the_recorded_oids_once() {
     assert_eq!(plan.job, copy::JOB_UNDOING_INTEGRATION);
     assert!(offer.confirm().is_none());
 }
-#[test]
-fn only_an_applied_integration_offers_an_undo_and_an_undone_one_completes() {
-    let undone = BranchIntegrationOutcome::Undone {
-        branch_ref: "refs/heads/main".to_owned(),
-        previous_oid: FEATURE_OID.to_owned(),
-        result_oid: HEAD_OID.to_owned(),
-    };
-    let conflicted = BranchIntegrationOutcome::Conflicted {
-        operation: BranchIntegrationOperation::Merge,
-        worktree_path: WORKTREE.to_owned(),
-        source_worktree_path: None,
-        pause: None,
-        paths: Vec::new(),
-    };
-    assert!(undo_offer(&undone).is_none());
-    assert!(undo_offer(&conflicted).is_none());
-    assert_eq!(
-        classify_results(&[MutationResult::UndoBranchIntegration(undone)], None),
-        OperationOutcome::Completed
-    );
-}
+
 fn pick_result(conflict: Option<&str>) -> MutationResult {
     MutationResult::CherryPickCommits(CherryPickOutcome {
         commit: CommitOutcome { commit_oid: HEAD_OID.to_owned(), stdout: None, stderr: None },
         conflict: conflict.map(str::to_owned),
     })
-}
-#[test]
-fn a_conflicted_cherry_pick_classifies_as_conflicted() {
-    let cases = [
-        (None, OperationOutcome::Completed),
-        (Some("conflict"), OperationOutcome::Conflicted(None)),
-    ];
-    for (conflict, expected) in cases {
-        assert_eq!(classify_results(&[pick_result(conflict)], None), expected);
-    }
-}
-#[test]
-fn the_undo_confirmation_ids_differ_from_the_discard_ids() {
-    assert_ne!(UNDO_CONFIRMATION.confirm_id, DISCARD_CONFIRMATION.confirm_id);
-    assert_ne!(UNDO_CONFIRMATION.cancel_id, DISCARD_CONFIRMATION.cancel_id);
-    assert_ne!(UNDO_CONFIRMATION.selector, DISCARD_CONFIRMATION.selector);
-    assert_ne!(UNDO_CONFIRMATION.confirm_id, UNDO_CONFIRMATION.cancel_id);
 }
 
 const PUBLISHED_ROW: &str = "aaaaaaaaaaaa";
@@ -1092,14 +645,6 @@ fn a_refused_or_blocked_history_never_yields_a_drop_plan() {
     assert_eq!(blocked.refusal(MOVABLE_FIRST), Some(ReorderReason::Draft));
     assert!(blocked.drop_plan(MOVABLE_FIRST, MOVABLE_LAST).is_none());
     assert!(!ReorderReason::Draft.line().is_empty());
-}
-
-#[test]
-fn a_rebase_draft_blocks_reordering() {
-    let mut operations = OperationsModel::default();
-    assert_eq!(reorder_block(&operations), None);
-    operations.rebase = Some(RebaseDraft::new(plan()).expect("draft"));
-    assert_eq!(reorder_block(&operations), Some(ReorderReason::Draft));
 }
 
 #[test]

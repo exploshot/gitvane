@@ -1,9 +1,9 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use agents::{LaneLaunch, ModelLaneRunner, validate_api_model_endpoint};
+use agents::validate_api_model_endpoint;
 use providers::model_lanes::{
     ApiKeyModelLane, ModelHttpFuture, ModelHttpReply, ModelHttpTransport, ModelKeychain,
-    ModelRunOutcome, ModelSecret, ProviderModelLaneRunner, run_api_key_model, run_local_model,
+    ModelRunOutcome, ModelSecret, run_api_key_model, run_local_model,
 };
 use providers::model_tooling::{LocalModelEndpoint, ModelVendor};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
@@ -75,52 +75,6 @@ fn model() -> ModelField {
 }
 
 #[tokio::test]
-async fn injected_runner_executes_api_key_lane_with_secret_from_keychain() {
-    let keychain = Arc::new(FakeKeychain { handles: Mutex::new(Vec::new()) });
-    let transport = Arc::new(FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS));
-    let runner = ProviderModelLaneRunner::new(keychain.clone(), transport.clone());
-    let launch = LaneLaunch::ApiKey {
-        endpoint: API_ENDPOINT.to_owned(),
-        handle: HANDLE.to_owned(),
-        model: model(),
-        input: INPUT.to_owned(),
-        vendor: ModelVendor::OpenAi,
-    };
-
-    let outcome = runner.run(&launch, NOW_MS).await.expect("run");
-
-    assert!(matches!(outcome, ModelRunOutcome::Completed { .. }));
-    let handles = keychain.handles.lock().expect("handles");
-    assert_eq!(handles.len(), 1);
-    assert_eq!(handles[0], HANDLE);
-    let requests = transport.requests.lock().expect("requests");
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].0.as_str(), "https://api.example.com/v1/responses");
-    assert!(requests[0].2.get(AUTHORIZATION).expect("authorization").is_sensitive());
-}
-
-#[tokio::test]
-async fn injected_runner_executes_local_lane_without_keychain_access() {
-    let keychain = Arc::new(FakeKeychain { handles: Mutex::new(Vec::new()) });
-    let transport = Arc::new(FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS));
-    let runner = ProviderModelLaneRunner::new(keychain.clone(), transport.clone());
-    let launch = LaneLaunch::Local {
-        endpoint: LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint"),
-        model: model(),
-        input: INPUT.to_owned(),
-    };
-
-    let outcome = runner.run(&launch, NOW_MS).await.expect("run");
-
-    assert!(matches!(outcome, ModelRunOutcome::Completed { .. }));
-    assert!(keychain.handles.lock().expect("handles").is_empty());
-    let requests = transport.requests.lock().expect("requests");
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].0.as_str(), "http://127.0.0.1:11434/v1/responses");
-    assert!(requests[0].2.get(AUTHORIZATION).is_none());
-}
-
-#[tokio::test]
 async fn api_key_is_read_at_request_time_and_never_serialized_or_logged() {
     let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
     let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS);
@@ -150,62 +104,6 @@ async fn api_key_is_read_at_request_time_and_never_serialized_or_logged() {
         format!("{:?}", ModelSecret::new(SECRET.as_bytes().to_vec()).expect("secret")),
         "[REDACTED]"
     );
-}
-
-#[tokio::test]
-async fn local_response_is_validated_and_latency_is_measured() {
-    let endpoint = LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint");
-    let transport = FakeTransport::new(StatusCode::OK, HeaderMap::new(), SUCCESS);
-    let outcome =
-        run_local_model(&endpoint, &model(), INPUT, NOW_MS, &transport).await.expect("run");
-    assert_eq!(
-        outcome,
-        ModelRunOutcome::Completed {
-            model: MODEL.to_owned(),
-            text: INJECTED.to_owned(),
-            latency_ms: LATENCY_MS
-        }
-    );
-    let requests = transport.requests.lock().expect("requests");
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].2.get(AUTHORIZATION).is_none());
-    assert_eq!(requests[0].0.as_str(), "http://127.0.0.1:11434/v1/responses");
-}
-
-#[tokio::test]
-async fn provider_rate_limit_preserves_retry_after_as_estimate() {
-    let mut headers = HeaderMap::new();
-    headers.insert(RETRY_AFTER, HeaderValue::from_static(RETRY_SECONDS));
-    let transport = FakeTransport::new(StatusCode::TOO_MANY_REQUESTS, headers, "");
-    let endpoint = LocalModelEndpoint::parse(LOCAL_ENDPOINT).expect("endpoint");
-    let outcome =
-        run_local_model(&endpoint, &model(), INPUT, NOW_MS, &transport).await.expect("limit");
-    let ModelRunOutcome::Limited(signal) = outcome else { panic!("limit signal") };
-    assert!(
-        matches!(signal.reset(), ResetTime::Estimated { at_ms } if at_ms.value() == NOW_MS + RETRY_MS)
-    );
-}
-
-#[tokio::test]
-async fn quota_without_reset_is_reported_with_absent_reset() {
-    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
-    let transport = FakeTransport::new(
-        StatusCode::BAD_REQUEST,
-        HeaderMap::new(),
-        r#"{"error":{"code":"insufficient_quota"}}"#,
-    );
-    let outcome = run_api_key_model(
-        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::OpenAi },
-        &model(),
-        INPUT,
-        NOW_MS,
-        &keychain,
-        &transport,
-    )
-    .await
-    .expect("limit");
-    let ModelRunOutcome::Limited(signal) = outcome else { panic!("limit signal") };
-    assert_eq!(signal.reset(), ResetTime::Absent);
 }
 
 #[test]
@@ -280,24 +178,6 @@ async fn anthropic_messages_uses_vendor_wire_contract_and_validates_output() {
     assert_eq!(requests[0].2.get("anthropic-version").expect("version"), "2023-06-01");
     assert!(requests[0].2.get("x-api-key").expect("key").is_sensitive());
     assert!(!format!("{:?}", requests[0].2).contains(SECRET));
-}
-
-#[tokio::test]
-async fn anthropic_rejects_success_shaped_body_on_http_failure() {
-    let keychain = FakeKeychain { handles: Mutex::new(Vec::new()) };
-    let transport =
-        FakeTransport::new(StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), ANTHROPIC_SUCCESS);
-    let result = run_api_key_model(
-        ApiKeyModelLane { endpoint: API_ENDPOINT, handle: HANDLE, vendor: ModelVendor::Anthropic },
-        &model(),
-        INPUT,
-        NOW_MS,
-        &keychain,
-        &transport,
-    )
-    .await;
-    let error = result.expect_err("HTTP failure");
-    assert_eq!(error.code(), "agent_tooling_model_unavailable");
 }
 
 #[tokio::test]

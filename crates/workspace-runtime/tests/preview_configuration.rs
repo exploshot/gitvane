@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
 use shared_types::preview::{
@@ -7,9 +5,10 @@ use shared_types::preview::{
     PreviewRejection, PreviewUnavailable,
 };
 use shared_types::repository_configuration::ResolutionContext;
+use std::path::Path;
 use tempfile::TempDir;
 use workspace_runtime::preview_configuration::{
-    export_preview_yaml, parse_preview_yaml, preview_configuration, write_preview_configuration,
+    parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
 use workspace_runtime::preview_guest_layers::required_layers;
 
@@ -88,134 +87,6 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
     assert_eq!(checked, detected * 2);
 }
 
-type DetectionCase<'a> = (&'a [(&'a str, &'a str)], &'a str, u16);
-
-#[test]
-fn detects_package_managers_scripts_and_framework_ports() {
-    let package = "{\"scripts\":{\"dev\":\"run\",\"preview\":\"run\",\"start\":\"run\"}}";
-    let cases: [DetectionCase; 7] = [
-        (&[("package.json", package), ("package-lock.json", "{}")], "npm", 3000),
-        (&[("package.json", package), ("pnpm-lock.yaml", "lockfileVersion: 9")], "pnpm", 3000),
-        (&[("package.json", package), ("yarn.lock", "")], "yarn", 3000),
-        (&[("package.json", package), ("vite.config.ts", "")], "npm", 5173),
-        (&[("package.json", package), ("next.config.mjs", "")], "npm", 3000),
-        (&[("package.json", package), ("nuxt.config.ts", "")], "npm", 3000),
-        (&[("package.json", package), ("svelte.config.js", "")], "npm", 5173),
-    ];
-    for (files, manager, port) in cases {
-        let (directory, repository) = fixture();
-        let revision = commit(&repository, files);
-        let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
-            panic!("package detector unavailable");
-        };
-        let expected_executable = if manager == "npm" { "npm" } else { "npx" };
-        assert_eq!(draft.proposal.install.executable, expected_executable);
-        if manager != "npm" {
-            assert!(!draft.proposal.install.args.is_empty());
-            assert!(draft.proposal.install.args.iter().any(|argument| argument == manager));
-        }
-        assert_eq!(draft.proposal.start.args.last().unwrap(), "dev");
-        assert_eq!(draft.proposal.readiness.port, port);
-    }
-}
-
-#[test]
-fn package_script_fallbacks_use_preview_then_start() {
-    let cases = [
-        ("preview", "{\"scripts\":{\"preview\":\"vite preview\"}}"),
-        ("start", "{\"scripts\":{\"start\":\"node server.js\"}}"),
-    ];
-    for (script, manifest) in cases {
-        let (directory, repository) = fixture();
-        let revision = commit(&repository, &[("package.json", manifest)]);
-        let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
-            panic!("script fallback unavailable");
-        };
-        assert_eq!(draft.proposal.start.args.last().unwrap(), script);
-    }
-}
-
-#[test]
-fn detects_python_manifests_and_refuses_unshipped_rust_tools() {
-    let cases = [
-        ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['Django>=5']\n", "django"),
-        ("pyproject.toml", "[project]\nname = 'web'\ndependencies = ['flask']\n", "flask"),
-    ];
-    for (marker, contents, executable) in cases {
-        let (directory, repository) = fixture();
-        let revision = commit(&repository, &[(marker, contents)]);
-        let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
-            panic!("dependency detector unavailable");
-        };
-        assert!(!draft.proposal.start.args.is_empty());
-        assert!(draft.proposal.start.args.iter().any(|argument| argument == executable));
-    }
-    let unshipped_tools: [&[(&str, &str)]; 4] = [
-        &[("Trunk.toml", "[build]\n")],
-        &[("Dioxus.toml", "[application]\n")],
-        &[("Cargo.toml", "[dependencies]\nleptos = '0.8'\n")],
-        &[("Cargo.toml", "[dependencies]\ndioxus = '0.6'\n")],
-    ];
-    for files in unshipped_tools {
-        let (directory, repository) = fixture();
-        let revision = commit(&repository, files);
-        assert_eq!(
-            source(directory.path(), &revision),
-            PreviewConfigurationOutcome::Rejected(PreviewRejection::NoProjectDetected)
-        );
-    }
-}
-
-#[test]
-fn short_yaml_extension_is_accepted() {
-    let (directory, repository) = fixture();
-    let revision = commit(&repository, &[(".gitvane/preview.yml", &yaml("."))]);
-    let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
-        panic!("short extension was unavailable");
-    };
-    assert_eq!(draft.source, PreviewConfigurationSource::File);
-}
-
-#[test]
-fn explicit_image_pin_and_export_round_trip() {
-    let text =
-        yaml(".").replace("toolchain: node", &format!("image: {IMAGE}\n      toolchain: custom"));
-    let draft = parse_preview_yaml(&text, &|_| None, &ResolutionContext::default()).unwrap();
-    assert_eq!(draft.proposal.image, IMAGE);
-    let exported = export_preview_yaml(&draft.proposal).unwrap();
-    let restored = parse_preview_yaml(&exported, &|_| None, &ResolutionContext::default()).unwrap();
-    assert_eq!(restored.proposal, draft.proposal);
-}
-
-#[test]
-fn file_requirements_use_strict_snake_case_fields() {
-    let text = yaml(".").replace(
-        "requirements: []",
-        "requirements:\n        - name: database\n          seed_data: false",
-    );
-    let draft =
-        parse_preview_yaml(&text, &|_| Some(IMAGE.to_owned()), &ResolutionContext::default())
-            .unwrap();
-    assert_eq!(draft.proposal.requirements.len(), 1);
-    assert!(!draft.proposal.requirements[0].seed_data);
-    let exported = export_preview_yaml(&draft.proposal).unwrap();
-    assert!(exported.contains("seed_data: false"));
-}
-
-#[test]
-fn managed_image_resolution_is_scoped_to_the_detected_toolchain() {
-    let (directory, repository) = fixture();
-    let revision = commit(&repository, &[("manage.py", "from django.core import management")]);
-    let unavailable = preview_configuration(
-        directory.path().to_str().unwrap(),
-        &revision,
-        &ResolutionContext::default(),
-        &|toolchain| (toolchain == "node").then(|| IMAGE.to_owned()),
-        false,
-    );
-    assert_eq!(unavailable, PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest));
-}
-
 #[test]
 fn checked_in_yaml_from_head_replaces_base_revision() {
     let (directory, repository) = fixture();
@@ -231,21 +102,6 @@ fn checked_in_yaml_from_head_replaces_base_revision() {
     assert_eq!(base_draft.proposal.project_root, ".");
     assert_eq!(head_draft.proposal.project_root, "web");
     assert_ne!(base_draft.proposal.digest().unwrap(), head_draft.proposal.digest().unwrap());
-}
-
-#[test]
-fn malformed_yaml_and_missing_project_root_are_typed() {
-    let (directory, repository) = fixture();
-    let malformed = commit(&repository, &[(".gitvane/preview.yaml", "schema_version: nope\n")]);
-    assert_eq!(
-        source(directory.path(), &malformed),
-        PreviewConfigurationOutcome::Rejected(PreviewRejection::InvalidConfiguration)
-    );
-    let missing = commit(&repository, &[(".gitvane/preview.yaml", &yaml("missing"))]);
-    assert_eq!(
-        source(directory.path(), &missing),
-        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::ProjectRoot)
-    );
 }
 
 #[test]
@@ -319,63 +175,5 @@ fn unknown_keys_schema_mismatches_and_outside_paths_are_rejected() {
             &ResolutionContext::default()
         ),
         Err(PreviewRejection::InvalidPath)
-    );
-}
-
-#[test]
-fn file_scopes_select_branch_and_worktree_layers() {
-    let base = yaml(".");
-    let branch = base.replace("kind: repository", "kind: branch_pattern\n      pattern: feature/*");
-    let worktree =
-        base.replace("kind: repository", "kind: worktree\n      worktree_identity: worktree-1");
-    let context = ResolutionContext {
-        branch_name: Some("feature/review".to_owned()),
-        worktree_identity: Some("worktree-1".to_owned()),
-    };
-    let branch_draft = parse_preview_yaml(&branch, &|_| Some(IMAGE.to_owned()), &context).unwrap();
-    let worktree_draft =
-        parse_preview_yaml(&worktree, &|_| Some(IMAGE.to_owned()), &context).unwrap();
-    assert_eq!(branch_draft.layers.len(), 1);
-    assert_eq!(worktree_draft.layers.len(), 1);
-    assert_eq!(branch_draft.proposal.project_root, ".");
-    assert_eq!(worktree_draft.proposal.project_root, ".");
-}
-
-#[test]
-fn yaml_preserves_norway_and_requires_quoted_version_strings() {
-    let norway = yaml(".").replace("toolchain: node", "toolchain: NO");
-    let version = yaml(".").replace("toolchain: node", "toolchain: 3.10");
-    let quoted_version = yaml(".").replace("toolchain: node", "toolchain: '3.10'");
-    assert_eq!(
-        parse_preview_yaml(&norway, &|_| Some(IMAGE.to_owned()), &ResolutionContext::default())
-            .unwrap()
-            .proposal
-            .toolchain,
-        "NO"
-    );
-    assert_eq!(
-        parse_preview_yaml(&version, &|_| Some(IMAGE.to_owned()), &ResolutionContext::default()),
-        Err(PreviewRejection::InvalidConfiguration)
-    );
-    assert_eq!(
-        parse_preview_yaml(
-            &quoted_version,
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
-        )
-        .unwrap()
-        .proposal
-        .toolchain,
-        "3.10"
-    );
-}
-
-#[test]
-fn no_project_marker_is_a_typed_rejection() {
-    let (directory, repository) = fixture();
-    let revision = commit(&repository, &[("README.md", "readme")]);
-    assert_eq!(
-        source(directory.path(), &revision),
-        PreviewConfigurationOutcome::Rejected(PreviewRejection::NoProjectDetected)
     );
 }

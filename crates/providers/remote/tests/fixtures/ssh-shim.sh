@@ -7,7 +7,6 @@ forwarding_flag='-L'
 cleanup_command_pattern='rmdir -- '
 config_query_flag='-G'
 default_port=22
-concurrency_hold_seconds=0.2
 
 previous=
 remote=
@@ -54,15 +53,6 @@ printf '%s\0' "$@" >"$root/argv"
 printf '%s\n' "$remote" >>"$root/commands"
 printf 'call\n' >>"$root/calls"
 
-if [ -f "$root/shim-startup-ready" ]; then
-	case "$remote" in
-	*--serve-owned*)
-		cat "$root/shim-startup-ready"
-		printf ready >"$root/startup-ready-emitted"
-		;;
-	esac
-fi
-
 if [ -f "$root/shim-host-key-changed" ]; then
 	printf '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n' >&2
 	exit 255
@@ -84,10 +74,6 @@ if [ -f "$root/shim-helper" ]; then
 	fi
 	exec "$(cat "$root/shim-executable")" --exact "$(cat "$root/shim-helper")" \
 		--ignored --nocapture
-fi
-
-if [ -f "$root/shim-python" ]; then
-	exec python3 "$(cat "$root/shim-python")" "$@"
 fi
 
 if [ -f "$root/shim-cleanup-gate" ]; then
@@ -127,22 +113,6 @@ if [ -f "$root/shim-short-upload" ]; then
 	cat >/dev/null
 	printf '%s' "$short_upload_payload" | HOME="$root/home" /bin/sh -c "$remote"
 	exit "$?"
-fi
-
-if [ -f "$root/shim-apparmor-refusal-padding" ]; then
-	HOME="$root/home" /bin/sh -c "$remote"
-	status=$?
-	cat "$root/shim-apparmor-refusal-padding" >&2
-	exit "$status"
-fi
-
-if [ -f "$root/shim-concurrency-log" ]; then
-	printf 'start\n' >>"$root/concurrency"
-	sleep "$concurrency_hold_seconds"
-	HOME="$root/home" /bin/sh -c "$remote"
-	status=$?
-	printf 'end\n' >>"$root/concurrency"
-	exit "$status"
 fi
 
 HOME="$root/home" exec /bin/sh -c "$remote"

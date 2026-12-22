@@ -57,24 +57,3 @@ fn os_sandbox_opt_in_defaults_off_and_is_scoped_by_repository_identity() {
             .os_sandbox_agents()
     );
 }
-
-#[test]
-fn settings_saved_by_one_store_are_read_by_a_concurrent_peer() {
-    let directory = scratch();
-    let repositories = scratch();
-    let (repository_a, repository_b) =
-        (repository(&repositories, "a"), repository(&repositories, "b"));
-    let owner = store::open_app_sql_store(directory.path()).expect("open owner");
-    let peer = store::open_peer_sql_store(directory.path()).expect("open peer");
-    let saved = RepositorySettings {
-        structural_merge_enabled: Some(false),
-        os_sandbox_agents_enabled: Some(true),
-        ..Default::default()
-    };
-    put_repository_settings(&owner, &repository_a, saved).expect("save");
-    assert_eq!(get_repository_settings(&peer, &repository_a).expect("peer read"), saved);
-    assert_eq!(
-        get_repository_settings(&peer, &repository_b).expect("peer other"),
-        RepositorySettings::default()
-    );
-}

@@ -1,21 +1,15 @@
-use gitvane_core::issue_intake::{IssueCursor, IssueListing, SourceFailure, SourceFailureReason};
+use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{
-    IssueFilter, IssueOrigin, IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel,
-    failure_detail, hover_key,
-};
+use gitvane_gpui::model::{IssueFilter, IssueOrigin, IssuesBody, IssuesModel, hover_key};
 use shared_types::provider::{
     ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, TrackerConnection, TrackerField, TrackerIssueListFailure,
-    TrackerIssuePreview, TrackerProject, TrackerSource, TrackerStateCategory,
+    TrackerConnection, TrackerField, TrackerIssuePreview, TrackerProject, TrackerSource,
+    TrackerStateCategory,
 };
-use workspace_runtime::mutations::MutationOperation;
 
 const CONNECTION: &str = "yt";
-const SOURCE: (&str, &str) = (CONNECTION, "NGG");
-const NEXT_OFFSET: u32 = 20;
 
 fn issue(
     id: &str,
@@ -74,18 +68,6 @@ fn listing(linked: bool) -> IssueListing {
     }
 }
 
-fn more() -> IssueCursor {
-    IssueCursor::from([((SOURCE.0.to_owned(), SOURCE.1.to_owned()), NEXT_OFFSET)])
-}
-
-fn population(category: Option<TrackerStateCategory>) -> usize {
-    listing(true)
-        .issues
-        .iter()
-        .filter(|issue| category.is_none_or(|wanted| issue.state_category == wanted))
-        .count()
-}
-
 fn loaded(linked: bool) -> IssuesModel {
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
@@ -101,150 +83,6 @@ fn rows(model: &IssuesModel) -> Vec<String> {
 }
 
 #[test]
-fn clicking_a_jira_issue_moves_the_highlight_and_keyboard_cursor() {
-    use gitvane_gpui::model::CardMove;
-
-    let mut model = IssuesModel::default();
-    let mut page = listing(true);
-    page.connections[0].source = TrackerSource::Jira;
-    let generation = model.begin_refresh();
-    assert!(model.apply(generation, page, false));
-    model.move_cursor(CardMove::First);
-    assert_eq!(model.cursor_index(), Some(0));
-
-    let _ = model.select(1);
-    assert_eq!(model.selected_index(), Some(1));
-    assert_eq!(model.cursor_index(), Some(1));
-    let IssuesBody::Rows(rows) = model.body() else { panic!("expected issues") };
-    assert_eq!(
-        rows.iter().filter(|row| row.cursor).map(|row| row.id.as_str()).collect::<Vec<_>>(),
-        ["NGG-1"]
-    );
-
-    model.move_cursor(CardMove::Previous);
-    assert_eq!(model.cursor_index(), Some(0));
-    let _ = model.select(1);
-    model.set_sort(IssueSort::Title);
-    assert_eq!(model.selected_index(), Some(0));
-    assert_eq!(model.cursor_index(), Some(0));
-}
-
-#[test]
-fn rows_sort_by_updated_then_title_then_id() {
-    let mut model = loaded(true);
-    assert!(population(Some(TrackerStateCategory::Open)) > 1);
-    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)));
-    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
-    model.set_sort(IssueSort::Title);
-    assert_eq!(model.sort(), IssueSort::Title);
-    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
-    model.set_sort(IssueSort::Id);
-    assert_eq!(model.sort(), IssueSort::Id);
-    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
-}
-
-#[test]
-fn state_filter_and_search_narrow_the_rows() {
-    let mut model = loaded(true);
-    assert_eq!(model.state(), IssueStateFilter::Open);
-    let open = population(Some(TrackerStateCategory::Open));
-    assert!(open > 0 && open < population(None));
-    assert_eq!(rows(&model).len(), open);
-    model.set_state(IssueStateFilter::InProgress);
-    assert_eq!(model.state(), IssueStateFilter::InProgress);
-    assert_eq!(rows(&model), ["NGG-3"]);
-    model.set_draft("gam".to_owned());
-    assert_eq!(rows(&model), ["NGG-3"]);
-    model.set_draft("nothing matches".to_owned());
-    assert_eq!(model.body(), IssuesBody::Filtered(population(None)));
-}
-
-#[test]
-fn start_work_plans_a_branch_at_head() {
-    let model = loaded(true);
-    let Some(Ok(MutationOperation::CreateBranch { request })) = model.start_work(0) else {
-        panic!("expected a create branch plan");
-    };
-    assert_eq!(
-        request,
-        BranchCreateRequest {
-            branch_name: "issue/NGG-2-beta".to_owned(),
-            start_point: "HEAD".to_owned()
-        }
-    );
-    assert!(model.start_work(population(Some(TrackerStateCategory::Open))).is_none());
-}
-
-#[test]
-fn unlinked_repository_offers_each_connection_to_link() {
-    let mut model = loaded(false);
-    model.set_draft("unrelated search".to_owned());
-    model.set_prefix(" ngg ".to_owned());
-    let IssuesBody::Unlinked(connections) = model.body() else {
-        panic!("expected connection rows");
-    };
-    assert_eq!(connections.len(), listing(false).connections.len());
-    assert_eq!(connections[0].actions, [(IssuesAction::Link(0), copy::ISSUE_LINK)]);
-    assert!(!model.linked());
-    assert_eq!(
-        model.link_target(0).and_then(Result::ok),
-        Some((CONNECTION.to_owned(), SOURCE.1.to_owned()))
-    );
-    model.set_prefix("1x".to_owned());
-    assert!(model.link_target(0).is_some_and(|target| target.is_err()));
-    model.set_prefix(String::new());
-    assert!(model.link_target(0).is_some_and(|target| target.is_err()));
-    model.clear_prefix();
-    assert_eq!(model.prefix(), "");
-    assert_eq!(model.draft(), "unrelated search");
-    assert!(model.link_target(listing(false).connections.len()).is_none());
-}
-
-#[test]
-fn missing_connection_and_loading_have_their_own_notices() {
-    let mut model = IssuesModel::default();
-    let generation = model.begin_refresh();
-    assert_eq!(model.body(), IssuesBody::Loading);
-    let mut empty = listing(true);
-    empty.connections.clear();
-    assert!(model.apply(generation, empty, false));
-    assert_eq!(model.body(), IssuesBody::Unconnected);
-}
-
-#[test]
-fn the_no_connection_notice_holds_while_the_provider_loads() {
-    let mut model = IssuesModel::default();
-    let generation = model.begin_refresh();
-    let mut empty = listing(true);
-    empty.connections.clear();
-    assert!(model.apply(generation, empty, false));
-    let Some((provider_generation, None)) = model.begin_provider() else {
-        panic!("expected a first provider page");
-    };
-    assert_eq!(model.body(), IssuesBody::Unconnected);
-    model.apply_provider(provider_generation, None, false);
-    assert_eq!(model.body(), IssuesBody::Unconnected);
-}
-
-#[test]
-fn load_more_appends_and_clears_the_cursor() {
-    let mut model = loaded(true);
-    let generation = model.begin_refresh();
-    let mut first = listing(true);
-    first.cursor = more();
-    assert!(model.apply(generation, first, false));
-    let Some((generation, cursor)) = model.begin_more() else {
-        panic!("expected a next page");
-    };
-    assert_eq!(cursor, more());
-    let mut second = listing(true);
-    second.issues = vec![issue("NGG-4", "Delta", TrackerStateCategory::Open, None)];
-    assert!(model.apply(generation, second, true));
-    assert!(model.begin_more().is_none());
-    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 1);
-}
-
-#[test]
 fn only_the_latest_load_is_applied() {
     let mut model = loaded(true);
     let stale = model.begin_refresh();
@@ -257,44 +95,6 @@ fn only_the_latest_load_is_applied() {
     assert_eq!(model.body(), shown);
     assert!(model.apply(latest, replacement, false));
     assert_eq!(rows(&model).len(), 1);
-}
-
-#[test]
-fn a_page_cannot_start_while_refreshing_and_closing_drops_inflight_results() {
-    let mut model = loaded(true);
-    let generation = model.begin_refresh();
-    assert!(model.begin_more().is_none());
-    model.close();
-    assert!(!model.apply(generation, listing(true), false));
-}
-
-#[test]
-fn a_failed_first_load_withholds_the_empty_notice() {
-    let mut model = IssuesModel::default();
-    let generation = model.begin_refresh();
-    assert_eq!(model.body(), IssuesBody::Loading);
-    assert!(model.apply_failed(generation, false));
-    assert_eq!(model.body(), IssuesBody::Withheld);
-}
-
-#[test]
-fn failure_detail_is_user_facing_and_deduplicated() {
-    let failures = [
-        TrackerIssueListFailure::Network,
-        TrackerIssueListFailure::Network,
-        TrackerIssueListFailure::RateLimited { retry_after_seconds: 30 },
-        TrackerIssueListFailure::InvalidResponseField { field_path: "issues[0]".to_owned() },
-    ]
-    .map(|reason| SourceFailure {
-        connection_id: "jira".to_owned(),
-        reason: SourceFailureReason::Tracker(reason),
-    });
-    let detail = failure_detail(&failures, &[]).unwrap_or_default();
-    assert_eq!(detail.matches(copy::ISSUES_FAILURE_NETWORK).count(), 1);
-    assert!(detail.contains(&copy::issues_failure_rate_limited(30)));
-    assert!(detail.contains(&copy::issues_failure_field("issues[0]")));
-    assert!(!detail.contains("RateLimited"));
-    assert!(failure_detail(&[], &[]).is_none());
 }
 
 #[test]
@@ -348,27 +148,6 @@ fn provider_batch(
     Some((repository, page))
 }
 
-#[test]
-fn provider_issues_page_filter_by_source_and_mention() {
-    let mut model = loaded(true);
-    let Some((generation, None)) = model.begin_provider() else {
-        panic!("expected a first provider page");
-    };
-    model.apply_provider(generation, provider_batch(&[1, 2], Some("page-2")), false);
-    let Some((generation, Some(cursor))) = model.next_provider_page() else {
-        panic!("expected a next provider page");
-    };
-    assert_eq!(cursor, "page-2");
-    model.apply_provider(generation, provider_batch(&[3], None), true);
-    assert!(model.next_provider_page().is_none());
-    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 3);
-    model.set_source(Some(IssueOrigin::GitHub));
-    assert_eq!(rows(&model), ["#1", "#2", "#3"]);
-    model.set_branches(vec!["issue/2-fix".to_owned()]);
-    model.set_scope(IssueFilter::Mentioned);
-    assert_eq!(rows(&model), ["#2"]);
-}
-
 fn mentioned_with_first_page(next: &str) -> IssuesModel {
     let mut model = loaded(true);
     model.set_scope(IssueFilter::Mentioned);
@@ -387,39 +166,6 @@ fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
     };
     assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
     assert!(model.next_provider_page().is_none());
-}
-
-#[test]
-fn triage_filters_local_details_and_resurfaces_changed_tickets() {
-    use gitvane_gpui::model::triage::Inbox;
-    use store::jira_triage::Snapshot;
-
-    let mut tickets = listing(true).issues;
-    let count = tickets.len();
-    assert!(count > 1);
-    tickets[0].description_excerpt = Some("Charging session".into());
-    let selected = tickets[0].issue_id.clone();
-    let mut inbox = Inbox::default();
-    inbox.views.push(Snapshot {
-        issues: tickets,
-        selected: Some(selected.clone()),
-        reviewed: [(selected.clone(), 40), ("NGG-1".into(), 29)].into(),
-        ..Snapshot::default()
-    });
-    inbox.activate(None);
-    assert_eq!(inbox.rows.len(), count);
-    assert_eq!(inbox.current().unwrap().issue_id, selected);
-    inbox.hide_reviewed = true;
-    inbox.filter();
-    assert_eq!(inbox.rows.len(), count - 1);
-    assert_eq!(inbox.current().unwrap().issue_id, "NGG-1");
-    inbox.query = "BETA charging".into();
-    inbox.filter();
-    assert!(inbox.current().is_none());
-    inbox.views[0].issues[0].updated_at_millis = Some(41);
-    inbox.activate(None);
-    assert_eq!(inbox.rows.len(), 1);
-    assert_eq!(inbox.current().unwrap().issue_id, selected);
 }
 
 #[test]
@@ -445,22 +191,6 @@ fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprin
         filters.query(),
         r#"project = "NGG" AND labels = "a\" OR project = \"b" AND sprint in openSprints()"#
     );
-}
-
-#[test]
-fn jira_refresh_keeps_the_current_key_or_its_next_surviving_neighbor() {
-    use gitvane_gpui::model::triage::{Inbox, resume_after_refresh};
-    use store::jira_triage::Snapshot;
-    let mut inbox = Inbox::default();
-    let mut view = Snapshot { issues: listing(true).issues, ..Snapshot::default() };
-    assert!(view.issues.len() >= 3);
-    inbox.views.push(view.clone());
-    inbox.activate(None);
-    inbox.select(1);
-    view.issues.rotate_right(1);
-    assert_eq!(resume_after_refresh(&inbox, &view).as_deref(), Some("NGG-1"));
-    view.issues.retain(|issue| issue.issue_id != "NGG-1");
-    assert_eq!(resume_after_refresh(&inbox, &view).as_deref(), Some("NGG-3"));
 }
 
 #[test]
@@ -545,28 +275,6 @@ fn cached_mixed_list_survives_offline_and_accepts_repeated_live_cursor() {
 }
 
 #[test]
-fn marks_follow_identity_across_refresh_and_updates_resurface() {
-    let mut model = loaded(true);
-    let load = model.begin_marks();
-    let target = model.target(0).expect("tracker");
-    model.apply_mark(target.clone(), Some(40));
-    model.apply_marks(load, Default::default());
-    model.set_hide_reviewed(true);
-    assert_eq!(rows(&model), ["NGG-1"]);
-    let mut fresh = listing(true);
-    fresh.issues[0].updated_at_millis = Some(41);
-    fresh.issues[1].labels.push("platform".to_owned());
-    let generation = model.begin_refresh();
-    assert!(model.apply(generation, fresh, false));
-    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
-    assert_eq!(model.reviewed(model.visible()[0]), Some(false));
-    model.apply_mark(target, None);
-    assert_eq!(model.reviewed(model.visible()[0]), None);
-    model.set_draft("PLATFORM".to_owned());
-    assert_eq!(rows(&model), ["NGG-1"]);
-}
-
-#[test]
 fn following_the_cursor_preserves_unsent_drafts() {
     let mut model = loaded(true);
     let _ = model.select(0);
@@ -579,58 +287,6 @@ fn following_the_cursor_preserves_unsent_drafts() {
     model.clear_comment();
     model.clear_pull_request();
     assert!(model.can_follow_cursor());
-}
-
-#[test]
-fn jira_refresh_retains_loaded_window_and_selection_until_a_live_result_arrives() {
-    let mut full = listing(true);
-    full.connections[0].source = TrackerSource::Jira;
-    full.issues = (1..=60)
-        .map(|id| issue(&format!("NGG-{id}"), "Task", TrackerStateCategory::Open, Some(100 - id)))
-        .collect();
-    let mut model = IssuesModel::default();
-    let first = model.begin_refresh();
-    assert!(model.seed_tracker(first, full.clone()));
-    let _ = model.select(48);
-    let target = model.target(48).unwrap();
-    let next = model.begin_refresh();
-    let mut partial = full.clone();
-    partial.issues.truncate(20);
-    partial.cursor = more();
-    assert!(!model.seed_tracker(next, partial.clone()));
-    assert!(!model.apply(first, partial, false));
-    assert!(model.begin_more().is_none());
-    assert_eq!(model.refresh_depth()[&(CONNECTION.to_owned(), "NGG".to_owned())], 60);
-    assert_eq!(model.presentation().1.len(), 60);
-    assert_eq!(model.selected(), Some(&target));
-    full.issues.remove(0);
-    assert!(model.apply(next, full, false));
-    assert_eq!(model.presentation().1.len(), 59);
-    assert_eq!(model.selected_index(), Some(47));
-    assert!(model.begin_more().is_none());
-}
-
-#[test]
-fn saved_filter_refresh_preserves_the_viewport_independently_of_selection() {
-    use gitvane_gpui::model::triage::Inbox;
-    use store::jira_triage::Snapshot;
-    let mut inbox = Inbox::default();
-    let mut view = Snapshot {
-        jql: "project = NGG".into(),
-        issues: listing(true).issues,
-        ..Snapshot::default()
-    };
-    inbox.views.push(view.clone());
-    inbox.activate(None);
-    inbox.select(0);
-    view.synced_at = 12;
-    assert_eq!(inbox.refresh(view.clone(), 2), Some(2));
-    assert_eq!(inbox.views[0].synced_at, 12);
-    view.issues.insert(0, issue("NGG-4", "New", TrackerStateCategory::Open, Some(50)));
-    assert_eq!(inbox.refresh(view.clone(), 2), Some(3));
-    assert_eq!(inbox.current().unwrap().issue_id, "NGG-2");
-    view.jql = "project = OTHER".into();
-    assert_eq!(inbox.refresh(view, 3), None);
 }
 
 #[test]

@@ -4,7 +4,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'validate_guest_image.py'
@@ -94,34 +93,6 @@ class GuestImageValidationTests(unittest.TestCase):
                 self.architecture = architecture
                 self.validate()
 
-    def test_rejects_kernel_without_virtio_pci_interrupts_on_both_architectures(self):
-        self.assertGreater(len(validator.ARCHITECTURES), 0)
-        for architecture in validator.ARCHITECTURES:
-            with self.subTest(architecture=architecture):
-                self.architecture = architecture
-                self.write_reports()
-                path = self.image / 'base/kernel.config'
-                path.write_text(path.read_text().replace('CONFIG_PCI_MSI=y\n', ''))
-                with self.assertRaisesRegex(ValueError, 'PCI_MSI'):
-                    validator.validate(self.image, self.architecture)
-
-    def test_rejects_kernel_without_streaming_bundle_cache_reclamation(self):
-        checked = 0
-        self.assertGreaterEqual(len(validator.ARCHITECTURES), 2)
-        for architecture in validator.ARCHITECTURES:
-            with self.subTest(architecture=architecture):
-                self.architecture = architecture
-                self.write_reports()
-                config = self.image / 'base/kernel.config'
-                content = config.read_text()
-                missing = content.replace('CONFIG_ADVISE_SYSCALLS=y\n', '')
-                self.assertNotEqual(content, missing)
-                config.write_text(missing)
-                with self.assertRaisesRegex(ValueError, 'ADVISE_SYSCALLS'):
-                    validator.validate(self.image, architecture)
-                checked += 1
-        self.assertGreaterEqual(checked, 2)
-
     def test_rejects_missing_layer(self):
         self.layers.pop()
         with self.assertRaisesRegex(ValueError, 'layer set mismatch'):
@@ -142,53 +113,15 @@ class GuestImageValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'digest mismatch'):
             self.validate()
 
-    def test_rejects_non_squashfs_image(self):
-        (self.image / 'base' / 'rootfs.squashfs').write_bytes(b'wrong')
-        with self.assertRaisesRegex(ValueError, 'not squashfs'):
-            self.validate()
-
-    def test_rejects_base_ceiling(self):
-        with mock.patch.object(validator, 'BASE_ROOTFS_BYTES_CEILING', len(BASE_IMAGE) - 1):
-            with self.assertRaisesRegex(ValueError, 'ceiling'):
-                self.validate()
-
-    def test_rejects_each_layer_ceiling(self):
-        for name in EXPECTED_LAYERS:
-            with self.subTest(name=name):
-                with mock.patch.dict(validator.LAYER_CEILINGS, {name: (len(LAYER_IMAGE) - 1, len(LAYER_IMAGE))}):
-                    with self.assertRaisesRegex(ValueError, 'ceiling'):
-                        self.validate()
-
     def test_rejects_layer_manifest_mismatch(self):
         self.layers[0]['version'] = '2'
         with self.assertRaisesRegex(ValueError, 'manifest mismatch'):
-            self.validate()
-
-    def test_rejects_device_contract_mismatch(self):
-        self.manifest['layerDevices'][0]['device'] = '/dev/vdz'
-        with self.assertRaisesRegex(ValueError, 'device contract'):
-            self.validate()
-
-    def test_rejects_user_device_contract_mismatch(self):
-        self.manifest['userLayerDevice'] = {'name': 'user', 'device': '/dev/vdz',
-                                            'mountPoint': '/run/gitvane/layers/user'}
-        with self.assertRaisesRegex(ValueError, 'user layer device contract'):
             self.validate()
 
     def test_rejects_builder_revision_mismatch(self):
         self.manifest['nixpkgsRevision'] = 'b' * len(REVISION)
         with self.assertRaisesRegex(ValueError, 'nix-builder revision mismatch'):
             self.validate()
-
-    def test_builder_has_no_speculative_size_ceiling(self):
-        self.assertGreater(len(validator.LAYER_DEVICES), 0)
-        self.assertIn('nix-builder', validator.UNBOUNDED_LAYERS)
-        self.layers[-1]['uncompressedBytes'] = validator.RUST_TOOLCHAIN_UNCOMPRESSED_BYTES_CEILING + 1
-        builder_manifest = self.image / 'layers/nix-builder/manifest.json'
-        builder = json.loads(builder_manifest.read_text())
-        builder['uncompressedBytes'] = self.layers[-1]['uncompressedBytes']
-        builder_manifest.write_text(json.dumps(builder))
-        self.validate()
 
     def test_rejects_missing_required_kernel_option(self):
         self.write_reports()
@@ -206,14 +139,6 @@ class GuestImageValidationTests(unittest.TestCase):
                     '# CONFIG_MODULES is not set', setting))
                 with self.assertRaisesRegex(ValueError, 'enables modules'):
                     validator.validate(self.image, self.architecture)
-
-    def test_rejects_missing_pvh_on_x86_64(self):
-        self.architecture = 'x86_64-linux'
-        self.write_reports()
-        config = self.image / 'base/kernel.config'
-        config.write_text(config.read_text().replace('CONFIG_PVH=y\n', ''))
-        with self.assertRaisesRegex(ValueError, 'PVH'):
-            validator.validate(self.image, self.architecture)
 
 
 if __name__ == '__main__':

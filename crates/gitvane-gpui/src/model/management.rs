@@ -531,10 +531,6 @@ impl ManagementModel {
         &self.drafts
     }
 
-    pub fn focused_field(&self) -> Option<usize> {
-        self.focus.current()
-    }
-
     pub fn option_enabled(&self) -> bool {
         self.option_enabled
     }

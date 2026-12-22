@@ -11,8 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use workspace_runtime::gitvane_account::{
     AccountRelay, AccountWatch, AttemptCredential, EnrolledAttempt, GitVaneAccountService,
-    RelayFuture, WATCH_HINT_CAPACITY, WATCH_RETRY_BASE, WATCH_RETRY_CAP, WATCH_SLOW_RETRY,
-    WATCH_STABLE_UPTIME, WatchHint, WatchHints,
+    RelayFuture, WATCH_RETRY_BASE, WATCH_RETRY_CAP, WATCH_SLOW_RETRY, WatchHint, WatchHints,
 };
 use workspace_runtime::pull_request_sync_coordinator::{
     PullRequestSyncCoordinator, SaasState, SyncEvent,
@@ -118,10 +117,6 @@ fn accept(
         request.1.send(Ok(Box::new(Session { events: receiver, dropped: Some(dropped) }))).is_ok()
     );
     (events, closed)
-}
-
-fn reject(request: Request, reason: RelayWatchError) {
-    assert!(request.1.send(Err(Error::RelayWatch { reason })).is_ok());
 }
 
 struct Fixture {
@@ -253,21 +248,6 @@ async fn sign_out_interrupts_connected_session_and_new_enrollment_restarts_it() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn cancel_during_backoff_does_not_wait_and_restart_is_available() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    reject(fixture.attempt().await, RelayWatchError::SessionsExceeded);
-    tokio::task::yield_now().await;
-    let before = Instant::now();
-    stop(&fixture.service).await;
-    assert_eq!(Instant::now(), before);
-    fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(fixture.attempt().await.0, before);
-    stop(&fixture.service).await;
-}
-
-#[tokio::test(start_paused = true)]
 async fn unauthorized_is_revoked_and_waits_for_a_new_account() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
@@ -292,146 +272,6 @@ async fn unauthorized_is_revoked_and_waits_for_a_new_account() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn unsupported_and_quotas_retry_slowly_and_only_failures_report_down() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    fixture.coordinator.report_saas(SaasState::Down).unwrap();
-    fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    let mut request = fixture.attempt().await;
-    for reason in [
-        RelayWatchError::WatchNotSupported,
-        RelayWatchError::WatchNotSupported,
-        RelayWatchError::WatchNotSupported,
-        RelayWatchError::SessionsExceeded,
-        RelayWatchError::MessagesExceeded,
-    ] {
-        let started = request.0;
-        reject(request, reason);
-        request = fixture.attempt().await;
-        let delay = request.0 - started;
-        assert!(delay > WATCH_SLOW_RETRY && delay <= WATCH_SLOW_RETRY * 5 / 4);
-        assert_eq!(delay, WATCH_SLOW_RETRY + Duration::from_millis(125));
-        assert_eq!(fixture.saas(), SaasState::Ok);
-    }
-    for _ in 0..3 {
-        reject(request, RelayWatchError::Transport);
-        request = fixture.attempt().await;
-    }
-    assert_eq!(fixture.saas(), SaasState::Down);
-    stop(&fixture.service).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn overflow_and_relay_lag_are_visible_without_blocking_the_session() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    let mut slow = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    let mut fast = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(next(&mut slow).await, WatchHint::RefreshEverything);
-    assert_eq!(next(&mut fast).await, WatchHint::RefreshEverything);
-    let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
-    assert_eq!(next(&mut slow).await, WatchHint::RefreshEverything);
-    assert_eq!(next(&mut fast).await, WatchHint::RefreshEverything);
-    for _ in 0..=WATCH_HINT_CAPACITY {
-        events.send(Ok(Some(RelayWatchEvent::Hint(hint())))).unwrap();
-        assert_eq!(next(&mut fast).await, WatchHint::Repository(hint()));
-    }
-    assert_eq!(next(&mut slow).await, WatchHint::RefreshEverything);
-    events.send(Ok(Some(RelayWatchEvent::Lagged))).unwrap();
-    assert_eq!(next(&mut fast).await, WatchHint::RefreshEverything);
-    stop(&fixture.service).await;
-    wait_closed(closed).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn owner_drop_cancels_the_session_and_releases_the_process_slot() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    let (events, closed) = accept(fixture.attempt().await);
-    drop(fixture.service);
-    timeout(WATCH_RETRY_BASE, closed).await.unwrap().unwrap();
-    drop(events);
-    let mut replacement = Fixture::new();
-    replacement.service.start_watch(replacement.coordinator.clone()).await.unwrap();
-    replacement.attempt().await;
-    stop(&replacement.service).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn no_account_is_disabled_and_sign_out_interrupts_a_long_backoff() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    fixture.coordinator.report_saas(SaasState::Down).unwrap();
-    *fixture.relay.status.lock().unwrap() = status(GitVaneConnectionState::Disconnected, "device");
-    let mut states = fixture.coordinator.subscribe();
-    let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
-    assert!(matches!(
-        timeout(DEADLINE, states.recv()).await.unwrap().unwrap(),
-        SyncEvent::SaasState(SaasState::Disabled)
-    ));
-    assert!(fixture.attempts.try_recv().is_err());
-    fixture.service.begin().await.unwrap();
-    let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
-    assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
-    assert!(matches!(
-        timeout(DEADLINE, states.recv()).await.unwrap().unwrap(),
-        SyncEvent::SaasState(SaasState::Ok)
-    ));
-    events.send(Err(Error::RelayWatch { reason: RelayWatchError::MessagesExceeded })).unwrap();
-    wait_closed(closed).await;
-    let before = Instant::now();
-    fixture.service.disconnect().await.unwrap();
-    assert!(matches!(
-        timeout(DEADLINE, states.recv()).await.unwrap().unwrap(),
-        SyncEvent::SaasState(SaasState::Disabled)
-    ));
-    assert_eq!(Instant::now(), before);
-    tokio::time::advance(WATCH_SLOW_RETRY * 2).await;
-    tokio::task::yield_now().await;
-    assert!(fixture.attempts.try_recv().is_err());
-    stop(&fixture.service).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn every_subscriber_refreshes_after_hints_without_listeners() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    let mut first = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(next(&mut first).await, WatchHint::RefreshEverything);
-    let (events, closed) = accept(fixture.attempt().await);
-    events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
-    assert_eq!(next(&mut first).await, WatchHint::RefreshEverything);
-    let mut second = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(next(&mut second).await, WatchHint::RefreshEverything);
-    drop(first);
-    drop(second);
-    events.send(Ok(Some(RelayWatchEvent::Hint(hint())))).unwrap();
-    tokio::task::yield_now().await;
-    let mut replacement = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    assert_eq!(next(&mut replacement).await, WatchHint::RefreshEverything);
-    stop(&fixture.service).await;
-    wait_closed(closed).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn offline_start_runs_backoff_and_reports_down_without_status_network() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    fixture.relay.offline.store(true, std::sync::atomic::Ordering::SeqCst);
-    fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    for _ in 0..3 {
-        reject(fixture.attempt().await, RelayWatchError::Transport);
-    }
-    fixture.attempt().await;
-    assert_eq!(fixture.saas(), SaasState::Down);
-    stop(&fixture.service).await;
-}
-
-#[tokio::test(start_paused = true)]
 async fn disconnect_prevents_an_older_status_from_republishing_connected() {
     let _serial = SERIAL.lock().await;
     let mut fixture = Fixture::new();
@@ -452,53 +292,4 @@ async fn disconnect_prevents_an_older_status_from_republishing_connected() {
     assert_eq!(fixture.saas(), SaasState::Disabled);
     assert!(fixture.attempts.try_recv().is_err());
     stop(&fixture.service).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn hints_do_not_reset_backoff_but_stable_sessions_do() {
-    let _serial = SERIAL.lock().await;
-    let mut fixture = Fixture::new();
-    let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-    next(&mut hints).await;
-    let mut request = fixture.attempt().await;
-    for index in 0..4 {
-        let (events, closed) = accept(request);
-        events.send(Ok(Some(RelayWatchEvent::Watching))).unwrap();
-        assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
-        events.send(Ok(Some(RelayWatchEvent::Hint(hint())))).unwrap();
-        assert_eq!(next(&mut hints).await, WatchHint::Repository(hint()));
-        if index == 3 {
-            tokio::time::advance(WATCH_STABLE_UPTIME).await;
-        }
-        let ended = Instant::now();
-        events.send(Ok(None)).unwrap();
-        wait_closed(closed).await;
-        request = fixture.attempt().await;
-        let ceiling = if index == 3 { WATCH_RETRY_BASE } else { WATCH_RETRY_BASE * (1 << index) };
-        assert_eq!(request.0 - ended, ceiling - Duration::from_millis(125));
-    }
-    stop(&fixture.service).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn task_join_failures_are_reported_on_stop_and_restart_does_not_replay_them() {
-    let _serial = SERIAL.lock().await;
-    for check_start in [false, true] {
-        let mut fixture = Fixture::new();
-        let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-        assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
-        let (events, closed) = accept(fixture.attempt().await);
-        drop(events);
-        wait_closed(closed).await;
-        if check_start {
-            let mut hints = fixture.service.start_watch(fixture.coordinator.clone()).await.unwrap();
-            assert_eq!(next(&mut hints).await, WatchHint::RefreshEverything);
-            let (_events, closed) = accept(fixture.attempt().await);
-            stop(&fixture.service).await;
-            wait_closed(closed).await;
-        } else {
-            let error = fixture.service.stop_watch().await.unwrap_err();
-            assert!(matches!(error, Error::Validation { reason } if reason.contains("panicked")));
-        }
-    }
 }

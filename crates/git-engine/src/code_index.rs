@@ -1,5 +1,5 @@
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use shared_errors::{CodeIndexSkip, Error, Result};
 use tree_sitter::{Node, ParseOptions, Parser, Point};
@@ -12,7 +12,7 @@ use crate::structural_parse::{
 };
 
 pub const CODE_INDEX_MAX_BLOB_BYTES: usize = 512 * 1024;
-pub const CODE_INDEX_MAX_CHUNK_BYTES: usize = 4 * 1024;
+const CODE_INDEX_MAX_CHUNK_BYTES: usize = 4 * 1024;
 
 const FIRST_LINE_NUMBER: usize = 1;
 const JSON_KEY_KIND: &str = "pair";
@@ -49,36 +49,10 @@ pub struct BlobSymbol {
     pub chunk: Range<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CodeIndexLimits {
-    pub max_blob_bytes: usize,
-    pub max_chunk_bytes: usize,
-    pub parse_timeout: Duration,
-}
-
-impl Default for CodeIndexLimits {
-    fn default() -> Self {
-        Self {
-            max_blob_bytes: CODE_INDEX_MAX_BLOB_BYTES,
-            max_chunk_bytes: CODE_INDEX_MAX_CHUNK_BYTES,
-            parse_timeout: MAX_STRUCTURAL_PARSE_DURATION,
-        }
-    }
-}
-
 pub fn blob_symbols(
     repo_path: &str,
     blob_oid: &str,
     language: StructuralLanguage,
-) -> Result<Vec<BlobSymbol>> {
-    blob_symbols_with_limits(repo_path, blob_oid, language, CodeIndexLimits::default())
-}
-
-pub fn blob_symbols_with_limits(
-    repo_path: &str,
-    blob_oid: &str,
-    language: StructuralLanguage,
-    limits: CodeIndexLimits,
 ) -> Result<Vec<BlobSymbol>> {
     let blob_oid = BlobOid::parse(blob_oid)?;
     let repository = open_repository(repo_path)?;
@@ -93,32 +67,31 @@ pub fn blob_symbols_with_limits(
         operation: "read_code_index_header",
         detail: error.to_string(),
     })?;
-    if size > limits.max_blob_bytes {
-        return Err(skipped(CodeIndexSkip::Oversize { bytes: size, limit: limits.max_blob_bytes }));
+    if size > CODE_INDEX_MAX_BLOB_BYTES {
+        return Err(skipped(CodeIndexSkip::Oversize {
+            bytes: size,
+            limit: CODE_INDEX_MAX_BLOB_BYTES,
+        }));
     }
     let blob = repository.find_blob(oid).map_err(|error| Error::Git {
         operation: "read_code_index_blob",
         detail: error.to_string(),
     })?;
-    extract_symbols(blob.content(), language, limits)
+    extract_symbols(blob.content(), language)
 }
 
 fn skipped(reason: CodeIndexSkip) -> Error {
     Error::CodeIndexSkipped { reason }
 }
 
-fn extract_symbols(
-    source: &[u8],
-    language: StructuralLanguage,
-    limits: CodeIndexLimits,
-) -> Result<Vec<BlobSymbol>> {
+fn extract_symbols(source: &[u8], language: StructuralLanguage) -> Result<Vec<BlobSymbol>> {
     if language == StructuralLanguage::VueScript {
         return Err(skipped(CodeIndexSkip::UnsupportedLanguage));
     }
-    if source.len() > limits.max_blob_bytes {
+    if source.len() > CODE_INDEX_MAX_BLOB_BYTES {
         return Err(skipped(CodeIndexSkip::Oversize {
             bytes: source.len(),
-            limit: limits.max_blob_bytes,
+            limit: CODE_INDEX_MAX_BLOB_BYTES,
         }));
     }
     if source.contains(&0) {
@@ -133,7 +106,7 @@ fn extract_symbols(
     let started = Instant::now();
     let mut timed_out = false;
     let mut on_progress = |_: &tree_sitter::ParseState| {
-        if started.elapsed() >= limits.parse_timeout {
+        if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
             timed_out = true;
             std::ops::ControlFlow::Break(())
         } else {
@@ -146,7 +119,7 @@ fn extract_symbols(
         None,
         Some(ParseOptions::new().progress_callback(&mut on_progress)),
     );
-    if timed_out || started.elapsed() >= limits.parse_timeout {
+    if timed_out || started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
         return Err(skipped(CodeIndexSkip::ParseTimeout));
     }
     let tree = tree.ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
@@ -154,14 +127,13 @@ fn extract_symbols(
     if root.has_error() || root.is_missing() {
         return Err(skipped(CodeIndexSkip::MalformedSyntax));
     }
-    collect_symbols(root, text, language, limits, started)
+    collect_symbols(root, text, language, started)
 }
 
 fn collect_symbols(
     root: Node<'_>,
     text: &str,
     language: StructuralLanguage,
-    limits: CodeIndexLimits,
     started: Instant,
 ) -> Result<Vec<BlobSymbol>> {
     let mut symbols = Vec::new();
@@ -172,11 +144,11 @@ fn collect_symbols(
         if visited > MAX_STRUCTURAL_NODES || depth > MAX_STRUCTURAL_DEPTH {
             return Err(skipped(CodeIndexSkip::NodeBudget));
         }
-        if started.elapsed() >= limits.parse_timeout {
+        if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
             return Err(skipped(CodeIndexSkip::ParseTimeout));
         }
         if let Some(kind) = symbol_kind(language, node)
-            && let Some(symbol) = build_symbol(node, kind, language, text, limits)?
+            && let Some(symbol) = build_symbol(node, kind, language, text)?
         {
             symbols.push(symbol);
         }
@@ -241,7 +213,6 @@ fn build_symbol(
     kind: SymbolKind,
     language: StructuralLanguage,
     text: &str,
-    limits: CodeIndexLimits,
 ) -> Result<Option<BlobSymbol>> {
     let Some(name_syntax) = name_node(node, kind) else {
         return Ok(None);
@@ -257,7 +228,7 @@ fn build_symbol(
     let bytes = node.start_byte()..node.end_byte();
     let lines = (node.start_position().row + FIRST_LINE_NUMBER)
         ..(node.end_position().row + FIRST_LINE_NUMBER);
-    let mut chunk_end = bytes.end.min(bytes.start + limits.max_chunk_bytes);
+    let mut chunk_end = bytes.end.min(bytes.start + CODE_INDEX_MAX_CHUNK_BYTES);
     while !text.is_char_boundary(chunk_end) {
         chunk_end -= 1;
     }

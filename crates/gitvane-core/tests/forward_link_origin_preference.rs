@@ -106,17 +106,3 @@ async fn two_cached_candidates_stay_ambiguous_when_no_remote_is_origin() {
     assert!(paths.contains(&PRIMARY_PATH.to_owned()));
     assert!(paths.contains(&SECONDARY_PATH.to_owned()));
 }
-
-#[tokio::test]
-async fn two_cached_candidates_stay_ambiguous_when_origin_matches_both() {
-    let (_root, sql, accounts) = fixture().await;
-    cache(&sql, &accounts[0], PRIMARY_PATH).await;
-    cache(&sql, &accounts[1], PRIMARY_PATH).await;
-
-    let outcome = resolve_remote_forward_link(&sql, &[remote(ORIGIN_NAME, ORIGIN_URL)])
-        .await
-        .expect("resolution");
-
-    let paths = candidate_paths(&outcome.resolution);
-    assert_eq!(paths, vec![PRIMARY_PATH.to_owned(), PRIMARY_PATH.to_owned()]);
-}

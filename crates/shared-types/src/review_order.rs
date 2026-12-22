@@ -13,7 +13,6 @@ pub const MAX_REVIEW_GLOB_WILDCARDS: usize = 8;
 pub const MAX_REVIEW_REPOSITORY_ID_BYTES: usize = 4_096;
 pub const REVIEW_RELATION_KIND_COUNT: usize = 6;
 pub const REVIEW_SIGNAL_COUNT: usize = 9;
-pub const REVIEW_ROLE_COUNT: usize = 6;
 pub const UNRELATED_STACK_ID: &str = "unrelated-changes";
 pub const UNRELATED_STACK_TITLE: &str = "Unrelated changes";
 pub const DEFAULT_PRIMARY_SCORE_FLOOR: i64 = 12;
@@ -72,15 +71,6 @@ pub enum ReviewRole {
     Derived,
     Isolated,
 }
-
-pub const REVIEW_ROLES: [ReviewRole; REVIEW_ROLE_COUNT] = [
-    ReviewRole::Contract,
-    ReviewRole::Core,
-    ReviewRole::Caller,
-    ReviewRole::Test,
-    ReviewRole::Derived,
-    ReviewRole::Isolated,
-];
 
 impl ReviewRole {
     pub fn rank(self) -> u32 {

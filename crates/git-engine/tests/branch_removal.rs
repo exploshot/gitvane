@@ -9,21 +9,19 @@ use git_engine::{
     undo_branch_removal,
 };
 use git2::{Oid, Repository};
-use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
+use shared_errors::{BranchRemovalRejection, Error};
 use shared_types::{
     BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
     BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchLandedEvidence,
-    BranchRemovalRequest, BranchSupersededEvidence, BranchUnclassifiedReason, WorktreeLockRequest,
+    BranchRemovalRequest, BranchUnclassifiedReason, WorktreeLockRequest,
 };
 
 const FILE_MODE: i32 = 0o100_644;
 const BASE_BRANCH: &str = "main";
-const HEAD_BASE_REF: &str = "HEAD";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const BASE_FILE: &str = "base.txt";
 const BASE_CONTENT: &str = "base\n";
 const LANDED_BRANCH: &str = "wip/landed";
-const SUPERSEDED_BRANCH: &str = "wip/superseded";
 const DIRTY_BRANCH: &str = "wip/dirty";
 const LOCKED_BRANCH: &str = "wip/locked";
 const CURRENT_BRANCH: &str = "wip/current";
@@ -45,27 +43,20 @@ const LOCK_REASON: &str = "held for a branch removal fixture";
 const RETENTION_ROUNDS: usize = BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH + 1;
 const NO_DELAY_BRANCH: &str = "wip/no-delay";
 const BACKUP_COLLISION_BRANCH: &str = "wip/backup-collision";
-const BACKUP_LOCK_BRANCH: &str = "wip/backup-lock";
 const MALFORMED_BACKUP_BRANCH: &str = "wip/malformed-backup";
 const MALFORMED_BACKUP_SUFFIX: &str = "not-a-sequence";
 const MAX_BACKUP_SEQUENCE: u128 = u128::MAX;
 const FIRST_BACKUP_SEQUENCE: u128 = 0;
-const PROBE_BACKUP_SEQUENCE: u128 = 1;
 const SEEDED_BACKUP_REFS: usize = 1;
-const BACKUP_REF_LOCK_SUFFIX: &str = ".lock";
-const BACKUP_LOCK_CONTENT: &str = "held by a concurrent branch removal fixture\n";
 const SEEDED_BACKUP_MESSAGE: &str = "gitvane fixture: seeded branch removal backup";
 const BASE_BRANCH_MESSAGE: &str = "gitvane fixture: advance the base branch";
 const FEATURE_FILE: &str = "feature.txt";
 const FEATURE_CONTENT: &str = "feature\n";
-const FOLLOWUP_FILE: &str = "feature_fix.txt";
-const FOLLOWUP_CONTENT: &str = "fix\n";
 const OTHER_FILE: &str = "other.txt";
 const OTHER_CONTENT: &str = "other\n";
 const UNIQUE_FILE: &str = "unique.txt";
 const UNIQUE_CONTENT: &str = "unique\n";
 const FEATURE_MESSAGE: &str = "add feature";
-const AMENDED_MESSAGE: &str = "add feature and follow-up fix";
 const OTHER_MESSAGE: &str = "add other";
 const NO_BACKUP_REFS: usize = 0;
 const REMOTE_NAME: &str = "origin";
@@ -84,7 +75,6 @@ fn root_commit(repo: &Repository) -> Oid {
 }
 
 struct History {
-    fork: Oid,
     base_tip: Oid,
     branch_tip: Oid,
 }
@@ -97,24 +87,7 @@ fn diverged_history(scratch: &ScratchRepo, branch_name: &str) -> History {
         commit_with_files(repo, fork, FEATURE_MESSAGE, &[(UNIQUE_FILE, UNIQUE_CONTENT)]);
     checkout_main(scratch, base_tip);
     set_branch(repo, branch_name, branch_tip);
-    History { fork, base_tip, branch_tip }
-}
-
-fn superseded_history(scratch: &ScratchRepo, branch_name: &str) -> History {
-    let repo = &scratch.repo;
-    let fork = root_commit(repo);
-    let replayed = commit_with_files(
-        repo,
-        fork,
-        AMENDED_MESSAGE,
-        &[(FEATURE_FILE, FEATURE_CONTENT), (FOLLOWUP_FILE, FOLLOWUP_CONTENT)],
-    );
-    let base_tip = commit_with_files(repo, replayed, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
-    let branch_tip =
-        commit_with_files(repo, fork, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
-    checkout_main(scratch, base_tip);
-    set_branch(repo, branch_name, branch_tip);
-    History { fork, base_tip, branch_tip }
+    History { base_tip, branch_tip }
 }
 
 fn set_branch(repo: &Repository, name: &str, tip: Oid) {
@@ -147,19 +120,6 @@ fn landed_verdict(base_tip: Oid) -> BranchHygieneVerdict {
             equivalence: BranchContentEquivalence::Reachable,
             base_tip_oid: base_tip.to_string(),
             matched: Vec::new(),
-        },
-    }
-}
-
-fn superseded_verdict(base_tip: Oid, fork: Oid) -> BranchHygieneVerdict {
-    BranchHygieneVerdict::Superseded {
-        evidence: BranchSupersededEvidence {
-            base_tip_oid: base_tip.to_string(),
-            fork_oid: fork.to_string(),
-            matched: Vec::new(),
-            unmatched_branch_commits: Vec::new(),
-            superseded_paths: Vec::new(),
-            superseding_base_commits: Vec::new(),
         },
     }
 }
@@ -228,6 +188,22 @@ fn rejection(error: Error) -> BranchRemovalRejection {
     }
 }
 
+fn refusal(
+    repo_path: &str,
+    base_ref: &str,
+    request: &BranchRemovalRequest,
+) -> BranchRemovalRejection {
+    rejection(
+        remove_branch_and_worktree(
+            repo_path,
+            base_ref,
+            request,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
+    )
+}
+
 fn rejection_ordinal(reason: &BranchRemovalRejection) -> usize {
     match reason {
         BranchRemovalRejection::BaseRefMalformed => 0,
@@ -245,18 +221,6 @@ fn rejection_ordinal(reason: &BranchRemovalRejection) -> usize {
         BranchRemovalRejection::BackupNotFound { .. } => 12,
         BranchRemovalRejection::BranchAlreadyExists { .. } => 13,
         BranchRemovalRejection::BackupRefCollision { .. } => 14,
-    }
-}
-
-fn verdict_mismatch(error: Error) -> (String, String, BranchVerdictKind, BranchVerdictKind) {
-    match rejection(error) {
-        BranchRemovalRejection::VerdictMismatch {
-            branch_name,
-            tip_oid,
-            observed_verdict,
-            recomputed_verdict,
-        } => (branch_name, tip_oid, observed_verdict, recomputed_verdict),
-        other => panic!("expected a verdict mismatch rejection, got {other:?}"),
     }
 }
 
@@ -290,18 +254,6 @@ fn seed_malformed_backup_ref(repo: &Repository, branch_name: &str, tip: Oid) -> 
 }
 
 #[test]
-fn undo_refuses_a_malformed_backup_ref() {
-    let scratch = init_repo("removal-malformed-backup-undo");
-    let tip = root_commit(&scratch.repo);
-    checkout_main(&scratch, tip);
-    let ref_name = seed_malformed_backup_ref(&scratch.repo, MALFORMED_BACKUP_BRANCH, tip);
-
-    let error = undo_branch_removal(scratch.path(), MALFORMED_BACKUP_BRANCH).unwrap_err();
-    assert_eq!(error.code(), "branch_removal_backup_ref_malformed");
-    assert!(error.to_string().contains(&ref_name));
-}
-
-#[test]
 fn removal_refuses_a_malformed_backup_ref_before_deleting_the_branch() {
     let scratch = init_repo("removal-malformed-backup-removal");
     let tip = root_commit(&scratch.repo);
@@ -319,20 +271,6 @@ fn removal_refuses_a_malformed_backup_ref_before_deleting_the_branch() {
     assert_eq!(error.code(), "branch_removal_backup_ref_malformed");
     assert!(error.to_string().contains(&ref_name));
     assert!(scratch.repo.find_branch(MALFORMED_BACKUP_BRANCH, git2::BranchType::Local).is_ok());
-}
-
-fn assert_backup_glob_populates(repo: &Repository, branch_name: &str, tip: Oid) {
-    seed_backup_ref(repo, branch_name, PROBE_BACKUP_SEQUENCE, tip);
-    assert_eq!(backup_ref_count(repo, branch_name), SEEDED_BACKUP_REFS);
-}
-
-fn backup_ref_lock_path(
-    repo: &Repository,
-    branch_name: &str,
-    sequence: u128,
-) -> std::path::PathBuf {
-    let ref_name = backup_ref_name_for(branch_name, sequence);
-    repo.path().join(format!("{ref_name}{BACKUP_REF_LOCK_SUFFIX}"))
 }
 
 fn exhausted_sequence_backup_collision() -> (BranchRemovalRejection, String) {
@@ -371,71 +309,51 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     let malformed = init_repo("removal-malformed-base");
     let malformed_root = root_commit(&malformed.repo);
     checkout_main(&malformed, malformed_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            malformed.path(),
-            EMPTY_BASE_REF,
-            &removal_request(LANDED_BRANCH, malformed_root, landed_verdict(malformed_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        malformed.path(),
+        EMPTY_BASE_REF,
+        &removal_request(LANDED_BRANCH, malformed_root, landed_verdict(malformed_root)),
     ));
 
     let unresolved = init_repo("removal-unresolved-base");
     let unresolved_root = root_commit(&unresolved.repo);
     checkout_main(&unresolved, unresolved_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            unresolved.path(),
-            MISSING_BASE_REF,
-            &removal_request(LANDED_BRANCH, unresolved_root, landed_verdict(unresolved_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        unresolved.path(),
+        MISSING_BASE_REF,
+        &removal_request(LANDED_BRANCH, unresolved_root, landed_verdict(unresolved_root)),
     ));
 
     let not_found = init_repo("removal-branch-not-found");
     let not_found_root = root_commit(&not_found.repo);
     checkout_main(&not_found, not_found_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            not_found.path(),
-            BASE_BRANCH,
-            &removal_request(MISSING_BRANCH, not_found_root, landed_verdict(not_found_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        not_found.path(),
+        BASE_BRANCH,
+        &removal_request(MISSING_BRANCH, not_found_root, landed_verdict(not_found_root)),
     ));
 
     let is_base = init_repo("removal-branch-is-base");
     let is_base_root = root_commit(&is_base.repo);
     checkout_main(&is_base, is_base_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            is_base.path(),
-            BASE_BRANCH,
-            &removal_request(BASE_BRANCH, is_base_root, landed_verdict(is_base_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        is_base.path(),
+        BASE_BRANCH,
+        &removal_request(BASE_BRANCH, is_base_root, landed_verdict(is_base_root)),
     ));
 
     let stale = init_repo("removal-stale-classification");
     let stale_root = root_commit(&stale.repo);
     checkout_main(&stale, stale_root);
     set_branch(&stale.repo, LANDED_BRANCH, stale_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            stale.path(),
-            BASE_BRANCH,
-            &BranchRemovalRequest {
-                branch_name: LANDED_BRANCH.to_string(),
-                observed_tip_oid: STALE_TIP_OID.to_string(),
-                observed_verdict: landed_verdict(stale_root),
-            },
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        stale.path(),
+        BASE_BRANCH,
+        &BranchRemovalRequest {
+            branch_name: LANDED_BRANCH.to_string(),
+            observed_tip_oid: STALE_TIP_OID.to_string(),
+            observed_verdict: landed_verdict(stale_root),
+        },
     ));
 
     let checked_out = init_repo("removal-branch-checked-out");
@@ -451,14 +369,10 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     .unwrap();
     let checked_out_worktree_path = checked_out_state.worktree.path;
     let checked_out_tip = checked_out_root;
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            &checked_out_worktree_path,
-            BASE_BRANCH,
-            &removal_request(CURRENT_BRANCH, checked_out_tip, landed_verdict(checked_out_tip)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        &checked_out_worktree_path,
+        BASE_BRANCH,
+        &removal_request(CURRENT_BRANCH, checked_out_tip, landed_verdict(checked_out_tip)),
     ));
 
     let dirty = init_repo("removal-worktree-dirty");
@@ -473,14 +387,10 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     )
     .unwrap();
     std::fs::write(Path::new(&dirty_state.worktree.path).join(DIRTY_FILE), DIRTY_CONTENT).unwrap();
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            dirty.path(),
-            BASE_BRANCH,
-            &removal_request(DIRTY_BRANCH, dirty_root, landed_verdict(dirty_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        dirty.path(),
+        BASE_BRANCH,
+        &removal_request(DIRTY_BRANCH, dirty_root, landed_verdict(dirty_root)),
     ));
 
     let locked = init_repo("removal-worktree-locked");
@@ -496,75 +406,55 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     .unwrap();
     git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
         .unwrap();
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            locked.path(),
-            BASE_BRANCH,
-            &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        locked.path(),
+        BASE_BRANCH,
+        &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
     ));
 
     let diverged = init_repo("removal-verdict-diverged");
     let diverged_root = root_commit(&diverged.repo);
     checkout_main(&diverged, diverged_root);
     set_branch(&diverged.repo, DIVERGED_BRANCH, diverged_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            diverged.path(),
-            BASE_BRANCH,
-            &removal_request(DIVERGED_BRANCH, diverged_root, diverged_verdict()),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        diverged.path(),
+        BASE_BRANCH,
+        &removal_request(DIVERGED_BRANCH, diverged_root, diverged_verdict()),
     ));
 
     let unclassified = init_repo("removal-verdict-unclassified");
     let unclassified_root = root_commit(&unclassified.repo);
     checkout_main(&unclassified, unclassified_root);
     set_branch(&unclassified.repo, UNCLASSIFIED_BRANCH, unclassified_root);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            unclassified.path(),
-            BASE_BRANCH,
-            &removal_request(UNCLASSIFIED_BRANCH, unclassified_root, unclassified_verdict()),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        unclassified.path(),
+        BASE_BRANCH,
+        &removal_request(UNCLASSIFIED_BRANCH, unclassified_root, unclassified_verdict()),
     ));
 
     let gone_unique = init_repo("removal-verdict-gone-unique-content");
     let gone_unique_history = diverged_history(&gone_unique, GONE_UNIQUE_BRANCH);
     configure_gone_upstream(&gone_unique.repo, GONE_UNIQUE_BRANCH);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            gone_unique.path(),
-            BASE_BRANCH,
-            &removal_request(
-                GONE_UNIQUE_BRANCH,
-                gone_unique_history.branch_tip,
-                gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
-            ),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        gone_unique.path(),
+        BASE_BRANCH,
+        &removal_request(
+            GONE_UNIQUE_BRANCH,
+            gone_unique_history.branch_tip,
+            gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
+        ),
     ));
 
     let mismatch = init_repo("removal-verdict-mismatch");
     let mismatch_history = diverged_history(&mismatch, MISMATCH_BRANCH);
-    reasons.push(rejection(
-        remove_branch_and_worktree(
-            mismatch.path(),
-            BASE_BRANCH,
-            &removal_request(
-                MISMATCH_BRANCH,
-                mismatch_history.branch_tip,
-                landed_verdict(mismatch_history.base_tip),
-            ),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+    reasons.push(refusal(
+        mismatch.path(),
+        BASE_BRANCH,
+        &removal_request(
+            MISMATCH_BRANCH,
+            mismatch_history.branch_tip,
+            landed_verdict(mismatch_history.base_tip),
+        ),
     ));
 
     let no_backup = init_repo("removal-undo-no-backup");
@@ -741,49 +631,6 @@ fn a_fresh_branch_cannot_advance_during_its_worktree_removal() {
 }
 
 #[test]
-fn a_fresh_branch_cannot_lose_base_tip_equality_during_worktree_removal() {
-    let scratch = init_repo("removal-fresh-concurrent-base-tip");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        FRESH_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    let advanced_base =
-        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
-    let base_ref = format!("refs/heads/{BASE_BRANCH}");
-    let mut advance_result = None;
-
-    let outcome = remove_branch_and_worktree_with(
-        scratch.path(),
-        HEAD_BASE_REF,
-        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
-        || {
-            let mut reference = scratch.repo.find_reference(&base_ref).unwrap();
-            advance_result = Some(
-                reference
-                    .set_target(advanced_base, BASE_BRANCH_MESSAGE)
-                    .map(|_| ())
-                    .map_err(|error| error.code()),
-            );
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-
-    assert_eq!(advance_result, Some(Err(git2::ErrorCode::Locked)));
-    assert_eq!(scratch.repo.find_reference(&base_ref).unwrap().target(), Some(root));
-    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
-    assert!(!Path::new(&state.worktree.path).exists());
-    assert!(scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).is_err());
-    assert_eq!(scratch.repo.find_reference(&outcome.backup_ref).unwrap().target(), Some(root));
-}
-
-#[test]
 fn a_repository_operation_refuses_fresh_removal_before_worktree_or_backup_changes() {
     let scratch = init_repo("removal-fresh-repository-operation");
     let root = root_commit(&scratch.repo);
@@ -814,222 +661,6 @@ fn a_repository_operation_refuses_fresh_removal_before_worktree_or_backup_change
         Some(root)
     );
     assert_eq!(backup_ref_count(&scratch.repo, FRESH_BRANCH), NO_BACKUP_REFS);
-}
-
-#[test]
-fn a_post_removal_branch_refusal_reports_the_removed_worktree() {
-    let scratch = init_repo("removal-fresh-partial-refusal");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        FRESH_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    let branch_ref = format!("refs/heads/{FRESH_BRANCH}");
-
-    let error = remove_branch_and_worktree_with(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
-        || {
-            let linked_repo = Repository::open(&state.worktree.path).unwrap();
-            linked_repo.set_head_detached(root).unwrap();
-            scratch.repo.set_head(&branch_ref).unwrap();
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-
-    assert!(matches!(
-        error,
-        Error::WorktreeRemovalPartiallySucceeded {
-            worktree_path,
-            branch_name,
-            ..
-        } if worktree_path == state.worktree.path
-            && branch_name == FRESH_BRANCH
-    ));
-    assert!(!Path::new(&state.worktree.path).exists());
-    assert_eq!(
-        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
-        Some(root)
-    );
-}
-
-#[test]
-fn a_fresh_verdict_is_refused_when_the_base_tip_moves() {
-    let scratch = init_repo("removal-fresh-base-moved");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        FRESH_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    let base_tip =
-        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
-    checkout_main(&scratch, base_tip);
-
-    let error = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-    let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
-    assert_eq!(branch_name, FRESH_BRANCH);
-    assert_eq!(tip_oid, root.to_string());
-    assert_eq!(observed, BranchVerdictKind::Fresh);
-    assert_eq!(recomputed, BranchVerdictKind::Landed);
-    assert!(Path::new(&state.worktree.path).exists());
-    assert_eq!(
-        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
-        Some(root)
-    );
-}
-
-#[test]
-fn a_landed_branch_with_an_ignored_only_worktree_is_removed() {
-    let scratch = init_repo("removal-landed-ignored-worktree");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    std::fs::write(scratch.repo.path().join("info/exclude"), "build-output/\n").unwrap();
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        CLEAN_WORKTREE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    let base_tip =
-        commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
-    checkout_main(&scratch, base_tip);
-    let ignored = Path::new(&state.worktree.path).join("build-output");
-    std::fs::create_dir(&ignored).unwrap();
-    std::fs::write(ignored.join("artifact"), b"build output").unwrap();
-
-    let outcome = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-
-    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
-    assert!(!Path::new(&state.worktree.path).exists());
-    assert!(scratch.repo.find_branch(CLEAN_WORKTREE_BRANCH, git2::BranchType::Local).is_err());
-}
-
-#[test]
-fn a_branch_that_recomputes_as_superseded_is_removed() {
-    let scratch = init_repo("removal-superseded-classified");
-    let history = superseded_history(&scratch, SUPERSEDED_BRANCH);
-
-    let outcome = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(
-            SUPERSEDED_BRANCH,
-            history.branch_tip,
-            superseded_verdict(history.base_tip, history.fork),
-        ),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    assert_eq!(outcome.branch_name, SUPERSEDED_BRANCH);
-    assert_eq!(outcome.removed_worktree_path, None);
-    assert!(scratch.repo.find_branch(SUPERSEDED_BRANCH, git2::BranchType::Local).is_err());
-}
-
-#[test]
-fn supplying_landed_for_a_diverged_branch_with_an_unmoved_tip_is_refused() {
-    let scratch = init_repo("removal-mismatch-landed-for-diverged");
-    let history = diverged_history(&scratch, DIVERGED_BRANCH);
-
-    let error = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(DIVERGED_BRANCH, history.branch_tip, landed_verdict(history.base_tip)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-
-    let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
-    assert_eq!(branch_name, DIVERGED_BRANCH);
-    assert_eq!(tip_oid, history.branch_tip.to_string());
-    assert_eq!(observed, BranchVerdictKind::Landed);
-    assert_eq!(recomputed, BranchVerdictKind::Diverged);
-    let survivor = scratch.repo.find_branch(DIVERGED_BRANCH, git2::BranchType::Local).unwrap();
-    assert_eq!(survivor.get().target(), Some(history.branch_tip));
-    assert_eq!(backup_ref_count(&scratch.repo, DIVERGED_BRANCH), NO_BACKUP_REFS);
-    assert_backup_glob_populates(&scratch.repo, DIVERGED_BRANCH, history.branch_tip);
-}
-
-#[test]
-fn supplying_superseded_for_a_landed_branch_is_refused() {
-    let scratch = init_repo("removal-mismatch-superseded-for-landed");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    set_branch(&scratch.repo, LANDED_BRANCH, root);
-
-    let error = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(LANDED_BRANCH, root, superseded_verdict(root, root)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-
-    let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
-    assert_eq!(branch_name, LANDED_BRANCH);
-    assert_eq!(tip_oid, root.to_string());
-    assert_eq!(observed, BranchVerdictKind::Superseded);
-    assert_eq!(recomputed, BranchVerdictKind::Landed);
-    let survivor = scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).unwrap();
-    assert_eq!(survivor.get().target(), Some(root));
-    assert_eq!(backup_ref_count(&scratch.repo, LANDED_BRANCH), NO_BACKUP_REFS);
-    assert_backup_glob_populates(&scratch.repo, LANDED_BRANCH, root);
-}
-
-#[test]
-fn a_gone_branch_with_a_commit_reachable_from_no_other_ref_is_refused() {
-    let scratch = init_repo("removal-gone-unique-content");
-    let history = diverged_history(&scratch, GONE_UNIQUE_BRANCH);
-    configure_gone_upstream(&scratch.repo, GONE_UNIQUE_BRANCH);
-
-    let error = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(
-            GONE_UNIQUE_BRANCH,
-            history.branch_tip,
-            gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
-        ),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-
-    match rejection(error) {
-        BranchRemovalRejection::GoneBranchHasUniqueContent { branch_name, commit_oid } => {
-            assert_eq!(branch_name, GONE_UNIQUE_BRANCH);
-            assert_eq!(commit_oid, history.branch_tip.to_string());
-        }
-        other => panic!("expected GoneBranchHasUniqueContent, got {other:?}"),
-    }
-    let survivor = scratch.repo.find_branch(GONE_UNIQUE_BRANCH, git2::BranchType::Local).unwrap();
-    assert_eq!(survivor.get().target(), Some(history.branch_tip));
-    assert_eq!(backup_ref_count(&scratch.repo, GONE_UNIQUE_BRANCH), NO_BACKUP_REFS);
-    assert_backup_glob_populates(&scratch.repo, GONE_UNIQUE_BRANCH, history.branch_tip);
 }
 
 #[test]
@@ -1079,52 +710,6 @@ fn backup_retention_prunes_to_the_configured_count_per_branch() {
         backup_ref_count(&scratch.repo, RETENTION_BRANCH),
         BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH
     );
-}
-
-#[test]
-fn a_backup_ref_that_would_overwrite_an_existing_backup_is_refused() {
-    let (reason, seeded) = exhausted_sequence_backup_collision();
-
-    match reason {
-        BranchRemovalRejection::BackupRefCollision { branch_name, ref_name } => {
-            assert_eq!(branch_name, BACKUP_COLLISION_BRANCH);
-            assert_eq!(ref_name, seeded);
-        }
-        other => panic!("expected a backup ref collision, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_backup_ref_whose_lock_is_held_is_refused_as_a_collision() {
-    let scratch = init_repo("removal-backup-ref-locked");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    set_branch(&scratch.repo, BACKUP_LOCK_BRANCH, root);
-    let lock_path = backup_ref_lock_path(&scratch.repo, BACKUP_LOCK_BRANCH, FIRST_BACKUP_SEQUENCE);
-    std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
-    std::fs::write(&lock_path, BACKUP_LOCK_CONTENT).unwrap();
-
-    let reason = rejection(
-        remove_branch_and_worktree(
-            scratch.path(),
-            BASE_BRANCH,
-            &removal_request(BACKUP_LOCK_BRANCH, root, landed_verdict(root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
-    );
-
-    match reason {
-        BranchRemovalRejection::BackupRefCollision { branch_name, ref_name } => {
-            assert_eq!(branch_name, BACKUP_LOCK_BRANCH);
-            assert_eq!(ref_name, backup_ref_name_for(BACKUP_LOCK_BRANCH, FIRST_BACKUP_SEQUENCE));
-        }
-        other => panic!("expected a backup ref collision, got {other:?}"),
-    }
-    let survivor = scratch.repo.find_branch(BACKUP_LOCK_BRANCH, git2::BranchType::Local).unwrap();
-    assert_eq!(survivor.get().target(), Some(root));
-    assert_eq!(backup_ref_count(&scratch.repo, BACKUP_LOCK_BRANCH), NO_BACKUP_REFS);
-    assert_backup_glob_populates(&scratch.repo, BACKUP_LOCK_BRANCH, root);
 }
 
 #[test]

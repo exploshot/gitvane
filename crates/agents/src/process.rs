@@ -743,8 +743,6 @@ fn contained_run_inner(context: &WorkerContext, run: ContainedRun) -> WorkerResu
         launch_directory,
         permit._permit.fence(),
     );
-    #[cfg(feature = "test-support")]
-    start_observer.notify_contained_before_start()?;
     if let Err(error) = launch_state().and_then(|()| context.checkpoint()) {
         permit.teardown_verified = true;
         return Err(error);
@@ -1216,8 +1214,6 @@ pub struct OwnedProcess {
     worker: OwnedWorker,
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Receiver<LaunchStatus>,
-    #[cfg(feature = "test-support")]
-    force_start_failure: AtomicBool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1228,10 +1224,6 @@ enum LaunchStatus {
     FailedStopped,
 }
 impl OwnedProcess {
-    #[cfg(feature = "test-support")]
-    pub(crate) fn fail_readiness_for_test(&self) {
-        self.force_start_failure.store(true, Ordering::Release);
-    }
     pub fn id(&self) -> LeaseId {
         self.worker.id()
     }
@@ -1242,10 +1234,6 @@ impl OwnedProcess {
         *self.readiness.borrow() == LaunchStatus::FailedStopped
     }
     pub async fn wait_started(&self) -> WorkerResult<()> {
-        #[cfg(feature = "test-support")]
-        if self.force_start_failure.load(Ordering::Acquire) {
-            return Err(WorkerError::JoinFailed);
-        }
         let mut readiness = self.readiness.clone();
         loop {
             let status = *readiness.borrow_and_update();
@@ -1338,35 +1326,6 @@ pub(crate) fn start_owned_process_raw_recorded(
     Ok((process, raw.ok_or_else(|| fault(WORKER_PROCESS_OUTPUT_OPERATION, OUTPUT_UNRESERVED))?))
 }
 
-#[cfg(feature = "test-support")]
-pub fn start_owned_process_with_recorder_for_test(
-    service: Arc<LeaseService>,
-    worktree: WorktreeHandle,
-    owner: &str,
-    task: &str,
-    timing: WorkerTiming,
-    launch: WorkerProcessLaunch,
-    recorder: Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
-) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-    let record: ProcessIdentityRecorder = Arc::new(move |_| recorder());
-    let (process, output, _) = start_owned_process_inner(ProcessStart {
-        admission: WorkerAdmission {
-            service,
-            worktree,
-            owner: owner.to_owned(),
-            task: task.to_owned(),
-            timing,
-        },
-        launch,
-        recording: ProcessRecording {
-            raw: false,
-            recorders: ProcessRecorders { identity: Some(record), exit: None },
-        },
-        checks: WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
-    })?;
-    Ok((process, output))
-}
-
 struct ProcessStart<'a> {
     admission: WorkerAdmission,
     launch: WorkerProcessLaunch,
@@ -1404,7 +1363,6 @@ fn start_owned_process_inner(
     let admitted = Arc::clone(&entered);
     let (ready_sender, ready_receiver) = watch::channel(LaunchStatus::Pending);
     let pinned = worktree.directory();
-    let after_spawn = Arc::clone(&service);
     let worker = spawn_owned(
         WorkerSpec {
             service,
@@ -1424,7 +1382,6 @@ fn start_owned_process_inner(
                     outcome: recorded,
                     readiness: ready_sender,
                     recorders: recording.recorders,
-                    after_spawn,
                 },
             )
         },
@@ -1438,17 +1395,7 @@ fn start_owned_process_inner(
         },
         checks,
     )?;
-    Ok((
-        OwnedProcess {
-            worker,
-            outcome,
-            readiness: ready_receiver,
-            #[cfg(feature = "test-support")]
-            force_start_failure: AtomicBool::new(false),
-        },
-        receiver,
-        raw_receiver,
-    ))
+    Ok((OwnedProcess { worker, outcome, readiness: ready_receiver }, receiver, raw_receiver))
 }
 
 struct ProcessMonitor {
@@ -1458,7 +1405,6 @@ struct ProcessMonitor {
     outcome: Arc<OnceLock<WorkerOutcome>>,
     readiness: watch::Sender<LaunchStatus>,
     recorders: ProcessRecorders,
-    after_spawn: Arc<LeaseService>,
 }
 
 fn run(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResult<()> {
@@ -1483,8 +1429,7 @@ fn run(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResult<()> {
 }
 
 fn monitor_inner(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResult<()> {
-    let ProcessMonitor { launch, pinned, sink, outcome, readiness, recorders, after_spawn } =
-        monitor;
+    let ProcessMonitor { launch, pinned, sink, outcome, readiness, recorders } = monitor;
     let started = context.begin_mutation().and_then(|permit| {
         let validated_directory = permit.validated_directory()?;
         let validated_identity = directory_identity(&validated_directory)?;
@@ -1504,20 +1449,8 @@ fn monitor_inner(context: WorkerContext, monitor: ProcessMonitor) -> WorkerResul
     });
     match started {
         Ok((permit, (child, input_pipe))) => {
-            #[cfg(feature = "test-support")]
-            let pid = child.id();
             let mut child = ProcessGuard::new(child);
-            #[cfg(feature = "test-support")]
-            let startup_check = after_spawn
-                .notify_process_after_spawn(pid)
-                .map_err(WorkerError::Lease)
-                .and_then(|()| context.checkpoint());
-            #[cfg(not(feature = "test-support"))]
-            let startup_check = {
-                let _ = after_spawn;
-                context.checkpoint()
-            };
-            if let Err(error) = startup_check {
+            if let Err(error) = context.checkpoint() {
                 let cleanup = child.cleanup(CLEANUP_DEADLINE).and_then(|()| {
                     if group_alive(child.group)? {
                         return Err(WorkerError::ProcessGroupRetentionTimedOut);

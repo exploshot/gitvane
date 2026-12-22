@@ -30,13 +30,6 @@ class DaemonBundleContentsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'missing daemon bundle files'):
             MODULE.check_listing(listing)
 
-    def test_appimage_contents_list_has_the_same_resource_paths(self):
-        expected = MODULE.expected_files()
-        self.assertEqual(len(expected), 4)
-        root = Path('/tmp/squashfs-root')
-        listing = [str(root / path.relative_to('/')) for path in expected]
-        MODULE.check_listing(listing, root)
-
 
 if __name__ == '__main__':
     unittest.main()

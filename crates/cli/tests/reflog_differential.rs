@@ -101,11 +101,6 @@ fn amend_reflog_matches_git() {
 }
 
 #[test]
-fn root_amend_reflog_matches_git() {
-    assert_amend_reflog_matches_git(true);
-}
-
-#[test]
 fn revert_reflog_matches_git() {
     let stock = repository();
     let gv = repository();

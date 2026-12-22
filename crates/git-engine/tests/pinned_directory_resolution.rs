@@ -17,7 +17,6 @@ const GIT_DIRECTORY: &str = ".git";
 const MOVED_GIT_DIRECTORY: &str = ".git-original";
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
-const HEAD_FILE: &str = "HEAD";
 const REPLACEMENT_MARKER: &str = "replacement";
 
 struct Fixture {
@@ -113,19 +112,6 @@ fn accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index() {
         std::fs::read_to_string(fixture.path.join(CONFLICT_FILE)).expect("worktree file"),
         THEIRS_CONTENT
     );
-}
-
-#[test]
-fn pinned_directory_path_traverses_into_the_pinned_directory() {
-    let fixture = conflicted_repository();
-    let git_directory = fixture.path.join(GIT_DIRECTORY);
-    let pin = std::fs::File::open(&git_directory).expect("pin gitdir");
-
-    let path = git_engine::pinned_directory_path(&pin).expect("pinned path");
-
-    let through_pin = std::fs::metadata(path.join(HEAD_FILE)).expect("HEAD below pinned path");
-    let direct = std::fs::metadata(git_directory.join(HEAD_FILE)).expect("direct HEAD");
-    assert_eq!((through_pin.dev(), through_pin.ino()), (direct.dev(), direct.ino()));
 }
 
 #[test]

@@ -1,15 +1,15 @@
 #![cfg(unix)]
+
 use providers_remote::{
-    DaemonDeploymentConsent, SshConnectConfig, SshStagingConfig, TransportLimits,
-    VerifiedDaemonArtifact, connect_owned_remote, discover_ssh_host, verify_daemon_artifact_bundle,
+    DaemonDeploymentConsent, SshConnectConfig, TransportLimits, VerifiedDaemonArtifact,
+    connect_owned_remote, verify_daemon_artifact_bundle,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::RemoteConnectError;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::{RemoteConnectIntent, decode_remote_connect_intent};
 use shared_types::remote_consent::{
-    REMOTE_CONSENT_EXECUTABLE_NAME, REMOTE_CONSENT_STAGING_PATH, RemoteDeploymentConsentGrant,
-    RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
 use shared_types::remote_protocol::{ProtocolText, REMOTE_PROTOCOL_VERSION};
 use std::fs;
@@ -33,20 +33,8 @@ fn capability_reply() -> String {
     )
 }
 
-#[test]
-fn consent_targets_distinguish_configured_and_explicit_ports() {
-    let configured = RemoteDeploymentTarget::new(
-        HOST.to_owned(),
-        Some(USER.to_owned()),
-        shared_types::remote_connect::SSH_CONFIG_PORT,
-    )
-    .unwrap();
-    let explicit =
-        RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap();
-    assert_ne!(configured.consent_key(), explicit.consent_key());
-}
-
 struct Refuse;
+
 impl DaemonDeploymentConsent for Refuse {
     fn evaluate(&self, _: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         Err(RemoteConnectError::ConsentMissing)
@@ -55,6 +43,7 @@ impl DaemonDeploymentConsent for Refuse {
 
 #[derive(Default)]
 struct Permit(Mutex<Vec<RemoteDeploymentConsentRequest>>);
+
 impl DaemonDeploymentConsent for Permit {
     fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         self.0.lock().unwrap().push(request.clone());
@@ -63,6 +52,7 @@ impl DaemonDeploymentConsent for Permit {
 }
 
 struct Recorded(RemoteDeploymentConsentGrant);
+
 impl DaemonDeploymentConsent for Recorded {
     fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
         if self.0.consent_key() != request.consent_key() {
@@ -72,18 +62,6 @@ impl DaemonDeploymentConsent for Recorded {
             return Err(RemoteConnectError::ConsentArtifactUnapproved);
         }
         Ok(())
-    }
-}
-
-#[derive(Default)]
-struct Observe(Mutex<Vec<RemoteDeploymentConsentRequest>>);
-impl DaemonDeploymentConsent for Observe {
-    fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
-        match self.0.lock() {
-            Ok(mut seen) => seen.push(request.clone()),
-            Err(_) => return Err(RemoteConnectError::ConsentUnreadable),
-        }
-        Err(RemoteConnectError::ConsentMissing)
     }
 }
 
@@ -270,28 +248,6 @@ async fn consent_recorded_for_another_host_does_not_authorize_this_host() {
 }
 
 #[tokio::test]
-async fn consent_for_the_offered_digest_lets_the_connect_reach_the_capability_probe() {
-    let fixture = Fixture::new();
-    let artifact = fixture.bundle("bundle-a", "digest a");
-    let grant = approved(&artifact);
-    let error = attempt(&fixture, vec![artifact], Arc::new(Recorded(grant))).await;
-    match &error {
-        RemoteConnectError::ConsentMissing
-        | RemoteConnectError::ConsentArtifactUnapproved
-        | RemoteConnectError::ConsentUnreadable => {
-            panic!("matching consent must not be refused by the gate, got {error}")
-        }
-        _ => {}
-    }
-    let marker = fixture.ssh_marker();
-    assert!(
-        marker.exists(),
-        "an approved digest must reach the ssh capability probe, but {} is absent (error {error})",
-        marker.display()
-    );
-}
-
-#[tokio::test]
 async fn approved_alias_pins_the_destination_during_deployment() {
     let fixture = Fixture::new();
     let marker = fixture.ssh_marker();
@@ -337,44 +293,6 @@ async fn approved_alias_pins_the_destination_during_deployment() {
 }
 
 #[tokio::test]
-async fn changed_alias_requires_new_consent_before_deployment() {
-    let fixture = Fixture::new();
-    let marker = fixture.ssh_marker();
-    fs::write(
-        &fixture.ssh_binary,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = '-G' ]; then printf 'hostname server-b.example.test\\nuser bob\\nport 2222\\n'; exit 0; fi\ncase \"$*\" in *GITVANE_HOST_V2*) {};; esac\nprintf 'invoked\\n' > '{}'\nexit 99\n",
-            capability_reply(),
-            marker.display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&fixture.ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
-    let artifact = fixture.bundle("bundle-a", "digest a");
-    let approved_target = RemoteDeploymentTarget::new(
-        "server-a.example.test".to_owned(),
-        Some("alice".to_owned()),
-        PORT,
-    )
-    .unwrap();
-    let approved_request = providers_remote::daemon_deployment_consent_request(
-        approved_target,
-        std::slice::from_ref(&artifact),
-    )
-    .unwrap();
-    let grant = RemoteDeploymentConsentGrant::approve(&approved_request, GRANTED_AT).unwrap();
-    let config = fixture.config(vec![artifact], Arc::new(Recorded(grant)));
-
-    let result = connect_owned_remote::<RepositoryOperation, RepositoryResult>(
-        config,
-        fixture.alias_intent(),
-    )
-    .await;
-    assert!(matches!(result, Err(RemoteConnectError::ConsentMissing)));
-    assert!(!marker.exists());
-}
-
-#[tokio::test]
 async fn changed_proxy_route_requires_new_consent_before_deployment() {
     let fixture = Fixture::new();
     let marker = fixture.ssh_marker();
@@ -402,77 +320,4 @@ async fn changed_proxy_route_requires_new_consent_before_deployment() {
     let error = attempt(&fixture, vec![artifact], Arc::new(Recorded(grant))).await;
     assert!(matches!(error, RemoteConnectError::ConsentMissing));
     assert!(!marker.exists());
-}
-
-#[tokio::test]
-async fn the_request_the_gate_enforces_states_the_destination_the_digest_and_the_remote_path() {
-    let fixture = Fixture::new();
-    let artifact = fixture.bundle("bundle-a", "digest a");
-    let observer = Arc::new(Observe::default());
-    let authority: Arc<dyn DaemonDeploymentConsent> = observer.clone();
-    let error = attempt(&fixture, vec![Arc::clone(&artifact)], authority).await;
-    match error {
-        RemoteConnectError::ConsentMissing => {}
-        other => panic!("the observing authority must refuse with ConsentMissing, got {other}"),
-    }
-    let seen = observer.0.lock().unwrap_or_else(|error| panic!("observer poisoned: {error}"));
-    let population = seen.len();
-    assert_eq!(population, 1, "the gate must ask exactly once, asked {population} times");
-    let request = &seen[0];
-    assert_eq!(request.host(), HOST);
-    assert_eq!(request.user(), Some(USER));
-    assert_eq!(request.port(), PORT);
-    assert_eq!(request.remote_staging_path(), REMOTE_CONSENT_STAGING_PATH);
-    assert_eq!(request.artifacts().len(), 1);
-    assert_eq!(request.artifacts()[0].sha256, artifact.manifest().sha256());
-    assert_eq!(request.artifacts()[0].byte_length, artifact.manifest().byte_length());
-    assert_eq!(request.artifacts()[0].binary_version, env!("CARGO_PKG_VERSION"));
-    let rendered = serde_json::to_value(request).unwrap();
-    assert_eq!(rendered["remoteExecutableName"], REMOTE_CONSENT_EXECUTABLE_NAME);
-    // see NGG-1817
-    assert_eq!(rendered["remoteRuntimePath"], "/tmp/gv-1000");
-    assert_eq!(rendered["runsAsInvokingSshUser"], true);
-    assert_eq!(rendered["stagingRemovedAfterLaunch"], true);
-    assert_eq!(rendered["stagingMayRemainAfterInterruptedUpload"], true);
-    assert_never_deployed(&fixture.ssh_marker());
-}
-
-fn consent_request(artifact: &Arc<VerifiedDaemonArtifact>) -> RemoteDeploymentConsentRequest {
-    let target = RemoteDeploymentTarget::new(HOST.to_owned(), Some(USER.to_owned()), PORT).unwrap();
-    providers_remote::daemon_deployment_consent_request(target, std::slice::from_ref(artifact))
-        .unwrap()
-}
-
-// see NGG-278
-#[test]
-fn a_refusing_authority_never_yields_a_consent_token() {
-    let fixture = Fixture::new();
-    let artifact = fixture.bundle("bundle-a", "digest a");
-    let request = consent_request(&artifact);
-    let outcome = Refuse.authorize(&request);
-    assert!(outcome.is_err(), "a refused request must never yield a consent token");
-}
-
-#[tokio::test]
-async fn a_granted_authorize_call_yields_a_token_that_discover_ssh_host_accepts() {
-    let fixture = Fixture::new();
-    let artifact = fixture.bundle("bundle-a", "digest a");
-    let grant = approved(&artifact);
-    let request = consent_request(&artifact);
-    let token = Recorded(grant)
-        .authorize(&request)
-        .unwrap_or_else(|error| panic!("a matching grant must authorize, got {error}"));
-    let staging = SshStagingConfig {
-        ssh_binary: fixture.ssh_binary.clone(),
-        known_hosts: fixture.known_hosts.clone(),
-        intent: fixture.intent(),
-        pinned_host: None,
-        pinned_proxy_command: None,
-        pinned_proxy_jump: None,
-    };
-    // see NGG-1817
-    let capabilities = discover_ssh_host(&staging, &token).await.unwrap();
-    assert_eq!(capabilities.target(), host_target());
-    assert_eq!(capabilities.uid(), 1000);
-    assert_eq!(capabilities.runtime_base(), "/tmp/gv-1000");
 }

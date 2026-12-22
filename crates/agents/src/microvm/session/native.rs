@@ -277,11 +277,6 @@ pub fn macos_backend_process_exited_for_test(
     macos_backend_process_exited(identity, id)
 }
 
-#[cfg(all(target_os = "macos", feature = "test-support"))]
-pub fn live_process_identity_for_test() -> WorkerResult<String> {
-    current_process_identity_json()
-}
-
 #[cfg(target_os = "macos")]
 pub(super) fn legacy_macos_process_exited(pid: libc::pid_t, id: &MicroVmSessionId) -> Result<bool> {
     let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];

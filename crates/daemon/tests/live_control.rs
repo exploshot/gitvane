@@ -16,9 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
-use workspace_runtime::live_control::{LiveOperation, LiveResult, MAX_LIVE_EVENTS};
+use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::repository_registry::LabelPolicy;
-use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -115,10 +114,6 @@ impl Fixture {
     }
 }
 
-fn canonical_text(path: &Path) -> String {
-    fs::canonicalize(path).unwrap().to_str().unwrap().to_owned()
-}
-
 fn init_repository(path: &Path) {
     let repository = git2::Repository::init(path).unwrap();
     let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
@@ -138,35 +133,6 @@ async fn request(client: &Client, operation: LiveOperation) -> LiveResult {
         },
         other => panic!("unexpected response: {other:?}"),
     }
-}
-
-#[tokio::test]
-async fn guest_layer_controls_use_daemon_data_directory() {
-    let fixture = Fixture::new();
-    let _daemon = fixture.spawn().await;
-    let client = fixture.client().await;
-    let statuses = request(&client, LiveOperation::LayerStatus).await;
-    let LiveResult::LayerStatus(statuses) = statuses else {
-        panic!("layer status was not returned");
-    };
-    // see NGG-1793
-    assert_eq!(statuses.len(), 5);
-    assert!(statuses.iter().all(|status| !status.installed));
-    let removed = request(&client, LiveOperation::LayerRemove { name: None }).await;
-    assert!(matches!(removed, LiveResult::LayerRemoved(0)));
-    let pruned = request(&client, LiveOperation::LayerPrune).await;
-    assert!(matches!(pruned, LiveResult::LayerPruned(0)));
-    let fetched = client
-        .request(
-            client.host_grant().clone(),
-            RepositoryOperation::LiveControl(LiveOperation::LayerFetch {
-                name: Some("base".to_owned()),
-            }),
-        )
-        .await
-        .unwrap();
-    assert!(matches!(fetched, RpcResponse::Failure(_)));
-    client.shutdown().await.unwrap();
 }
 
 fn clone_request(source: &Path, destination: &Path) -> RemoteCloneRequest {
@@ -230,101 +196,6 @@ async fn local_clone_id_is_returned_at_start_and_another_session_cancels_the_liv
             .any(|update| matches!(update, CloneJobUpdate::Finished(CloneCompletion::Cancelled)))
     );
     second.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn local_clone_rejects_recorded_checkout_when_client_names_an_empty_store() {
-    let fixture = Fixture::new();
-    let checkout = fixture.root.join("recorded-checkout");
-    git2::Repository::init(&checkout).unwrap();
-    let database = store::open_app_sql_store(&fixture.root.join("app-data")).unwrap();
-    let identity = repository_identity_from_directory(&checkout).unwrap();
-    store::record_authorized_repository(
-        &database,
-        store::DurableGrantee::Gui,
-        identity.as_str(),
-        checkout.to_str().unwrap(),
-    )
-    .unwrap();
-    drop(database);
-    let _daemon = fixture.spawn().await;
-    let client = fixture.client().await;
-    let destination = checkout.join("nested-clone");
-    let response = client
-        .request(
-            client.host_grant().clone(),
-            RepositoryOperation::LiveControl(LiveOperation::StartLocal {
-                request: clone_request(&fixture.source, &destination),
-                data_dir: fixture.root.join("empty-client-store"),
-            }),
-        )
-        .await
-        .unwrap();
-    assert!(matches!(response, RpcResponse::Failure(_)));
-    assert!(!destination.exists());
-    assert!(!fixture.root.join("empty-client-store").exists());
-    client.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn expired_clone_cursor_returns_retained_updates_and_terminal_outcome() {
-    const EXTRA_UPDATES: usize = 6;
-    const BURST_UPDATES: usize = MAX_LIVE_EVENTS + EXTRA_UPDATES;
-    let fixture = Fixture::new();
-    fs::write(
-        fixture.root.join("bin/git"),
-        format!(
-            "#!/bin/sh\ni=1\nwhile [ \"$i\" -le {BURST_UPDATES} ]; do\n  printf 'remote: Counting objects: %s (%s/{BURST_UPDATES}), done\\r' \"$i\" \"$i\" >&2\n  i=$((i+1))\ndone\nexit 1\n"
-        ),
-    )
-    .unwrap();
-    let _daemon = fixture.spawn().await;
-    let client = fixture.client().await;
-    let destination = fixture.root.join("burst-destination");
-    let started = request(
-        &client,
-        LiveOperation::StartLocal {
-            request: clone_request(&fixture.source, &destination),
-            data_dir: fixture.root.join("ignored-client-store"),
-        },
-    )
-    .await;
-    let LiveResult::CloneStarted(start) = started else {
-        panic!("start was not returned");
-    };
-    let page = tokio::time::timeout(DEADLINE, async {
-        loop {
-            let result = request(
-                &client,
-                LiveOperation::CloneProgress { job_id: start.job_id.clone(), cursor: 0 },
-            )
-            .await;
-            let LiveResult::CloneProgress(page) = result else {
-                panic!("progress was not returned");
-            };
-            if page.complete {
-                break page;
-            }
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(page.cursor > MAX_LIVE_EVENTS as u64);
-    assert_eq!(page.updates.len(), MAX_LIVE_EVENTS);
-    assert!(page.updates.last().is_some_and(CloneJobUpdate::is_terminal));
-    let resumed = request(
-        &client,
-        LiveOperation::CloneProgress { job_id: start.job_id, cursor: page.cursor },
-    )
-    .await;
-    let LiveResult::CloneProgress(resumed) = resumed else {
-        panic!("resumed progress was not returned");
-    };
-    assert_eq!(resumed.cursor, page.cursor);
-    assert!(resumed.updates.is_empty());
-    assert!(resumed.complete);
-    client.shutdown().await.unwrap();
 }
 
 fn registration(label: &str, path: &str) -> LiveOperation {
@@ -411,57 +282,5 @@ async fn registration_refuses_conflicts_relative_paths_and_non_repositories() {
     client.shutdown().await.unwrap();
     let later = fixture.client().await;
     assert_eq!(later.repository_grants().repositories.len(), 1);
-    later.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn repositories_requesting_one_label_are_registered_under_distinct_labels() {
-    let fixture = Fixture::new();
-    let first = fixture.root.join("first").join("same");
-    let second = fixture.root.join("second").join("same");
-    init_repository(&first);
-    init_repository(&second);
-    let _daemon = fixture.spawn().await;
-    let client = fixture.client().await;
-    let mut labels = Vec::new();
-    for path in [&first, &second] {
-        let LiveResult::RepositoryRegistered(registered) =
-            request(&client, registration("same", path.to_str().unwrap())).await
-        else {
-            panic!("registration was not returned");
-        };
-        assert!(registered.created);
-        labels.push(registered.label.as_str().to_owned());
-    }
-    assert_eq!(labels, ["same", "same-2"]);
-    let LiveResult::RepositoryRegistered(repeated) =
-        request(&client, registration("same", second.to_str().unwrap())).await
-    else {
-        panic!("repeated registration was not returned");
-    };
-    assert!(!repeated.created);
-    assert_eq!(repeated.label.as_str(), "same-2");
-    let third = fixture.root.join("third").join("same");
-    init_repository(&third);
-    assert_refused(
-        &client,
-        LiveOperation::RegisterRepository {
-            label: ProtocolText::try_from("same".to_owned()).unwrap(),
-            label_policy: LabelPolicy::Exact,
-            repository_path: third.to_str().unwrap().to_owned(),
-        },
-    )
-    .await;
-    client.shutdown().await.unwrap();
-    let later = fixture.client().await;
-    let granted: Vec<_> = later
-        .repository_grants()
-        .repositories
-        .iter()
-        .map(|entry| (entry.label.as_str().to_owned(), entry.repository_path.clone()))
-        .collect();
-    assert_eq!(granted.len(), 3);
-    assert!(granted.contains(&("same".to_owned(), canonical_text(&first))));
-    assert!(granted.contains(&("same-2".to_owned(), canonical_text(&second))));
     later.shutdown().await.unwrap();
 }

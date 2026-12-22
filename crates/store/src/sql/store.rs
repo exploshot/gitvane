@@ -520,30 +520,6 @@ pub(crate) fn remove_repository_provider_link(
     })
 }
 
-#[cfg(feature = "test-support")]
-pub fn test_delete_repository_provider_link(
-    engine: &DurableEngine,
-    local_repository_id: &RecordId,
-) -> Result<usize> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let removed = match repository_provider_link::find_by_local_repository(
-            snapshot,
-            local_repository_id,
-        )? {
-            Some(link) => repository_provider_link::stage_delete_exact(
-                snapshot,
-                &mut writes,
-                &link.provider_repository_id,
-                &link.id,
-                &link.local_repository_id,
-            )?,
-            None => 0,
-        };
-        Ok((writes, removed))
-    })
-}
-
 pub(crate) fn upsert_pull_request(
     engine: &DurableEngine,
     record: &PullRequestRecord,

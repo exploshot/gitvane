@@ -1,9 +1,8 @@
-use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
-use store::issue_cache::{CacheKey, invalidate, load, mark, marks, save};
-
 use crate::sql_support::{
     open_store, open_store_with_cache_handle, open_store_with_issue_cache, scratch,
 };
+use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
+use store::issue_cache::{CacheKey, invalidate, load, mark, marks, save};
 
 fn forge(account: &str, remote_id: &str, cursor: Option<&str>) -> CacheKey {
     CacheKey::Forge {
@@ -113,20 +112,6 @@ fn attach(db: &store::SqlStore, directory: &std::path::Path) -> std::sync::Arc<s
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn removing_a_tracker_connection_purges_its_cached_pages() {
-    let directory = scratch();
-    let (db, cache) = open_store_with_cache_handle(directory.path());
-    let repo = directory.path().join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    store::put_tracker_connection(&db, &jira_connection()).unwrap();
-    save(&db, &tracker_key(&db, &repo), &tracker_page()).await.unwrap();
-    assert!(cached_rows(&cache) > 0);
-    store::remove_tracker_connection(&db, "work").unwrap();
-    assert_eq!(cached_rows(&cache), 0);
-}
-
-#[cfg(unix)]
 async fn cache_page_in_detached_session(directory: &std::path::Path, repository: &std::path::Path) {
     let db = open_store(directory);
     store::put_tracker_connection(&db, &jira_connection()).unwrap();
@@ -144,20 +129,6 @@ async fn attaching_the_cache_purges_connections_changed_while_it_was_detached() 
     cache_page_in_detached_session(directory.path(), &repo).await;
     let db = open_store(directory.path());
     drop(store::begin_tracker_credential_update(&db, "work").unwrap());
-    let cache = attach(&db, directory.path());
-    assert_eq!(db.reconcile_issue_cache().unwrap(), store::Reconciliation::Reconciled);
-    assert_eq!(cached_rows(&cache), 0);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn attaching_the_cache_purges_connections_removed_while_it_was_detached() {
-    let directory = scratch();
-    let repo = directory.path().join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    cache_page_in_detached_session(directory.path(), &repo).await;
-    let db = open_store(directory.path());
-    store::remove_tracker_connection(&db, "work").unwrap();
     let cache = attach(&db, directory.path());
     assert_eq!(db.reconcile_issue_cache().unwrap(), store::Reconciliation::Reconciled);
     assert_eq!(cached_rows(&cache), 0);

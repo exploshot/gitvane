@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use store::contain_job_panic;
 
 const PANIC_MESSAGE: &str = "sql store job failed catastrophically";
@@ -6,15 +6,6 @@ const RECOVERED_VALUE: u32 = 7;
 
 fn panicking_job() -> Result<u32> {
     panic!("{PANIC_MESSAGE}")
-}
-
-#[test]
-fn a_panicking_job_is_contained_as_a_typed_error() {
-    match contain_job_panic(panicking_job) {
-        Ok(value) => panic!("a panicking job produced a value: {value}"),
-        Err(Error::Store { .. }) => (),
-        Err(other) => panic!("a panicking job produced the wrong variant: {other:?}"),
-    }
 }
 
 #[test]

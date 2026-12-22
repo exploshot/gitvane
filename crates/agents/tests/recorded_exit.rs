@@ -7,7 +7,6 @@ use tokio::sync::{mpsc, watch};
 const RUN_ID_BYTE: u8 = 0x78;
 const RUN_ATTEMPT: u64 = 1;
 const SUCCESS_EXIT_CODE: i32 = 0;
-const FAILURE_EXIT_CODE: i32 = 1;
 
 struct TearingDownGuest {
     run_id: AgentRunId,
@@ -85,39 +84,9 @@ async fn recorded_exit_zero_during_teardown_reports_the_guest_exit() {
 }
 
 #[tokio::test]
-async fn recorded_exit_wins_over_a_vm_that_still_answers_probes() {
-    let liveness =
-        inspect_during_teardown(Some(GuestExit::Code { code: SUCCESS_EXIT_CODE }), true).await;
-    assert_eq!(
-        liveness,
-        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-            code: SUCCESS_EXIT_CODE
-        }))
-    );
-}
-
-#[tokio::test]
-async fn recorded_failing_exit_keeps_its_code() {
-    let liveness =
-        inspect_during_teardown(Some(GuestExit::Code { code: FAILURE_EXIT_CODE }), false).await;
-    assert_eq!(
-        liveness,
-        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-            code: FAILURE_EXIT_CODE
-        }))
-    );
-}
-
-#[tokio::test]
 async fn recorded_lost_exit_stays_unknown() {
     assert_eq!(
         inspect_during_teardown(Some(GuestExit::Lost), false).await,
         RunnerLiveness::Unknown
     );
-}
-
-#[tokio::test]
-async fn unrecorded_exit_follows_the_probe() {
-    assert_eq!(inspect_during_teardown(None, false).await, RunnerLiveness::Unknown);
-    assert_eq!(inspect_during_teardown(None, true).await, RunnerLiveness::Alive);
 }

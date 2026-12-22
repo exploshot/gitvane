@@ -92,7 +92,6 @@ pub fn emit_gap_remaining(
     (!remaining.is_zero()).then_some(remaining)
 }
 
-pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
 const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
 const ERR_WINDOW_MISMATCH: &str = "repository watcher owner belongs to another window";
@@ -124,12 +123,11 @@ type ReportExit = Arc<dyn Fn(RepositoryWatchEvent) + Send + Sync>;
 type WatchWorker = JoinHandle<Result<(), Error>>;
 type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
 type NewDirectories = Arc<Mutex<Vec<PathBuf>>>;
-type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>, u32, Arc<AtomicBool>);
+type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, u32, Arc<AtomicBool>);
 
 struct Subscription {
     stop: Arc<AtomicBool>,
     worker: Option<WatchWorker>,
-    _ref_changes: Option<RefChanges>,
     exited: Arc<AtomicBool>,
 }
 
@@ -476,7 +474,7 @@ impl RepositoryWatchService {
             coverage,
             presence: Arc::clone(&presence),
         });
-        let (stop, worker, ref_changes, watched_directories, exited) = match spawned {
+        let (stop, worker, watched_directories, exited) = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
                 if let Err(release_error) = presence.release() {
@@ -485,12 +483,7 @@ impl RepositoryWatchService {
                 return Err(error);
             }
         };
-        let started = Subscription {
-            stop,
-            worker: Some(worker),
-            _ref_changes: ref_changes,
-            exited: Arc::clone(&exited),
-        };
+        let started = Subscription { stop, worker: Some(worker), exited: Arc::clone(&exited) };
         let mut state = lock(&self.state)?;
         if exited.load(Ordering::Acquire) {
             return Err(invalid("repository watcher stopped before registration"));
@@ -690,7 +683,7 @@ impl RepositoryWatchService {
             relevance: worker_relevance,
             new_directories,
             recovery,
-            ref_changes: ref_changes.clone(),
+            ref_changes,
         };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
@@ -749,7 +742,7 @@ impl RepositoryWatchService {
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))
             })?;
-        Ok((stop, worker, ref_changes, watched_directories, exited))
+        Ok((stop, worker, watched_directories, exited))
     }
 
     pub fn unsubscribe(&self, window: &str, owner: &str, subscription: u32) -> Result<(), Error> {
@@ -813,20 +806,6 @@ impl RepositoryWatchService {
     pub fn active_subscription_count(&self) -> Result<usize, Error> {
         let state = lock(&self.state)?;
         Ok(state.subscriptions.len())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn ref_changes_for_test(
-        &self,
-        subscription: u32,
-    ) -> Result<Arc<Mutex<Option<BTreeSet<String>>>>, Error> {
-        let state = lock(&self.state)?;
-        state
-            .subscriptions
-            .get(&subscription)
-            .and_then(|subscription| subscription._ref_changes.as_ref())
-            .cloned()
-            .ok_or_else(|| invalid("repository watcher ref-change lock is unavailable"))
     }
 
     pub fn owner_count(&self) -> Result<usize, Error> {

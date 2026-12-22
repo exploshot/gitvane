@@ -218,11 +218,6 @@ impl RunServices {
             ids.lock().map_err(|_| persistence())?.insert(run.run_id);
         }
         self.queue_notify.notify_one();
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.submit_after_admission {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
         Ok(run)
     }
 
@@ -246,26 +241,6 @@ impl RunServices {
     pub async fn admit_queued_for_test(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let _dispatch = self.dispatch_lock.lock().await;
         self.admit_queued(request, false).await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn dispatch_backoff_delay_for_test(
-        &self,
-        run_id: AgentRunId,
-    ) -> Option<std::time::Duration> {
-        self.dispatch_backoff.lock().await.delay(run_id)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn drain_queued_for_test(&self) -> Result<()> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        Box::pin(self.drain_queue_locked(None)).await.map(|_| ())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn admit_source_for_test(&self, run_id: AgentRunId) -> Result<()> {
-        let record = self.store.get_agent_run(run_id).await?;
-        self.admit_source(&record).map(|_| ())
     }
 
     #[cfg(feature = "test-support")]

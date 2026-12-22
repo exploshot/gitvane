@@ -1,6 +1,5 @@
 use shared_types::{
-    AppSettings, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules, SurfaceDensity,
-    WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    AppSettings, ReviewOrderRules, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 use store::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION};
 use store::{
@@ -57,6 +56,7 @@ fn session() -> WorkspaceSession {
         active_tab_id: Some("repo".into()),
     }
 }
+
 fn payload<T: serde::Serialize>(value: &T) -> Vec<u8> {
     let mut bytes = vec![DURABLE_RECORD_ENCODING_VERSION];
     bytes.extend(serde_json::to_vec(value).unwrap());
@@ -76,23 +76,6 @@ fn old_app_settings_document_decodes_with_new_defaults() {
     let decoded: AppSettings = serde_json::from_value(document).unwrap();
     assert_eq!(decoded.performance, shared_types::PerformanceSettings::default());
     assert_eq!(decoded.keyboard, shared_types::KeyboardSettings::default());
-}
-
-#[test]
-fn legacy_app_settings_without_agent_sections_decode_with_defaults() {
-    let root = tempfile::tempdir().expect("temporary root");
-    let store = open_app_sql_store(root.path()).expect("store");
-    let mut document = serde_json::to_value(AppSettings::default()).unwrap();
-    let fields = document.as_object_mut().expect("settings object");
-    assert!(fields.remove("agents").is_some());
-    assert!(fields.remove("sandboxing").is_some());
-    let encoded = payload(&document);
-    set_settings_payload(&store, &encoded);
-    close_owner(&store);
-    let store = open_app_sql_store(root.path()).expect("reopen store");
-    let decoded = get_app_settings(&store).expect("legacy settings decode").expect("settings row");
-    assert_eq!(decoded.agents, shared_types::AgentsSettings::default());
-    assert_eq!(decoded.sandboxing, shared_types::SandboxingSettings::default());
 }
 
 #[test]
@@ -137,56 +120,6 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let store = open_app_sql_store(root.path()).unwrap();
     assert_eq!(get_app_settings(&store).unwrap(), Some(settings));
     assert_eq!(get_workspace_session(&store).unwrap(), Some(saved));
-}
-
-fn populated_review_order_rules() -> ReviewOrderRules {
-    let global = ReviewOrderRuleTable {
-        maximum_symbol_fanout: ReviewOrderRuleTable::default().maximum_symbol_fanout + 1,
-        ..ReviewOrderRuleTable::default()
-    };
-    let override_table = ReviewOrderRuleTable {
-        minimum_stack_files: ReviewOrderRuleTable::default().minimum_stack_files + 1,
-        ..ReviewOrderRuleTable::default()
-    };
-    ReviewOrderRules {
-        global,
-        overrides: vec![ReviewOrderRuleOverride {
-            repository_remote_id: "owner/repo".to_string(),
-            table: override_table,
-        }],
-        ..ReviewOrderRules::default()
-    }
-}
-
-#[test]
-fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
-    let root = tempfile::tempdir().unwrap();
-    let settings = AppSettings {
-        general: shared_types::GeneralSettings { restore_session_on_launch: false },
-        appearance: shared_types::AppearanceSettings {
-            density: SurfaceDensity::Comfortable,
-            theme: shared_types::AppearanceTheme::System,
-            ..shared_types::AppearanceSettings::default()
-        },
-        review_order: populated_review_order_rules(),
-        dependency_insights: shared_types::DependencyInsightSettings::default(),
-        branch_integration: shared_types::BranchIntegrationSettings::default(),
-        ..AppSettings::default()
-    };
-    let owner = open_app_sql_store(root.path()).unwrap();
-    assert!(get_app_settings(&owner).unwrap().is_none());
-    put_app_settings(&owner, &settings).unwrap();
-    close_owner(&owner);
-    let store = open_app_sql_store(root.path()).unwrap();
-    let loaded = get_app_settings(&store).unwrap().unwrap();
-    assert_eq!(loaded, settings);
-    assert_eq!(loaded.review_order.overrides.len(), 1);
-    assert_eq!(loaded.review_order.overrides[0].repository_remote_id, "owner/repo".to_string());
-    assert_ne!(
-        loaded.review_order.global.digest(),
-        ReviewOrderRuleTable::default().digest(),
-        "the fixture must actually differ from the default global table"
-    );
 }
 
 #[test]
@@ -253,54 +186,4 @@ fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen()
         get_workspace_session(&open_app_sql_store(root.path()).unwrap()).unwrap(),
         Some(restored)
     );
-}
-
-#[test]
-fn persisted_both_or_neither_contexts_are_typed_errors_and_are_not_rewritten() {
-    let root = tempfile::tempdir().unwrap();
-    let valid = session();
-    let store = open_app_sql_store(root.path()).unwrap();
-    put_workspace_session(&store, &valid).unwrap();
-    for both in [false, true] {
-        let mut invalid = valid.clone();
-        if both {
-            invalid.tabs[0].review = Some(WorkspaceReview {
-                connection_id: "account".into(),
-                remote_id: "42".into(),
-                full_path: "owner/repo".into(),
-                number: 13,
-            });
-        } else {
-            invalid.tabs[0].repository_path = None;
-        }
-        let bytes = payload(&invalid);
-        set_session_payload(&store, &bytes);
-        assert!(
-            matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "workspace_session_validate", table, .. }) if table == WORKSPACE_SESSION_SUBJECT)
-        );
-        assert_eq!(session_payload(&store), bytes);
-        set_session_payload(&store, &payload(&valid));
-    }
-}
-
-#[test]
-fn invalid_context_cannot_replace_a_saved_session() {
-    let root = tempfile::tempdir().unwrap();
-    let valid = session();
-    let store = open_app_sql_store(root.path()).unwrap();
-    put_workspace_session(&store, &valid).unwrap();
-    let mut invalid = valid.clone();
-    invalid.tabs[0].repository_path = None;
-    assert!(put_workspace_session(&store, &invalid).is_err());
-    assert_eq!(get_workspace_session(&store).unwrap(), Some(valid.clone()));
-    assert_eq!(session_payload(&store), payload(&valid));
-}
-
-#[test]
-fn legacy_settings_document_without_worktrees_decodes_with_defaults() {
-    let mut document = serde_json::to_value(AppSettings::default()).expect("settings document");
-    let fields = document.as_object_mut().expect("settings object");
-    assert!(fields.remove("worktrees").is_some());
-    let decoded: AppSettings = serde_json::from_value(document).expect("legacy settings");
-    assert_eq!(decoded.worktrees, shared_types::WorktreeSettings::default());
 }

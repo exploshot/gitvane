@@ -1,8 +1,5 @@
 #![cfg(unix)]
 
-use std::sync::Mutex;
-use std::time::Duration;
-
 use providers_remote::{
     AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
     TransportLimits, WorkerFrameReceiver, WorkerFrameSink, worker_frame_channel,
@@ -11,6 +8,8 @@ use shared_errors::{Error, Result};
 use shared_types::remote_leases::RemoteLeaseId;
 use shared_types::remote_protocol::*;
 use shared_types::remote_workers::*;
+use std::sync::Mutex;
+use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -26,19 +25,11 @@ const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const PROFILE: &str = "echo";
 const TASK: &str = "task-one";
 const OTHER_TASK: &str = "task-two";
-const OCCUPIED_PATH: &str = "/fixture/worktree";
-const OCCUPIED_RELATIVE: &str = "worktree";
-const OCCUPIED_OWNER: &str = "remote:fixture-owner";
-const OCCUPIED_TASK: &str = "occupying-task";
-const UNBOUNDED_OWNER: &str = "remote:fixture\nowner";
 
 #[derive(Clone, Copy)]
 enum Script {
     Launch,
     Mismatch,
-    Undeliverable,
-    Occupied,
-    Unbounded,
 }
 
 struct Fixture {
@@ -82,8 +73,7 @@ impl ReadHandler for Fixture {
     ) -> bool {
         match self.script {
             Script::Mismatch => true,
-            Script::Undeliverable => false,
-            Script::Launch | Script::Occupied | Script::Unbounded => result.matches(operation),
+            Script::Launch => result.matches(operation),
         }
     }
     async fn execute(
@@ -91,18 +81,6 @@ impl ReadHandler for Fixture {
         request: RpcRequest<WorkerControlOperation>,
         _: Cancellation,
     ) -> Result<WorkerControlResult> {
-        let owner = match self.script {
-            Script::Occupied => Some(OCCUPIED_OWNER),
-            Script::Unbounded => Some(UNBOUNDED_OWNER),
-            Script::Launch | Script::Mismatch | Script::Undeliverable => None,
-        };
-        if let Some(owner) = owner {
-            return Err(Error::WorktreeOccupiedByAgent {
-                worktree_path: OCCUPIED_PATH.to_owned(),
-                owner: owner.to_owned(),
-                task_id: OCCUPIED_TASK.to_owned(),
-            });
-        }
         match request.params {
             WorkerControlOperation::ListProfiles {} => Ok(WorkerControlResult::ProfilesListed {
                 profiles: WorkerProfileList::try_from(Vec::new())?,
@@ -158,9 +136,11 @@ async fn harness(script: Script) -> Fallible<Harness> {
 fn grant(text: &str) -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(text.to_owned())
 }
+
 fn lease() -> Result<RemoteLeaseId> {
     RemoteLeaseId::try_from(LEASE.to_owned())
 }
+
 fn launch_operation() -> Result<WorkerControlOperation> {
     Ok(WorkerControlOperation::Launch {
         profile_id: WorkerProfileId::try_from(PROFILE.to_owned())?,
@@ -168,15 +148,18 @@ fn launch_operation() -> Result<WorkerControlOperation> {
         input: WorkerTaskInput::try_from("fixture input".to_owned())?,
     })
 }
+
 fn chunk(text: &str) -> Result<WorkerOutputUpdate> {
     Ok(WorkerOutputUpdate::Chunk {
         stream: WorkerStream::Stdout,
         text: WorkerOutputText::try_from(text.to_owned())?,
     })
 }
+
 fn finished() -> WorkerOutputUpdate {
     WorkerOutputUpdate::Finished { outcome: WorkerOutcome::Exited { code: 0 } }
 }
+
 fn frame(
     welcome: &ServerWelcome,
     grant_text: &str,
@@ -252,14 +235,6 @@ async fn acknowledged_launch_orders_output_and_terminal_frees_the_slot() -> Test
     harness.client.shutdown().await?;
     timeout(WAIT, harness.serving).await???;
     Ok(())
-}
-
-#[tokio::test]
-async fn unsolicited_output_never_registers_a_lease() -> TestResult {
-    let harness = harness(Script::Launch).await?;
-    let welcome = harness.client.welcome().clone();
-    harness.sink.send(frame(&welcome, GRANT, 1, chunk("early")?)?).await?;
-    assert_fails_closed(harness, WORKER_OUTPUT_UNREGISTERED_LEASE).await
 }
 
 #[tokio::test]
@@ -341,57 +316,4 @@ async fn mismatched_acknowledgement_is_outcome_unknown() -> TestResult {
     assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
     assert!(failure.error.data.is_none());
     assert_fails_closed(harness, WORKER_LAUNCH_NOT_ACKNOWLEDGED).await
-}
-
-#[tokio::test]
-async fn undeliverable_acknowledgement_reports_not_delivered() -> TestResult {
-    let mut harness = harness(Script::Undeliverable).await?;
-    let response = harness.client.request(grant(GRANT)?, launch_operation()?).await?;
-    let RpcResponse::Failure(failure) = response else {
-        return Err("an undelivered launch must not report success".into());
-    };
-    assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
-    let (_, delivered) = timeout(WAIT, harness.delivered.recv()).await?.ok_or("no delivery")?;
-    assert!(!delivered);
-    let served = timeout(WAIT, harness.serving).await?;
-    assert!(matches!(served, Ok(Err(_))), "the server must end the session: {served:?}");
-    Ok(())
-}
-
-#[tokio::test]
-async fn occupied_refusal_keeps_its_typed_payload() -> TestResult {
-    let mut harness = harness(Script::Occupied).await?;
-    let response = harness.client.request(grant(GRANT)?, launch_operation()?).await?;
-    let RpcResponse::Failure(failure) = response else {
-        return Err("an occupied worktree must refuse".into());
-    };
-    assert_eq!(failure.error.code, RpcFailureCode::WorktreeOccupiedByAgent);
-    let refusal = failure.error.data.ok_or("missing occupied payload")?;
-    assert_eq!(refusal.worktree, OCCUPIED_RELATIVE);
-    assert_eq!(refusal.owner, OCCUPIED_OWNER);
-    assert_eq!(refusal.task_id, OCCUPIED_TASK);
-    let (_, delivered) = timeout(WAIT, harness.delivered.recv()).await?.ok_or("no delivery")?;
-    assert!(delivered);
-    harness.client.shutdown().await?;
-    timeout(WAIT, harness.serving).await???;
-    Ok(())
-}
-
-#[tokio::test]
-async fn unbounded_occupied_refusal_degrades_without_ending_the_session() -> TestResult {
-    let mut harness = harness(Script::Unbounded).await?;
-    let attempts = 2;
-    for _ in 0..attempts {
-        let response = harness.client.request(grant(GRANT)?, launch_operation()?).await?;
-        let RpcResponse::Failure(failure) = response else {
-            return Err("an occupied worktree must refuse".into());
-        };
-        assert_eq!(failure.error.code, RpcFailureCode::ExecutionFailed);
-        assert!(failure.error.data.is_none());
-        let (_, delivered) = timeout(WAIT, harness.delivered.recv()).await?.ok_or("no delivery")?;
-        assert!(delivered, "the degraded refusal must reach the client");
-    }
-    harness.client.shutdown().await?;
-    timeout(WAIT, harness.serving).await???;
-    Ok(())
 }

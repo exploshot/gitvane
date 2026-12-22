@@ -401,7 +401,3 @@ pub fn classify_limit(
     };
     Ok(Some(LimitSignal::new(kind, reset, source.to_owned())?))
 }
-
-pub fn limit_may_retry(signal: &LimitSignal) -> bool {
-    matches!(signal.kind(), LimitKind::Rate) && !matches!(signal.reset(), ResetTime::Absent)
-}

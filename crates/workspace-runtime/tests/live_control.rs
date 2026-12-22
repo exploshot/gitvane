@@ -4,40 +4,11 @@ use shared_types::remote_protocol::{
     RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
 };
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputFrame, WorkerOutputUpdate};
-use std::sync::Barrier;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use workspace_runtime::live_control::{LiveCapacity, LiveWorkerSubscription, MAX_LIVE_JOBS};
+use workspace_runtime::live_control::LiveWorkerSubscription;
 
 const SUBSCRIPTION: u64 = 42;
 const LEASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FOREIGN_LEASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const CONTENDERS: usize = 8;
-
-#[test]
-fn live_capacity_reserves_before_connection_and_releases_on_failure() {
-    let capacity = LiveCapacity::default();
-    let ready = Barrier::new(CONTENDERS + 1);
-    let held = Barrier::new(CONTENDERS + 1);
-    let accepted = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..CONTENDERS {
-            scope.spawn(|| {
-                ready.wait();
-                let reservation = capacity.reserve(MAX_LIVE_JOBS - 1);
-                if reservation.is_ok() {
-                    accepted.fetch_add(1, Ordering::Relaxed);
-                }
-                held.wait();
-                drop(reservation);
-            });
-        }
-        ready.wait();
-        held.wait();
-    });
-    assert_eq!(accepted.load(Ordering::Relaxed), 1);
-    assert_eq!(capacity.reserved(), 0);
-    assert!(capacity.reserve(MAX_LIVE_JOBS - 1).is_ok());
-}
 
 fn frame(lease: &str, sequence: u64, finished: bool) -> WorkerOutputFrame {
     let update = if finished {

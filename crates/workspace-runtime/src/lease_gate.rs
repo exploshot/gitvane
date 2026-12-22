@@ -201,16 +201,6 @@ impl Drop for LeasePanicSettlement {
         let _ = (&self.payload, &self.cleanup);
     }
 }
-#[cfg(feature = "lease-test-support")]
-pub fn lease_panic_cleanup(payload: &(dyn Any + Send)) -> Option<&Error> {
-    payload.downcast_ref::<LeasePanicSettlement>().map(|settlement| &settlement.cleanup)
-}
-#[cfg(feature = "lease-test-support")]
-pub fn lease_panic_payload_is<T: Any>(payload: &(dyn Any + Send)) -> bool {
-    payload
-        .downcast_ref::<LeasePanicSettlement>()
-        .is_some_and(|settlement| settlement.payload.is::<T>())
-}
 impl MutationGuard for Guard {
     fn checkpoint(&self) -> Result<(), Error> {
         self.reservation.checkpoint().map_err(lease_error(&self.admission))

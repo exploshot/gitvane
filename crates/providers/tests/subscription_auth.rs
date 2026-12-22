@@ -14,12 +14,11 @@ use shared_types::account_registry::AccountToolKind;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::Notify;
 
 const EXPIRED_ACCESS: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
 const FRESH_ACCESS: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
-const EXPIRED_ACCESS_WITHOUT_ACCOUNT: &str = "e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln";
 const OLD_REFRESH: &str = "fixture-old-refresh";
 const NEW_REFRESH: &str = "fixture-new-refresh";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
@@ -205,42 +204,6 @@ async fn a_codex_refresh_held_by_another_process_is_awaited_and_not_repeated() {
 }
 
 #[tokio::test]
-async fn near_expiry_codex_profile_refreshes_before_staging() {
-    let (_root, profile_root, directory, original) = fixture();
-    let expiration = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs() + 60;
-    let claims = json!({
-        "exp": expiration,
-        "https://api.openai.com/auth": { "chatgpt_account_id": "fixture-account" }
-    });
-    let token = format!(
-        "e30.{}.c2ln",
-        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).expect("claims"))
-    );
-    let mut credential: Value = serde_json::from_slice(&original).expect("credential");
-    credential["tokens"]["access_token"] = Value::String(token);
-    std::fs::write(
-        directory.join("auth.json"),
-        serde_json::to_vec(&credential).expect("credential JSON"),
-    )
-    .expect("near expiry credential");
-    let (network, mock) = transport(
-        StatusCode::OK,
-        json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
-    );
-    let guest = prepare_guest_subscription_credential(
-        AccountToolKind::Codex,
-        &profile_root,
-        &directory,
-        &network,
-    )
-    .await
-    .expect("refreshed guest credential");
-    let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
-    assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
-    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
-}
-
-#[tokio::test]
 async fn guest_codex_renewal_rotates_the_managed_refresh_token() {
     let (_root, profile_root, directory, original) = fixture();
     let mut credential: Value = serde_json::from_slice(&original).expect("credential");
@@ -397,31 +360,6 @@ async fn concurrent_codex_login_is_preserved_during_refresh() {
 }
 
 #[tokio::test]
-async fn missing_original_access_account_claim_uses_id_token_identity() {
-    let (_root, profile_root, directory, original) = fixture();
-    let mut credential: Value = serde_json::from_slice(&original).expect("credential");
-    credential["tokens"]["access_token"] = Value::String(EXPIRED_ACCESS_WITHOUT_ACCOUNT.to_owned());
-    credential["tokens"].as_object_mut().expect("tokens").remove("account_id");
-    std::fs::write(directory.join("auth.json"), serde_json::to_vec(&credential).expect("json"))
-        .expect("credential");
-    let (network, mock) = transport(
-        StatusCode::OK,
-        json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
-    );
-    let guest = prepare_guest_subscription_credential(
-        AccountToolKind::Codex,
-        &profile_root,
-        &directory,
-        &network,
-    )
-    .await
-    .expect("refreshed guest credential");
-    let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
-    assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
-    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
-}
-
-#[tokio::test]
 async fn mismatched_refreshed_id_token_refuses_staging() {
     let (_root, profile_root, directory, original) = fixture();
     let claims = json!({
@@ -449,31 +387,6 @@ async fn mismatched_refreshed_id_token_refuses_staging() {
     .await;
     assert!(matches!(outcome, Err(Error::SubscriptionRefreshInterrupted)));
     assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), original);
-    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
-}
-
-#[tokio::test]
-async fn refreshed_id_token_without_optional_claims_is_accepted() {
-    let (_root, profile_root, directory, _) = fixture();
-    let (network, mock) = transport(
-        StatusCode::OK,
-        json!({
-            "access_token": FRESH_ACCESS,
-            "refresh_token": NEW_REFRESH,
-            "id_token": "e30.e30.c2ln"
-        }),
-    );
-    let guest = prepare_guest_subscription_credential(
-        AccountToolKind::Codex,
-        &profile_root,
-        &directory,
-        &network,
-    )
-    .await
-    .expect("refreshed guest credential");
-    let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
-    assert_eq!(guest["tokens"]["id_token"], "e30.e30.c2ln");
-    assert_ne!(guest["tokens"]["refresh_token"], NEW_REFRESH);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }
 

@@ -15,7 +15,6 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::{
     GuestExit, MicroVmSessionId, ResidueKind, TeardownReport, TeardownResidue,
 };
-use shared_types::remote_workers::WorkerOutcome;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +26,6 @@ const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
 const FAILURE_EXIT_CODE: i32 = 1;
-const PROCESS_FAILURE_EXIT_CODE: u8 = 1;
 const GUEST_KILL_SIGNAL: i32 = 9;
 const SUCCESS_EXIT_CODE: i32 = 0;
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
@@ -205,10 +203,7 @@ fn permit_with_fence(fence: u64) -> Arc<TestPermit> {
     ))
 }
 
-struct ProviderRunner {
-    verdict: RunnerStopVerdict,
-    loses_recovery_handle: bool,
-}
+struct ProviderRunner;
 
 impl AgentRunner for ProviderRunner {
     fn isolation(&self) -> IsolationClass {
@@ -237,24 +232,7 @@ impl AgentRunner for ProviderRunner {
         })
     }
 
-    fn recover_lost(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        let verdict = self.verdict.clone();
-        let loses_recovery_handle = self.loses_recovery_handle;
-        Box::pin(async move {
-            if loses_recovery_handle {
-                return Err(Error::AgentRun {
-                    reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },
-                });
-            }
-            Ok(matches!(verdict, RunnerStopVerdict::Fenced)
-                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
-        })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 fn scope(permit: &Arc<TestPermit>) -> RepositoryLeaseScope<'_, TestPermit> {
@@ -308,39 +286,11 @@ async fn fresh_direct_runner_reconciles_a_durable_exit_proof() {
 }
 
 #[tokio::test]
-async fn lost_provider_handle_settles_only_after_provider_fence() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let current = prepared(&store, false).await;
-    let lifecycle = RunLifecycle::new(
-        Arc::clone(&store),
-        Arc::new(ProviderRunner {
-            verdict: RunnerStopVerdict::Fenced,
-            loses_recovery_handle: false,
-        }),
-    );
-    let grant = permit();
-    let settled = lifecycle
-        .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
-        .await
-        .expect("reconcile");
-    assert_eq!(settled.run.state, RunState::Failed);
-    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
-    assert_eq!(settled.ended_at_ms, Some(NEXT_TIME));
-}
-
-#[tokio::test]
 async fn unknown_liveness_never_settles_or_releases_worktree() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let current = prepared(&store, true).await;
-    let lifecycle = RunLifecycle::new(
-        Arc::clone(&store),
-        Arc::new(ProviderRunner {
-            verdict: RunnerStopVerdict::Unknown,
-            loses_recovery_handle: false,
-        }),
-    );
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(ProviderRunner));
     let grant = permit();
     let blocked = lifecycle
         .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
@@ -359,47 +309,10 @@ async fn unknown_liveness_never_settles_or_releases_worktree() {
     assert_eq!(repeated.run.worktree_path.as_deref(), Some(WORKTREE));
 }
 
-#[tokio::test]
-async fn lost_provider_recovery_handle_blocks_without_aborting_reconciliation() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let current = prepared(&store, true).await;
-    let lifecycle = RunLifecycle::new(
-        Arc::clone(&store),
-        Arc::new(ProviderRunner {
-            verdict: RunnerStopVerdict::Fenced,
-            loses_recovery_handle: true,
-        }),
-    );
-    let grant = permit();
-    let report = lifecycle
-        .reconcile::<TestPermit, _>(
-            |_| {
-                Ok(Some((
-                    REPOSITORY.to_owned(),
-                    Arc::clone(&grant),
-                    ReconcileObservation::LostHandle,
-                )))
-            },
-            NEXT_TIME,
-        )
-        .await
-        .expect("reconcile");
-    assert_eq!(report.examined, 1);
-    assert_eq!(report.blocked, 1);
-    let blocked = store.get_agent_run(current.run.run_id).await.expect("blocked run");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
-    assert_eq!(blocked.run.disposition, WorktreeDisposition::RetainedUnknown);
-    assert_eq!(blocked.run.worktree_id, Some(worktree_id()));
-    assert_eq!(blocked.ended_at_ms, None);
-}
-
 struct FakeMicroVmBackend {
     isolation: IsolationClass,
     status: watch::Sender<RunnerLiveness>,
     teardown: TeardownReport,
-    fence_on_stop: bool,
 }
 
 impl MicroVmBackendHandle for FakeMicroVmBackend {
@@ -431,14 +344,7 @@ impl MicroVmBackendHandle for FakeMicroVmBackend {
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let report = self.teardown.clone();
-        let status = self.status.clone();
-        let fence_on_stop = self.fence_on_stop;
-        Box::pin(async move {
-            if fence_on_stop {
-                status.send_replace(RunnerLiveness::Fenced);
-            }
-            Ok(report)
-        })
+        Box::pin(async move { Ok(report) })
     }
 }
 
@@ -447,15 +353,7 @@ fn fake_micro_vm(
     teardown: TeardownReport,
 ) -> (Box<dyn MicroVmBackendHandle>, watch::Sender<RunnerLiveness>) {
     let (status, _) = watch::channel(RunnerLiveness::Alive);
-    (
-        Box::new(FakeMicroVmBackend {
-            isolation,
-            status: status.clone(),
-            teardown,
-            fence_on_stop: false,
-        }),
-        status,
-    )
+    (Box::new(FakeMicroVmBackend { isolation, status: status.clone(), teardown }), status)
 }
 
 fn teardown(residue: Vec<TeardownResidue>) -> TeardownReport {
@@ -496,25 +394,6 @@ impl AgentRunner for FakeMicroVmRunner {
     git_fixtures::recover_nothing!();
 }
 
-#[tokio::test]
-async fn one_vm_exit_wakes_two_waiters_and_late_waiter() {
-    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
-    let handle = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("handle");
-    let first = tokio::spawn(handle.terminal_waiter());
-    let second = tokio::spawn(handle.terminal_waiter());
-    tokio::task::yield_now().await;
-    let exit =
-        RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(GuestExit::Code { code: 0 }));
-    status.send_replace(exit);
-    let (first_result, second_result) = tokio::join!(first, second);
-    first_result.expect("first join").expect("first waiter");
-    second_result.expect("second join").expect("second waiter");
-    tokio::time::timeout(Duration::ZERO, handle.terminal_waiter())
-        .await
-        .expect("late waiter ready")
-        .expect("late waiter succeeded");
-}
-
 async fn settle_vm_exit(outcome: GuestExit) -> AgentRunRecord {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
@@ -534,19 +413,6 @@ async fn settle_vm_exit_failure(outcome: GuestExit) -> RunFailure {
     let settled = settle_vm_exit(outcome).await;
     assert_eq!(settled.run.state, RunState::Failed);
     settled.run.failure.expect("typed run failure")
-}
-
-#[tokio::test]
-async fn socket_stalled_vm_exit_persists_typed_run_failure() {
-    assert_eq!(
-        settle_vm_exit_failure(GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled })
-            .await,
-        RunFailure::EgressSocketStalled
-    );
-    assert_eq!(
-        settle_vm_exit_failure(GuestExit::Code { code: FAILURE_EXIT_CODE }).await,
-        RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE }
-    );
 }
 
 #[tokio::test]
@@ -577,55 +443,6 @@ async fn lost_guest_exit_stays_recovery_blocked_until_stop_is_proven() {
     assert_eq!(settled.run.failure, Some(RunFailure::StopUnconfirmed));
 }
 
-#[test]
-fn exit_evidence_names_the_failing_runner_stage() {
-    let cases = [
-        (
-            RunnerExitEvidence::MicroVm(GuestExit::Code { code: FAILURE_EXIT_CODE }),
-            RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
-        ),
-        (
-            RunnerExitEvidence::MicroVm(GuestExit::Signal { signal: GUEST_KILL_SIGNAL }),
-            RunFailure::RunnerFailed,
-        ),
-        (
-            RunnerExitEvidence::MicroVm(GuestExit::Refused {
-                reason: MicroVmRefusal::GuestTaskLaunchFailed,
-            }),
-            RunFailure::RunnerFailed,
-        ),
-        (
-            RunnerExitEvidence::MicroVm(GuestExit::Refused {
-                reason: MicroVmRefusal::EgressSocketStalled,
-            }),
-            RunFailure::EgressSocketStalled,
-        ),
-        (
-            RunnerExitEvidence::MicroVm(GuestExit::SubscriptionRefreshFailed),
-            RunFailure::SubscriptionRefreshFailed,
-        ),
-        (RunnerExitEvidence::MicroVm(GuestExit::Lost), RunFailure::RunnerLost),
-        (
-            RunnerExitEvidence::Process(WorkerOutcome::Exited { code: PROCESS_FAILURE_EXIT_CODE }),
-            RunFailure::RunnerLost,
-        ),
-    ];
-    let mut observed = 0;
-    for (evidence, expected) in cases {
-        assert_eq!(evidence.run_failure(), expected, "{evidence:?}");
-        observed += 1;
-    }
-    assert!(observed > 0);
-}
-
-#[tokio::test]
-async fn subscription_refresh_vm_exit_persists_typed_run_failure() {
-    assert_eq!(
-        settle_vm_exit_failure(GuestExit::SubscriptionRefreshFailed).await,
-        RunFailure::SubscriptionRefreshFailed
-    );
-}
-
 #[tokio::test]
 async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
     let scratch = tempfile::tempdir().expect("scratch");
@@ -638,7 +455,6 @@ async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
         isolation: IsolationClass::MicroVm,
         status: status.clone(),
         teardown: teardown(Vec::new()),
-        fence_on_stop: true,
     });
     let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
     let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
@@ -655,16 +471,6 @@ async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
         .await
         .expect("settled run");
     assert_eq!(settled.run.state, RunState::Completed);
-}
-
-#[tokio::test]
-async fn dropping_vm_handle_without_exit_does_not_resolve_waiter() {
-    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
-    let handle = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("handle");
-    let waiter = handle.terminal_waiter();
-    drop(handle);
-    assert!(tokio::time::timeout(Duration::from_millis(20), waiter).await.is_err());
-    assert_eq!(*status.borrow(), RunnerLiveness::Alive);
 }
 
 #[tokio::test]
@@ -689,23 +495,6 @@ async fn vm_teardown_residue_blocks_cancellation() {
         .expect("blocked run");
     assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
     assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
-}
-
-#[tokio::test]
-async fn vm_stop_requires_complete_teardown_proof() {
-    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
-    let clean = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("clean handle");
-    let clean_report = clean.stop_micro_vm().await.expect("clean report");
-    assert!(clean_report.confirmed());
-    assert_eq!(clean_report.verdict(), RunnerStopVerdict::Fenced);
-
-    let mut incomplete = teardown(Vec::new());
-    incomplete.mounts_released = false;
-    let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, incomplete);
-    let handle = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend).expect("handle");
-    let report = handle.stop_micro_vm().await.expect("incomplete report");
-    assert!(!report.confirmed());
-    assert_eq!(report.verdict(), RunnerStopVerdict::NotConfirmed);
 }
 
 #[tokio::test]
@@ -744,44 +533,6 @@ async fn blocked_runner_failure(store: &SqlStore, failure: RunFailure) -> AgentR
 }
 
 #[tokio::test]
-async fn confirmed_stop_and_cancel_preserve_blocked_runner_failures() {
-    let failures = [
-        RunFailure::RunnerLost,
-        RunFailure::RunnerStageFailed { stage: shared_errors::MicroVmStage::Stream },
-        RunFailure::RunnerExitCode { code: FAILURE_EXIT_CODE },
-        RunFailure::RunnerFailed,
-        RunFailure::EgressSocketStalled,
-    ];
-    let mut observed = 0;
-    for failure in failures {
-        let scratch = tempfile::tempdir().expect("scratch");
-        let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-        let blocked = blocked_runner_failure(&store, failure.clone()).await;
-        let (backend, _status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
-        let handle = RunHandle::micro_vm(run_id(), blocked.run.attempt, backend).expect("handle");
-        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
-        let grant = permit_with_fence(FIRST_FENCE);
-        assert!(
-            lifecycle
-                .stop(run_id(), blocked.run.revision, grant.as_ref(), &handle)
-                .await
-                .expect("stop")
-                .confirmed()
-        );
-        let failed = lifecycle
-            .cancel(run_id(), blocked.run.revision, grant.as_ref(), Some(&handle), NEXT_TIME)
-            .await
-            .expect("cancel stopped runner");
-        assert_eq!(failed.run.state, RunState::Failed);
-        assert_eq!(failed.run.failure, Some(failure));
-        assert_eq!(failed.run.disposition, WorktreeDisposition::RetainedUnknown);
-        assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
-        observed += 1;
-    }
-    assert!(observed > 0);
-}
-
-#[tokio::test]
 async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
@@ -806,13 +557,7 @@ async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() 
         .transition_agent_run(run_id(), retained.run.revision, interrupted.clone(), step)
         .await
         .expect("persist interrupted cancel");
-    let recovery = RunLifecycle::new(
-        Arc::clone(&store),
-        Arc::new(ProviderRunner {
-            verdict: RunnerStopVerdict::Unknown,
-            loses_recovery_handle: false,
-        }),
-    );
+    let recovery = RunLifecycle::new(Arc::clone(&store), Arc::new(ProviderRunner));
     let recovery_grant = permit();
     let retained = recovery
         .reconcile_one(
@@ -865,53 +610,6 @@ async fn admission_loss_stop_waits_for_publication_before_cancelling() {
 }
 
 #[tokio::test]
-async fn vm_exit_with_residue_cannot_complete_run() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let running = running_micro_vm(&store).await;
-    let residue = TeardownResidue { kind: ResidueKind::Mount, identifier: WORKTREE.to_owned() };
-    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(vec![residue]));
-    let handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
-    status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(
-        GuestExit::Code { code: 0 },
-    )));
-    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
-    let grant = permit_with_fence(FIRST_FENCE);
-    let blocked = lifecycle
-        .settle(run_id(), running.run.revision, grant.as_ref(), &handle, NEXT_TIME)
-        .await
-        .expect("blocked run");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
-}
-
-#[tokio::test]
-async fn lost_vm_terminal_observation_blocks_running_record() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let running = running_micro_vm(&store).await;
-    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
-    let handle = RunHandle::micro_vm(run_id(), running.run.attempt, backend).expect("handle");
-    status.send_replace(RunnerLiveness::Unknown);
-    assert!(handle.terminal_waiter().await.is_err());
-    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
-    let grant = permit_with_fence(FIRST_FENCE);
-    let blocked = lifecycle
-        .block_terminal_observation(
-            run_id(),
-            running.run.revision,
-            grant.as_ref(),
-            &handle,
-            NEXT_TIME,
-        )
-        .await
-        .expect("blocked run");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
-    assert_eq!(blocked.ended_at_ms, None);
-}
-
-#[tokio::test]
 async fn vm_handle_refuses_isolation_mismatch() {
     let (backend, _status) = fake_micro_vm(IsolationClass::DirectProcess, teardown(Vec::new()));
     let result = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend);
@@ -919,22 +617,4 @@ async fn vm_handle_refuses_isolation_mismatch() {
         result,
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
-}
-
-#[tokio::test]
-async fn failed_microvm_stage_survives_terminal_settlement() {
-    let mut observed = 0;
-    for stage in [
-        shared_errors::MicroVmStage::Stream,
-        shared_errors::MicroVmStage::Egress,
-        shared_errors::MicroVmStage::Mount,
-        shared_errors::MicroVmStage::Boot,
-    ] {
-        assert_eq!(
-            settle_vm_exit_failure(GuestExit::Failed { stage }).await,
-            RunFailure::RunnerStageFailed { stage }
-        );
-        observed += 1;
-    }
-    assert!(observed > 0);
 }

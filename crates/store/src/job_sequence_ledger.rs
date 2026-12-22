@@ -8,14 +8,8 @@ use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, Keyspace, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER,
     LEDGER_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
-#[cfg(feature = "test-support")]
-use crate::error::store_err;
 use crate::secure_fs::create_private_directory;
 
-#[cfg(feature = "test-support")]
-const TABLE: &str = "job_sequence_high_water";
-#[cfg(feature = "test-support")]
-const WRITE: &str = "write";
 const DATABASE_FILE: &str = "sequences.redb";
 const LEDGER_DIRECTORY: &str = "job-sequences";
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
@@ -26,8 +20,6 @@ const REPOSITORY_SEQUENCE_SCOPE_BYTES: usize = "repository".len();
 const SHA256_HEX_BYTES: usize = 64;
 const MAX_QUERY_KEY_BYTES: usize =
     REPOSITORY_SEQUENCE_SCOPE_BYTES + SHA256_HEX_BYTES + 2 + MAX_JOB_QUERY_KEY_BYTES;
-#[cfg(feature = "test-support")]
-const INJECTED_WRITE_FAILURE: &str = "injected sequence write failure";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerHighWater {
@@ -38,10 +30,6 @@ pub struct LedgerHighWater {
 pub struct JobSequenceLedger {
     engine: Engine,
     issued_only: bool,
-    #[cfg(feature = "test-support")]
-    fail_next_write: bool,
-    #[cfg(feature = "test-support")]
-    fail_next_accept_write: bool,
 }
 
 fn mark_key(query_key: &str) -> RecordKey {
@@ -79,10 +67,6 @@ impl JobSequenceLedger {
         Ok(Self {
             engine: Engine::open_on_backend(InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)?,
             issued_only: false,
-            #[cfg(feature = "test-support")]
-            fail_next_write: false,
-            #[cfg(feature = "test-support")]
-            fail_next_accept_write: false,
         })
     }
 
@@ -95,10 +79,6 @@ impl JobSequenceLedger {
         Ok(Self {
             engine: Engine::open(&directory.join(DATABASE_FILE), DEFAULT_COMMIT_LIMITS)?,
             issued_only: true,
-            #[cfg(feature = "test-support")]
-            fail_next_write: false,
-            #[cfg(feature = "test-support")]
-            fail_next_accept_write: false,
         })
     }
 
@@ -125,8 +105,6 @@ impl JobSequenceLedger {
                 reason: "job sequence query key exceeds the maximum length".to_owned(),
             });
         }
-        #[cfg(feature = "test-support")]
-        let fail_write = std::mem::take(&mut self.fail_next_accept_write);
         let issued_only = self.issued_only;
         self.engine.commit_optimistic(|snapshot| {
             let (version, mut water) = high_water(snapshot)?;
@@ -139,10 +117,6 @@ impl JobSequenceLedger {
                 || sequence_for_key(snapshot, query_key)?.is_some_and(|current| current >= sequence)
             {
                 return Ok((WriteSet::new(), false));
-            }
-            #[cfg(feature = "test-support")]
-            if fail_write {
-                return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
             }
             let key = mark_key(query_key);
             let mut set = WriteSet::new();
@@ -173,10 +147,6 @@ impl JobSequenceLedger {
     }
 
     pub fn reserve_next(&mut self, floor: u32) -> Result<u32, Error> {
-        #[cfg(feature = "test-support")]
-        if std::mem::take(&mut self.fail_next_write) {
-            return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
-        }
         self.engine.commit_optimistic(|snapshot| {
             let (version, mut water) = high_water(snapshot)?;
             let issued =
@@ -188,15 +158,5 @@ impl JobSequenceLedger {
             set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
             Ok((set, issued))
         })
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_write(&mut self) {
-        self.fail_next_write = true;
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_accept_write(&mut self) {
-        self.fail_next_accept_write = true;
     }
 }

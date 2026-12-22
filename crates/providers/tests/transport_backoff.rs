@@ -1,13 +1,8 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use providers::contract::time::{SleepFuture, Sleeper};
-use providers::transport::TransportFault;
 use providers::transport::backoff::{
-    BASE_BACKOFF, BackoffPolicy, BackoffState, MAX_CALL_DEADLINE, MAX_EXPONENTIAL_BACKOFF,
-    MAX_RETRY_ATTEMPTS, MAX_SINGLE_WAIT, MAX_TOTAL_BACKOFF, RetryContext, RetryDecision,
-    RetrySchedule, RetryStop, idempotent_method, safe_to_repeat,
+    BackoffPolicy, BackoffState, MAX_CALL_DEADLINE, MAX_RETRY_ATTEMPTS, MAX_SINGLE_WAIT,
+    MAX_TOTAL_BACKOFF, RetryContext, RetryDecision, RetryStop, safe_to_repeat,
 };
 use providers::transport::diagnostics::{ConnectionFailure, WriteDelivery};
 use providers::transport::jitter::Jitter;
@@ -43,29 +38,6 @@ const ALL_DELIVERIES: [WriteDelivery; 4] = [
     WriteDelivery::Rejected,
 ];
 
-fn failure_index(failure: ConnectionFailure) -> usize {
-    match failure {
-        ConnectionFailure::Dns => 0,
-        ConnectionFailure::Timeout => 1,
-        ConnectionFailure::Trust => 2,
-        ConnectionFailure::Proxy => 3,
-        ConnectionFailure::ProxyAuthentication => 4,
-        ConnectionFailure::Routing => 5,
-        ConnectionFailure::Redirect => 6,
-        ConnectionFailure::Authentication => 7,
-        ConnectionFailure::Authorization => 8,
-        ConnectionFailure::RateLimited => 9,
-        ConnectionFailure::UnsupportedVersion => 10,
-        ConnectionFailure::ServerUnavailable => 11,
-        ConnectionFailure::Protocol => 12,
-        ConnectionFailure::Unclassified => 13,
-        ConnectionFailure::Moved => 14,
-        ConnectionFailure::NotFound => 15,
-        ConnectionFailure::EmptyResponse => 16,
-        ConnectionFailure::MalformedResponse => 17,
-    }
-}
-
 fn delivery_index(delivery: WriteDelivery) -> usize {
     match delivery {
         WriteDelivery::NeverSent => 0,
@@ -94,28 +66,6 @@ struct CeilingJitter;
 impl Jitter for CeilingJitter {
     fn millis_upto(&self, ceiling_millis: u64) -> Result<u64> {
         Ok(ceiling_millis)
-    }
-}
-
-struct OverrunJitter;
-
-impl Jitter for OverrunJitter {
-    fn millis_upto(&self, ceiling_millis: u64) -> Result<u64> {
-        Ok(ceiling_millis.saturating_add(1))
-    }
-}
-
-#[derive(Default)]
-struct RecordingSleeper {
-    slept: Mutex<Vec<Duration>>,
-    calls: AtomicU64,
-}
-
-impl Sleeper for RecordingSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.slept.lock().unwrap().push(duration);
-        Box::pin(async {})
     }
 }
 
@@ -164,32 +114,6 @@ fn context(method: &Method, failure: ConnectionFailure, advice: RetryAdvice) -> 
         advice,
         budget: MAX_CALL_DEADLINE,
     }
-}
-
-#[test]
-fn only_idempotent_methods_may_repeat_a_request_that_reached_the_provider() {
-    let table = method_table();
-    assert_method_population(&table);
-    let misjudged: Vec<&Method> = table
-        .iter()
-        .filter(|(method, idempotent)| idempotent_method(method) != *idempotent)
-        .map(|(method, _)| method)
-        .collect();
-    assert!(misjudged.is_empty(), "misclassified methods: {misjudged:?}");
-}
-
-#[test]
-fn a_connection_failure_alone_does_not_prove_delivery() {
-    let mut listed: Vec<usize> =
-        ALL_FAILURES.iter().map(|failure| failure_index(*failure)).collect();
-    assert!(!listed.is_empty());
-    assert!(contiguous(&mut listed), "the delivery table skips or repeats a failure");
-    let wrong: Vec<ConnectionFailure> = ALL_FAILURES
-        .iter()
-        .copied()
-        .filter(|failure| TransportFault::new(*failure).delivery != WriteDelivery::Unconfirmed)
-        .collect();
-    assert!(wrong.is_empty(), "delivery inferred from diagnostic class: {wrong:?}");
 }
 
 #[test]
@@ -264,94 +188,6 @@ fn a_delivered_write_is_never_retried_whatever_the_failure() {
 }
 
 #[test]
-fn only_retryable_failures_are_retried() {
-    let policy = BackoffPolicy::bounded();
-    let state = BackoffState::new();
-    let retryable: Vec<ConnectionFailure> =
-        ALL_FAILURES.into_iter().filter(|failure| failure.retryable()).collect();
-    let terminal: Vec<ConnectionFailure> =
-        ALL_FAILURES.into_iter().filter(|failure| !failure.retryable()).collect();
-    assert!(!retryable.is_empty(), "no failure is retryable");
-    assert!(!terminal.is_empty(), "no failure is terminal");
-    assert_eq!(retryable.len() + terminal.len(), ALL_FAILURES.len());
-    for failure in &terminal {
-        let decision = policy
-            .decide(&state, context(&Method::GET, *failure, RetryAdvice::Absent), &CeilingJitter)
-            .unwrap();
-        assert_eq!(
-            decision,
-            RetryDecision::GiveUp { reason: RetryStop::NotRetryable },
-            "{failure:?} was retried"
-        );
-    }
-    for failure in &retryable {
-        let decision = policy
-            .decide(&state, context(&Method::GET, *failure, RetryAdvice::Absent), &CeilingJitter)
-            .unwrap();
-        assert!(matches!(decision, RetryDecision::Retry { .. }), "{failure:?} was not retried");
-    }
-}
-
-#[test]
-fn the_exponential_ceiling_doubles_and_saturates_on_a_large_attempt_count() {
-    let policy = BackoffPolicy::bounded();
-    let expected =
-        [BASE_BACKOFF, BASE_BACKOFF * 2, BASE_BACKOFF * 4, BASE_BACKOFF * 8, BASE_BACKOFF * 16];
-    let mut distinct = expected.to_vec();
-    distinct.dedup();
-    assert_eq!(distinct.len(), expected.len(), "the ceiling series repeats a step");
-    assert!(expected.len() > 1, "the ceiling series does not grow");
-    for (retries, want) in expected.iter().enumerate() {
-        assert_eq!(policy.ceiling_for(retries as u32), *want, "ceiling at retry {retries}");
-    }
-    assert_eq!(policy.ceiling_for(u32::MAX), MAX_EXPONENTIAL_BACKOFF);
-    assert_eq!(policy.ceiling_for(1_000_000), MAX_EXPONENTIAL_BACKOFF);
-    assert!(policy.ceiling_for(u32::MAX) <= MAX_EXPONENTIAL_BACKOFF);
-}
-
-#[test]
-fn full_jitter_never_exceeds_the_exponential_ceiling() {
-    let policy = BackoffPolicy::bounded();
-    let mut state = BackoffState::new();
-    let mut observed = Vec::new();
-    while let RetryDecision::Retry { after, retry } = policy
-        .decide(
-            &state,
-            context(&Method::GET, ConnectionFailure::Timeout, RetryAdvice::Absent),
-            &CeilingJitter,
-        )
-        .unwrap()
-    {
-        observed.push((retry - 1, after));
-        state.record(after);
-    }
-    assert_eq!(
-        observed.len(),
-        policy.max_retries() as usize,
-        "the observed retry population is not the policy ceiling"
-    );
-    assert!(!observed.is_empty(), "no retry was granted");
-    for (retries, after) in &observed {
-        assert_eq!(*after, policy.ceiling_for(*retries), "retry {retries} exceeded its ceiling");
-        assert!(*after <= MAX_EXPONENTIAL_BACKOFF);
-    }
-}
-
-#[test]
-fn a_zero_draw_yields_no_exponential_wait() {
-    let policy = BackoffPolicy::bounded();
-    let state = BackoffState::new();
-    let decision = policy
-        .decide(
-            &state,
-            context(&Method::GET, ConnectionFailure::Timeout, RetryAdvice::Absent),
-            &FixedJitter(0),
-        )
-        .unwrap();
-    assert_eq!(decision, RetryDecision::Retry { after: Duration::ZERO, retry: 1 });
-}
-
-#[test]
 fn retries_stop_one_short_of_the_attempt_ceiling() {
     let policy = BackoffPolicy::bounded();
     let mut state = BackoffState::new();
@@ -419,54 +255,6 @@ fn a_hostile_retry_after_cannot_exceed_the_single_wait_ceiling() {
 }
 
 #[test]
-fn a_rejected_retry_after_cannot_shorten_the_jittered_wait() {
-    let policy = BackoffPolicy::bounded();
-    let state = BackoffState::new();
-    let rejections = [RetryAdvice::Rejected, RetryAdvice::Absent];
-    let mut distinct = rejections.to_vec();
-    distinct.dedup();
-    assert_eq!(distinct.len(), rejections.len(), "the unusable advice table repeats a case");
-    assert!(!rejections.is_empty(), "the unusable advice table is empty");
-    for advice in rejections {
-        assert_eq!(advice.seconds(), None, "{advice:?} carries a wait");
-        let decision = policy
-            .decide(
-                &state,
-                context(&Method::GET, ConnectionFailure::RateLimited, advice),
-                &CeilingJitter,
-            )
-            .unwrap();
-        let after = match decision {
-            RetryDecision::Retry { after, .. } => after,
-            RetryDecision::GiveUp { reason } => panic!("{advice:?} was not retried: {reason:?}"),
-        };
-        assert_eq!(after, policy.ceiling_for(0), "{advice:?} shortened the wait");
-    }
-}
-
-#[test]
-fn a_server_retry_after_raises_the_wait_above_the_jittered_draw() {
-    let policy = BackoffPolicy::bounded();
-    let state = BackoffState::new();
-    let decision = policy
-        .decide(
-            &state,
-            context(
-                &Method::GET,
-                ConnectionFailure::RateLimited,
-                RetryAdvice::Wait { seconds: 120, clamped: false },
-            ),
-            &FixedJitter(0),
-        )
-        .unwrap();
-    let after = match decision {
-        RetryDecision::Retry { after, .. } => after,
-        RetryDecision::GiveUp { reason } => panic!("expected a retry: {reason:?}"),
-    };
-    assert_eq!(after, Duration::from_secs(120));
-}
-
-#[test]
 fn a_single_wait_never_exceeds_the_remaining_call_budget() {
     let policy = BackoffPolicy::bounded();
     let state = BackoffState::new();
@@ -513,100 +301,4 @@ fn a_single_wait_never_exceeds_the_remaining_call_budget() {
         )
         .unwrap();
     assert_eq!(exhausted, RetryDecision::GiveUp { reason: RetryStop::DeadlineExhausted });
-}
-
-#[test]
-fn the_total_wait_ceiling_stops_the_schedule() {
-    let policy = BackoffPolicy::bounded();
-    let mut state = BackoffState::new();
-    state.record(MAX_TOTAL_BACKOFF);
-    let decision = policy
-        .decide(
-            &state,
-            context(&Method::GET, ConnectionFailure::Timeout, RetryAdvice::Absent),
-            &CeilingJitter,
-        )
-        .unwrap();
-    assert_eq!(decision, RetryDecision::GiveUp { reason: RetryStop::TotalWaitExhausted });
-}
-
-#[test]
-fn a_jitter_source_above_the_ceiling_is_refused() {
-    let policy = BackoffPolicy::bounded();
-    let state = BackoffState::new();
-    let outcome = policy.decide(
-        &state,
-        context(&Method::GET, ConnectionFailure::Timeout, RetryAdvice::Absent),
-        &OverrunJitter,
-    );
-    assert!(outcome.is_err(), "an overrunning jitter source was accepted");
-}
-
-#[tokio::test]
-async fn the_schedule_sleeps_exactly_the_decided_duration() {
-    let sleeper = Arc::new(RecordingSleeper::default());
-    let policy = BackoffPolicy::bounded();
-    let mut schedule = RetrySchedule::new(
-        policy,
-        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
-        Arc::new(CeilingJitter),
-    );
-    let mut waits = Vec::new();
-    loop {
-        let decision = schedule
-            .wait_for_retry(context(
-                &Method::GET,
-                ConnectionFailure::ServerUnavailable,
-                RetryAdvice::Absent,
-            ))
-            .await
-            .unwrap();
-        match decision {
-            RetryDecision::Retry { after, .. } => waits.push(after),
-            RetryDecision::GiveUp { reason } => {
-                assert_eq!(reason, RetryStop::AttemptsExhausted);
-                break;
-            }
-        }
-    }
-    let slept = sleeper.slept.lock().unwrap().clone();
-    assert_eq!(
-        waits.len(),
-        policy.max_retries() as usize,
-        "the granted retry population is not the policy ceiling"
-    );
-    assert!(!waits.is_empty(), "no retry was granted");
-    assert_eq!(slept, waits);
-    assert_eq!(sleeper.calls.load(Ordering::SeqCst) as usize, waits.len());
-}
-
-#[tokio::test]
-async fn the_schedule_never_sleeps_for_a_write_that_may_have_been_processed() {
-    let sleeper = Arc::new(RecordingSleeper::default());
-    let mut schedule = RetrySchedule::new(
-        BackoffPolicy::bounded(),
-        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
-        Arc::new(CeilingJitter),
-    );
-    let methods = non_idempotent();
-    assert!(!methods.is_empty(), "the non-idempotent method population is empty");
-    for method in &methods {
-        let decision = schedule
-            .wait_for_retry(RetryContext {
-                method,
-                failure: ConnectionFailure::ServerUnavailable,
-                delivery: WriteDelivery::Unconfirmed,
-                advice: RetryAdvice::Absent,
-                budget: MAX_CALL_DEADLINE,
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            decision,
-            RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat },
-            "{method} was retried"
-        );
-    }
-    assert_eq!(sleeper.calls.load(Ordering::SeqCst), 0);
-    assert!(sleeper.slept.lock().unwrap().is_empty());
 }

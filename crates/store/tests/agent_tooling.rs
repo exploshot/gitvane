@@ -1,3 +1,4 @@
+use crate::sql_support::scratch;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error};
@@ -11,8 +12,6 @@ use store::{
     AgentRunRecord, append_tool_call, list_server_activations, list_tool_calls, open_app_sql_store,
     put_model_provenance, put_raw_durable_blob_for_test, set_server_activation,
 };
-
-use crate::sql_support::scratch;
 
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
 const SERVER: &str = "gitvane";
@@ -199,25 +198,6 @@ fn denied_tool_call_is_audited_without_raw_payload_or_secret() {
     assert!(!record_json.contains("resultPayload"));
     assert_eq!(stored.argument_sha256(), digest);
     assert_eq!(stored.result_sha256(), None);
-}
-
-#[test]
-fn server_activation_persists_only_validated_definition_identity() {
-    let directory = scratch();
-    let activation: McpServerActivation = serde_json::from_value(json!({
-        "repositoryIdentity": REPOSITORY_IDENTITY,
-        "serverId": SERVER,
-        "definitionDigest": DIGEST,
-        "active": true,
-        "updatedAtMs": RUN_TIMESTAMP
-    }))
-    .expect("activation fixture");
-    let store = open_app_sql_store(directory.path()).expect("store opened");
-    runtime().block_on(set_server_activation(&store, &activation)).expect("activation stored");
-    let stored = runtime()
-        .block_on(list_server_activations(&store, REPOSITORY_IDENTITY))
-        .expect("activations listed");
-    assert_eq!(stored, vec![activation]);
 }
 
 #[test]

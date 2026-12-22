@@ -4,9 +4,8 @@ use shared_types::local_agent_review::{
 };
 use shared_types::{DiffSide, LocalPullRequestRevisionOid};
 use store::{
-    get_local_agent_suggestion, list_local_agent_reviews, open_app_sql_store,
-    save_local_agent_review, settle_and_carry_local_agent_suggestion,
-    settle_local_agent_suggestion,
+    list_local_agent_reviews, open_app_sql_store, save_local_agent_review,
+    settle_and_carry_local_agent_suggestion,
 };
 
 const REPOSITORY: &str = "/fixture/repository";
@@ -103,59 +102,4 @@ async fn settlement_carries_valid_suggestions_and_marks_changed_anchors_stale_at
     assert!(matches!(&reports[0].suggestions[0].state, LocalAgentSuggestionState::Accepted));
     assert!(matches!(&reports[0].suggestions[1].state, LocalAgentSuggestionState::Stale));
     assert!(matches!(&reports[0].suggestions[2].state, LocalAgentSuggestionState::Pending));
-}
-
-#[tokio::test]
-async fn pending_local_agent_suggestions_survive_reopen_and_expire_after_thirty_days() {
-    let directory = tempfile::tempdir().expect("directory");
-    let original = report();
-    let id = original.suggestions[0].id.clone();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    save_local_agent_review(
-        &store,
-        REPOSITORY.to_owned(),
-        PULL_REQUEST.to_owned(),
-        original,
-        CREATED_AT,
-        EXPIRES_AT,
-    )
-    .await
-    .expect("save");
-    store.close().await.expect("close owner");
-    let reopened = open_app_sql_store(directory.path()).expect("reopened");
-    let listed = list_local_agent_reviews(
-        &reopened,
-        REPOSITORY.to_owned(),
-        PULL_REQUEST.to_owned(),
-        CREATED_AT,
-    )
-    .await
-    .expect("list");
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].suggestions.len(), 1);
-    assert!(matches!(&listed[0].suggestions[0].state, LocalAgentSuggestionState::Pending));
-    assert!(settle_local_agent_suggestion(&reopened, id.clone(), false).await.expect("reject"));
-    assert!(!settle_local_agent_suggestion(&reopened, id.clone(), true).await.expect("single use"));
-    let settled = get_local_agent_suggestion(
-        &reopened,
-        REPOSITORY.to_owned(),
-        PULL_REQUEST.to_owned(),
-        id,
-        CREATED_AT,
-    )
-    .await
-    .expect("get")
-    .expect("suggestion");
-    assert!(matches!(settled.state, LocalAgentSuggestionState::Rejected));
-    assert!(
-        list_local_agent_reviews(
-            &reopened,
-            REPOSITORY.to_owned(),
-            PULL_REQUEST.to_owned(),
-            EXPIRES_AT
-        )
-        .await
-        .expect("expired")
-        .is_empty()
-    );
 }

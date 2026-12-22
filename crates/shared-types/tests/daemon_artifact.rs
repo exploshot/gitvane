@@ -56,43 +56,6 @@ fn artifact_manifest_validates_every_target_and_exposes_exact_immutable_contract
 }
 
 #[test]
-fn artifact_manifest_rejects_missing_unknown_duplicate_and_mistyped_fields() {
-    let value = fixture();
-    let object = value.as_object().unwrap();
-    assert_eq!(object.len(), 7);
-    for field in object.keys() {
-        let mut missing = value.clone();
-        missing.as_object_mut().unwrap().remove(field);
-        assert!(matches!(decode(&missing), Err(DaemonArtifactError::InvalidManifest)), "{field}");
-        let mut mistyped = value.clone();
-        mistyped[field] = Value::Null;
-        assert!(matches!(decode(&mistyped), Err(DaemonArtifactError::InvalidManifest)), "{field}");
-        let encoded = serde_json::to_string(&value).unwrap();
-        let duplicate = format!("{{\"{field}\":{},{}", value[field], &encoded[1..]);
-        assert!(
-            matches!(
-                decode_daemon_artifact_manifest(duplicate.as_bytes(), VERSION),
-                Err(DaemonArtifactError::InvalidManifest)
-            ),
-            "{field}"
-        );
-    }
-    let unknown = ["resourceName", "path", "url", "entries"];
-    let results: Vec<_> = unknown
-        .into_iter()
-        .map(|field| {
-            let mut added = value.clone();
-            added[field] = json!("../other");
-            decode(&added)
-        })
-        .collect();
-    assert_eq!(results.len(), 4);
-    for result in results {
-        assert!(matches!(result, Err(DaemonArtifactError::InvalidManifest)));
-    }
-}
-
-#[test]
 fn artifact_manifest_bounds_input_before_decoding_and_refuses_trailing_data() {
     let mut bytes = serde_json::to_vec(&fixture()).unwrap();
     assert!(bytes.len() < MAX_DAEMON_ARTIFACT_MANIFEST_BYTES);

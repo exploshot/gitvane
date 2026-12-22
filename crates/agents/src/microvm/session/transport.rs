@@ -28,16 +28,6 @@ impl NativeGuestTransport {
         }
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn install_abort_descriptor_for_test(
-        &self,
-        id: &MicroVmSessionId,
-        descriptor: OwnedFd,
-    ) -> Result<()> {
-        *self.control_abort.lock().map_err(|_| failed(MicroVmStage::Stop, id))? = Some(descriptor);
-        Ok(())
-    }
-
     pub(super) fn peer(&self) -> Result<(MicroVmSessionId, [u8; HOST_NONCE_BYTES])> {
         self.peer
             .lock()

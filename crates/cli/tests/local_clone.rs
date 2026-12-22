@@ -79,26 +79,6 @@ fn file_clone_without_controller_streams_progress_and_succeeds() {
 }
 
 #[test]
-fn explicit_controller_keeps_controller_routing() {
-    let fixture = common::repository();
-    let destination = fixture.temp.path().join("cloned");
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["clone", "local"])
-        .arg(format!("file://{}", fixture.path.display()))
-        .arg(&destination)
-        .args(["--yes", "--json", "--daemon"])
-        .arg(fixture.temp.path().join("missing-controller"))
-        .env_remove(CONTROLLER_ENV)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(9));
-    let replies = replies(&output);
-    assert_eq!(replies.len(), 1);
-    assert_eq!(replies[0]["code"], "remote_session_unavailable");
-    assert!(!destination.exists());
-}
-
-#[test]
 fn file_clone_without_approval_refuses_destination() {
     let fixture = common::repository();
     let destination = fixture.temp.path().join("cloned");

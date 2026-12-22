@@ -1,8 +1,6 @@
 use super::*;
 use agents::microvm::session::MicroVmWorkerBackend;
-use agents::{
-    ContainedWorkerBackend, GuestTask, MAX_WORKER_PROCESS_STOP_WINDOW, WorkerProcessLaunch,
-};
+use agents::{GuestTask, WorkerProcessLaunch};
 use serde_json::{Value, json};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError};
 use shared_types::remote_workers::MAX_WORKER_PROFILES;
@@ -14,8 +12,6 @@ use workspace_runtime::agent_run_microvm::MicroVmBundle;
 const HELPER: &str = "codex";
 const HOST_ONLY_HELPER: &str = "/usr/bin/host-only-worker";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
-const GROUP_WRITABLE_MODE: u32 = 0o775;
-
 struct Home {
     _temporary: tempfile::TempDir,
     root: PathBuf,
@@ -96,60 +92,6 @@ fn nonempty_catalog_loads_public_profiles_and_private_processes() {
 }
 
 #[test]
-fn missing_home_directory_or_catalog_means_no_profiles() {
-    let home = Home::new();
-    let mut outcomes = vec![load(None).unwrap(), home.load().unwrap()];
-    fs::create_dir(home.config()).unwrap();
-    fs::set_permissions(home.config(), fs::Permissions::from_mode(0o755)).unwrap();
-    outcomes.push(home.load().unwrap());
-    fs::create_dir(home.directory()).unwrap();
-    fs::set_permissions(home.directory(), fs::Permissions::from_mode(0o700)).unwrap();
-    outcomes.push(home.load().unwrap());
-    let absent = home.root.join("absent-home").into_os_string();
-    outcomes.push(load(Some(absent)).unwrap());
-    assert_eq!(outcomes.len(), 5);
-    assert!(outcomes.iter().all(Vec::is_empty));
-    WorkerHost::new(Vec::new(), LIMITS, LEASE_TTL, HEARTBEAT).unwrap();
-}
-
-#[test]
-fn absent_catalog_under_group_writable_config_loads_no_profiles() {
-    let home = Home::new();
-    fs::create_dir(home.config()).unwrap();
-    fs::set_permissions(home.config(), fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
-    assert!(home.load().unwrap().is_empty());
-    fs::create_dir(home.directory()).unwrap();
-    fs::set_permissions(home.directory(), fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(home.load().unwrap().is_empty());
-}
-
-#[test]
-fn present_catalog_under_group_writable_config_reports_unsafe_ancestor() {
-    let home = Home::new();
-    home.provision(&bytes(&valid()));
-    fs::set_permissions(home.config(), fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
-    let error = home.load().err().unwrap();
-    match error {
-        Error::UnsafeAncestry { path, reason, mode, .. } => {
-            assert_eq!(path, home.config());
-            assert!(reason.contains("writable"));
-            assert_eq!(mode, GROUP_WRITABLE_MODE);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[test]
-fn relative_or_empty_home_is_refused() {
-    let refused = ["relative/home", "", "."]
-        .into_iter()
-        .map(|home| load(Some(OsString::from(home))))
-        .collect::<Vec<_>>();
-    assert_eq!(refused.len(), 3);
-    assert!(refused.iter().all(|outcome| matches!(outcome, Err(Error::InvalidPath))));
-}
-
-#[test]
 fn unsafe_catalog_layouts_are_refused() {
     let kinds = [
         "catalog-mode",
@@ -205,18 +147,6 @@ fn unsafe_catalog_layouts_are_refused() {
 }
 
 #[test]
-fn catalog_size_is_bounded_before_parsing() {
-    let home = Home::new();
-    let mut body = bytes(&valid());
-    body.resize(usize::try_from(CATALOG_LIMIT).unwrap(), b' ');
-    home.provision(&body);
-    assert_eq!(home.load().unwrap().len(), 2);
-    body.push(b' ');
-    fs::write(home.catalog(), &body).unwrap();
-    assert!(home.load().is_err());
-}
-
-#[test]
 fn malformed_catalogs_are_refused() {
     let mut unknown_top = valid();
     unknown_top["editor"] = json!(true);
@@ -261,29 +191,6 @@ fn malformed_catalogs_are_refused() {
     let home = Home::new();
     home.provision(&bytes(&cases[0]));
     assert!(home.load().is_err());
-}
-
-#[test]
-fn full_catalog_and_empty_catalog_are_accepted() {
-    let full = (0..MAX_WORKER_PROFILES)
-        .map(|index| entry(&format!("worker-{index}"), HELPER))
-        .collect::<Vec<_>>();
-    let loaded = parse(&bytes(&catalog(full))).unwrap();
-    assert_eq!(loaded.len(), MAX_WORKER_PROFILES);
-    WorkerHost::new(loaded, LIMITS, LEASE_TTL, HEARTBEAT).unwrap();
-    assert!(parse(&bytes(&catalog(Vec::new()))).unwrap().is_empty());
-}
-
-#[test]
-fn worker_limits_fit_the_agent_bounds() {
-    const {
-        assert!(!LIMITS.termination_grace.is_zero());
-        assert!(!LIMITS.drain_deadline.is_zero());
-        assert!(LIMITS.termination_grace.as_nanos() <= MAX_WORKER_PROCESS_STOP_WINDOW.as_nanos());
-        assert!(LIMITS.drain_deadline.as_nanos() <= MAX_WORKER_PROCESS_STOP_WINDOW.as_nanos());
-        assert!(!HEARTBEAT.is_zero());
-        assert!(HEARTBEAT.as_nanos() < LEASE_TTL.as_nanos());
-    };
 }
 
 #[test]

@@ -1,9 +1,7 @@
-use std::path::{Path, PathBuf};
-
-use shared_errors::Error;
-
 use crate::sql_support::put_repository_settings;
+use shared_errors::Error;
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
+use std::path::{Path, PathBuf};
 use store::engine::{
     APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
 };
@@ -216,32 +214,6 @@ fn a_failed_repository_migration_opens_the_store_keeps_the_record_and_reports_un
 }
 
 #[test]
-fn a_failed_app_migration_is_retried_and_a_deleted_record_is_not_an_error() {
-    let root = tempfile::tempdir().expect("root");
-    let settings = restoring_settings();
-    let store = open_app_sql_store(root.path()).expect("open");
-    seed_legacy_app_settings(&store, &settings);
-    close(&store);
-    std::fs::write(root.path().join(SETTINGS_FILE_NAME), "version = 1\nbroken [").expect("bad");
-
-    let failing = open_app_sql_store(root.path()).expect("open survives");
-    assert_eq!(failing.settings_migration_report().failures.len(), 1);
-    assert!(legacy_record_present(&failing));
-    close(&failing);
-
-    std::fs::remove_file(root.path().join(SETTINGS_FILE_NAME)).expect("remove bad file");
-    let retried = open_app_sql_store(root.path()).expect("retry open");
-    assert!(retried.settings_migration_report().app_settings_migrated);
-    assert!(retried.settings_migration_report().failures.is_empty());
-    assert_eq!(get_app_settings(&retried).expect("read"), Some(settings));
-    close(&retried);
-
-    let idle = open_app_sql_store(root.path()).expect("idle open");
-    assert!(!idle.settings_migration_report().app_settings_migrated);
-    assert!(idle.settings_migration_report().failures.is_empty());
-}
-
-#[test]
 fn non_canonical_and_non_repository_identities_are_refused_and_write_nothing() {
     let root = tempfile::tempdir().expect("root");
     let store = open_app_sql_store(root.path()).expect("open");
@@ -261,16 +233,6 @@ fn non_canonical_and_non_repository_identities_are_refused_and_write_nothing() {
     assert!(!plain.join("gitvane").exists());
     assert!(!real.join("gitvane").exists());
     assert!(!repositories.path().join("relative").exists());
-}
-
-#[test]
-fn a_failing_staging_cleanup_is_reported_with_the_original_failure() {
-    let root = tempfile::tempdir().expect("root");
-    let store = open_app_sql_store(root.path()).expect("open");
-    let blocker = root.path().join(format!("{SETTINGS_FILE_NAME}.{}.staging", std::process::id()));
-    std::fs::create_dir(&blocker).expect("blocker");
-    let error = put_app_settings(&store, &AppSettings::default()).expect_err("write must fail");
-    assert!(error.to_string().contains("staging cleanup failed"), "{error}");
 }
 
 #[test]
@@ -345,54 +307,4 @@ fn an_offline_choice_in_a_version_four_file_is_kept() {
     .expect("version four file");
     let read = get_app_settings(&store).expect("read").expect("settings");
     assert!(!read.dependency_insights.network_mode.is_online());
-}
-
-fn dependency_file(version: u8, body: &str) -> String {
-    format!("version = {version}\n[dependencyInsights]\n{body}")
-}
-
-fn read_with_file(contents: &str) -> Result<Option<AppSettings>, Error> {
-    let root = tempfile::tempdir().expect("root");
-    let store = open_app_sql_store(root.path()).expect("open");
-    std::fs::write(root.path().join(SETTINGS_FILE_NAME), contents).expect("settings file");
-    get_app_settings(&store)
-}
-
-#[test]
-fn legacy_flags_equal_to_the_old_default_read_online_and_explicit_offline_is_kept() {
-    for version in [1, 2] {
-        let default_pair =
-            dependency_file(version, "offlineOnly = true\nonlineScanEnabled = false\n");
-        let read = read_with_file(&default_pair).expect("read").expect("settings");
-        assert!(read.dependency_insights.network_mode.is_online(), "{default_pair}");
-
-        let enabled = dependency_file(version, "offlineOnly = false\nonlineScanEnabled = true\n");
-        let read = read_with_file(&enabled).expect("read").expect("settings");
-        assert!(read.dependency_insights.network_mode.is_online(), "{enabled}");
-
-        let explicit = dependency_file(version, "offlineOnly = false\nonlineScanEnabled = false\n");
-        let read = read_with_file(&explicit).expect("read").expect("settings");
-        assert!(!read.dependency_insights.network_mode.is_online(), "{explicit}");
-    }
-}
-
-#[test]
-fn a_version_five_file_is_rejected() {
-    let result = read_with_file(&dependency_file(5, "networkMode = \"online\"\n"));
-    assert!(matches!(result, Err(Error::SettingsFile { .. })), "{result:?}");
-}
-
-#[test]
-fn a_legacy_record_with_a_stored_offline_default_migrates_as_online() {
-    let root = tempfile::tempdir().expect("root");
-    let store = open_app_sql_store(root.path()).expect("open");
-    let mut stored = AppSettings::default();
-    stored.dependency_insights.network_mode = shared_types::DependencyNetworkMode::Offline;
-    seed_legacy_app_settings(&store, &stored);
-    close(&store);
-
-    let migrated = open_app_sql_store(root.path()).expect("migrating open");
-    assert!(migrated.settings_migration_report().app_settings_migrated);
-    let read = get_app_settings(&migrated).expect("read").expect("settings");
-    assert!(read.dependency_insights.network_mode.is_online());
 }

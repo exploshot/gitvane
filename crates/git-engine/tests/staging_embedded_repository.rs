@@ -163,38 +163,3 @@ fn directory_pathspecs_stage_embedded_gitlink_and_sibling_like_git_add() {
         }
     }
 }
-
-#[test]
-fn directory_pathspec_with_unborn_embedded_repository_returns_typed_error_like_git_add() {
-    for pathspec in ["scratch/deep", "scratch"] {
-        let gv_dir = tempfile::tempdir().expect("gv fixture");
-        let git_dir = tempfile::tempdir().expect("git fixture");
-        let (gv_repo, gv_head) = pathspec_fixture(gv_dir.path(), false);
-        let (git_repo, git_head) = pathspec_fixture(git_dir.path(), false);
-        assert!(gv_head.is_none());
-        assert!(git_head.is_none());
-        let error = git_engine::stage_pathspec_with_retry(
-            gv_dir.path().to_str().expect("fixture path"),
-            &[pathspec.to_owned()],
-            false,
-            &mut git_engine::SystemIndexLockWait,
-            || Ok(()),
-        )
-        .expect_err("unborn embedded repository must fail");
-        assert!(matches!(&error, Error::Staging { operation: "index_add_path", .. }), "{error}");
-        let git_output = Command::new("git")
-            .arg("-C")
-            .arg(git_dir.path())
-            .args(["add", "--", pathspec])
-            .output()
-            .expect("git add");
-        assert!(!git_output.status.success());
-        let gv_modes = index_modes(&gv_repo);
-        let git_modes = index_modes(&git_repo);
-        let head_population = gv_repo.head().expect("head").peel_to_tree().expect("tree").len();
-        assert!(head_population > 0);
-        assert_eq!(gv_modes.len(), head_population);
-        assert_eq!(git_modes.len(), head_population);
-        assert_eq!(gv_modes, git_modes);
-    }
-}

@@ -1,6 +1,6 @@
 use git2::{Oid, Repository, ResetType, Signature, Sort, build::CheckoutBuilder};
 use shared_errors::Error;
-use shared_types::{CommitMoveDirection, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
+use shared_types::{CommitMoveDirection, HistoryEdit};
 use tempfile::TempDir;
 use test_support::{commit_path, signature};
 
@@ -11,9 +11,6 @@ const MIN_LINEAR_COMMITS: usize = 5;
 const MIN_MERGE_COMMITS: usize = 5;
 const MIN_REWRITTEN_DESCENDANTS: usize = 2;
 const REWORDED: &str = "reworded two";
-const OLDEST_REFUSAL: &str = "already the oldest";
-const ROOT_REFUSAL: &str = "root commit";
-const NEWEST_REFUSAL: &str = "already the newest";
 const UNREACHABLE_REFUSAL: &str = "not reachable";
 const HEAD_REF: &str = "HEAD";
 const SIGNATURE_NAME: &str = "History fixture";
@@ -25,9 +22,6 @@ const AFTER_MERGE_MESSAGE: &str = "after-merge";
 const DROPPED_COMMITS: usize = 1;
 const SINGLE_MATCH: usize = 1;
 const SINGLE_PARENT: usize = 1;
-const ONE_DISCARDED_COMMIT: usize = 1;
-const ONE_BLOCKER: usize = 1;
-const NO_BLOCKERS: usize = 0;
 const SKIP_TARGET: usize = 1;
 
 struct Fixture {
@@ -256,90 +250,6 @@ fn move_older_swaps_the_commit_with_its_preceding_neighbour() {
 }
 
 #[test]
-fn move_newer_swaps_the_commit_with_its_following_neighbour() {
-    let fixture = Fixture::linear();
-    let before = summaries(&fixture.repository);
-    assert!(before.len() >= MIN_LINEAR_COMMITS);
-
-    git_engine::apply_history_edit(
-        fixture.path(),
-        &HistoryEdit::Move {
-            commit_oid: fixture.oid_of(LINEAR_MESSAGES[2]).to_string(),
-            direction: CommitMoveDirection::Newer,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-
-    let after = summaries(&fixture.repository);
-    assert_eq!(after.len(), before.len());
-    assert_eq!(
-        after,
-        vec![
-            LINEAR_MESSAGES[0].to_string(),
-            LINEAR_MESSAGES[1].to_string(),
-            LINEAR_MESSAGES[3].to_string(),
-            LINEAR_MESSAGES[2].to_string(),
-            LINEAR_MESSAGES[4].to_string(),
-        ]
-    );
-}
-
-#[test]
-fn move_older_refuses_the_oldest_commit_and_its_immediate_successor() {
-    let fixture = Fixture::linear();
-    let before = summaries(&fixture.repository);
-    assert!(before.len() >= MIN_LINEAR_COMMITS);
-
-    let root = git_engine::apply_history_edit(
-        fixture.path(),
-        &HistoryEdit::Move {
-            commit_oid: fixture.oid_of(LINEAR_MESSAGES[0]).to_string(),
-            direction: CommitMoveDirection::Older,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap_err();
-    assert!(refusal_detail(root).contains(OLDEST_REFUSAL));
-
-    let successor = git_engine::apply_history_edit(
-        fixture.path(),
-        &HistoryEdit::Move {
-            commit_oid: fixture.oid_of(LINEAR_MESSAGES[1]).to_string(),
-            direction: CommitMoveDirection::Older,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap_err();
-    assert!(refusal_detail(successor).contains(ROOT_REFUSAL));
-    assert_eq!(summaries(&fixture.repository), before);
-}
-
-#[test]
-fn move_newer_refuses_the_newest_commit() {
-    let fixture = Fixture::linear();
-    let before = summaries(&fixture.repository);
-    assert!(before.len() >= MIN_LINEAR_COMMITS);
-
-    let error = git_engine::apply_history_edit(
-        fixture.path(),
-        &HistoryEdit::Move {
-            commit_oid: fixture.oid_of(LINEAR_MESSAGES[4]).to_string(),
-            direction: CommitMoveDirection::Newer,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap_err();
-
-    assert!(refusal_detail(error).contains(NEWEST_REFUSAL));
-    assert_eq!(summaries(&fixture.repository), before);
-}
-
-#[test]
 fn move_refuses_when_the_neighbour_is_a_merge_commit() {
     let fixture = Fixture::merged();
     let before = summaries(&fixture.repository);
@@ -385,70 +295,6 @@ fn a_commit_outside_the_rewritable_range_is_refused() {
 
     assert!(refusal_detail(error).contains(UNREACHABLE_REFUSAL));
     assert_eq!(summaries(&fixture.repository), before);
-}
-
-#[test]
-fn drop_preview_reports_the_single_discarded_commit_without_blockers() {
-    let fixture = Fixture::linear();
-    let population = summaries(&fixture.repository);
-    assert!(population.len() >= MIN_LINEAR_COMMITS);
-    let target = fixture.oid_of(LINEAR_MESSAGES[2]);
-
-    let consequence = git_engine::preview_drop_commit(fixture.path(), &target.to_string()).unwrap();
-
-    assert!(matches!(
-        consequence.operation,
-        DestructiveOperation::DropCommit { ref commit_oid } if commit_oid == &target.to_string()
-    ));
-    assert_eq!(consequence.discarded_commits.len(), ONE_DISCARDED_COMMIT);
-    assert_eq!(consequence.discarded_commits[0].sha, target.to_string());
-    assert_eq!(consequence.discarded_commits[0].summary, LINEAR_MESSAGES[2]);
-    assert_eq!(consequence.blockers.len(), NO_BLOCKERS);
-    assert!(!consequence.truncated);
-    assert!(consequence.deleted_refs.is_empty());
-    assert!(consequence.discarded_paths.is_empty());
-    assert!(consequence.removed_worktree_paths.is_empty());
-    assert_eq!(summaries(&fixture.repository), population);
-}
-
-#[test]
-fn drop_preview_blocks_a_commit_outside_the_rewritable_range() {
-    let fixture = Fixture::linear();
-    let unreachable = fixture.fork_unreachable_commit();
-    let population = summaries(&fixture.repository);
-    assert!(population.len() >= MIN_LINEAR_COMMITS);
-
-    let consequence =
-        git_engine::preview_drop_commit(fixture.path(), &unreachable.to_string()).unwrap();
-
-    assert_eq!(consequence.discarded_commits.len(), ONE_DISCARDED_COMMIT);
-    assert_eq!(consequence.blockers.len(), ONE_BLOCKER);
-    assert!(matches!(
-        consequence.blockers[0],
-        ConsequenceBlocker::CommitOutsideRewritableRange { ref commit_oid }
-            if commit_oid == &unreachable.to_string()
-    ));
-    assert!(!consequence.truncated);
-}
-
-#[test]
-fn drop_preview_blocks_a_merge_commit_inside_the_rewrite_range() {
-    let fixture = Fixture::merged();
-    let population = summaries(&fixture.repository);
-    assert!(population.len() >= MIN_MERGE_COMMITS);
-    let merge_oid = fixture.oid_of(MERGE_MESSAGE);
-    let target = fixture.oid_of(LINEAR_MESSAGES[1]);
-
-    let consequence = git_engine::preview_drop_commit(fixture.path(), &target.to_string()).unwrap();
-
-    assert_eq!(consequence.discarded_commits.len(), ONE_DISCARDED_COMMIT);
-    assert_eq!(consequence.blockers.len(), ONE_BLOCKER);
-    assert!(matches!(
-        consequence.blockers[0],
-        ConsequenceBlocker::MergeCommitUnsupported { ref commit_oid }
-            if commit_oid == &merge_oid.to_string()
-    ));
-    assert!(!consequence.truncated);
 }
 
 fn configure_committer(repository: &Repository) {

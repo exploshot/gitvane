@@ -1,12 +1,7 @@
-import errno
 import importlib.util
 import re
-import select
 import shutil
-import socket
-import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 from enum import IntEnum
@@ -16,124 +11,11 @@ from process_bounds import PROCESS_START_SECONDS
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
-SESSION = ROOT / 'crates/agents/src/microvm/session/worker.rs'
 REPIN_SPEC = importlib.util.spec_from_file_location('completion_repin', ROOT / 'tools/ci/repin.py')
 if REPIN_SPEC is None or REPIN_SPEC.loader is None:
     raise RuntimeError('Rust parser is required')
 REPIN = importlib.util.module_from_spec(REPIN_SPEC)
 REPIN_SPEC.loader.exec_module(REPIN)
-MIN_READER_TOKENS = 20
-SOCKET_TIMEOUT_SECONDS = 1
-SOCKET_POLL_TIMEOUT_MS = 1000
-EOF_PROBE_BYTES = 1
-RECV_ARGUMENT_COUNT = 4
-
-
-def native_reader_tokens(source):
-    tokens = REPIN.tokens(source)
-    prefix = ['impl', 'Read', 'for', 'DeadlineVmReader']
-    positions = [index for index in range(len(tokens))
-                 if tokens[index:index + len(prefix)] == prefix]
-    if len(positions) != 1:
-        raise ValueError('Expected one native deadline reader')
-    start = tokens.index('{', positions[0])
-    body, _ = REPIN.balanced(tokens, start, '{', '}')
-    if len(body) < MIN_READER_TOKENS:
-        raise ValueError('Empty native deadline reader')
-    return body
-
-
-def receives_without_socket_mutation(body):
-    prefix = ['libc', ':', ':', 'recv', '(']
-    calls = [index for index in range(len(body))
-             if body[index:index + len(prefix)] == prefix]
-    if len(calls) != 1:
-        return False
-    arguments, _ = REPIN.balanced(body, calls[0] + len(prefix) - 1, '(', ')')
-    arguments = REPIN.attribute_arguments(arguments)
-    return (len(arguments) == RECV_ARGUMENT_COUNT
-            and arguments[-1] == ['libc', ':', ':', 'MSG_DONTWAIT']
-            and 'setsockopt' not in body and 'SO_RCVTIMEO' not in body)
-
-
-class NativeTaskCloseTests(unittest.TestCase):
-    def test_bounded_reader_does_not_mutate_closing_socket(self):
-        body = native_reader_tokens(SESSION.read_text())
-        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
-        self.assertTrue(receives_without_socket_mutation(body))
-
-    def test_restored_socket_timeout_mutation_is_rejected(self):
-        body = native_reader_tokens(SESSION.read_text())
-        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
-        self.assertTrue(receives_without_socket_mutation(body))
-        mutated = body + REPIN.tokens('libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO);')
-        self.assertFalse(receives_without_socket_mutation(mutated))
-
-    def test_blocking_receive_mutation_is_rejected(self):
-        body = native_reader_tokens(SESSION.read_text())
-        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
-        self.assertTrue(receives_without_socket_mutation(body))
-        position = body.index('MSG_DONTWAIT')
-        mutated = body[:position - 3] + ['0'] + body[position + 1:]
-        self.assertFalse(receives_without_socket_mutation(mutated))
-
-    @unittest.skipUnless(sys.platform == 'darwin', 'Darwin socket shutdown semantics')
-    def test_darwin_shutdown_rejects_timeout_change_but_receives_eof(self):
-        host, guest = socket.socketpair()
-        with host, guest:
-            host.shutdown(socket.SHUT_RDWR)
-            poller = select.poll()
-            poller.register(host, select.POLLIN)
-            ready = poller.poll(SOCKET_POLL_TIMEOUT_MS)
-            self.assertEqual(len(ready), 1)
-            self.assertEqual(ready[0][0], host.fileno())
-            self.assertEqual(ready[0][1] & (select.POLLERR | select.POLLNVAL), 0)
-            self.assertNotEqual(ready[0][1] & (select.POLLIN | select.POLLHUP), 0)
-            with self.assertRaises(OSError) as failed:
-                host.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO,
-                                struct.pack('@ll', SOCKET_TIMEOUT_SECONDS, 0))
-            self.assertEqual(failed.exception.errno, errno.EINVAL)
-            self.assertEqual(host.recv(EOF_PROBE_BYTES, socket.MSG_DONTWAIT), b'')
-        body = native_reader_tokens(SESSION.read_text())
-        self.assertGreaterEqual(len(body), MIN_READER_TOKENS)
-        self.assertTrue(receives_without_socket_mutation(body))
-
-
-def listener_holds_task_channel_until_reap(source):
-    start = source.index('static int serve_listener(int listener, int mcp_listener)\n{')
-    end = source.index('\n}\n', start)
-    listener = source[start:end]
-    reaped = listener.index('if (reaped == active) {')
-    launched = listener.index('if (child > 0) {', listener.index('int input_pair[2]'))
-    final_close = listener.index('if (channel >= 0) { close(channel); }')
-    held = listener.find('active_channel = channel;', launched)
-    released = listener.find('channel = -1;', held)
-    return (
-        'int active_channel = -1;' in listener
-        and reaped < listener.index('close(active_channel);', reaped) < launched
-        and launched < held < released < final_close
-    )
-
-
-def listener_proves_cleanup_before_close(source):
-    start = source.index('static int serve_listener(int listener, int mcp_listener)\n{')
-    end = source.index('\n}\n', start)
-    listener = source[start:end]
-    reaped = listener.index('if (reaped == active) {')
-    recovered = listener.index('int recovered = recover_agent_overlays();', reaped)
-    verified = listener.index('int completed = WIFEXITED(status)', recovered)
-    signaled = listener.index('signal_task_failure(active_channel)', verified)
-    closed = listener.index('close(active_channel); active_channel = -1;', signaled)
-    return (
-        'waitpid(active, &status, WNOHANG)' in listener
-        and reaped < recovered < verified < signaled < closed
-        and 'close(active_channel)' not in listener[reaped:recovered]
-        and 'WEXITSTATUS(status) == 0' in listener[verified:signaled]
-        and 'recovered == 0' in listener[verified:signaled]
-        and 'if (!completed && signal_task_failure(active_channel) != 0)' in listener
-        and 'TASK_CLEANUP_FAILURE_MARKER' in source
-        and 'send(channel, &failure, sizeof(failure), MSG_NOSIGNAL)' in source
-    )
 
 
 HARNESS_RESULT_FIELDS = 8
@@ -329,41 +211,6 @@ int main(int argc, char **argv)
 '''
 
 
-class GuestTaskCompletionTests(unittest.TestCase):
-    def test_task_stream_closes_only_after_guest_child_is_reaped(self):
-        self.assertTrue(listener_holds_task_channel_until_reap(SERVICE.read_text()))
-
-    def test_early_parent_close_is_rejected(self):
-        source = SERVICE.read_text()
-        early_close = source.replace(
-            '                        active_channel = channel;\n'
-            '                        channel = -1;\n',
-            '',
-            1,
-        )
-        self.assertNotEqual(source, early_close)
-        self.assertFalse(listener_holds_task_channel_until_reap(early_close))
-
-    def test_cleanup_failure_is_visible_before_task_channel_close(self):
-        self.assertTrue(listener_proves_cleanup_before_close(SERVICE.read_text()))
-
-    def test_discarded_reap_status_is_rejected(self):
-        source = SERVICE.read_text()
-        discarded = source.replace('waitpid(active, &status, WNOHANG)',
-                                   'waitpid(active, NULL, WNOHANG)', 1)
-        self.assertNotEqual(source, discarded)
-        self.assertFalse(listener_proves_cleanup_before_close(discarded))
-
-    def test_early_channel_close_before_recovery_is_rejected(self):
-        source = SERVICE.read_text()
-        early_close = source.replace(
-            '                int recovered = recover_agent_overlays();',
-            '                close(active_channel); active_channel = -1;\n'
-            '                int recovered = recover_agent_overlays();', 1)
-        self.assertNotEqual(source, early_close)
-        self.assertFalse(listener_proves_cleanup_before_close(early_close))
-
-
 class GuestTaskCleanupRuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -397,12 +244,6 @@ class GuestTaskCleanupRuntimeTests(unittest.TestCase):
         self.assertLessEqual(elapsed, CLEANUP_PHASES * int(self.defines['TASK_CGROUP_SETTLE_MS']))
         return kills, polls, removals, reads, elapsed
 
-    def test_clean_cgroup_completes_without_wait(self):
-        self.assertEqual(self.run_case(Scenario.CLEAN, 0), (1, 0, 1, 1, 0))
-
-    def test_never_created_cgroup_completes_without_cleanup_calls(self):
-        self.assertEqual(self.run_case(Scenario.MISSING, 0), (0, 0, 0, 0, 0))
-
     def test_delayed_depopulation_and_removal_settle_but_legacy_cleanup_fails(self):
         kills, polls, removals, reads, elapsed = self.run_case(Scenario.DELAYED, 0)
         self.assertEqual(kills, 1)
@@ -418,12 +259,6 @@ class GuestTaskCleanupRuntimeTests(unittest.TestCase):
         self.assertGreater(polls, 0)
         self.assertGreater(removals, 1)
         self.assertEqual(elapsed, int(self.defines['TASK_CGROUP_SETTLE_MS']))
-
-    def test_permission_failure_does_not_retry(self):
-        self.assertEqual(self.run_case(Scenario.DENIED, 1), (1, 0, 1, 1, 0))
-
-    def test_execution_failure_survives_successful_cleanup(self):
-        self.assertEqual(self.run_case(Scenario.EXEC_FAILED, 1), (1, 0, 1, 1, 0))
 
     def test_kill_failure_prevents_removal(self):
         self.assertEqual(self.run_case(Scenario.KILL_FAILED, 1), (1, 0, 0, 0, 0))

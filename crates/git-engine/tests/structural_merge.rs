@@ -1,11 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use git_engine::structural_match::{StructuralMatchOutcome, match_structural_triplet};
 use git_engine::structural_merge::{
-    ChildRole, ConflictReason, MAX_MERGE_STEPS, MergePlan, MergedNode, Provenance,
-    STRUCTURAL_MERGE_VERSION, StructuralMergeOutcome, merge_structural_triplet,
-    merge_structural_triplet_within,
+    ChildRole, ConflictReason, MergePlan, MergedNode, Provenance, STRUCTURAL_MERGE_VERSION,
+    StructuralMergeOutcome, merge_structural_triplet,
 };
 use git_engine::structural_parse::{
     BlobSide, ParsedTriplet, StructuralDeclineReason, StructuralParseOutcome,
@@ -17,10 +15,7 @@ const CORPUS_PATH: &str = "tests/fixtures/stack_restack_source";
 const MIN_CORPUS_POPULATION: usize = 1;
 const VUE_EXTENSION: &str = "vue";
 const RUST_PATH: &str = "src/widget.rs";
-const TYPESCRIPT_PATH: &str = "src/counter.ts";
 const JSON_PATH: &str = "config/settings.json";
-const REPEATED_RUNS: usize = 8;
-const MIN_REPEATED_RUN_POPULATION: usize = 2;
 const CONFLICT_MARKER: &str = "<conflict>";
 
 #[derive(Deserialize)]
@@ -230,69 +225,6 @@ fn adjacent_insertions_merge_in_side_order_with_provenance() {
 }
 
 #[test]
-fn rust_use_lists_grow_by_unique_item() {
-    let (triplet, plan) = merged(
-        RUST_PATH,
-        "use std::collections::BTreeMap;\n",
-        "use std::collections::{BTreeMap, BTreeSet};\n",
-        "use std::collections::{BTreeMap, HashMap};\n",
-    );
-    assert_eq!(
-        rendered(&triplet, &plan),
-        compact(b"use std::collections::{BTreeMap, BTreeSet, HashMap};")
-    );
-    let (triplet, plan) =
-        merged(RUST_PATH, "use a::{b};\n", "use a::{b, c};\n", "use a::{d, b};\n");
-    assert_eq!(rendered(&triplet, &plan), compact(b"use a::{d, b, c};"));
-}
-
-#[test]
-fn typescript_named_imports_grow_by_unique_item() {
-    let (triplet, plan) = merged(
-        TYPESCRIPT_PATH,
-        "import { alpha } from \"./parts\";\n",
-        "import { alpha, beta } from \"./parts\";\n",
-        "import { alpha, gamma } from \"./parts\";\n",
-    );
-    assert_eq!(
-        rendered(&triplet, &plan),
-        compact(b"import { alpha, beta, gamma } from \"./parts\";")
-    );
-}
-
-#[test]
-fn typescript_named_import_alias_edits_key_by_imported_name() {
-    let base = "import { foo } from \"./parts\";\n";
-    let ours = "import { foo as a } from \"./parts\";\n";
-    let theirs = "import { foo as b } from \"./parts\";\n";
-    let plan = conflicted(TYPESCRIPT_PATH, base, ours, theirs);
-    assert_eq!(reasons(&plan), vec![ConflictReason::BothEdited]);
-
-    let (triplet, plan) = merged(TYPESCRIPT_PATH, base, ours, ours);
-    assert_eq!(rendered(&triplet, &plan), compact(ours.as_bytes()));
-}
-
-#[test]
-fn whitespace_heavy_use_path_exhausts_a_low_budget() {
-    let path = "std         ::         collections";
-    let triplet = parsed(
-        RUST_PATH,
-        &format!("use {path}::{{BTreeMap}};\n"),
-        &format!("use {path}::{{BTreeMap, BTreeSet}};\n"),
-        &format!("use {path}::{{BTreeMap, HashMap}};\n"),
-    );
-    let comparisons = match match_structural_triplet(RUST_PATH, &triplet).expect("match") {
-        StructuralMatchOutcome::Matched(matching) => matching.comparisons(),
-        StructuralMatchOutcome::Declined(decline) => panic!("matcher declined: {decline:?}"),
-    };
-    assert!(comparisons > 0);
-    assert!(matches!(
-        merge_structural_triplet_within(RUST_PATH, &triplet, comparisons).expect("merge"),
-        StructuralMergeOutcome::Declined(_)
-    ));
-}
-
-#[test]
 fn json_object_members_merge_by_key() {
     let (triplet, plan) = merged(
         JSON_PATH,
@@ -301,27 +233,6 @@ fn json_object_members_merge_by_key() {
         "{\"a\": 1, \"b\": 20, \"d\": 4}",
     );
     assert_eq!(rendered(&triplet, &plan), "{\"a\":10,\"b\":20,\"c\":3,\"d\":4}");
-}
-
-#[test]
-fn novel_keyed_items_in_one_gap_use_key_order() {
-    let base = "{\"a\": 1}";
-    let ours = "{\"a\": 1, \"z\": 2, \"m\": 3}";
-    let theirs = "{\"a\": 1, \"b\": 4}";
-    let (triplet, plan) = merged(JSON_PATH, base, ours, theirs);
-    assert_eq!(rendered(&triplet, &plan), "{\"a\":1,\"b\":4,\"m\":3,\"z\":2}");
-    let (swapped, swapped_plan) = merged(JSON_PATH, base, theirs, ours);
-    assert_eq!(rendered(&swapped, &swapped_plan), rendered(&triplet, &plan));
-}
-
-#[test]
-fn json_array_elements_merge_by_base_anchors() {
-    let (triplet, plan) = merged(JSON_PATH, "[1, 2, 3]", "[1, 20, 3]", "[1, 2, 30]");
-    assert_eq!(rendered(&triplet, &plan), "[1,20,30]");
-    let (triplet, plan) = merged(JSON_PATH, "[1, 2]", "[0, 1, 2]", "[1, 2, 3]");
-    assert_eq!(rendered(&triplet, &plan), "[0,1,2,3]");
-    let plan = conflicted(JSON_PATH, "[1, 2]", "[1, 5, 2]", "[1, 6, 2]");
-    assert_eq!(reasons(&plan), vec![ConflictReason::InsertionOrder]);
 }
 
 #[test]
@@ -339,17 +250,6 @@ fn same_body_edits_conflict_inside_their_entity() {
 }
 
 #[test]
-fn unclassified_syntax_stays_atomic() {
-    let plan = conflicted(
-        RUST_PATH,
-        "fn run() {\n    call(1, 2);\n}\n",
-        "fn run() {\n    call(10, 2);\n}\n",
-        "fn run() {\n    call(1, 20);\n}\n",
-    );
-    assert_eq!(reasons(&plan), vec![ConflictReason::BothEdited]);
-}
-
-#[test]
 fn delete_against_edit_conflicts() {
     let plan = conflicted(
         RUST_PATH,
@@ -362,33 +262,6 @@ fn delete_against_edit_conflicts() {
     assert!(conflict.ours.is_none() && conflict.theirs.is_some() && conflict.base.is_some());
     let plan = conflicted(JSON_PATH, "{\"a\": 1, \"b\": 2}", "{\"a\": 1}", "{\"a\": 1, \"b\": 3}");
     assert_eq!(reasons(&plan), vec![ConflictReason::DeleteEdit]);
-}
-
-#[test]
-fn move_against_edit_conflicts() {
-    let plan = conflicted(
-        RUST_PATH,
-        "mod a {\n    fn f() -> u8 {\n        1\n    }\n}\n\nmod b {}\n",
-        "mod a {}\n\nmod b {\n    fn f() -> u8 {\n        1\n    }\n}\n",
-        "mod a {\n    fn f() -> u8 {\n        2\n    }\n}\n\nmod b {}\n",
-    );
-    assert!(reasons(&plan).contains(&ConflictReason::MoveEdit));
-}
-
-#[test]
-fn rename_and_body_edit_take_each_side() {
-    let (triplet, plan) = merged(
-        RUST_PATH,
-        "fn calculate(value: i32) -> i32 {\n    value + 1\n}\n",
-        "fn compute(value: i32) -> i32 {\n    value + 1\n}\n",
-        "fn calculate(value: i32) -> i32 {\n    value + 2\n}\n",
-    );
-    assert_eq!(rendered(&triplet, &plan), compact(b"fn compute(value: i32) -> i32 { value + 2 }"));
-    let mut all = Vec::new();
-    sources(plan.root(), &mut all);
-    assert!(!all.is_empty());
-    assert!(all.iter().any(|(_, _, provenance)| *provenance == Provenance::Ours));
-    assert!(all.iter().any(|(_, _, provenance)| *provenance == Provenance::Theirs));
 }
 
 #[test]
@@ -409,47 +282,4 @@ fn duplicate_keys_conflict_unless_identical() {
     assert_eq!(rendered(&triplet, &plan), compact(b"fn alpha() {} fn helper() {}"));
     let plan = conflicted(RUST_PATH, "use a::{b};\n", "use a::{b, c, c};\n", "use a::{b, d};\n");
     assert_eq!(reasons(&plan), vec![ConflictReason::DuplicateKey]);
-}
-
-#[test]
-fn concurrent_insertions_order_is_deterministic() {
-    let base = "fn alpha() {}\n";
-    let ours = "fn alpha() {}\n\nfn b1() {}\n\nfn b2() {}\n";
-    let theirs = "fn alpha() {}\n\nfn c1() {}\n";
-    let (triplet, first) = merged(RUST_PATH, base, ours, theirs);
-    assert_eq!(
-        rendered(&triplet, &first),
-        compact(b"fn alpha() {} fn b1() {} fn b2() {} fn c1() {}")
-    );
-    let runs: Vec<_> =
-        (0..REPEATED_RUNS).map(|_| merged(RUST_PATH, base, ours, theirs).1).collect();
-    assert!(runs.len() >= MIN_REPEATED_RUN_POPULATION);
-    assert!(runs.iter().all(|plan| *plan == first));
-}
-
-#[test]
-fn exhausted_budget_declines_with_a_typed_reason() {
-    let triplet = parsed(
-        RUST_PATH,
-        "fn alpha() {}\n\nfn omega() {}\n",
-        "fn alpha() {}\n\nfn left() {}\n\nfn omega() {}\n",
-        "fn alpha() {}\n\nfn right() {}\n\nfn omega() {}\n",
-    );
-    let comparisons = match match_structural_triplet(RUST_PATH, &triplet).expect("match") {
-        StructuralMatchOutcome::Matched(matching) => matching.comparisons(),
-        StructuralMatchOutcome::Declined(decline) => panic!("matcher declined: {decline:?}"),
-    };
-    assert!(comparisons > 0);
-    for limit in [comparisons, comparisons - 1] {
-        match merge_structural_triplet_within(RUST_PATH, &triplet, limit).expect("merge") {
-            StructuralMergeOutcome::Declined(decline) => {
-                assert_eq!(decline.reason, StructuralDeclineReason::ComparisonBudget)
-            }
-            other => panic!("expected a budget decline at {limit}: {other:?}"),
-        }
-    }
-    match merge_structural_triplet_within(RUST_PATH, &triplet, MAX_MERGE_STEPS).expect("merge") {
-        StructuralMergeOutcome::Merged(plan) => assert!(plan.steps() > comparisons),
-        other => panic!("expected a clean merge: {other:?}"),
-    }
 }

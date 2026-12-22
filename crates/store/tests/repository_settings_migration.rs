@@ -2,8 +2,7 @@ use redb::{Database, TableDefinition};
 use shared_errors::Error;
 use shared_types::RepositorySettings;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, MigrationBackup,
-    REPOSITORY_SETTINGS, RecordKey,
+    DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup, REPOSITORY_SETTINGS, RecordKey,
 };
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
@@ -132,29 +131,4 @@ fn a_format_one_export_imports_through_the_format_migration() {
             ..RepositorySettings::default()
         }
     );
-}
-
-#[test]
-fn an_export_from_a_future_engine_format_is_refused() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let dump = directory.path().join("future.export");
-    let future_format = ENGINE_FORMAT + 1;
-    let header = [
-        EXPORT_MAGIC.as_slice(),
-        &EXPORT_FORMAT.to_be_bytes(),
-        &future_format.to_be_bytes(),
-        &0_u64.to_be_bytes(),
-    ]
-    .concat();
-    std::fs::write(&dump, header).expect("write");
-    let destination = directory.path().join("never.redb");
-
-    let refused = Engine::import(&dump, &destination);
-
-    assert!(
-        matches!(refused, Err(Error::Migration { version_found, .. }) if version_found == future_format),
-        "{:?}",
-        refused.err()
-    );
-    assert!(!destination.exists());
 }

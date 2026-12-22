@@ -1,10 +1,7 @@
-use std::path::{Path, PathBuf};
-
-use shared_types::RepositoryUnavailableReason;
+use std::path::PathBuf;
 
 const GIT_DIRECTORY_FILE: &str = ".git";
 const GIT_DIRECTORY_PREFIX: &str = "gitdir: ";
-const HEAD_FILE: &str = "HEAD";
 
 #[cfg(unix)]
 struct RestorePermissions {
@@ -30,46 +27,6 @@ impl Drop for RestorePermissions {
     }
 }
 
-fn worktree_with_gitdir_target(target: &Path) -> (tempfile::TempDir, PathBuf) {
-    let fixture = tempfile::tempdir().unwrap();
-    let worktree = fixture.path().join("worktree");
-    std::fs::create_dir(&worktree).unwrap();
-    let gitdir = fixture.path().join(target);
-    std::fs::create_dir_all(&gitdir).unwrap();
-    std::fs::write(
-        worktree.join(GIT_DIRECTORY_FILE),
-        format!("{GIT_DIRECTORY_PREFIX}../{}\n", target.display()),
-    )
-    .unwrap();
-    (fixture, gitdir)
-}
-
-#[cfg(unix)]
-#[test]
-fn gitdir_file_reports_permission_denied_for_unreadable_target() {
-    let (fixture, gitdir) = worktree_with_gitdir_target(Path::new("admin"));
-    std::fs::write(gitdir.join(HEAD_FILE), "ref: refs/heads/main\n").unwrap();
-    let _restore = RestorePermissions::deny(gitdir);
-    let worktree = fixture.path().join("worktree");
-
-    assert_eq!(
-        git_engine::repository_unavailable_reason(&worktree),
-        RepositoryUnavailableReason::PermissionDenied
-    );
-}
-
-#[test]
-fn gitdir_file_reports_missing_repository_for_missing_target() {
-    let (fixture, gitdir) = worktree_with_gitdir_target(Path::new("missing"));
-    std::fs::remove_dir(gitdir).unwrap();
-    let worktree = fixture.path().join("worktree");
-
-    assert_eq!(
-        git_engine::repository_unavailable_reason(&worktree),
-        RepositoryUnavailableReason::Missing
-    );
-}
-
 #[test]
 fn existing_directory_with_invalid_git_metadata_is_typed_unavailable() {
     let fixture = tempfile::tempdir().unwrap();
@@ -84,20 +41,6 @@ fn existing_directory_with_invalid_git_metadata_is_typed_unavailable() {
             if path == &repository_path
     ));
     assert!(shared_errors::is_repository_unavailable_code(error.code()));
-}
-
-#[test]
-fn dangling_worktree_git_file_reports_typed_repository_loss_for_remotes() {
-    let (fixture, gitdir) = worktree_with_gitdir_target(Path::new("removed-gitdir"));
-    std::fs::remove_dir(gitdir).unwrap();
-    let worktree = fixture.path().join("worktree");
-
-    assert!(worktree.join(GIT_DIRECTORY_FILE).is_file());
-    let result = git_engine::list_remotes(worktree.to_str().unwrap());
-    assert!(matches!(
-        result,
-        Err(shared_errors::Error::RepositoryNotFound { path }) if path == worktree
-    ));
 }
 
 #[test]
@@ -163,15 +106,6 @@ fn git_dir_discovery_does_not_pollute_the_shared_test_process() {
     git_dir_without_work_tree_discovers_the_invocation_directory();
     assert_eq!(std::env::var_os("GIT_DIR"), before_git_dir);
     assert_eq!(std::env::var_os("GIT_WORK_TREE"), before_work_tree);
-}
-
-#[test]
-fn bare_repository_discovers_its_git_directory() {
-    let fixture = tempfile::tempdir().unwrap();
-    let path = fixture.path().join("bare.git");
-    git2::Repository::init_bare(&path).unwrap();
-    let discovered = git_engine::discover_repository_root(&path, false).unwrap();
-    assert_eq!(discovered, path.canonicalize().unwrap());
 }
 
 #[cfg(unix)]

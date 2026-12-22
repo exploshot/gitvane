@@ -33,11 +33,7 @@ const BASE_FETCH_UNITS: u32 = 1;
 const OPTIONAL_FETCH_UNITS: u32 = 2;
 const BLOCKING_WORKER_FAILED: &str = "guest layer blocking worker failed";
 const FETCH_SCOPE: &str = "guest-layer-fetch";
-const REMOVE_SCOPE: &str = "guest-layer-remove";
-const PRUNE_SCOPE: &str = "guest-layer-prune";
-const ALL_LAYERS: &str = "all";
 
-pub type VerificationProbe = Arc<dyn Fn() + Send + Sync>;
 pub type InstallationProbe = Arc<dyn Fn() + Send + Sync>;
 
 pub async fn schedule_fetch(
@@ -63,50 +59,6 @@ pub async fn schedule_fetch(
                     fetcher.as_ref(),
                     Some(&context),
                 ))
-            },
-        )
-        .await
-}
-
-pub async fn schedule_remove(
-    scheduler: &GitScheduler,
-    data_dir: PathBuf,
-    name: Option<String>,
-    job: JobId,
-) -> Result<usize> {
-    if name.as_deref().is_some_and(|name| !ARTIFACTS.contains(&name)) {
-        return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
-    }
-    let target = match name.as_deref() {
-        Some(name) => name,
-        None => ALL_LAYERS,
-    };
-    let scope = data_dir.join(format!("{REMOVE_SCOPE}:{target}"));
-    scheduler
-        .run(
-            GitOperationKind::BackgroundTransportMutation,
-            Some(scope),
-            Some(job),
-            move |context| {
-                tokio::runtime::Handle::current().block_on(remove(&data_dir, name, Some(context)))
-            },
-        )
-        .await
-}
-
-pub async fn schedule_prune(
-    scheduler: &GitScheduler,
-    data_dir: PathBuf,
-    job: JobId,
-) -> Result<usize> {
-    let scope = data_dir.join(PRUNE_SCOPE);
-    scheduler
-        .run(
-            GitOperationKind::BackgroundTransportMutation,
-            Some(scope),
-            Some(job),
-            move |context| {
-                tokio::runtime::Handle::current().block_on(prune(&data_dir, Some(context)))
             },
         )
         .await
@@ -179,51 +131,22 @@ pub fn embedded_guest_pins() -> &'static str {
 }
 
 pub async fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
-    status_with_probe(data_dir, None).await
-}
-
-pub async fn status_with_probe(
-    data_dir: &Path,
-    probe: Option<VerificationProbe>,
-) -> Result<Vec<GuestLayerStatus>> {
     let root = data_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || status_blocking(&root, probe.as_ref()))
+    tokio::task::spawn_blocking(move || status_blocking(&root))
         .await
         .map_err(|_| worker_failed())?
 }
 
-fn status_blocking(
-    data_dir: &Path,
-    probe: Option<&VerificationProbe>,
-) -> Result<Vec<GuestLayerStatus>> {
+fn status_blocking(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
     let architecture = host_architecture()?;
     let pin = pinned_artifact(architecture, "base")?;
-    status_against_pin_with_probe(data_dir, architecture, &pin, probe)
-}
-
-pub async fn status_with_progress(
-    data_dir: &Path,
-    context: JobContext,
-) -> Result<Vec<GuestLayerStatus>> {
-    let statuses = status(data_dir).await?;
-    let units = u32::try_from(statuses.len()).map_err(|_| invalid())?;
-    context.report(units, Some(units))?;
-    Ok(statuses)
+    status_against_pin(data_dir, architecture, &pin)
 }
 
 pub fn status_against_pin(
     data_dir: &Path,
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,
-) -> Result<Vec<GuestLayerStatus>> {
-    status_against_pin_with_probe(data_dir, architecture, pin, None)
-}
-
-pub fn status_against_pin_with_probe(
-    data_dir: &Path,
-    architecture: GuestArchitecture,
-    pin: &GuestArtifactPin,
-    probe: Option<&VerificationProbe>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let cache = GuestLayerCache::new(data_dir)?;
     let _base_view = cache.lease_base_view()?;
@@ -274,21 +197,13 @@ pub fn status_against_pin_with_probe(
             (Some(entry), Some((digest, bytes)))
                 if entry.sha256 == digest && entry.bytes == bytes =>
             {
-                if let Some(probe) = probe {
-                    probe();
-                }
                 cache.verified_layer(name, digest, bytes)?.is_some()
             }
             _ => false,
         };
         let object_corrupt = match found {
             Some(entry) => match cache.object_exists(&entry.sha256) {
-                Ok(true) => {
-                    if let Some(probe) = probe {
-                        probe();
-                    }
-                    cache.verified_layer(name, &entry.sha256, entry.bytes)?.is_none()
-                }
+                Ok(true) => cache.verified_layer(name, &entry.sha256, entry.bytes)?.is_none(),
                 Ok(false) => false,
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::InvalidGuestDigest, ..
@@ -615,44 +530,20 @@ fn verified_layer_disk_blocking(
     .with_lease(std::sync::Arc::new(lease)))
 }
 
-pub async fn prune(data_dir: &Path, context: Option<JobContext>) -> Result<usize> {
-    prune_with_lock_probe(data_dir, context, None).await
-}
-
-pub async fn prune_with_lock_probe(
-    data_dir: &Path,
-    context: Option<JobContext>,
-    probe: Option<store::guest_layer_cache::OperationLockProbe>,
-) -> Result<usize> {
+pub async fn prune(data_dir: &Path) -> Result<usize> {
     let root = data_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let cache = match probe {
-            Some(probe) => GuestLayerCache::with_operation_lock_probe(&root, probe)?,
-            None => GuestLayerCache::new(&root)?,
-        };
-        cache.prune_with_progress(|completed, total| {
-            if let Some(context) = &context {
-                context.report(completed, Some(total))?;
-            }
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|_| worker_failed())?
+    tokio::task::spawn_blocking(move || GuestLayerCache::new(&root)?.prune())
+        .await
+        .map_err(|_| worker_failed())?
 }
 
-pub async fn remove(
-    data_dir: &Path,
-    name: Option<String>,
-    context: Option<JobContext>,
-) -> Result<usize> {
-    remove_with_lock_probe(data_dir, name, context, None).await
+pub async fn remove(data_dir: &Path, name: Option<String>) -> Result<usize> {
+    remove_with_lock_probe(data_dir, name, None).await
 }
 
 pub async fn remove_with_lock_probe(
     data_dir: &Path,
     name: Option<String>,
-    context: Option<JobContext>,
     probe: Option<store::guest_layer_cache::OperationLockProbe>,
 ) -> Result<usize> {
     let root = data_dir.to_path_buf();
@@ -661,15 +552,10 @@ pub async fn remove_with_lock_probe(
             Some(probe) => GuestLayerCache::with_operation_lock_probe(&root, probe)?,
             None => GuestLayerCache::new(&root)?,
         };
-        let removed = match name {
-            Some(name) => cache.remove_and_prune(&name)?,
-            None => cache.remove_all()?,
-        };
-        if let Some(context) = context {
-            let units = u32::try_from(removed).map_err(|_| invalid())?;
-            context.report(units, Some(units))?;
+        match name {
+            Some(name) => cache.remove_and_prune(&name),
+            None => cache.remove_all(),
         }
-        Ok(removed)
     })
     .await
     .map_err(|_| worker_failed())?

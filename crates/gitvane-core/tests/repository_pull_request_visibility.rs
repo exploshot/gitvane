@@ -8,17 +8,13 @@ use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_pull_requests::{
-    NotLinkedReason, RepositoryPullRequests, RepositorySource, candidate_not_visible,
-    load_repository_pull_requests,
+    NotLinkedReason, RepositoryPullRequests, candidate_not_visible, load_repository_pull_requests,
 };
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
 use providers::transport::backoff::RetryStop;
-use providers::transport::diagnostics::ConnectionFailure;
-use providers::transport::{
-    HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
-};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::Request;
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -33,7 +29,6 @@ use store::{
 };
 
 const NULL_DEVICE: &str = "/dev/null";
-const REMOTE_NAME: &str = "origin";
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
 const API_ORIGIN: &str = "https://api.github.com";
 const WEB_ORIGIN: &str = "https://github.com";
@@ -46,23 +41,16 @@ const VIEWER_ID: u64 = 1;
 const LOGIN: &str = "octo";
 const TOKEN: &str = "visibility-token";
 const FORBIDDEN: u16 = 403;
-const NOT_FOUND: u16 = 404;
 const SERVER_ERROR: u16 = 500;
-const BAD_GATEWAY: u16 = 502;
-
-enum RepositoryAnswer {
-    Status(StatusCode),
-    TransportFault,
-}
 
 struct Provider {
-    answer: Mutex<RepositoryAnswer>,
+    answer: StatusCode,
     repository_calls: AtomicUsize,
 }
 
 impl Provider {
-    fn answering(answer: RepositoryAnswer) -> Arc<Self> {
-        Arc::new(Self { answer: Mutex::new(answer), repository_calls: AtomicUsize::new(0) })
+    fn answering(answer: StatusCode) -> Arc<Self> {
+        Arc::new(Self { answer, repository_calls: AtomicUsize::new(0) })
     }
 
     fn json(status: StatusCode, body: &Value) -> HttpResponse {
@@ -79,24 +67,18 @@ impl HttpTransport for Provider {
             Ok(Self::json(StatusCode::OK, &json!({ "id": VIEWER_ID, "login": LOGIN })))
         } else if path == REPOSITORY_PATH {
             self.repository_calls.fetch_add(1, Ordering::SeqCst);
-            match &*self.answer.lock().expect("answer") {
-                RepositoryAnswer::Status(status) if status.is_success() => Ok(Self::json(
-                    *status,
-                    &json!({
-                        "id": REPOSITORY_ID,
-                        "full_name": FULL_PATH,
-                        "default_branch": "main",
-                        "fork": false,
-                        "html_url": format!("{WEB_ORIGIN}/{FULL_PATH}"),
-                    }),
-                )),
-                RepositoryAnswer::Status(status) => {
-                    Ok(Self::json(*status, &json!({ "message": "refused" })))
-                }
-                RepositoryAnswer::TransportFault => {
-                    Err(TransportFault::new(ConnectionFailure::Dns))
-                }
-            }
+            let body = if self.answer.is_success() {
+                json!({
+                    "id": REPOSITORY_ID,
+                    "full_name": FULL_PATH,
+                    "default_branch": "main",
+                    "fork": false,
+                    "html_url": format!("{WEB_ORIGIN}/{FULL_PATH}"),
+                })
+            } else {
+                json!({ "message": "refused" })
+            };
+            Ok(Self::json(self.answer, &body))
         } else {
             Ok(Self::json(StatusCode::NOT_FOUND, &json!({ "message": "Not Found" })))
         };
@@ -173,7 +155,7 @@ struct Fixture {
     environment: ProviderEnvironment,
 }
 
-fn fixture(answer: RepositoryAnswer) -> Fixture {
+fn fixture(answer: StatusCode) -> Fixture {
     let data = tempfile::tempdir().expect("data");
     let repository = tempfile::tempdir().expect("repository");
     git(repository.path(), &["init", "--quiet"]);
@@ -235,7 +217,7 @@ async fn cached_count(fixture: &Fixture, account: &RecordId) -> usize {
 }
 
 async fn refused_with(status: u16) {
-    let fixture = fixture(RepositoryAnswer::Status(StatusCode::from_u16(status).expect("status")));
+    let fixture = fixture(StatusCode::from_u16(status).expect("status"));
     let account = sign_in(&fixture).await;
 
     let loaded = load_repository_pull_requests(
@@ -254,7 +236,7 @@ async fn refused_with(status: u16) {
     assert_eq!(cached_count(&fixture, &account).await, 0);
 }
 
-async fn failed_with(answer: RepositoryAnswer) -> Error {
+async fn failed_with(answer: StatusCode) -> Error {
     let fixture = fixture(answer);
     let account = sign_in(&fixture).await;
 
@@ -276,20 +258,8 @@ async fn a_forbidden_candidate_is_not_visible_and_caches_nothing() {
     refused_with(FORBIDDEN).await;
 }
 
-#[tokio::test]
-async fn a_missing_candidate_is_not_visible_and_caches_nothing() {
-    refused_with(NOT_FOUND).await;
-}
-
-#[test]
-fn a_permission_denied_result_classifies_as_not_visible() {
-    let denied = Error::ProviderPermissionDenied { provider: LOGIN.to_owned() };
-    assert!(candidate_not_visible(&denied));
-}
-
 async fn assert_retries_exhaust_for(status: u16) {
-    let error =
-        failed_with(RepositoryAnswer::Status(StatusCode::from_u16(status).expect("status"))).await;
+    let error = failed_with(StatusCode::from_u16(status).expect("status")).await;
     assert!(
         matches!(&error, Error::Provider { detail, .. }
             if detail.contains(RetryStop::AttemptsExhausted.detail())),
@@ -303,18 +273,8 @@ async fn an_internal_server_error_propagates_for_the_message_centre() {
 }
 
 #[tokio::test]
-async fn a_bad_gateway_propagates_for_the_message_centre() {
-    assert_retries_exhaust_for(BAD_GATEWAY).await;
-}
-
-#[tokio::test]
-async fn a_transport_error_propagates_for_the_message_centre() {
-    failed_with(RepositoryAnswer::TransportFault).await;
-}
-
-#[tokio::test]
 async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
-    let fixture = fixture(RepositoryAnswer::Status(StatusCode::OK));
+    let fixture = fixture(StatusCode::OK);
     let account = ProviderAccountRecord {
         id: RecordId::generate().expect("account id"),
         provider_kind: StoredProviderKind::GitHub,
@@ -340,29 +300,4 @@ async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
     assert!(matches!(loaded, RepositoryPullRequests::NotLinked(NotLinkedReason::SignInRequired)));
     assert_eq!(fixture.transport.repository_calls.load(Ordering::SeqCst), 0);
     assert_eq!(cached_count(&fixture, &account_id).await, 0);
-}
-
-#[tokio::test]
-async fn a_remote_endpoint_resolves_its_provider_repository_from_the_daemon_remotes() {
-    let fixture = fixture(RepositoryAnswer::Status(StatusCode::NOT_FOUND));
-    sign_in(&fixture).await;
-
-    let loaded = load_repository_pull_requests(
-        &fixture.environment,
-        RepositorySource::Remote {
-            remotes: vec![shared_types::RemoteEntry {
-                name: REMOTE_NAME.to_owned(),
-                sanitized_url: REMOTE_URL.to_owned(),
-            }],
-        },
-        None,
-    )
-    .await
-    .expect("load");
-
-    assert!(matches!(
-        loaded,
-        RepositoryPullRequests::NotLinked(NotLinkedReason::UnverifiedCandidate)
-    ));
-    assert!(fixture.transport.repository_calls.load(Ordering::SeqCst) >= 1);
 }

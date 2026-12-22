@@ -53,13 +53,6 @@ pub fn get_scheduled_advisory_corpus_snapshot(
     read_record(store, &APP_SETTINGS, SCHEDULED_ADVISORY_CORPUS_KEY)
 }
 
-pub fn put_scheduled_advisory_corpus_snapshot(
-    store: &SqlStore,
-    snapshot: &serde_json::Value,
-) -> Result<(), Error> {
-    write_record(store, &APP_SETTINGS, SCHEDULED_ADVISORY_CORPUS_KEY, snapshot)
-}
-
 pub(crate) fn legacy_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
     read_record::<serde_json::Value>(store, &APP_SETTINGS, APP_SETTINGS_CURRENT_KEY)?
         .map(|record| {

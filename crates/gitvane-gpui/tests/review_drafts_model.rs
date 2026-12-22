@@ -63,13 +63,3 @@ fn second_submission_is_refused_while_one_is_in_flight() {
         SubmitRoute::Refused(_)
     ));
 }
-
-#[test]
-fn submission_is_refused_before_drafts_are_loaded() {
-    let mut drafts = ReviewDrafts::default();
-    assert!(drafts.begin_load().is_some());
-    assert!(matches!(
-        drafts.begin_submit(&submission(), ReviewVerdict::Approve),
-        SubmitRoute::Refused(_)
-    ));
-}

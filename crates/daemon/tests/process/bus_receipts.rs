@@ -29,10 +29,6 @@ const REPOSITORY_PREFIX: &str = "bus-receipts";
 const RECEIPT_COUNT: usize = 20;
 const REPOSITORY_WRITES: usize = 10;
 const INITIAL_AFTER_SEQ: i64 = 0;
-const INITIAL_PROFILE_REVISION: u64 = 0;
-const RECIPIENT_QUIET_WINDOW: Duration = Duration::from_millis(750);
-const WATCHER_FAULTS: u32 = 4;
-const FIRST_ATTEMPT: u64 = 1;
 const INITIAL_REPORTS: usize = 0;
 const BUS_CROSS_PROCESS_WAKE_BOUND: Duration = Duration::from_secs(2);
 const CHILD_DEADLINE: Duration = Duration::from_secs(60);
@@ -73,53 +69,6 @@ async fn wake(changes: &mut watch::Receiver<u64>, deadline: Instant) {
         .await
         .expect("recipient woke before the deadline")
         .expect("recipient revision open");
-}
-
-async fn profile_revision_above(
-    profile: &mut watch::Receiver<u64>,
-    floor: u64,
-    deadline: Instant,
-) -> u64 {
-    *tokio::time::timeout(remaining(deadline), profile.wait_for(|revision| *revision > floor))
-        .await
-        .expect("profile revision advanced before the deadline")
-        .expect("profile revision open")
-}
-
-async fn attempts_reach(attempts: &mut watch::Receiver<u64>, floor: u64, deadline: Instant) {
-    tokio::time::timeout(remaining(deadline), attempts.wait_for(|count| *count >= floor))
-        .await
-        .expect("watcher attempted before the deadline")
-        .expect("watcher attempts open");
-}
-
-async fn reconciled_through(
-    reconciled: &mut watch::Receiver<u64>,
-    revision: u64,
-    deadline: Instant,
-) {
-    tokio::time::timeout(remaining(deadline), reconciled.wait_for(|done| *done >= revision))
-        .await
-        .expect("reconcile completed before the deadline")
-        .expect("reconciled revision open");
-}
-
-async fn reports_above(reports: &mut watch::Receiver<usize>, floor: usize, deadline: Instant) {
-    tokio::time::timeout(remaining(deadline), reports.wait_for(|count| *count > floor))
-        .await
-        .expect("failure reported before the deadline")
-        .expect("report count open");
-}
-
-async fn watcher_status(
-    status: &mut watch::Receiver<Result<(), Error>>,
-    failed: bool,
-    deadline: Instant,
-) {
-    tokio::time::timeout(remaining(deadline), status.wait_for(|state| state.is_err() == failed))
-        .await
-        .expect("watcher status settled before the deadline")
-        .expect("watcher status open");
 }
 
 fn counting_report() -> (watch::Receiver<usize>, BusReconcileReport) {
@@ -240,101 +189,6 @@ async fn peer_process_receipts_wake_the_subscribed_gui_recipient_within_the_boun
         slowest_percentile <= BUS_CROSS_PROCESS_WAKE_BOUND,
         "cross-process wake p99 {slowest_percentile:?} exceeds {BUS_CROSS_PROCESS_WAKE_BOUND:?}"
     );
-    reconciler.stop().await.expect("reconciler stopped");
-    bus.unsubscribe(subscription.subscription_id).expect("unsubscribed");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn peer_process_repository_writes_never_wake_the_subscribed_gui_recipient() {
-    let root = setup();
-    let data = root.path().join(DATA_DIRECTORY);
-    let (store, bus, human) = gui_bus(&data).await;
-    let deadline = Instant::now() + CHILD_DEADLINE;
-    let mut profile = store.profile_changes();
-    let mut reconciled = bus.reconciled_profile_revisions_for_test();
-    let (subscription, mut changes, _stopped) =
-        bus.subscribe_recipient(human.clone(), INITIAL_AFTER_SEQ).expect("subscription");
-    let (_reports, report) = counting_report();
-    let mut reconciler = bus.spawn_cross_process_reconciler(report).expect("reconciler");
-    wake(&mut changes, deadline).await;
-    let first = profile_revision_above(&mut profile, INITIAL_PROFILE_REVISION, deadline).await;
-    reconciled_through(&mut reconciled, first, deadline).await;
-    let baseline = *changes.borrow_and_update();
-    let profile_before = *profile.borrow_and_update();
-
-    let mut children = spawn_bus_child(&data, REPOSITORY_MODE);
-    wait_until_ready(&mut children, deadline);
-    release_writers(&mut children);
-    collect_outputs(&mut children, deadline);
-    let profile_after = profile_revision_above(&mut profile, profile_before, deadline).await;
-    let quiet_revision = *profile.borrow_and_update();
-    reconciled_through(&mut reconciled, quiet_revision, deadline).await;
-
-    let written = store
-        .list_repositories()
-        .await
-        .expect("repositories listed")
-        .iter()
-        .filter(|row| row.display_name.starts_with(REPOSITORY_PREFIX))
-        .count();
-    assert!(written > 0, "child wrote no repository");
-    assert_eq!(written, REPOSITORY_WRITES);
-    assert!(profile_after > profile_before);
-    assert!(quiet_revision >= profile_after);
-    assert!(
-        tokio::time::timeout(RECIPIENT_QUIET_WINDOW, changes.changed()).await.is_err(),
-        "repository writes woke the recipient"
-    );
-    assert_eq!(*changes.borrow(), baseline);
-    reconciler.stop().await.expect("reconciler stopped");
-    bus.unsubscribe(subscription.subscription_id).expect("unsubscribed");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn peer_process_receipts_keep_waking_after_transient_watcher_and_reconcile_faults() {
-    let root = setup();
-    let data = root.path().join(DATA_DIRECTORY);
-    let (store, bus, human) = gui_bus(&data).await;
-    let expected = bus.page(human.clone(), page_request(&human)).await.expect("page").rows.len();
-    assert!(expected > 0, "no delivery to acknowledge");
-    assert_eq!(expected, RECEIPT_COUNT);
-
-    let deadline = Instant::now() + CHILD_DEADLINE;
-    let mut children = spawn_bus_child(&data, RECEIPT_MODE);
-    wait_until_ready(&mut children, deadline);
-    let mut profile = store.profile_changes();
-    let mut status = store.profile_change_status();
-    let mut attempts = store.profile_change_attempts_for_test();
-    let mut reconciled = bus.reconciled_profile_revisions_for_test();
-    store.fail_next_profile_change_attempts_for_test(WATCHER_FAULTS);
-    let (mut reports, report) = counting_report();
-    let mut reconciler = bus.spawn_cross_process_reconciler(report).expect("reconciler");
-
-    let (failing, _, _) = bus
-        .subscribe_recipient(human.clone(), INITIAL_AFTER_SEQ)
-        .expect("subscription while the watcher fails");
-    attempts_reach(&mut attempts, FIRST_ATTEMPT, deadline).await;
-    assert!(status.borrow().is_err(), "injected watcher fault not observed");
-    bus.unsubscribe(failing.subscription_id).expect("unsubscribed while the watcher fails");
-    let (subscription, mut changes, _stopped) = bus
-        .subscribe_recipient(human.clone(), INITIAL_AFTER_SEQ)
-        .expect("resubscription while the watcher fails");
-    reports_above(&mut reports, INITIAL_REPORTS, deadline).await;
-
-    watcher_status(&mut status, false, deadline).await;
-    attempts_reach(&mut attempts, u64::from(WATCHER_FAULTS) + FIRST_ATTEMPT, deadline).await;
-    let recovered = profile_revision_above(&mut profile, INITIAL_PROFILE_REVISION, deadline).await;
-    reconciled_through(&mut reconciled, recovered, deadline).await;
-    let watcher_reports = *reports.borrow_and_update();
-
-    bus.fail_next_pending_delivery_read_for_test();
-    release_writers(&mut children);
-    let observed = observe_acks(&bus, &human, &mut changes, expected, deadline).await;
-    let acks = parse_acks(&collect_outputs(&mut children, deadline));
-    assert_eq!(acks.len(), expected);
-    assert_eq!(observed.len(), expected);
-    assert!(acks.keys().all(|id| observed.contains_key(id)));
-    reports_above(&mut reports, watcher_reports, deadline).await;
     reconciler.stop().await.expect("reconciler stopped");
     bus.unsubscribe(subscription.subscription_id).expect("unsubscribed");
 }

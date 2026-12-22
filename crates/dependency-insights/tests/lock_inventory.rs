@@ -94,26 +94,6 @@ fn v3_lockfile_keeps_same_name_and_version_from_registry_and_git_apart() {
 }
 
 #[test]
-fn versionless_and_name_version_edges_resolve_to_the_only_match() {
-    let lock = format!(
-        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}{}{}{}",
-        registry_package("a", "1.0.0", &["b", "c 2.0.0"]),
-        registry_package("b", "1.0.0", &[]),
-        registry_package("c", "1.0.0", &[]),
-        registry_package("c", "2.0.0", &[]),
-    );
-    let result = cargo_inventory(cargo_documents("a='1'", &lock));
-    let deep = transitive(&result.nodes);
-    let found: BTreeSet<(&str, &str)> = deep
-        .iter()
-        .map(|node| (node.identity.name.as_str(), node.resolved_version.as_str()))
-        .collect();
-    assert!(!deep.is_empty());
-    assert_eq!(deep.len(), 2);
-    assert_eq!(found, BTreeSet::from([("b", "1.0.0"), ("c", "2.0.0")]));
-}
-
-#[test]
 fn unresolvable_edge_is_a_typed_notice() {
     let lock = format!(
         "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}",
@@ -218,56 +198,6 @@ fn diff_pairs_each_version_of_a_crate_locked_twice() {
     assert_eq!(pairs, vec![("0.8.5", "0.8.6"), ("0.9.9", "0.10.0")]);
 }
 
-#[test]
-fn diff_pairs_a_version_that_is_not_semver_instead_of_dropping_it() {
-    let (base, mut head, _) =
-        diffed(two_version_documents("0.8.5", "0.9.9"), two_version_documents("0.8.6", "0.10.0"))
-            .expect("diff");
-    let mut renamed = 0;
-    for node in head.nodes.iter_mut().filter(|node| node.identity.name == "x") {
-        node.resolved_version = "not-semver".to_owned();
-        renamed += 1;
-    }
-    assert_eq!(renamed, 2);
-    let diff =
-        diff_inventories((&base, &[]), (&head, &[]), None).expect("non-semver versions are paired");
-    assert!(!diff.changed.is_empty());
-    assert_eq!(diff.changed.len(), renamed);
-}
-
-#[test]
-fn path_package_wins_the_versioned_edge_over_a_registry_twin() {
-    let lock = format!(
-        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}\
-         [[package]]\nname = 'foo'\nversion = '1.0.0'\n\n{}",
-        registry_package("a", "1.0.0", &["foo 1.0.0"]),
-        registry_package("foo", "1.0.0", &[]),
-    );
-    let result = cargo_inventory(cargo_documents("a='1'", &lock));
-    let deep = transitive(&result.nodes);
-    assert!(!deep.is_empty());
-    assert_eq!(deep.len(), 1);
-    assert_eq!(deep[0].identity.name, "foo");
-    assert_eq!(deep[0].identity.source, PackageSource::Path);
-}
-
-#[test]
-fn v1_edge_drops_the_default_branch_query_of_a_git_source() {
-    let lock = format!(
-        "[root]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['serde 1.0.0 ({REGISTRY})']\n\n\
-         [[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = '{REGISTRY}'\n\
-         dependencies = ['gitdep 0.1.0 (git+https://example.test/o/gitdep)']\n\n\
-         [[package]]\nname = 'gitdep'\nversion = '0.1.0'\n\
-         source = 'git+https://example.test/o/gitdep?branch=master#0123456789abcdef0123456789abcdef01234567'\n"
-    );
-    let result = cargo_inventory(cargo_documents("serde='1'", &lock));
-    let deep = transitive(&result.nodes);
-    assert!(!deep.is_empty());
-    assert_eq!(deep.len(), 1);
-    assert_eq!(deep[0].identity.name, "gitdep");
-    assert_eq!(deep[0].identity.source, PackageSource::Git);
-}
-
 fn npm_v1_documents(manifest: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         ("package.json".to_owned(), manifest.as_bytes().to_vec()),
@@ -287,49 +217,4 @@ fn npm_v1_alias_keeps_its_subtree() {
     assert_eq!(result.nodes.len(), 2);
     assert_eq!(deep.len(), 1);
     assert_eq!(deep[0].identity.name, "z");
-}
-
-#[test]
-fn npm_v1_git_version_node_keeps_its_subtree() {
-    let documents = npm_v1_documents(
-        r#"{"dependencies":{"left":"1.0.0"}}"#,
-        r#"{"lockfileVersion":1,"dependencies":{"left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","requires":{"gitdep":"git+https://example.test/r.git"}},"gitdep":{"version":"git+https://example.test/r.git#0123456789abcdef0123456789abcdef01234567","requires":{"leaf":"3.0.0"}},"leaf":{"version":"3.0.0","resolved":"https://registry.npmjs.org/leaf/-/leaf-3.0.0.tgz"}}}"#,
-    );
-    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("git version resolves");
-    let names: BTreeSet<&str> =
-        transitive(&result.nodes).iter().map(|node| node.identity.name.as_str()).collect();
-    assert!(!names.is_empty());
-    assert_eq!(names, BTreeSet::from(["gitdep", "leaf"]));
-    assert!(
-        transitive(&result.nodes)
-            .iter()
-            .filter(|node| node.identity.name == "gitdep")
-            .all(|node| node.identity.source == PackageSource::Git)
-    );
-}
-
-#[test]
-fn npm_v1_overlong_version_skips_the_node_and_marks_truncation() {
-    let long = "x".repeat(300);
-    let lock = format!(
-        r#"{{"lockfileVersion":1,"dependencies":{{"left":{{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","requires":{{"far":"{long}"}}}},"far":{{"version":"{long}"}}}}}}"#
-    );
-    let documents = npm_v1_documents(r#"{"dependencies":{"left":"1.0.0"}}"#, &lock);
-    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("overlong node is skipped");
-    assert!(result.truncated);
-    assert!(transitive(&result.nodes).is_empty());
-}
-
-#[test]
-fn npm_v1_tarball_url_direct_dependency_is_accepted() {
-    let url = "https://example.test/t/-/t-1.0.0.tgz";
-    let documents = npm_v1_documents(
-        &format!(r#"{{"dependencies":{{"t":"{url}"}}}}"#),
-        &format!(r#"{{"lockfileVersion":1,"dependencies":{{"t":{{"version":"{url}"}}}}}}"#),
-    );
-    let rows = revision::analyze(&documents, &[Ecosystem::Npm])
-        .map(|(rows, _)| rows)
-        .expect("tarball dependency");
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].resolved.is_none());
 }

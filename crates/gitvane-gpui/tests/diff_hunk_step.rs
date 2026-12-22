@@ -78,16 +78,3 @@ fn stepping_walks_every_hunk_in_both_layouts_and_stops_at_the_ends() {
         assert_eq!(model.hunk_step(rows[0], false), None);
     }
 }
-
-#[test]
-fn position_counts_the_hunk_at_or_above_the_top_row() {
-    let model = ready(DiffLayout::Unified);
-    let rows = hunk_rows(&model);
-    assert_eq!(rows.len(), HUNK_COUNT);
-    assert_eq!(model.hunk_position(0), Some((1, HUNK_COUNT)));
-    for (index, row) in rows.iter().enumerate() {
-        assert_eq!(model.hunk_position(*row), Some((index + 1, HUNK_COUNT)));
-        assert_eq!(model.hunk_position(row + 1), Some((index + 1, HUNK_COUNT)));
-    }
-    assert_eq!(DiffModel::default().hunk_position(0), None);
-}

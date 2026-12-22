@@ -1516,7 +1516,7 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, None)
         .map(|removed| removed.state)
 }
 
@@ -1526,33 +1526,15 @@ pub(crate) fn remove_named_worktree(
     name: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None)
         .map(|removed| removed.state)
-}
-
-pub fn remove_worktree_with(
-    repo_path: &str,
-    worktree_path: &str,
-    force: u8,
-    before_staged_deletion: impl FnOnce(&Path),
-) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(
-        repo_path,
-        worktree_path,
-        force,
-        false,
-        None,
-        None,
-        before_staged_deletion,
-    )
-    .map(|removed| removed.state)
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None)
         .map(|removed| removed.state)
 }
 
@@ -1560,7 +1542,7 @@ pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None)
         .map(|removed| removed.state)
 }
 
@@ -1705,7 +1687,6 @@ fn remove_worktree_internal(
     registration_only: bool,
     known_name: Option<&str>,
     _branch_to_delete: Option<&str>,
-    before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<RemovedWorktree, Error> {
     let repo = open_repository(repo_path)?;
     let lease = crate::checkout_reservations::lock(repo_path)?;
@@ -1980,7 +1961,6 @@ fn remove_worktree_internal(
             cause: StagedDeletionCause::Other,
         });
     }
-    before_staged_deletion(&staged_admin);
     if force < FORCE_OVERRIDE_DIRTY
         && let Err(error) =
             refuse_staged_modules_unless_verified(&admin, &staged_admin, status_checked)
@@ -2698,7 +2678,6 @@ pub fn remove_worktree_with_branch(
         false,
         None,
         Some(&request.branch_name),
-        |_| {},
     )?;
     #[cfg(unix)]
     let removed = {

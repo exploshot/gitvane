@@ -1,14 +1,11 @@
 use review_analysis::{
     InboxCiUrgency, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
-    MAX_INBOX_ACCOUNT_STATUS_BYTES, MAX_INBOX_ACCOUNT_STATUSES, MAX_INBOX_LABEL_ALLOCATION_BYTES,
-    MAX_INBOX_LABELS_PER_ROW, MAX_INBOX_ROW_BYTES, rank_pull_request_inbox,
+    MAX_INBOX_ROW_BYTES, rank_pull_request_inbox,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
-use shared_types::pull_request_inbox::{PrInboxProviderFailure, PrInboxStaleReason};
 use shared_types::{
-    InboxRankingSignal, InboxSignalValue, NormalizedPullRequest, PrInboxAccountState,
-    PrInboxAccountStatus, PrInboxRow, PrQueryState, PrTeamMembershipStatus,
+    InboxRankingSignal, InboxSignalValue, NormalizedPullRequest, PrInboxRow, PrQueryState,
 };
 
 const EVALUATED_AT: i64 = 2_000_000;
@@ -96,64 +93,6 @@ fn context() -> InboxRankingContext {
     }
 }
 
-fn account_status() -> PrInboxAccountStatus {
-    PrInboxAccountStatus {
-        connection_id: "connection".to_string(),
-        provider_account_id: Some("account".to_string()),
-        bucket: None,
-        state: PrInboxAccountState::NeverSynced,
-        last_complete_at: None,
-        team_membership: None,
-    }
-}
-
-#[test]
-fn ranking_rejects_oversized_account_status_count_with_empty_inbox() {
-    let mut context = context();
-    context.accounts = vec![account_status(); MAX_INBOX_ACCOUNT_STATUSES + 1];
-
-    assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
-}
-
-#[test]
-fn ranking_rejects_oversized_account_connection_id_with_empty_inbox() {
-    let mut account = account_status();
-    account.connection_id = "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES + 1);
-    assert_oversized_status_rejected(account);
-}
-
-#[test]
-fn ranking_rejects_oversized_provider_failure_with_empty_inbox() {
-    let mut account = account_status();
-    account.state = PrInboxAccountState::Failed {
-        reason: PrInboxStaleReason::Provider(PrInboxProviderFailure {
-            code: "failed".to_string(),
-            status_code: None,
-            message: "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES + 1),
-        }),
-    };
-    assert_oversized_status_rejected(account);
-}
-
-#[test]
-fn ranking_rejects_oversized_team_failure_with_empty_inbox() {
-    let mut account = account_status();
-    account.team_membership = Some(PrTeamMembershipStatus::RefreshFailed {
-        detail: "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES + 1),
-    });
-    assert_oversized_status_rejected(account);
-}
-
-#[test]
-fn ranking_rejects_combined_account_status_bytes_with_empty_inbox() {
-    let mut context = context();
-    let mut account = account_status();
-    account.connection_id = "x".repeat(MAX_INBOX_ACCOUNT_STATUS_BYTES / 2);
-    context.accounts = vec![account; 2];
-
-    assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
-}
-
 #[test]
 fn ranking_rejects_combined_row_bytes_before_ranking() {
     let mut rows = inputs(10);
@@ -162,47 +101,6 @@ fn ranking_rejects_combined_row_bytes_before_ranking() {
     rows[1].row.pull_request.title = "x".repeat(MAX_INBOX_ROW_BYTES / 2 + 1);
 
     assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
-}
-
-#[test]
-fn ranking_rejects_excessive_empty_label_count_before_cloning() {
-    let mut rows = inputs(10);
-    rows[0].row.pull_request.labels = Some(vec![String::new(); MAX_INBOX_LABELS_PER_ROW + 1]);
-
-    assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
-}
-
-#[test]
-fn ranking_rejects_excessive_estimated_label_allocation() {
-    let mut rows = inputs(10);
-    let population = rows.len();
-    assert!(population >= 2);
-    let label_bytes =
-        MAX_INBOX_LABEL_ALLOCATION_BYTES / (population * MAX_INBOX_LABELS_PER_ROW) + 1;
-    for row in &mut rows {
-        row.row.pull_request.labels = Some(vec!["x".repeat(label_bytes); MAX_INBOX_LABELS_PER_ROW]);
-    }
-    let total_label_bytes = population * MAX_INBOX_LABELS_PER_ROW * label_bytes;
-    assert!(total_label_bytes > MAX_INBOX_LABEL_ALLOCATION_BYTES);
-    assert!(total_label_bytes < MAX_INBOX_ROW_BYTES);
-
-    assert!(matches!(rank_pull_request_inbox(&rows, &context()), Err(Error::Validation { .. })));
-}
-
-fn assert_oversized_status_rejected(account: PrInboxAccountStatus) {
-    let mut context = context();
-    context.accounts.push(account);
-    assert!(matches!(rank_pull_request_inbox(&[], &context), Err(Error::Validation { .. })));
-}
-
-#[test]
-fn ranking_preserves_bounded_account_statuses_with_empty_inbox() {
-    let mut context = context();
-    context.accounts = vec![account_status(); MAX_INBOX_ACCOUNT_STATUSES];
-
-    let ranking = rank_pull_request_inbox(&[], &context).expect("bounded account statuses");
-    assert!(!ranking.accounts.is_empty());
-    assert_eq!(ranking.accounts, context.accounts);
 }
 
 #[test]

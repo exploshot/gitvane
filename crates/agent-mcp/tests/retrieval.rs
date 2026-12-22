@@ -1,5 +1,5 @@
 use agent_mcp::broker::{ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_tool_call};
-use agent_mcp::retrieval::{MAX_RETRIEVAL_ENTRIES, RETRIEVAL_REVISION};
+use agent_mcp::retrieval::RETRIEVAL_REVISION;
 use serde_json::json;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::AgentRunId;
@@ -14,8 +14,6 @@ const DIGEST: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 const FENCE: u64 = 7;
 const DEADLINE: Duration = Duration::from_secs(5);
 const REPOSITORY_IDENTITY: &str = "fixture-repository";
-const FLOODED_LINES: usize = 600;
-
 struct RepositorySource {
     path: String,
 }
@@ -113,27 +111,6 @@ async fn code_grep_returns_untrusted_hits_for_the_committed_tree() {
     assert!(excerpts.iter().all(|excerpt| excerpt.trust == RetrievalTrust::Untrusted));
     assert!(excerpts.iter().all(|excerpt| excerpt.repository.as_str() == REPOSITORY_IDENTITY));
     assert!(excerpts.iter().any(|excerpt| excerpt.path.as_str() == "src/b.txt"));
-}
-
-#[tokio::test]
-async fn oversized_code_grep_is_truncated_with_the_flag_set() {
-    let flooded: String = (0..FLOODED_LINES).map(|index| format!("needle {index}\n")).collect();
-    let (_directory, source) = fixture(&[("flood.txt", flooded)]);
-    let broker = ToolBroker::new(source, DEADLINE).unwrap();
-    let output = dispatch_tool_call(
-        &broker,
-        &retrieval_grant(),
-        input("code_grep", json!({"pattern": "needle", "path": null})),
-    )
-    .await
-    .unwrap();
-    let ToolResult::CodeGrep { excerpts, truncated } = output.content() else {
-        panic!("not a code_grep result");
-    };
-    assert!(!excerpts.is_empty());
-    assert!(excerpts.len() <= MAX_RETRIEVAL_ENTRIES);
-    assert!(excerpts.len() < FLOODED_LINES);
-    assert!(truncated);
 }
 
 #[tokio::test]

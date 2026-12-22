@@ -61,8 +61,6 @@ fn preview_failure(failure: ConsentPreviewFailure) -> Error {
 pub type HostSpecsProbe =
     Arc<dyn Fn(RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> + Send + Sync>;
 
-pub type HostSummarySource = Arc<dyn Fn(&str) -> Result<RemoteHostSummary> + Send + Sync>;
-
 pub fn ssh_host_specs_probe() -> HostSpecsProbe {
     Arc::new(|request| {
         Box::pin(async move {
@@ -90,7 +88,6 @@ pub struct RemoteRuntime {
     latest_tickets: Arc<Mutex<HashMap<String, PrepareTicket>>>,
     consent: Arc<DeploymentConsentService>,
     reopener: Arc<SessionRemoteReopener>,
-    host_summary_source: HostSummarySource,
     host_specs_probe: HostSpecsProbe,
     resource_dir_failure: Option<String>,
     known_hosts_failure: Option<String>,
@@ -138,7 +135,6 @@ impl RemoteRuntime {
         host_specs_probe: HostSpecsProbe,
         resource_dir_failure: Option<String>,
     ) -> Self {
-        let summaries = Arc::clone(&reopener);
         let reconnect = reopener.supervise(&handle);
         Self {
             handle,
@@ -146,17 +142,11 @@ impl RemoteRuntime {
             latest_tickets: Arc::new(Mutex::new(HashMap::new())),
             consent,
             reopener,
-            host_summary_source: Arc::new(move |endpoint| summaries.host_summary(endpoint)),
             host_specs_probe,
             resource_dir_failure,
             known_hosts_failure: None,
             _reconnect: reconnect,
         }
-    }
-
-    pub fn with_host_summary(mut self, source: HostSummarySource) -> Self {
-        self.host_summary_source = source;
-        self
     }
 
     pub fn resource_dir_failure(&self) -> Option<&str> {
@@ -185,7 +175,7 @@ impl RemoteRuntime {
     }
 
     pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {
-        (self.host_summary_source)(endpoint)
+        self.reopener.host_summary(endpoint)
     }
 
     pub fn location(&self, endpoint: &str) -> Result<RemoteRecentLocation> {

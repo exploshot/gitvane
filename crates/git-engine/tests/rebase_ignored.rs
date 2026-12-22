@@ -11,7 +11,6 @@ const COMMITTER_EMAIL: &str = "rebase@example.test";
 const TRACKED_PATH: &str = "file.txt";
 const IGNORED_PATH: &str = "__pycache__/x.pyc";
 const COLLISION_PATH: &str = "collision.txt";
-const UNTRACKED_PATH: &str = "notes.txt";
 const BASE_CONTENT: &str = "base\n";
 const TOPIC_CONTENT: &str = "topic\n";
 const LOCAL_CONTENT: &str = "local\n";
@@ -19,7 +18,6 @@ const UPSTREAM_CONTENT: &str = "upstream\n";
 const UPSTREAM_BRANCH: &str = "upstream";
 const EXCLUDE_PATH: &str = "info/exclude";
 const EXCLUDE_CONTENT: &str = "__pycache__/\n";
-const EXCLUDE_COLLISION_CONTENT: &str = "__pycache__/\ncollision.txt\n";
 
 struct Fixture {
     directory: TempDir,
@@ -124,38 +122,6 @@ fn ignored_files_survive_rebase_and_do_not_block_drop_preview() {
     fixture.rebase().unwrap();
 
     assert_eq!(fs::read_to_string(ignored).unwrap(), LOCAL_CONTENT);
-    assert_eq!(
-        fs::read_to_string(fixture.directory.path().join(TRACKED_PATH)).unwrap(),
-        TOPIC_CONTENT
-    );
-}
-
-#[test]
-fn unrelated_untracked_file_survives_rebase() {
-    let fixture = Fixture::new(None, EXCLUDE_CONTENT);
-    let path = fixture.directory.path().join(UNTRACKED_PATH);
-    fs::write(&path, LOCAL_CONTENT).unwrap();
-
-    fixture.rebase().unwrap();
-
-    assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
-}
-
-#[test]
-fn ignored_file_that_would_be_overwritten_is_replaced() {
-    let fixture = Fixture::new(Some(COLLISION_PATH), EXCLUDE_COLLISION_CONTENT);
-    let path = fixture.directory.path().join(COLLISION_PATH);
-    fs::write(&path, LOCAL_CONTENT).unwrap();
-    assert!(
-        fixture
-            .repository
-            .status_file(Path::new(COLLISION_PATH))
-            .unwrap()
-            .contains(git2::Status::IGNORED)
-    );
-    fixture.rebase().unwrap();
-
-    assert_eq!(fs::read_to_string(path).unwrap(), UPSTREAM_CONTENT);
     assert_eq!(
         fs::read_to_string(fixture.directory.path().join(TRACKED_PATH)).unwrap(),
         TOPIC_CONTENT

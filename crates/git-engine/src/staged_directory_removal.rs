@@ -508,29 +508,6 @@ pub fn remove_snapshot_directory_recorded_with(
 }
 
 #[cfg(unix)]
-pub fn remove_snapshot_directory_bound(
-    root: &Path,
-    entries: &[SnapshotEntry],
-    expected_parent: (u64, u64),
-    expected_root: (u64, u64),
-    protected_entry: &str,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-) -> io::Result<()> {
-    remove_snapshot_directory_bound_with_record(
-        root,
-        entries,
-        SnapshotBounds {
-            parent: Some(expected_parent),
-            root: Some(expected_root),
-            protected: Some(protected_entry),
-        },
-        |_| Ok(()),
-        record_quarantine,
-        |_, _| Ok(()),
-    )
-}
-
-#[cfg(unix)]
 pub fn remove_snapshot_directory_bound_all_recorded(
     root: &Path,
     entries: &[SnapshotEntry],
@@ -1578,26 +1555,6 @@ fn remove_staged_directory_direct_with(
         }
         Err(error) => Err(error),
     }
-}
-
-#[cfg(unix)]
-pub fn remove_staged_directory_without_checkout_recorded_with(
-    path: &Path,
-    provenance_name: &str,
-    sidecar_name: &str,
-    record_quarantine: impl FnMut(&Path, StagedQuarantineIdentity) -> io::Result<()>,
-    remove_file: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-    remove_dir: impl FnMut(&OwnedFd, &OsStr) -> io::Result<()>,
-) -> io::Result<bool> {
-    remove_staged_directory_without_checkout_bound_with(
-        path,
-        Some(provenance_name),
-        sidecar_name,
-        None,
-        record_quarantine,
-        remove_file,
-        remove_dir,
-    )
 }
 
 #[cfg(unix)]

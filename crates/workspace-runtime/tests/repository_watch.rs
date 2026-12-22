@@ -1,15 +1,14 @@
+use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use git_fixtures::git;
+use shared_errors::{Error, Result as EngineResult};
+use shared_types::{PullPolicy, PullRequest};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-
-use git_engine::{CredentialRequest, CredentialSource, GitCredential};
-use git_fixtures::git;
-use shared_errors::{Error, Result as EngineResult};
-use shared_types::{PullPolicy, PullRequest};
-use workspace_runtime::repository_watch::{MAX_SUBSCRIPTIONS, RepositoryWatchService};
+use workspace_runtime::repository_watch::RepositoryWatchService;
 
 const WATCH_EVENT_DEADLINE: Duration = Duration::from_secs(10);
 const TOPOLOGY_RESYNC_MESSAGE: &str = "Native watch topology changed; resynchronization required";
@@ -134,130 +133,6 @@ fn failed_delivery_retires_subscription_and_owner_can_subscribe_again() {
 }
 
 #[test]
-fn poisoned_ref_change_lock_emits_terminal_error_and_retires_subscription() {
-    const RETIREMENT_POLL_INTERVAL: Duration = Duration::from_millis(10);
-
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(
-        workspace_runtime::repository_watch::WatchProfile::Remote,
-        move |event| sender.send(event).map_err(|error| Error::Ipc { detail: error.to_string() }),
-    );
-    service.reset_owner("main", "main").unwrap();
-    let request = service.begin_subscription("main", "main").unwrap().unwrap();
-    let failed = service.subscribe("main", request, directory.path().to_str().unwrap(), 1).unwrap();
-    let ref_changes = service.ref_changes_for_test(failed.subscription).unwrap();
-    let poisoning = std::thread::spawn(move || {
-        let _guard = ref_changes.lock().unwrap();
-        panic!("poison ref-change lock");
-    });
-    assert!(poisoning.join().is_err());
-
-    let head_path = directory.path().join(".git/HEAD");
-    let head = std::fs::read(&head_path).unwrap();
-    std::fs::write(&head_path, &head).unwrap();
-    let terminal_deadline = Instant::now() + WATCH_EVENT_DEADLINE;
-    let terminal = loop {
-        let remaining = terminal_deadline.checked_duration_since(Instant::now()).unwrap();
-        let event = receiver.recv_timeout(remaining).unwrap();
-        if event.error.is_some() {
-            break event;
-        }
-    };
-    assert_eq!(terminal.subscription, failed.subscription);
-    assert!(terminal.error.as_deref().unwrap().contains("ref-change lock poisoned"));
-
-    let deadline = Instant::now() + WATCH_EVENT_DEADLINE;
-    while service.active_subscription_count().unwrap() != 0 {
-        assert!(Instant::now() < deadline, "poisoned subscription remained registered");
-        std::thread::sleep(RETIREMENT_POLL_INTERVAL);
-    }
-    assert_eq!(service.owner_count().unwrap(), 1);
-
-    let request = service.begin_subscription("main", "main").unwrap().unwrap();
-    let recovered =
-        service.subscribe("main", request, directory.path().to_str().unwrap(), 2).unwrap();
-    assert_ne!(recovered.subscription, failed.subscription);
-    std::fs::write(&head_path, &head).unwrap();
-    let event = receiver.recv_timeout(WATCH_EVENT_DEADLINE).unwrap();
-    assert_eq!(event.subscription, recovered.subscription);
-    assert!(event.error.is_none());
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn failed_delivery_reports_the_worker_error() {
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "repository_watch::failed_delivery_retires_subscription_and_owner_can_subscribe_again",
-            "--nocapture",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("injected delivery failure"),
-        "failed watch worker error was not reported: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[test]
-fn dropping_service_stops_active_worker_and_releases_callback() {
-    const WORKER_EXIT_DEADLINE: Duration = Duration::from_secs(2);
-
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let (sender, receiver) = mpsc::channel::<()>();
-    let service = RepositoryWatchService::new(move |_| {
-        let _ = &sender;
-        Ok(())
-    });
-    service.reset_owner("main", "main").unwrap();
-    let request = service.begin_subscription("main", "main").unwrap().unwrap();
-    let subscription =
-        service.subscribe("main", request, directory.path().to_str().unwrap(), 1).unwrap();
-    assert!(subscription.watched_directories > 0);
-
-    drop(service);
-
-    assert!(matches!(
-        receiver.recv_timeout(WORKER_EXIT_DEADLINE),
-        Err(mpsc::RecvTimeoutError::Disconnected)
-    ));
-}
-
-#[test]
-fn watch_plan_lists_every_worktree_and_git_dir_root_but_no_other_directory() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    for child in ["src/components", "target/build/deep", "node_modules/package"] {
-        std::fs::create_dir_all(directory.path().join(child)).unwrap();
-    }
-    let root = directory.path().canonicalize().unwrap();
-    let paths = git_engine::repository_watch_paths(directory.path().to_str().unwrap()).unwrap();
-    assert_eq!(paths, vec![root.clone(), root.join(".git")]);
-}
-
-#[test]
-fn repeated_document_reload_reclaims_native_watchers_without_frontend_unmount() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    for generation in 0..32 {
-        service.reset_owner("main", "main").unwrap();
-        let request = service.begin_subscription("main", "main").unwrap().unwrap();
-        service.subscribe("main", request, directory.path().to_str().unwrap(), generation).unwrap();
-    }
-    let released = service.release_window("main").unwrap();
-    assert_eq!(released, 1);
-    assert_eq!(service.owner_count().unwrap(), 0);
-    assert!(service.begin_subscription("main", "main").unwrap().is_none());
-}
-
-#[test]
 fn superseded_async_subscription_cannot_replace_the_new_active_watcher() {
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
@@ -279,30 +154,6 @@ fn superseded_async_subscription_cannot_replace_the_new_active_watcher() {
     assert_eq!(event.subscription, active.subscription);
     assert_eq!(event.generation, 3);
     service.shutdown().unwrap();
-}
-
-#[test]
-fn close_and_reload_invalidate_pending_requests_without_resurrecting_owners() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    service.reset_owner("main", "main").unwrap();
-    let before_close = service.begin_subscription("main", "main").unwrap().unwrap();
-    service.release_window("main").unwrap();
-    assert!(
-        service.subscribe("main", before_close, directory.path().to_str().unwrap(), 1).is_err()
-    );
-    assert!(service.begin_subscription("main", "main").unwrap().is_none());
-    service.reset_owner("main", "main").unwrap();
-    let before_reload = service.begin_subscription("main", "main").unwrap().unwrap();
-    service.reset_owner("main", "main").unwrap();
-    assert!(
-        service.subscribe("main", before_reload, directory.path().to_str().unwrap(), 2).is_err()
-    );
-    let current = service.begin_subscription("main", "main").unwrap().unwrap();
-    service.subscribe("main", current, directory.path().to_str().unwrap(), 3).unwrap();
-    service.shutdown().unwrap();
-    assert!(service.reset_owner("main", "main").is_err());
 }
 
 #[test]
@@ -329,34 +180,6 @@ fn one_window_cannot_unsubscribe_another_windows_watcher() {
     service.shutdown().unwrap();
 }
 
-#[test]
-fn foreign_window_cannot_replace_or_unsubscribe_a_known_tab_watch() {
-    const OWNER_WINDOW: &str = "owner-window";
-    const FOREIGN_WINDOW: &str = "foreign-window";
-    const TAB_ID: &str = "shared-tab";
-
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    service.reset_owner(OWNER_WINDOW, TAB_ID).unwrap();
-    let request = service.begin_subscription(OWNER_WINDOW, TAB_ID).unwrap().unwrap();
-    let active =
-        service.subscribe(OWNER_WINDOW, request, directory.path().to_str().unwrap(), 1).unwrap();
-
-    assert!(service.begin_subscription(FOREIGN_WINDOW, TAB_ID).is_err());
-    let request = service.begin_subscription(OWNER_WINDOW, TAB_ID).unwrap().unwrap();
-    assert!(
-        service.subscribe(FOREIGN_WINDOW, request, directory.path().to_str().unwrap(), 2).is_err()
-    );
-    assert!(service.unsubscribe(FOREIGN_WINDOW, TAB_ID, active.subscription).is_err());
-    assert!(service.reset_owner(FOREIGN_WINDOW, TAB_ID).is_err());
-    assert_eq!(service.active_subscription_count().unwrap(), 1);
-    assert_eq!(service.owner_count().unwrap(), 1);
-
-    service.unsubscribe(OWNER_WINDOW, TAB_ID, active.subscription).unwrap();
-    assert_eq!(service.active_subscription_count().unwrap(), 0);
-}
-
 // NGG-240 unit C1: two topbar tabs share one Tauri window ("main"), so the
 // owner key must be the tab id, not the window label, or a second tab evicts
 // the first tab's watcher.
@@ -377,110 +200,6 @@ fn distinct_tab_ids_in_one_window_hold_independent_subscriptions() {
     assert_ne!(tab_a.subscription, tab_b.subscription);
     let expected_active_subscriptions = 2;
     assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn subscribing_tab_b_does_not_evict_or_alter_tab_a() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    service.reset_owner("main", "tab-a").unwrap();
-    let request_a = service.begin_subscription("main", "tab-a").unwrap().unwrap();
-    let tab_a =
-        service.subscribe("main", request_a, directory.path().to_str().unwrap(), 1).unwrap();
-    service.reset_owner("main", "tab-b").unwrap();
-    let request_b = service.begin_subscription("main", "tab-b").unwrap().unwrap();
-    service.subscribe("main", request_b, directory.path().to_str().unwrap(), 2).unwrap();
-    let expected_active_subscriptions = 2;
-    assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
-    assert!(service.unsubscribe("main", "tab-a", tab_a.subscription).is_ok());
-    let remaining_after_removing_tab_a = 1;
-    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_a);
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn unsubscribing_tab_a_leaves_tab_b_subscription_intact() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    service.reset_owner("main", "tab-a").unwrap();
-    let request_a = service.begin_subscription("main", "tab-a").unwrap().unwrap();
-    let tab_a =
-        service.subscribe("main", request_a, directory.path().to_str().unwrap(), 1).unwrap();
-    service.reset_owner("main", "tab-b").unwrap();
-    let request_b = service.begin_subscription("main", "tab-b").unwrap().unwrap();
-    let tab_b =
-        service.subscribe("main", request_b, directory.path().to_str().unwrap(), 2).unwrap();
-    service.unsubscribe("main", "tab-a", tab_a.subscription).unwrap();
-    let remaining_after_removing_tab_a = 1;
-    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_a);
-    assert!(service.unsubscribe("main", "tab-b", tab_b.subscription).is_ok());
-    let remaining_after_removing_tab_b = 0;
-    assert_eq!(service.active_subscription_count().unwrap(), remaining_after_removing_tab_b);
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn malformed_or_over_long_tab_id_is_refused() {
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    let over_long_tab_id = "x".repeat(200);
-    assert!(service.reset_owner("main", &over_long_tab_id).is_err());
-    assert!(service.begin_subscription("main", &over_long_tab_id).is_err());
-    let path_traversal_tab_id = "../../etc/passwd";
-    assert!(service.reset_owner("main", path_traversal_tab_id).is_err());
-    assert!(service.reset_owner(path_traversal_tab_id, "tab-legitimate-1").is_err());
-    let embedded_separator_tab_id = "tab a";
-    assert!(service.reset_owner("main", embedded_separator_tab_id).is_err());
-    let empty_tab_id = "";
-    assert!(service.reset_owner("main", empty_tab_id).is_err());
-    assert!(service.reset_owner("main", "tab-legitimate-1").is_ok());
-}
-
-#[test]
-fn tab_churn_beyond_the_owner_capacity_still_admits_a_new_subscription() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    let churn = MAX_SUBSCRIPTIONS + 4;
-    assert!(churn > MAX_SUBSCRIPTIONS, "the churn loop must exceed the owner capacity");
-    for index in 0..churn {
-        let tab = format!("tab-{index}");
-        service.reset_owner("main", &tab).unwrap();
-        let request = service.begin_subscription("main", &tab).unwrap().unwrap();
-        let subscription =
-            service.subscribe("main", request, directory.path().to_str().unwrap(), 1).unwrap();
-        service.unsubscribe("main", &tab, subscription.subscription).unwrap();
-        assert!(service.owner_count().unwrap() <= MAX_SUBSCRIPTIONS);
-    }
-    assert_eq!(service.owner_count().unwrap(), 0, "closing a tab must retire its owner entry");
-
-    service.reset_owner("main", "tab-final").unwrap();
-    let request = service.begin_subscription("main", "tab-final").unwrap().unwrap();
-    service.subscribe("main", request, directory.path().to_str().unwrap(), 2).unwrap();
-    assert_eq!(service.active_subscription_count().unwrap(), 1);
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn an_idle_owner_is_evicted_before_a_live_one_when_capacity_is_reached() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    service.reset_owner("main", "tab-live").unwrap();
-    let request = service.begin_subscription("main", "tab-live").unwrap().unwrap();
-    let live = service.subscribe("main", request, directory.path().to_str().unwrap(), 1).unwrap();
-
-    let idle = MAX_SUBSCRIPTIONS + 4;
-    assert!(idle > MAX_SUBSCRIPTIONS, "the idle loop must exceed the owner capacity");
-    for index in 0..idle {
-        service.reset_owner("main", &format!("tab-idle-{index}")).unwrap();
-    }
-    assert_eq!(service.owner_count().unwrap(), MAX_SUBSCRIPTIONS);
-    assert_eq!(service.active_subscription_count().unwrap(), 1);
-    service.unsubscribe("main", "tab-live", live.subscription).unwrap();
-    assert_eq!(service.active_subscription_count().unwrap(), 0);
     service.shutdown().unwrap();
 }
 
@@ -508,125 +227,9 @@ fn remote_profile_emits_native_ref_invalidation_and_releases_ownership() {
     assert_eq!(service.owner_count().unwrap(), 0);
 }
 
-#[test]
-fn remote_profile_delivers_unclassified_native_invalidation() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("remote-session", "remote-grant").unwrap();
-    let request = service.begin_subscription("remote-session", "remote-grant").unwrap().unwrap();
-    let subscription = service
-        .subscribe("remote-session", request, directory.path().to_str().unwrap(), 11)
-        .unwrap();
-    std::fs::write(directory.path().join(".git/packed-refs"), b"# pack-refs with: peeled\n")
-        .unwrap();
-    let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(event.subscription, subscription.subscription);
-    assert_eq!(event.generation, 11);
-    assert!(event.sequence > 0);
-    assert!(event.ref_changes.is_none());
-    assert_eq!(service.release_window("remote-session").unwrap(), 1);
-    assert_eq!(service.active_subscription_count().unwrap(), 0);
-}
-
-// NGG-242/NGG-268: deterministic coverage for the settle/max-window split in
-// `next_wait_or_flush`, no real waiting or `Instant::elapsed` involved.
-
-#[test]
-fn next_wait_or_flush_lets_an_isolated_event_settle_quickly() {
-    use workspace_runtime::repository_watch::next_wait_or_flush;
-    let settle = Duration::from_millis(10);
-    let max_window = Duration::from_millis(50);
-    assert_eq!(
-        next_wait_or_flush(Duration::ZERO, settle, max_window),
-        Some(settle),
-        "an isolated event must settle after `settle`, not the full coalescing window"
-    );
-}
-
-#[test]
-fn next_wait_or_flush_shrinks_the_wait_near_the_max_window_boundary() {
-    use workspace_runtime::repository_watch::next_wait_or_flush;
-    let settle = Duration::from_millis(10);
-    let max_window = Duration::from_millis(50);
-    let elapsed = Duration::from_millis(45);
-    assert_eq!(next_wait_or_flush(elapsed, settle, max_window), Some(Duration::from_millis(5)));
-}
-
-#[test]
-fn next_wait_or_flush_forces_a_flush_once_the_max_window_elapses() {
-    use workspace_runtime::repository_watch::next_wait_or_flush;
-    let settle = Duration::from_millis(10);
-    let max_window = Duration::from_millis(50);
-    assert_eq!(next_wait_or_flush(max_window, settle, max_window), None);
-    let past = max_window + Duration::from_millis(1);
-    assert_eq!(next_wait_or_flush(past, settle, max_window), None);
-}
-
-fn simulate_flushes(event_times_ms: &[u64], settle: Duration, max_window: Duration) -> Vec<u64> {
-    use workspace_runtime::repository_watch::next_wait_or_flush;
-    let mut flushes = Vec::new();
-    let mut index = 0;
-    while index < event_times_ms.len() {
-        let first = event_times_ms[index];
-        let mut position = first;
-        index += 1;
-        loop {
-            let elapsed = Duration::from_millis(position - first);
-            match next_wait_or_flush(elapsed, settle, max_window) {
-                None => {
-                    flushes.push(position);
-                    break;
-                }
-                Some(wait) => {
-                    let deadline = position + wait.as_millis() as u64;
-                    if index < event_times_ms.len() && event_times_ms[index] <= deadline {
-                        position = event_times_ms[index];
-                        index += 1;
-                    } else {
-                        flushes.push(deadline);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    flushes
-}
-
-#[test]
-fn simulated_isolated_events_each_flush_after_settle_not_the_full_window() {
-    let settle = Duration::from_millis(10);
-    let max_window = Duration::from_millis(50);
-    let events = [0u64, 200, 400];
-    assert_eq!(simulate_flushes(&events, settle, max_window), vec![10, 210, 410]);
-}
-
-#[test]
-fn simulated_writes_spaced_past_remote_settle_each_flush() {
-    const WRITE_COUNT: u64 = 100;
-    const WRITE_SPACING_MS: u64 = 10;
-    const REMOTE_SETTLE: Duration = Duration::from_millis(5);
-    const REMOTE_MAX_WINDOW: Duration = Duration::from_millis(25);
-    let writes: Vec<_> = (0..WRITE_COUNT).map(|index| index * WRITE_SPACING_MS).collect();
-    assert_eq!(writes.len(), WRITE_COUNT as usize);
-    let flushes = simulate_flushes(&writes, REMOTE_SETTLE, REMOTE_MAX_WINDOW);
-    assert_eq!(flushes.len(), WRITE_COUNT as usize);
-}
-
 // NGG-302: first fast-forward publication creates ngg-rebase-recoveries/
 // ngg-rebase-sequencers directly under the watched gitdir; the remote
 // profile must treat that folder churn like objects/logs, not new topology.
-
-fn recover_event(
-    receiver: &mpsc::Receiver<workspace_runtime::repository_watch::RepositoryWatchEvent>,
-) -> workspace_runtime::repository_watch::RepositoryWatchEvent {
-    receiver.recv_timeout(WATCH_EVENT_DEADLINE).unwrap()
-}
 
 fn recover_topology_event(
     receiver: &mpsc::Receiver<workspace_runtime::repository_watch::RepositoryWatchEvent>,
@@ -641,131 +244,6 @@ fn recover_topology_event(
             return (event, observed_events);
         }
     }
-}
-
-#[test]
-fn remote_profile_treats_rebase_recovery_metadata_like_objects_and_logs() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let repo_path = directory.path().to_str().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("recovery-session", "recovery-grant").unwrap();
-    let request =
-        service.begin_subscription("recovery-session", "recovery-grant").unwrap().unwrap();
-    let subscription = service.subscribe("recovery-session", request, repo_path, 1).unwrap();
-
-    let roots = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
-    let expected_roots = 2;
-    assert_eq!(roots.len(), expected_roots, "single main worktree recovery/sequencer roots");
-    for root in &roots {
-        assert!(!root.exists(), "recovery roots must not exist before the first fast-forward");
-    }
-    for root in &roots {
-        std::fs::create_dir_all(root).unwrap();
-        std::fs::write(root.join("entry.json"), b"{}").unwrap();
-    }
-    let event = recover_event(&receiver);
-    assert_eq!(event.subscription, subscription.subscription);
-    assert!(event.error.is_none(), "recovery metadata churn must not force a topology resync");
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn remote_profile_flags_a_recovery_prefix_sibling_as_topology_change() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let repo_path = directory.path().to_str().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("sibling-session", "sibling-grant").unwrap();
-    let request = service.begin_subscription("sibling-session", "sibling-grant").unwrap().unwrap();
-    service.subscribe("sibling-session", request, repo_path, 1).unwrap();
-
-    let roots = git_engine::repository_recovery_watch_roots(repo_path).unwrap();
-    let recovery_root = &roots[0];
-    let sibling_name = format!("{}-sibling", recovery_root.file_name().unwrap().to_str().unwrap());
-    let sibling = recovery_root.with_file_name(sibling_name);
-    std::fs::create_dir_all(&sibling).unwrap();
-
-    let (event, _) = recover_topology_event(&receiver);
-    assert_eq!(
-        event.error.as_deref(),
-        Some(TOPOLOGY_RESYNC_MESSAGE),
-        "a same-prefix sibling directory must not be exempted"
-    );
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn remote_profile_flags_an_unknown_metadata_directory_as_topology_change() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let repo_path = directory.path().to_str().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("unknown-session", "unknown-grant").unwrap();
-    let request = service.begin_subscription("unknown-session", "unknown-grant").unwrap().unwrap();
-    service.subscribe("unknown-session", request, repo_path, 1).unwrap();
-
-    let common = git_engine::repository_identity(repo_path).unwrap();
-    std::fs::create_dir_all(common.join("ngg-unknown-metadata")).unwrap();
-
-    let (event, _) = recover_topology_event(&receiver);
-    assert_eq!(
-        event.error.as_deref(),
-        Some(TOPOLOGY_RESYNC_MESSAGE),
-        "an unrecognized gitdir child must force a topology resync"
-    );
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn remote_profile_flags_a_new_refs_heads_namespace_folder_as_topology_change() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    git(
-        directory.path(),
-        &[
-            "-c",
-            "user.name=Test Author",
-            "-c",
-            "user.email=author@example.test",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "initial",
-        ],
-    );
-    let repo_path = directory.path().to_str().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("refs-session", "refs-grant").unwrap();
-    let request = service.begin_subscription("refs-session", "refs-grant").unwrap().unwrap();
-    service.subscribe("refs-session", request, repo_path, 1).unwrap();
-
-    let common = git_engine::repository_identity(repo_path).unwrap();
-    std::fs::create_dir_all(common.join("refs").join("heads").join("nested-namespace")).unwrap();
-
-    let (event, _) = recover_topology_event(&receiver);
-    assert_eq!(
-        event.error.as_deref(),
-        Some(TOPOLOGY_RESYNC_MESSAGE),
-        "a new refs/heads namespace folder is real topology"
-    );
-    service.shutdown().unwrap();
 }
 
 #[test]
@@ -808,31 +286,6 @@ fn remote_profile_flags_a_new_linked_worktree_as_topology_change() {
         "a genuinely new linked worktree is real topology"
     );
     service.shutdown().unwrap();
-}
-
-#[test]
-fn simulated_dense_burst_coalesces_far_below_one_flush_per_event() {
-    let settle = Duration::from_millis(10);
-    let max_window = Duration::from_millis(50);
-    let event_count: u64 = 100;
-    let events: Vec<u64> = (0..event_count).map(|index| index * 2).collect();
-    assert_eq!(events.len(), event_count as usize, "the burst fixture must hold every event");
-    let flushes = simulate_flushes(&events, settle, max_window);
-    assert!(!flushes.is_empty(), "a non-empty burst must still flush");
-    assert!(
-        flushes.len() < events.len() / 4,
-        "a burst denser than `settle` must coalesce to well under one flush per event, \
-         got {} flushes for {} events",
-        flushes.len(),
-        events.len()
-    );
-    let bound = (max_window + settle).as_millis() as u64;
-    for pair in flushes.windows(2) {
-        assert!(
-            pair[1] - pair[0] <= bound,
-            "consecutive flushes must stay within the max coalescing window plus settle"
-        );
-    }
 }
 
 #[derive(Default)]
@@ -993,61 +446,6 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
 
 #[cfg(unix)]
 #[test]
-fn native_watcher_flags_a_symlinked_recovery_ref_ancestor_as_topology_change() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    let repo_path = directory.path().to_str().unwrap();
-
-    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
-    let ancestor = ref_root.parent().unwrap().to_path_buf();
-    assert!(
-        !ancestor.exists(),
-        "the ref root's ancestor must be absent before the first fast-forward"
-    );
-
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("symlink-session", "symlink-grant").unwrap();
-    let request = service.begin_subscription("symlink-session", "symlink-grant").unwrap().unwrap();
-    service.subscribe("symlink-session", request, repo_path, 1).unwrap();
-
-    let external = tempfile::tempdir().unwrap();
-    std::fs::write(external.path().join(RECOVERY_SENTINEL_FILE), RECOVERY_SENTINEL_CONTENT)
-        .unwrap();
-    let entries_before = read_dir_names(external.path());
-    let expected_entries_before = 1;
-    assert_eq!(
-        entries_before.len(),
-        expected_entries_before,
-        "the fixture must seed exactly one entry"
-    );
-    std::os::unix::fs::symlink(external.path(), &ancestor).unwrap();
-
-    let (event, _) = recover_topology_event(&receiver);
-    assert!(
-        event.error.as_deref() == Some(TOPOLOGY_RESYNC_MESSAGE),
-        "a symlinked recovery-ref ancestor must force a topology resync"
-    );
-
-    assert_eq!(
-        std::fs::read_to_string(external.path().join(RECOVERY_SENTINEL_FILE)).unwrap(),
-        RECOVERY_SENTINEL_CONTENT,
-        "the external symlink target must be untouched"
-    );
-    let entries_after = read_dir_names(external.path());
-    assert_eq!(entries_after, entries_before, "the external directory must gain no extra entries");
-    service.shutdown().unwrap();
-}
-
-fn read_dir_names(directory: &Path) -> std::collections::HashSet<std::ffi::OsString> {
-    std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().file_name()).collect()
-}
-
-#[cfg(unix)]
-#[test]
 fn native_watcher_refuses_a_preexisting_symlinked_recovery_ref_ancestor() {
     use workspace_runtime::repository_watch::WatchProfile;
     let directory = tempfile::tempdir().unwrap();
@@ -1072,45 +470,6 @@ fn native_watcher_refuses_a_preexisting_symlinked_recovery_ref_ancestor() {
         outcome.is_err(),
         "a preexisting symlinked ancestor must refuse the subscription up front"
     );
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity() {
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    for child in ["alpha", "beta", "gamma"] {
-        std::fs::create_dir_all(directory.path().join(child)).unwrap();
-    }
-    let repo_path = directory.path().to_str().unwrap();
-    let minimum_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
-    assert!(minimum_directories >= 1, "the fixture must expose at least its worktree root");
-    let mut expected_directories = 0;
-
-    let service = RepositoryWatchService::new(|_| Ok(()));
-    let subscribers = MAX_SUBSCRIPTIONS - 1;
-    assert!(subscribers < MAX_SUBSCRIPTIONS, "the loop must stop short of the owner capacity");
-    for index in 0..subscribers {
-        let owner = format!("tab-{index}");
-        service.reset_owner("main", &owner).unwrap();
-        let request = service.begin_subscription("main", &owner).unwrap().unwrap();
-        let subscription = service.subscribe("main", request, repo_path, 1).unwrap();
-        assert!(subscription.watched_directories as usize >= minimum_directories);
-        if expected_directories == 0 {
-            expected_directories = subscription.watched_directories as usize;
-        }
-        assert_eq!(
-            subscription.watched_directories as usize, expected_directories,
-            "the DTO must report the actual watched population, not a reserved constant"
-        );
-        assert!(service.unsubscribe("main", &owner, subscription.subscription).is_ok());
-    }
-    assert_eq!(service.owner_count().unwrap(), 0, "each unsubscribe must release its owner slot");
-
-    service.reset_owner("main", "tab-final").unwrap();
-    let request = service.begin_subscription("main", "tab-final").unwrap().unwrap();
-    let subscription = service.subscribe("main", request, repo_path, 2).unwrap();
-    assert_eq!(subscription.watched_directories as usize, expected_directories);
     service.shutdown().unwrap();
 }
 

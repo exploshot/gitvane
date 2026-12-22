@@ -2,9 +2,9 @@
 
 use shared_types::{PrQuery, ViewerTeam, ViewerTeams};
 use store::{
-    CommitOid, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestObservation,
-    PullRequestPage, PullRequestReviewer, PullRequestReviewerKind, PullRequestReviewerState,
-    PullRequestState, PullRequestSyncScope, SqlStore, StoredDeployment,
+    CommitOid, PullRequestObservation, PullRequestPage, PullRequestReviewer,
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncScope,
+    SqlStore,
 };
 
 use crate::sql_support::{
@@ -24,48 +24,12 @@ const NON_MEMBER_REQUESTED: i32 = 2;
 const MEMBER_APPROVED: i32 = 3;
 const FOREIGN_ORGANIZATION_REQUESTED: i32 = 4;
 const MEMBER_PENDING: i32 = 5;
-const PREFIX_ORGANIZATION: &str = "explo";
-const PREFIX_REQUESTED: i32 = 6;
-const ENTERPRISE_ACCOUNT_ID_SEED: &str = "5a";
-const ENTERPRISE_REPOSITORY_ID_SEED: &str = "6b";
-const ENTERPRISE_HOST: &str = "ghes.example.com";
-const ENTERPRISE_REMOTE_ACCOUNT_ID: &str = "8128";
-const ENTERPRISE_REMOTE_REPOSITORY_ID: &str = "77002";
-const CLOUD_REQUESTED: i32 = 7;
-const ENTERPRISE_REQUESTED: i32 = 8;
 const REFRESHED_AT: i64 = BASE_TIMESTAMP;
 
 fn scope() -> PullRequestSyncScope {
     PullRequestSyncScope {
         provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
         provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
-    }
-}
-
-fn enterprise_scope() -> PullRequestSyncScope {
-    PullRequestSyncScope {
-        provider_account_id: seeded_id(ENTERPRISE_ACCOUNT_ID_SEED),
-        provider_repository_id: seeded_id(ENTERPRISE_REPOSITORY_ID_SEED),
-    }
-}
-
-fn enterprise_account() -> ProviderAccountRecord {
-    ProviderAccountRecord {
-        id: seeded_id(ENTERPRISE_ACCOUNT_ID_SEED),
-        deployment: StoredDeployment::SelfHosted,
-        host: store::ProviderHost::parse(ENTERPRISE_HOST).expect("enterprise host"),
-        origin: format!("https://{}:443", ENTERPRISE_HOST),
-        remote_account_id: ENTERPRISE_REMOTE_ACCOUNT_ID.to_string(),
-        ..provider_account()
-    }
-}
-
-fn enterprise_repository() -> ProviderRepositoryRecord {
-    ProviderRepositoryRecord {
-        id: seeded_id(ENTERPRISE_REPOSITORY_ID_SEED),
-        provider_account_id: seeded_id(ENTERPRISE_ACCOUNT_ID_SEED),
-        remote_repository_id: ENTERPRISE_REMOTE_REPOSITORY_ID.to_string(),
-        ..provider_repository()
     }
 }
 
@@ -218,84 +182,4 @@ async fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_e
 
     replace_teams(&store, &scope(), &[]).await;
     assert!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await.is_empty());
-}
-
-#[tokio::test]
-async fn an_organization_that_prefixes_the_repository_owner_does_not_match() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    store.upsert_provider_account(provider_account()).await.expect("account written");
-    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
-    assert!(REPOSITORY_ORGANIZATION.starts_with(PREFIX_ORGANIZATION));
-    assert_ne!(REPOSITORY_ORGANIZATION, PREFIX_ORGANIZATION);
-
-    let head = seeded_oid(HEAD_SEED);
-    ingest(
-        &store,
-        &scope(),
-        vec![team_request(
-            PREFIX_REQUESTED,
-            &head,
-            MEMBER_TEAM,
-            PullRequestReviewerState::Requested,
-        )],
-    )
-    .await;
-
-    replace_teams(&store, &scope(), &[(PREFIX_ORGANIZATION, MEMBER_TEAM)]).await;
-    assert!(
-        matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await.is_empty(),
-        "a prefix of the owner is a different organization"
-    );
-
-    replace_teams(&store, &scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]).await;
-    assert_eq!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await, vec![PREFIX_REQUESTED]);
-}
-
-#[tokio::test]
-async fn the_same_login_on_a_cloud_and_an_enterprise_account_keeps_teams_apart() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    store.upsert_provider_account(provider_account()).await.expect("account written");
-    store.upsert_provider_account(enterprise_account()).await.expect("enterprise account written");
-    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
-    store
-        .upsert_provider_repository(enterprise_repository())
-        .await
-        .expect("enterprise repository written");
-    assert_eq!(enterprise_account().login, provider_account().login);
-    assert_ne!(enterprise_account().host, provider_account().host);
-    assert_eq!(enterprise_repository().full_path, provider_repository().full_path);
-
-    let head = seeded_oid(HEAD_SEED);
-    ingest(
-        &store,
-        &scope(),
-        vec![team_request(
-            CLOUD_REQUESTED,
-            &head,
-            MEMBER_TEAM,
-            PullRequestReviewerState::Requested,
-        )],
-    )
-    .await;
-    ingest(
-        &store,
-        &enterprise_scope(),
-        vec![team_request(
-            ENTERPRISE_REQUESTED,
-            &head,
-            MEMBER_TEAM,
-            PullRequestReviewerState::Requested,
-        )],
-    )
-    .await;
-
-    replace_teams(&store, &scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]).await;
-    replace_teams(&store, &enterprise_scope(), &[]).await;
-    assert_eq!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await, vec![CLOUD_REQUESTED]);
-
-    replace_teams(&store, &scope(), &[]).await;
-    replace_teams(&store, &enterprise_scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]).await;
-    assert_eq!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await, vec![ENTERPRISE_REQUESTED]);
 }

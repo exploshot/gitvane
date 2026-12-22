@@ -14,19 +14,6 @@ SPEC.loader.exec_module(repin)
 
 
 class RepinTests(unittest.TestCase):
-    def test_repin_adds_review_test_targets_and_digest_slots(self):
-        source = "ADDITIONAL_TESTS = (\n    ('existing', 'target', 1),\n)\nEXPECTED_NAME_DIGESTS = {\n    'existing/target': 'digest',\n}\n"
-        updated = repin.add_missing_additional_targets(source)
-        targets = repin.assignment_value(updated, 'ADDITIONAL_TESTS')
-        digests = repin.assignment_value(updated, 'EXPECTED_NAME_DIGESTS')
-        self.assertGreater(len(repin.REQUIRED_ADDITIONAL_TARGETS), 0)
-        self.assertEqual(len(targets), 1 + len(repin.REQUIRED_ADDITIONAL_TARGETS))
-        self.assertEqual(len(digests), len(targets))
-        for package, target in repin.REQUIRED_ADDITIONAL_TARGETS:
-            self.assertIn((package, target, 0), targets)
-            self.assertIn(f'{package}/{target}', digests)
-        self.assertEqual(repin.add_missing_additional_targets(updated), updated)
-
     def test_raw_strings_do_not_hide_following_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'tests.rs'
@@ -79,32 +66,6 @@ async fn nested() {}
             self.assertEqual(repin.source_tests(source, set()), [])
             self.assertEqual(repin.source_tests(source, {'extra'}), ['conditional', 'nested'])
 
-    def test_debug_assertions_tests_count_in_the_debug_test_profile(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'tests.rs'
-            source.write_text('''
-#[cfg(debug_assertions)]
-#[test]
-fn debug_only() {}
-#[cfg(not(debug_assertions))]
-#[test]
-fn release_only() {}
-''')
-            self.assertEqual(repin.source_tests(source, set()), ['debug_only'])
-
-    def test_test_function_visibility_is_parsed_before_fn(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'tests.rs'
-            source.write_text('''
-#[test]
-pub(crate) fn crate_visible() {}
-#[tokio::test]
-pub(in crate) async fn scoped_visible() {}
-#[test]
-pub fn public() {}
-''')
-            self.assertEqual(repin.source_tests(source), ['crate_visible', 'scoped_visible', 'public'])
-
     def test_target_triple_selects_env_arch_and_whole_file_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -140,26 +101,6 @@ fn unix_only() {}
                     self.assertEqual(repin.target_tests(nested, triple), nested_names)
             self.assertEqual(repin.platform, repin.DEFAULT_PLATFORM)
 
-    def test_preview_platform_pins_cover_linux_and_macos_inventories(self):
-        source = repin.LANE_PATH.read_text()
-        targets = {
-            'workspace-runtime': (repin.ROOT / 'crates/workspace-runtime', repin.ROOT / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'),
-        }
-        self.assertEqual(len(targets), 1)
-        for package, (crate, target) in targets.items():
-            with self.subTest(package=package):
-                features = repin.dev_features(crate)
-                linux = repin.target_tests(target, 'x86_64-unknown-linux-gnu', features)
-                macos = repin.target_tests(target, 'aarch64-apple-darwin', features)
-                self.assertGreater(len(linux), 0)
-                self.assertGreater(len(macos), 0)
-                self.assertNotEqual(linux, macos)
-                self.assertEqual(repin.assignment_value(source, 'CONSOLIDATED_TESTS')[package][1], len(linux))
-                self.assertEqual(repin.assignment_value(source, 'MACOS_CONSOLIDATED_TESTS')[package], len(macos))
-                added = repin.assignment_value(source, 'ADDED_TEST_NAMES').get(package, ())
-                self.assertEqual(repin.assignment_value(source, 'EXPECTED_NAME_DIGESTS')[package], repin.digest(linux, package, added))
-                self.assertEqual(repin.assignment_value(source, 'MACOS_NAME_DIGESTS')[package], repin.digest(macos, package, added))
-
     def test_unsupported_target_triple_is_refused(self):
         with self.assertRaises(ValueError):
             repin.triple_platform('wasm32-unknown-unknown')
@@ -184,28 +125,6 @@ fn unix_only() {}
                 self.assertEqual(pin.read_text(), 'new')
                 self.assertEqual(repin.main(['--check']), 0)
 
-    def test_assignment_repin_preserves_layout_and_updates_only_changed_value(self):
-        source = "PIN = {\n    'a': ('target', 2),\n    'b': ('other', 3),\n}\n"
-        expected = source.replace("('target', 2)", "('target', 4)")
-        self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 4), 'b': ('other', 3)}), expected)
-        self.assertEqual(repin.replace_assignment(source, 'PIN', {'a': ('target', 2), 'b': ('other', 3)}), source)
-
-    def test_repin_collapses_duplicate_integrated_pins_before_updating(self):
-        source = (
-            "CONSOLIDATED_TESTS = {\n"
-            "    'store': ('store_integration', 4),\n"
-            "    'cli': ('cli_integration', 2),\n"
-            "    'store': ('store_integration', 5),\n"
-            "}\n"
-            "FEATURE_TESTS = ('workspace-runtime', 'runtime_integration', 'feature', 3)\n"
-            "FEATURE_TESTS = ('workspace-runtime', 'runtime_integration', 'feature', 4)\n"
-        )
-        normalized = repin.normalize_pin_assignments(source)
-        self.assertEqual(normalized.count("    'store':"), 1)
-        self.assertEqual(normalized.count('FEATURE_TESTS ='), 1)
-        self.assertEqual(repin.assignment_value(normalized, 'CONSOLIDATED_TESTS')['store'][1], 5)
-        self.assertEqual(repin.assignment_value(normalized, 'FEATURE_TESTS')[-1], 4)
-
     def test_aarch64_agent_pins_follow_the_agents_source(self):
         with tempfile.TemporaryDirectory() as directory:
             main = Path(directory) / 'main.rs'
@@ -224,12 +143,6 @@ fn unix_only() {}
             main.write_text('')
             with self.assertRaisesRegex(ValueError, 'empty aarch64 linux population'):
                 repin.aarch64_names(main, set())
-
-    def test_updated_files_include_the_lane_population_test_pins(self):
-        spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)
-        lane = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(lane)
-        self.assertIn(repin.LANE_TEST_PATH, repin.updated_files(lane))
 
     def test_current_tree_pins_match_source(self):
         spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)

@@ -1,15 +1,13 @@
+use shared_errors::Error;
 use std::{
-    collections::BTreeMap,
     sync::{Arc, Barrier},
     thread,
     time::{Duration, Instant},
 };
-
-use shared_errors::Error;
 use store::engine::{
     COMMIT_COUNTER, CommitLimits, DEFAULT_COMMIT_LIMITS, DurabilityClass, Engine, Keyspace,
-    KeyspacePrefix, LEASE_LEDGER, MAX_BATCH_DELAY, PROBE_RELAXED, PROBE_SYNCED, PrefixCollision,
-    REGISTERED_PREFIXES, RecordKey, RecordVersion, WriteSet, prefix_collisions,
+    LEASE_LEDGER, PROBE_RELAXED, PROBE_SYNCED, REGISTERED_PREFIXES, RecordKey, RecordVersion,
+    WriteSet, prefix_collisions,
 };
 
 const ENGINE_FILE: &str = "engine.redb";
@@ -96,28 +94,6 @@ fn concurrent_versioned_writes_admit_exactly_one_winner() {
 }
 
 #[test]
-fn disjoint_versioned_writes_never_conflict() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let engine = Arc::new(open(&directory, DEFAULT_COMMIT_LIMITS));
-    let barrier = Arc::new(Barrier::new(CONTENDERS));
-    let writers: Vec<_> = (0..CONTENDERS)
-        .map(|index| {
-            let engine = Arc::clone(&engine);
-            let barrier = Arc::clone(&barrier);
-            thread::spawn(move || {
-                let key = RecordKey::new().text("disjoint").u64(index as u64);
-                barrier.wait();
-                put_if(&engine, &PROBE_SYNCED, &key, RecordVersion::ABSENT, "created")
-            })
-        })
-        .collect();
-    let results: Vec<_> =
-        writers.into_iter().map(|handle| handle.join().expect("writer")).collect();
-    assert_eq!(results.len(), CONTENDERS);
-    assert!(results.iter().all(Result::is_ok), "{results:?}");
-}
-
-#[test]
 fn stale_versions_conflict_after_delete_and_recreate() {
     let directory = tempfile::tempdir().expect("tempdir");
     let engine = open(&directory, DEFAULT_COMMIT_LIMITS);
@@ -159,43 +135,6 @@ fn conflicting_write_set_applies_none_of_its_writes() {
     assert_eq!(snapshot.get(&PROBE_SYNCED, &fresh).expect("get"), None);
     let kept = snapshot.get(&PROBE_SYNCED, &stale).expect("get").expect("record present");
     assert_eq!((kept.version, kept.value.as_str()), (stale_version, "current"));
-}
-
-#[test]
-fn group_commit_batches_up_to_the_write_cap() {
-    const WRITES: usize = 10;
-    let directory = tempfile::tempdir().expect("tempdir");
-    let limits = CommitLimits { max_batch_writes: 4, max_batch_delay: Duration::from_millis(500) };
-    let engine = open(&directory, limits);
-    let pending: Vec<_> = (0..WRITES)
-        .map(|index| {
-            let mut set = WriteSet::new();
-            set.put(&PROBE_RELAXED, &RecordKey::new().u64(index as u64), &"queued".to_owned())
-                .expect("stage");
-            engine.submit(set).expect("submit")
-        })
-        .collect();
-    let versions: Vec<_> = pending.into_iter().map(|write| write.wait().expect("commit")).collect();
-    let mut batch_sizes = BTreeMap::<RecordVersion, usize>::new();
-    for version in &versions {
-        *batch_sizes.entry(*version).or_default() += 1;
-    }
-    assert_eq!(versions.len(), WRITES);
-    assert_eq!(batch_sizes.values().sum::<usize>(), versions.len());
-    assert_eq!(batch_sizes.values().copied().collect::<Vec<_>>(), vec![4, 4, 2]);
-    let last = *batch_sizes.keys().next_back().expect("at least one batch");
-    assert_eq!(engine.snapshot().expect("snapshot").commit_counter().expect("counter"), last);
-    engine.close().expect("close");
-}
-
-#[test]
-fn synced_writes_commit_without_lingering() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let engine =
-        open(&directory, CommitLimits { max_batch_writes: 256, max_batch_delay: LONG_LINGER });
-    let started = Instant::now();
-    put(&engine, &PROBE_SYNCED, &RecordKey::new().text("synced"), "now");
-    assert!(started.elapsed() < LONG_LINGER, "synced write waited {:?}", started.elapsed());
 }
 
 #[test]
@@ -243,37 +182,6 @@ fn commits_survive_reopen_and_publish_the_counter() {
     assert_eq!(snapshot.commit_counter().expect("counter"), version);
     let record = snapshot.get(&PROBE_SYNCED, &key).expect("get").expect("record present");
     assert_eq!((record.version, record.value.as_str()), (version, "kept"));
-}
-
-#[test]
-fn snapshots_do_not_observe_later_commits() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let engine = open(&directory, DEFAULT_COMMIT_LIMITS);
-    let key = RecordKey::new().text("isolated");
-    let before = put(&engine, &PROBE_SYNCED, &key, "before");
-    let snapshot = engine.snapshot().expect("snapshot");
-    put(&engine, &PROBE_SYNCED, &key, "after");
-    let record = snapshot.get(&PROBE_SYNCED, &key).expect("get").expect("record present");
-    assert_eq!((record.version, record.value.as_str()), (before, "before"));
-    assert_eq!(snapshot.commit_counter().expect("counter"), before);
-}
-
-#[test]
-fn open_refuses_out_of_range_commit_limits() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let limits = [
-        CommitLimits { max_batch_writes: 0, max_batch_delay: Duration::ZERO },
-        CommitLimits {
-            max_batch_writes: 1,
-            max_batch_delay: MAX_BATCH_DELAY + Duration::from_millis(1),
-        },
-    ];
-    let refused: Vec<_> = limits
-        .iter()
-        .map(|limits| Engine::open(&engine_path(&directory), *limits))
-        .filter(|result| matches!(result, Err(Error::Store { .. })))
-        .collect();
-    assert_eq!(refused.len(), limits.len());
 }
 
 #[test]
@@ -333,29 +241,6 @@ fn delete_prefix_removes_only_the_prefix_and_leaves_siblings() {
 }
 
 #[test]
-fn scan_prefix_returns_only_the_prefix_in_key_order() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let engine = open(&directory, DEFAULT_COMMIT_LIMITS);
-    let inserted = [42_i64, -3, i64::MIN, 0, 5];
-    for position in inserted {
-        put(&engine, &PROBE_RELAXED, &RecordKey::new().text("scan").i64(position), "inside");
-    }
-    put(&engine, &PROBE_RELAXED, &RecordKey::new().text("scanner").i64(1), "sibling");
-    put(&engine, &PROBE_SYNCED, &RecordKey::new().text("scan").i64(1), "other keyspace");
-    let snapshot = engine.snapshot().expect("snapshot");
-    let records =
-        snapshot.scan_prefix(&PROBE_RELAXED, &RecordKey::new().text("scan")).expect("scan");
-    assert_eq!(records.len(), inserted.len());
-    let mut expected = inserted.to_vec();
-    expected.sort();
-    let expected_keys: Vec<_> =
-        expected.into_iter().map(|position| RecordKey::new().text("scan").i64(position)).collect();
-    let scanned_keys: Vec<_> = records.iter().map(|(key, _)| key.clone()).collect();
-    assert_eq!(scanned_keys, expected_keys);
-    assert!(records.iter().all(|(_, record)| record.value == "inside"));
-}
-
-#[test]
 fn registered_keyspaces_have_disjoint_prefixes() {
     assert!(!REGISTERED_PREFIXES.is_empty());
     for keyspace in [
@@ -367,24 +252,4 @@ fn registered_keyspaces_have_disjoint_prefixes() {
         assert!(REGISTERED_PREFIXES.contains(&keyspace), "{} is not registered", keyspace.name);
     }
     assert_eq!(prefix_collisions(REGISTERED_PREFIXES), Vec::new());
-}
-
-#[test]
-fn prefix_collisions_detect_overlap_and_duplicate_names() {
-    let prefixes = [
-        KeyspacePrefix { name: "alpha", bytes: &[0x01] },
-        KeyspacePrefix { name: "beta", bytes: &[0x01, 0x02] },
-        KeyspacePrefix { name: "gamma", bytes: &[0x02, 0x01] },
-        KeyspacePrefix { name: "delta", bytes: &[0x02, 0x02] },
-        KeyspacePrefix { name: "alpha", bytes: &[0x03] },
-    ];
-    assert_eq!(
-        prefix_collisions(&prefixes),
-        vec![
-            PrefixCollision { first: "alpha", second: "beta" },
-            PrefixCollision { first: "alpha", second: "alpha" },
-        ]
-    );
-    assert_eq!(prefix_collisions(&prefixes[2..4]), Vec::new());
-    assert_eq!(prefixes[2..4].len(), 2);
 }

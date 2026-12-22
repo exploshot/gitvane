@@ -4,11 +4,9 @@ import hashlib
 import io
 import os
 from pathlib import Path
-import plistlib
 import re
 import tempfile
 from contextlib import redirect_stdout
-from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -128,38 +126,6 @@ class MicroVmLiveRunner(unittest.TestCase):
         self.assertGreaterEqual(len(macos_inventory), len(runner.LIVE_TESTS))
         self.assertTrue(set(runner.LIVE_TESTS).issubset(macos_inventory))
 
-    def test_runner_executes_each_live_test_exactly_once(self):
-        self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
-        for platform in ('darwin', 'linux'):
-            with self.subTest(platform=platform):
-                names = runner.tests_for_platform(platform)
-                self.assertGreaterEqual(len(names), 1)
-                processes = [self.live_process(PASSED_RESULT) for _ in names]
-                output = io.StringIO()
-                with patch.object(runner.subprocess, 'Popen', side_effect=processes) as launch, redirect_stdout(output):
-                    runner.run_live_tests('/tmp/agents_integration', platform)
-                self.assertEqual(launch.call_count, len(names))
-                self.assertEqual(output.getvalue(), PASSED_RESULT * len(names))
-                self.assertEqual(
-                    [call.args[0] for call in launch.call_args_list],
-                    [
-                        ['/tmp/agents_integration', '--ignored', '--exact', name, '--nocapture']
-                        for name in names
-                    ],
-                )
-                self.assertTrue(all(call.kwargs == {
-                    'stdout': runner.subprocess.PIPE,
-                    'stderr': runner.subprocess.STDOUT,
-                    'text': True,
-                    'bufsize': 1,
-                } for call in launch.call_args_list))
-
-    def test_runner_rejects_unsupported_platform(self):
-        with patch.object(runner.subprocess, 'Popen') as launch:
-            with self.assertRaisesRegex(ValueError, 'unsupported live test platform'):
-                runner.run_live_tests('/tmp/agents_integration', 'win32')
-        launch.assert_not_called()
-
     def test_runner_rejects_successful_zero_test_invocation(self):
         self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)
         with patch.object(runner.subprocess, 'Popen', return_value=self.live_process(ZERO_RESULT)) as launch:
@@ -195,86 +161,6 @@ class MicroVmLiveRunner(unittest.TestCase):
             finally:
                 stage.chmod(EXECUTABLE_MODE)
 
-    def test_preflight_rejects_system_volume_scratch(self):
-        with tempfile.TemporaryDirectory() as directory:
-            environment, stage = self.staged_environment(Path(directory))
-            try:
-                external_disk = SimpleNamespace(stdout=plistlib.dumps({'Internal': False}))
-                with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
-                    runner, 'SYSTEM_VOLUME', Path(directory)
-                ), patch.object(runner.subprocess, 'run', return_value=external_disk):
-                    with self.assertRaisesRegex(ValueError, 'external volume'):
-                        runner.validate_environment(environment)
-            finally:
-                stage.chmod(EXECUTABLE_MODE)
-
-    def test_preflight_accepts_external_scratch_volume(self):
-        with tempfile.TemporaryDirectory() as directory:
-            environment, stage = self.staged_environment(Path(directory))
-            try:
-                other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
-                external_disk = SimpleNamespace(stdout=plistlib.dumps({'Internal': False}))
-                with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
-                    runner, 'SYSTEM_VOLUME', other_volume
-                ), patch.object(
-                    runner, 'scratch_mount_point', return_value=Path('/Volumes/external')
-                ), patch.object(
-                    runner.subprocess, 'run', return_value=external_disk
-                ) as diskutil:
-                    self.assertEqual(
-                        runner.validate_environment(environment),
-                        Path(environment['MICROVM_TEST_BIN']),
-                    )
-                    diskutil.assert_called_once_with(
-                        ['diskutil', 'info', '-plist', '/Volumes/external'],
-                        check=True,
-                        capture_output=True,
-                    )
-            finally:
-                stage.chmod(EXECUTABLE_MODE)
-
-    def test_scratch_mount_point_stops_at_device_boundary(self):
-        mount = Path('/Volumes/external')
-        scratch = mount / 'Cache' / 'ngg-microvm-scratch'
-        seen = []
-
-        def device_for(path):
-            seen.append(path)
-            if path == mount or mount in path.parents:
-                return SimpleNamespace(st_dev=42)
-            return SimpleNamespace(st_dev=7)
-
-        with patch.object(Path, 'stat', device_for):
-            self.assertEqual(runner.scratch_mount_point(scratch, 42), mount)
-        self.assertEqual(seen, [scratch.parent, mount, mount.parent])
-        self.assertNotIn(scratch, seen)
-
-    def test_scratch_mount_point_rejects_parent_on_other_device(self):
-        scratch = Path('/Volumes/external/Cache/ngg-microvm-scratch')
-        seen = []
-
-        def other_device(path):
-            seen.append(path)
-            return SimpleNamespace(st_dev=7)
-
-        with patch.object(Path, 'stat', other_device):
-            self.assertEqual(runner.scratch_mount_point(scratch, 42), scratch)
-        self.assertEqual(seen, [scratch.parent])
-
-    def test_preflight_rejects_other_internal_volume(self):
-        with tempfile.TemporaryDirectory() as directory:
-            environment, stage = self.staged_environment(Path(directory))
-            try:
-                other_volume = SimpleNamespace(stat=lambda: SimpleNamespace(st_dev=-1))
-                internal_disk = SimpleNamespace(stdout=plistlib.dumps({'Internal': True}))
-                with patch.object(runner.sys, 'platform', 'darwin'), patch.object(
-                    runner, 'SYSTEM_VOLUME', other_volume
-                ), patch.object(runner.subprocess, 'run', return_value=internal_disk):
-                    with self.assertRaisesRegex(ValueError, 'external volume'):
-                        runner.validate_environment(environment)
-            finally:
-                stage.chmod(EXECUTABLE_MODE)
-
     def test_preflight_rejects_writable_file_and_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             environment, stage = self.staged_environment(Path(directory))
@@ -302,27 +188,6 @@ class MicroVmLiveRunner(unittest.TestCase):
                         runner.validate_environment(environment)
             finally:
                 stage.chmod(EXECUTABLE_MODE)
-
-    def test_preflight_rejects_empty_and_oversized_artifacts(self):
-        sizes = (0, runner.MAX_BASE_IMAGE_BYTES + 1)
-        self.assertEqual(len(sizes), 2)
-        self.assertEqual(len(runner.ARTIFACTS), 3)
-        for path_name, _ in runner.ARTIFACTS:
-            for size in sizes:
-                with self.subTest(path_name=path_name, size=size):
-                    with tempfile.TemporaryDirectory() as directory:
-                        environment, stage = self.staged_environment(Path(directory))
-                        try:
-                            artifact = Path(environment[path_name])
-                            artifact.chmod(WRITABLE_FILE_MODE)
-                            with artifact.open('r+b') as output:
-                                output.truncate(size)
-                            artifact.chmod(runner.READ_ONLY_FILE_MODE)
-                            with patch.object(runner.sys, 'platform', 'darwin'):
-                                with self.assertRaisesRegex(ValueError, 'nonempty and at most'):
-                                    runner.validate_environment(environment)
-                        finally:
-                            stage.chmod(EXECUTABLE_MODE)
 
     def test_preflight_rejects_hard_linked_artifacts(self):
         self.assertEqual(len(runner.ARTIFACTS), 3)

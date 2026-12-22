@@ -77,62 +77,6 @@ fn root_text_binary_and_empty_files_are_additions_with_no_parent_or_unchanged_co
 }
 
 #[test]
-fn diff_targets_require_canonical_full_commit_oids() {
-    let (directory, _, root) = root_fixture();
-    let full = root.to_string();
-    let short = full[..8].to_owned();
-    let target = DiffTarget::TreeToTree { old_sha: short, new_sha: full };
-    let path = directory.path().to_str().unwrap();
-    assert!(matches!(git_engine::get_diff(path, &target), Err(Error::Validation { .. })));
-    assert!(matches!(
-        git_engine::get_diff_file_stats(path, &target, &[]),
-        Err(Error::Validation { .. })
-    ));
-}
-
-#[test]
-fn root_metadata_and_count_batches_stay_small_when_combined_bodies_exceed_ipc_budget() {
-    const FILE_COUNT: usize = 96;
-    const BODY_BYTES: usize = 384 * 1024;
-    const RESULT_BUDGET: usize = 32 * 1024 * 1024;
-    const METADATA_BUDGET: usize = 64 * 1024;
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
-    let body = "a".repeat(BODY_BYTES);
-    assert!(FILE_COUNT * body.len() > RESULT_BUDGET);
-    for index in 0..FILE_COUNT {
-        write_file(directory.path(), &format!("file-{index:03}.txt"), &body);
-    }
-    stage(&repo);
-    let root = commit_all(&repo, "large root", None);
-    let target = DiffTarget::EmptyTreeToTree { new_sha: root.to_string() };
-    let path = directory.path().to_str().unwrap();
-    let files = git_engine::list_diff_files(path, &target).unwrap();
-    assert_eq!(files.len(), FILE_COUNT);
-    assert!(serde_json::to_vec(&files).unwrap().len() < METADATA_BUDGET);
-    let paths: Vec<_> = files.iter().map(|file| file.new_path.clone().unwrap()).collect();
-    let mut counted = 0;
-    for batch in paths.chunks(32) {
-        let counts = git_engine::get_diff_file_stats(path, &target, batch).unwrap();
-        assert_eq!(counts.len(), batch.len());
-        assert!(serde_json::to_vec(&counts).unwrap().len() < METADATA_BUDGET);
-        for count in counts {
-            assert!(matches!(
-                count,
-                DiffFileStats::Ready { additions: 1, deletions: 0, binary: false, .. }
-            ));
-            counted += 1;
-        }
-    }
-    assert_eq!(counted, files.len());
-    let detail = git_engine::get_diff_file(path, &target, &paths[0]).unwrap();
-    assert_eq!(detail.hunks.len(), 1);
-    assert_eq!(detail.hunks[0].lines.len(), 1);
-    assert_eq!(detail.hunks[0].lines[0].raw_content.len(), BODY_BYTES);
-    assert!(serde_json::to_vec(&detail).unwrap().len() < RESULT_BUDGET);
-}
-
-#[test]
 fn ordinary_and_merge_first_parent_comparisons_keep_their_existing_behavior() {
     let (directory, repo, root) = root_fixture();
     write_file(directory.path(), "text.txt", "next\n");

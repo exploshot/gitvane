@@ -1,14 +1,51 @@
 use crate::common;
-use crate::pr_parity::{REMOTE_URL, json_command, profile};
 
 use serde_json::Value;
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
 
+const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
+const REMOTE_URL: &str = "https://github.com/owner/repo.git";
 const PINNED_NUMBER: u64 = 1;
 const CACHED_NUMBER: u64 = 2;
 const OPENED_AT: i64 = 10;
 const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PINNED_CODE: &str = "snapshot_pinned";
+
+fn json_command(data_dir: &std::path::Path, args: &[&str]) -> (i32, Value) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(args)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .expect("gv output");
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (
+        output.status.code().expect("gv exit code"),
+        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+    )
+}
+
+fn profile() -> ProviderProfile {
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: CONNECTION_ID.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    }
+}
 
 fn manifest(
     repository: &str,

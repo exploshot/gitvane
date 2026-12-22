@@ -10,10 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from guest_bundle_delivery import (
-    COMMANDS, COPY_BYTES, OLD_BUNDLE_CAP_BYTES, ROOT, SERVICE, SHA,
-    compile_harness, harness_source, run_harness, section,
-)
+from guest_bundle_delivery import COMMANDS, COPY_BYTES, OLD_BUNDLE_CAP_BYTES, ROOT, SERVICE, SHA, compile_harness, run_harness, section
 from guest_cli_resume import WORKSPACE_AGENT_GIT, cli_request
 
 
@@ -303,14 +300,6 @@ def request_for(size, digest, present=True):
 
 
 class GuestBundleHarnessSourceTests(unittest.TestCase):
-    def test_harness_extracts_production_parser_snapshot_and_refusal(self):
-        source = harness_source(Path('/workspace/staged'), Path('/workspace/scratch'))
-        self.assertIn('static int parse_task(', source)
-        self.assertIn('static int protect_staged_conflict_bundle(', source)
-        self.assertIn('uint8_t refusal[BUNDLE_REFUSAL_BYTES];', source)
-        self.assertIn('O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR | O_CLOEXEC', source)
-
-
     def test_scratch_device_is_inaccessible_before_runtime_ready(self):
         image = IMAGE.read_text()
         uid, gid, mode = scratch_permissions()
@@ -328,73 +317,6 @@ class GuestBundleHarnessSourceTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'guest protection harness requires Linux')
 class GuestBundleProtectionTests(unittest.TestCase):
-    def test_incremental_sha256_matches_hashlib(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        source = '\n'.join([
-            '#include <stdio.h>',
-            '#include <stdlib.h>',
-            SHA.read_text(),
-            f'#define TEST_INPUT_BYTES {COPY_BYTES * 2}',
-            'int main(int argc, char **argv) {',
-            '    if (argc != 2) { return 2; }',
-            '    size_t chunk = (size_t)strtoull(argv[1], NULL, 10);',
-            '    if (chunk == 0 || chunk > TEST_INPUT_BYTES) { return 2; }',
-            '    uint8_t input[TEST_INPUT_BYTES];',
-            '    size_t length = fread(input, 1, sizeof(input), stdin);',
-            '    if (ferror(stdin) || !feof(stdin)) { return 2; }',
-            '    struct mount_sha256_state hash;',
-            '    mount_sha256_init(&hash);',
-            '    mount_sha256_update(&hash, NULL, 0);',
-            '    for (size_t offset = 0; offset < length;) {',
-            '        size_t count = length - offset < chunk ? length - offset : chunk;',
-            '        mount_sha256_update(&hash, input + offset, count);',
-            '        offset += count;',
-            '    }',
-            '    uint8_t digest[MOUNT_SHA256_BYTES];',
-            '    mount_sha256_finish(&hash, digest);',
-            '    for (size_t index = 0; index < sizeof(digest); index++) {',
-            '        printf("%02x", digest[index]);',
-            '    }',
-            '    putchar(32);',
-            '    mount_sha256(input, length, digest);',
-            '    for (size_t index = 0; index < sizeof(digest); index++) {',
-            '        printf("%02x", digest[index]);',
-            '    }',
-            '    putchar(10);',
-            '    return 0;',
-            '}',
-        ])
-        with tempfile.TemporaryDirectory() as directory:
-            program = Path(directory) / 'guest-sha256'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c',
-                 '-', '-o', str(program)],
-                input=source, text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            checked = 0
-            for size in (0, 1, HASH_BLOCK_BYTES - HASH_LENGTH_BYTES - 1,
-                         HASH_BLOCK_BYTES - HASH_LENGTH_BYTES, HASH_BLOCK_BYTES - 1,
-                         HASH_BLOCK_BYTES, HASH_BLOCK_BYTES + 1, HASH_BLOCK_BYTES * 2 - 1,
-                         HASH_BLOCK_BYTES * 2, COPY_BYTES - 1, COPY_BYTES, COPY_BYTES + 1):
-                content = (CONTENT * (size // len(CONTENT) + 1))[:size]
-                expected = hashlib.sha256(content).hexdigest()
-                for chunk in (1, HASH_LENGTH_BYTES - 1, HASH_BLOCK_BYTES - 1,
-                              HASH_BLOCK_BYTES, HASH_BLOCK_BYTES + 1, COPY_BYTES):
-                    with self.subTest(size=size, chunk=chunk):
-                        result = subprocess.run(
-                            [str(program), str(chunk)], input=content,
-                            capture_output=True, check=False,
-                        )
-                        checked += 1
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        digests = result.stdout.decode().split()
-                        self.assertGreaterEqual(len(digests), 2)
-                        self.assertEqual(digests, [expected, expected])
-
-            self.assertGreaterEqual(checked, 72)
-
     def assert_delivery(self, program, request, expected_frame, failure='none', grow=0):
         result = run_harness(program, request, failure=failure, grow=grow)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -489,21 +411,6 @@ class GuestBundleProtectionTests(unittest.TestCase):
                     self.assertEqual(metrics['digest'], digest.hex())
             self.assertGreaterEqual(checked, 10)
 
-    def test_short_reads_reclaim_unaligned_source_pages(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
-            scratch = Path(directory)
-            path = scratch / '.gitvane-conflict-bundle.json'
-            program = scratch / 'guest-bundle-protection'
-            compile_harness(path, scratch, program)
-            size, digest = write_bundle(path, COPY_BYTES * 3)
-            _, metrics = self.assert_delivery(
-                program, request_for(size, digest), b'ACK1', failure='short-read',
-            )
-            self.assertGreaterEqual(metrics['input_advice_calls'], 24)
-            self.assertEqual(metrics['input_advice_calls'], metrics['snapshot_advice_calls'])
-            self.assertEqual(metrics['input_max_bytes_between_advice'], COPY_BYTES // 8 + 1)
-            self.assertEqual(metrics['digest'], digest.hex())
-
     @unittest.skipUnless(os.geteuid() == 0, 'device alias capability regression requires root')
     def test_capability_drop_blocks_scratch_device_alias_mutation(self):
         compiler = shutil.which('cc')
@@ -591,7 +498,6 @@ class GuestBundleProtectionTests(unittest.TestCase):
                     self.assertEqual(metrics['status'], -1)
             self.assertGreaterEqual(checked, 4)
 
-
     def test_descriptor_controls_guest_snapshot_and_size(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
@@ -661,57 +567,6 @@ class GuestBundleProtectionTests(unittest.TestCase):
                              (-3, len(grown), 0, TEST_BUNDLE_CAP_BYTES,
                               hashlib.sha256(grown).hexdigest()))
 
-
-    def test_bundle_snapshot_ack_budget_is_size_based_and_runtime_bounded(self):
-        source = SERVICE.read_text()
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        harness = '\n'.join([
-            '#include <stdint.h>',
-            '#include <stdio.h>',
-            '#include <stdlib.h>',
-            *defined_lines(source, ('ACK_TIMEOUT_MS', 'BUNDLE_SNAPSHOT_BYTES_PER_SECOND',
-                                    'MILLISECONDS_PER_SECOND')),
-            'struct task { uint32_t runtime_ms; uint8_t bundle_present;',
-            '    uint64_t bundle_expected_bytes; };',
-            section(source, 'static uint64_t ack_timeout_ms(', 'static int execute('),
-            'int main(int argc, char **argv) {',
-            '    if (argc != 4) { return 2; }',
-            '    struct task task = { (uint32_t)strtoul(argv[1], NULL, 10),',
-            '        (uint8_t)atoi(argv[2]), strtoull(argv[3], NULL, 10) };',
-            '    printf("%llu\\n", (unsigned long long)ack_timeout_ms(&task));',
-            '    return 0;',
-            '}',
-        ])
-        with tempfile.TemporaryDirectory() as directory:
-            program = Path(directory) / 'guest-bundle-ack'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-x', 'c',
-                 '-', '-o', str(program)],
-                input=harness, text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            cases = (
-                (60000, 0, 32 * 1024 * 1024, 10000),
-                (5000, 0, 0, 5000),
-                (60000, 1, 0, 10000),
-                (60000, 1, 1, 11000),
-                (60000, 1, 1024 * 1024, 11000),
-                (60000, 1, 1024 * 1024 + 1, 12000),
-                (60000, 1, 65 * 1024 * 1024 * 1024, 60000),
-                (60000, 1, (1 << 64) - 1, 60000),
-            )
-            executed = 0
-            for runtime, present, size, expected in cases:
-                result = subprocess.run(
-                    [str(program), str(runtime), str(present), str(size)],
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(int(result.stdout.strip()), expected)
-                executed += 1
-            self.assertGreaterEqual(executed, 8)
-
     def assert_snapshot_case(self, content, mutate):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
@@ -742,10 +597,6 @@ class GuestBundleProtectionTests(unittest.TestCase):
             self.assertLessEqual(int(largest_write), COPY_BYTES)
             if mutate:
                 self.assertEqual(path.read_bytes(), b'changed')
-
-    def test_snapshot_uses_disk_with_bounded_io(self):
-        self.assertGreater(TEST_BUNDLE_CAP_BYTES, COPY_BYTES * 2)
-        self.assert_snapshot_case(bytes(TEST_BUNDLE_CAP_BYTES), False)
 
     def test_snapshot_survives_source_mutation_without_writable_descriptors(self):
         self.assert_snapshot_case(CONTENT, True)

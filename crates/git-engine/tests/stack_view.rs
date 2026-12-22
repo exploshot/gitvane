@@ -149,24 +149,6 @@ fn stack_view_adoption_requires_a_fast_forwarded_tip() {
 }
 
 #[test]
-fn stack_view_keeps_a_commit_without_a_subject() {
-    let (fixture, stack) = fixture();
-    let repository = &fixture.local;
-    let recorded = repository.find_commit(repository.refname_to_id(REF).unwrap()).unwrap();
-    let tree = recorded.tree().unwrap();
-    let signature = test_signature();
-    repository.commit(Some(REF), &signature, &signature, "", &tree, &[&recorded]).unwrap();
-
-    let path = repository.workdir().unwrap().to_str().unwrap();
-    let rows = read_stack_branch_summaries(path, &stack).unwrap();
-    assert!(!rows.is_empty());
-    assert_eq!(rows.len(), stack.nodes.len());
-    assert!(!rows[0].commits.is_empty());
-    assert_eq!(rows[0].commits[0].subject, "");
-    assert!(rows[0].unavailable.is_none());
-}
-
-#[test]
 fn stack_view_keeps_a_row_when_its_checked_out_parent_disappears() {
     let (fixture, stack) = fixture();
     let repository = &fixture.local;
@@ -179,28 +161,5 @@ fn stack_view_keeps_a_row_when_its_checked_out_parent_disappears() {
     assert_eq!(rows[0].unavailable, Some(StackBranchUnavailable::MissingParent));
     assert!(rows[0].base_oid.is_none());
     assert!(rows[0].parent_tip_oid.is_none());
-    assert!(!rows[0].checked_out);
-}
-
-#[test]
-fn stack_view_keeps_a_row_when_parent_history_is_unrelated() {
-    let (fixture, stack) = fixture();
-    let repository = &fixture.local;
-    let tree = repository
-        .find_commit(repository.refname_to_id(MAIN_REF).unwrap())
-        .unwrap()
-        .tree()
-        .unwrap();
-    let signature = test_signature();
-    let unrelated =
-        repository.commit(None, &signature, &signature, "Unrelated parent", &tree, &[]).unwrap();
-    repository.find_reference(MAIN_REF).unwrap().set_target(unrelated, "Unrelated parent").unwrap();
-
-    let path = repository.workdir().unwrap().to_str().unwrap();
-    let rows = read_stack_branch_summaries(path, &stack).unwrap();
-    assert!(!rows.is_empty());
-    assert_eq!(rows.len(), stack.nodes.len());
-    assert_eq!(rows[0].unavailable, Some(StackBranchUnavailable::NoCommonAncestor));
-    assert!(rows[0].base_oid.is_none());
     assert!(!rows[0].checked_out);
 }

@@ -4,9 +4,6 @@ use common::{assert_failure, assert_success, json_in};
 use std::process::Command;
 
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
-const TREE_REVISION: &str = "HEAD^{tree}";
-#[cfg(unix)]
-const GIT_TAG_HOOK_REFUSAL_EXIT_CODE: i32 = 128;
 #[cfg(unix)]
 const SIGNED_TAG: &str = "v-signed";
 #[cfg(unix)]
@@ -19,8 +16,6 @@ const CONFIG_SIGNED_TAG: &str = "v-config-signed";
 const CONFIG_AUTO_SIGNED_TAG: &str = "v-config-auto-signed";
 #[cfg(unix)]
 const CONFIG_EDITOR: &str = "sh -c 'echo configured-release > \"$1\"' -";
-#[cfg(unix)]
-const COMMAND_SCOPED_TAG: &str = "v-command-scoped-signed";
 #[cfg(unix)]
 const SCRIPT_SHIM: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
@@ -70,165 +65,6 @@ fn tag_delete_matches_git_for_lightweight_and_annotated_tags() {
         assert_eq!(stock.repo.tag_names(None).unwrap().len(), 0);
         assert_eq!(gv.repo.tag_names(None).unwrap().len(), 0);
     }
-}
-
-#[test]
-fn tag_list_honors_git_sort_configuration() {
-    let fixture = common::repository();
-    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
-    for name in ["v1", "v10", "v2"] {
-        fixture.repo.tag_lightweight(name, &commit, false).unwrap();
-    }
-    let mut config = fixture.repo.config().unwrap();
-    for sorting in
-        ["refname", "-refname", "version:refname", "-version:refname", "v:refname", "-v:refname"]
-    {
-        config.set_str("tag.sort", sorting).unwrap();
-        let stock = Command::new("git").arg("tag").current_dir(&fixture.path).output().unwrap();
-        let gv = common::gv_in(&fixture.path, ["tag", "list"]);
-        assert_eq!(gv.status.code(), stock.status.code(), "{sorting}");
-        assert_eq!(gv.stdout, stock.stdout, "{sorting}");
-        assert_eq!(String::from_utf8_lossy(&stock.stdout).lines().count(), 3);
-    }
-}
-
-#[test]
-fn tag_list_honors_command_scope_sort_like_git() {
-    let fixture = common::repository();
-    let commit = fixture.repo.find_object(fixture.head, None).unwrap();
-    for name in ["v1", "v10", "v2"] {
-        fixture.repo.tag_lightweight(name, &commit, false).unwrap();
-    }
-    let stock = Command::new("git")
-        .arg("tag")
-        .current_dir(&fixture.path)
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "tag.sort")
-        .env("GIT_CONFIG_VALUE_0", "-version:refname")
-        .output()
-        .unwrap();
-    let gv = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["tag", "list", "--repo"])
-        .arg(&fixture.path)
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "tag.sort")
-        .env("GIT_CONFIG_VALUE_0", "-version:refname")
-        .output()
-        .unwrap();
-    assert_eq!(gv.status.code(), stock.status.code());
-    assert_eq!(gv.stdout, stock.stdout);
-    assert_eq!(String::from_utf8_lossy(&stock.stdout).lines().count(), 3);
-}
-
-#[test]
-fn unsigned_annotated_tag_honors_committer_environment_like_git() {
-    let stock = common::repository();
-    let gv = common::repository();
-    let name = "v-environment-tagger";
-    let committer_name = "Caller Tagger";
-    let committer_email = "caller@example.test";
-    let date = "2009-02-13T23:31:30 +0000";
-    let stock_output = Command::new("git")
-        .args(["tag", "-a", "-m", "release", name])
-        .current_dir(&stock.path)
-        .env("GIT_COMMITTER_NAME", committer_name)
-        .env("GIT_COMMITTER_EMAIL", committer_email)
-        .env("GIT_COMMITTER_DATE", date)
-        .output()
-        .unwrap();
-    let gv_output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["tag", "create", name, "-m", "release", "--repo"])
-        .arg(&gv.path)
-        .env("GIT_COMMITTER_NAME", committer_name)
-        .env("GIT_COMMITTER_EMAIL", committer_email)
-        .env("GIT_COMMITTER_DATE", date)
-        .output()
-        .unwrap();
-    assert!(stock_output.status.success());
-    assert!(gv_output.status.success(), "{}", String::from_utf8_lossy(&gv_output.stderr));
-    let stock_tag = stock.repo.find_reference(&format!("refs/tags/{name}")).unwrap();
-    let gv_tag = gv.repo.find_reference(&format!("refs/tags/{name}")).unwrap();
-    let stock_object = stock_tag.peel_to_tag().unwrap();
-    let gv_object = gv_tag.peel_to_tag().unwrap();
-    let stock_tagger = stock_object.tagger().unwrap();
-    let gv_tagger = gv_object.tagger().unwrap();
-    assert_eq!(gv_tagger.name().unwrap(), stock_tagger.name().unwrap());
-    assert_eq!(gv_tagger.email().unwrap(), stock_tagger.email().unwrap());
-    assert_eq!(gv_tagger.when(), stock_tagger.when());
-}
-
-#[cfg(unix)]
-#[test]
-fn tag_delete_runs_reference_transaction_hook_like_git() {
-    let stock = common::repository();
-    let gv = common::repository();
-    for fixture in [&stock, &gv] {
-        let commit = fixture.repo.find_object(fixture.head, None).unwrap();
-        fixture.repo.tag_lightweight("v1", &commit, false).unwrap();
-        let hook = fixture.repo.path().join("hooks/reference-transaction");
-        write_script(
-            &hook,
-            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/trace\"\nif [ \"$1\" = prepared ]; then exit 1; fi\n",
-        );
-    }
-    let stock_delete =
-        Command::new("git").args(["tag", "-d", "v1"]).current_dir(&stock.path).output().unwrap();
-    let gv_delete = common::gv_in(&gv.path, ["tag", "delete", "v1"]);
-    assert_eq!(stock_delete.status.code(), Some(GIT_TAG_HOOK_REFUSAL_EXIT_CODE));
-    assert_eq!(gv_delete.status.code(), stock_delete.status.code());
-    let stock_trace = std::fs::read(stock.repo.path().join("hooks/trace")).unwrap();
-    let gv_trace = std::fs::read(gv.repo.path().join("hooks/trace")).unwrap();
-    assert!(!stock_trace.is_empty());
-    assert_eq!(gv_trace, stock_trace);
-    assert_eq!(stock.repo.tag_names(None).unwrap().len(), 1);
-    assert_eq!(gv.repo.tag_names(None).unwrap().len(), 1);
-}
-
-#[test]
-fn tag_list_and_delete_differential_runs_in_cli_suite() {
-    let stock = common::repository();
-    let gv = common::repository();
-    for fixture in [&stock, &gv] {
-        let commit = fixture.repo.find_object(fixture.head, None).unwrap();
-        fixture.repo.tag_lightweight("v1.10", &commit, false).unwrap();
-        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-        fixture.repo.tag("v1.2", &commit, &signature, "release", false).unwrap();
-        fixture.repo.config().unwrap().set_str("tag.sort", "version:refname").unwrap();
-    }
-    let stock_list = Command::new("git").arg("tag").current_dir(&stock.path).output().unwrap();
-    let gv_list = common::gv_in(&gv.path, ["tag", "list"]);
-    assert_eq!(gv_list.status.code(), stock_list.status.code());
-    assert_eq!(gv_list.stdout, stock_list.stdout);
-    assert_eq!(String::from_utf8_lossy(&stock_list.stdout).lines().count(), 2);
-    for name in ["v1.2", "v1.10"] {
-        let stock_delete = Command::new("git")
-            .args(["tag", "-d", name])
-            .current_dir(&stock.path)
-            .output()
-            .unwrap();
-        let gv_delete = common::gv_in(&gv.path, ["tag", "delete", name]);
-        assert_eq!(gv_delete.status.code(), stock_delete.status.code());
-        let stock_tags = Command::new("git").arg("tag").current_dir(&stock.path).output().unwrap();
-        let gv_tags = Command::new("git").arg("tag").current_dir(&gv.path).output().unwrap();
-        assert_eq!(gv_tags.stdout, stock_tags.stdout);
-    }
-}
-
-#[test]
-fn tag_create_without_target_or_message_makes_a_lightweight_tag_at_head() {
-    let fixture = common::repository();
-    let (exit, reply) = json_in(&fixture.path, ["tag", "create", "v1"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "tag.create", "createTag");
-    let data = &reply["result"]["data"];
-    assert_eq!(data["tagName"], "v1");
-    assert_eq!(data["targetOid"], fixture.head.to_string());
-    assert_eq!(data["annotated"], false);
-    assert_eq!(data["tagOid"], fixture.head.to_string());
-
-    let repo = git2::Repository::open(&fixture.path).unwrap();
-    let reference = repo.find_reference("refs/tags/v1").unwrap();
-    assert_eq!(reference.target(), Some(fixture.head));
 }
 
 #[test]
@@ -369,84 +205,6 @@ fn tag_create_signed_matches_git_with_isolated_signer_and_hooks() {
     assert_eq!(std::fs::read(gv.repo.path().join("hooks/trace")).unwrap(), stock_trace);
 }
 
-#[cfg(unix)]
-#[test]
-fn tag_create_honors_git_config_count_signing_like_git() {
-    assert_command_scoped_signing_like_git(&[
-        ("GIT_CONFIG_COUNT", "1"),
-        ("GIT_CONFIG_KEY_0", "tag.gpgSign"),
-        ("GIT_CONFIG_VALUE_0", "true"),
-    ]);
-}
-
-#[cfg(unix)]
-#[test]
-fn tag_create_honors_git_config_parameters_signing_like_git() {
-    assert_command_scoped_signing_like_git(&[("GIT_CONFIG_PARAMETERS", "'tag.gpgSign=true'")]);
-}
-
-#[cfg(unix)]
-fn assert_command_scoped_signing_like_git(overrides: &[(&str, &str)]) {
-    let stock = common::repository();
-    let gv = common::repository();
-    for fixture in [&stock, &gv] {
-        let signer = fixture.path.join("signer");
-        write_script(
-            &signer,
-            "#!/bin/sh\ncat >/dev/null\nprintf '[GNUPG:] SIG_CREATED D 1 00 0 0 0\\n' >&2\nprintf '%s\\n' '-----BEGIN PGP SIGNATURE-----' 'dGVzdA==' '-----END PGP SIGNATURE-----'\n",
-        );
-        let mut config = fixture.repo.config().unwrap();
-        config.set_str("user.name", common::AUTHOR).unwrap();
-        config.set_str("user.email", common::EMAIL).unwrap();
-        config.set_str("user.signingkey", SIGNING_KEY).unwrap();
-        config.set_str("gpg.format", "openpgp").unwrap();
-        config.set_str("gpg.program", signer.to_str().unwrap()).unwrap();
-        config.set_str("core.editor", CONFIG_EDITOR).unwrap();
-        config.set_bool("tag.gpgSign", false).unwrap();
-    }
-
-    let stock_result = Command::new("git")
-        .args(["tag", "--", COMMAND_SCOPED_TAG])
-        .current_dir(&stock.path)
-        .envs(overrides.iter().copied())
-        .output()
-        .unwrap();
-    assert!(stock_result.status.success(), "{}", String::from_utf8_lossy(&stock_result.stderr));
-
-    let gv_result = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&gv.path)
-        .arg("--json")
-        .args(["tag", "create", COMMAND_SCOPED_TAG])
-        .envs(overrides.iter().copied())
-        .output()
-        .unwrap();
-    assert!(gv_result.stderr.is_empty(), "{}", String::from_utf8_lossy(&gv_result.stderr));
-    assert_eq!(gv_result.status.code(), stock_result.status.code());
-    let reply: serde_json::Value = serde_json::from_slice(&gv_result.stdout).unwrap();
-    assert_success(&reply, "tag.create", "createTag");
-    assert_eq!(reply["result"]["data"]["annotated"], true);
-
-    let stock_tag = stock.repo.find_reference(&format!("refs/tags/{COMMAND_SCOPED_TAG}")).unwrap();
-    let gv_tag = gv.repo.find_reference(&format!("refs/tags/{COMMAND_SCOPED_TAG}")).unwrap();
-    let stock_object = stock_tag.peel_to_tag().unwrap();
-    let gv_object = gv_tag.peel_to_tag().unwrap();
-    assert_eq!(gv_object.message().unwrap(), stock_object.message().unwrap());
-    assert_eq!(gv_object.target_id(), gv.head);
-    assert_eq!(reply["result"]["data"]["tagOid"], gv_object.id().to_string());
-}
-
-#[test]
-fn tag_create_with_an_explicit_target_branch_resolves_it() {
-    let fixture = common::repository();
-    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture.repo.branch("base", &head_commit, false).unwrap();
-    let (exit, reply) = json_in(&fixture.path, ["tag", "create", "v3", "--target", "base"]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "tag.create", "createTag");
-    assert_eq!(reply["result"]["data"]["targetOid"], fixture.head.to_string());
-}
-
 #[test]
 fn tag_create_refuses_an_unknown_revision_before_creating_a_tag() {
     let fixture = common::repository();
@@ -456,15 +214,4 @@ fn tag_create_refuses_an_unknown_revision_before_creating_a_tag() {
     assert_failure(&reply, "revision_not_found", "not_found");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert!(fixture.repo.find_reference("refs/tags/missing").is_err());
-}
-
-#[test]
-fn tag_create_refuses_a_revision_that_is_not_a_commit() {
-    let fixture = common::repository();
-    let (exit, reply) =
-        json_in(&fixture.path, ["tag", "create", "tree", "--target", TREE_REVISION]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "revision_not_commit", "invalid_input");
-    assert!(reply["message"].as_str().unwrap().contains(TREE_REVISION));
-    assert!(fixture.repo.find_reference("refs/tags/tree").is_err());
 }

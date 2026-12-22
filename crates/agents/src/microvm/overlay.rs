@@ -648,16 +648,7 @@ pub(crate) fn allocate_scratch(
     bytes: u64,
     stage: MicroVmStage,
 ) -> Result<ScratchAllocation> {
-    allocate_scratch_with(file, bytes, stage, reserve_scratch)
-}
-
-fn allocate_scratch_with(
-    file: &File,
-    bytes: u64,
-    stage: MicroVmStage,
-    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
-) -> Result<ScratchAllocation> {
-    match materialize_scratch(file, bytes, stage, reserve)? {
+    match materialize_scratch(file, bytes, stage)? {
         ScratchReservation::Reserved => Ok(ScratchAllocation::reserved()),
         ScratchReservation::Unreserved { headroom } => account_unreserved(bytes, headroom, stage),
     }
@@ -668,15 +659,10 @@ pub(crate) fn materialize_scratch_unaccounted(
     bytes: u64,
     stage: MicroVmStage,
 ) -> Result<()> {
-    materialize_scratch(file, bytes, stage, reserve_scratch).map(drop)
+    materialize_scratch(file, bytes, stage).map(drop)
 }
 
-fn materialize_scratch(
-    file: &File,
-    bytes: u64,
-    stage: MicroVmStage,
-    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
-) -> Result<ScratchReservation> {
+fn materialize_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<ScratchReservation> {
     let insufficient = || refused(stage, MicroVmRefusal::DiskLimit);
     let original = file.metadata().map_err(|_| insufficient())?;
     if !original.is_file()
@@ -686,18 +672,8 @@ fn materialize_scratch(
     {
         return Err(insufficient());
     }
-    reserve(file, bytes, stage)?;
+    reserve_scratch(file, bytes, stage)?;
     ensure_scratch_allocation(file, bytes, stage)
-}
-
-#[cfg(feature = "test-support")]
-pub fn allocate_scratch_with_reservation_for_test(
-    file: &File,
-    bytes: u64,
-    stage: MicroVmStage,
-    reserve: impl FnOnce(&File, u64, MicroVmStage) -> Result<()>,
-) -> Result<ScratchAllocation> {
-    allocate_scratch_with(file, bytes, stage, reserve)
 }
 
 fn reserve_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
@@ -772,15 +748,6 @@ fn ensure_scratch_allocation(
     filesystem_headroom(file, bytes, stage)?
         .map(|headroom| ScratchReservation::Unreserved { headroom })
         .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))
-}
-
-#[cfg(feature = "test-support")]
-pub fn ensure_scratch_allocation_for_test(
-    file: &File,
-    bytes: u64,
-    stage: MicroVmStage,
-) -> Result<ScratchReservation> {
-    ensure_scratch_allocation(file, bytes, stage)
 }
 
 fn discard_directory(

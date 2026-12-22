@@ -1,12 +1,10 @@
-use std::sync::Arc;
-
 use shared_errors::Result;
 
 use super::{
     Job, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT, WRITER_LANE_COUNT, WorkerState,
     contain_job_panic,
 };
-use crate::sql::job_budget::{JobBudgetLog, JobKind};
+use crate::sql::job_budget::{JobKind, measure_job};
 use crate::sql::lane_queue::LaneQueue;
 
 pub(super) type WriterQueue = LaneQueue<WriterJob, WRITER_LANE_COUNT>;
@@ -49,7 +47,6 @@ pub(super) fn batched_job<T, F, S>(
     kind: JobKind,
     operation: &'static str,
     payload_bytes: usize,
-    budget_log: Arc<JobBudgetLog>,
     work: F,
     respond: S,
 ) -> WriterJob
@@ -61,7 +58,7 @@ where
     WriterJob::Batched(BatchedJob {
         payload_bytes,
         run: Box::new(move || {
-            respond(budget_log.measure(kind, operation, || contain_job_panic(work)));
+            respond(measure_job(kind, operation, || contain_job_panic(work)));
         }),
     })
 }

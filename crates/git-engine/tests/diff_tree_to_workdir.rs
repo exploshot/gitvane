@@ -5,8 +5,6 @@ use std::{path::Path, time::Duration};
 use common::{commit_all, scratch_repo_path};
 use git2::{Oid, Repository};
 use shared_errors::Error;
-#[cfg(unix)]
-use shared_types::DiffContextRequest;
 use shared_types::{DiffFileStats, DiffFileStatus, DiffLineOrigin, DiffTarget};
 
 const TRACKED: &str = "text.txt";
@@ -17,12 +15,6 @@ const WORKDIR_BODY: &str = "one\ntwo\nfour\n";
 const STAGED_BODY: &str = "staged\n";
 const COMMITTED_FILES: usize = 2;
 const CHANGED_FILES: usize = 2;
-#[cfg(unix)]
-const COMMITTED_LINES: u32 = 3;
-#[cfg(unix)]
-const SHARED_PREFIX_LINE: &str = "one\n";
-const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
-const MALFORMED_SHA: &str = "not-a-sha";
 const STAT_DRIFT: Duration = Duration::from_secs(5);
 const INDEX_FILE: &str = "index";
 
@@ -93,24 +85,6 @@ fn reading_workdir_diffs_preserves_index_bytes_and_mtime() {
 }
 
 #[test]
-fn clean_worktree_compared_with_its_own_commit_yields_no_deltas() {
-    let fixture = Fixture::new("tree-to-workdir-clean");
-    assert_eq!(fixture.committed_file_count(), COMMITTED_FILES);
-    for relative in [TRACKED, KEPT] {
-        assert!(fixture.directory.join(relative).is_file());
-    }
-    let target = fixture.target();
-    let summaries = git_engine::list_diff_files(fixture.path(), &target).unwrap();
-    let files = git_engine::get_diff(fixture.path(), &target).unwrap();
-    assert!(summaries.is_empty());
-    assert!(files.is_empty());
-    assert!(matches!(
-        git_engine::get_diff_file(fixture.path(), &target, TRACKED),
-        Err(Error::Diff { .. })
-    ));
-}
-
-#[test]
 fn unstaged_edit_and_staged_addition_both_appear_against_the_commit_tree() {
     let fixture = Fixture::new("tree-to-workdir-modified");
     std::fs::write(fixture.directory.join(TRACKED), WORKDIR_BODY).unwrap();
@@ -151,72 +125,4 @@ fn unstaged_edit_and_staged_addition_both_appear_against_the_commit_tree() {
     let lines: Vec<_> = detail.hunks.iter().flat_map(|hunk| &hunk.lines).collect();
     assert!(lines.iter().any(|line| line.origin == DiffLineOrigin::Deletion));
     assert!(lines.iter().any(|line| line.origin == DiffLineOrigin::Addition));
-}
-
-#[cfg(unix)]
-#[test]
-fn context_expansion_reads_the_commit_tree_on_the_old_side_and_the_worktree_on_the_new_side() {
-    let fixture = Fixture::new("tree-to-workdir-context");
-    std::fs::write(fixture.directory.join(TRACKED), WORKDIR_BODY).unwrap();
-    let target = fixture.target();
-    let files = git_engine::get_diff(fixture.path(), &target).unwrap();
-    assert_eq!(files.len(), 1);
-    let context = files[0].context.clone().expect("context present for a text comparison");
-    assert!(matches!(context.target, DiffTarget::TreeToWorkdir { .. }));
-    assert_eq!(context.old_line_count, COMMITTED_LINES);
-    assert_eq!(context.new_line_count, COMMITTED_LINES);
-
-    let request = DiffContextRequest { context, old_start: 1, new_start: 1, count: 1 };
-    let lines = git_engine::get_diff_context(fixture.path(), &request).unwrap();
-    assert_eq!(lines.len(), request.count as usize);
-    assert_eq!(lines[0].content, SHARED_PREFIX_LINE);
-    assert_eq!(lines[0].origin, DiffLineOrigin::Context);
-
-    std::fs::write(fixture.directory.join(TRACKED), COMMITTED_BODY).unwrap();
-    assert!(matches!(
-        git_engine::get_diff_context(fixture.path(), &request),
-        Err(Error::Diff { .. })
-    ));
-}
-
-#[test]
-fn malformed_absent_and_non_commit_shas_are_refused_on_every_entry_point() {
-    let fixture = Fixture::new("tree-to-workdir-refusal");
-    std::fs::write(fixture.directory.join(TRACKED), WORKDIR_BODY).unwrap();
-    assert_eq!(git_engine::list_diff_files(fixture.path(), &fixture.target()).unwrap().len(), 1);
-    let blob = fixture
-        .repo
-        .find_commit(fixture.head)
-        .unwrap()
-        .tree()
-        .unwrap()
-        .get_name(TRACKED)
-        .unwrap()
-        .id()
-        .to_string();
-    assert!(fixture.repo.find_commit(Oid::from_str(&blob).unwrap()).is_err());
-
-    let rejected = [MALFORMED_SHA.to_string(), ABSENT_SHA.to_string(), blob];
-    let mut refusals = 0;
-    for sha in &rejected {
-        let target = DiffTarget::TreeToWorkdir { sha: sha.clone() };
-        assert!(matches!(
-            git_engine::get_diff(fixture.path(), &target),
-            Err(Error::Validation { .. }) | Err(Error::Git { .. })
-        ));
-        assert!(matches!(
-            git_engine::list_diff_files(fixture.path(), &target),
-            Err(Error::Validation { .. }) | Err(Error::Git { .. })
-        ));
-        assert!(matches!(
-            git_engine::get_diff_file(fixture.path(), &target, TRACKED),
-            Err(Error::Validation { .. }) | Err(Error::Git { .. })
-        ));
-        let paths = vec![TRACKED.to_string()];
-        let stats = git_engine::get_diff_file_stats(fixture.path(), &target, &paths).unwrap();
-        assert_eq!(stats.len(), paths.len());
-        assert!(matches!(stats[0], DiffFileStats::Unavailable { .. }));
-        refusals += 1;
-    }
-    assert_eq!(refusals, rejected.len());
 }

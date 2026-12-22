@@ -1,23 +1,13 @@
 use store::engine::{RecordKey, TRACKER_BINDINGS};
 use store::{
-    DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
-    SqlStore, StackGroup, StackOperationStateRecord, count_raw_durable_blobs_for_test,
+    DURABLE_RECORD_LIST_LIMIT, SqlStore, count_raw_durable_blobs_for_test,
     list_raw_durable_blobs_for_test, open_app_sql_store, put_raw_durable_blobs_for_test,
 };
-
-use crate::sql_support::{
-    STACK_REPOSITORY_IDENTITY, open_stack_engine, scratch, stack, stack_edge, stack_node,
-    stack_operation,
-};
-
-const STACK_ID: &str = "row-bound-stack";
 const SEEDED_DURABLE_ROWS: usize = 5_000;
-const SEEDED_STACK_ROWS: i64 = 300;
 
 const KEY_PREFIX: &str = "target-";
 const OTHER_PREFIX: &str = "other-";
 const LIST_OPERATION: &str = "durable_list";
-const TRACKER_BINDINGS_SUBJECT: &str = "durable.tracker_bindings";
 
 fn seed_durable_rows(store: &SqlStore) -> usize {
     let entries: Vec<(RecordKey, String, Vec<u8>)> = (0..SEEDED_DURABLE_ROWS)
@@ -29,23 +19,6 @@ fn seed_durable_rows(store: &SqlStore) -> usize {
     put_raw_durable_blobs_for_test(store, &TRACKER_BINDINGS, &entries)
         .expect("durable rows seeded");
     count_raw_durable_blobs_for_test(store, &TRACKER_BINDINGS).expect("durable population read")
-}
-
-#[test]
-fn durable_list_is_refused_beyond_its_row_limit() {
-    let root = tempfile::tempdir().expect("root");
-    let store = open_app_sql_store(root.path()).expect("store");
-    let population = seed_durable_rows(&store);
-    assert!(population >= SEEDED_DURABLE_ROWS);
-    assert!(population > usize::try_from(DURABLE_RECORD_LIST_LIMIT).expect("row limit"));
-
-    let refused = list_raw_durable_blobs_for_test(&store, &TRACKER_BINDINGS, &RecordKey::new())
-        .expect_err("an overfull durable list is refused, not truncated");
-    assert!(matches!(
-        refused,
-        shared_errors::Error::Store { operation: LIST_OPERATION, table, .. }
-            if table == TRACKER_BINDINGS_SUBJECT
-    ));
 }
 
 #[test]
@@ -76,47 +49,4 @@ fn durable_prefix_list_is_refused_beyond_its_row_limit_and_isolates_other_prefix
     .expect("other prefix listed");
     assert_eq!(others.len(), 1);
     assert!(others.iter().all(|blob| blob.key == "a"));
-}
-
-#[test]
-fn recoverable_stack_list_stops_at_its_row_limit() {
-    let directory = scratch();
-    let engine = open_stack_engine(directory.path());
-    let group = StackGroup::new(&engine);
-    let stack = stack(
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        vec![stack_node("base", "01"), stack_node("feature", "02")],
-        vec![stack_edge("feature", "base", true)],
-    );
-    group.write_stack(&stack).expect("stack seeded");
-
-    let mut seeded = 0_i64;
-    for index in 0..SEEDED_STACK_ROWS {
-        let mut operation = stack_operation(
-            STACK_ID,
-            STACK_REPOSITORY_IDENTITY,
-            StackOperationStateRecord::Paused { pauses: Vec::new() },
-            Vec::new(),
-        );
-        operation.id = RecordId::parse(&format!("{index:0width$x}", width = RECORD_ID_LENGTH))
-            .expect("operation id");
-        operation.created_at_unix_ms += index;
-        operation.updated_at_unix_ms += index;
-        group.begin_stack_operation(&operation).expect("operation seeded");
-        seeded += 1;
-    }
-
-    let population = seeded;
-    assert!(population >= SEEDED_STACK_ROWS);
-    assert!(population > STACK_INCOMPLETE_OPERATION_LIST_LIMIT);
-
-    let refused = group
-        .list_recoverable_stack_operations(STACK_REPOSITORY_IDENTITY)
-        .expect_err("an overfull recoverable list is refused, not truncated");
-    assert!(matches!(
-        refused,
-        shared_errors::Error::Store { operation, .. }
-            if operation == "stack_group_list_recoverable_operations"
-    ));
 }

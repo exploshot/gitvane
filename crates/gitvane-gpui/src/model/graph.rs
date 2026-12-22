@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::Path;
@@ -194,7 +194,6 @@ pub struct ViewReconcile {
 pub struct GraphModel {
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
-    matched: Cell<usize>,
     row_cache: RefCell<HashMap<String, Rc<CommitRowView>>>,
     window_cache: RefCell<Option<CachedWindow>>,
     rows: GraphRows,
@@ -297,10 +296,6 @@ impl GraphModel {
 
     pub fn in_flight(&self) -> bool {
         self.loading || self.staged.is_some()
-    }
-
-    pub fn take_work(&self) -> usize {
-        self.rows.take_scanned() + self.matched.take()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -729,7 +724,6 @@ impl GraphModel {
         };
         let tail: Vec<usize> = (entry.end..end).filter_map(matches).collect();
         let head: Vec<usize> = (origin..entry.first).filter_map(matches).collect();
-        self.matched.set(self.matched.get() + (end - entry.end) + (entry.first - origin));
         let indices = Rc::make_mut(&mut entry.indices);
         indices.extend(tail);
         for absolute in head.into_iter().rev() {

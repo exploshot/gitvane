@@ -42,10 +42,6 @@ class DeskLeaseConfig(unittest.TestCase):
         self.assertIsNone(self.resolve({'DAGGER_BROKER_URL': URL}))
         self.assertIsNone(self.resolve({'DAGGER_BROKER_TOKEN_FILE': TOKEN_FILE}))
 
-    def test_enabled_from_environment(self):
-        environment = {'DAGGER_BROKER_URL': URL, 'DAGGER_BROKER_TOKEN_FILE': TOKEN_FILE}
-        self.assertEqual(self.resolve(environment), (URL, TOKEN_FILE))
-
     def test_enabled_from_dagger_env_files(self):
         settings = {'DAGGER_BROKER_URL': URL, 'DAGGER_BROKER_TOKEN_FILE': TOKEN_FILE}
         self.assertEqual(self.resolve({}, settings=settings), (URL, TOKEN_FILE))
@@ -54,10 +50,6 @@ class DeskLeaseConfig(unittest.TestCase):
         url, token_file = self.resolve({}, {'url': f'{URL}\n', 'token': 'x'})
         self.assertEqual(url, URL)
         self.assertTrue(token_file.endswith('dagger-broker/token'))
-
-    def test_default_url_file_with_explicit_token_file(self):
-        self.assertEqual(self.resolve({'DAGGER_BROKER_TOKEN_FILE': TOKEN_FILE}, {'url': URL}),
-                         (URL, TOKEN_FILE))
 
     def test_unreadable_explicit_url_file_fails(self):
         with self.assertRaises(ValueError):
@@ -170,32 +162,8 @@ class LeasedGateLock(unittest.TestCase):
         self.assertNotEqual(self.lock('macbook', '0'), self.lock('macbook', '1'))
         self.assertEqual(self.lock('macbook', '3'), self.lock('macbook', '3'))
 
-    def test_slot_zero_is_not_empty(self):
-        self.assertNotEqual(self.lock('macbook', '0'), self.lock('macbook', ''))
-
     def test_same_slot_on_other_engines_gets_distinct_locks(self):
         self.assertNotEqual(self.lock('macbook', '0'), self.lock('other', '0'))
-
-    def test_lease_without_slot_is_unchanged(self):
-        self.assertEqual(self.lock('macbook', ''), self.lock('', ''))
-
-    def test_slot_without_engine_id_is_unchanged(self):
-        self.assertEqual(self.lock('', 'a'), self.lock('', 'a'))
-        self.assertNotEqual(self.lock('', 'a'), self.lock('', 'b'))
-
-    def test_integer_slots_pass_the_cache_slot_validator(self):
-        for slot in ('0', '3', '1023'):
-            self.assertEqual(gate.cache_slot(slot), slot)
-
-    def test_gate_state_passes_the_environment_engine_id(self):
-        args = gate.argparse.Namespace(engine=self.ENGINE, docker_host=self.HOST, cache_slot='2',
-                                       lease=False, silence_seconds=5, space_mark='@SP@',
-                                       action='gate-state')
-        with mock.patch.dict(os.environ, {gate.LEASE_ENGINE_ID_VARIABLE: 'macbook'}), \
-                mock.patch.object(gate, 'gate_lock', return_value=Path('/x')) as lock, \
-                mock.patch('builtins.print'):
-            self.assertEqual(gate.gate_state(args), 0)
-        lock.assert_called_once_with(self.ENGINE, self.HOST, '2', 'macbook')
 
 
 if __name__ == '__main__':

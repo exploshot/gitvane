@@ -580,38 +580,9 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture {
-            stderr_tail: None,
-            diagnostic_signal: None,
-            #[cfg(feature = "test-support")]
-            diagnostic_gate: None,
-        },
+        OutputCapture { stderr_tail: None, diagnostic_signal: None },
     )
     .await
-}
-
-#[cfg(feature = "test-support")]
-pub async fn validate_runner_output_with_stop_for_test(
-    run_id: AgentRunId,
-    stream: &mut RunnerOutputStream,
-    stop_output: &AtomicBool,
-    stop_output_notify: &Notify,
-) -> Result<AgentRunOutput> {
-    validate_runner_output_until_stop(
-        run_id,
-        stream,
-        false,
-        false,
-        None,
-        OutputStopSignals {
-            stop: Some((stop_output, stop_output_notify)),
-            await_on_interruption: false,
-            pending_inbox_failure: None,
-        },
-        OutputCapture { stderr_tail: None, diagnostic_signal: None, diagnostic_gate: None },
-    )
-    .await
-    .and_then(|(output, _, _, _)| output)
 }
 
 #[cfg(feature = "test-support")]
@@ -627,11 +598,7 @@ pub async fn validate_runner_output_with_stderr_for_test(
         false,
         None,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        OutputCapture {
-            stderr_tail: Some(&stderr_tail),
-            diagnostic_signal: None,
-            diagnostic_gate: None,
-        },
+        OutputCapture { stderr_tail: Some(&stderr_tail), diagnostic_signal: None },
     )
     .await?;
     Ok((output?, bounded_cli_stderr_tail(&stderr_tail.into_inner())?))
@@ -646,8 +613,6 @@ pub(super) struct OutputStopSignals<'a> {
 pub(super) struct OutputCapture<'a> {
     pub(super) stderr_tail: Option<&'a AsyncMutex<Vec<u8>>>,
     pub(super) diagnostic_signal: Option<&'a McpHostExitSignal>,
-    #[cfg(feature = "test-support")]
-    pub(super) diagnostic_gate: Option<&'a RunGate>,
 }
 
 pub(super) async fn validate_runner_output_until_stop(
@@ -675,8 +640,6 @@ pub(super) async fn validate_runner_output_until_stop(
     let mut cli_records = CliRecordBuffer::new();
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
-    #[cfg(feature = "test-support")]
-    let mut diagnostic_gate_pending = capture.diagnostic_gate;
     let mut interrupted = false;
     let terminal = loop {
         let next = if let Some((stop_flag, stop_notify)) = stop_output {
@@ -759,11 +722,6 @@ pub(super) async fn validate_runner_output_until_stop(
                         {
                             *signal.diagnostic.lock().await = Some(diagnostic);
                             signal.diagnostic_notify.notify_waiters();
-                            #[cfg(feature = "test-support")]
-                            if let Some(gate) = diagnostic_gate_pending.take() {
-                                gate.reached.notify_one();
-                                gate.release.notified().await;
-                            }
                         }
                     }
                     if diagnostic_lines.len() > MAX_AGENT_RUN_TEXT_BYTES {

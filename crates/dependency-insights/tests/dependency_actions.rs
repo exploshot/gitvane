@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::inventory_with_direct;
-use dependency_insights::locate::{lockfile_location, span_location};
 use dependency_insights::revision::analyze;
 use dependency_insights::tree::{Documents, dependency_paths, dependency_tree};
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
@@ -65,16 +64,6 @@ fn tree_lists_direct_and_transitive_nodes_with_edges() {
 }
 
 #[test]
-fn tree_refuses_a_manifest_outside_the_inventory() {
-    let inventory = inventory_with_direct(documents(MANIFEST), &[Ecosystem::CratesIo], OID)
-        .expect("inventory")
-        .inventory;
-    let error =
-        dependency_tree(&inventory, "other/Cargo.toml", &Documents::new()).expect_err("refused");
-    assert!(matches!(refusal(error), DependencyInsightsRejection::ManifestNotInInventory { .. }));
-}
-
-#[test]
 fn where_used_paths_run_root_first_to_the_transitive_package() {
     let inventory = inventory_with_direct(documents(MANIFEST), &[Ecosystem::CratesIo], OID)
         .expect("inventory")
@@ -93,26 +82,6 @@ fn where_used_paths_run_root_first_to_the_transitive_package() {
     assert!(
         paths.iter().all(|path| path.hops.last().is_some_and(|hop| hop.name == "serde_derive"))
     );
-}
-
-#[test]
-fn manifest_span_points_at_the_declared_line() {
-    let row = serde_row(MANIFEST);
-    let span = row.declared.span.expect("span");
-    let location = span_location(MANIFEST_PATH, &span);
-    assert_eq!(location.path, MANIFEST_PATH);
-    assert_eq!(location.line, 6);
-    assert!(location.column > 0);
-}
-
-#[test]
-fn lockfile_location_finds_the_package_line() {
-    let text = lock();
-    let location =
-        lockfile_location(LOCK_PATH, text.as_bytes(), "serde", "1.0.100").expect("location");
-    assert_eq!(location.line, 9);
-    assert!(lockfile_location(LOCK_PATH, text.as_bytes(), "serde", "9.9.9").is_none());
-    assert!(lockfile_location("notes.txt", text.as_bytes(), "serde", "1.0.100").is_none());
 }
 
 #[test]

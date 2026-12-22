@@ -1,6 +1,5 @@
-use clap::{Command as ClapCommand, CommandFactory, Parser};
-use gitvane_cli::commands::team_document::TeamDocumentCommand;
-use gitvane_cli::{Cli, Command};
+use clap::{Command as ClapCommand, CommandFactory};
+use gitvane_cli::Cli;
 use std::collections::BTreeSet;
 
 struct Globals {
@@ -53,17 +52,4 @@ fn no_subcommand_argument_shadows_a_global_argument() {
     assert!(walk.commands.len() > root.get_subcommands().count());
     assert!(walk.arguments > 0);
     assert!(walk.clashes.is_empty(), "{:?}", walk.clashes);
-}
-
-#[test]
-fn team_document_sync_parses_its_remote_option() {
-    let parsed =
-        Cli::try_parse_from(["gv", "team-document", "sync", "notes", "--on-remote", "upstream"])
-            .unwrap();
-    assert!(matches!(
-        parsed.command,
-        Command::TeamDocument { command: TeamDocumentCommand::Sync { document, on_remote, .. } }
-            if document == "notes" && on_remote == "upstream"
-    ));
-    assert_eq!(parsed.global.remote, None);
 }

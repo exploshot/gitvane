@@ -62,8 +62,6 @@ mod daemon_token;
 mod diff;
 #[path = "../diff_git_parity.rs"]
 mod diff_git_parity;
-#[path = "../diff_layout_settings.rs"]
-mod diff_layout_settings;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
 #[path = "../fetch.rs"]
@@ -74,8 +72,6 @@ mod file_inspection;
 mod file_open_reveal;
 #[path = "../flow.rs"]
 mod flow;
-#[path = "../forge_clone_arguments.rs"]
-mod forge_clone_arguments;
 #[path = "../git_editing.rs"]
 mod git_editing;
 #[path = "../global_args.rs"]
@@ -84,8 +80,6 @@ mod global_args;
 mod graph;
 #[path = "../grep.rs"]
 mod grep;
-#[path = "../help.rs"]
-mod help;
 #[path = "../history.rs"]
 mod history;
 #[path = "../init.rs"]
@@ -100,8 +94,6 @@ mod jira_commands;
 mod job;
 #[path = "../job_remote.rs"]
 mod job_remote;
-#[path = "../json_payload.rs"]
-mod json_payload;
 #[path = "../lease.rs"]
 mod lease;
 #[path = "../lease_repair.rs"]
@@ -159,8 +151,6 @@ mod refs;
 mod release_lease;
 #[path = "../remote.rs"]
 mod remote;
-#[path = "../remote_invalidation.rs"]
-mod remote_invalidation;
 #[path = "../remote_repository_open.rs"]
 mod remote_repository_open;
 #[path = "../remote_repository_settings.rs"]
@@ -185,8 +175,6 @@ mod stack;
 mod stack_recovery;
 #[path = "../stage.rs"]
 mod stage;
-#[path = "../stage_differential.rs"]
-mod stage_differential;
 #[path = "../stage_exact.rs"]
 mod stage_exact;
 #[path = "../stash.rs"]

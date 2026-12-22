@@ -127,7 +127,6 @@ pub const ISSUES_CACHED: &str = "Showing local issues";
 pub const ISSUES_CACHE_READ_FAILED: &str = "Could not read local issues";
 pub const ISSUES_MARK_FAILED: &str = "Could not save local triage mark";
 pub const ISSUES_SHORTCUT_HINT: &str = "\u{2191}/\u{2193} select \u{b7} Enter details    Space Triage & advance    U Unmark    H Hide triaged    R Refresh";
-pub const ISSUE_NO_PRIORITY: &str = "No priority";
 pub const ISSUE_ACTION_BUSY: &str = "Another issue action is still running";
 pub const ISSUE_STATUS_LOADING: &str = "Loading statuses";
 pub const ISSUE_STATUS_EMPTY: &str = "No status changes available";

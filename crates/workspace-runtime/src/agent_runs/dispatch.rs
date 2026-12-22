@@ -112,17 +112,6 @@ impl RunServices {
             Err(error) => return Err(error),
         };
         drop(permit);
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.before_launch
-            && let Some(gate) = gate.lock().await.take()
-        {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
-        #[cfg(feature = "test-support")]
-        if self.fail_before_launch {
-            return Err(persistence());
-        }
         let started = Box::pin(self.start_prepared(
             Arc::clone(&lifecycle),
             prepared.clone(),
@@ -419,8 +408,6 @@ impl RunServices {
                 let diagnostic_signal = Arc::clone(&mcp_host_exit);
                 #[cfg(feature = "test-support")]
                 let output_before_finish = self.output_before_finish.clone();
-                #[cfg(feature = "test-support")]
-                let output_after_diagnostic = self.output_after_diagnostic.clone();
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
@@ -438,8 +425,6 @@ impl RunServices {
                             OutputCapture {
                                 stderr_tail: Some(slot.stderr_tail.as_ref()),
                                 diagnostic_signal: Some(&diagnostic_signal),
-                                #[cfg(feature = "test-support")]
-                                diagnostic_gate: output_after_diagnostic.as_deref(),
                             },
                         )
                         .await
@@ -749,11 +734,6 @@ impl RunServices {
                             }
                             return;
                         };
-                        #[cfg(feature = "test-support")]
-                        if let Some(gate) = &services.before_limit_pool {
-                            gate.reached.notify_one();
-                            gate.release.notified().await;
-                        }
                         let admission = match lease.limited(package, &signal) {
                             Ok(admission) => admission,
                             Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {
@@ -950,11 +930,6 @@ impl RunServices {
                         && terminal_result.is_ok()
                         && terminal_signal.is_none()
                     {
-                        #[cfg(feature = "test-support")]
-                        if let Some(gate) = &services.terminal_before_session {
-                            gate.reached.notify_one();
-                            gate.release.notified().await;
-                        }
                         terminal_slot
                             .session
                             .lock()
@@ -1380,29 +1355,18 @@ impl RunServices {
             .to_str()
             .ok_or_else(|| run_error(AgentRunError::EnvironmentRepositoryUnavailable))?;
         let head = git_engine::get_repository_status(worktree_path)?.head_sha;
-        #[cfg(feature = "test-support")]
-        let override_plan = self.environment_plan_override.as_ref();
-        #[cfg(not(feature = "test-support"))]
-        let override_plan: Option<&(
-            crate::agent_environment::AgentEnvironmentPlan,
-            PathBuf,
-        )> = None;
-        let data_dir = match override_plan {
-            Some((_, path)) => path.clone(),
-            None => self
-                .history_root
-                .clone()
-                .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?,
-        };
-        let plan = match (head.as_deref(), override_plan) {
-            (Some(_), Some((plan, _))) => Some(plan.clone()),
-            (Some(head), None) => runtime_environment_plan(
+        let data_dir = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        let plan = match head.as_deref() {
+            Some(head) => runtime_environment_plan(
                 worktree_path,
                 head,
                 &prepared.run.repository_id,
                 &data_dir,
             )?,
-            (None, _) => None,
+            None => None,
         };
         let environment = plan
             .map(|plan| -> Result<AgentEnvironmentRun> {

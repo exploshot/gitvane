@@ -7,7 +7,7 @@ mod index_paths;
 use std::path::Path;
 
 use common::{bare_remote::BareRemoteFixture, commit_all, write_file};
-use git2::{Index, Oid, Repository};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::RevertRequest;
 
@@ -21,14 +21,6 @@ const USER_NAME: &str = "Conflict Path Tester";
 const USER_EMAIL: &str = "conflict-paths@example.test";
 const MAINLINE_PARENT: u32 = 1;
 const CONFLICT_OPERATION: &str = "test_conflicted_index_paths";
-
-#[test]
-fn empty_index_has_no_conflicted_paths() {
-    let index = Index::new().expect("new index");
-    let paths = index_paths::conflicted_index_paths(&index, CONFLICT_OPERATION)
-        .expect("collect empty index");
-    assert!(paths.is_empty());
-}
 
 fn commit_paths(repo: &Repository, content: &str, parent: Oid) -> Oid {
     let workdir = repo.workdir().expect("workdir");

@@ -75,21 +75,9 @@ pub(crate) struct ReviewPageCache {
     analyses: HashMap<RecordId, (String, HashSet<u32>)>,
     tick: u64,
     bytes: usize,
-    #[cfg(feature = "test-fixtures")]
-    decodes: usize,
 }
 
 impl ReviewPageCache {
-    #[cfg(feature = "test-fixtures")]
-    pub(crate) fn decode_count(&self) -> usize {
-        self.decodes
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub(crate) fn resident_bytes(&self) -> usize {
-        self.bytes
-    }
-
     fn next_tick(&mut self) -> Result<u64> {
         self.tick = self
             .tick
@@ -174,10 +162,6 @@ impl ReviewPageCache {
         file_id: &str,
         chunk: StoredReviewAnalysisChunk,
     ) -> Result<ReviewFile> {
-        #[cfg(feature = "test-fixtures")]
-        {
-            self.decodes += 1;
-        }
         let payload_bytes = chunk.payload.len();
         let page = Arc::new(decode_file_page(chunk, ordinal, generation)?);
         let file_positions = page
@@ -229,8 +213,6 @@ fn decode_file_page(
     ordinal: u32,
     generation: &str,
 ) -> Result<ReviewAnalysisPage> {
-    #[cfg(feature = "test-fixtures")]
-    REVIEW_ANALYSIS_PAGE_DECODE_COUNT.with(|count| count.set(count.get() + 1));
     if row.payload.len() > MAX_REVIEW_ANALYSIS_CHUNK_BYTES {
         return Err(invalid("review analysis stack page byte count is invalid"));
     }
@@ -281,16 +263,6 @@ fn decode_page(
         return Err(invalid("review analysis stack page identity is invalid"));
     }
     Ok(page)
-}
-
-#[cfg(feature = "test-fixtures")]
-std::thread_local! {
-    static REVIEW_ANALYSIS_PAGE_DECODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(feature = "test-fixtures")]
-pub fn take_review_analysis_page_decode_count() -> usize {
-    REVIEW_ANALYSIS_PAGE_DECODE_COUNT.with(|count| count.replace(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1334,13 +1306,6 @@ fn fetch_review_analysis_header(
     }
     shared_types::validate_id(&row.generation, "review analysis generation")?;
     Ok(Some(row))
-}
-
-pub(crate) fn current_comparison(
-    snapshot: &Snapshot,
-    pull_request_id: &RecordId,
-) -> Result<Option<StoredReviewComparison>> {
-    comparison(snapshot, pull_request_id)
 }
 
 pub(crate) fn get_review_analysis_manifest(

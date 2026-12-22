@@ -768,6 +768,7 @@ fn build_file(
     let stylesheet = stylesheet_path(&inventory_file.path);
     let section_anchors = Vec::new();
     let mut sections = Vec::new();
+    let mut unreadable_import = None;
     if inventory_file.line_coverage == ReviewFileLineCoverage::Complete {
         let diff_file = diff_file
             .ok_or_else(|| invalid("complete review coverage local patch is unavailable"))?;
@@ -800,6 +801,7 @@ fn build_file(
         } else {
             Vec::new()
         };
+        unreadable_import = module_scopes.iter().find_map(|scope| scope.unreadable_import.clone());
         let mut remaining_comment_state_bytes = tokens::MAX_COMMENT_LINE_STATE_BYTES;
         let comment_states = if family == LanguageFamily::Rust {
             None
@@ -849,7 +851,7 @@ fn build_file(
     }
     let change_kind = file_change_kind(path_classification, &sections);
     Ok(FileDraft {
-        unreadable_import: module_scopes.iter().find_map(|scope| scope.unreadable_import.clone()),
+        unreadable_import,
         previous_path: inventory_file.previous_path.clone(),
         line_coverage: inventory_file.line_coverage,
         section_anchors,

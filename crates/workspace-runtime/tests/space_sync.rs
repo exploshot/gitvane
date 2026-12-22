@@ -44,6 +44,7 @@ pub(crate) struct Relay {
     pub(crate) claims: Vec<QuotaClaim>,
     stop: Option<Stop>,
     pub(crate) full: bool,
+    pub(crate) foreign: bool,
     pub(crate) answers_left: Option<usize>,
     pub(crate) loses_answer: bool,
     pub(crate) on_put: Option<Box<dyn FnOnce() + Send>>,
@@ -99,6 +100,11 @@ impl MemoryLog {
 }
 
 impl SpaceLog for MemoryLog {
+    fn owns(&mut self, _: SpaceId) -> RelayFuture<'_, bool> {
+        let owned = self.with(|relay| !relay.foreign);
+        Box::pin(async move { Ok(owned) })
+    }
+
     fn entries_after(&mut self, _: SpaceId, after: u64) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
         let page = self.answer(|relay| {
             if relay.stop == Some(Stop::ReadAfterAppend) && !relay.claims.is_empty() {
@@ -149,7 +155,8 @@ impl SpaceLog for MemoryLog {
         let hash = blob_name(bytes);
         let stored = self.answer(|relay| {
             if relay.full && claim == QuotaClaim::Normal {
-                return Err(cut());
+                let reason = RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded);
+                return Err(Error::RelaySpace { reason });
             }
             relay.blobs.insert(hash, bytes.to_vec());
             Ok(hash)
@@ -195,6 +202,7 @@ impl SpaceLog for MemoryLog {
             }
             relay.blobs.insert(blob_name(entry), entry.to_vec());
             relay.entries.push((next, blob_name(entry)));
+            relay.full = false;
             Ok(next)
         });
         Box::pin(async move { replaced })

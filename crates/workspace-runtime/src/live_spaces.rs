@@ -79,15 +79,34 @@ pub async fn synchronize(
     log: &mut dyn SpaceLog,
 ) -> Result<SpaceReport> {
     let mut replica = SpaceReplica::open(store, identity, space).await?;
-    let admin = resume(&mut replica, account, log).await?;
+    let report = exchange(&mut replica, transfer, account, log).await;
+    let full = matches!(
+        report,
+        Err(Error::RelaySpace {
+            reason: RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded)
+        })
+    );
+    if full && !log.owns(space).await? {
+        return Err(Error::RelaySpace { reason: RelaySpaceError::OwnerMakesRoom });
+    }
+    report
+}
+
+async fn exchange(
+    replica: &mut SpaceReplica,
+    transfer: SpaceTransfer,
+    account: &mut dyn SpaceAccount,
+    log: &mut dyn SpaceLog,
+) -> Result<SpaceReport> {
+    let admin = resume(replica, account, log).await?;
     let outcome = match transfer {
-        SpaceTransfer::PullAndPublish => publish(&mut replica, log).await?,
-        SpaceTransfer::MakeRoom => make_room(&mut replica, log).await?,
+        SpaceTransfer::PullAndPublish => publish(replica, log).await?,
+        SpaceTransfer::MakeRoom => make_room(replica, log).await?,
         SpaceTransfer::PullOnly => {
-            PublishOutcome { pulled: pull(&mut replica, log).await?, ..PublishOutcome::default() }
+            PublishOutcome { pulled: pull(replica, log).await?, ..PublishOutcome::default() }
         }
     };
-    let notices = notices(&mut replica).await?;
+    let notices = notices(replica).await?;
     Ok(SpaceReport {
         outcome,
         access_refused: admin.access_refused,
@@ -128,6 +147,7 @@ enum Fault {
     Connection(RelayWatchError),
     Forgotten,
     Full,
+    OwnerMakesRoom,
     Stopped,
     Retry,
 }
@@ -140,6 +160,7 @@ fn fault_of(error: &Error) -> Fault {
     };
     match reason {
         RelaySpaceError::NotStored => Fault::Forgotten,
+        RelaySpaceError::OwnerMakesRoom => Fault::OwnerMakesRoom,
         RelaySpaceError::DeviceRemoved
         | RelaySpaceError::NotAdmitted
         | RelaySpaceError::ForeignBranch
@@ -409,7 +430,7 @@ impl<'a> SpaceSchedule<'a> {
                 (track.full_until, track.due) = (Some(now), Some(now));
                 return Ok(());
             }
-            Fault::Full => {
+            Fault::Full | Fault::OwnerMakesRoom => {
                 track.full_until = Some(now + WATCH_SLOW_RETRY);
                 track.due = track.full_until;
             }

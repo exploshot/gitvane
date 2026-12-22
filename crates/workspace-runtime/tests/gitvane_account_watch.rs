@@ -147,6 +147,10 @@ impl SpaceAccount for NoAccount {
 struct FailingLog(Arc<AtomicUsize>, Error);
 
 impl SpaceLog for FailingLog {
+    fn owns(&mut self, _: SpaceId) -> RelayFuture<'_, bool> {
+        unreachable!()
+    }
+
     fn entries_after(&mut self, _: SpaceId, _: u64) -> RelayFuture<'_, Vec<(u64, SpaceHash)>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         let error = self.1.clone();
@@ -428,6 +432,50 @@ async fn a_local_save_is_published_and_a_log_event_is_pulled_while_the_watch_run
     while synced(&mut notices).await.pulled.merged == 0 {}
     assert_eq!(owner.threads(), reader.threads());
     stop(&fixture.service).await;
+}
+
+#[tokio::test]
+async fn a_full_space_gets_room_from_its_owner_and_another_admin_is_told_once_and_keeps_reading() {
+    let _serial = SERIAL.lock().await;
+    for foreign in [false, true] {
+        let team = Team::new();
+        let (admin, reader) = (team.device(OWNER), team.device(READER));
+        for thread in ["one", "two"] {
+            reader.write(thread);
+            assert_eq!(reader.publish().await, 1);
+        }
+        admin.write("three");
+        team.log.with(|relay| {
+            relay.full = true;
+            relay.foreign = foreign;
+        });
+        let mut fixture = Fixture::with_spaces(live_spaces(&admin.store, OWNER));
+        let mut notices = fixture.spaces.subscribe();
+        let _hints = fixture.start().await.unwrap();
+        let (events, _closed) = accept_with(fixture.attempt().await, team.log.clone());
+        if foreign {
+            let notice = timeout(DEADLINE, notices.recv()).await.unwrap().unwrap();
+            let told = RelaySpaceError::OwnerMakesRoom;
+            assert!(matches!(
+                notice.event,
+                SpaceEvent::Failed(Error::RelaySpace { reason }) if reason == told
+            ));
+            team.log.with(|relay| relay.full = false);
+            reader.write("four");
+            assert_eq!(reader.publish().await, 1);
+            team.log.with(|relay| relay.full = true);
+            events.send(Ok(Some(AccountEvent::SpaceLog(space())))).unwrap();
+            while synced(&mut notices).await.pulled.merged == 0 {}
+            assert_eq!(admin.threads().len(), 4);
+            assert_eq!(team.log.hashes().len(), 5);
+        } else {
+            assert_eq!(synced(&mut notices).await.replaced, 2);
+            reader.pull().await;
+            assert_eq!(reader.threads().len(), 3);
+            assert_eq!(team.log.hashes().len(), 3);
+        }
+        stop(&fixture.service).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -186,8 +186,11 @@ pub(crate) async fn compact(
     if replica.run(move |open| open.replaceable(full)).await?.is_empty() {
         return Ok(0);
     }
-    list_again(replica, log).await?;
     let space = replica.space();
+    if !log.owns(space).await? {
+        return Ok(0);
+    }
+    list_again(replica, log).await?;
     let mut replaced = 0;
     for document in replica.run(move |open| open.replaceable(full)).await? {
         let sweeps = replaced == 0;

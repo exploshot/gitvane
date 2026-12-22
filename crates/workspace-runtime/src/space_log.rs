@@ -5,6 +5,7 @@ use team_docs::SpaceId;
 use crate::gitvane_account::RelayFuture;
 
 pub trait SpaceLog: Send {
+    fn owns(&mut self, space: SpaceId) -> RelayFuture<'_, bool>;
     fn entries_after(
         &mut self,
         space: SpaceId,

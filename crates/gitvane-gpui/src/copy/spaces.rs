@@ -50,8 +50,14 @@ pub const SPACE_LINKED_REVIEWS_LINE: &str = "All branch reviews and local pull r
 pub const SPACE_PROGRAMMES_HELD: &str = "programmes are not shared yet";
 pub const SPACE_PROGRAMMES_QUESTION: &str = "Members can also see the programmes of the \
     repositories you linked: title, goal, groups, pull request titles and links, steps, \
-    dependencies and pull request state. Nothing of them is sent until you share them. Dismissing this message means no; you can \
-    share them later in the settings of a linked repository.";
+    dependencies and pull request state. Nothing of them is sent until you share them. Removing \
+    this message from the message list means no; closing the notification does not. You can share \
+    them later in the settings of a linked repository.";
+pub const SPACE_FULL: &str = "the space is full, and only its owner can make room";
+pub const SPACE_FULL_STEP: &str = "Changes from this device are not sent for now; changes of others \
+    still arrive. A device of the account that owns the space makes room as soon as a change of \
+    its own no longer fits. Ask the owner to open GitVane there and to add a comment or change a \
+    programme.";
 
 pub const SPACE_COPY_CODE: &str = "Copy code";
 pub const SPACE_YOUR_FINGERPRINT: &str =
@@ -354,6 +360,13 @@ pub fn space_outcome_lines(
 
 pub fn space_unread_line(error: &str) -> String {
     format!("A programme could not be sent completely: {error}")
+}
+
+pub fn space_oversized_line(title: &str) -> String {
+    format!(
+        "The programme \"{title}\" is close to the size limit of a shared programme. Above the \
+        limit its changes are no longer sent. Remove plans from it or split it"
+    )
 }
 
 pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {

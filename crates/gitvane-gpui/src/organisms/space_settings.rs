@@ -209,7 +209,11 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
                 true => (copy::SPACE_LINKED_LINE, copy::SPACE_WITHDRAW_PROGRAMMES),
                 false => (copy::SPACE_LINKED_REVIEWS_LINE, copy::SPACE_SHARE_PROGRAMMES),
             };
-            let share = SpaceAction::ShareProgrammes(*space, !programmes);
+            let share = SpaceAction::ShareProgrammes {
+                space: *space,
+                path: path.to_owned(),
+                shared: !programmes,
+            };
             let share = control(label, path, true, on_action, share);
             (copy::space_name(*space), line, vec![share, unlink])
         }

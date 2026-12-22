@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::gitvane_account::RelayClient;
 use providers::oauth::secret::OAuthSecret;
 use providers::relay_session::{BlobHash, RelaySession, RelaySessionEvent};
-use providers::relay_spaces::RelaySpace;
+use providers::relay_spaces::{RelayRole, RelaySpace};
 use shared_errors::{RelayRefusal, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
@@ -101,6 +101,9 @@ impl SpaceAccount for RelaySpaceAccount {
 }
 
 pub(crate) struct RelaySpaceLog {
+    client: RelayClient,
+    token: OAuthSecret,
+    owned: HashMap<SpaceId, bool>,
     session: RelaySession,
     hints: Option<broadcast::Sender<WatchHint>>,
 }
@@ -114,9 +117,30 @@ impl RelaySpaceLog {
         }
         &mut self.session
     }
+
+    async fn is_owner(&mut self, space: SpaceId) -> Result<bool> {
+        if let Some(owned) = self.owned.get(&space) {
+            return Ok(*owned);
+        }
+        let spaces = self.client.list_spaces(&self.token).await?;
+        let owned = spaces.iter().any(|held| held.id == space && held.role == RelayRole::Owner);
+        self.owned.insert(space, owned);
+        Ok(owned)
+    }
+
+    async fn granted(&mut self, space: SpaceId, claim: QuotaClaim) -> Result<QuotaClaim> {
+        if claim == QuotaClaim::OwnerReserve && !self.is_owner(space).await? {
+            return Ok(QuotaClaim::Normal);
+        }
+        Ok(claim)
+    }
 }
 
 impl SpaceLog for RelaySpaceLog {
+    fn owns(&mut self, space: SpaceId) -> RelayFuture<'_, bool> {
+        Box::pin(self.is_owner(space))
+    }
+
     fn entries_after(
         &mut self,
         space: SpaceId,
@@ -142,7 +166,10 @@ impl SpaceLog for RelaySpaceLog {
         bytes: &'a [u8],
         claim: QuotaClaim,
     ) -> RelayFuture<'a, SpaceHash> {
-        Box::pin(async move { self.session().put(space, bytes, claim).await?.to_bytes() })
+        Box::pin(async move {
+            let claim = self.granted(space, claim).await?;
+            self.session().put(space, bytes, claim).await?.to_bytes()
+        })
     }
 
     fn append(
@@ -152,6 +179,7 @@ impl SpaceLog for RelaySpaceLog {
         claim: QuotaClaim,
     ) -> RelayFuture<'_, u64> {
         Box::pin(async move {
+            let claim = self.granted(space, claim).await?;
             sequence(self.session().append(space, &BlobHash::from_bytes(&hash), claim).await?)
         })
     }
@@ -178,7 +206,9 @@ pub(crate) struct SpaceConnection {
 impl SpaceConnection {
     pub(crate) async fn open(account: RelaySpaceAccount, limits: &NetworkTimeouts) -> Result<Self> {
         let session = account.client.session(&account.token, limits).await?;
-        Ok(Self { account, log: RelaySpaceLog { session, hints: None } })
+        let (client, token) = (account.client.clone(), account.token.clone());
+        let log = RelaySpaceLog { client, token, owned: HashMap::new(), session, hints: None };
+        Ok(Self { account, log })
     }
 
     pub(crate) fn reporting(mut self, hints: broadcast::Sender<WatchHint>) -> Self {

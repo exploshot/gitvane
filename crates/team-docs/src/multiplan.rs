@@ -19,7 +19,6 @@ use crate::signed_update::{RECORD_DOMAIN, sign_payload, verify_payload};
 use crate::{DeviceId, DeviceKey, encode_hex, rejected};
 
 const PROGRAMME_SCHEMA_VERSION: u32 = 3;
-const HISTORY_SHARE: usize = 3;
 const PLAN_URL_SCHEME: &str = "https";
 const AUTHORED_PARTS: usize = 4;
 pub const MAX_PROGRAMME_RECORDS: usize = 4096;
@@ -29,6 +28,7 @@ pub const MAX_PROGRAMME_TEXT_BYTES: usize = 4096;
 pub const MAX_PROGRAMME_PLANS: usize = 1024;
 pub const PROGRAMME_FACTS_INTERVAL_MS: i64 = 5 * 60 * 1000;
 pub const PROGRAMME_ROTATION_BYTES: usize = MAX_TEAM_DOCUMENT_BYTES / 2;
+pub const PROGRAMME_HISTORY_SHARE: usize = 3;
 const MAX_PLAN_MINUTES: i64 = 365 * 24 * 60;
 
 trait Record: Serialize + DeserializeOwned {
@@ -451,15 +451,15 @@ impl MultiplanDocument {
         Ok(present)
     }
 
-    pub fn outgrown(&self, members: &BTreeSet<String>, stored_bytes: usize) -> Result<bool> {
-        let mut current = 0;
+    pub fn stated_bytes(&self, members: &BTreeSet<String>) -> Result<usize> {
+        let mut stated = 0;
         for shape in Multiplan::CONTAINERS {
             for key in self.keys(shape.name) {
                 let [author, ..] = split::<AUTHORED_PARTS>(&key)?;
-                current += if members.contains(author) { key.len() } else { 0 };
+                stated += if members.contains(author) { key.len() } else { 0 };
             }
         }
-        Ok(stored_bytes > PROGRAMME_ROTATION_BYTES && current < stored_bytes / HISTORY_SHARE)
+        Ok(stated)
     }
 
     fn write(&self, key: &DeviceKey, changes: &[Change]) -> Result<()> {

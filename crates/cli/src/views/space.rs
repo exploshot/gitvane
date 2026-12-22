@@ -310,6 +310,13 @@ pub fn synced(report: &SpaceReport, space: SpaceId) -> Result<String> {
     for error in &outcome.unread {
         text.push_str(&format!("A programme could not be sent completely: {}\n", sanitize(error)));
     }
+    for title in &outcome.oversized {
+        text.push_str(&format!(
+            "The programme \"{}\" is close to the size limit of a shared programme. Above the \
+            limit its changes are no longer sent. Remove plans from it or split it\n",
+            sanitize(title)
+        ));
+    }
     if outcome.facts_wait {
         text.push_str(&format!(
             "New pull request states of your programmes are not sent yet; they go out at most \

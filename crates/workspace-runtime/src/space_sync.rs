@@ -25,6 +25,7 @@ pub struct PublishOutcome {
     pub held: Vec<String>,
     pub facts_wait: bool,
     pub unread: BTreeSet<String>,
+    pub oversized: BTreeSet<String>,
     pub replaced: usize,
 }
 
@@ -70,6 +71,7 @@ pub(crate) async fn send(
         outcome.held = stated.held;
         outcome.facts_wait = stated.facts_wait;
         outcome.unread = stated.unread;
+        outcome.oversized = stated.oversized;
     }
     for document in replica.run(|open| open.owned_documents()).await? {
         let name = document.name();

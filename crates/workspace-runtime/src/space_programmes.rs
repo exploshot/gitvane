@@ -17,10 +17,10 @@ use store::{
     StoredSpaceDocument, StoredSpaceEntryState, StoredSpaceLink,
 };
 use team_docs::{
-    DeviceId, DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_ROTATION_BYTES,
-    PlanFacts, Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
-    ProgrammeStatement, ProgrammeStep, ReportedPlan, SpaceId, SpaceIdentity, StateOutcome,
-    TeamDocumentKind,
+    DeviceId, DeviceKey, DocumentIdentity, KeyVault, MultiplanDocument, PROGRAMME_HISTORY_SHARE,
+    PROGRAMME_ROTATION_BYTES, PlanFacts, Programme, ProgrammeDependency, ProgrammeGroup,
+    ProgrammeOutline, ProgrammePlan, ProgrammeStatement, ProgrammeStep, ReportedPlan, SpaceId,
+    SpaceIdentity, StateOutcome, TeamDocumentKind,
 };
 use url::Url;
 
@@ -58,6 +58,7 @@ pub(crate) struct StatedProgrammes {
     pub(crate) held: Vec<String>,
     pub(crate) facts_wait: bool,
     pub(crate) unread: BTreeSet<String>,
+    pub(crate) oversized: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -439,23 +440,28 @@ impl OpenSpace {
             .collect())
     }
 
-    fn hand_over(&mut self, lineage: &mut Lineage) -> Result<()> {
+    fn hand_over(&mut self, lineage: &mut Lineage) -> Result<Option<String>> {
         let name = lineage.current.name();
         let stored: usize =
             store::list_team_changes(&self.store, &name)?.iter().map(Vec::len).sum();
         if stored <= PROGRAMME_ROTATION_BYTES || self.owner(&lineage.current)?.is_none() {
-            return Ok(());
+            return Ok(None);
         }
         let members = self.members().into_keys().collect();
-        if !stored_programme(&self.store, &name)?.outgrown(&members, stored)? {
-            return Ok(());
+        let document = stored_programme(&self.store, &name)?;
+        let stated = document.stated_bytes(&members)?;
+        if stated >= MAX_TEAM_DOCUMENT_BYTES / PROGRAMME_HISTORY_SHARE {
+            return Ok(document.programme(&members)?.map(|programme| programme.outline.title));
         }
-        if let Some(next) = lineage.current.next_generation(self.space) {
+        if self.is_admin()
+            && stated < stored / PROGRAMME_HISTORY_SHARE
+            && let Some(next) = lineage.current.next_generation(self.space)
+        {
             self.opened_programmes.insert(next.name());
             lineage.earlier.insert(0, std::mem::replace(&mut lineage.current, next));
             lineage.generation += 1;
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -464,10 +470,10 @@ pub(crate) fn state_programmes(
     local: LocalProgrammes,
 ) -> Result<StatedProgrammes> {
     let mut lineages = open.lineages()?;
-    if open.is_admin() {
-        lineages.iter_mut().try_for_each(|lineage| open.hand_over(lineage))?;
-    }
     let mut outcome = StatedProgrammes::default();
+    for lineage in &mut lineages {
+        outcome.oversized.extend(open.hand_over(lineage)?);
+    }
     let mut settled = BTreeSet::new();
     for (id, error) in local.unread {
         if lineages.iter().any(|lineage| lineage.id == id) {

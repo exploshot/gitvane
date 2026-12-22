@@ -258,12 +258,6 @@ pub struct PreviewService {
     guest_layers: Arc<dyn PreviewGuestLayers>,
 }
 
-pub struct PreviewAdapterSource {
-    pub root: PathBuf,
-    pub source_prefix: String,
-    pub revision_files: Vec<String>,
-}
-
 enum PreviewWorkspace {
     Preparing {
         cancelled: bool,
@@ -1103,61 +1097,41 @@ impl PreviewService {
         self.poll_session(identity, true)
     }
 
-    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
-        crate::preview_mapping::invalidate(&self.store, identity, generation)
-    }
-
     pub fn publish_adapter(
         &self,
         identity: PreviewIdentity,
         generation: u64,
         adapter: PreviewAdapterSnapshot,
         changed_paths: Option<Vec<String>>,
-    ) -> Result<Option<PreviewAdapterSnapshot>> {
-        let Some(source) = self.live_adapter_source(&identity, generation)? else {
-            return Ok(None);
+    ) -> Result<bool> {
+        let Some(source_prefix) = self.source_prefix(&identity, generation)? else {
+            return Ok(false);
         };
-        if !crate::preview_mapping::publish(
+        crate::preview_mapping::publish(
             &self.store,
-            identity.clone(),
+            identity,
             generation,
-            source.source_prefix,
+            source_prefix,
             adapter,
             changed_paths,
-        )? {
-            return Ok(None);
-        }
-        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
+        )
     }
 
-    pub fn live_adapter_source(
+    pub fn source_prefix(
         &self,
         identity: &PreviewIdentity,
         generation: u64,
-    ) -> Result<Option<PreviewAdapterSource>> {
+    ) -> Result<Option<String>> {
         let live = self.live.lock().map_err(|_| state_error())?;
-        let Some(PreviewWorkspace::Live { snapshot, project_root, .. }) = live.get(identity) else {
+        let Some(PreviewWorkspace::Live { project_root, .. }) = live.get(identity) else {
             return Ok(None);
         };
-        let Some(session) = self.store.get_preview_session(identity.clone())? else {
-            return Ok(None);
-        };
-        if session.generation != generation {
-            return Ok(None);
-        }
-        let source_prefix =
-            if project_root == "." { String::new() } else { format!("{project_root}/") };
-        let revision_files = snapshot
-            .vue_sources()
-            .iter()
-            .filter(|path| path.starts_with(&source_prefix))
-            .cloned()
-            .collect();
-        Ok(Some(PreviewAdapterSource {
-            root: snapshot.path().to_path_buf(),
-            source_prefix,
-            revision_files,
-        }))
+        let current = self
+            .store
+            .get_preview_session(identity.clone())?
+            .is_some_and(|session| session.generation == generation);
+        Ok(current
+            .then(|| if project_root == "." { String::new() } else { format!("{project_root}/") }))
     }
 
     pub fn bootstrap_url(

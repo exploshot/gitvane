@@ -14,8 +14,9 @@ use gpui::{
     Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput,
     PlatformInputHandler, PlatformWebView, PlatformWindow, Point, PromptButton, PromptLevel,
     RequestFrameOptions, SharedString, Size, SystemWindowTab, WebViewEventSender,
-    WebViewFocusSender, WebViewUnavailable, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
+    WebViewFocusSender, WebViewScript, WebViewUnavailable, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
+    WindowVisibility, point, px, size,
 };
 use image::RgbaImage;
 
@@ -2404,11 +2405,12 @@ impl PlatformWindow for MacWindow {
     fn open_web_view(
         &self,
         port: u16,
+        script: Option<&WebViewScript>,
         events: WebViewEventSender,
         focused: WebViewFocusSender,
     ) -> std::result::Result<Box<dyn PlatformWebView>, WebViewUnavailable> {
         let native_view = self.0.lock().native_view;
-        crate::web_view::open_web_view(native_view, port, events, focused)
+        crate::web_view::open_web_view(native_view, port, script, events, focused)
     }
 
     fn render_to_image(&self, scene: &gpui::Scene) -> Result<RgbaImage> {

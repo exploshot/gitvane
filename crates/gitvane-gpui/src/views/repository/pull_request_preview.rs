@@ -1,7 +1,16 @@
-use gpui::{App, AsyncApp, Context, WeakEntity, WebViewEvent, WebViewHandle, WebViewUnavailable};
+use gpui::{
+    App, AsyncApp, Context, WeakEntity, WebViewDocument, WebViewEvent, WebViewHandle,
+    WebViewMessage, WebViewScript, WebViewUnavailable,
+};
 use shared_errors::Result;
-use shared_types::preview::{PreviewApproval, PreviewIdentity, PreviewSessionOutcome};
+use shared_types::preview::{
+    MAX_PREVIEW_ADAPTER_MESSAGE_BYTES, PreviewAdapterSnapshot, PreviewApproval, PreviewIdentity,
+    PreviewSessionOutcome,
+};
 use workspace_runtime::preview::PreviewPairStart;
+use workspace_runtime::preview_adapter::{
+    PREVIEW_ADAPTER_CHANNEL, adapter_script, files_script, focus_script,
+};
 
 use super::RepositoryView;
 use super::operations::{push_failure, push_note};
@@ -9,8 +18,8 @@ use crate::copy;
 use crate::jobs::{JobOutcome, settle, track};
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
-    ComparisonAction, PreviewAction, PreviewModel, PreviewSide, preview_export_result,
-    preview_pair_refusal,
+    ComparisonAction, PreviewAction, PreviewComponents, PreviewFile, PreviewModel, PreviewSide,
+    preview_export_result, preview_pair_refusal,
 };
 use crate::organisms::PreviewDock;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
@@ -23,6 +32,37 @@ type PageKey = (PreviewIdentity, u64);
 struct PreviewPage {
     key: PageKey,
     view: Option<WebViewHandle>,
+    components: PreviewComponents,
+}
+
+impl PreviewPage {
+    fn focus(&self, instance: Option<String>) {
+        if let (Some(view), Some(instance)) = (&self.view, instance) {
+            view.run_script(&focus_script(&instance));
+        }
+    }
+
+    fn send_files(&self, changed: &[String]) {
+        if let Some(view) = &self.view {
+            view.run_script(&files_script(self.components.source_prefix(), changed));
+        }
+    }
+}
+
+struct ReviewedFiles {
+    sequence: u64,
+    files: Vec<PreviewFile>,
+    selected: Option<PreviewFile>,
+}
+
+impl ReviewedFiles {
+    fn changed(&self, side: PreviewSide) -> Vec<String> {
+        self.files.iter().filter_map(|file| file.on(side)).map(str::to_owned).collect()
+    }
+
+    fn selected_path(&self, side: PreviewSide) -> Option<String> {
+        self.selected.as_ref()?.on(side).map(str::to_owned)
+    }
 }
 
 #[derive(Default)]
@@ -30,6 +70,7 @@ pub(super) struct PreviewPages {
     head: Option<PreviewPage>,
     base: Option<PreviewPage>,
     shown: PreviewSide,
+    reviewed: Option<ReviewedFiles>,
 }
 
 impl PreviewPages {
@@ -46,6 +87,10 @@ impl PreviewPages {
             PreviewSide::Base => &mut self.base,
         }
     }
+
+    fn current(&mut self, side: PreviewSide, key: &PageKey) -> Option<&mut PreviewPage> {
+        self.side_mut(side).as_mut().filter(|page| page.key == *key)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -60,10 +105,11 @@ async fn stop_if_left<T>(
     identities: Vec<PreviewIdentity>,
     starting: RuntimeFuture<T>,
 ) -> Result<T> {
-    let outcome = starting.await;
+    let mut outcome = starting.await;
     if view.upgrade().is_none() {
         for identity in identities {
-            runtime.preview_close(identity).await?;
+            let closed = runtime.preview_close(identity).await;
+            outcome = outcome.and_then(|started| closed.map(|()| started));
         }
     }
     outcome
@@ -168,7 +214,20 @@ impl RepositoryView {
                 self.repository_pull_requests.close_preview(side);
                 self.settle_preview(PreviewSide::Base, cx);
             }
-            PreviewAction::Show => self.preview_pages.shown = side,
+            PreviewAction::Show => {
+                self.preview_pages.shown = side;
+                self.reveal_preview_file(side);
+            }
+            PreviewAction::Locate(step) => {
+                let selected =
+                    self.reviewed_files().and_then(|reviewed| reviewed.selected_path(side));
+                if let (Some(path), Some(page)) =
+                    (selected, self.preview_pages.side_mut(side).as_mut())
+                {
+                    let instance = page.components.step(&path, step);
+                    page.focus(instance);
+                }
+            }
             PreviewAction::Navigate(navigation) => {
                 if let Some(view) =
                     self.preview_pages.side(side).and_then(|page| page.view.as_ref())
@@ -194,8 +253,53 @@ impl RepositoryView {
             (PreviewSide::Base, Some(base)) => (PreviewSide::Base, base),
             (PreviewSide::Head | PreviewSide::Base, _) => (PreviewSide::Head, head),
         };
-        let page = self.preview_pages.side(side).and_then(|page| page.view.clone());
-        Some(PreviewDock { side, panel, compared, comparison, page })
+        let shown = self.preview_pages.side(side);
+        let file = shown
+            .and_then(|page| page.components.view(self.reviewed_files()?.selected.as_ref()?, side));
+        let page = shown.and_then(|page| page.view.clone());
+        Some(PreviewDock { side, panel, compared, comparison, page, file })
+    }
+
+    fn reviewed_files(&self) -> Option<&ReviewedFiles> {
+        let head = self.repository_pull_requests.preview_side(PreviewSide::Head);
+        self.preview_pages.reviewed.as_ref().filter(|reviewed| head.is_current(reviewed.sequence))
+    }
+
+    pub fn previews(&self, number: u64) -> bool {
+        self.repository_pull_requests.preview_side(PreviewSide::Head).previews(number)
+    }
+
+    pub fn needs_reviewed_files(&self, number: u64) -> bool {
+        self.previews(number) && self.reviewed_files().is_none()
+    }
+
+    pub fn set_reviewed_files(&mut self, files: Vec<PreviewFile>, selected: Option<PreviewFile>) {
+        let sequence = self.repository_pull_requests.preview_side(PreviewSide::Head).sequence();
+        let known = self.reviewed_files();
+        let reselected = known.is_none_or(|known| known.selected != selected);
+        let refiled = known.is_none_or(|known| known.files != files);
+        let reviewed = ReviewedFiles { sequence, files, selected };
+        for side in PREVIEW_SIDES {
+            if let Some(page) = self.preview_pages.side_mut(side) {
+                if reselected {
+                    page.components.reselect();
+                }
+                if refiled {
+                    page.components.refile();
+                    page.send_files(&reviewed.changed(side));
+                }
+            }
+        }
+        self.preview_pages.reviewed = Some(reviewed);
+        self.reveal_preview_file(self.preview_pages.shown);
+    }
+
+    fn reveal_preview_file(&mut self, side: PreviewSide) {
+        let selected = self.reviewed_files().and_then(|reviewed| reviewed.selected_path(side));
+        if let (Some(path), Some(page)) = (selected, self.preview_pages.side_mut(side).as_mut()) {
+            let instance = page.components.reveal(&path);
+            page.focus(instance);
+        }
     }
 
     pub fn leave_preview(&mut self, number: u64, cx: &mut Context<Self>) {
@@ -307,29 +411,44 @@ impl RepositoryView {
         if page.as_ref().map(|page| &page.key) == live.as_ref() {
             return;
         }
-        *page = live.clone().map(|key| PreviewPage { key, view: None });
+        *page = live.clone().map(|key| PreviewPage {
+            key,
+            view: None,
+            components: PreviewComponents::new(String::new()),
+        });
+        self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, None, cx);
         let Some(key) = live else {
             return;
         };
-        let opening = self.runtime.preview_page_url(key.0.clone(), key.1);
-        self.spawn_tracked(copy::JOB_OPENING_PREVIEW_PAGE, opening, cx, move |view, url, cx| {
-            view.show_preview_page(side, key, url, cx);
-        });
+        let opening = self.runtime.preview_page_address(key.0.clone(), key.1);
+        self.spawn_tracked(
+            copy::JOB_OPENING_PREVIEW_PAGE,
+            opening,
+            cx,
+            move |view, address, cx| view.show_preview_page(side, key, address, cx),
+        );
     }
 
     fn show_preview_page(
         &mut self,
         side: PreviewSide,
         key: PageKey,
-        url: Result<Option<String>>,
+        address: Result<Option<(String, String)>>,
         cx: &mut Context<Self>,
     ) {
-        let page = self.preview_pages.side_mut(side).as_mut();
-        let Some(page) = page.filter(|page| page.key == key) else {
+        let Some(page) = self.preview_pages.current(side, &key) else {
             return;
         };
-        let opened = match url {
-            Ok(url) => url.as_deref().and_then(WebViewHandle::new),
+        let opened = match address {
+            Ok(address) => address.and_then(|(url, source_prefix)| {
+                page.components = PreviewComponents::new(source_prefix);
+                let script = WebViewScript {
+                    source: adapter_script(),
+                    channel: PREVIEW_ADAPTER_CHANNEL.to_owned(),
+                    message_limit: MAX_PREVIEW_ADAPTER_MESSAGE_BYTES,
+                };
+                WebViewHandle::new(&url, Some(script))
+            }),
             Err(error) => {
                 return self.report_operation_error(copy::PREVIEW_PAGE_MISSING, &error, cx);
             }
@@ -343,8 +462,107 @@ impl RepositoryView {
                 let Some(view) = this.upgrade() else {
                     return;
                 };
-                view.update(cx, |view, cx| view.preview_page_event(side, &key, event, cx));
+                if event != WebViewEvent::Document {
+                    view.update(cx, |view, cx| view.preview_page_event(side, &key, event, cx));
+                    continue;
+                }
+                let document = events.take_document();
+                let number = document.number;
+                let reading =
+                    view.update(cx, |view, cx| view.read_preview_page(side, &key, document, cx));
+                drop(view);
+                if let Some(reading) = reading {
+                    let outcome = reading.await;
+                    let Some(view) = this.upgrade() else {
+                        return;
+                    };
+                    view.update(cx, |view, cx| {
+                        view.settle_preview_page(side, &key, (number, outcome), cx);
+                    });
+                }
+                cx.background_executor().timer(theme::PREVIEW_REPORT_INTERVAL).await;
             }
+        })
+        .detach();
+    }
+
+    fn read_preview_page(
+        &mut self,
+        side: PreviewSide,
+        key: &PageKey,
+        document: WebViewDocument,
+        cx: &mut Context<Self>,
+    ) -> Option<RuntimeFuture<PreviewAdapterSnapshot>> {
+        let components = &mut self.preview_pages.current(side, key)?.components;
+        components.begin_document(document.number);
+        cx.notify();
+        let message = match document.message.filter(|_| !components.ended())? {
+            WebViewMessage::Text(text) => text,
+            WebViewMessage::Refused => String::new(),
+        };
+        let changed = self.reviewed_files()?.changed(side);
+        let page = self.preview_pages.current(side, key)?;
+        if page.components.greet() {
+            page.send_files(&changed);
+        }
+        let prefix = page.components.source_prefix().to_owned();
+        Some(self.runtime.preview_report(prefix, message, changed))
+    }
+
+    fn settle_preview_page(
+        &mut self,
+        side: PreviewSide,
+        key: &PageKey,
+        (document, outcome): (u64, Result<PreviewAdapterSnapshot>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.preview_pages.current(side, key) else {
+            return;
+        };
+        if let Err(error) = page.components.settle(document, outcome) {
+            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, Some(error.to_string())));
+            self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
+        }
+        self.publish_preview_page(side, key, cx);
+        if self.preview_pages.shown == side {
+            self.reveal_preview_file(side);
+        }
+        cx.notify();
+    }
+
+    fn publish_preview_page(&mut self, side: PreviewSide, key: &PageKey, cx: &mut Context<Self>) {
+        let Some(changed) = self.reviewed_files().map(|reviewed| reviewed.changed(side)) else {
+            return;
+        };
+        let Some(snapshot) =
+            self.preview_pages.current(side, key).and_then(|page| page.components.begin_publish())
+        else {
+            return;
+        };
+        let key = key.clone();
+        let publishing = self.runtime.preview_publish(key.clone(), snapshot, changed);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let published = publishing.await;
+            if published.is_ok() {
+                cx.background_executor().timer(theme::PREVIEW_PUBLISH_INTERVAL).await;
+            }
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                let Some(page) = view.preview_pages.current(side, &key) else {
+                    return;
+                };
+                match published {
+                    Ok(_) => {
+                        page.components.end_publish();
+                        view.publish_preview_page(side, &key, cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::PREVIEW_MAPPING_FAILED, &error, cx);
+                    }
+                }
+            });
         })
         .detach();
     }
@@ -356,13 +574,12 @@ impl RepositoryView {
         event: WebViewEvent,
         cx: &mut Context<Self>,
     ) {
-        let page = self.preview_pages.side_mut(side).as_mut();
-        let Some(page) = page.filter(|page| page.key == *key) else {
+        let Some(page) = self.preview_pages.current(side, key) else {
             return;
         };
         let line = match event {
             WebViewEvent::Started => None,
-            WebViewEvent::Finished => return,
+            WebViewEvent::Finished | WebViewEvent::Document => return,
             WebViewEvent::Failed => Some(copy::PREVIEW_PAGE_FAILED),
             WebViewEvent::Refused => Some(copy::PREVIEW_PAGE_REFUSED),
             WebViewEvent::Crashed => Some(copy::PREVIEW_PAGE_CRASHED),
@@ -371,10 +588,12 @@ impl RepositoryView {
                 cx.notify();
                 Some(match reason {
                     WebViewUnavailable::Platform => copy::PREVIEW_PAGE_UNSUPPORTED,
+                    WebViewUnavailable::Outdated => copy::PREVIEW_PAGE_OUTDATED,
                     WebViewUnavailable::Policy => copy::PREVIEW_PAGE_UNRESTRICTED,
                 })
             }
         };
+        let line = line.map(|line| (line, None));
         self.sync_preview_line(copy::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
@@ -486,6 +705,7 @@ impl RepositoryView {
 
     fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
         let line = self.repository_pull_requests.preview_side(side).unavailable_message();
+        let line = line.map(|line| (line, None));
         self.sync_preview_line(copy::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
     }
 
@@ -493,19 +713,19 @@ impl RepositoryView {
         &mut self,
         group: &str,
         side: PreviewSide,
-        line: Option<&'static str>,
+        line: Option<(&'static str, Option<String>)>,
         cx: &mut Context<Self>,
     ) {
         let group = self.notice_group(&format!("{group}:{side:?}"));
         self.messages.update(cx, |messages, cx| match line {
-            Some(line) => {
+            Some((line, detail)) => {
                 messages.dismiss_group_except(&group, &[line], cx);
                 let key = MessageKey {
                     group,
                     kind: MessageKind::PreviewUnavailable,
                     code: Some(line.to_owned()),
                 };
-                messages.push_keyed(key, line, None, cx);
+                messages.push_keyed(key, line, detail, cx);
             }
             None => messages.dismiss_group(&group, cx),
         });

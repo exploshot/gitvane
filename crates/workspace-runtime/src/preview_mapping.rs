@@ -13,9 +13,9 @@ use store::{SqlStore, StoredPreviewMapping};
 
 const MAX_CHANGED_PATHS: usize = 4096;
 const INVALID_MAPPING_PATHS: &str = "invalid preview changed paths";
-const REACT_ADAPTER: &str = "react";
-const VUE_ADAPTER: &str = "vue";
-const SVELTE_ADAPTER: &str = "svelte";
+pub(crate) const REACT_ADAPTER: &str = "react";
+pub(crate) const VUE_ADAPTER: &str = "vue";
+pub(crate) const SVELTE_ADAPTER: &str = "svelte";
 const REACT_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".ts", ".js"];
 const VUE_EXTENSION: &str = ".vue";
 const SVELTE_EXTENSION: &str = ".svelte";
@@ -40,7 +40,7 @@ pub fn publish(
     store.write_preview_mapping(identity, generation, source_prefix, adapter, changed_paths)
 }
 
-pub(crate) fn valid_repository_path(path: &str) -> bool {
+fn valid_repository_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PREVIEW_PATH_BYTES
         && !path.chars().any(char::is_control)
@@ -48,26 +48,6 @@ pub(crate) fn valid_repository_path(path: &str) -> bool {
         && path
             .split('/')
             .all(|component| !component.is_empty() && component != "." && component != "..")
-}
-
-pub fn invalidate(store: &SqlStore, identity: PreviewIdentity, generation: u64) -> Result<()> {
-    store.clear_preview_mapping(identity, generation)
-}
-
-pub fn read_session_adapter(
-    store: &SqlStore,
-    identity: &PreviewIdentity,
-    generation: u64,
-) -> Result<Option<PreviewAdapterSnapshot>> {
-    let sessions = store.read_preview_mapping(identity.repository_identity.clone())?;
-    Ok(sessions
-        .into_iter()
-        .find(|session| {
-            session.identity == *identity
-                && session.generation == generation
-                && matches!(session.phase, PreviewPhase::Running | PreviewPhase::Ready)
-        })
-        .and_then(|session| session.adapter))
 }
 
 pub fn read_repository(store: &SqlStore, repository_path: &Path) -> PreviewMappingOutcome {
@@ -150,7 +130,7 @@ fn mapping_session(session: StoredPreviewMapping) -> PreviewMappingSession {
                         PreviewFileMappingStatus::Mapped
                     }
                     PreviewAdapterStatus::Available
-                        if supported(adapter.adapter_name.as_deref(), &path) =>
+                        if renders(adapter.adapter_name.as_deref(), &path) =>
                     {
                         PreviewFileMappingStatus::Unmapped
                     }
@@ -179,7 +159,7 @@ fn mapping_session(session: StoredPreviewMapping) -> PreviewMappingSession {
     PreviewMappingSession { identity, generation, result }
 }
 
-fn supported(adapter_name: Option<&str>, path: &str) -> bool {
+pub fn renders(adapter_name: Option<&str>, path: &str) -> bool {
     match adapter_name {
         Some(REACT_ADAPTER) => REACT_EXTENSIONS.iter().any(|extension| path.ends_with(extension)),
         Some(VUE_ADAPTER) => path.ends_with(VUE_EXTENSION),

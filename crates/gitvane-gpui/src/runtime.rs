@@ -107,8 +107,8 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{
-    PreviewApproval, PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
-    PreviewUnavailable,
+    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
+    PreviewProposal, PreviewSessionOutcome, PreviewUnavailable,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
@@ -2345,14 +2345,35 @@ impl RepositoryRuntime {
         self.preview_operation(|_| (), move |service, _| preview_host::close(service, identity))
     }
 
-    pub fn preview_page_url(
+    pub fn preview_page_address(
         &self,
         identity: PreviewIdentity,
         generation: u64,
-    ) -> RuntimeFuture<Option<String>> {
+    ) -> RuntimeFuture<Option<(String, String)>> {
         self.preview_operation(
             |_| None,
-            move |service, _| preview_host::page_url(service, identity, generation),
+            move |service, _| preview_host::page_address(service, identity, generation),
+        )
+    }
+
+    pub fn preview_report(
+        &self,
+        source_prefix: String,
+        message: String,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<PreviewAdapterSnapshot> {
+        run_on(&self.handle, preview_host::report(source_prefix, message, changed))
+    }
+
+    pub fn preview_publish(
+        &self,
+        session: (PreviewIdentity, u64),
+        snapshot: PreviewAdapterSnapshot,
+        changed: Vec<String>,
+    ) -> RuntimeFuture<bool> {
+        self.preview_operation(
+            |_| false,
+            move |service, _| preview_host::publish(service, session, snapshot, changed),
         )
     }
 

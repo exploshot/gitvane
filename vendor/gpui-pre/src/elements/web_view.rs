@@ -15,15 +15,50 @@ const WEB_VIEW_ID: &str = "web-view";
 pub enum WebViewUnavailable {
     /// The platform has no web view.
     Platform,
+    /// The system is too old to restrict the network access of a page, so nothing was loaded.
+    Outdated,
     /// The network restriction could not be installed, so nothing was loaded.
     Policy,
 }
 
-/// What happened inside a web view. Never carries page content.
+/// A script that runs in the page, and the one channel through which the page can answer it.
+#[derive(Clone, Debug)]
+pub struct WebViewScript {
+    /// JavaScript that runs at the start of every document of the main frame. It shares the
+    /// JavaScript world of the page, so the page can change it and can forge its messages.
+    pub source: String,
+    /// Name of the message handler, reached as `window.webkit.messageHandlers.<channel>`.
+    pub channel: String,
+    /// Longest message the channel accepts, in UTF-16 code units.
+    pub message_limit: usize,
+}
+
+/// Something the page posted. Untrusted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebViewMessage {
+    /// A string within the limit.
+    Text(String),
+    /// Anything else. Its content is dropped.
+    Refused,
+}
+
+/// The document in the main frame and what it posted last.
+#[derive(Debug, Default)]
+pub struct WebViewDocument {
+    /// Counts the documents the view has shown.
+    pub number: u64,
+    /// The newest message of this document, unless it was taken before.
+    pub message: Option<WebViewMessage>,
+}
+
+/// What happened inside a web view. Never carries page content: see [`WebViewDocument`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebViewEvent {
     /// A navigation started.
     Started,
+    /// The main frame shows another document, or its document posted a message. See
+    /// [`WebViewEvents::take_document`].
+    Document,
     /// The page finished loading.
     Finished,
     /// The page failed to load.
@@ -47,19 +82,72 @@ pub enum WebViewNavigation {
     Reload,
 }
 
-/// Reports events from the platform to the owner of a [`WebViewHandle`].
-pub type WebViewEventSender = mpsc::UnboundedSender<WebViewEvent>;
+#[derive(Default)]
+struct WebViewMailbox {
+    document: WebViewDocument,
+    announced: bool,
+}
+
+/// Reports events from the platform to the owner of a [`WebViewHandle`]. Only the newest message
+/// waits for the owner, so a page cannot fill the memory of the app.
+#[derive(Clone)]
+pub struct WebViewEventSender {
+    events: mpsc::UnboundedSender<WebViewEvent>,
+    mailbox: Rc<RefCell<WebViewMailbox>>,
+}
+
+impl WebViewEventSender {
+    /// Reports `event`.
+    pub fn send(&self, event: WebViewEvent) {
+        self.events.unbounded_send(event).ok();
+    }
+
+    /// Reports that the main frame shows another document. Drops the message of the previous one.
+    pub fn begin_document(&self) {
+        self.change(|document| {
+            document.number += 1;
+            document.message = None;
+        });
+    }
+
+    /// Reports a message of the current document.
+    pub fn post(&self, message: WebViewMessage) {
+        self.change(|document| document.message = Some(message));
+    }
+
+    fn change(&self, change: impl FnOnce(&mut WebViewDocument)) {
+        let mut mailbox = self.mailbox.borrow_mut();
+        change(&mut mailbox.document);
+        if !mailbox.announced {
+            mailbox.announced = true;
+            self.send(WebViewEvent::Document);
+        }
+    }
+}
 
 /// Reports that the page took the keyboard focus from the window.
 pub type WebViewFocusSender = mpsc::UnboundedSender<()>;
 
 /// Receives the events of a [`WebViewHandle`].
-pub struct WebViewEvents(mpsc::UnboundedReceiver<WebViewEvent>);
+pub struct WebViewEvents {
+    events: mpsc::UnboundedReceiver<WebViewEvent>,
+    mailbox: Rc<RefCell<WebViewMailbox>>,
+}
 
 impl WebViewEvents {
     /// Waits for the next event. `None` once the handle and its view are gone.
     pub async fn next(&mut self) -> Option<WebViewEvent> {
-        self.0.next().await
+        self.events.next().await
+    }
+
+    /// Takes the newest message together with the number of the document that posted it.
+    pub fn take_document(&self) -> WebViewDocument {
+        let mut mailbox = self.mailbox.borrow_mut();
+        mailbox.announced = false;
+        WebViewDocument {
+            number: mailbox.document.number,
+            message: mailbox.document.message.take(),
+        }
     }
 }
 
@@ -69,6 +157,8 @@ pub trait PlatformWebView {
     fn load(&self, url: &str);
     /// Moves through the history of the page.
     fn navigate(&self, navigation: WebViewNavigation);
+    /// Runs JavaScript in the main frame. Its result is dropped.
+    fn run_script(&self, source: &str);
     /// Shows the part of `bounds` that lies inside `visible`, in window coordinates.
     fn place(&self, bounds: Bounds<Pixels>, visible: Bounds<Pixels>);
     /// Hides the view and returns its keyboard focus to the window.
@@ -102,6 +192,7 @@ enum WebViewSlot {
 
 struct WebViewState {
     port: u16,
+    script: Option<WebViewScript>,
     events: WebViewEventSender,
     slot: WebViewSlot,
     presence: u64,
@@ -114,23 +205,32 @@ pub struct WebViewHandle(Rc<RefCell<WebViewState>>);
 impl WebViewHandle {
     /// Creates a handle that shows `url` and stays on its origin. `None` unless that origin is
     /// plain HTTP on a port of 127.0.0.1. The native view opens when its element is first painted.
-    pub fn new(url: &str) -> Option<(Self, WebViewEvents)> {
+    pub fn new(url: &str, script: Option<WebViewScript>) -> Option<(Self, WebViewEvents)> {
         let port = loopback_port(url)?;
         let (events, receiver) = mpsc::unbounded();
+        let mailbox = Rc::new(RefCell::new(WebViewMailbox::default()));
+        let receiver = WebViewEvents {
+            events: receiver,
+            mailbox: mailbox.clone(),
+        };
         let state = WebViewState {
             port,
-            events,
+            script,
+            events: WebViewEventSender { events, mailbox },
             slot: WebViewSlot::Unopened(url.to_owned()),
             presence: 0,
         };
-        Some((Self(Rc::new(RefCell::new(state))), WebViewEvents(receiver)))
+        Some((Self(Rc::new(RefCell::new(state))), receiver))
     }
 
     /// Moves through the history of the page.
     pub fn navigate(&self, navigation: WebViewNavigation) {
-        if let WebViewSlot::Open(view) = &self.0.borrow().slot {
-            view.navigate(navigation);
-        }
+        self.with_view(|view| view.navigate(navigation));
+    }
+
+    /// Runs JavaScript in the page. Does nothing before the native view is open.
+    pub fn run_script(&self, source: &str) {
+        self.with_view(|view| view.run_script(source));
     }
 
     fn open(&self, window: &Window, cx: &App) {
@@ -139,9 +239,12 @@ impl WebViewHandle {
             return;
         };
         let (focus, mut focused) = mpsc::unbounded();
-        let opened = window
-            .platform_window
-            .open_web_view(state.port, state.events.clone(), focus);
+        let opened = window.platform_window.open_web_view(
+            state.port,
+            state.script.as_ref(),
+            state.events.clone(),
+            focus,
+        );
         state.slot = match opened {
             Ok(view) => {
                 view.load(url);
@@ -157,10 +260,7 @@ impl WebViewHandle {
                 WebViewSlot::Open(view)
             }
             Err(reason) => {
-                state
-                    .events
-                    .unbounded_send(WebViewEvent::Unavailable(reason))
-                    .ok();
+                state.events.send(WebViewEvent::Unavailable(reason));
                 WebViewSlot::Unavailable
             }
         };

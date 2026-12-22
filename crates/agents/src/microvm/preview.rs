@@ -393,7 +393,6 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             .create(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
         copy_snapshot(&snapshot, &share, limits.disk_bytes)?;
-        let adapter_setup_error = super::preview_svelte::prepare_svelte_preview(&share).err();
         validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
         let copied = File::open(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
@@ -468,9 +467,6 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
-        if let Some(error) = adapter_setup_error {
-            state.lock().map_err(|_| invalid())?.push(error.to_string().as_bytes());
-        }
         let launched =
             self.open_install_egress(&backend, &id, egress_hosts, &state).and_then(|egress| {
                 launch_tasks(&backend, &id, install, start, max_processes, &state, egress)

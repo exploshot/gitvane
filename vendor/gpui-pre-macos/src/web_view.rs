@@ -1,7 +1,7 @@
 use block2::{DynBlock, RcBlock};
 use gpui::{
     Bounds, Pixels, PlatformWebView, WebViewEvent, WebViewEventSender, WebViewFocusSender,
-    WebViewNavigation, WebViewUnavailable, is_loopback_url,
+    WebViewMessage, WebViewNavigation, WebViewScript, WebViewUnavailable, is_loopback_url,
 };
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -17,8 +17,9 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigation,
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKPermissionDecision, WKPreferences, WKSecurityOrigin,
-    WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationResponsePolicy, WKPermissionDecision, WKPreferences, WKScriptMessage,
+    WKScriptMessageHandler, WKSecurityOrigin, WKUIDelegate, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use std::{
     cell::RefCell,
@@ -50,6 +51,7 @@ fn loopback_rules(port: u16) -> String {
 
 struct WebViewGuardIvars {
     port: u16,
+    message_limit: usize,
     events: WebViewEventSender,
 }
 
@@ -99,6 +101,12 @@ define_class!(
             self.report(WebViewEvent::Started);
         }
 
+        // The web process sends the messages of a document after this call, on the same connection.
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn committed(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.ivars().events.begin_document();
+        }
+
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, _web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
             self.report(WebViewEvent::Finished);
@@ -143,17 +151,35 @@ define_class!(
             decide.call((WKPermissionDecision::Deny,));
         }
     }
+
+    unsafe impl WKScriptMessageHandler for WebViewGuard {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            // SAFETY: These are plain property reads of a live message.
+            let (main_frame, body) = unsafe { (message.frameInfo().isMainFrame(), message.body()) };
+            if !main_frame {
+                return;
+            }
+            let text = body
+                .downcast_ref::<NSString>()
+                .filter(|text| text.length() <= self.ivars().message_limit);
+            self.ivars().events.post(match text {
+                Some(text) => WebViewMessage::Text(text.to_string()),
+                None => WebViewMessage::Refused,
+            });
+        }
+    }
 );
 
 impl WebViewGuard {
-    fn new(port: u16, events: WebViewEventSender, marker: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(marker).set_ivars(WebViewGuardIvars { port, events });
+    fn new(ivars: WebViewGuardIvars, marker: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(marker).set_ivars(ivars);
         // SAFETY: `NSObject`'s `init` is its designated initializer.
         unsafe { msg_send![super(this), init] }
     }
 
     fn report(&self, event: WebViewEvent) {
-        self.ivars().events.unbounded_send(event).ok();
+        self.ivars().events.send(event);
     }
 
     // A navigation that was replaced, or that this guard refused, also arrives as a failure.
@@ -320,6 +346,15 @@ impl PlatformWebView for MacWebView {
         };
     }
 
+    fn run_script(&self, source: &str) {
+        // SAFETY: The script runs in the web process, and a missing handler drops its result.
+        unsafe {
+            self.page
+                .view
+                .evaluateJavaScript_completionHandler(&NSString::from_str(source), None);
+        }
+    }
+
     fn place(&self, bounds: Bounds<Pixels>, visible: Bounds<Pixels>) {
         // SAFETY: The superview is the live GPUI view the host was added to.
         let Some(parent) = (unsafe { self.host.superview() }) else {
@@ -380,13 +415,20 @@ impl Drop for MacWebView {
 pub(crate) fn open_web_view(
     native_view: NonNull<AnyObject>,
     port: u16,
+    script: Option<&WebViewScript>,
     events: WebViewEventSender,
     focused: WebViewFocusSender,
 ) -> Result<Box<dyn PlatformWebView>, WebViewUnavailable> {
     let marker = MainThreadMarker::new().ok_or(WebViewUnavailable::Platform)?;
     // SAFETY: `native_view` is the live GPUIView, an `NSView` subclass, of an open window.
     let parent = unsafe { native_view.cast::<NSView>().as_ref() };
-    let guard = WebViewGuard::new(port, events, marker);
+    let message_limit = script.map_or(0, |script| script.message_limit);
+    let ivars = WebViewGuardIvars {
+        port,
+        message_limit,
+        events,
+    };
+    let guard = WebViewGuard::new(ivars, marker);
     let host = WebViewHost::new(marker);
     // SAFETY: The configuration is complete before the web view copies it, and the delegates are
     // held by `Page` for as long as the web view, which only keeps weak references to them.
@@ -398,6 +440,19 @@ pub(crate) fn open_web_view(
             .setJavaScriptCanOpenWindowsAutomatically(false);
         configuration.setAllowsAirPlayForMediaPlayback(false);
         restrict_network(&configuration)?;
+        if let Some(script) = script {
+            let controller = configuration.userContentController();
+            let channel = NSString::from_str(&script.channel);
+            controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*guard), &channel);
+            controller.addUserScript(
+                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(marker),
+                    &NSString::from_str(&script.source),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                ),
+            );
+        }
         let view = PageView::new(&configuration, focused, marker);
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));
         view.setUIDelegate(Some(ProtocolObject::from_ref(&*guard)));
@@ -434,14 +489,14 @@ fn restrict_network(configuration: &WKWebViewConfiguration) -> Result<(), WebVie
             .class_method(sel!(_features))
             .is_some();
     if !supported {
-        return Err(WebViewUnavailable::Policy);
+        return Err(WebViewUnavailable::Outdated);
     }
     // SAFETY: `_features` is a class property that returns an array of `_WKFeature` objects.
     let features: Option<Retained<NSArray<NSObject>>> =
         unsafe { msg_send![WKPreferences::class(), _features] };
-    let features = features.ok_or(WebViewUnavailable::Policy)?;
+    let features = features.ok_or(WebViewUnavailable::Outdated)?;
     let feature = |key: &str| features.iter().find(|feature| has_key(feature, key));
-    let web_transport = feature(WEB_TRANSPORT_FEATURE).ok_or(WebViewUnavailable::Policy)?;
+    let web_transport = feature(WEB_TRANSPORT_FEATURE).ok_or(WebViewUnavailable::Outdated)?;
     // Only some WebKit releases have this one. The others prefetch nothing or ask the content rules.
     let dns_prefetch = feature(DNS_PREFETCH_FEATURE);
     let hosts = NSSet::from_retained_slice(&[NSString::from_str(LOOPBACK_HOST)]);

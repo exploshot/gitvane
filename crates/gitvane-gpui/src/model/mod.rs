@@ -110,6 +110,7 @@ mod pr_query_expr;
 mod pr_saved_views;
 mod presence;
 mod preview_comparison;
+mod preview_components;
 mod preview_runtime;
 mod provider_card;
 mod provider_review;
@@ -460,6 +461,7 @@ pub use pr_qualifiers::qualifier_names;
 pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
 pub use presence::{CanvasPresence, PresenceChange, PresenceMark};
 pub use preview_comparison::{ComparisonAction, ComparisonView};
+pub use preview_components::{PreviewComponents, PreviewFile, PreviewFileView, PreviewStep};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,

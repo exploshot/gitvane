@@ -25,7 +25,7 @@ use workspace_runtime::preview::{
     PREVIEW_COMPARISON_ON_DEMAND_SESSIONS, PreviewGuestLauncher, PreviewService,
     SystemPreviewClock, active_preview_session_count, cleanup_pending, comparison_session_capacity,
 };
-use workspace_runtime::preview_adapter::PreviewAdapterState;
+use workspace_runtime::preview_adapter::existing_source_paths;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -1080,9 +1080,8 @@ fn run_sources(
     let sources = if global.repo.is_some() || global.remote.is_some() {
         None
     } else {
-        let mut state = PreviewAdapterState::new(revision_root);
-        match state.source_paths(&changed_paths) {
-            Ok((paths, _)) if !paths.is_empty() => Some(paths),
+        match existing_source_paths(&revision_root, &changed_paths) {
+            Ok(paths) if !paths.is_empty() => Some(paths),
             Ok(_) | Err(_) => None,
         }
     };

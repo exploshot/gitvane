@@ -2379,6 +2379,7 @@ impl ReviewView {
             ThreadIntent::Minimize(at, classifier) => {
                 self.write_thread(ThreadWrite::Minimize(at, classifier), cx)
             }
+            ThreadIntent::SendToAgent(at) => self.bridge_comment_to_agent(at, cx),
         }
         cx.notify();
     }
@@ -2546,6 +2547,31 @@ impl ReviewView {
                     }
                 }
                 cx.notify();
+            },
+        );
+    }
+
+    fn bridge_comment_to_agent(&mut self, at: CommentRef, cx: &mut Context<Self>) {
+        let (review_ref, comment_id, body) = match self.model.agent_bridge_fields(at) {
+            Ok(fields) => fields,
+            Err(error) => return self.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
+        };
+        let bridging = self.runtime.bridge_review_comment(review_ref, comment_id, body);
+        self.spawn_tracked(
+            copy::JOB_BRIDGING_REVIEW_COMMENT,
+            bridging,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(_) => view.messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Info,
+                        copy::REVIEW_AGENT_BRIDGE_SENT,
+                        None,
+                        None,
+                        cx,
+                    )
+                }),
+                Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),
             },
         );
     }

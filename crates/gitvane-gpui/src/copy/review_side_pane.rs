@@ -281,6 +281,10 @@ pub const THREAD_WRITE_BUSY: &str = "That comment is already being updated";
 pub const THREAD_WRITE_UNCONFIRMED: &str = "The provider did not confirm the comment update";
 pub const THREAD_WRITE_UNAVAILABLE: &str = "The comment cannot be changed from this view";
 pub const JOB_WRITING_REVIEW_COMMENT: &str = "Updating the review comment";
+pub const THREAD_SEND_TO_AGENT: &str = "Add to agent messages";
+pub const JOB_BRIDGING_REVIEW_COMMENT: &str = "Adding the comment to the agent messages";
+pub const REVIEW_AGENT_BRIDGE_FAILED: &str = "Could not add the comment to the agent messages";
+pub const REVIEW_AGENT_BRIDGE_SENT: &str = "Added the comment to the agent messages";
 
 pub fn reaction_emoji(reaction: ProviderReaction) -> &'static str {
     match reaction {

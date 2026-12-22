@@ -94,10 +94,11 @@ use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use shared_errors::{Error, JobCancellationCause, Result};
+use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
+use shared_types::agent_bus::BusReviewBridge;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -380,6 +381,10 @@ fn review_analysis_page_absent() -> Error {
         table: REVIEW_ANALYSIS_TABLE,
         detail: REVIEW_ANALYSIS_PAGE_ABSENT.to_owned(),
     }
+}
+
+fn agent_bus_unavailable() -> Error {
+    Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::InitializationFailed }
 }
 
 async fn complete_review_analysis(
@@ -1190,6 +1195,19 @@ impl RepositoryRuntime {
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
         resolve_run_services(&self.run_services, &self.session)
+    }
+
+    pub fn bridge_review_comment(
+        &self,
+        review_ref: String,
+        comment_id: String,
+        body: String,
+    ) -> RuntimeFuture<BusReviewBridge> {
+        let services = self.agent_run_services();
+        run_on(&self.handle, async move {
+            let bus = services?.bus().cloned().ok_or_else(agent_bus_unavailable)?;
+            bus.bridge_review_comment(review_ref, comment_id, body).await
+        })
     }
 
     pub fn start_run_host(&self, data_dir: PathBuf) -> RuntimeFuture<Option<HostHandle>> {

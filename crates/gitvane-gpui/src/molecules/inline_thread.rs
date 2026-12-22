@@ -26,6 +26,7 @@ pub enum ThreadIntent {
     DismissReview(CommentRef),
     Delete(CommentRef),
     Minimize(CommentRef, ProviderMinimizeClassifier),
+    SendToAgent(CommentRef),
 }
 
 pub type ThreadAction = ActionHandler<ThreadIntent>;

@@ -3177,6 +3177,151 @@ async fn github_bodyless_approval_is_submitted_with_the_inspected_head() {
 }
 
 #[tokio::test]
+async fn forge_listings_return_rows_and_load_the_second_page() {
+    use shared_types::forge_repository::ForgeRepositoryQuery;
+
+    let mut checked = 0;
+    for (kind, search, owner, path, filters) in [
+        (ProviderKind::GitHub, None, None, "user/repos", "sort=pushed"),
+        (ProviderKind::GitHub, Some("tool"), None, "search/repositories", "q=tool+user%3Amine"),
+        (ProviderKind::GitHub, None, Some("mine"), "search/repositories", "q=user%3Amine"),
+        (ProviderKind::GitLab, None, None, "projects", "order_by=last_activity_at&membership=true"),
+        (
+            ProviderKind::GitLab,
+            Some("tool"),
+            None,
+            "projects",
+            "order_by=last_activity_at&search=tool&membership=true",
+        ),
+        (
+            ProviderKind::GitLab,
+            Some("tool"),
+            Some("mine"),
+            "groups/mine/projects",
+            "order_by=last_activity_at&search=tool&include_subgroups=true",
+        ),
+        (
+            ProviderKind::GitLab,
+            None,
+            Some("gitlab-org"),
+            "groups/gitlab-org/projects",
+            "order_by=last_activity_at&include_subgroups=true",
+        ),
+    ] {
+        let scope = account_scope(kind, Deployment::Cloud, "1");
+        let row = match kind {
+            ProviderKind::GitHub => json!({"id":42,"full_name":"mine/tool","fork":false,
+                "private":false,"stargazers_count":0,"html_url":"https://github.com/mine/tool"}),
+            ProviderKind::GitLab => json!({"id":42,"path_with_namespace":"mine/tool",
+                "visibility":"public","star_count":0,"web_url":"https://gitlab.com/mine/tool"}),
+        };
+        let mut next_row = row.clone();
+        next_row["id"] = json!(43);
+        let body = |row| {
+            if kind == ProviderKind::GitHub && path == "search/repositories" {
+                json!({"items":[row]})
+            } else {
+                json!([row])
+            }
+        };
+        let mut first = response(body(row)).unwrap();
+        let next = format!(
+            "{}/{path}?per_page=100&{filters}&page=2",
+            scope.instance().origin().canonical()
+        );
+        let linked = if kind == ProviderKind::GitLab && owner == Some("gitlab-org") {
+            format!(
+                "{next}&id=gitlab-org&include_ancestor_groups=false&owned=false&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true"
+            )
+        } else {
+            next.clone()
+        };
+        first
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{linked}>; rel=\"next\"")).unwrap());
+        let needs_login = kind == ProviderKind::GitHub && search.is_some() && owner.is_none();
+        let mut replies = Vec::new();
+        if needs_login {
+            replies.push(response(json!({"login":"mine"})));
+        }
+        replies.push(Ok(first));
+        if needs_login {
+            replies.push(response(json!({"login":"mine"})));
+        }
+        replies.push(response(body(next_row)));
+        let transport = ScriptedTransport::new(replies);
+        for page in 1..=2 {
+            let query = ForgeRepositoryQuery::new(
+                search.map(str::to_owned),
+                owner.map(str::to_owned),
+                page,
+            )
+            .unwrap();
+            let api = client(scope.clone(), transport.clone());
+            let listing = match kind {
+                ProviderKind::GitHub => {
+                    GithubAdapter::new(api).unwrap().forge_repositories(&query).await
+                }
+                ProviderKind::GitLab => {
+                    GitlabAdapter::new(api).unwrap().forge_repositories(&query).await
+                }
+            }
+            .unwrap();
+            assert_eq!(listing.items.len(), 1, "{kind:?} {path} page {page}");
+            assert_eq!(
+                listing.items[0].summary.remote_id,
+                RemoteRepositoryId::from_number(41 + u64::from(page))
+            );
+            assert_eq!(listing.has_more, page == 1);
+        }
+        transport.assert_exhausted(if needs_login { 4 } else { 2 });
+        let requests = transport.requests.lock().unwrap();
+        let listing_requests: Vec<_> =
+            requests.iter().filter(|request| request.url().path().ends_with(path)).collect();
+        assert_eq!(listing_requests.len(), 2);
+        for (request, page) in listing_requests.iter().zip(1..=2) {
+            let expected = Url::parse(&next.replace("page=2", &format!("page={page}"))).unwrap();
+            let mut expected: Vec<_> = expected.query_pairs().collect();
+            let mut actual: Vec<_> = request.url().query_pairs().collect();
+            expected.sort();
+            actual.sort();
+            assert_eq!(actual, expected);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 7);
+    let mut refused = 0;
+    for next in [
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=false&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&membership=true&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=50&membership=true&page=2",
+        "https://other.test/api/v4/projects?per_page=100&membership=true&page=2",
+        "https://gitlab.com/api/v4/other?per_page=100&membership=true&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&page=2",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=2&after=a&after=b",
+        "https://gitlab.com/api/v4/projects?per_page=100&membership=true&page=3",
+    ] {
+        let mut reply = response(json!([{"id":1}])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply)]);
+        let api =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let query = [
+            ("per_page", "100".to_owned()),
+            ("membership", "true".to_owned()),
+            ("page", "1".to_owned()),
+        ];
+        assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err(), "{next}");
+        transport.assert_exhausted(1);
+        refused += 1;
+    }
+    assert_eq!(refused, 9);
+}
+
+#[tokio::test]
 async fn pagination_rejects_changed_or_missing_fixed_filters_in_cursors_and_links() {
     let mut checked = 0;
     for (key, value) in [("membership", "true"), ("state", "opened"), ("sha", HEAD)] {
@@ -3211,19 +3356,142 @@ async fn pagination_rejects_changed_or_missing_fixed_filters_in_cursors_and_link
 }
 
 #[tokio::test]
-async fn pagination_preserves_filters_and_page_size_when_advancing() {
-    let mut reply = response(json!([{"id":1}])).unwrap();
-    reply.headers.insert("link", HeaderValue::from_static("<https://gitlab.com/api/v4/projects?page=2&per_page=100&membership=true>; rel=\"next\""));
-    let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([{"id":2}]))]);
-    let api =
-        client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
-    let query = [("membership", "true".into()), ("per_page", "100".into())];
-    let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
-    let second = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
-    assert_eq!(first.items.len(), 1);
-    assert_eq!(second.items.len(), 1);
-    assert_ne!(first.items[0]["id"], second.items[0]["id"]);
+async fn gitlab_real_next_links_discard_endpoint_ids_and_defaults_before_page_two() {
+    let mut checked = 0;
+    for (segments, sent, next) in [
+        (
+            vec!["groups", "gitlab-org", "projects"],
+            "per_page=2&page=1&order_by=last_activity_at&include_subgroups=true",
+            "https://gitlab.com/api/v4/groups/gitlab-org/projects?id=gitlab-org&include_ancestor_groups=false&include_subgroups=true&order_by=last_activity_at&owned=false&page=2&per_page=2&simple=false&sort=desc&starred=false&with_custom_attributes=false&with_issues_enabled=false&with_merge_requests_enabled=false&with_security_reports=false&with_shared=true",
+        ),
+        (
+            vec!["projects", "gitlab-org/gitlab-runner", "merge_requests"],
+            "per_page=2&state=opened",
+            "https://gitlab.com/api/v4/projects/gitlab-org%2Fgitlab-runner/merge_requests?id=gitlab-org%2Fgitlab-runner&order_by=created_at&page=2&per_page=2&sort=desc&state=opened&with_labels_details=false&with_merge_status_recheck=false",
+        ),
+        (
+            vec!["projects", "gitlab-org/gitlab-runner", "repository", "branches"],
+            "per_page=2",
+            "https://gitlab.com/api/v4/projects/gitlab-org%2Fgitlab-runner/repository/branches?id=gitlab-org%2Fgitlab-runner&page=2&per_page=2",
+        ),
+    ] {
+        let mut reply = response(json!([{"id":1}])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([{"id":2}]))]);
+        let api =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let endpoint = Url::parse(&format!("https://gitlab.com/?{sent}")).unwrap();
+        let query: Vec<_> = endpoint.query_pairs().into_owned().collect();
+        let query: Vec<_> =
+            query.iter().map(|(key, value)| (key.as_str(), value.clone())).collect();
+        let first = api.page(&segments, &query, PageCursor::First).await.unwrap();
+        let second = api.page(&segments, &query, first.cursor().unwrap()).await.unwrap();
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(second.items.len(), 1);
+        assert_eq!(second.items[0]["id"], 2);
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        let mut expected = requests[0].url().clone();
+        let mut pairs: Vec<_> =
+            expected.query_pairs().into_owned().filter(|(key, _)| key != "page").collect();
+        pairs.push(("page".to_owned(), "2".to_owned()));
+        expected.set_query(None);
+        expected.query_pairs_mut().extend_pairs(pairs);
+        assert_eq!(first.next.as_ref(), Some(&expected));
+        assert_eq!(requests[1].url(), &expected);
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+#[tokio::test]
+async fn gitlab_merge_request_listing_walks_sanitized_next_links() {
+    let mut first = response(json!([])).unwrap();
+    first.headers.insert("link", HeaderValue::from_static("<https://gitlab.com/api/v4/projects/42/merge_requests?id=42&page=2&per_page=100&state=opened&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true>; rel=\"next\""));
+    let transport = ScriptedTransport::new(vec![Ok(first), response(json!([]))]);
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let first = adapter.list_change_requests(&identity(&scope), PageCursor::First).await.unwrap();
+    let second =
+        adapter.list_change_requests(&identity(&scope), first.cursor().unwrap()).await.unwrap();
+    assert!(second.next.is_none());
     transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    let mut expected = requests[0].url().clone();
+    expected.query_pairs_mut().append_pair("page", "2");
+    assert_eq!(first.next.as_ref(), Some(&expected));
+    assert_eq!(requests[1].url(), &expected);
+}
+
+#[tokio::test]
+async fn pagination_refuses_added_github_link_parameters_and_added_cursor_parameters() {
+    let mut checked = 0;
+    for kind in [ProviderKind::GitHub, ProviderKind::GitLab] {
+        let scope = account_scope(kind, Deployment::Cloud, "1");
+        let next = scope
+            .instance()
+            .origin()
+            .resolve(
+                &["projects"],
+                &[("per_page", "2".into()), ("page", "2".into()), ("extra", "true".into())],
+            )
+            .unwrap();
+        let transport = ScriptedTransport::new(Vec::new());
+        let api = client(scope.clone(), transport.clone());
+        let query = [("per_page", "2".into())];
+        assert!(api.page(&["projects"], &query, PageCursor::Next(next.clone())).await.is_err());
+        assert_eq!(transport.requests.lock().unwrap().len(), 0);
+        if kind == ProviderKind::GitHub {
+            let mut reply = response(json!([])).unwrap();
+            reply
+                .headers
+                .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+            let transport = ScriptedTransport::new(vec![Ok(reply)]);
+            let api = client(scope, transport.clone());
+            assert!(api.page(&["projects"], &query, PageCursor::First).await.is_err());
+            transport.assert_exhausted(1);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[tokio::test]
+async fn pagination_preserves_filters_and_page_size_when_advancing() {
+    let mut checked = 0;
+    for kind in [ProviderKind::GitHub, ProviderKind::GitLab] {
+        let scope = account_scope(kind, Deployment::Cloud, "1");
+        let next = format!(
+            "{}/projects?page=2&per_page=100&membership=true&after=new",
+            scope.instance().origin().canonical()
+        );
+        let mut reply = response(json!([{"id":1}])).unwrap();
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        let transport = ScriptedTransport::new(vec![Ok(reply), response(json!([{"id":2}]))]);
+        let api = client(scope, transport.clone());
+        let query = [
+            ("membership", "true".into()),
+            ("per_page", "100".into()),
+            ("page", "1".into()),
+            ("after", "old".into()),
+        ];
+        let first = api.page(&["projects"], &query, PageCursor::First).await.unwrap();
+        let second = api.page(&["projects"], &query, first.cursor().unwrap()).await.unwrap();
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(second.items.len(), 1);
+        assert_ne!(first.items[0]["id"], second.items[0]["id"]);
+        transport.assert_exhausted(2);
+        let requests = transport.requests.lock().unwrap();
+        let mut expected = requests[0].url().clone();
+        expected.set_query(Some("membership=true&per_page=100&page=2&after=new"));
+        assert_eq!(requests[1].url(), &expected);
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
 }
 
 #[tokio::test]

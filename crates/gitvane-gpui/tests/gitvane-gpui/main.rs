@@ -58,6 +58,8 @@ mod file_inspection;
 mod flow_runs;
 #[path = "../footer_parity.rs"]
 mod footer_parity;
+#[path = "../forge_listing.rs"]
+mod forge_listing;
 #[path = "../git_fixture/mod.rs"]
 mod git_fixture;
 #[path = "../graph_insights.rs"]

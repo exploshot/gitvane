@@ -35,9 +35,7 @@ fn reopen(fixture: &BareRemoteFixture) -> Repository {
 
 fn advance(repo: &Repository, path: &str, content: &str, message: &str) -> Oid {
     write_file(repo.workdir().unwrap(), path, content);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, path);
     let parent = repo.head().unwrap().target().unwrap();
     commit_all(repo, message, Some(parent))
 }

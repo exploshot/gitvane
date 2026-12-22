@@ -148,9 +148,7 @@ impl Fixture {
         std::fs::create_dir_all(&directory).unwrap();
         let repo = Repository::init(&directory).unwrap();
         write_file(&directory, FILE, CONTENT);
-        let mut index = repo.index().unwrap();
-        index.add_path(std::path::Path::new(FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&repo, FILE);
         let head_oid = commit_all(&repo, "initial", None);
         let mut config = repo.config().unwrap();
         config.set_str("user.name", TAGGER_NAME).unwrap();

@@ -7,15 +7,14 @@ const DIRTY_CONTENT: &str = "dirty-conflict\n";
 const INITIAL_CONTENT: &str = "one\n";
 
 fn create_topic_branch(fixture: &Fixture) -> git2::Oid {
-    std::fs::write(fixture.path.join(TRACKED), TOPIC_CONTENT).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(std::path::Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let topic_oid =
-        fixture.repo.commit(None, &signature, &signature, "topic", &tree, &[&parent]).unwrap();
+    test_support::write_and_stage(&fixture.repo, TRACKED, TOPIC_CONTENT);
+    let topic_oid = test_support::commit_staged_to(
+        &fixture.repo,
+        None,
+        &[fixture.head],
+        "topic",
+        &common::signature(),
+    );
     fixture.repo.branch("topic", &fixture.repo.find_commit(topic_oid).unwrap(), false).unwrap();
     let head_commit = fixture.repo.find_object(fixture.head, None).unwrap();
     fixture.repo.reset(&head_commit, git2::ResetType::Hard, None).unwrap();

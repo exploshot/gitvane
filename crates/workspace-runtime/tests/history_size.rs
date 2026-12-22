@@ -8,9 +8,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 fn add(repo: &git2::Repository, path: &str, bytes: &[u8]) {
     let file = repo.workdir().unwrap().join(path);
     std::fs::write(&file, bytes).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
+    git_fixtures::stage(repo, path);
 }
 
 fn remove(repo: &git2::Repository, path: &str) {

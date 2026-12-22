@@ -94,14 +94,7 @@ pub fn repository() -> Fixture {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
-    std::fs::write(path.join(TRACKED), "one\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = signature();
-    let head = repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
-    drop(tree);
+    let head = commit_path(&repo, TRACKED, "one\n", "fixture");
     Fixture { temp, path, repo, head }
 }
 

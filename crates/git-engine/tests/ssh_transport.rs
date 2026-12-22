@@ -271,10 +271,8 @@ fn request() -> FetchRequest {
 fn advance_local(fixture: &BareRemoteFixture) -> git2::Oid {
     let parent = fixture.local.head().unwrap().target().unwrap();
     write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, LOCAL_CONTENT);
-    let mut index = fixture.local.index().unwrap();
-    index.add_path(Path::new(TRACKED_FILE)).unwrap();
-    index.write().unwrap();
-    drop(index);
+    test_support::stage(&fixture.local, TRACKED_FILE);
+
     commit_all(&fixture.local, LOCAL_MESSAGE, Some(parent))
 }
 

@@ -52,6 +52,7 @@ security-framework = { workspace = true }
 dbus = { workspace = true }
 
 [dev-dependencies]
+test-support = { workspace = true }
 ed25519-dalek = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }

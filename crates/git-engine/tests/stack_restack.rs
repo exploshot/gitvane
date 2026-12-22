@@ -963,9 +963,7 @@ fn resolve_pause_file(
     let path = PathBuf::from(&pause.worktree_path);
     let isolated = Repository::open(&path).unwrap();
     std::fs::write(path.join(tracked_path), content).unwrap();
-    let mut index = isolated.index().unwrap();
-    index.add_path(Path::new(tracked_path)).unwrap();
-    index.write().unwrap();
+    test_support::stage(&isolated, tracked_path);
     path
 }
 

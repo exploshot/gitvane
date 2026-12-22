@@ -10,8 +10,8 @@ use shared_types::{
     BranchContentEquivalence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
     BranchWorktreeCleanliness,
 };
+use test_support::commit_blob_tree;
 
-const FILE_MODE: i32 = 0o100644;
 const MAX_BRANCHES: usize = 64;
 const MAX_WORKTREES: usize = 8;
 const MAX_WALK_COMMITS: usize = 64;
@@ -70,12 +70,7 @@ const CONFLICTING_REF: &str = "refs/heads/wip/conflicting";
 const OPERATION_ACTIVE_DETAIL: &str = "operation in progress";
 
 fn root_commit(repo: &Repository) -> Oid {
-    let blob = repo.blob(BASE_CONTENT.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert(BASE_FILE, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
+    commit_blob_tree(repo, None, &[], &[(BASE_FILE, BASE_CONTENT)], "root", &test_signature())
 }
 
 fn commit_removing_file(repo: &Repository, parent: Oid, message: &str, path: &str) -> Oid {

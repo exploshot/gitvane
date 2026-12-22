@@ -14,9 +14,7 @@ const AMENDED_MESSAGE: &str = "add extra file, amended";
 
 fn stage_new_file(path: &Path, repo: &git2::Repository, name: &str, content: &str) {
     fs::write(path.join(name), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(name)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, name);
 }
 
 fn json_without_identity<I, S>(repository: &Path, arguments: I) -> (i32, serde_json::Value)

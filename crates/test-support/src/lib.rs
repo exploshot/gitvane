@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::Once;
 
 use git2::{ConfigLevel, IndexAddOption, Oid, Repository, Signature, Time};
@@ -16,6 +16,17 @@ const TREE_FIXTURE_NAME: &str = "Fixture";
 const TREE_FIXTURE_EMAIL: &str = "fixture@example.test";
 const TREE_FIXTURE_SECONDS: i64 = 1;
 const TREE_FIXTURE_OFFSET_MINUTES: i32 = 0;
+const NULL_DEVICE: &str = "/dev/null";
+const ISOLATED_GIT_CONFIG: [&str; 8] = [
+    "-c",
+    "user.name=Ada",
+    "-c",
+    "user.email=ada@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+];
 pub const TEST_AUTHOR_NAME: &str = "Test Author";
 pub const TEST_AUTHOR_EMAIL: &str = "author@example.test";
 
@@ -29,6 +40,12 @@ pub fn isolate_ambient_git_config() {
             }
         }
     });
+}
+
+pub fn repository() -> (tempfile::TempDir, Repository) {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init(directory.path()).unwrap();
+    (directory, repository)
 }
 
 pub fn write_file(root: &Path, relative: &str, body: impl AsRef<[u8]>) {
@@ -181,8 +198,22 @@ pub fn commit_worktree(repo: &Repository, message: &str) -> String {
     commit_index(repo, message, &signature).to_string()
 }
 
+pub fn git_output(path: &Path, args: &[&str]) -> Output {
+    Command::new("git").arg("-C").arg(path).args(args).output().unwrap()
+}
+
+pub fn isolated_git_command(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(ISOLATED_GIT_CONFIG)
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory);
+    command
+}
+
 pub fn git(path: &Path, args: &[&str]) -> String {
-    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    let output = git_output(path, args);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }

@@ -116,41 +116,17 @@ fn add_feature_worktree(fixture: &Fixture) -> String {
 
 fn commit_ahead_of_main(worktree_path: &str) {
     let repo = Repository::open(worktree_path).expect("linked worktree must be openable");
-    let workdir = repo.workdir().expect("linked worktree must have a workdir").to_path_buf();
-    std::fs::write(workdir.join(AHEAD_FILE), "ahead\n").expect("ahead file must be writable");
-    let mut index = repo.index().expect("linked index must be readable");
-    index.add_path(Path::new(AHEAD_FILE)).expect("ahead file must be stageable");
-    index.write().expect("linked index must be writable");
-    let tree_oid = index.write_tree().expect("linked tree must be writable");
-    let tree = repo.find_tree(tree_oid).expect("linked tree must be findable");
-    let parent = repo
-        .head()
-        .expect("linked head must be readable")
-        .peel_to_commit()
-        .expect("linked head must peel to a commit");
-    let signature = test_signature();
-    repo.commit(Some("HEAD"), &signature, &signature, "ahead commit", &tree, &[&parent])
-        .expect("ahead commit must succeed");
+    test_support::commit_path(&repo, AHEAD_FILE, "ahead\n", "ahead commit", &test_signature());
 }
 
 fn commit_on_main(fixture: &Fixture, file_name: &str, contents: &str) {
-    std::fs::write(fixture.path.join(file_name), contents).expect("main file must be writable");
-    let mut index = fixture.repo.index().expect("main index must be readable");
-    index.add_path(Path::new(file_name)).expect("main file must be stageable");
-    index.write().expect("main index must be writable");
-    let tree_oid = index.write_tree().expect("main tree must be writable");
-    let tree = fixture.repo.find_tree(tree_oid).expect("main tree must be findable");
-    let parent = fixture
-        .repo
-        .head()
-        .expect("main head must be readable")
-        .peel_to_commit()
-        .expect("main head must peel to a commit");
-    let signature = test_signature();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "main advance commit", &tree, &[&parent])
-        .expect("main advance commit must succeed");
+    test_support::commit_path(
+        &fixture.repo,
+        file_name,
+        contents,
+        "main advance commit",
+        &test_signature(),
+    );
 }
 
 fn commit_divergent_branch(

@@ -494,17 +494,14 @@ fn settle_child(repo: &Path, data: &Path, request: &str) -> Child {
 }
 
 fn detached_commit(fixture: &common::Fixture, parent: git2::Oid, content: &str) -> git2::Oid {
-    std::fs::write(fixture.path.join(common::TRACKED), content).expect("fixture file");
-    let mut index = fixture.repo.index().expect("index");
-    index.add_path(Path::new(common::TRACKED)).expect("stage fixture");
-    index.write().expect("write index");
-    let tree = fixture.repo.find_tree(index.write_tree().expect("tree oid")).expect("tree");
-    let parent = fixture.repo.find_commit(parent).expect("parent");
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
-    fixture
-        .repo
-        .commit(None, &signature, &signature, "quality change", &tree, &[&parent])
-        .expect("detached commit")
+    test_support::write_and_stage(&fixture.repo, common::TRACKED, content);
+    test_support::commit_staged_to(
+        &fixture.repo,
+        None,
+        &[parent],
+        "quality change",
+        &common::signature(),
+    )
 }
 
 fn request(value: Value) -> String {

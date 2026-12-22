@@ -1,4 +1,4 @@
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use gitvane_core::stack_commands::{STACK_SERVICES, StackJobContext, create_stack_impl};
 use shared_errors::Result;
 use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
@@ -28,17 +28,9 @@ impl StackJobContext for JobContext {
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>) -> Oid {
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree");
-    let tree = repository.find_tree(tree_id).expect("empty tree");
-    let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).expect("signature");
-    let parents = parent
-        .map(|oid| repository.find_commit(oid).expect("parent commit"))
-        .into_iter()
-        .collect::<Vec<_>>();
-    let parent_refs = parents.iter().collect::<Vec<_>>();
-    repository
-        .commit(None, &signature, &signature, COMMIT_MESSAGE, &tree, &parent_refs)
-        .expect("commit")
+    let signature = test_support::signature(SIGNATURE_NAME, SIGNATURE_EMAIL);
+    let parents: Vec<_> = parent.into_iter().collect();
+    test_support::commit_blob_tree(repository, None, &parents, &[], COMMIT_MESSAGE, &signature)
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -317,9 +317,7 @@ fn configured_nested_filter_worktree() -> (Fixture, git_engine::AgentWorktreeIde
         .expect("nested directory is created");
     std::fs::write(&nested_path, FILTERED_CONTENT).expect("nested payload is written");
     let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
-    let mut index = repository.index().expect("index opens");
-    index.add_path(std::path::Path::new(NESTED_FILTERED_FILE)).expect("payload stages");
-    index.write().expect("index writes");
+    test_support::stage(&repository, NESTED_FILTERED_FILE);
     repository
         .config()
         .expect("config opens")

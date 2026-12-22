@@ -39,13 +39,8 @@ fn repository() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
-    std::fs::write(path.join("fixture"), "fixture\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("fixture")).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let signature = git_fixtures::signature("fixture", "fixture@example.test");
+    git_fixtures::commit_path(&repo, "fixture", "fixture\n", "fixture", &signature);
     (root, path.canonicalize().unwrap())
 }
 

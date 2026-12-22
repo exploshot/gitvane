@@ -100,24 +100,18 @@ fn fast_forward_fixture() -> (common::Fixture, git2::Oid) {
         .repo
         .branch(FAST_FORWARD_BRANCH, &fixture.repo.find_commit(fixture.head).unwrap(), false)
         .unwrap();
-    std::fs::write(fixture.path.join(common::TRACKED), FAST_FORWARD_MESSAGE).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let advanced = fixture
-        .repo
-        .commit(None, &signature, &signature, FAST_FORWARD_MESSAGE, &tree, &[&parent])
-        .unwrap();
+    test_support::write_and_stage(&fixture.repo, common::TRACKED, FAST_FORWARD_MESSAGE);
+    let advanced = test_support::commit_staged_to(
+        &fixture.repo,
+        None,
+        &[fixture.head],
+        FAST_FORWARD_MESSAGE,
+        &common::signature(),
+    );
     fixture
         .repo
         .branch(FAST_FORWARD_TARGET, &fixture.repo.find_commit(advanced).unwrap(), false)
         .unwrap();
-    drop(parent);
-    drop(tree);
-    drop(index);
     (fixture, advanced)
 }
 

@@ -58,9 +58,7 @@ impl Fixture {
 
     fn stage(&self, path: &str) {
         std::fs::write(self.path.join(path), USER_EDIT).unwrap();
-        let mut index = self.repo.index().unwrap();
-        index.add_path(Path::new(path)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&self.repo, path);
     }
 }
 

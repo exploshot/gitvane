@@ -119,9 +119,7 @@ impl Fixture {
         std::fs::create_dir_all(directory.path().join(OUTSIDE_DIRECTORY)).unwrap();
         let parent = Repository::init(directory.path().join(PARENT_DIRECTORY)).unwrap();
         write_file(&directory.path().join(PARENT_DIRECTORY), README_FILE, README_BODY);
-        let mut index = parent.index().unwrap();
-        index.add_path(Path::new(README_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&parent, README_FILE);
         Self { directory, parent }
     }
 
@@ -146,9 +144,7 @@ impl Fixture {
     }
 
     fn stage_gitmodules(&self) {
-        let mut index = self.parent.index().unwrap();
-        index.add_path(Path::new(GITMODULES_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&self.parent, GITMODULES_FILE);
     }
 
     fn stage_gitlink(&self, path: &str, oid: Oid) {
@@ -217,9 +213,7 @@ fn init_child(root: &Path, relative: &str, body: &str) -> Oid {
     let child = Repository::init(&path).unwrap();
     child.config().unwrap().set_str(AUTOCRLF_KEY, AUTOCRLF_DISABLED).unwrap();
     std::fs::write(path.join(CHILD_FILE), body).unwrap();
-    let mut index = child.index().unwrap();
-    index.add_path(Path::new(CHILD_FILE)).unwrap();
-    index.write().unwrap();
+    test_support::stage(&child, CHILD_FILE);
     commit(&child, CHILD_COMMIT)
 }
 

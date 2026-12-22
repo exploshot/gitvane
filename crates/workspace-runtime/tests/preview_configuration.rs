@@ -1,3 +1,4 @@
+use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
 use shared_types::preview::{
@@ -6,7 +7,6 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
-use tempfile::TempDir;
 use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
@@ -14,12 +14,6 @@ use workspace_runtime::preview_guest_layers::required_layers;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-fn fixture() -> (TempDir, Repository) {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    (directory, repository)
-}
 
 fn commit(repository: &Repository, files: &[(&str, &str)]) -> String {
     commit_files(repository, files, &signature("Preview Fixture", "preview@example.test"))

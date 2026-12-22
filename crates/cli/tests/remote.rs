@@ -1,11 +1,8 @@
 use crate::common;
+use test_support::git_output as git_in;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
 use std::process::Command;
-
-fn git_in(repository: &std::path::Path, arguments: &[&str]) -> std::process::Output {
-    Command::new("git").arg("-C").arg(repository).args(arguments).output().unwrap()
-}
 
 fn config_and_tracking(repository: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
     let config = git_in(repository, &["config", "--local", "--list"]);

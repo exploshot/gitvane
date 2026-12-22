@@ -1,4 +1,5 @@
 use crate::common;
+use test_support::repository as init_repo;
 
 use std::collections::BTreeSet;
 
@@ -27,12 +28,6 @@ const NODE_MODULES_FILLER_PREFIX: &str = "node_modules/filler-";
 const NODE_MODULES_PACKAGE_JSON: &str = "node_modules/package.json";
 const NODE_MODULES_ENTRY_COUNT: usize = MAX_MANIFEST_TREE_ENTRIES_WALKED + 5;
 const _: () = assert!(NODE_MODULES_ENTRY_COUNT > MAX_MANIFEST_TREE_ENTRIES_WALKED);
-
-fn init_repo() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repository = Repository::init(directory.path()).expect("repository");
-    (directory, repository)
-}
 
 fn stage_all(repository: &Repository) -> Index {
     let mut index = repository.index().expect("index");

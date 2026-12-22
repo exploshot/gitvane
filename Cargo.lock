@@ -1758,6 +1758,7 @@ dependencies = [
  "shared-types",
  "store",
  "tempfile",
+ "test-support",
  "tokio",
  "workspace-runtime",
 ]
@@ -3164,6 +3165,7 @@ dependencies = [
  "store",
  "team-docs",
  "tempfile",
+ "test-support",
  "tokio",
  "tracing",
  "url",
@@ -3197,6 +3199,7 @@ dependencies = [
  "shared-types",
  "store",
  "tempfile",
+ "test-support",
  "tokio",
  "tokio-tungstenite",
  "workspace-runtime",
@@ -3225,6 +3228,7 @@ dependencies = [
  "store",
  "team-docs",
  "tempfile",
+ "test-support",
  "tokio",
  "tracing",
  "unicode-segmentation",
@@ -7661,6 +7665,7 @@ dependencies = [
  "store",
  "team-docs",
  "tempfile",
+ "test-support",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -9671,6 +9676,7 @@ name = "test-support"
 version = "0.1.0"
 dependencies = [
  "git2",
+ "tempfile",
 ]
 
 [[package]]

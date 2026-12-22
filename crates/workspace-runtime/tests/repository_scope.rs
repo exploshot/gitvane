@@ -76,24 +76,8 @@ fn re_admission_refuses_replaced_git_directory_with_same_worktree_identity() {
 }
 
 fn rebase_commit(repository: &git2::Repository, contents: &str) -> git2::Oid {
-    let workdir = repository.workdir().unwrap();
-    std::fs::write(workdir.join("file.txt"), contents).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = git2::Signature::now("Scope test", "scope@example.test").unwrap();
-    repository
-        .commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            contents,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .unwrap()
+    let signature = git_fixtures::signature("Scope test", "scope@example.test");
+    git_fixtures::commit_path(repository, "file.txt", contents, contents, &signature)
 }
 
 fn conflicted_rebase(path: &Path) -> std::path::PathBuf {

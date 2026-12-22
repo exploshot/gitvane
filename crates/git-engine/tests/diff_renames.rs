@@ -1,7 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
 use test_support::stage;
 
@@ -24,12 +24,9 @@ const OBJECT_DIRECTORY: &str = "objects";
 const OBJECT_PREFIX_HEX_LEN: usize = 2;
 
 fn commit(repo: &Repository, parent: Option<Oid>) -> Oid {
-    let mut index = repo.index().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now("Diff rename test", "rename@example.invalid").unwrap();
-    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parents: Vec<_> = parent_commit.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).unwrap()
+    let signature = test_support::signature("Diff rename test", "rename@example.invalid");
+    let parents: Vec<_> = parent.into_iter().collect();
+    test_support::commit_staged_to(repo, Some("HEAD"), &parents, "fixture", &signature)
 }
 
 fn rename(repo: &Repository, path: &Path) {

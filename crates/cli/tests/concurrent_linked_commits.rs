@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+use test_support::git;
+
 use crate::common::AUTHOR;
 use crate::common::EMAIL;
 use crate::common::repository;
@@ -22,11 +24,6 @@ const SECOND_MESSAGE: &str = "second linked commit";
 const HOOK_WAIT: Duration = Duration::from_secs(3);
 const HOOK_MAX_POLLS: usize = 100;
 const HOOK: &str = "#!/bin/sh\nif [ -n \"$GV_TEST_READY\" ]; then\n  touch \"$GV_TEST_READY\"\n  count=0\n  while [ ! -f \"$GV_TEST_RELEASE\" ]; do\n    count=$((count + 1))\n    if [ \"$count\" -ge \"$GV_TEST_MAX_POLLS\" ]; then exit 1; fi\n    sleep 0.1\n  done\nfi\n";
-
-fn git(path: &Path, args: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-}
 
 #[test]
 fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {

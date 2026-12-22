@@ -1,9 +1,9 @@
 use crate::common;
+use test_support::git_output as git;
 
 use common::{AUTHOR, EMAIL, TRACKED, gv_in, repository};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
 const SECOND_CONTENT: &str = "two\n";
 const SECOND_MESSAGE: &str = "second";
@@ -12,10 +12,6 @@ const ROOT_MESSAGE: &str = "root amended";
 const RESET_REVISION: &str = "HEAD~1";
 const RESET_SUBJECT: &str = "reset: moving to HEAD~1";
 const REVERT_SUBJECT: &str = "revert: Revert \"second\"";
-
-fn git(path: &Path, args: &[&str]) -> Output {
-    Command::new("git").arg("-C").arg(path).args(args).output().unwrap()
-}
 
 fn configure_identity(fixture: &common::Fixture) {
     test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);

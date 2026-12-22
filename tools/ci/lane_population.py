@@ -34,13 +34,6 @@ EXPECTED_IGNORED_TESTS = {
     ),
     'agents/agents_integration': (
         'live_linux::live_linux_packaged_profile_guest_true_and_device_probe',
-        'os_sandbox::os_sandbox_denies_host_write_ssh_read_and_egress',
-        'os_sandbox::os_sandbox_descendant_denies_host_write_and_egress',
-        'os_sandbox::os_sandbox_denies_worktree_symlink_escape',
-        'os_sandbox::os_sandbox_denies_host_metadata_changes',
-        'os_sandbox::linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree',
-        'os_sandbox::linux_sandbox_refuses_profile_lock_sidecars_under_every_read_root',
-        'os_sandbox::linux_sandbox_launches_with_profile_lock_sidecars_outside_worktree_and_read_roots',
         'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
         'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
         'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',

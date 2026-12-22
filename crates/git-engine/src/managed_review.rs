@@ -420,16 +420,8 @@ struct DiskUsage {
     bytes: u64,
     entries: usize,
 }
-#[cfg(debug_assertions)]
-thread_local! {
-    static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
-}
 
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
-    #[cfg(debug_assertions)]
-    if depth == 0 {
-        FULL_SCAN_COUNT.with(|count| count.set(count.get() + 1));
-    }
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
@@ -489,10 +481,6 @@ fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
     let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(directory, 0, &mut usage, false)?;
     Ok(usage)
-}
-#[cfg(debug_assertions)]
-pub fn managed_review_full_scan_count() -> usize {
-    FULL_SCAN_COUNT.with(Cell::get)
 }
 pub fn remove_managed_review_repository(
     root: &ManagedReviewRoot,

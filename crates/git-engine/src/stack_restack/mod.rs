@@ -35,8 +35,8 @@ use refs::{
     delete_provisional, delete_ref, delete_repause_intent, delete_restore_scope, move_branches,
     pick_ref, provisional_targets, ref_tip, refresh_checkouts, refresh_stale_checkouts,
     require_clean_checkouts, require_no_stale_checkouts, require_present_checkouts, require_tip,
-    restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stage_provisional,
-    stale_checkouts, tip_mismatch, write_backups, write_cancelled_pause, write_restore_point,
+    restore_point, restore_ref, secondary_ref, stage_provisional, stale_checkouts, tip_mismatch,
+    write_backups, write_cancelled_pause, write_restore_point,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 pub(crate) use replay::advanced_fork;
@@ -781,13 +781,6 @@ pub fn refresh_stack_restore_checkouts(
         stack_id: validated.stack().id.clone(),
         refreshed_checkouts: stale,
     })
-}
-
-// see NGG-417: enumerates operation ids that currently hold a restore point,
-// for retention pruning and stack-deletion cleanup decisions.
-pub fn list_restore_point_operations(repo_path: &str) -> Result<BTreeSet<String>, Error> {
-    let repository = open_repository(repo_path)?;
-    restore_point_operation_ids(&repository)
 }
 
 // see NGG-417: refuses rather than silently skipping a restore point that

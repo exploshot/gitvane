@@ -676,7 +676,8 @@ async fn session_close_cancels_pending_advisory_launch() -> TestResult {
     let attempted = observe_owner_lock_attempt(&daemon.leases)?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
-    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let metadata = git_engine::repository_metadata(worktree)
+        .map(|metadata| metadata.gitdir().to_path_buf())?;
     let owner = std::fs::File::options()
         .read(true)
         .write(true)
@@ -761,7 +762,8 @@ async fn launch_refuses_fifo_advisory_with_a_typed_error() -> TestResult {
     let mut daemon = daemon().await?;
     let agent = daemon.agent(0)?;
     let worktree = daemon.repository.agents[0].to_str().ok_or("worktree path")?;
-    let metadata = git_engine::worktree_metadata_directory(worktree)?;
+    let metadata = git_engine::repository_metadata(worktree)
+        .map(|metadata| metadata.gitdir().to_path_buf())?;
     let directory = std::fs::File::open(&metadata)?;
     let fifo = std::process::Command::new("mkfifo")
         .args(["-m", "600"])
@@ -975,9 +977,10 @@ async fn stop_marker_read_error_fences_worker_and_surfaces_failure() -> TestResu
     let agent = daemon.agent(0)?;
     let lease = daemon.launched(&agent, SLEEPER, "task-stop-marker-error", "stop-marker").await?;
     assert_eq!(daemon.ready().await?, lease);
-    let metadata = git_engine::worktree_metadata_directory(
+    let metadata = git_engine::repository_metadata(
         daemon.repository.agents[0].to_str().ok_or("worktree path")?,
-    )?;
+    )
+    .map(|metadata| metadata.gitdir().to_path_buf())?;
     let marker = metadata.join(STOP_REQUEST);
     std::os::unix::fs::symlink(daemon.markers.path(), &marker)?;
     let frames = timeout(FENCE_WAIT, daemon.until_terminal(&lease)).await??;

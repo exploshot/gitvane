@@ -381,11 +381,6 @@ pub fn abort_native_rebase(
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
 }
 
-pub fn native_rebase_in_progress(repo_path: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
-    Ok(native_rebase_state(&repo))
-}
-
 fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
     if !native_rebase_state(repo) {
         return Err(Error::Validation { reason: NO_ACTIVE_REBASE.to_owned() });

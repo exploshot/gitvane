@@ -262,8 +262,16 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
         COLLISION_CONTENT
     );
     assert_eq!(fs::read_to_string(gv_fixture.path.join(UPSTREAM_FILE)).unwrap(), COLLISION_CONTENT);
-    assert!(!git_engine::native_rebase_in_progress(git_fixture.path.to_str().unwrap()).unwrap());
-    assert!(!git_engine::native_rebase_in_progress(gv_fixture.path.to_str().unwrap()).unwrap());
+    assert!(
+        !git_engine::in_progress_operations(git_fixture.path.to_str().unwrap())
+            .map(|operations| operations.rebasing)
+            .unwrap()
+    );
+    assert!(
+        !git_engine::in_progress_operations(gv_fixture.path.to_str().unwrap())
+            .map(|operations| operations.rebasing)
+            .unwrap()
+    );
     let recoveries = git_engine::list_rebase_recoveries(gv_fixture.path.to_str().unwrap()).unwrap();
     assert_eq!(recoveries.entries.len(), 0);
 }
@@ -464,7 +472,11 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
         assert_eq!(exit, 4);
         common::assert_failure(&reply, "rebase_in_progress", "refused");
     }
-    assert!(git_engine::native_rebase_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(
+        git_engine::in_progress_operations(fixture.path.to_str().unwrap())
+            .map(|operations| operations.rebasing)
+            .unwrap()
+    );
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 
     let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);

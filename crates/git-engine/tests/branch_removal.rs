@@ -898,6 +898,37 @@ fn a_claim_in_another_worktree_refuses_removal_before_the_bound_worktree_is_dele
 }
 
 #[test]
+fn the_head_branch_of_a_bare_repository_refuses_removal_before_its_worktree_is_deleted() {
+    let scratch = init_repo("removal-fresh-bare-head");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        FRESH_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let head = scratch.repo.path().join("HEAD");
+    std::fs::write(head, format!("ref: refs/heads/{FRESH_BRANCH}\n")).unwrap();
+    scratch.repo.config().unwrap().set_bool("core.bare", true).unwrap();
+
+    let reason = rejection(
+        remove_branch_and_worktree(
+            scratch.path(),
+            BASE_BRANCH,
+            &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap_err(),
+    );
+
+    assert!(matches!(reason, BranchRemovalRejection::BranchCheckedOut { .. }), "{reason:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+}
+
+#[test]
 fn an_oversized_operation_claim_line_refuses_removal_before_the_bound_worktree_is_deleted() {
     const CLAIM_WORKTREE_NAME: &str = "removal-oversized-claim-worktree";
     const CLAIM_BRANCH: &str = "wip/oversized-claim-holder";

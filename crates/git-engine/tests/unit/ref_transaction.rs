@@ -218,7 +218,7 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
 }
 
 #[test]
-fn checked_out_refusal_names_the_checkout_and_skips_a_bare_main_repository() {
+fn checked_out_refusal_names_the_checkout_or_the_bare_repository() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let mut cases = 0;
@@ -254,8 +254,8 @@ fn checked_out_refusal_names_the_checkout_and_skips_a_bare_main_repository() {
             }
         };
         assert_eq!(refused("linked"), Some(checkout));
-        assert_eq!(refused("trunk"), (!bare).then_some(main));
-        assert_eq!(repo.find_reference("refs/heads/trunk").is_ok(), !bare);
+        assert_eq!(refused("trunk"), Some(main));
+        assert!(repo.find_reference("refs/heads/trunk").is_ok());
         cases += 1;
     }
     assert_eq!(cases, 2);

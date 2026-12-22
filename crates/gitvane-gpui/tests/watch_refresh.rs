@@ -140,17 +140,14 @@ impl Mounted<'_> {
         Retained { selected, detail, diff: self.observe(RepositoryView::diff_paths), row_y }
     }
 
-    fn completed_history(&mut self) -> Option<u64> {
-        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
-            dashboard
-                .jobs()
-                .read(cx)
-                .finished()
-                .iter()
-                .filter(|job| job.label.as_ref() == copy::JOB_LOADING_HISTORY)
-                .map(|job| job.id)
-                .max()
-        })
+    fn idle(&mut self) -> bool {
+        self.dashboard
+            .read_with(&*self.cx, |dashboard, cx| dashboard.jobs().read(cx).active_count())
+            == 0
+    }
+
+    fn lists_ref(&mut self, label: &str) -> bool {
+        self.observe(|view| view.palette_refs().iter().any(|row| row.label == label))
     }
 
     fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
@@ -267,9 +264,7 @@ impl Mounted<'_> {
     fn first_page(&mut self) {
         let head = self.head.clone();
         self.wait_until(
-            |mounted| {
-                mounted.present(commit_row_selector(&head)) && mounted.completed_history().is_some()
-            },
+            |mounted| mounted.present(commit_row_selector(&head)) && mounted.idle(),
             "first history page never loaded",
         );
     }
@@ -349,7 +344,6 @@ fn a_conflict_refreshes_the_working_count_and_keeps_the_selection() {
         copy::GRAPH_WIP_CONFLICTED,
     );
     assert!(!mounted.present(count_selector.clone()));
-    let history = mounted.completed_history().expect("loaded history");
     let merge = git_command(&repository)
         .args(["merge", "--no-edit", CONFLICT_BRANCH])
         .output()
@@ -360,19 +354,18 @@ fn a_conflict_refreshes_the_working_count_and_keeps_the_selection() {
         |mounted| {
             mounted.present(count_selector.clone())
                 && mounted.present(OPERATIONS_BAR_SELECTOR.to_owned())
-                && mounted.completed_history().is_some_and(|job| job > history)
+                && mounted.lists_ref(REFRESH_BRANCH)
         },
         &before,
         "working conflict count never appeared",
     );
-    let history = mounted.completed_history().expect("conflicted history");
     git(&repository, &["merge", "--abort"]);
     git(&repository, &["branch", "-D", REFRESH_BRANCH]);
     mounted.wait_retaining(
         |mounted| {
             !mounted.present(count_selector.clone())
                 && !mounted.present(OPERATIONS_BAR_SELECTOR.to_owned())
-                && mounted.completed_history().is_some_and(|job| job > history)
+                && !mounted.lists_ref(REFRESH_BRANCH)
         },
         &before,
         "working conflict count never disappeared",
@@ -409,10 +402,10 @@ fn a_ref_change_keeps_the_scroll_anchor_past_the_first_page() {
     mounted.scroll_past_first_page();
     mounted.select(&selected);
     let before = mounted.retained();
-    let history = mounted.completed_history().expect("loaded history");
     git(&repository, &["commit", "--allow-empty", "--quiet", "-m", "tip"]);
+    git(&repository, &["branch", REFRESH_BRANCH]);
     mounted.wait_until(
-        |mounted| mounted.completed_history().is_some_and(|job| job > history),
+        |mounted| mounted.lists_ref(REFRESH_BRANCH) && mounted.idle(),
         "history never reloaded",
     );
     let after = mounted.retained();
@@ -432,14 +425,10 @@ fn a_commit_in_a_detached_linked_worktree_reloads_the_graph() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.first_page();
-    let history = mounted.completed_history().expect("loaded history");
     git(&linked, &["commit", "--allow-empty", "--quiet", "-m", "linked"]);
     let linked_head = revision(&linked, "HEAD");
     mounted.wait_until(
-        |mounted| {
-            mounted.completed_history().is_some_and(|job| job > history)
-                && mounted.present(commit_row_selector(&linked_head))
-        },
+        |mounted| mounted.present(commit_row_selector(&linked_head)),
         "linked worktree commit never appeared",
     );
 }

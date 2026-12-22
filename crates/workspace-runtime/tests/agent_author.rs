@@ -28,7 +28,8 @@ use workspace_runtime::agent_author::publish_author_run;
 
 const REPOSITORY: &str = "/repository";
 const WORKTREE: &str = "/repository/agent";
-
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REVISION: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const ID: &str = "local-review";
 
 fn record(task_ref: String, state: RunState) -> AgentRunRecord {

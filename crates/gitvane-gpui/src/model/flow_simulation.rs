@@ -33,10 +33,11 @@ impl FlowSimulationModel {
             .filter(|node| branches(node))
             .filter_map(|node| {
                 let outcomes = flows::outcomes(node.kind);
-                let chosen = match self.choices.get(&node.id) {
-                    Some(chosen) => chosen.as_str(),
-                    None => outcomes.first().copied()?,
-                };
+                let chosen = self
+                    .choices
+                    .get(&node.id)
+                    .map(String::as_str)
+                    .or_else(|| outcomes.first().copied())?;
                 Some(OutcomeChoice { node, outcomes, chosen })
             })
             .collect()

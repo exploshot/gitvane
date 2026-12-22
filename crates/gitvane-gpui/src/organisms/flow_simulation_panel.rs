@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, rgb};
+use gpui::{Div, SharedString};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, press, press_if, pressable,
+    muted_text, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -12,8 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{FlowAction, FlowLibraryModel, simulation_rows};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{selectable_tab, timeline_rows_with};
-use crate::theme;
+use crate::molecules::{pickable_timeline_rows, selectable_tab};
 use shared_types::flow::{FlowDefinition, FlowSimulation};
 
 fn choices(
@@ -44,24 +43,13 @@ fn trace(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let step = |id: &'static str, glyph, label, target: Option<usize>| {
-        let target = target.filter(|target| *target < simulation.events.len());
-        let action = FlowAction::SimulationStep(match target {
-            Some(target) => target,
-            None => position,
-        });
-        icon_button(
-            id,
-            glyph,
-            label,
-            IconButtonKind::Compact,
-            press_if(target.is_some(), action_click(on_action, action)),
-        )
+        let handler = target
+            .filter(|target| *target < simulation.events.len())
+            .and_then(|target| press(action_click(on_action, FlowAction::SimulationStep(target))));
+        icon_button(id, glyph, label, IconButtonKind::Compact, handler)
     };
-    let rows = timeline_rows_with(&simulation_rows(simulation), |index, row| {
-        let select = action_click(on_action, FlowAction::SimulationStep(index));
-        pressable(row, flow_simulation_step_id(index), press(select))
-            .when(index == position, |row| row.bg(rgb(theme::palette().surface_raised)))
-            .into_any_element()
+    let rows = pickable_timeline_rows(&simulation_rows(simulation), on_action, |index| {
+        Some((flow_simulation_step_id(index), FlowAction::SimulationStep(index), index == position))
     });
     layout::column(layout::NORMAL)
         .child(

@@ -1,8 +1,10 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{TooltipExt, meta_text, status_dot};
+use crate::atoms::{
+    ActionHandler, TooltipExt, action_click, meta_text, press, pressable, status_dot,
+};
 use crate::element_ids::review_timeline_row_id;
 use crate::model::TimelineRow;
 use crate::theme::{self, ThemeStyle};
@@ -45,14 +47,25 @@ fn timeline_row(index: usize, row: &TimelineRow, last: bool) -> Div {
 }
 
 pub fn timeline_rows(rows: &[TimelineRow]) -> Div {
-    timeline_rows_with(rows, |_, row| row.into_any_element())
-}
-
-pub fn timeline_rows_with(rows: &[TimelineRow], wrap: impl Fn(usize, Div) -> AnyElement) -> Div {
     let last = rows.len().saturating_sub(1);
     v_flex().children(
-        rows.iter()
-            .enumerate()
-            .map(|(index, row)| wrap(index, timeline_row(index, row, index == last))),
+        rows.iter().enumerate().map(|(index, row)| timeline_row(index, row, index == last)),
     )
+}
+
+pub fn pickable_timeline_rows<A: Clone + 'static>(
+    rows: &[TimelineRow],
+    on_action: &ActionHandler<A>,
+    pick: impl Fn(usize) -> Option<(SharedString, A, bool)>,
+) -> Div {
+    let last = rows.len().saturating_sub(1);
+    v_flex().children(rows.iter().enumerate().map(|(index, row)| {
+        let row = timeline_row(index, row, index == last);
+        let Some((id, action, selected)) = pick(index) else {
+            return row.into_any_element();
+        };
+        pressable(row, id, press(action_click(on_action, action)))
+            .when(selected, |row| row.bg(rgb(theme::palette().surface_raised)))
+            .into_any_element()
+    }))
 }

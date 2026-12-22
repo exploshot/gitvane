@@ -1,10 +1,10 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, badge, button, muted_text, press,
-    pressable, section_title, text_action,
+    section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,7 +16,7 @@ use crate::model::{
     allowed_flow_decisions, execution_detail_rows, execution_output_lines, execution_run_links,
     execution_state_label, execution_step_rows, execution_tone, flow_detail_rows,
 };
-use crate::molecules::{inspector_field_row, timeline_rows_with};
+use crate::molecules::{inspector_field_row, pickable_timeline_rows};
 use crate::organisms::flow_simulation_panel::flow_simulation_panel;
 use crate::organisms::{
     flow_limits_inspector, flow_step_inspector, flow_versions_inspector, side_panel,
@@ -69,16 +69,12 @@ fn run_steps(
     now_seconds: i64,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    timeline_rows_with(&execution_step_rows(execution, now_seconds), |index, row| {
-        let Some(node) = execution.nodes.get(index) else {
-            return row.into_any_element();
-        };
-        let select = action_click(on_action, FlowAction::SelectStep(node.node_id.clone()));
-        pressable(row, flow_run_step_id(&node.node_id), press(select))
-            .when(selected == Some(node.node_id.as_str()), |row| {
-                row.bg(rgb(theme::palette().surface_raised))
-            })
-            .into_any_element()
+    let rows = execution_step_rows(execution, now_seconds);
+    pickable_timeline_rows(&rows, on_action, |index| {
+        let node = execution.nodes.get(index)?;
+        let id = node.node_id.clone();
+        let picked = selected == Some(id.as_str());
+        Some((flow_run_step_id(&id), FlowAction::SelectStep(id), picked))
     })
 }
 

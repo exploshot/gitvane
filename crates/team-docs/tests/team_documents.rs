@@ -388,7 +388,7 @@ fn an_operation_id_taken_by_other_content_does_not_block_the_copy() -> Result<()
         other.all_updates()
     };
 
-    let arrived = logged.iter().map(|(peer, _)| taken_by(*peer)).collect::<Result<Vec<_>>>()?;
+    let arrived = logged.keys().copied().map(taken_by).collect::<Result<Vec<_>>>()?;
     assert_eq!(arrived.len(), 3);
     let copied = carry(kind, old.snapshot()?, &[], &arrived)?.expect("copied");
     let copied = ReviewThreadDocument::from_snapshot(SECOND_PEER, &copied)?;

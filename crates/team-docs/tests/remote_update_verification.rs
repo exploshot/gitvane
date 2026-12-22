@@ -360,7 +360,7 @@ fn oversized_or_malformed_programme_is_refused_and_document_unchanged() -> Resul
     };
     let many: Vec<String> = (0..=MAX_PROGRAMME_RECORDS).map(|id| group(id, "x")).collect();
     let long = [group(0, &"x".repeat(MAX_PROGRAMME_TEXT_BYTES + 1))];
-    let edge = [r#"{"from":"p","to":"p","kind":"mergefirst"}"#.to_owned()];
+    let edge = [r#"{"from":"p","to":"p","kind":"merge-first"}"#.to_owned()];
     let cases: [(&str, &str, &[String], TeamDocumentRejection); 5] = [
         ("groups", &author, &many, TeamDocumentRejection::TooLarge),
         ("groups", &author, &long, TeamDocumentRejection::TooLarge),

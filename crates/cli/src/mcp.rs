@@ -174,6 +174,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "review.provider.pending-submit",
     "review.provider.dismiss",
     "review.analysis.start",
+    "review.local.merge",
     "pr.browse",
     "pr.start",
     "pr.create",

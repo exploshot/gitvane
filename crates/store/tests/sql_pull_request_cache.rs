@@ -252,7 +252,7 @@ async fn test_rebind_explicit_cas_and_retained_chain() {
     let original_repo = provider_repository();
     let original_pr = pull_request(&head);
     let draft = review_draft(&head, OutboxState::Queued);
-    store.save_review_draft(draft.clone(), Vec::new()).await.unwrap();
+    store.save_review_draft(draft.clone(), Vec::new(), None).await.unwrap();
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     store.append_draft_comment(comment.clone()).await.unwrap();
 

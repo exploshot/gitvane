@@ -1172,6 +1172,22 @@ impl PullRequestPanel {
         }
     }
 
+    pub(super) fn toggle_multiplan_agent_questions(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.busy() {
+            return;
+        }
+        let request = self.multiplan.toggle_agent_questions_request();
+        self.request_multiplan_action(
+            copy::JOB_TOGGLING_MULTIPLAN_AGENT_QUESTIONS,
+            copy::MULTIPLAN_AGENT_QUESTIONS_FAILED,
+            request,
+            |runtime, (id, enabled, revision)| {
+                runtime.set_multiplan_agent_questions_enabled(id, enabled, revision)
+            },
+            cx,
+        );
+    }
+
     fn request_multiplan_action<Input, Work>(
         &mut self,
         label: &'static str,

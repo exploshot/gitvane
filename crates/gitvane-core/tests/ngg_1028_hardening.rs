@@ -67,7 +67,16 @@ impl Clock for SavingClock {
                             .enable_all()
                             .build()
                             .expect("clock runtime")
-                            .block_on(store.save_review_draft(draft, vec![comment]))
+                            .block_on(async {
+                                let id = draft.id.clone();
+                                let read = store.find_review_draft(id.clone()).await?;
+                                let comments = store.list_draft_comments(id).await?;
+                                let revision = store::review_draft_revision(
+                                    &read.expect("draft was read"),
+                                    &comments,
+                                )?;
+                                store.save_review_draft(draft, vec![comment], Some(revision)).await
+                            })
                     })
                     .join()
                     .expect("clock thread")
@@ -247,7 +256,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         anchor_head_oid: CommitOid::parse(PREVIOUS_HEAD_OID).expect("previous head"),
         updated_at: INITIAL_TIMESTAMP,
     };
-    sql.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft saved");
+    sql.save_review_draft(draft.clone(), vec![comment.clone()], None).await.expect("draft saved");
     let plan =
         plan_review_draft_anchors(&sql, draft_id.as_str().to_owned()).await.expect("anchor plan");
     let requests = plan.stale_requests();
@@ -377,6 +386,7 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
             anchor_head_oid: CommitOid::parse(&previous_head.to_string()).expect("previous head"),
             updated_at: INITIAL_TIMESTAMP,
         }],
+        None,
     )
     .await
     .expect("draft saved");

@@ -111,6 +111,7 @@ async fn save_request(store: &store::SqlStore, save: DraftSave) -> Result<SaveRe
                 verdict: draft.verdict,
                 body: draft.body,
                 updated_at: now_seconds()?,
+                revision: Some(draft.revision),
                 comments: draft.comments,
             }
         }
@@ -124,6 +125,7 @@ async fn save_request(store: &store::SqlStore, save: DraftSave) -> Result<SaveRe
             verdict: ReviewDraftVerdictDto::Pending,
             body: String::new(),
             updated_at: now_seconds()?,
+            revision: None,
             comments: Vec::new(),
         },
     };
@@ -162,6 +164,7 @@ fn verdict_request(
         verdict,
         body,
         updated_at: now_seconds()?,
+        revision: Some(draft.revision),
         comments: draft.comments,
     })
 }

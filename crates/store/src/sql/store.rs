@@ -719,6 +719,7 @@ pub(crate) fn save_review_draft(
     engine: &DurableEngine,
     draft: &ReviewDraftRecord,
     comments: &[DraftCommentRecord],
+    expected_revision: Option<&str>,
 ) -> Result<usize> {
     draft.validated()?;
     for comment in comments {
@@ -727,6 +728,7 @@ pub(crate) fn save_review_draft(
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         review_draft::stage_save_metadata(snapshot, &mut writes, draft)?;
+        review_draft::require_revision(snapshot, draft, expected_revision)?;
         let written = draft_comment::stage_replace_for_draft(
             snapshot,
             &mut writes,

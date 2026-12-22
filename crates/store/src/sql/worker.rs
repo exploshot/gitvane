@@ -2424,9 +2424,10 @@ impl SqlStore {
         &self,
         draft: ReviewDraftRecord,
         comments: Vec<DraftCommentRecord>,
+        expected_revision: Option<String>,
     ) -> Result<usize> {
         self.write_durable(payload_bytes_of(&(&draft, &comments))?, move |durable| {
-            store::save_review_draft(durable, &draft, &comments)
+            store::save_review_draft(durable, &draft, &comments, expected_revision.as_deref())
         })
         .await
     }

@@ -69,8 +69,10 @@ async fn advancing_a_head_stales_its_anchors_and_advances_its_drafting_reviews()
 
     let draft = review_draft(&first_head, OutboxState::Queued);
     let comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &first_head)];
-    let written =
-        store.save_review_draft(draft.clone(), comments.to_vec()).await.expect("draft written");
+    let written = store
+        .save_review_draft(draft.clone(), comments.to_vec(), None)
+        .await
+        .expect("draft written");
     assert_eq!(written, ONE_ROW);
 
     let before = store.list_draft_comments(draft.id.clone()).await.expect("comment listing");
@@ -118,11 +120,11 @@ async fn saving_a_review_draft_may_not_move_its_head_outside_the_reconcile_path(
     seed_chain(&store, &first_head).await;
 
     let draft = review_draft(&first_head, OutboxState::Queued);
-    store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    store.save_review_draft(draft.clone(), Vec::new(), None).await.expect("draft written");
 
     let mut moved = draft.clone();
     moved.head_oid = second_head;
-    match store.save_review_draft(moved, Vec::new()).await {
+    match store.save_review_draft(moved, Vec::new(), None).await {
         Ok(written) => panic!("a head change was accepted, writing {written} comments"),
         Err(Error::Validation { .. }) => (),
         Err(other) => panic!("a head change produced the wrong variant: {other:?}"),

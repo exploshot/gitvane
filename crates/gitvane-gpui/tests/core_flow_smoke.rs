@@ -481,6 +481,7 @@ async fn save_long_review_thread(store: &SqlStore, pull_request: &PullRequestRec
                 updated_at: FIXTURE_TIMESTAMP,
             },
             comments,
+            None,
         )
         .await
         .expect("long review thread saved");

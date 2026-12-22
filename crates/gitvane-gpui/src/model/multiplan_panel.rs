@@ -134,6 +134,8 @@ pub struct MultiplanPanelView {
     pub suggested: Vec<MultiplanQuestionView>,
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
+    pub agent_questions_enabled: bool,
+    pub can_toggle_agent_questions: bool,
     pub hash_copied: bool,
     pub depends_on: Vec<(String, String)>,
     pub unblocks: Vec<(String, String)>,
@@ -346,6 +348,8 @@ impl MultiplanTab {
             suggested: group(MultiplanQuestionState::Suggested),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
+            agent_questions_enabled: snapshot.multiplan.agent_questions_enabled,
+            can_toggle_agent_questions: !locked,
             hash_copied: self.panel.copied,
             depends_on: links(snapshot, pr, true),
             unblocks: links(snapshot, pr, false),
@@ -399,6 +403,15 @@ impl MultiplanTab {
             required: true,
             expected_revision: snapshot.multiplan.revision,
         })
+    }
+
+    pub fn toggle_agent_questions_request(&self) -> Result<(String, bool, i64)> {
+        let snapshot = self.loaded_snapshot()?;
+        Ok((
+            snapshot.multiplan.id.clone(),
+            !snapshot.multiplan.agent_questions_enabled,
+            snapshot.multiplan.revision,
+        ))
     }
 
     pub fn set_note(&mut self, question: &str, note: String) {

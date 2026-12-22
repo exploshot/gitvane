@@ -500,7 +500,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
         body: "saved comment".to_string(),
         updated_at: 1,
     };
-    store.save_review_draft(original_draft.clone(), Vec::new()).await.expect("draft stored");
+    store.save_review_draft(original_draft.clone(), Vec::new(), None).await.expect("draft stored");
     std::fs::remove_dir_all(root.path().join("old")).expect("old clone removed");
     let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
 
@@ -518,7 +518,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
     assert_eq!(stored.local_repository_id, replacement_id);
     assert_eq!(stored.worktree_id, None);
     assert_eq!(stored.body, "saved comment");
-    let stale_save = store.save_review_draft(original_draft, Vec::new()).await;
+    let stale_save = store.save_review_draft(original_draft, Vec::new(), None).await;
     assert!(matches!(stale_save, Err(shared_errors::Error::Validation { .. })));
     let still_relinked = store
         .find_review_draft(stored.id)
@@ -526,10 +526,11 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
         .expect("relinked draft lookup")
         .expect("relinked draft retained");
     assert_eq!(still_relinked.local_repository_id, replacement_id);
+    let revision = store::review_draft_revision(&still_relinked, &[]).expect("draft revision");
     let mut replacement_save = still_relinked;
     replacement_save.body = "saved through replacement".to_string();
     store
-        .save_review_draft(replacement_save.clone(), Vec::new())
+        .save_review_draft(replacement_save.clone(), Vec::new(), Some(revision))
         .await
         .expect("replacement clone saves draft");
     let through_pull_request = store
@@ -646,6 +647,7 @@ async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_
                 updated_at: REVIEW_FIXTURE_TIMESTAMP,
             },
             Vec::new(),
+            None,
         )
         .await
         .expect("draft stored");

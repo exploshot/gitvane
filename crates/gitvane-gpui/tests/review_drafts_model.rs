@@ -82,6 +82,7 @@ fn saved_draft(line_start: i32) -> shared_types::review_draft_ipc::ReviewDraftDt
         verdict: ReviewDraftVerdictDto::Commented,
         body: String::new(),
         updated_at: 0,
+        revision: "revision".into(),
         comments: vec![DraftCommentDto {
             id: "comment".into(),
             review_draft_id: "draft".into(),

@@ -1,11 +1,15 @@
-use gitvane_gpui::model::{MultiplanGraphView, MultiplanLens, MultiplanTab, PlanField, PlanOpen};
+use gitvane_gpui::model::{
+    MultiplanGraphView, MultiplanLens, MultiplanTab, PlanField, PlanOpen, QuestionAction,
+};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBoardGroup, MultiplanBucket, MultiplanCiStatus,
     MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanEdit,
     MultiplanGraphSnapshot, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
     MultiplanRankReason, MultiplanRankedPr, MultiplanRepository, MultiplanRepositoryState,
     MultiplanSize, MultiplanSnapshot,
 };
+use workspace_runtime::multiplan_actions::QuestionCommand;
 
 const API: &str = "acme/api";
 const WEB: &str = "acme/web";
@@ -277,4 +281,55 @@ fn a_card_offers_only_an_order_without_a_cycle_and_submits_what_was_typed() {
     analysis.snapshot.multiplan.revision += 1;
     tab.set_analysis(&analysis.into()).unwrap();
     assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 2));
+}
+
+#[test]
+fn enabling_agent_questions_lets_a_suggestion_through_to_an_accept() {
+    let mut analysis = analysis();
+    let mut tab = opened(&analysis);
+    tab.select_approval_pr("w3").unwrap();
+
+    let panel = tab.panel().unwrap();
+    assert!(!panel.agent_questions_enabled);
+    assert!(panel.can_toggle_agent_questions);
+    assert!(panel.suggested.is_empty());
+
+    let (plan_id, enabled, revision) = tab.toggle_agent_questions_request().unwrap();
+    assert_eq!(plan_id, PLAN_ID);
+    assert!(enabled);
+    assert_eq!(revision, analysis.snapshot.multiplan.revision);
+
+    analysis.snapshot.multiplan.agent_questions_enabled = enabled;
+    analysis.snapshot.multiplan.revision += 1;
+    analysis.snapshot.questions.push(MultiplanQuestion {
+        id: "question-1".to_owned(),
+        multiplan_id: PLAN_ID.to_owned(),
+        pr_id: Some("w3".to_owned()),
+        prompt: "Proceed with the flaky integration test?".to_owned(),
+        options: vec![
+            MultiplanQuestionOption { id: "opt-yes".to_owned(), label: "Yes".to_owned() },
+            MultiplanQuestionOption { id: "opt-no".to_owned(), label: "No".to_owned() },
+        ],
+        recommended_option_id: None,
+        recommendation_note: None,
+        required: true,
+        content_hash: "question-1-hash".to_owned(),
+        source: MultiplanQuestionSource::Agent,
+        rule_id: None,
+        state: MultiplanQuestionState::Suggested,
+    });
+    tab.set_analysis(&analysis.clone().into()).unwrap();
+
+    let panel = tab.panel().unwrap();
+    assert!(panel.agent_questions_enabled);
+    assert_eq!(panel.suggested.len(), 1);
+    let suggestion = &panel.suggested[0];
+    assert!(suggestion.can_resolve);
+
+    let (transition, command) =
+        tab.question_request(&QuestionAction::Accept(suggestion.id.clone())).unwrap();
+    assert_eq!(transition.multiplan_id, PLAN_ID);
+    assert_eq!(transition.question_id, "question-1");
+    assert_eq!(transition.expected_revision, analysis.snapshot.multiplan.revision);
+    assert!(matches!(command, QuestionCommand::Accept));
 }

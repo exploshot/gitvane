@@ -807,7 +807,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
         sql.save_review_draft(
             store::ReviewDraftRecord {
                 id: draft_id.clone(),
-                pull_request_id,
+                pull_request_id: pull_request_id.clone(),
                 local_repository_id: local_id,
                 worktree_id: None,
                 base_oid: oid.clone(),
@@ -818,6 +818,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
                 updated_at: 1,
             },
             vec![],
+            None,
         )
         .await
         .unwrap();
@@ -826,6 +827,13 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     drop(sql);
 
     let id = draft_id.as_str();
+    let show = ["review", "draft", "show", "--pull-request-id", pull_request_id.as_str()];
+    let shown = invoke(&fixture, &show, true);
+    assert_eq!(shown.status.code(), Some(0));
+    let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(shown["command"], "review.draft.show");
+    assert_eq!(shown["result"]["id"], id);
+    assert_eq!(shown["result"]["revision"].as_str().unwrap().len(), 64);
     let reconcile = ["review", "draft", "reconcile", "--review-draft-id", id];
     let json_output = invoke(&fixture, &reconcile, true);
     assert!(json_output.stderr.is_empty());

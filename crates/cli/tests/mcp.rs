@@ -1199,6 +1199,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "review.provider.thread",
         "review.provider.conversation",
         "review.analysis.start",
+        "review.local.merge",
         "preview.compare",
         "preview.config.approve",
         "preview.config.edit",

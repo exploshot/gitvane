@@ -405,8 +405,9 @@ pub use sql::{
     next_conflict_retry_after, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
     parse_persisted_filter, preset_id, put_local_check_definition, read_pull_request_cache,
     read_pull_request_cache_filtered, record_local_check_run, remove_local_check_definition,
-    sidecar_path, unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
-    validate_body_field, validate_local_check_definition, validate_supported, validate_text_field,
+    review_draft_revision, sidecar_path, unsupported_predicate, unsupported_predicate_error,
+    upsert_conditional_validator, validate_body_field, validate_local_check_definition,
+    validate_supported, validate_text_field,
 };
 pub use sql::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,

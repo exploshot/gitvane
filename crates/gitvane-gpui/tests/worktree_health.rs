@@ -7,7 +7,7 @@ use gitvane_gpui::model::{
     ChangeCounts, WorktreeFailure, WorktreeHealth, WorktreeReadout, worktree_rows,
     worktree_status_targets,
 };
-use gpui::{SharedString, TestAppContext};
+use gpui::{AppContext, SharedString, TestAppContext};
 use shared_errors::Error;
 use shared_types::{RepositoryUnavailableReason, Worktree};
 

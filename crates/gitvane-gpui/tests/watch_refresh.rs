@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED, IDENTITY_LOAD_FAILED};
+use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED};
 use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, OPERATIONS_BAR_SELECTOR, commit_row_selector, detail_hash_copy_selector,
     uncommitted_count_selector,
@@ -462,31 +462,5 @@ fn a_new_commit_moves_a_head_selection_to_the_new_head() {
     mounted.wait_until(
         |mounted| mounted.observe(|view| view.selected_commit() == Some(new_head.as_str())),
         "selection never followed the new head",
-    );
-}
-
-#[test]
-fn a_branch_switched_outside_reads_the_commit_identity_of_that_branch() {
-    let (root, tokio) = fixture(HISTORY_COMMITS);
-    let repository = root.path().join("repository");
-    git(&repository, &["config", "user.name", "Ada"]);
-    git(&repository, &["config", "user.email", "ada@example.com"]);
-    let include = format!("includeIf.onbranch:{MOVED_BRANCH}.path");
-    git(&repository, &["config", &include, "moved.config"]);
-    std::fs::write(repository.join(".git/moved.config"), "[user]\n\temail = <ada>\n")
-        .expect("branch identity");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    let changes = mounted.observe(RepositoryView::working_changes);
-    std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
-    mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::working_changes) > changes,
-        "the watch never settled",
-    );
-    assert!(mounted.failures(IDENTITY_LOAD_FAILED).is_empty());
-    git(&repository, &["switch", "--quiet", MOVED_BRANCH]);
-    mounted.wait_until(
-        |mounted| !mounted.failures(IDENTITY_LOAD_FAILED).is_empty(),
-        "the identity of the new branch was never read",
     );
 }

@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -171,7 +175,7 @@ fn queued_run(run_id: AgentRunId, repository_id: String) -> AgentRunRecord {
             worktree_path: None,
             kind: RunKind::LocalTask,
             state: RunState::Queued,
-            required_isolation: IsolationClass::DirectProcess,
+            required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(0),
             revision: 0,
@@ -415,7 +419,7 @@ async fn hold_pull_request(store: &SqlStore, provider: &ProviderService, github:
         display_name: "project".to_owned(),
         full_path: "group/project".to_owned(),
     };
-    store.upsert_provider_repository(repository).await.unwrap();
+    store.seed_provider_repository(repository).await.unwrap();
     let held = PullRequestSnapshotManifest {
         key: PullRequestSnapshotKey { provider_repository_id: id.as_str().to_owned(), number: 7 },
         provider_account_id: account,

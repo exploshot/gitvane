@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use gitvane_core::issue_trackers::{
     self, JiraIssueAction, JiraIssueRead, JiraIssueReadOutcome, TrackerPersistence, TrackerService,
     TrackerWrite, TrackerWriteOutcome,

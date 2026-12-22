@@ -207,14 +207,17 @@ async fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() 
     let drafting_draft = review_draft(&first_head, OutboxState::Queued);
     let comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &first_head)];
     store
-        .save_review_draft(drafting_draft.clone(), comments.to_vec())
+        .save_review_draft(drafting_draft.clone(), comments.to_vec(), None)
         .await
         .expect("drafting review saved");
 
     let submitted_id = seeded_id("55");
     let mut submitted_draft = review_draft(&first_head, OutboxState::Queued);
     submitted_draft.id = submitted_id.clone();
-    store.save_review_draft(submitted_draft.clone(), vec![]).await.expect("submitted review saved");
+    store
+        .save_review_draft(submitted_draft.clone(), vec![], None)
+        .await
+        .expect("submitted review saved");
     store
         .transition_review_draft_state(
             submitted_id.clone(),

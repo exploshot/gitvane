@@ -46,7 +46,6 @@ const PULL_REQUEST_NUMBER: u64 = 7;
 const SECOND_PULL_REQUEST_NUMBER: i32 = 8;
 const COMMENT_LINE: i32 = 5;
 const MIN_COMMENTS: usize = 1;
-const FIRST_REVISION: i64 = 1;
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 
 struct SavingClock {
@@ -69,7 +68,16 @@ impl Clock for SavingClock {
                             .enable_all()
                             .build()
                             .expect("clock runtime")
-                            .block_on(store.save_review_draft(draft, vec![comment]))
+                            .block_on(async {
+                                let id = draft.id.clone();
+                                let read = store.find_review_draft(id.clone()).await?;
+                                let comments = store.list_draft_comments(id).await?;
+                                let revision = store::review_draft_revision(
+                                    &read.expect("draft was read"),
+                                    &comments,
+                                )?;
+                                store.save_review_draft(draft, vec![comment], Some(revision)).await
+                            })
                     })
                     .join()
                     .expect("clock thread")
@@ -237,7 +245,7 @@ async fn submission_snapshot(error: Option<Error>) {
         anchor_head_oid: CommitOid::parse(HEAD_OID).expect("anchor head"),
         updated_at: NOW,
     };
-    sql.save_review_draft(draft.clone(), vec![comment.clone()])
+    sql.save_review_draft(draft.clone(), vec![comment.clone()], None)
         .await
         .expect("initial draft stored");
 
@@ -428,7 +436,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         anchor_head_oid: CommitOid::parse(HEAD_OID).expect("anchor head"),
         updated_at: NOW,
     };
-    sql.save_review_draft(draft.clone(), vec![comment.clone()])
+    sql.save_review_draft(draft.clone(), vec![comment.clone()], None)
         .await
         .expect("initial draft stored");
     let before_comments = sql.list_draft_comments(draft_id.clone()).await.expect("comments");
@@ -444,7 +452,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         verdict: ReviewDraftVerdictDto::Approved,
         body: UPDATED_BODY.to_owned(),
         updated_at: NOW,
-        revision: Some(FIRST_REVISION),
+        revision: None,
         comments: vec![DraftCommentDto {
             id: comment.id.as_str().to_owned(),
             review_draft_id: draft_id.as_str().to_owned(),

@@ -1,13 +1,12 @@
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
-use crate::engine::{
-    REVIEW_DRAFT_REVISIONS, REVIEW_DRAFTS, REVIEW_DRAFTS_BY_PULL_REQUEST, RecordKey, RecordVersion,
-    Snapshot, WriteSet,
-};
+use crate::engine::{REVIEW_DRAFTS, REVIEW_DRAFTS_BY_PULL_REQUEST, RecordKey, Snapshot, WriteSet};
+use crate::error::store_err;
 use crate::sql::db_models::StoredReviewDraft;
 use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
-use crate::sql::records::ReviewDraftRecord;
+use crate::sql::records::{ReviewDraftRecord, StoredDraftComment};
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pull_request as pull_request_store;
 use crate::sql::types::{AnchorState, CommitOid, OutboxState, RecordId};
@@ -21,13 +20,10 @@ const CONTENT_SAVE_STATE_CONFLICT: &str =
 const REPOSITORY_CONFLICT: &str =
     "review draft repository changed; refresh the linked repository before saving";
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
+const REVISION_CONFLICT: &str =
+    "the review draft or its comments changed since they were read; reload it before saving";
+const REVISION_OPERATION: &str = "revision";
 const LIST_LIMIT_UNREPRESENTABLE: &str = "review draft list limit is unrepresentable as usize";
-const NO_REVISION: i64 = 0;
-const FIRST_REVISION: i64 = 1;
-pub(crate) const REVISION_REQUIRED: &str =
-    "review draft save is missing the revision it was read at";
-pub(crate) const REVISION_CHANGED: &str =
-    "review draft or its comments changed since this save was read";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct DraftReconciliation {
@@ -39,53 +35,40 @@ pub(crate) fn draft_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
 }
 
-pub(crate) fn current_revision(snapshot: &Snapshot, id: &RecordId) -> Result<i64> {
-    Ok(snapshot
-        .get(&REVIEW_DRAFT_REVISIONS, &draft_key(id))?
-        .map_or(NO_REVISION, |record| record.value))
-}
-
-pub(crate) fn require_current_revision(
-    snapshot: &Snapshot,
-    id: &RecordId,
-    expected: Option<i64>,
-) -> Result<i64> {
-    let current = current_revision(snapshot, id)?;
-    if current == NO_REVISION {
-        return Ok(current);
-    }
-    match expected {
-        Some(expected) if expected == current => Ok(current),
-        Some(_) => Err(Error::Validation { reason: format!("{REVISION_CHANGED}: {id}") }),
-        None => Err(Error::Validation { reason: format!("{REVISION_REQUIRED}: {id}") }),
-    }
-}
-
-pub(crate) fn stage_bump_revision(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    id: &RecordId,
-) -> Result<i64> {
-    let key = draft_key(id);
-    match snapshot.get(&REVIEW_DRAFT_REVISIONS, &key)? {
-        Some(record) => {
-            let next = record.value.saturating_add(1);
-            writes.put_if(&REVIEW_DRAFT_REVISIONS, &key, record.version, &next)?;
-            Ok(next)
-        }
-        None => {
-            writes.put_if(&REVIEW_DRAFT_REVISIONS, &key, RecordVersion::ABSENT, &FIRST_REVISION)?;
-            Ok(FIRST_REVISION)
-        }
-    }
-}
-
 fn pull_request_prefix(pull_request_id: &RecordId) -> RecordKey {
     RecordKey::new().text(pull_request_id.as_str())
 }
 
 fn by_pull_request_key(pull_request_id: &RecordId, id: &RecordId) -> RecordKey {
     pull_request_prefix(pull_request_id).text(id.as_str())
+}
+
+pub fn review_draft_revision(
+    draft: &ReviewDraftRecord,
+    comments: &[StoredDraftComment],
+) -> Result<String> {
+    let mut ordered: Vec<_> = comments.iter().collect();
+    ordered.sort_by(|left, right| left.comment.id.cmp(&right.comment.id));
+    let content = postcard::to_allocvec(&(draft, ordered))
+        .map_err(store_err(REVISION_OPERATION, REVIEW_DRAFTS.name()))?;
+    Ok(format!("{:x}", Sha256::digest(content)))
+}
+
+pub(crate) fn require_revision(
+    snapshot: &Snapshot,
+    id: &RecordId,
+    expected: Option<&str>,
+) -> Result<()> {
+    let current = match find(snapshot, id)? {
+        Some(draft) => {
+            Some(review_draft_revision(&draft, &draft_comment::stored_for_draft(snapshot, id)?)?)
+        }
+        None => None,
+    };
+    if current.as_deref() != expected {
+        return Err(Error::Validation { reason: format!("{REVISION_CONFLICT}: {id}") });
+    }
+    Ok(())
 }
 
 pub(crate) fn find_stored(snapshot: &Snapshot, id: &RecordId) -> Result<Option<StoredReviewDraft>> {

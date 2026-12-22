@@ -818,6 +818,7 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
                 updated_at: 1,
             },
             vec![],
+            None,
         )
         .await
         .unwrap();

@@ -286,6 +286,7 @@ async fn queued_review_draft_is_never_sent() {
             updated_at: NOW,
         },
         vec![],
+        None,
     )
     .await
     .expect("draft queued");

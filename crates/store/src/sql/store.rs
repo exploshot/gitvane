@@ -711,6 +711,7 @@ pub(crate) fn save_review_draft(
     engine: &DurableEngine,
     draft: &ReviewDraftRecord,
     comments: &[DraftCommentRecord],
+    expected_revision: Option<&str>,
 ) -> Result<usize> {
     draft.validated()?;
     for comment in comments {
@@ -719,6 +720,7 @@ pub(crate) fn save_review_draft(
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         review_draft::stage_save_metadata(snapshot, &mut writes, draft)?;
+        review_draft::require_revision(snapshot, &draft.id, expected_revision)?;
         let written = draft_comment::stage_replace_for_draft(
             snapshot,
             &mut writes,
@@ -726,42 +728,8 @@ pub(crate) fn save_review_draft(
             &draft.head_oid,
             comments,
         )?;
-        review_draft::stage_bump_revision(snapshot, &mut writes, &draft.id)?;
         Ok((writes, written))
     })
-}
-
-// NGG-3713: refuses a save whose expected_revision no longer matches the
-// stored draft or its comments, inside the same transaction, instead of
-// silently replacing concurrent changes.
-pub(crate) fn save_review_draft_at_revision(
-    engine: &DurableEngine,
-    draft: &ReviewDraftRecord,
-    comments: &[DraftCommentRecord],
-    expected_revision: Option<i64>,
-) -> Result<i64> {
-    draft.validated()?;
-    for comment in comments {
-        comment.validated_for(draft)?;
-    }
-    engine.commit_optimistic(|snapshot| {
-        review_draft::require_current_revision(snapshot, &draft.id, expected_revision)?;
-        let mut writes = WriteSet::new();
-        review_draft::stage_save_metadata(snapshot, &mut writes, draft)?;
-        draft_comment::stage_replace_for_draft(
-            snapshot,
-            &mut writes,
-            &draft.id,
-            &draft.head_oid,
-            comments,
-        )?;
-        let revision = review_draft::stage_bump_revision(snapshot, &mut writes, &draft.id)?;
-        Ok((writes, revision))
-    })
-}
-
-pub fn review_draft_revision(snapshot: &Snapshot, id: &RecordId) -> Result<i64> {
-    review_draft::current_revision(snapshot, id)
 }
 
 pub fn find_review_draft(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ReviewDraftRecord>> {
@@ -796,7 +764,6 @@ pub(crate) fn append_draft_comment(
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         let anchor_state = draft_comment::stage_append(snapshot, &mut writes, comment)?;
-        review_draft::stage_bump_revision(snapshot, &mut writes, &comment.review_draft_id)?;
         Ok((writes, anchor_state))
     })
 }
@@ -944,11 +911,8 @@ pub(crate) fn reopen_unconfirmed_review_draft(
 pub(crate) fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId) -> Result<bool> {
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let owner = draft_comment::stage_delete_by_id(snapshot, &mut writes, comment_id)?;
-        if let Some(review_draft_id) = &owner {
-            review_draft::stage_bump_revision(snapshot, &mut writes, review_draft_id)?;
-        }
-        Ok((writes, owner.is_some()))
+        let deleted = draft_comment::stage_delete_by_id(snapshot, &mut writes, comment_id)?;
+        Ok((writes, deleted))
     })
 }
 

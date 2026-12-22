@@ -260,7 +260,7 @@ async fn existing_review_drafts_load_as_queued_operations() {
     let head = seeded_oid(HEAD_SEED);
     seed_chain(&store, &head).await;
     let draft = review_draft(&head, OutboxState::Queued);
-    store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    store.save_review_draft(draft.clone(), Vec::new(), None).await.expect("draft written");
 
     let entries =
         store.list_outbox(draft.pull_request_id.as_str().to_owned()).await.expect("listed");

@@ -97,8 +97,10 @@ async fn a_review_draft_round_trips_with_its_comments() {
     let comments =
         [draft_comment(DRAFT_COMMENT_ID_SEED, &head), draft_comment(SECOND_COMMENT_SEED, &head)];
 
-    let written =
-        store.save_review_draft(draft.clone(), comments.to_vec()).await.expect("draft written");
+    let written = store
+        .save_review_draft(draft.clone(), comments.to_vec(), None)
+        .await
+        .expect("draft written");
     assert_eq!(written, TWO_ROWS);
 
     assert_eq!(

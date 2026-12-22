@@ -2486,30 +2486,13 @@ impl SqlStore {
         &self,
         draft: ReviewDraftRecord,
         comments: Vec<DraftCommentRecord>,
+        expected_revision: Option<String>,
     ) -> Result<usize> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&draft, &comments))?, move || {
-            store::save_review_draft(&durable, &draft, &comments)
+            store::save_review_draft(&durable, &draft, &comments, expected_revision.as_deref())
         })
         .await
-    }
-
-    pub async fn save_review_draft_at_revision(
-        &self,
-        draft: ReviewDraftRecord,
-        comments: Vec<DraftCommentRecord>,
-        expected_revision: Option<i64>,
-    ) -> Result<i64> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&draft, &comments, &expected_revision))?, move || {
-            store::save_review_draft_at_revision(&durable, &draft, &comments, expected_revision)
-        })
-        .await
-    }
-
-    pub async fn review_draft_revision(&self, id: RecordId) -> Result<i64> {
-        let durable = self.durable_handle();
-        self.read(move || store::review_draft_revision(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {

@@ -58,7 +58,7 @@ pub struct ReviewDraftDto {
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,
-    pub revision: i64,
+    pub revision: String,
     pub comments: Vec<DraftCommentDto>,
 }
 
@@ -74,10 +74,8 @@ pub struct SaveReviewDraftRequest {
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,
-    // NGG-3713: absent only when creating a new draft; an existing draft
-    // without the revision it was read at is refused.
     #[serde(default)]
-    pub revision: Option<i64>,
+    pub revision: Option<String>,
     pub comments: Vec<DraftCommentDto>,
 }
 

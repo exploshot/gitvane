@@ -159,6 +159,7 @@ pub use repositories::pull_request_reviewer::ReviewerReplacement;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
+pub use repositories::review_draft::review_draft_revision;
 pub use stack_plan_drafts::{
     StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,
     discard_stack_plan_title, load_stack_plan_draft, load_stack_plan_title, save_stack_plan_draft,

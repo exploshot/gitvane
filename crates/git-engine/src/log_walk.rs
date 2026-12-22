@@ -199,6 +199,9 @@ impl<'a> LogWalker<'a> {
             walker.cached_history = cached_full_topo_order(repo, &positive, checkpoint)?;
         }
         if walker.cached_history.is_some() {
+            if walker.author.is_none() {
+                walker.cached_cursor = std::mem::take(&mut walker.skip);
+            }
             return Ok(walker);
         }
         for oid in positive.iter().chain(&bottom) {

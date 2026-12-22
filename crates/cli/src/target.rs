@@ -2042,7 +2042,7 @@ impl Remote {
         if !run_hosts.contains(&run_host_directory(metadata.common())) {
             return Ok(None);
         }
-        run_host::connect_settled(metadata.common())
+        run_host::connect_retiring(metadata.common())
             .await?
             .filter(|host| Path::new(&host.repository_path) == repository)
             .map(Self::from_run_host)
@@ -2068,6 +2068,10 @@ impl Remote {
 
     pub async fn ensured_run_host(common: &Path) -> Result<Option<Self>, Failure> {
         run_host::ensure(common).await?.map(Self::from_run_host).transpose()
+    }
+
+    pub async fn recovered_run_host(common: &Path) -> Result<Option<Self>, Failure> {
+        run_host::recover(common).await?.map(Self::from_run_host).transpose()
     }
 
     fn from_run_host(host: RunHost) -> Result<Self, Failure> {

@@ -1532,8 +1532,10 @@ impl Local {
         if remote.scheme() != git_engine::RemoteScheme::Https {
             return Ok(helper);
         }
-        let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-        Ok(gitvane_core::stack_submission_session::provider_first_source(&sql, helper))
+        Ok(gitvane_core::stack_submission_session::provider_first_source(
+            Box::new(|| Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))),
+            helper,
+        ))
     }
 
     async fn execute_transport(

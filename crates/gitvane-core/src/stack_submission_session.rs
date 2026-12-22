@@ -132,8 +132,10 @@ pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::Reposito
     Arc::new(SingleSourceCredentials(git_config_source(repository)))
 }
 
+pub type StoreOpener = Box<dyn Fn() -> Result<Arc<store::SqlStore>> + Send + Sync>;
+
 struct ProviderFirstSource {
-    store: Arc<store::SqlStore>,
+    open_store: StoreOpener,
     helper: Arc<dyn git_engine::CredentialSource>,
     // see NGG-4270
     bound_account: Option<AccountScope>,
@@ -157,7 +159,8 @@ impl ProviderFirstSource {
             return Ok(Arc::clone(source));
         }
         let mut source = Arc::clone(&self.helper);
-        for profile in store::list_provider_profiles(&self.store)?.profiles {
+        let store = (self.open_store)()?;
+        for profile in store::list_provider_profiles(&store)?.profiles {
             if git_engine::RemoteIdentity::parse(&profile.account.web_origin)? != *remote {
                 continue;
             }
@@ -211,27 +214,28 @@ pub(crate) fn provider_first_credentials_for_account(
     repository: &Path,
     bound_account: Option<AccountScope>,
 ) -> Arc<dyn git_engine::RepositoryCredentials> {
+    let store = Arc::clone(store);
     Arc::new(SingleSourceCredentials(provider_first_over(
-        store,
+        Box::new(move || Ok(Arc::clone(&store))),
         git_config_source(repository),
         bound_account,
     )))
 }
 
 pub fn provider_first_source(
-    store: &Arc<store::SqlStore>,
+    open_store: StoreOpener,
     helper: Arc<dyn git_engine::CredentialSource>,
 ) -> Arc<dyn git_engine::CredentialSource> {
-    provider_first_over(store, helper, None)
+    provider_first_over(open_store, helper, None)
 }
 
 fn provider_first_over(
-    store: &Arc<store::SqlStore>,
+    open_store: StoreOpener,
     helper: Arc<dyn git_engine::CredentialSource>,
     bound_account: Option<AccountScope>,
 ) -> Arc<dyn git_engine::CredentialSource> {
     Arc::new(ProviderFirstSource {
-        store: Arc::clone(store),
+        open_store,
         helper,
         bound_account,
         selected: std::sync::Mutex::new(None),

@@ -998,6 +998,27 @@ fn remove_worktree_refuses_commits_held_only_by_unproven_remote_tracking_refs() 
 }
 
 #[test]
+fn remove_worktree_refuses_a_local_remote_that_is_removed_together_with_the_worktree() {
+    let (fixture, _origin) = fixture_with_submodule("doomed-remote-submodule");
+    let path =
+        add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let module = Path::new(&path).join(SUBMODULE_PATH);
+    let admin = fixture.path.join(".git/worktrees").join(FEATURE_WORKTREE_NAME);
+    git(&admin, &["init", "--bare", "doomed.git"]);
+    let doomed = path_string(&admin.join("doomed.git"));
+    git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+    git(&module, &["push", &doomed, "HEAD~1:refs/heads/main", "HEAD:refs/heads/work"]);
+    git(&module, &["remote", "set-url", "origin", &doomed]);
+    git(&module, &["update-ref", "refs/remotes/origin/work", "HEAD"]);
+    git(&module, &["checkout", "--detach", "HEAD~1"]);
+    let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+        .expect_err("a remote inside the removed directories is no proof");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("unpushed commits")));
+    assert!(module.join(README_FILE).is_file());
+}
+
+#[test]
 fn preview_reports_blocker_for_unpushed_detached_submodule_head() {
     let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-preview");
     let path = add_worktree_with_absorbed_submodule(&fixture, DETACHED_WORKTREE, DETACHED_BRANCH);

@@ -60,7 +60,7 @@ pub(crate) fn refuse_staged_modules_unless_verified(
         match surviving_module(admin, staged_admin, &gitdir).and_then(|survivor| {
             let repo =
                 Repository::open_bare(&gitdir).map_err(|error| git_err(REMOVE_OPERATION, error))?;
-            history_block(&repo, survivor.as_ref())
+            history_block(&repo, survivor.as_ref(), &[staged_admin])
         }) {
             Ok(None) => {}
             Ok(Some(_)) => return refuse_staged_admin_modules(admin, staged_admin),
@@ -83,7 +83,7 @@ pub(crate) fn unaccounted_modules(
     }
     for gitdir in found.difference(absorbed) {
         let survivor = surviving_module(admin, admin, gitdir)?;
-        if let Err(reason) = unaccounted_gitdir_clean(gitdir, checkout, survivor.as_ref()) {
+        if let Err(reason) = unaccounted_gitdir_clean(admin, gitdir, checkout, survivor.as_ref()) {
             return Ok(Some(reason));
         }
     }
@@ -91,6 +91,7 @@ pub(crate) fn unaccounted_modules(
 }
 
 fn unaccounted_gitdir_clean(
+    admin: &Path,
     gitdir: &Path,
     contained_in: &Path,
     survivor: Option<&Repository>,
@@ -110,7 +111,7 @@ fn unaccounted_gitdir_clean(
     if modified {
         return Err(NestedReason::Modified);
     }
-    match history_block(&repo, survivor)? {
+    match history_block(&repo, survivor, &[admin, contained_in])? {
         Some(reason) => Err(reason),
         None => Ok(()),
     }
@@ -199,6 +200,7 @@ fn surviving_module(
 fn history_block(
     repo: &Repository,
     survivor: Option<&Repository>,
+    doomed: &[&Path],
 ) -> Result<Option<NestedReason>, Error> {
     if admin_modules_present(repo.path())? {
         return Ok(Some(NestedReason::AdminModules));
@@ -208,13 +210,17 @@ fn history_block(
         Err(error) if error.code() == ErrorCode::NotFound => {}
         Err(error) => return Err(git_err(REMOVE_OPERATION, error)),
     }
-    if unpushed_commits(repo, survivor)? {
+    if unpushed_commits(repo, survivor, doomed)? {
         return Ok(Some(NestedReason::UnpushedCommits));
     }
     Ok(None)
 }
 
-fn unpushed_commits(repo: &Repository, survivor: Option<&Repository>) -> Result<bool, Error> {
+fn unpushed_commits(
+    repo: &Repository,
+    survivor: Option<&Repository>,
+    doomed: &[&Path],
+) -> Result<bool, Error> {
     let walk_error = |error| git_err(REMOVE_OPERATION, error);
     let mut walk = repo.revwalk().map_err(walk_error)?;
     for reference in repo.references_glob(ALL_REFERENCES_GLOB).map_err(walk_error)? {
@@ -237,7 +243,7 @@ fn unpushed_commits(repo: &Repository, survivor: Option<&Repository>) -> Result<
     for detached in linked_worktree_heads(repo)? {
         walk.push(detached).map_err(walk_error)?;
     }
-    hide_remote_commits(repo, &mut walk)?;
+    hide_remote_commits(repo, &mut walk, doomed)?;
     Ok(walk.next().transpose().map_err(walk_error)?.is_some())
 }
 
@@ -254,8 +260,16 @@ fn tag_survives(survivor: Option<&Repository>, reference: &Reference<'_>) -> Res
     }
 }
 
-fn hide_remote_commits(repo: &Repository, walk: &mut Revwalk<'_>) -> Result<(), Error> {
+fn hide_remote_commits(
+    repo: &Repository,
+    walk: &mut Revwalk<'_>,
+    doomed: &[&Path],
+) -> Result<(), Error> {
     let remote_error = |error| git_err(REMOVE_OPERATION, error);
+    let doomed = doomed
+        .iter()
+        .map(|root| root.canonicalize().map_err(remove_error))
+        .collect::<Result<Vec<_>, _>>()?;
     for name in &repo.remotes().map_err(remote_error)? {
         let name = name.map_err(remote_error)?;
         let remote = repo.find_remote(name).map_err(remote_error)?;
@@ -281,8 +295,9 @@ fn hide_remote_commits(repo: &Repository, walk: &mut Revwalk<'_>) -> Result<(), 
             Err(Error::RepositoryPathUnavailable { .. }) => continue,
             Err(error) => return Err(error),
         };
-        if source.path().canonicalize().map_err(remove_error)?
-            == repo.path().canonicalize().map_err(remove_error)?
+        let location = source.path().canonicalize().map_err(remove_error)?;
+        if location == repo.path().canonicalize().map_err(remove_error)?
+            || doomed.iter().any(|root| path.starts_with(root) || location.starts_with(root))
         {
             continue;
         }
@@ -423,13 +438,18 @@ pub(crate) fn classify_submodule(
     if !removal_file_type(&path.join(GITLINK_FILE))?.is_some_and(|kind| kind.is_file()) {
         return Ok(SubmoduleCheckout::Blocked(NestedReason::MissingGitlinkFile));
     }
-    Ok(match absorbed_gitdir(admin, &path, recorded) {
+    Ok(match absorbed_gitdir(admin, checkout, &path, recorded) {
         Ok(gitdir) => SubmoduleCheckout::Absorbed(gitdir),
         Err(reason) => SubmoduleCheckout::Blocked(reason),
     })
 }
 
-fn absorbed_gitdir(admin: &Path, path: &Path, recorded: Oid) -> Result<PathBuf, NestedReason> {
+fn absorbed_gitdir(
+    admin: &Path,
+    checkout: &Path,
+    path: &Path,
+    recorded: Oid,
+) -> Result<PathBuf, NestedReason> {
     let repo = Repository::open(path).map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let canonical_checkout = path.canonicalize().map_err(remove_error)?;
     let workdir_matches = match repo.workdir() {
@@ -456,7 +476,7 @@ fn absorbed_gitdir(admin: &Path, path: &Path, recorded: Oid) -> Result<PathBuf, 
     }
     let gitdir = repo.path().canonicalize().map_err(remove_error)?;
     let survivor = surviving_module(admin, admin, &gitdir)?;
-    if let Some(reason) = history_block(&repo, survivor.as_ref())? {
+    if let Some(reason) = history_block(&repo, survivor.as_ref(), &[admin, checkout])? {
         return Err(reason);
     }
     Ok(gitdir)

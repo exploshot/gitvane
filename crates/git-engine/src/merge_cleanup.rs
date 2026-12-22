@@ -3456,9 +3456,16 @@ fn find_registration(
     checkout: &std::path::Path,
 ) -> Result<Option<git2::Worktree>, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
+    let mut aliases = Vec::new();
     for name in names.iter() {
         let name = name.map_err(|error| git_err(OPERATION, error))?;
         let registration = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+        if registration.path() == checkout {
+            return Ok(Some(registration));
+        }
+        aliases.push(registration);
+    }
+    for registration in aliases {
         if names_same_checkout(registration.path(), checkout)? {
             return Ok(Some(registration));
         }
@@ -3470,9 +3477,6 @@ fn names_same_checkout(
     registered: &std::path::Path,
     checkout: &std::path::Path,
 ) -> Result<bool, Error> {
-    if registered == checkout {
-        return Ok(true);
-    }
     if registered.file_name() != checkout.file_name() {
         return Ok(false);
     }

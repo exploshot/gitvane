@@ -67,6 +67,7 @@ enum RecoverableField {
     InspectionPath,
     InspectionComparison,
     PinnedRef,
+    OpenSummary,
     WorkingComparison,
     WorkingPath,
     WorkingRowKey,
@@ -634,6 +635,14 @@ fn recover_oversized_view_state(
             JSON_NULL_BYTES,
         );
     }
+    if let Some(summary) = &state.open_summary {
+        add_candidate(
+            &mut regular,
+            RecoverableField::OpenSummary,
+            encoded_len(summary)?,
+            JSON_NULL_BYTES,
+        );
+    }
     if matches!(state.working_comparison, WorktreeInspectionComparison::WorkdirToIndex) {
         add_candidate(
             &mut regular,
@@ -665,6 +674,7 @@ fn recover_oversized_view_state(
         inspection.comparison = WorktreeInspectionComparison::IndexToHead;
     }
     floor.pinned_ref = None;
+    floor.open_summary = None;
     floor.working_comparison = WorktreeInspectionComparison::IndexToHead;
     while VIEW_STATE_FRAMING_BYTES + encoded_len(&(key, &floor))?
         > WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES
@@ -752,6 +762,10 @@ fn recover_oversized_view_state(
             RecoverableField::PinnedRef => {
                 state.pinned_ref = None;
                 "pinned_ref"
+            }
+            RecoverableField::OpenSummary => {
+                state.open_summary = None;
+                "open_summary"
             }
             RecoverableField::WorkingComparison => {
                 state.working_comparison = WorktreeInspectionComparison::IndexToHead;

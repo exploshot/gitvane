@@ -13,7 +13,7 @@ const OVERSIZED_FIELD_BYTES: usize = store::WORKTREE_VIEW_STATE_VALUE_BUDGET_BYT
 const EXPLORER_SECTION_RECOVERY_KEY_COUNT: usize = 30;
 const EXPLORER_SECTION_RECOVERY_KEY_BYTES: usize = 900;
 const EXPLORER_SECTION_RECOVERY_PADDING_BYTES: usize = 11 * 1024;
-const SHEDDABLE_FIELDS: [&str; 9] = [
+const SHEDDABLE_FIELDS: [&str; 10] = [
     "search",
     "explorer_query",
     "explorer_sections",
@@ -23,6 +23,7 @@ const SHEDDABLE_FIELDS: [&str; 9] = [
     "graph_reveal.worktree.path",
     "inspection.path",
     "pinned_ref",
+    "open_summary.branch",
 ];
 
 fn oversize_field(state: &mut WorktreeViewState, field: &str, oversized: &str) {
@@ -67,6 +68,12 @@ fn oversize_field(state: &mut WorktreeViewState, field: &str, oversized: &str) {
         }
         "inspection.path" => state.inspection.as_mut().unwrap().path = oversized.into(),
         "pinned_ref" => state.pinned_ref = Some(oversized.into()),
+        "open_summary.branch" => {
+            state.open_summary = Some(shared_types::RepositoryOpenSummary {
+                branch: Some(oversized.into()),
+                changed_files: 1,
+            });
+        }
         _ => panic!("missing oversized field case: {field}"),
     }
 }
@@ -318,6 +325,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
         "workingRowKey",
         "inspection",
         "pinnedRef",
+        "openSummary",
         "layout",
     ]);
     assert_eq!(actual, expected);
@@ -349,7 +357,10 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
             other => panic!("{field}: expected typed recovery, got {other:?}"),
         };
         let expected_detail =
-            if field.starts_with("graph_reveal") { "graph_reveal" } else { field };
+            match field.split_once('.') {
+                Some((parent @ ("graph_reveal" | "open_summary"), _)) => parent,
+                _ => field,
+            };
         assert!(detail.contains(expected_detail), "{field}: {detail}");
         let restored = read.state.unwrap();
         assert_eq!(restored.layout.explorer_width, oversized.layout.explorer_width, "{field}");
@@ -381,7 +392,7 @@ fn every_variable_sheddable_field_recovers_without_losing_layout_selection_or_sc
         assert_eq!(read.state.unwrap().search, saved.search, "{field}");
         exercised_sheddable_cases += 1;
     }
-    assert_eq!(exercised_sheddable_cases, 9);
+    assert_eq!(exercised_sheddable_cases, 10);
 }
 
 #[test]

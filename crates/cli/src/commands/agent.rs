@@ -628,7 +628,15 @@ async fn run_local(
     local: &Local,
     json: bool,
 ) -> Result<Output, Failure> {
-    let discovered = match Remote::discover_for_repository(local.path()).await {
+    let wait = !matches!(
+        &command,
+        RunCommand::List { .. }
+            | RunCommand::Show { .. }
+            | RunCommand::Detail { .. }
+            | RunCommand::Attach { .. }
+            | RunCommand::Stats
+    );
+    let discovered = match Remote::discover_for_repository(local.path(), wait).await {
         Ok(Some(remote)) => Ok(Some(remote)),
         Ok(None) => Remote::run_host(local.common_directory()).await,
         Err(error) => Err(error),
@@ -723,7 +731,7 @@ async fn run_local(
         return run_output(CANCEL_COMMAND, &run);
     }
     if reads_lost_run(&command, local, store.as_ref(), &services).await? {
-        match Remote::ensured_run_host(local.common_directory()).await {
+        match Remote::recovered_run_host(local.common_directory()).await {
             Ok(Some(host)) => {
                 return run_remote(command, &Target::Remote(Box::new(host)), source, json).await;
             }
@@ -807,7 +815,12 @@ async fn run_remote(
             },
         ),
         RunCommand::Attach { run_id, after_step_sequence } => {
-            return attach(RunSource::Host { target, source }, run_id, after_step_sequence).await;
+            return attach(
+                RunSource::Host { target, source, log_owner: None },
+                run_id,
+                after_step_sequence,
+            )
+            .await;
         }
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
@@ -884,7 +897,7 @@ async fn run_remote(
         AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
         _ => None,
     };
-    let result = match agent_run_at_owner(target, source, operation).await {
+    let result = match agent_run_at_owner(target, source, operation, &mut None).await {
         Ok(result) => result,
         Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
         Err(error) => return Err(error),
@@ -937,23 +950,46 @@ async fn agent_run_at_owner(
     target: &Target,
     source: &Target,
     operation: AgentRunOperation,
+    owner: &mut Option<Box<run_host::RunHost>>,
 ) -> Result<AgentRunResult, Failure> {
+    if owner.as_ref().is_some_and(|host| host.client.ended()) {
+        *owner = None;
+    }
+    if let Some(host) = owner.as_ref() {
+        match host.agent_run(operation.clone()).await {
+            Ok(AgentRunResult::Log(None)) => {}
+            Ok(answered) => return Ok(answered),
+            Err(error) if host.client.ended() => {
+                eprintln!("{}", crate::output::terminal_safe_field(&error.to_string()));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        *owner = None;
+    }
     let answered = target.agent_run(operation.clone()).await;
     let Target::Local(local) = source else { return answered };
-    let owner = run_host::owner_elsewhere(
+    let elsewhere = run_host::owner_elsewhere(
         local.common_directory(),
         &operation,
         answered.as_ref().map_err(Failure::code),
     )
     .await?;
-    match owner {
-        Some(host) => Ok(host.agent_run(operation).await?),
+    match elsewhere {
+        Some(host) => {
+            let answered = host.agent_run(operation).await;
+            *owner = Some(Box::new(host));
+            Ok(answered?)
+        }
         None => answered,
     }
 }
 
 enum RunSource<'source> {
-    Host { target: &'source Target, source: &'source Target },
+    Host {
+        target: &'source Target,
+        source: &'source Target,
+        log_owner: Option<Box<run_host::RunHost>>,
+    },
     Store(&'source RunServices),
 }
 
@@ -983,15 +1019,15 @@ impl RunSource<'_> {
     }
 
     async fn log(
-        &self,
+        &mut self,
         run_id: AgentRunId,
         after: Option<AgentRunLogCursor>,
     ) -> Result<Option<AgentRunLog>, Failure> {
         match self {
             Self::Store(services) => Ok(services.live_log(run_id, after)?),
-            Self::Host { target, source } => {
+            Self::Host { target, source, log_owner } => {
                 let operation = AgentRunOperation::Log { run_id, after };
-                match agent_run_at_owner(target, source, operation).await? {
+                match agent_run_at_owner(target, source, operation, log_owner).await? {
                     AgentRunResult::Log(log) => Ok(log),
                     _ => Err(result_mismatch(ATTACH_COMMAND)),
                 }
@@ -1001,7 +1037,7 @@ impl RunSource<'_> {
 }
 
 async fn attach(
-    source: RunSource<'_>,
+    mut source: RunSource<'_>,
     run_id: String,
     mut after_step_sequence: Option<u64>,
 ) -> Result<Output, Failure> {

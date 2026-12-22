@@ -1110,7 +1110,7 @@ static void url_config_trim(git_net_url *url)
 	url->path[len] = '\0';
 }
 
-int git_remote__http_config(char **out, git_remote *remote, git_net_url *url, const char *key)
+int git_remote__http_config(char **out, git_str *source, git_remote *remote, git_net_url *url, const char *key)
 {
 	git_config *cfg = NULL;
 	git_str buf = GIT_STR_INIT;
@@ -1161,6 +1161,8 @@ int git_remote__http_config(char **out, git_remote *remote, git_net_url *url, co
 	error = lookup_config(out, cfg, buf.ptr, implicit_value);
 
 done:
+	if (!error && source)
+		error = git_str_sets(source, buf.ptr);
 	git_config_free(cfg);
 	git_str_dispose(&buf);
 	git_net_url_dispose(&lookup_url);
@@ -1219,7 +1221,7 @@ int git_remote__http_proxy(char **out, git_remote *remote, git_net_url *url)
 	 * Examine the various git config options first, then
 	 * consult environment variables.
 	 */
-	if ((error = git_remote__http_config(out, remote, url, "proxy")) != GIT_ENOTFOUND ||
+	if ((error = git_remote__http_config(out, NULL, remote, url, "proxy")) != GIT_ENOTFOUND ||
 	    (error = http_proxy_env(out, remote, url)) != GIT_ENOTFOUND)
 		return error;
 

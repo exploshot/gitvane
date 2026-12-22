@@ -465,6 +465,27 @@ fn ca_fetch_reply(oid: git2::Oid) -> Reply {
 
 #[test]
 fn per_remote_ca_locations_preserve_verification() {
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "transport_tls::per_remote_ca_locations_preserve_verification",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env_remove("GIT_SSL_CAINFO")
+            .env_remove("GIT_SSL_CAPATH")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"));
+        return;
+    }
     let trust = tempfile::tempdir().unwrap();
     let fixture = BareRemoteFixture::new("per-remote-ca");
     let oid = fixture.local.refname_to_id(MAIN_REF).unwrap();
@@ -488,14 +509,26 @@ fn per_remote_ca_locations_preserve_verification() {
     let specific = format!("http.{}.sslCAInfo", server.url());
     config.set_str(&specific, ca_file.to_str().unwrap()).unwrap();
     fetch(&fixture, &source).unwrap();
+    let sibling_url = format!("{}-other", server.url());
+    fixture.local.remote_set_url("origin", &sibling_url).unwrap();
+    assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
+    config.set_str("http.sslCAInfo", ca_file.to_str().unwrap()).unwrap();
+    config.set_str(&specific, other_file.to_str().unwrap()).unwrap();
+    fetch(&fixture, &source).unwrap();
+    fixture.local.remote_set_url("origin", &server.url()).unwrap();
     config.remove(&specific).unwrap();
     config.remove("http.sslCAInfo").unwrap();
     let ca_dir = trust.path().join("certs");
     std::fs::create_dir(&ca_dir).unwrap();
     std::fs::write(ca_dir.join(format!("{:08x}.0", ca.subject_name_hash())), ca.to_pem().unwrap())
         .unwrap();
-    config.set_str("http.sslCAPath", ca_dir.to_str().unwrap()).unwrap();
+    let empty_dir = trust.path().join("empty");
+    std::fs::create_dir(&empty_dir).unwrap();
+    let specific_path = format!("http.{}.sslCAPath", server.url());
+    config.set_str("http.sslCAPath", empty_dir.to_str().unwrap()).unwrap();
+    config.set_str(&specific_path, ca_dir.to_str().unwrap()).unwrap();
     fetch(&fixture, &source).unwrap();
+    config.remove(&specific_path).unwrap();
     config.remove("http.sslCAPath").unwrap();
     config.set_str("http.sslCAInfo", ca_file.to_str().unwrap()).unwrap();
     let other = BareRemoteFixture::new("other-remote-ca");
@@ -524,7 +557,16 @@ fn per_remote_ca_locations_preserve_verification() {
     assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
     config.set_str("http.sslCAInfo", other_file.to_str().unwrap()).unwrap();
     assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
-    assert!(server.observed().len() >= 6);
+    let requests = server.observed();
+    assert_eq!(requests.len(), 7);
+    assert_eq!(server.connections.load(Ordering::SeqCst), 12);
+    assert!(requests.iter().all(|request| {
+        String::from_utf8_lossy(request)
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("/info/refs?service=git-upload-pack HTTP/1.1")
+    }));
     assert_eq!(other_server.observed().len(), 3);
 }
 
@@ -542,26 +584,32 @@ fn invalid_ca_locations_are_explicit_errors() {
     let unreadable = trust.path().join("unreadable.pem");
     std::os::unix::fs::symlink(&unreadable, &unreadable).unwrap();
     assert!(std::fs::read(&unreadable).is_err());
-    for path in [
-        missing.as_path(),
-        unreadable.as_path(),
-        empty.as_path(),
-        malformed.as_path(),
-        trust.path(),
-    ] {
-        config.set_str("http.sslCAInfo", path.to_str().unwrap()).unwrap();
-        let error = fixture
-            .local
-            .find_remote("origin")
-            .unwrap()
-            .fetch(&["refs/heads/main"], None, None)
-            .unwrap_err();
-        assert_eq!(error.class(), git2::ErrorClass::Ssl, "{error}");
-        assert!(error.message().contains("http.sslCAInfo"), "{error}");
-        let typed = fetch(&fixture, &Credentials::default()).unwrap_err();
-        assert!(matches!(typed, Error::RemoteTransport { .. }), "{typed}");
-        assert!(typed.to_string().contains("http.sslCAInfo"), "{typed}");
+    let mut cases = 0;
+    for key in ["http.sslCAInfo", "http.https://localhost:1/repo.git.sslCAInfo"] {
+        for path in [
+            missing.as_path(),
+            unreadable.as_path(),
+            empty.as_path(),
+            malformed.as_path(),
+            trust.path(),
+        ] {
+            config.set_str(key, path.to_str().unwrap()).unwrap();
+            let error = fixture
+                .local
+                .find_remote("origin")
+                .unwrap()
+                .fetch(&["refs/heads/main"], None, None)
+                .unwrap_err();
+            assert_eq!(error.class(), git2::ErrorClass::Ssl, "{error}");
+            assert!(error.message().contains(key), "{error}");
+            let typed = fetch(&fixture, &Credentials::default()).unwrap_err();
+            assert!(matches!(typed, Error::Git { .. }), "{typed}");
+            assert!(typed.to_string().contains(key), "{typed}");
+            cases += 1;
+        }
+        config.remove(key).unwrap();
     }
+    assert_eq!(cases, 10);
     config.set_str("http.sslCAInfo", "").unwrap();
     let error = fixture
         .local
@@ -589,9 +637,30 @@ fn ca_environment_overrides_config() {
         let result = repo.find_remote("origin").unwrap().fetch(&["refs/heads/main"], None, None);
         if mode == "trusted" {
             result.unwrap();
-        } else {
-            assert_eq!(mode, "untrusted");
+        } else if mode == "untrusted" {
             assert_eq!(result.unwrap_err().code(), git2::ErrorCode::Certificate);
+        } else {
+            assert_eq!(mode, "invalid");
+            let variable = std::env::var("GITVANE_TLS_CA_VARIABLE").unwrap();
+            let error = result.unwrap_err();
+            assert_eq!(error.class(), git2::ErrorClass::Ssl, "{error}");
+            assert!(error.message().contains(&variable), "{error}");
+            assert!(!error.message().contains("http.sslCA"), "{error}");
+            let typed = git_engine::fetch_remote(
+                repo.workdir().unwrap().to_str().unwrap(),
+                &FetchRequest {
+                    remote_name: "origin".into(),
+                    refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".into()],
+                    prune: false,
+                    download_tags: false,
+                },
+                &Credentials::default(),
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+            )
+            .unwrap_err();
+            assert!(matches!(typed, Error::Git { .. }), "{typed}");
+            assert!(typed.to_string().contains(&variable), "{typed}");
+            assert!(!typed.to_string().contains("http.sslCA"), "{typed}");
         }
         return;
     }
@@ -615,14 +684,18 @@ fn ca_environment_overrides_config() {
     fixture.local.remote_set_url("origin", &server.url()).unwrap();
     let mut config = fixture.local.config().unwrap();
     let mut cases = 0;
-    for (variable, key, trusted, untrusted) in [
-        ("GIT_SSL_CAINFO", "sslCAInfo", &ca_file, &other_file),
-        ("GIT_SSL_CAPATH", "sslCAPath", &ca_dir, &empty_dir),
+    let missing = trust.path().join("missing.pem");
+    let empty_path = std::path::PathBuf::new();
+    for (variable, key, trusted, untrusted, invalid) in [
+        ("GIT_SSL_CAINFO", "sslCAInfo", &ca_file, &other_file, &missing),
+        ("GIT_SSL_CAPATH", "sslCAPath", &ca_dir, &empty_dir, &empty_path),
     ] {
         let specific = format!("http.{}.{key}", server.url());
-        for (mode, configured, environment) in
-            [("trusted", untrusted, trusted), ("untrusted", trusted, untrusted)]
-        {
+        for (mode, configured, environment) in [
+            ("trusted", untrusted, trusted),
+            ("untrusted", trusted, untrusted),
+            ("invalid", trusted, invalid),
+        ] {
             config.set_str(&specific, configured.to_str().unwrap()).unwrap();
             let output = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "transport_tls::ca_environment_overrides_config", "--nocapture"])
@@ -630,6 +703,7 @@ fn ca_environment_overrides_config() {
                 .env_remove("GIT_SSL_CAPATH")
                 .env(variable, environment)
                 .env(MODE, mode)
+                .env("GITVANE_TLS_CA_VARIABLE", variable)
                 .env("GITVANE_TLS_CA_REPO", fixture.local.path())
                 .output()
                 .unwrap();
@@ -643,7 +717,7 @@ fn ca_environment_overrides_config() {
         }
         config.remove(&specific).unwrap();
     }
-    assert_eq!(cases, 4);
+    assert_eq!(cases, 6);
     assert_eq!(server.observed().len(), 2);
-    assert_eq!(server.connections.load(Ordering::SeqCst), cases);
+    assert_eq!(server.connections.load(Ordering::SeqCst), 4);
 }

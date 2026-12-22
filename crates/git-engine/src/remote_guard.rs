@@ -41,9 +41,7 @@ const ENDPOINT_MISMATCH: &str =
 const CERTIFICATE_HOST_REFUSED: &str = "remote certificate host is not the pinned endpoint";
 const LOCAL_REMOTE_WITHOUT_TLS_PEER: &str =
     "a filesystem remote must not present a network certificate";
-const CA_LOCATION_MARKER: &str = "http.sslCAInfo/http.sslCAPath";
-const CA_LOCATION_REFUSED: &str =
-    "http.sslCAInfo/http.sslCAPath could not configure per-connection certificate trust";
+const CA_LOCATION_MARKER: &str = "could not configure per-connection certificate trust from ";
 const SECRET_IS_NOT_UTF8: &str = "credential secret is not valid UTF-8";
 const CREDENTIAL_CONSTRUCTION_FAILED: &str = "credential could not be constructed";
 const DNS_FAILURE: [&str; 3] =
@@ -206,7 +204,7 @@ pub fn classify_remote_error(
         && err.code() == ErrorCode::Invalid
         && err.message().contains(CA_LOCATION_MARKER)
     {
-        return Error::RemoteTransport { reason: CA_LOCATION_REFUSED };
+        return Error::Git { operation, detail: scrubbed_detail(err.message(), url) };
     }
     let detail = scrubbed_detail(err.message(), url);
     let Some(endpoint) = endpoint else {

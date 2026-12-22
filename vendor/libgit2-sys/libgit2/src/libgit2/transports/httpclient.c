@@ -1035,7 +1035,7 @@ done:
 }
 
 static int server_trust_location(
-	git_buf *out, git_remote *remote, git_net_url *url,
+	git_buf *out, git_str *source, git_remote *remote, git_net_url *url,
 	const char *environment, const char *key)
 {
 	git_str value = GIT_STR_INIT;
@@ -1043,12 +1043,14 @@ static int server_trust_location(
 	int error;
 
 	error = git__getenv(&value, environment);
-	if (!error)
-		error = git_buf_fromstr(out, &value);
-	else if (error == GIT_ENOTFOUND && remote) {
-		error = git_remote__http_config(&configured, remote, url, key);
-		if (!error)
-			error = git_config_parse_path(out, configured);
+	if (!error) {
+		if (!(error = git_str_sets(source, environment)))
+			error = git_buf_fromstr(out, &value);
+	} else if (error == GIT_ENOTFOUND && remote) {
+		error = git_remote__http_config(&configured, source, remote, url, key);
+		if (!error && (error = git_config_parse_path(out, configured)) < 0)
+			git_error_set(GIT_ERROR_CONFIG,
+				"could not expand CA certificate path from %s", source->ptr);
 	}
 
 	git_str_dispose(&value);
@@ -1059,16 +1061,19 @@ static int server_trust_location(
 static int server_configure_trust(git_http_client *client, git_net_url *url)
 {
 	git_buf file = GIT_BUF_INIT, path = GIT_BUF_INIT;
+	git_str file_source = GIT_STR_INIT, path_source = GIT_STR_INIT;
+	git_net_url lookup_url = *url;
 	int error, file_error, path_error;
 
 	if (strcmp(url->scheme, "https"))
 		return 0;
 
-	file_error = server_trust_location(&file, client->opts.remote, url,
+	lookup_url.query = NULL;
+	file_error = server_trust_location(&file, &file_source, client->opts.remote, &lookup_url,
 		"GIT_SSL_CAINFO", "sslCAInfo");
 	if ((error = file_error) < 0 && error != GIT_ENOTFOUND)
 		goto done;
-	path_error = server_trust_location(&path, client->opts.remote, url,
+	path_error = server_trust_location(&path, &path_source, client->opts.remote, &lookup_url,
 		"GIT_SSL_CAPATH", "sslCAPath");
 	if ((error = path_error) < 0 && error != GIT_ENOTFOUND)
 		goto done;
@@ -1076,9 +1081,17 @@ static int server_configure_trust(git_http_client *client, git_net_url *url)
 	error = (!file_error || !path_error) ?
 		git_tls_stream_set_cert_location(client->server.stream,
 			!file_error ? file.ptr : NULL, !path_error ? path.ptr : NULL) : 0;
+	if (error == GIT_EINVALID)
+		git_error_set(GIT_ERROR_SSL,
+			"could not configure per-connection certificate trust from %s%s%s",
+			file_source.size ? file_source.ptr : "",
+			file_source.size && path_source.size ? " and " : "",
+			path_source.size ? path_source.ptr : "");
 done:
 	git_buf_dispose(&file);
 	git_buf_dispose(&path);
+	git_str_dispose(&file_source);
+	git_str_dispose(&path_source);
 	return error;
 }
 

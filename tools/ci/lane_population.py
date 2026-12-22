@@ -26,7 +26,6 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 LIST_ARGUMENT = '--list'
 EXPECTED_IGNORED_TESTS = {
     'workspace-runtime/workspace_runtime_integration': (
-        'local_clone::clone_repository_helper',
         'guest_layers::debug_override_embeds_and_fetches_dev_pins',
     ),
     'providers/providers_integration': (
@@ -54,7 +53,6 @@ EXPECTED_IGNORED_TESTS = {
     ),
     'agents/advisory_lifecycle': ('advisory_lock_holder',),
     'git-engine/git_engine_integration': (
-        'clone_process::clone_process_repository_helper',
         'commit_identity::identity_fixture_child',
         'commit_timezone::author_time_child',
         'signing::global_signing_configuration_child',

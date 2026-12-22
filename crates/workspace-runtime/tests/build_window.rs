@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowExecution, FlowNode};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::flow::{FlowExecution, FlowNode, FlowNodeRunRole};
 use shared_types::multiplan::{
     Multiplan, MultiplanBuildWindow, MultiplanCiStatus, MultiplanGroup, MultiplanPr,
     MultiplanPrSource, MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState,
@@ -234,12 +235,19 @@ impl FlowNodeRunner for Runner {
     fn execute<'a>(
         &'a self,
         _node: &'a FlowNode,
-        _execution: &'a mut FlowExecution,
-        _progress: &'a dyn FlowProgress,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
-            let outcome = self.results.lock().expect("results").pop_front().expect("result")?;
-            Ok(FlowNodeResult::new(outcome))
+            let outcome = self.results.lock().expect("results").pop_front().expect("result");
+            if outcome.is_err() {
+                let refused = AgentRunId::generate().expect("run ID").to_hex();
+                progress
+                    .record_run(execution, refused, FlowNodeRunRole::Planner)
+                    .await
+                    .expect("recorded run");
+            }
+            Ok(FlowNodeResult::new(outcome?))
         })
     }
 

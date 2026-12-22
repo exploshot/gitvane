@@ -4,14 +4,15 @@ use std::sync::Arc;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
-use shared_errors::{Error, MultiplanRejection, Result};
-use shared_types::agent_runtime::{AgentRunId, RunState};
+use shared_errors::{AgentRunError, Error, MultiplanRejection, Result};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, RunState};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeState};
 use shared_types::multiplan::{
     MultiplanBuildState, MultiplanBuildWindow, MultiplanPr, MultiplanPrStatus, MultiplanSnapshot,
 };
 
 use crate::flow_execution::FlowNodeRunner;
+use crate::flow_live::RUN_WAIT;
 use crate::multiplan;
 use crate::repository_scope::RepositoryScope;
 
@@ -82,6 +83,12 @@ enum Due {
     Start,
     Wait,
     Stopped(DueBuildStopReason),
+}
+
+enum LastAttempt {
+    Going,
+    Cancelled,
+    Failed { ended_at_ms: i64 },
 }
 
 fn invalid() -> Error {
@@ -251,9 +258,11 @@ async fn due(
     let Some(latest) = failed.first() else {
         return Ok(Due::Start);
     };
-    if cancelled(store, latest).await? {
-        return Ok(Due::Stopped(DueBuildStopReason::Cancelled));
-    }
+    let ended_at_ms = match last_attempt(store, latest).await? {
+        LastAttempt::Going => return Ok(Due::Wait),
+        LastAttempt::Cancelled => return Ok(Due::Stopped(DueBuildStopReason::Cancelled)),
+        LastAttempt::Failed { ended_at_ms } => ended_at_ms,
+    };
     let attempts = failed
         .iter()
         .filter(|execution| execution.created_at_ms >= opened.as_millisecond())
@@ -270,26 +279,44 @@ async fn due(
             .and_then(|event| event.outcome.clone());
         return Ok(Due::Stopped(DueBuildStopReason::Exhausted { opened, cause }));
     };
-    if now.as_millisecond() < latest.updated_at_ms.saturating_add(*pause) {
+    if now.as_millisecond() < ended_at_ms.saturating_add(*pause) {
         Ok(Due::Wait)
     } else {
         Ok(Due::Start)
     }
 }
 
-async fn cancelled(store: &store::SqlStore, execution: &FlowExecution) -> Result<bool> {
-    let mut cancelled = false;
+async fn last_attempt(store: &store::SqlStore, execution: &FlowExecution) -> Result<LastAttempt> {
     let run_ids: Vec<String> =
         execution.nodes.iter().flat_map(FlowNodeExecution::run_ids).cloned().collect();
+    let mut ended_at_ms = execution.updated_at_ms;
+    let (mut cancelled, mut failed) = (false, false);
     for run_id in run_ids {
-        let record = store.get_agent_run(AgentRunId::try_from(run_id)?).await?;
-        match record.run.state {
-            RunState::Cancelled => cancelled = true,
-            RunState::Failed | RunState::RecoveryBlocked => return Ok(false),
+        let run = match store.get_agent_run(AgentRunId::try_from(run_id)?).await {
+            Ok(record) => record.run,
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => continue,
+            Err(error) => return Err(error),
+        };
+        ended_at_ms = ended_at_ms.max(run.updated_at_ms);
+        match run.state {
+            RunState::Queued | RunState::WaitingForAccount | RunState::Paused => {
+                return Ok(LastAttempt::Going);
+            }
+            RunState::Cancelled if !flow_timed_out(execution, &run) => cancelled = true,
+            RunState::Cancelled | RunState::Failed | RunState::RecoveryBlocked => failed = true,
             _ => {}
         }
     }
-    Ok(cancelled)
+    Ok(if cancelled && !failed {
+        LastAttempt::Cancelled
+    } else {
+        LastAttempt::Failed { ended_at_ms }
+    })
+}
+
+fn flow_timed_out(execution: &FlowExecution, run: &AgentRun) -> bool {
+    let waited_ms = u128::from(run.updated_at_ms.abs_diff(run.created_at_ms));
+    execution.state == FlowExecutionState::Unavailable && waited_ms >= RUN_WAIT.as_millis()
 }
 
 async fn start_unbuilt<F>(

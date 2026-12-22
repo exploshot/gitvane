@@ -4,7 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::gitvane_account::RelayOrigin;
 use providers::oauth::secret::OAuthSecret;
-use providers::relay_watch::{MAX_WATCH_MESSAGE_BYTES, RelayWatch};
+use providers::relay_watch::{MAX_WATCH_ERROR_BODY_BYTES, MAX_WATCH_MESSAGE_BYTES, RelayWatch};
 use shared_errors::{Error, RelayWatchError};
 use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
 use shared_types::provider::ProviderKind;
@@ -95,11 +95,10 @@ async fn malformed_messages_are_terminal_and_redacted() {
         r#"{"ev":"hint","provider":"github","repo":"123"}"#,
         r#"{"ev":"hint","provider":"github","repo":9223372036854775808}"#,
         r#"{"ev":"hint","provider":"github","repo":1.5}"#,
-        r#"{"ev":"hint","provider":"github","repo":0}"#,
-        r#"{"ev":"hint","provider":"github","repo":-1}"#,
         r#"{"ev":"watching","ev":"watching"}"#,
         r#"{"ev":"error"}"#,
         r#"{"ev":"error","code":12}"#,
+        r#"{"ev":"error","code":"internal","extra":true}"#,
     ] {
         let (mut watch, server) = fixture(vec![text(input)]).await;
         assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::MalformedMessage);
@@ -144,7 +143,11 @@ async fn unsupported_and_unauthorized_are_distinct() {
     for (code, expected) in [
         ("unauthorized", RelayWatchError::Unauthorized),
         ("malformed_message", RelayWatchError::WatchNotSupported),
+        ("sync_messages_exceeded", RelayWatchError::MessagesExceeded),
+        ("pool_exhausted", RelayWatchError::PoolExhausted),
+        ("internal", RelayWatchError::Internal),
         (TOKEN, RelayWatchError::Rejected),
+        ("", RelayWatchError::Rejected),
     ] {
         let (mut watch, server) =
             fixture(vec![text(&format!(r#"{{"ev":"error","code":"{code}"}}"#))]).await;
@@ -211,10 +214,9 @@ async fn ping_is_answered_and_session_continues() {
 #[tokio::test]
 async fn http_unauthorized_and_redirect_are_not_followed() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    for (status, expected) in [
-        ("401 Unauthorized", RelayWatchError::Unauthorized),
-        ("302 Found", RelayWatchError::Rejected),
-    ] {
+    for (status, expected) in
+        [("401 Unauthorized", RelayWatchError::Rejected), ("302 Found", RelayWatchError::Rejected)]
+    {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin =
             RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
@@ -330,9 +332,8 @@ async fn error_after_watching_is_a_rejection_not_unsupported() {
 
 #[tokio::test]
 async fn abrupt_disconnect_is_transport_failure() {
-    let (mut watch, server) = fixture(Vec::new()).await;
-    server.abort();
-    assert!(server.await.unwrap_err().is_cancelled());
+    let (mut watch, server) = disconnect_fixture(None).await;
+    tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
     assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::Transport);
     assert_eq!(watch.next_event().await.unwrap(), None);
 }
@@ -346,6 +347,7 @@ async fn close_codes_are_classified() {
         (1008, Some(RelayWatchError::Rejected)),
         (1009, Some(RelayWatchError::MessageTooLarge)),
         (4001, Some(RelayWatchError::Rejected)),
+        (4029, Some(RelayWatchError::MessagesExceeded)),
     ] {
         let (mut watch, server) = fixture(vec![Message::Close(Some(CloseFrame {
             code: CloseCode::from(code),
@@ -461,5 +463,132 @@ async fn missing_upgrade_headers_and_unsolicited_negotiation_are_rejected() {
             RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits()).await;
         assert_failure(result.err().unwrap(), RelayWatchError::MalformedMessage);
         tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+    }
+}
+
+async fn disconnect_fixture(message: Option<Message>) -> (RelayWatch, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin =
+        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        assert_eq!(socket.next().await.unwrap().unwrap(), text(r#"{"op":"watch"}"#));
+        if let Some(message) = message {
+            socket.send(message).await.unwrap();
+        }
+    });
+    let watch =
+        RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits()).await.unwrap();
+    (watch, server)
+}
+
+#[tokio::test]
+async fn revoked_connection_preserves_unauthorized_before_abrupt_drop() {
+    let (mut watch, server) =
+        disconnect_fixture(Some(text(r#"{"ev":"error","code":"unauthorized"}"#))).await;
+    tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+    assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::Unauthorized);
+    assert_eq!(watch.next_event().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn unsupported_watch_is_closed_by_client() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin =
+        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        assert_eq!(socket.next().await.unwrap().unwrap(), text(r#"{"op":"watch"}"#));
+        socket.send(text(r#"{"ev":"error","code":"malformed_message"}"#)).await.unwrap();
+        assert_eq!(socket.next().await.unwrap().unwrap(), Message::Close(None));
+    });
+    let mut watch =
+        RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits()).await.unwrap();
+    assert_failure(watch.next_event().await.unwrap_err(), RelayWatchError::WatchNotSupported);
+    assert_eq!(watch.next_event().await.unwrap(), None);
+    tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+}
+
+async fn upgrade_error(status: &str, body: &str, chunked: bool) -> Error {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin =
+        RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let status = status.to_owned();
+    let body = body.to_owned();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            assert!(request.len() < MAX_WATCH_MESSAGE_BYTES);
+            request.push(stream.read_u8().await.unwrap());
+        }
+        let response = if chunked {
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+                body.len()
+            )
+        } else {
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let error = RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits())
+        .await
+        .err()
+        .unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+    error
+}
+
+#[tokio::test]
+async fn upgrade_errors_use_bare_codes_and_validate_status() {
+    for (status, body, expected) in [
+        ("401 Unauthorized", "unauthorized", RelayWatchError::Unauthorized),
+        ("429 Too Many Requests", "sync_sessions_exceeded", RelayWatchError::SessionsExceeded),
+        ("401 Unauthorized", r#"{"ev":"error","code":"unauthorized"}"#, RelayWatchError::Rejected),
+        ("401 Unauthorized", "sync_sessions_exceeded", RelayWatchError::Rejected),
+        ("429 Too Many Requests", "unauthorized", RelayWatchError::Rejected),
+        ("500 Internal Server Error", TOKEN, RelayWatchError::Rejected),
+    ] {
+        assert_failure(upgrade_error(status, body, false).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn upgrade_error_body_is_bounded_even_without_content_length() {
+    for chunked in [false, true] {
+        assert_failure(
+            upgrade_error("401 Unauthorized", &"x".repeat(MAX_WATCH_ERROR_BODY_BYTES + 1), chunked)
+                .await,
+            RelayWatchError::MessageTooLarge,
+        );
+        assert_failure(
+            upgrade_error("401 Unauthorized", &"x".repeat(MAX_WATCH_ERROR_BODY_BYTES), chunked)
+                .await,
+            RelayWatchError::Rejected,
+        );
+    }
+}
+
+#[tokio::test]
+async fn hint_ids_accept_the_full_i64_contract() {
+    for id in [i64::MIN, -1, 0] {
+        let (mut watch, server) =
+            fixture(vec![text(&format!(r#"{{"ev":"hint","provider":"github","repo":{id}}}"#))])
+                .await;
+        assert_eq!(
+            watch.next_event().await.unwrap(),
+            Some(RelayWatchEvent::Hint(RepositoryHint {
+                kind: ProviderKind::GitHub,
+                remote_id: id.to_string(),
+            }))
+        );
+        server.abort();
     }
 }

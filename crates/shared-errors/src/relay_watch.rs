@@ -12,6 +12,14 @@ pub enum RelayWatchError {
     Unauthorized,
     #[error("relay does not support watching")]
     WatchNotSupported,
+    #[error("relay watch session limit exceeded")]
+    SessionsExceeded,
+    #[error("relay watch message limit exceeded")]
+    MessagesExceeded,
+    #[error("relay watch pool is exhausted")]
+    PoolExhausted,
+    #[error("relay watch internal failure")]
+    Internal,
     #[error("relay watch request was rejected")]
     Rejected,
     #[error("relay watch message is malformed")]

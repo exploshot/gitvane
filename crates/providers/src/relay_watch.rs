@@ -28,6 +28,8 @@ use crate::gitvane_account::RelayOrigin;
 use crate::oauth::secret::OAuthSecret;
 
 pub const MAX_WATCH_MESSAGE_BYTES: usize = 16 * 1024;
+pub const MAX_WATCH_ERROR_BODY_BYTES: usize = 256;
+const MESSAGES_EXCEEDED_CLOSE_CODE: u16 = 4029;
 const SYNC_PATH: &str = "v1/sync";
 const WATCH: &str = r#"{"op":"watch"}"#;
 const BEARER_PREFIX: &str = "Bearer ";
@@ -50,7 +52,10 @@ struct WireHint {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireError {
+    #[serde(rename = "ev")]
+    _event: String,
     code: String,
 }
 
@@ -63,9 +68,6 @@ impl WireEvent {
             "hint" => {
                 let hint: WireHint = serde_json::from_str(text)
                     .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
-                if hint.repo <= 0 {
-                    return Err(failure(RelayWatchError::MalformedMessage));
-                }
                 let kind = match hint.provider.as_str() {
                     "github" => ProviderKind::GitHub,
                     "gitlab" => ProviderKind::GitLab,
@@ -79,11 +81,13 @@ impl WireEvent {
                     .map_err(|_| failure(RelayWatchError::MalformedMessage))?;
                 match error.code.as_str() {
                     "lagged" => Ok(Some(RelayWatchEvent::Lagged)),
+                    "sync_messages_exceeded" => Err(failure(RelayWatchError::MessagesExceeded)),
+                    "pool_exhausted" => Err(failure(RelayWatchError::PoolExhausted)),
+                    "internal" => Err(failure(RelayWatchError::Internal)),
                     "unauthorized" => Err(failure(RelayWatchError::Unauthorized)),
                     "malformed_message" if !watching => {
                         Err(failure(RelayWatchError::WatchNotSupported))
                     }
-                    "" => Err(failure(RelayWatchError::MalformedMessage)),
                     _ => Err(failure(RelayWatchError::Rejected)),
                 }
             }
@@ -142,10 +146,8 @@ impl RelayWatch {
                 .send()
                 .await
                 .map_err(http_failure)?;
-            match response.status() {
-                StatusCode::UNAUTHORIZED => return Err(failure(RelayWatchError::Unauthorized)),
-                StatusCode::SWITCHING_PROTOCOLS => {}
-                _ => return Err(failure(RelayWatchError::Rejected)),
+            if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+                return Err(upgrade_failure(response).await?);
             }
             validate_upgrade(response.headers(), &key)?;
             let stream = response.upgrade().await.map_err(http_failure)?;
@@ -197,6 +199,9 @@ impl RelayWatch {
                             CloseCode::Size => {
                                 return Err(failure(RelayWatchError::MessageTooLarge));
                             }
+                            code if u16::from(code) == MESSAGES_EXCEEDED_CLOSE_CODE => {
+                                return Err(failure(RelayWatchError::MessagesExceeded));
+                            }
                             _ => return Err(failure(RelayWatchError::Rejected)),
                         }
                     }
@@ -208,7 +213,17 @@ impl RelayWatch {
                 }
                 Some(Err(error)) => return Err(socket_failure(error)),
                 Some(Ok(Message::Text(text))) => {
-                    if let Some(event) = WireEvent::decode(&text, self.watching)? {
+                    let decoded = WireEvent::decode(&text, self.watching);
+                    if matches!(
+                        &decoded,
+                        Err(Error::RelayWatch { reason: RelayWatchError::WatchNotSupported })
+                    ) {
+                        timeout_at(deadline, socket.close(None))
+                            .await
+                            .map_err(|_| failure(RelayWatchError::IdleTimeout))?
+                            .map_err(socket_failure)?;
+                    }
+                    if let Some(event) = decoded? {
                         if matches!(event, RelayWatchEvent::Watching) {
                             self.watching = true;
                         }
@@ -291,4 +306,22 @@ fn validate_upgrade(headers: &HeaderMap, key: &str) -> Result<()> {
         return Err(failure(RelayWatchError::MalformedMessage));
     }
     Ok(())
+}
+
+async fn upgrade_failure(mut response: reqwest::Response) -> Result<Error> {
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(http_failure)? {
+        if chunk.len() > MAX_WATCH_ERROR_BODY_BYTES - body.len() {
+            return Err(failure(RelayWatchError::MessageTooLarge));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(failure(match (status, body.as_slice()) {
+        (StatusCode::UNAUTHORIZED, b"unauthorized") => RelayWatchError::Unauthorized,
+        (StatusCode::TOO_MANY_REQUESTS, b"sync_sessions_exceeded") => {
+            RelayWatchError::SessionsExceeded
+        }
+        _ => RelayWatchError::Rejected,
+    }))
 }

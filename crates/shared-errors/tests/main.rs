@@ -14,6 +14,8 @@ mod lease_settlement;
 mod microvm;
 #[path = "push_refusal.rs"]
 mod push_refusal;
+#[path = "relay_watch.rs"]
+mod relay_watch;
 #[path = "remote_connect_phase.rs"]
 mod remote_connect_phase;
 #[path = "review_repository.rs"]

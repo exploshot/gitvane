@@ -31,9 +31,6 @@ const GIT_NO_COMMIT: &str = "--no-commit";
 const GIT_MAINLINE: &str = "--mainline";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
-const GIT_VAR: &str = "var";
-const AUTHOR_IDENT: &str = "GIT_AUTHOR_IDENT";
-const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
 const MISSING_IDENTITY: &str = "revert requires a configured author and committer identity";
 const NO_ACTIVE_REVERT: &str = "no paused revert is recoverable in this repository";
 const GIT_FAILURE: &str = "git revert failed without diagnostic output";
@@ -166,15 +163,12 @@ fn require_identity(
     commit_oid: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    for identity in [AUTHOR_IDENT, COMMITTER_IDENT] {
-        let output = git_command(repo, environment)?
-            .arg(GIT_VAR)
-            .arg(identity)
-            .output()
-            .map_err(|err| spawn_error(REVERT, &err))?;
-        if !output.status.success() {
-            return Err(refused(commit_oid, MISSING_IDENTITY));
-        }
+    crate::caller_config::load(repo, environment)?;
+    if environment == GitEnvironmentPolicy::HonourCaller {
+        repo.author_from_env().map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
+        repo.committer_from_env().map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
+    } else {
+        repo.signature().map_err(|_| refused(commit_oid, MISSING_IDENTITY))?;
     }
     Ok(())
 }

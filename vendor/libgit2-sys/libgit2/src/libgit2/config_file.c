@@ -552,6 +552,35 @@ int git_config_backend_from_file(git_config_backend **out, const char *path)
 	return 0;
 }
 
+int git_config_add_buffer(
+	git_config *config, const char *contents, size_t len,
+	git_config_level_t level, const git_repository *repo)
+{
+	git_config_backend *source = NULL, *snapshot = NULL;
+	int error;
+
+	if ((error = git_config_backend_from_file(&source, "")) < 0)
+		return error;
+
+	if ((error = config_file_open(source, level, repo)) < 0 ||
+	    (error = config_file_refresh_from_buffer(source, contents, len)) < 0)
+		goto done;
+
+	source->readonly = 1;
+	if ((error = git_config_backend_snapshot(&snapshot, source)) < 0)
+		goto done;
+
+	error = git_config_add_backend(config, snapshot, level, repo, 0);
+	if (!error)
+		snapshot = NULL;
+
+done:
+	if (snapshot)
+		snapshot->free(snapshot);
+	source->free(source);
+	return error;
+}
+
 static int included_path(git_str *out, const char *dir, const char *path)
 {
 	/* From the user's home */
@@ -602,6 +631,12 @@ static int parse_include(config_file_parse_data *parse_data, const char *file)
 
 	if (!file)
 		return 0;
+
+	if (!*parse_data->file->path && !git_fs_path_is_absolute(file) &&
+	    strncmp(file, "~/", 2)) {
+		git_error_set(GIT_ERROR_CONFIG, "relative config includes require an origin path");
+		return -1;
+	}
 
 	if ((result = git_fs_path_dirname_r(&path,
 		config_file_origin_path(parse_data->file))) < 0)

@@ -46,15 +46,6 @@ const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const WORKDIR_REQUIRED: &str = "commit requires a repository worktree";
 const COMMIT_FAILED: &str = "git commit failed without diagnostic output";
 const MINUTES_PER_HOUR: i32 = 60;
-const USER_NAME_CONFIG: &str = "user.name";
-const USER_EMAIL_CONFIG: &str = "user.email";
-const IDENTITY_TIMESTAMP: i64 = 0;
-const IDENTITY_OFFSET_MINUTES: i32 = 0;
-const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
-const INVALID_IDENTITY_CONFIG: &str = "Git returned invalid commit identity configuration";
-const GIT_CONFIG: &str = "config";
-const GIT_CONFIG_GET: &str = "--get";
-const CONFIG_MISSING_EXIT_CODE: i32 = 1;
 const LOCAL_AUTHOR_TIME: &str = "local author time is unavailable";
 const SECONDS_PER_MINUTE: i64 = 60;
 
@@ -90,90 +81,31 @@ pub fn get_commit_identity(
     environment: GitEnvironmentPolicy,
 ) -> Result<Option<CommitIdentity>, Error> {
     let repo = open_repository(repo_path)?;
-    let config = repo.config().map_err(|error| git_err("resolve_commit_identity", error))?;
-    let name = identity_component(
-        &repo,
-        repo_path,
-        &config,
-        USER_NAME_CONFIG,
-        AUTHOR_NAME_ENV,
-        environment,
-    )?;
-    let email = identity_component(
-        &repo,
-        repo_path,
-        &config,
-        USER_EMAIL_CONFIG,
-        AUTHOR_EMAIL_ENV,
-        environment,
-    )?;
-    let (Some(name), Some(email)) = (name, email) else {
-        return Ok(None);
+    crate::caller_config::load(&repo, environment)?;
+    let author = match environment {
+        GitEnvironmentPolicy::HonourCaller => repo.author_from_env(),
+        GitEnvironmentPolicy::ScrubInherited => repo.signature(),
     };
+    let author = match author {
+        Ok(author) => author,
+        Err(error)
+            if error.code() == ErrorCode::NotFound
+                && environment == GitEnvironmentPolicy::ScrubInherited =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(git_err("resolve_commit_identity", error)),
+    };
+    let name = author.name().map_err(|error| git_err("resolve_commit_identity", error))?.to_owned();
+    let email =
+        author.email().map_err(|error| git_err("resolve_commit_identity", error))?.to_owned();
     validated_signature(&Signature {
         name: name.clone(),
         email: email.clone(),
-        timestamp: IDENTITY_TIMESTAMP,
-        offset_minutes: IDENTITY_OFFSET_MINUTES,
+        timestamp: author.when().seconds(),
+        offset_minutes: author.when().offset_minutes(),
     })?;
     Ok(Some(CommitIdentity { name, email }))
-}
-
-fn identity_component(
-    repo: &Repository,
-    repo_path: &str,
-    config: &git2::Config,
-    key: &str,
-    variable: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<String>, Error> {
-    if environment == GitEnvironmentPolicy::HonourCaller {
-        match std::env::var(variable) {
-            Ok(value) => return Ok(Some(value)),
-            Err(std::env::VarError::NotPresent) => {}
-            Err(std::env::VarError::NotUnicode(_)) => {
-                return Err(Error::Validation { reason: INVALID_IDENTITY_ENV.to_owned() });
-            }
-        }
-        return caller_config_identity(repo, repo_path, key);
-    }
-    match config.get_string(key) {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(git_err("resolve_commit_identity", error)),
-    }
-}
-
-fn caller_config_identity(
-    repo: &Repository,
-    repo_path: &str,
-    key: &str,
-) -> Result<Option<String>, Error> {
-    let mut command = Command::new(GIT);
-    command.args([DIRECTORY_FLAG, repo_path, GIT_CONFIG, GIT_CONFIG_GET, key]);
-    select_repository_location(&mut command, repo, GitEnvironmentPolicy::HonourCaller)?;
-    let output = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| spawn_error("resolve_commit_identity", &error))?;
-    if output.status.code() == Some(CONFIG_MISSING_EXIT_CODE)
-        && output.stdout.is_empty()
-        && output.stderr.is_empty()
-    {
-        return Ok(None);
-    }
-    if !output.status.success() {
-        return Err(Error::Git {
-            operation: "resolve_commit_identity",
-            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
-    }
-    let value = String::from_utf8(output.stdout)
-        .map_err(|_| Error::Validation { reason: INVALID_IDENTITY_CONFIG.to_owned() })?;
-    let value = value
-        .strip_suffix('\n')
-        .ok_or_else(|| Error::Validation { reason: INVALID_IDENTITY_CONFIG.to_owned() })?;
-    Ok(Some(value.to_owned()))
 }
 
 pub fn create_commit(

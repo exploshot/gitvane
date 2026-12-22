@@ -24,6 +24,7 @@ mod commit_graph;
 mod commit_heat;
 pub use commit_heat::{CommitHeat, commit_heat_batch};
 mod bundle;
+mod caller_config;
 mod capped_output;
 mod code_index;
 mod conflicts;

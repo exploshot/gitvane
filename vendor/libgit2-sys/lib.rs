@@ -3788,6 +3788,13 @@ extern "C" {
         name: *const c_char,
     ) -> c_int;
     pub fn git_config_init_backend(backend: *mut git_config_backend, version: c_uint) -> c_int;
+    pub fn git_config_add_buffer(
+        config: *mut git_config,
+        contents: *const c_char,
+        len: size_t,
+        level: git_config_level_t,
+        repo: *const git_repository,
+    ) -> c_int;
     pub fn git_config_backend_from_string(
         backend: *mut *mut git_config_backend,
         cfg: *const c_char,

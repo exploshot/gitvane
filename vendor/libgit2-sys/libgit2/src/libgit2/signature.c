@@ -205,12 +205,23 @@ int git_signature_default(git_signature **out, git_repository *repo)
 	return error;
 }
 
+static int identity_config(
+	const char **out, git_config *config, const char *role_key,
+	const char *user_key)
+{
+	int error = git_config_get_string(out, config, role_key);
+
+	return error == GIT_ENOTFOUND ? git_config_get_string(out, config, user_key) : error;
+}
+
 static int user_from_env(
 	git_signature **out,
 	git_repository *repo,
 	const char *name_env_var,
 	const char *email_env_var,
 	const char *date_env_var,
+	const char *name_config,
+	const char *email_config,
 	time_t default_time,
 	int default_offset)
 {
@@ -218,7 +229,7 @@ static int user_from_env(
 	git_config *cfg;
 	const char *name, *email, *date;
 	git_time_t timestamp;
-	int offset;
+	int offset, config_only;
 	git_str name_env = GIT_STR_INIT;
 	git_str email_env = GIT_STR_INIT;
 	git_str date_env = GIT_STR_INIT;
@@ -226,12 +237,16 @@ static int user_from_env(
 	if ((error = git_repository_config_snapshot(&cfg, repo)) < 0)
 		return error;
 
+	error = git_config_get_bool(&config_only, cfg, "user.useconfigonly");
+	if (error < 0 && error != GIT_ENOTFOUND)
+		goto done;
+
 	/* Check if the environment variable for the name is set */
 	if (!(git__getenv(&name_env, name_env_var))) {
 		name = git_str_cstr(&name_env);
 	} else {
 		/* or else read the configuration value. */
-		if ((error = git_config_get_string(&name, cfg, "user.name")) < 0)
+		if ((error = identity_config(&name, cfg, name_config, "user.name")) < 0)
 			goto done;
 	}
 
@@ -239,7 +254,7 @@ static int user_from_env(
 	if (!(git__getenv(&email_env, email_env_var))) {
 		email = git_str_cstr(&email_env);
 	} else {
-		if ((error = git_config_get_string(&email, cfg, "user.email")) == GIT_ENOTFOUND) {
+		if ((error = identity_config(&email, cfg, email_config, "user.email")) == GIT_ENOTFOUND) {
 			git_error *last_error;
 
 			git_error_save(&last_error);
@@ -296,13 +311,13 @@ int git_signature_default_from_env(
 	if (author_out &&
 	    (error = user_from_env(&author, repo, "GIT_AUTHOR_NAME",
 			"GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
-			now, offset)) < 0)
+			"author.name", "author.email", now, offset)) < 0)
 		goto on_error;
 
 	if (committer_out &&
 	    (error = user_from_env(&committer, repo, "GIT_COMMITTER_NAME",
 			"GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
-			now, offset)) < 0)
+			"committer.name", "committer.email", now, offset)) < 0)
 		goto on_error;
 
 	if (author_out)

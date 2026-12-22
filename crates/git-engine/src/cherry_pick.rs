@@ -29,8 +29,6 @@ const GIT_NO_EDIT: &str = "--no-edit";
 const GIT_CONTINUE: &str = "--continue";
 const GIT_ABORT: &str = "--abort";
 const GIT_SKIP: &str = "--skip";
-const GIT_VAR: &str = "var";
-const COMMITTER_IDENT: &str = "GIT_COMMITTER_IDENT";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = "true";
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
@@ -185,12 +183,11 @@ fn require_clean_worktree(repo: &Repository) -> Result<(), Error> {
 }
 
 fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
-    let mut command = git_command(repo, environment)?;
-    command.arg(GIT_VAR).arg(COMMITTER_IDENT);
-    let output =
-        capture_capped_output(&mut command, OPERATION, Some(MAX_OUTPUT_BYTES), MAX_OUTPUT_BYTES)?;
-    if !output.status.success() {
-        return Err(validation_error(MISSING_IDENTITY));
+    crate::caller_config::load(repo, environment)?;
+    if environment == GitEnvironmentPolicy::HonourCaller {
+        repo.committer_from_env().map_err(|_| validation_error(MISSING_IDENTITY))?;
+    } else {
+        repo.signature().map_err(|_| validation_error(MISSING_IDENTITY))?;
     }
     Ok(())
 }

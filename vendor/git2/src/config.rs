@@ -212,6 +212,25 @@ impl Config {
         Ok(())
     }
 
+    pub fn add_buffer_with_repo(
+        &mut self,
+        contents: &str,
+        level: ConfigLevel,
+        repository: &Repository,
+    ) -> Result<(), Error> {
+        let contents = CString::new(contents)?;
+        unsafe {
+            try_call!(raw::git_config_add_buffer(
+                self.raw,
+                contents.as_ptr(),
+                contents.as_bytes().len(),
+                level,
+                repository.raw()
+            ));
+        }
+        Ok(())
+    }
+
     /// Delete a config variable from the config file with the highest level
     /// (usually the local one).
     pub fn remove(&mut self, name: &str) -> Result<(), Error> {

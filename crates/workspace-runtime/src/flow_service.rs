@@ -373,6 +373,22 @@ impl FlowService {
         Ok(())
     }
 
+    fn store_progress(
+        &self,
+        revision: u64,
+        driver: &DriverGuard,
+        execution: &FlowExecution,
+    ) -> StoreProgress {
+        StoreProgress::new(
+            Arc::clone(&self.store),
+            revision,
+            driver,
+            Arc::clone(&self.runner),
+            execution.package.repository_path.clone(),
+            self.admission.clone(),
+        )
+    }
+
     async fn unavailable_execution(&self, id: String, cause: &Error) -> Result<FlowExecution> {
         let mut execution = self.store.get_flow_execution(id).await?;
         if execution.state == FlowExecutionState::Unavailable {
@@ -518,14 +534,7 @@ impl FlowService {
             driver.acknowledge(&Ok(()));
             return Ok(execution);
         }
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            execution.revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),
             &progress,
@@ -689,14 +698,7 @@ impl FlowService {
         }
         let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
         drop(decision);
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            execution.revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = if review_decided {
             flow_execution::drive_with_progress(
                 self.runner.as_ref(),
@@ -726,14 +728,7 @@ impl FlowService {
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, _) = self.claim(id, expected_revision, false).await?;
         drop(decision);
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            execution.revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = if execution.state == FlowExecutionState::Rejected {
             Ok(())
         } else {
@@ -858,14 +853,7 @@ impl FlowService {
             Err(error) => return Err(error),
         }
         crate::multiplan::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            expected_revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(expected_revision, &driver, &execution);
         let driven = flow_execution::resume_with_progress(
             self.runner.as_ref(),
             &progress,

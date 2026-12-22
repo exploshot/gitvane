@@ -26,7 +26,7 @@ use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCan
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
-use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
+use super::{RepositoryRuntime, RuntimeFuture, repository_text};
 use crate::copy;
 use crate::model::{AgentReviewDigest, AgentSuggestionRow, LocalReviewSnapshot, MergeChoice};
 use crate::pull_requests::now_seconds;
@@ -206,9 +206,8 @@ impl RepositoryRuntime {
         path: PathBuf,
         id: LocalPullRequestId,
     ) -> RuntimeFuture<LocalReviewSnapshot> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
+            let store = session.store();
             let (canonical, common) = {
                 let admission = session.repository_scope().admit(&path)?;
                 (admission.canonical().to_path_buf(), admission.common().to_path_buf())
@@ -275,9 +274,8 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         cancel: ReviewCancel,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let services = super::resolve_run_services(&cell, &session)?;
             if !services.local_reviewer_available()? {
                 return Err(refused(copy::LOCAL_REVIEW_AGENT_RUNTIME));
@@ -344,8 +342,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         record: LocalPullRequestRecord,
     ) -> RuntimeFuture<Vec<DiffFile>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let outcome = local_review_quality::local_review_diff(
                 &|operation| session.read(path.clone(), operation),
                 record.id,
@@ -366,9 +363,8 @@ impl RepositoryRuntime {
         path: PathBuf,
         run: impl FnOnce(&Path, &Path, &store::SqlStore) -> Result<Option<String>> + Send + 'static,
     ) -> RuntimeFuture<Option<String>> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
+            let store = session.store();
             let common = session.stack_identity(&path)?;
             session
                 .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {

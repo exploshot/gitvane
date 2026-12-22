@@ -34,6 +34,8 @@ pub use team_document::TeamDocumentRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
+mod model_key;
+pub use model_key::ModelKeyRefusal;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
@@ -380,6 +382,16 @@ pub enum Error {
     ModelProviderLoginBrowserUnavailable,
     #[error("sign-in browser socket path exceeds the Unix socket path limit")]
     ModelProviderLoginSocketPathTooLong,
+    #[error(
+        "OpenAI API keys are experimental and switched off; start GitVane with EXPERIMENTAL_OPENAI_API_KEY_FEATURE=true to use them"
+    )]
+    OpenAiKeysDisabled,
+    #[error("an API key is one line of printable characters without spaces")]
+    ModelKeyInvalid,
+    #[error("no API key is stored for this account; replace the key")]
+    ModelKeyMissing,
+    #[error("{reason}")]
+    ModelKeyRefused { reason: ModelKeyRefusal },
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
     #[error("another GitVane process is renewing this model account sign-in; try again")]

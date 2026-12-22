@@ -1,9 +1,11 @@
 use agents::{
-    AccountPool, ApiKeyLane, CodexLocalProvider, LaneDispatcher, LocalInferenceLane, ModelAccount,
-    SubscriptionLane, SystemAccountPoolClock,
+    AccountPool, AccountPreference, ApiKeyLane, LaneDispatcher, ModelAccount, SubscriptionLane,
+    SystemAccountPoolClock,
 };
 use shared_errors::{AgentRunError, Error, Result};
-use shared_types::account_registry::{AccountRegistry, AccountToolKind};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
+};
 use shared_types::durable::AgentCli;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,6 +14,24 @@ use store::SqlStore;
 const ACCOUNT_POOL_INITIALIZATION_ATTEMPTS: usize = 8;
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 const CODEX_MODEL_FAMILY: &str = "codex";
+const OPENAI_KEY_FEATURE: &str = "EXPERIMENTAL_OPENAI_API_KEY_FEATURE";
+const FEATURE_ENABLED: &str = "true";
+
+pub fn openai_keys_enabled() -> bool {
+    std::env::var_os(OPENAI_KEY_FEATURE).is_some_and(|value| value == FEATURE_ENABLED)
+}
+
+pub fn account_usable(profile: &AccountProfile) -> bool {
+    !profile.uses_openai_key() || openai_keys_enabled()
+}
+
+fn account_preference(profile: &AccountProfile) -> AccountPreference {
+    match &profile.credential {
+        AccountCredentialReference::SubscriptionProfile => AccountPreference::Included,
+        _ if profile.automatic_use && account_usable(profile) => AccountPreference::Metered,
+        _ => AccountPreference::PinnedOnly,
+    }
+}
 
 pub fn tool_for_cli(cli: AgentCli) -> AccountToolKind {
     match cli {
@@ -48,6 +68,7 @@ pub fn model_accounts(registry: &AccountRegistry) -> Vec<ModelAccount> {
             enabled: profile.enabled,
             concurrency_cap: profile.concurrency_cap,
             model_families: model_accounts_for_tool(profile.tool),
+            preference: account_preference(profile),
         })
         .collect()
 }
@@ -82,11 +103,7 @@ pub fn model_lane_dispatcher(
     Ok(Arc::new(LaneDispatcher::new(
         pool,
         registry,
-        vec![
-            Box::new(SubscriptionLane),
-            Box::new(ApiKeyLane::for_account_tools()?),
-            Box::new(LocalInferenceLane::new(CodexLocalProvider::Ollama)),
-        ],
+        vec![Box::new(SubscriptionLane), Box::new(ApiKeyLane::new(openai_keys_enabled()))],
         model_provider_profile_root.to_path_buf(),
     )?))
 }

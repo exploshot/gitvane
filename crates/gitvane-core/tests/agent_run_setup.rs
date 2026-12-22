@@ -99,6 +99,7 @@ fn profile(id: &str) -> AccountProfile {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: ACCOUNT_CONCURRENCY,
+        automatic_use: false,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     }

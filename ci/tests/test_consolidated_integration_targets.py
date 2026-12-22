@@ -13,7 +13,7 @@ EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
     'crates/git-engine': ('git-engine', 143),
     'crates/store': ('store', 107),
-    'crates/providers': ('providers', 61),
+    'crates/providers': ('providers', 60),
     'crates/shared-types': ('shared-types', 58),
     'crates/workspace-runtime': ('workspace-runtime', 127),
     'crates/cli': ('cli', 100),
@@ -23,7 +23,7 @@ STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
-ACCOUNT_POOL_TEST_COUNT = 16
+ACCOUNT_POOL_TEST_COUNT = 17
 AGENTS_INTEGRATION_MODULE_FILES = 19
 EXPECTED_AGENT_ROOT_FILES = 13
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7

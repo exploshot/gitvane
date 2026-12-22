@@ -73,6 +73,7 @@ fn subscription_account() -> AccountProfile {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: 1,
+        automatic_use: false,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }

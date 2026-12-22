@@ -1,28 +1,22 @@
 use std::path::Path;
 
-use agents::{
-    AgentLaunchRequest, ApiKeyLane, CodexLocalProvider, LaneLaunch, LocalInferenceLane,
-    ModelLaneAdapter, ModelVendor, SubscriptionLane,
-};
+use agents::{AgentLaunchRequest, ApiKeyLane, LaneLaunch, ModelLaneAdapter, SubscriptionLane};
 use shared_errors::Result;
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, OPENROUTER_SERVICE_URL,
 };
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::ModelField;
 
 const SUBSCRIPTION_ID: &str = "00000000-0000-0000-0000-000000000001";
 const API_ID: &str = "00000000-0000-0000-0000-000000000002";
-const LOCAL_ID: &str = "00000000-0000-0000-0000-000000000003";
 const CODEX_ID: &str = "00000000-0000-0000-0000-000000000004";
 const MODEL: &str = "test-model";
 const INPUT: &str = "Review the patch";
-const API_ENDPOINT: &str = "https://api.example.com/";
-const LOCAL_ENDPOINT: &str = "http://127.0.0.1:11434";
+const ACCOUNT_MODEL: &str = "vendor/coder";
 const HANDLE: &str = "keychain:account-two";
 const ACCOUNT_TIME: i64 = 1;
 const ACCOUNT_CAP: usize = 1;
-const EXPECTED_LANES: usize = 3;
 
 fn id(raw: &str) -> AccountId {
     AccountId::try_from(raw.to_owned()).expect("account id")
@@ -40,6 +34,7 @@ fn profile(
         credential,
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
+        automatic_use: false,
         created_at_unix_seconds: ACCOUNT_TIME,
         updated_at_unix_seconds: ACCOUNT_TIME,
     }
@@ -48,10 +43,6 @@ fn profile(
 fn request() -> Result<AgentLaunchRequest> {
     let input = AgentRunInput::new(BoundedText::new(INPUT.to_owned())?, Vec::new())?;
     AgentLaunchRequest::new(input, vec![ModelField::new(MODEL.to_owned())?], Vec::new())
-}
-
-fn local_lane() -> LocalInferenceLane {
-    LocalInferenceLane::new(CodexLocalProvider::Ollama)
 }
 
 #[test]
@@ -122,62 +113,50 @@ fn subscription_refuses_missing_and_symlinked_profile_directories() {
 }
 
 #[test]
-fn api_key_lane_carries_only_the_registry_handle() {
-    let profile = profile(
-        API_ID,
-        AccountToolKind::Codex,
-        AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
-    );
-    let lane = ApiKeyLane::new(API_ENDPOINT.to_owned(), ModelVendor::OpenAi).expect("lane");
-    let model = ModelField::new(MODEL.to_owned()).expect("model");
-    let LaneLaunch::ApiKey { handle, input, endpoint, .. } = lane
-        .prepare(&profile, &model, &request().expect("request"), Path::new("/"))
-        .expect("launch")
-    else {
-        panic!("API launch");
+fn key_lanes_start_the_cli_with_a_placeholder_and_the_account_model() {
+    let key = || AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() };
+    let openrouter = AccountCredentialReference::OpenAiCompatible {
+        handle: HANDLE.to_owned(),
+        url: OPENROUTER_SERVICE_URL.to_owned(),
+        model: ACCOUNT_MODEL.to_owned(),
     };
-    assert_eq!(handle, HANDLE);
-    assert_eq!(input, INPUT);
-    assert_eq!(endpoint, API_ENDPOINT);
-    assert!(!format!("{profile:?}").contains("sk-secret"));
-    let unavailable = ModelField::new("unavailable".to_owned()).expect("model");
-    assert!(
-        lane.prepare(&profile, &unavailable, &request().expect("request"), Path::new("/")).is_err()
-    );
-}
-
-#[test]
-fn local_lane_refuses_non_loopback_endpoints() {
-    let model = ModelField::new(MODEL.to_owned()).expect("model");
-    let invalid =
-        ["http://example.com:11434", "http://127.0.0.1:11434/path", "https://127.0.0.1:11434"];
-    assert_eq!(invalid.len(), EXPECTED_LANES);
-    for endpoint in invalid {
-        let profile = profile(
-            LOCAL_ID,
-            AccountToolKind::Codex,
-            AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
+    let cases = [
+        (AccountToolKind::ClaudeCode, key(), false, "api.anthropic.com", MODEL),
+        (AccountToolKind::Codex, key(), true, "api.openai.com", MODEL),
+        (AccountToolKind::Codex, openrouter, false, "openrouter.ai", ACCOUNT_MODEL),
+    ];
+    assert_eq!(cases.len(), 3);
+    let selected = ModelField::new(MODEL.to_owned()).expect("model");
+    for (tool, credential, openai_keys, host, launched) in cases {
+        let profile = profile(API_ID, tool, credential);
+        let LaneLaunch::ApiKey { command, model_host } = ApiKeyLane::new(openai_keys)
+            .prepare(&profile, &selected, &request().expect("request"), Path::new("/"))
+            .expect("launch")
+        else {
+            panic!("key launch");
+        };
+        assert_eq!(model_host, host);
+        assert_eq!(command.stdin, INPUT.as_bytes());
+        assert!(command.arguments.iter().any(|argument| argument == launched), "{host}");
+        let (key_name, route) = match tool {
+            AccountToolKind::ClaudeCode => ("ANTHROPIC_API_KEY", None),
+            AccountToolKind::Codex => ("OPENAI_API_KEY", Some(format!("/openai/{API_ID}/v1"))),
+        };
+        assert!(
+            command
+                .environment
+                .iter()
+                .any(|(name, value)| name == key_name && value == "gitvane-managed-key")
         );
         assert!(
-            local_lane()
-                .prepare(&profile, &model, &request().expect("request"), Path::new("/"))
-                .is_err()
+            route.is_none_or(|route| command.arguments.iter().any(|text| text.contains(&route)))
         );
+        assert!(!format!("{:?}{:?}", command.arguments, command.environment).contains(HANDLE));
     }
-    let local = profile(
-        LOCAL_ID,
-        AccountToolKind::Codex,
-        AccountCredentialReference::Endpoint { url: LOCAL_ENDPOINT.to_owned() },
-    );
-    assert_eq!(LocalInferenceLane::new(CodexLocalProvider::LmStudio).vendor(&local), "lmstudio");
-    assert!(matches!(
-        local_lane().prepare(&local, &model, &request().expect("request"), Path::new("/")),
-        Ok(LaneLaunch::Local { .. })
-    ));
-    let unavailable = ModelField::new("unavailable".to_owned()).expect("model");
+    let gated = profile(API_ID, AccountToolKind::Codex, key());
     assert!(
-        local_lane()
-            .prepare(&local, &unavailable, &request().expect("request"), Path::new("/"))
+        ApiKeyLane::new(false)
+            .prepare(&gated, &selected, &request().expect("request"), Path::new("/"))
             .is_err()
     );
 }

@@ -4,7 +4,7 @@ use providers::egress::{
     HttpResponse, HttpTransport, NoCredentials, PinnedDestination, PinnedHttpsTransport,
     ProfileCredentials, Resolver, receive_upstream_websocket,
 };
-use providers::model_lanes::{ModelKeychain, ModelSecret};
+use providers::model_keys::{ModelKeychain, ModelSecret};
 use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
@@ -12,6 +12,7 @@ use reqwest::{
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    OPENROUTER_SERVICE_URL,
 };
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -69,6 +70,67 @@ fn configured_model_key_is_attached_only_to_its_account_and_origin() {
     assert_eq!(value.as_bytes(), TEST_MODEL_SECRET);
     assert_denied(credentials.authorization(MODEL_HOST, DISABLED_ACCOUNT_ID, &url));
     assert_denied(credentials.authorization(DISABLED_MODEL_HOST, MODEL_ACCOUNT_ID, &url));
+}
+
+#[tokio::test]
+async fn a_routed_key_reaches_only_its_service_and_never_the_guest() {
+    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    account.credential = AccountCredentialReference::OpenAiCompatible {
+        handle: TEST_MODEL_HANDLE.to_owned(),
+        url: OPENROUTER_SERVICE_URL.to_owned(),
+        model: "vendor/coder".to_owned(),
+    };
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
+        &[],
+        &registry,
+        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+        Arc::new(TestModelKeychain),
+    )
+    .expect("policy");
+    let (first, second) = TEST_MODEL_SECRET.split_at(TEST_MODEL_SECRET.len() / 2);
+    let (sender, receiver) = tokio::sync::mpsc::channel(3);
+    for part in [Some([&b"key "[..], first].concat()), Some([second, b" end"].concat()), None] {
+        sender.send(Ok(part)).await.expect("upstream chunk");
+    }
+    let transport = FakeHttpTransport::new(vec![HttpResponse {
+        status: 200,
+        location: None,
+        body: EgressBody::Chunked(receiver),
+    }]);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let service = EgressService::new(policy);
+    let guest_request = |resource: &str| EgressRequest {
+        url: format!("https://{DISABLED_MODEL_HOST}/v1/{resource}"),
+        method: EgressMethod::Post,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    let request = guest_request("responses");
+    let reply = service
+        .execute(session('a'), request, b"{}", &resolver, &transport, &credentials)
+        .await
+        .expect("exchange")
+        .response
+        .expect("response");
+    let EgressBody::Chunked(mut body) = reply.body else { panic!("chunked body") };
+    let mut seen = Vec::new();
+    while let Some(Some(chunk)) = body.recv().await.transpose().expect("guest chunk") {
+        seen.extend_from_slice(&chunk);
+    }
+    assert_eq!(seen, b"key [REDACTED] end");
+    let refused = service
+        .execute(session('b'), guest_request("files"), b"{}", &resolver, &transport, &credentials)
+        .await
+        .expect("exchange");
+    assert_denied(refused.response);
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url, format!("{OPENROUTER_SERVICE_URL}/responses"));
+    assert_eq!(
+        calls[0].authorization.as_ref().expect("key").as_bytes(),
+        [&b"Bearer "[..], TEST_MODEL_SECRET].concat()
+    );
 }
 
 const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
@@ -168,6 +230,7 @@ fn model_account(id: &str, tool: AccountToolKind, enabled: bool) -> AccountProfi
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled,
         concurrency_cap: 1,
+        automatic_use: false,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }
@@ -514,6 +577,7 @@ fn assert_denied<T>(result: Result<T>) {
 }
 
 struct RecordedHttpCall {
+    url: String,
     address: SocketAddr,
     tls_host: String,
     authorization: Option<HeaderValue>,
@@ -534,7 +598,7 @@ impl HttpTransport for FakeHttpTransport {
     fn exchange<'a>(
         &'a self,
         destination: &'a PinnedDestination,
-        _request: &'a EgressRequest,
+        request: &'a EgressRequest,
         _body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
@@ -542,6 +606,7 @@ impl HttpTransport for FakeHttpTransport {
             assert_eq!(name, &AUTHORIZATION);
         }
         self.calls.lock().expect("calls").push(RecordedHttpCall {
+            url: request.url.clone(),
             address: destination.address(),
             tls_host: destination.tls_host().to_owned(),
             authorization: authorization.map(|(_, value)| value),

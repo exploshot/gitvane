@@ -21,11 +21,11 @@ use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
 use agents::{
-    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentCliDriver, AgentEnvironmentCommand,
-    AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
-    CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
-    PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream, validate_guest_run_input,
+    ANTHROPIC_BASE_URL_KEY, AccountLeaseGuard, AgentEnvironmentCommand, AgentEnvironmentRun,
+    AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, GuestMcpAdmission, LaneDispatcher,
+    LaneLaunch, PoolAdmission, PoolPackage, PublicationPermit, RunnerControlFrame,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
+    validate_guest_run_input,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -43,7 +43,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
     AgentToolingRejection, ConflictAgentRefusal, Error, InvalidRequestSite, MicroVmRefusal,
-    MicroVmStage, Result,
+    MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::AgentCli;
 
@@ -348,6 +348,7 @@ struct OutputSlot {
     transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
+    account_refusal: AsyncMutex<Option<ModelKeyRefusal>>,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,

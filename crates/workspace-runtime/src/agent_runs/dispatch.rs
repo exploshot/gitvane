@@ -56,7 +56,8 @@ impl RunServices {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
-        let strict_cli_records = matches!(&lane_launch, Some(LaneLaunch::Subscription(_)));
+        let strict_cli_records = lane_launch.is_some();
+        let model_host = lane_launch.as_ref().and_then(LaneLaunch::model_host).map(str::to_owned);
         let observe_cli_limits = strict_cli_records;
         let subscription_cli = observe_cli_limits;
         #[cfg(feature = "test-support")]
@@ -396,6 +397,7 @@ impl RunServices {
                     transport_cause,
                     stderr_tail,
                     limit_signals: AsyncMutex::new(None),
+                    account_refusal: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
@@ -435,6 +437,9 @@ impl RunServices {
                                 stderr_tail: Some(slot.stderr_tail.as_ref()),
                                 diagnostic_signal: Some(&diagnostic_signal),
                                 live_log: live_log.as_deref(),
+                                account_refusal: model_host
+                                    .as_deref()
+                                    .map(|host| (host, &slot.account_refusal)),
                             },
                         )
                         .await
@@ -460,6 +465,13 @@ impl RunServices {
                     let terminal_limit = matches!(&result, Ok((_, _, Some(_), _)));
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {
+                            if model_host.is_some()
+                                && let Some(bytes) = raw_cli_output.as_deref()
+                                && let Some(refusal) =
+                                    agents::account_refusal_from_cli_output(bytes)
+                            {
+                                *slot.account_refusal.lock().await = Some(refusal);
+                            }
                             *slot.limit_signals.lock().await = Some((observed, terminal));
                             if let Ok(output) = &output
                                 && output.terminal() == RunTerminal::Failed

@@ -54,6 +54,7 @@ pub enum AccountRegistryMutation {
     SetEnabled { account: AccountId, enabled: bool },
     SetConcurrency { account: AccountId, concurrency_cap: usize },
     Rename { account: AccountId, label: String },
+    SetAutomaticUse { account: AccountId, automatic_use: bool },
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -226,6 +227,23 @@ fn select_after_removal(
     Some(AccountSelection { default_account, fallbacks: remaining.collect() })
 }
 
+fn unknown_account(account: &AccountId) -> Error {
+    refusal(Rejection::UnknownAccount {
+        field: FIELD_ACCOUNTS,
+        account: account.as_str().to_owned(),
+    })
+}
+
+fn profile_mut<'a>(
+    accounts: &'a mut [AccountProfile],
+    account: &AccountId,
+) -> Result<&'a mut AccountProfile> {
+    accounts
+        .iter_mut()
+        .find(|profile| &profile.id == account)
+        .ok_or_else(|| unknown_account(account))
+}
+
 fn mutate_registry(
     registry: AccountRegistry,
     mutation: AccountRegistryMutation,
@@ -241,10 +259,7 @@ fn mutate_registry(
             let original = accounts.len();
             accounts.retain(|account| account.id != id);
             if accounts.len() == original {
-                return Err(refusal(Rejection::UnknownAccount {
-                    field: FIELD_ACCOUNTS,
-                    account: id.as_str().to_owned(),
-                }));
+                return Err(unknown_account(&id));
             }
             global_selections = global_selections
                 .into_iter()
@@ -272,62 +287,35 @@ fn mutate_registry(
                     return Err(refusal(Rejection::DuplicateEntry { field: FIELD_ACCOUNTS }));
                 }
                 if !accounts.iter().any(|account| &account.id == id) {
-                    return Err(refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: id.as_str().to_owned(),
-                    }));
+                    return Err(unknown_account(id));
                 }
             }
             for account in &accounts {
                 if !order.contains(&account.id) {
-                    return Err(refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.id.as_str().to_owned(),
-                    }));
+                    return Err(unknown_account(&account.id));
                 }
             }
             let mut reordered = Vec::with_capacity(accounts.len());
             for id in order {
-                let index =
-                    accounts.iter().position(|account| account.id == id).ok_or_else(|| {
-                        refusal(Rejection::UnknownAccount {
-                            field: FIELD_ACCOUNTS,
-                            account: id.as_str().to_owned(),
-                        })
-                    })?;
+                let index = accounts
+                    .iter()
+                    .position(|account| account.id == id)
+                    .ok_or_else(|| unknown_account(&id))?;
                 reordered.push(accounts.remove(index));
             }
             accounts = reordered;
         }
         AccountRegistryMutation::SetEnabled { account, enabled } => {
-            let profile =
-                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
-                    refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.as_str().to_owned(),
-                    })
-                })?;
-            profile.enabled = enabled;
+            profile_mut(&mut accounts, &account)?.enabled = enabled;
         }
         AccountRegistryMutation::SetConcurrency { account, concurrency_cap } => {
-            let profile =
-                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
-                    refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.as_str().to_owned(),
-                    })
-                })?;
-            profile.concurrency_cap = concurrency_cap;
+            profile_mut(&mut accounts, &account)?.concurrency_cap = concurrency_cap;
         }
         AccountRegistryMutation::Rename { account, label } => {
-            let profile =
-                accounts.iter_mut().find(|profile| profile.id == account).ok_or_else(|| {
-                    refusal(Rejection::UnknownAccount {
-                        field: FIELD_ACCOUNTS,
-                        account: account.as_str().to_owned(),
-                    })
-                })?;
-            profile.label = label;
+            profile_mut(&mut accounts, &account)?.label = label;
+        }
+        AccountRegistryMutation::SetAutomaticUse { account, automatic_use } => {
+            profile_mut(&mut accounts, &account)?.automatic_use = automatic_use;
         }
     }
     AccountRegistry::new(accounts, global_selections, repository_overrides).map_err(refusal)

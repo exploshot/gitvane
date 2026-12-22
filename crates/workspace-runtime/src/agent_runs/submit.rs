@@ -535,7 +535,7 @@ impl RunServices {
         };
         if let Some(session) = session {
             let resumed = async {
-                let Some(LaneLaunch::Subscription(command)) = lane_launch.as_ref() else {
+                let Some(command) = lane_launch.as_ref().map(LaneLaunch::command) else {
                     return Err(run_error(AgentRunError::SessionUnavailable {
                         run_id: run.run_id.to_hex(),
                     }));
@@ -559,10 +559,7 @@ impl RunServices {
                         .collect(),
                 )?;
                 let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
-                let driver: Box<dyn AgentCliDriver> = match tool {
-                    AccountToolKind::ClaudeCode => Box::new(ClaudeCodeDriver::new(model)),
-                    AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
-                };
+                let driver = agents::cli_driver_for(tool, &model);
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
                     |error| match error {
                         error @ Error::MicroVmRefused {
@@ -577,7 +574,9 @@ impl RunServices {
             }
             .await;
             match resumed {
-                Ok(command) => lane_launch = Some(LaneLaunch::Subscription(command)),
+                Ok(command) => {
+                    lane_launch = lane_launch.map(|launch| launch.with_command(command));
+                }
                 Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } }) => {
                     self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
                     return Ok(self.store.get_agent_run(run.run_id).await?.run);

@@ -183,6 +183,7 @@ pub struct SettingsView {
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
+    model_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
     models: model_providers::ModelProvidersState,
@@ -234,6 +235,7 @@ impl SettingsView {
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
+            model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
@@ -638,7 +640,10 @@ impl SettingsView {
                         command.failure(&error),
                         error.to_string(),
                         cx,
-                    )
+                    );
+                    if matches!(error, Error::ModelKeyRefused { .. }) {
+                        view.reload_models(cx);
+                    }
                 }
             });
         })
@@ -1840,6 +1845,7 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
+        let model_modal = self.model_modal(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
@@ -1869,6 +1875,7 @@ impl Render for SettingsView {
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .children(account_modal)
+        .children(model_modal)
         .track_focus(&self.focus)
         .when(self.recording.is_some() || self.editing.is_some(), |view| {
             view.key_context(TAB_OWNER_CONTEXT)

@@ -37,12 +37,27 @@ pub const MODEL_COOLING_CAPACITY: &str = "Capacity cooling down";
 pub const MODEL_TERMINAL_COMMAND: &str = "Copy and run this command in a terminal";
 pub const MODEL_LANE_SUBSCRIPTION: &str = "Subscription";
 pub const MODEL_LANE_API_KEY: &str = "API key";
-pub const MODEL_LANE_LOCAL: &str = "Local";
+pub const MODEL_LANE_LOCAL: &str = "Local, not available for agent runs";
+pub const MODEL_LANE_CLAUDE: &str = "Claude API key";
+pub const MODEL_LANE_OPENROUTER: &str = "OpenRouter";
+pub const MODEL_LANE_COMPATIBLE: &str = "Other OpenAI-style service";
+pub const MODEL_LANE_OPENAI: &str = "OpenAI API key (experimental)";
+pub const MODEL_KEY_NOT_STORED: &str = "no API key stored";
+pub const MODEL_EXPERIMENTAL_OFF: &str = "off, OpenAI API keys are experimental";
+pub const MODEL_AUTOMATIC: &str = "used for automatic runs";
+pub const MODEL_ONLY_CHOSEN: &str = "only when chosen for a run";
+pub const MODEL_ACTION_TEST_KEY: &str = "Test key";
+pub const MODEL_ACTION_REPLACE_KEY: &str = "Replace key";
+pub const MODEL_ACTION_AUTOMATIC: &str = "Use for automatic runs";
+pub const MODEL_ACTION_ONLY_CHOSEN: &str = "Do not use for automatic runs";
 pub const MODEL_LOGIN_EMAIL_UNREADABLE: &str = "The signed-in account email could not be read";
 pub const MODEL_COOLING_INVALID: &str = "The cooling time is out of range";
 pub const JOB_MODEL_SIGNING_IN: &str = "Signing in to a model provider";
 pub const JOB_CANCELLING_MODEL_SIGN_IN: &str = "Cancelling model provider sign-in";
 pub const JOB_ADDING_MODEL: &str = "Adding model connection";
+pub const JOB_REPLACING_MODEL_KEY: &str = "Replacing an API key";
+pub const JOB_TESTING_MODEL_KEY: &str = "Testing an API key";
+pub const MODEL_KEY_TEST_FAILED: &str = "The API key is stored, but the test failed";
 pub const MODEL_LOGIN_GROUP: &str = "settings-model-login";
 pub const MODEL_LOGIN_FAILED: &str = "Could not sign in. Try again or sign in from a terminal.";
 pub const MODEL_LOGIN_POLL_FAILED: &str = "Could not read the sign-in status";
@@ -50,29 +65,36 @@ pub const MODEL_LOGIN_CANCEL_FAILED: &str = "Could not cancel the sign-in";
 pub const MODEL_LOGIN_UNAVAILABLE: &str = "The CLI for this provider is not installed";
 pub const MODEL_FORM_GROUP: &str = "settings-model-form";
 pub const MODEL_FORM_INCOMPLETE: &str = "The connection is incomplete";
-pub const MODEL_FORM_ENDPOINT_INVALID: &str = "Enter an HTTPS endpoint URL";
-pub const MODEL_ADD_OPEN: &str = "Add API key or local endpoint";
-pub const MODEL_ADD_CLOSE: &str = "Close";
-pub const MODEL_ADD_TITLE: &str = "Other connection types";
+pub const MODEL_FORM_ENDPOINT_INVALID: &str = "The service address is not usable";
+pub const MODEL_ADD_OPEN: &str = "Add API key";
+pub const MODEL_ADD_TITLE: &str = "Use your own API key";
+pub const MODEL_RENAME_TITLE: &str = "Rename account";
 pub const MODEL_ADD_SUBMIT: &str = "Add connection";
 pub const MODEL_RENAME_SUBMIT: &str = "Save label";
-pub const MODEL_RENAME_CANCEL: &str = "Cancel rename";
 pub const MODEL_REMOVE_TITLE: &str = "Remove this connection?";
-pub const MODEL_REMOVE_WARNING: &str = "Removing this account deletes its pool registration. Vendor credentials and profile files remain.";
+pub const MODEL_REMOVE_WARNING: &str = "Removing this account also deletes the API key GitVane stored for it. A CLI sign-in and its files remain.";
 pub const MODEL_REMOVE_CONFIRM: &str = "Confirm removal";
 pub const MODEL_FIELD_LABEL: &str = "Account label";
 pub const MODEL_FIELD_LABEL_PLACEHOLDER: &str = "Label";
-pub const MODEL_FIELD_KEYCHAIN: &str = "Keychain handle";
-pub const MODEL_FIELD_KEYCHAIN_PLACEHOLDER: &str = "keychain:account-name";
-pub const MODEL_FIELD_ENDPOINT: &str = "Local endpoint URL";
-pub const MODEL_FIELD_ENDPOINT_PLACEHOLDER: &str = "https://localhost:11434";
+pub const MODEL_FIELD_KEY: &str = "API key";
+pub const MODEL_FIELD_KEY_PLACEHOLDER: &str = "Paste the API key";
+pub const MODEL_FIELD_ENDPOINT: &str = "Service address";
+pub const MODEL_FIELD_ENDPOINT_PLACEHOLDER: &str = "https://api.example.com/v1";
+pub const MODEL_FIELD_MODEL: &str = "Model";
+pub const MODEL_FIELD_MODEL_PLACEHOLDER: &str = "Model name at the service";
 pub const MODEL_FIELD_LANE: &str = "Connection type";
-pub const MODEL_FIELD_TOOL: &str = "Tool";
 pub const MODEL_FIELD_CONCURRENCY: &str = "Max parallel runs";
-pub const MODEL_KEYCHAIN_HELP: &str =
-    "Use a keychain reference such as keychain:account-name. No API key is entered here.";
-pub const MODEL_ENDPOINT_HELP: &str =
-    "Enter the HTTPS endpoint exposed by your local inference service.";
+pub const MODEL_CLAUDE_KEY_HELP: &str = "Runs Claude Code. Anthropic bills each run to this key. \
+    The key is kept in the system keychain and never enters the sandbox.";
+pub const MODEL_OPENAI_KEY_HELP: &str = "Runs Codex. OpenAI bills each run to this key. The key \
+    is kept in the system keychain and never enters the sandbox.";
+pub const MODEL_OPENROUTER_HELP: &str = "Runs Codex with this model. OpenRouter bills each run to \
+    this key. Choose a model that supports tools. The key is kept in the system keychain and \
+    never enters the sandbox.";
+pub const MODEL_ENDPOINT_HELP: &str = "Runs Codex with this model. The address must start with \
+    https:// and be public; a model on this computer cannot be reached from the sandbox. The \
+    service must offer the OpenAI Responses API; Chat Completions alone does not work.";
+pub const MODEL_REPLACE_HELP: &str = "The new key replaces the stored one in the system keychain.";
 
 pub fn tool_name(tool: AccountToolKind) -> &'static str {
     match tool {

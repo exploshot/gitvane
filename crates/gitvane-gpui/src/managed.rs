@@ -9,7 +9,9 @@ use gitvane_core::issue_trackers::{
     put_binding_impl, remove_binding_admitted, remove_binding_impl,
     remove_leftover_credentials_impl, update_connection_impl,
 };
-use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gitvane_core::model_providers::{
+    self, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
+};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
@@ -806,15 +808,41 @@ impl ManagedBackend {
                         .await
                         .map(|_| None)
                 }
-                ManagedCommand::AddModel { tool, label, credential, cap } => {
-                    model_providers::add_other_connection(
-                        store, &root, tool, label, credential, cap,
+                ManagedCommand::AddModel { service, label, key, cap } => {
+                    let account = NewKeyAccount {
+                        service,
+                        label,
+                        secret: key.secret()?,
+                        concurrency_cap: cap,
+                    };
+                    let id = model_providers::add_key_account(Arc::clone(&store), &root, account)
+                        .await?;
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::ReplaceModelKey { account: id, key } => {
+                    model_providers::replace_account_key(
+                        Arc::clone(&store),
+                        id.clone(),
+                        key.secret()?,
                     )
-                    .await
-                    .map(|_| None)
+                    .await?;
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::TestModelKey(id) => {
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::SetModelAutomatic { account: id, automatic_use, revision } => {
+                    let mutation = AccountRegistryMutation::SetAutomaticUse {
+                        account: account(id)?,
+                        automatic_use,
+                    };
+                    model_providers::mutate_with_probe(store, &root, revision, mutation)
+                        .await
+                        .map(|_| None)
                 }
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
+                | ManagedCommand::BeginReplaceModelKey(_)
                 | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }

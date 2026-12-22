@@ -324,14 +324,6 @@ impl AgentRunner for MicroVmRunner {
                     MicroVmRefusal::InsufficientIsolation,
                 ));
             }
-            if matches!(
-                context.lane_launch.as_ref(),
-                Some(LaneLaunch::ApiKey { .. } | LaneLaunch::Local { .. })
-            ) {
-                return Err(Error::AgentTooling {
-                    reason: AgentToolingRejection::ModelUnavailable,
-                });
-            }
             let description = SessionDescription::new(
                 context.run_id,
                 IsolationClass::MicroVm,
@@ -395,6 +387,16 @@ impl AgentRunner for MicroVmRunner {
                 } else {
                     spec = spec.with_selected_cli_profile(profile);
                 }
+            } else if let Some(LaneLaunch::ApiKey { command, .. }) = context.lane_launch.as_ref() {
+                if command.program != guest_program {
+                    return Err(refused(
+                        MicroVmStage::Preflight,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+                guest_command = guest_key_command(command)?;
+                append_guest_launch_arguments(&mut guest_command, &guest_launch.arguments)?;
+                append_guest_environment(&mut guest_command, &guest_environment)?;
             } else {
                 let model = context
                     .input
@@ -407,7 +409,7 @@ impl AgentRunner for MicroVmRunner {
                     Vec::new(),
                 )?;
                 let mut command = match guest_launch.program.as_str() {
-                    CODEX_CLI => CodexDriver::new(model, None).guest_launch(&request)?,
+                    CODEX_CLI => CodexDriver::new(model).guest_launch(&request)?,
                     CLAUDE_CLI => ClaudeCodeDriver::new(model).guest_launch(&request)?,
                     _ => {
                         return Err(refused(
@@ -504,8 +506,8 @@ impl AgentRunner for MicroVmRunner {
                     }
                     spec.artifacts.layers.push(layer);
                 }
-                if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
-                    let required = match command.program {
+                if let Some(launch) = context.lane_launch.as_ref() {
+                    let required = match launch.command().program {
                         CODEX_PROGRAM => CODEX_CLI,
                         CLAUDE_PROGRAM => CLAUDE_CLI_LAYER,
                         _ => {

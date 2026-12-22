@@ -5,7 +5,7 @@ use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField, Error, InvalidRequestSite,
-    MicroVmStage, Result,
+    MicroVmStage, ModelKeyRefusal, Result,
 };
 use std::fmt;
 use std::marker::PhantomData;
@@ -412,6 +412,9 @@ pub enum RunFailure {
     SubscriptionRefreshFailed,
     ModelUnavailable,
     ModelRejected,
+    ModelAccountRefused {
+        refusal: ModelKeyRefusal,
+    },
     ToolDenied,
     ToolStaleGrant,
     ToolTimedOut,

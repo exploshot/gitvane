@@ -39,6 +39,14 @@ impl AccountPoolClock for SystemAccountPoolClock {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AccountPreference {
+    #[default]
+    Included,
+    Metered,
+    PinnedOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelAccount {
     pub id: AccountId,
@@ -47,6 +55,18 @@ pub struct ModelAccount {
     pub enabled: bool,
     pub concurrency_cap: usize,
     pub model_families: Vec<String>,
+    #[serde(default)]
+    pub preference: AccountPreference,
+}
+
+impl ModelAccount {
+    fn admits(&self, model_family: &str, pin: Option<&AccountId>) -> bool {
+        self.model_families.iter().any(|family| family == model_family)
+            && match pin {
+                Some(pin) => pin == &self.id,
+                None => self.preference != AccountPreference::PinnedOnly,
+            }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,12 +508,7 @@ impl AccountPool {
                 .iter()
                 .filter(|entry| {
                     entry.enabled
-                        && entry
-                            .account
-                            .model_families
-                            .iter()
-                            .any(|family| family == &package.model_family)
-                        && package.pin.as_ref().is_none_or(|pin| pin == &entry.account.id)
+                        && entry.account.admits(&package.model_family, package.pin.as_ref())
                 })
                 .collect();
             if eligible.is_empty() {
@@ -732,30 +747,19 @@ impl PoolState {
         {
             return Err(invalid(InvalidRequestSite::PoolPackageInvalid));
         }
+        let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
         let eligible: Vec<usize> = self
             .accounts
             .iter()
             .enumerate()
-            .filter(|(_, entry)| {
-                entry.enabled
-                    && entry
-                        .account
-                        .model_families
-                        .iter()
-                        .any(|family| family == &package.model_family)
-            })
+            .filter(|(_, entry)| entry.enabled && entry.account.admits(&package.model_family, pin))
             .map(|(index, _)| index)
             .collect();
         if eligible.is_empty() {
             return Err(invalid(InvalidRequestSite::PoolNoEligibleAccount));
         }
-        let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
-        let chosen = if let Some(pin) = pin {
-            let index = eligible
-                .iter()
-                .copied()
-                .find(|index| &self.accounts[*index].account.id == pin)
-                .ok_or_else(|| invalid(InvalidRequestSite::PoolNoEligibleAccount))?;
+        let chosen = if pin.is_some() {
+            let index = eligible[0];
             let entry = &self.accounts[index];
             if entry.cooling.is_some() || entry.held >= entry.account.concurrency_cap {
                 return Ok(PoolAdmission::Queued);
@@ -772,8 +776,13 @@ impl PoolState {
                 .max_by(|left, right| {
                     let a = &self.accounts[*left];
                     let b = &self.accounts[*right];
-                    (a.account.concurrency_cap - a.held)
-                        .cmp(&(b.account.concurrency_cap - b.held))
+                    b.account
+                        .preference
+                        .cmp(&a.account.preference)
+                        .then_with(|| {
+                            (a.account.concurrency_cap - a.held)
+                                .cmp(&(b.account.concurrency_cap - b.held))
+                        })
                         .then_with(|| b.last_limited_ms.cmp(&a.last_limited_ms))
                         .then_with(|| b.account.id.cmp(&a.account.id))
                 });

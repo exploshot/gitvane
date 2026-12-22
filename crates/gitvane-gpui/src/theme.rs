@@ -883,7 +883,6 @@ pub const MODEL_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::fro
 pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 pub const MODEL_MIN_CONCURRENCY: usize =
     shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
-pub const MODEL_ENDPOINT_PREFIX: &str = "https://";
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const DUE_BUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;

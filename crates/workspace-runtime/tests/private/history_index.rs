@@ -316,9 +316,12 @@ async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
             Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })
         ));
     }
+    let started = Instant::now();
     let outcome = service.current_file_hotspots(&repo, &admission, 0, &|| Ok(()));
+    let elapsed = started.elapsed();
     release.store(true, Ordering::Release);
     service.shutdown();
+    assert!(elapsed < Duration::from_secs(1), "hotspot read waited for capacity: {elapsed:?}");
     assert_eq!(
         outcome.expect("capacity is a typed read"),
         crate::file_hotspots::FileHotspots::IndexBuilding

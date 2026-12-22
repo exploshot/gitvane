@@ -163,13 +163,46 @@ fn punch_pick_carries_weekday_and_hour_over_the_range() {
     assert_eq!(body.punch.len(), PUNCH_CELLS);
 }
 
-#[test]
-fn partial_activity_remains_visible_until_completion() {
-    let mut model = open_with(ready(false, true));
-    assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
+#[tokio::test(start_paused = true)]
+async fn partial_activity_reaches_the_view_and_survives_remote_timeout() {
+    use gitvane_gpui::runtime::index_ready::{INDEX_WAIT_LIMIT, forward_updates, read_indexed};
+    use std::{
+        future::Future,
+        path::Path,
+        task::{Context, Waker},
+    };
+
+    let mut model = InsightsModel::default();
+    model.open();
     let generation = model.begin_load(TODAY);
+    let (updates, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let reading = read_indexed(
+        None,
+        Path::new("remote://host/repository"),
+        || std::future::ready(Ok(ready(false, true))),
+        |activity| matches!(activity, RepositoryActivity::Ready { is_complete: false, .. }),
+        |activity| {
+            updates.send(activity.clone()).map_err(|_| shared_errors::Error::HistoryIndexCancelled)
+        },
+    );
+    let mut applied = 0;
+    let mut work = Box::pin(forward_updates(reading, receiver, |activity| {
+        applied += 1;
+        assert!(model.apply(generation, activity));
+        Ok(())
+    }));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(work.as_mut().poll(&mut cx).is_pending());
+    assert!(work.as_mut().poll(&mut cx).is_pending());
+    tokio::time::advance(INDEX_WAIT_LIMIT).await;
+    let outcome = match work.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(outcome) => outcome,
+        _ => panic!("remote deadline must settle"),
+    };
+    drop(work);
+    assert!(applied > 0);
     assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
-    assert!(model.apply(generation, ready(true, true)));
+    assert!(model.apply(generation, outcome.expect("retain partial data")));
     assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
 }
 

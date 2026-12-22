@@ -1636,7 +1636,7 @@ impl HistoryIndexService {
     ) -> Result<crate::file_hotspots::FileHotspots> {
         use crate::file_hotspots::FileHotspots;
 
-        match self.start_admitted_history(repo.to_owned(), None, admission.clone(), false) {
+        match self.start_history_attempt(repo.to_owned(), None, admission.clone(), false) {
             Ok(status) => self.file_hotspots(admission, &status.snapshot, since, checkpoint),
             Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::PreviousStopping }) => {
                 Ok(FileHotspots::SnapshotReplaced)

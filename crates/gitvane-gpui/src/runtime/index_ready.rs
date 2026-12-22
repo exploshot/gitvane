@@ -36,7 +36,9 @@ pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
     waiting: impl Fn(&T) -> bool,
     mut publish: impl FnMut(&T) -> Result<()>,
 ) -> Result<T> {
-    tokio::time::timeout(INDEX_WAIT_LIMIT, async {
+    let remote = progress.is_none() && is_remote_path(path);
+    let mut partial = None;
+    let work = async {
         loop {
             let next_read = tokio::time::Instant::now() + INDEX_READ_INTERVAL;
             match read().await {
@@ -44,36 +46,49 @@ pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
                 outcome => {
                     let value = outcome?;
                     if !waiting(&value) {
-                        return Ok(value);
+                        return Ok::<T, Error>(value);
                     }
                     publish(&value)?;
+                    partial = Some(value);
                 }
             }
-            if !is_remote_path(path) && progress.is_none() {
-                return Err(Error::HistoryIndexServiceStopped);
-            }
-            let changed = async {
-                let receiver = match progress.as_mut() {
-                    Some(receiver) if !is_remote_path(path) => receiver,
-                    _ => return std::future::pending().await,
-                };
+            if let Some(receiver) = progress.as_mut() {
                 loop {
                     receiver.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)?;
                     if receiver.borrow_and_update().as_deref().map(Path::new) == Some(path) {
-                        return Ok(());
+                        break;
                     }
                 }
-            };
-            tokio::select! {
-                result = changed => result?,
-                _ = tokio::time::sleep(INDEX_RETRY_INTERVAL) => {},
-            }
-            tokio::time::sleep_until(next_read).await;
-            if let Some(receiver) = progress.as_mut() {
+                tokio::time::sleep_until(next_read).await;
                 receiver.borrow_and_update();
+            } else if remote {
+                tokio::time::sleep(INDEX_RETRY_INTERVAL).await;
+            } else {
+                return Err(Error::HistoryIndexServiceStopped);
             }
         }
-    })
-    .await
-    .map_err(|_| Error::HistoryIndexTimeout)?
+    };
+    if remote {
+        match tokio::time::timeout(INDEX_WAIT_LIMIT, work).await {
+            Ok(outcome) => outcome,
+            Err(_) => partial.ok_or(Error::HistoryIndexTimeout),
+        }
+    } else {
+        work.await
+    }
+}
+
+pub async fn forward_updates<T>(
+    reading: impl Future<Output = Result<T>>,
+    mut updates: tokio::sync::mpsc::UnboundedReceiver<T>,
+    mut apply: impl FnMut(T) -> Result<()>,
+) -> Result<T> {
+    tokio::pin!(reading);
+    loop {
+        tokio::select! {
+            biased;
+            Some(value) = updates.recv() => apply(value)?,
+            outcome = &mut reading => return outcome,
+        }
+    }
 }

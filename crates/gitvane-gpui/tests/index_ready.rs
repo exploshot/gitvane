@@ -165,7 +165,9 @@ async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
         Path::new(REMOTE_REPOSITORY),
         || {
             reads.set(reads.get() + 1);
-            ready(Ok(false))
+            ready(Err::<bool, _>(Error::HistoryIndexRetry {
+                reason: shared_errors::HistoryIndexRetry::WorkersBusy,
+            }))
         },
         |ready| !ready,
         |_| Ok(()),
@@ -178,35 +180,27 @@ async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn refused_admission_retries_without_a_progress_event() {
+async fn local_wait_has_no_deadline_or_periodic_reads() {
     let (progress, receiver) = watch::channel(None);
     let reads = Cell::new(0);
-    let started = tokio::time::Instant::now();
-    let outcome = read_indexed(
+    let mut work = pin!(read_indexed(
         Some(receiver),
         Path::new(REPOSITORY),
         || {
             reads.set(reads.get() + 1);
-            ready(if reads.get() == 1 {
-                Err(Error::HistoryIndexRetry {
-                    reason: shared_errors::HistoryIndexRetry::WorkersBusy,
-                })
-            } else if reads.get() == 2 {
-                Err(Error::HistoryIndexRetry {
-                    reason: shared_errors::HistoryIndexRetry::CapacityFull,
-                })
-            } else {
-                Ok(true)
-            })
+            ready(Ok(reads.get() > 1))
         },
-        |ready| !ready,
+        |complete| !complete,
         |_| Ok(()),
-    )
-    .await;
-    assert!(matches!(outcome, Ok(true)));
-    assert_eq!(reads.get(), 3);
-    assert_eq!(started.elapsed(), INDEX_RETRY_INTERVAL * 2);
-    assert_eq!(progress.receiver_count(), 0);
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(work.as_mut().poll(&mut cx).is_pending());
+    tokio::time::advance(INDEX_WAIT_LIMIT + INDEX_RETRY_INTERVAL).await;
+    assert!(work.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(reads.get(), 1);
+    progress.send_replace(Some(REPOSITORY.to_owned()));
+    assert!(matches!(work.as_mut().poll(&mut cx), Poll::Ready(Ok(true))));
+    assert_eq!(reads.get(), 2);
 }
 
 #[test]
@@ -248,4 +242,62 @@ fn indexed_views_have_no_readiness_timers() {
         assert!(view.contains("_subscription = Some(subscription)"));
     }
     assert!(population >= VIEW_COUNT);
+    let runtime =
+        syn::parse_file(include_str!("../src/runtime/index_ready.rs")).expect("runtime syntax");
+    let reader = runtime
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "read_indexed" => Some(function),
+            _ => None,
+        })
+        .expect("indexed reader");
+    struct LocalWait {
+        branches: usize,
+        timers: usize,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for LocalWait {
+        fn visit_expr_if(&mut self, branch: &'ast syn::ExprIf) {
+            if let syn::Expr::Let(binding) = branch.cond.as_ref() {
+                if let syn::Pat::TupleStruct(pattern) = binding.pat.as_ref() {
+                    if pattern.path.is_ident("Some") {
+                        struct Sleeps {
+                            timers: usize,
+                            changes: usize,
+                        }
+                        impl<'ast> syn::visit::Visit<'ast> for Sleeps {
+                            fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+                                self.changes += usize::from(call.method == "changed");
+                                syn::visit::visit_expr_method_call(self, call);
+                            }
+                            fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+                                if let syn::Expr::Path(path) = call.func.as_ref() {
+                                    self.timers += usize::from(
+                                        path.path.segments.last().is_some_and(|segment| {
+                                            matches!(
+                                                segment.ident.to_string().as_str(),
+                                                "sleep" | "timeout"
+                                            )
+                                        }),
+                                    );
+                                }
+                                syn::visit::visit_expr_call(self, call);
+                            }
+                        }
+                        let mut sleeps = Sleeps { timers: 0, changes: 0 };
+                        syn::visit::Visit::visit_block(&mut sleeps, &branch.then_branch);
+                        if sleeps.changes > 0 {
+                            self.branches += 1;
+                            self.timers += sleeps.timers;
+                        }
+                    }
+                }
+            }
+            syn::visit::visit_expr_if(self, branch);
+        }
+    }
+    let mut local = LocalWait { branches: 0, timers: 0 };
+    syn::visit::Visit::visit_item_fn(&mut local, reader);
+    assert!(local.branches > 0);
+    assert_eq!(local.timers, 0);
 }

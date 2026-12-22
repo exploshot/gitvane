@@ -51,21 +51,17 @@ impl RepositoryView {
         let generation = self.insights.begin_load(today);
         let query = self.insights.query(today);
         let filter = self.graph.seed_filter();
-        let (updates, mut partial) = tokio::sync::mpsc::unbounded_channel();
-        let (subscription, mut reading) =
+        let (updates, partial) = tokio::sync::mpsc::unbounded_channel();
+        let (subscription, reading) =
             self.runtime.activity(self.path.clone(), query, filter, updates);
         let reading = cx.spawn(async move |view, cx| {
-            loop {
-                tokio::select! {
-                    biased;
-                    Some(activity) = partial.recv() => {
-                        view.update(cx, |view, cx| {
-                            view.apply_insights(generation, Ok(activity), cx);
-                        }).map_err(|_| shared_errors::Error::HistoryIndexCancelled)?;
-                    }
-                    outcome = &mut reading => return outcome,
-                }
-            }
+            crate::runtime::index_ready::forward_updates(reading, partial, |activity| {
+                view.update(cx, |view, cx| {
+                    view.apply_insights(generation, Ok(activity), cx);
+                })
+                .map_err(|_| shared_errors::Error::HistoryIndexCancelled)
+            })
+            .await
         });
         self.insights_subscription = Some(subscription);
         self.spawn_tracked(copy::JOB_LOADING_INSIGHTS, reading, cx, move |view, outcome, cx| {

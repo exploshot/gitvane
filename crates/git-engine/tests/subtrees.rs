@@ -1043,3 +1043,39 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
     );
     assert!(retry.is_ok(), "a retry after rollback must not be wrongly refused DirtyWorktree");
 }
+
+#[test]
+fn pull_subtree_keeps_an_edit_made_during_the_fetch() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+    let file = main.directory.path().join("vendor/lib/lib.txt");
+    let started = std::cell::Cell::new(false);
+    let checkpoint = || -> Result<(), Error> {
+        if started.replace(true) {
+            std::fs::write(&file, "local edit\n").unwrap();
+        }
+        Ok(())
+    };
+
+    let error = git_engine::pull_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        HEAD_REF,
+        false,
+        None,
+        &checkpoint,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::DirtyWorktree, .. }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edit\n");
+}

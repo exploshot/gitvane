@@ -45,6 +45,7 @@ const OVERWRITTEN_LOCAL_CHANGES: Status = Status::WT_MODIFIED
     .union(Status::WT_TYPECHANGE)
     .union(Status::WT_RENAMED)
     .union(Status::WT_NEW)
+    .union(Status::IGNORED)
     .union(Status::CONFLICTED);
 
 pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEntry, Error> {
@@ -209,7 +210,8 @@ fn refuse_overwritten_local_changes(
     status_options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
-        .include_ignored(false)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true)
         .disable_pathspec_match(true)
         .update_index(false);
     for path in &rewritten {
@@ -349,7 +351,7 @@ fn apply_options(
     reinstate_index: bool,
 ) -> StashApplyOptions<'static> {
     let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
+    checkout.safe().overwrite_ignored(false);
     checkout.notify_on(CheckoutNotificationType::CONFLICT);
     checkout.notify(move |_kind, path, _baseline, _target, _workdir| {
         if let Some(path) = path.and_then(Path::to_str) {

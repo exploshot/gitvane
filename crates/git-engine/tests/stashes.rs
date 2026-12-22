@@ -398,3 +398,30 @@ fn mixed_stash_previews_tracked_and_untracked_trees_separately() {
             .any(|line| line.content == UNTRACKED_BODY)
     );
 }
+
+#[test]
+fn apply_stash_keeps_an_ignored_file_at_a_stashed_path() {
+    let fixture = Fixture::new();
+    stage_file_change(&fixture, UNTRACKED_FILE, STASH_BODY);
+    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
+    write_file(fixture.directory.path(), ".gitignore", UNTRACKED_FILE);
+    write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
+
+    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
+    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            Error::StashMutationRefused {
+                reason: StashMutationRefusal::LocalChangesWouldBeOverwritten { paths },
+                ..
+            } if *paths == [UNTRACKED_FILE]
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.directory.path().join(UNTRACKED_FILE)).unwrap(),
+        WORKTREE_BODY
+    );
+}

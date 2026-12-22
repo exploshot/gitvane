@@ -853,10 +853,13 @@ static int apply_one(
 		}
 	}
 
+	/* As in git, a removal has to account for all of the contents. */
+	if ((error = git_apply__patch(&post_contents, &filename, &mode,
+			pre_contents.ptr, pre_contents.size, patch, opts)) < 0)
+		goto done;
+
 	if (delta->status != GIT_DELTA_DELETED) {
-		if ((error = git_apply__patch(&post_contents, &filename, &mode,
-				pre_contents.ptr, pre_contents.size, patch, opts)) < 0 ||
-			(error = git_blob_create_from_buffer(&post_id, repo,
+		if ((error = git_blob_create_from_buffer(&post_id, repo,
 				post_contents.ptr, post_contents.size)) < 0)
 			goto done;
 
@@ -1030,6 +1033,7 @@ static int git_apply__to_workdir(
 
 	checkout_opts.checkout_strategy |= GIT_CHECKOUT_DISABLE_PATHSPEC_MATCH;
 	checkout_opts.checkout_strategy |= GIT_CHECKOUT_DONT_WRITE_INDEX;
+	checkout_opts.checkout_strategy |= GIT_CHECKOUT_DONT_OVERWRITE_IGNORED;
 
 	if (location == GIT_APPLY_LOCATION_WORKDIR)
 		checkout_opts.checkout_strategy |= GIT_CHECKOUT_DONT_UPDATE_INDEX;

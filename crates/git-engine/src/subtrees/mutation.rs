@@ -127,6 +127,7 @@ pub fn add_subtree_with_remote(
     // pre-mutation tree while checking out, or libgit2 treats the
     // untouched worktree as conflicting with the new baseline.
     checkpoint()?;
+    require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
     if let Err(err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
         return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
     }
@@ -243,6 +244,7 @@ pub fn pull_subtree_with_remote(
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
     // see NGG-193: checkout before commit, same reasoning as add_subtree.
     checkpoint()?;
+    require_clean_at_prefix(PULL_OPERATION, prefix, &repo)?;
     if let Err(err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
         return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
     }
@@ -1323,7 +1325,7 @@ fn checkout_scoped(
 ) -> Result<(), Error> {
     let literal_prefix = literal_pathspec_segment(prefix);
     let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
+    checkout.safe().overwrite_ignored(false);
     checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
     checkout
         .path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))

@@ -5,7 +5,7 @@ use gitvane_core::stack_journal::block_on;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::branch_review::{BranchReview, BranchReviewSnapshot};
 
-use super::{RepositoryRuntime, RuntimeFuture, run_on};
+use super::{RepositoryRuntime, RuntimeFuture};
 use crate::model::BranchReviewWrite;
 
 const BRANCH_REVIEW_OPERATION: &str = "branch_review";
@@ -17,8 +17,7 @@ impl RepositoryRuntime {
         branch: String,
         write: Option<BranchReviewWrite>,
     ) -> RuntimeFuture<BranchReviewSnapshot> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             run_blocking(BRANCH_REVIEW_OPERATION, move || {
                 block_on(async {
                     let admission = Arc::new(session.repository_scope().admit(&path)?);

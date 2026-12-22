@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use gitvane_core::review_analysis::{
     admitted_linked_review_repository, resolve_review_repository_record,
@@ -10,7 +9,7 @@ use shared_types::WorkspaceReview;
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
 use workspace_runtime::reads::ReadOperation;
 
-use super::{RepositoryRuntime, RuntimeFuture, is_remote_path, run_on};
+use super::{RepositoryRuntime, RuntimeFuture, is_remote_path};
 use crate::pull_requests::now_seconds;
 
 fn hotspot_files(hotspots: FileHotspots) -> Vec<FileHotspot> {
@@ -35,8 +34,7 @@ impl RepositoryRuntime {
         review: WorkspaceReview,
     ) -> RuntimeFuture<Option<LinkedRepository>> {
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let environment = providers?.environment;
             let store = environment.store();
             let (_, repository, _) =
@@ -56,8 +54,7 @@ impl RepositoryRuntime {
         common: PathBuf,
         tabs: Vec<PathBuf>,
     ) -> RuntimeFuture<Option<PathBuf>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let scope = session.repository_scope();
             let mut failure = None;
             for tab in tabs.into_iter().filter(|tab| !is_remote_path(tab)) {
@@ -76,8 +73,7 @@ impl RepositoryRuntime {
     }
 
     pub fn load_review_hotspots(&self, path: PathBuf) -> RuntimeFuture<Vec<FileHotspot>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let since = now_seconds()?.saturating_sub(REVIEW_HOTSPOT_WINDOW_SECONDS);
             let read = session.read(path, ReadOperation::CurrentFileHotspots { since }).await;
             match read.and_then(|result| result.into_file_hotspots()) {

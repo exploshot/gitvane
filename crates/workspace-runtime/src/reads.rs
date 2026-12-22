@@ -2018,8 +2018,13 @@ fn dispatch_read(
                 .map(ReadResult::DestructivePreview)
         }
         ReadOperation::ContextTarget { commit_oid, branch_name } => {
-            git_engine::inspect_context_target(path, &commit_oid, branch_name.as_deref())
-                .map(ReadResult::ContextTarget)
+            git_engine::inspect_context_target(
+                path,
+                &commit_oid,
+                branch_name.as_deref(),
+                checkpoint,
+            )
+            .map(ReadResult::ContextTarget)
         }
         ReadOperation::UnmergedBranches { names } => {
             git_engine::unmerged_branches(path, &names, checkpoint)

@@ -5452,7 +5452,7 @@ fn worktree_removal_blockers(
         }
     }
     let (merged, checked_ref) =
-        crate::checkout::branch_merge_status(repo, branch, BRANCH_OPERATION)?;
+        crate::checkout::branch_merge_status(repo, branch, BRANCH_OPERATION, &|| Ok(()))?;
     if !merged {
         blockers.push(ConsequenceBlocker::BranchUnmerged {
             branch_name: branch_name.to_string(),

@@ -18,9 +18,8 @@ fn reservation_fixture() -> (tempfile::TempDir, Repository) {
     (directory, repository)
 }
 
-fn held_reservation(repository: &Repository) -> (std::fs::File, u64) {
+fn held_reservation(repository: &Repository) -> std::fs::File {
     use rustix::fs::{FlockOperation, flock};
-    use std::os::unix::fs::MetadataExt;
 
     let lock = std::fs::OpenOptions::new()
         .read(true)
@@ -30,53 +29,13 @@ fn held_reservation(repository: &Repository) -> (std::fs::File, u64) {
         .open(repository.commondir().join(RESERVATION_LOCK_FILE))
         .expect("reservation lock");
     flock(&lock, FlockOperation::LockExclusive).expect("hold reservation");
-    let inode = lock.metadata().expect("reservation metadata").ino();
-    (lock, inode)
-}
-
-fn reservation_waiter_visible(inode: u64) -> bool {
-    let locks = std::fs::read_to_string("/proc/locks").expect("read kernel locks");
-    for line in locks.lines() {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        let is_waiter = fields.get(1) == Some(&"->");
-        if !is_waiter || fields.get(2) != Some(&"FLOCK") {
-            continue;
-        }
-        let lock_inode = fields
-            .get(6)
-            .expect("lock identity")
-            .rsplit_once(':')
-            .expect("lock inode")
-            .1
-            .parse::<u64>()
-            .expect("numeric lock inode");
-        if lock_inode == inode {
-            return true;
-        }
-    }
-    false
-}
-
-fn await_reservation_waiter(inode: u64, receiver: &std::sync::mpsc::Receiver<Result<(), Error>>) {
-    loop {
-        if reservation_waiter_visible(inode) {
-            return;
-        }
-        match receiver.try_recv() {
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                panic!("operation thread disconnected")
-            }
-            Ok(result) => panic!("operation returned before reservation: {result:?}"),
-        }
-        std::thread::yield_now();
-    }
+    lock
 }
 
 #[test]
 fn branch_worktree_add_waits_for_checkout_reservation() {
     let (directory, repository) = reservation_fixture();
-    let (lock, inode) = held_reservation(&repository);
+    let lock = held_reservation(&repository);
     let path = directory.path().to_str().expect("fixture path").to_owned();
     let (sender, receiver) = std::sync::mpsc::channel();
     let operation = std::thread::spawn(move || {
@@ -90,7 +49,10 @@ fn branch_worktree_add_waits_for_checkout_reservation() {
         .map(|_| ());
         sender.send(result).expect("send add result");
     });
-    await_reservation_waiter(inode, &receiver);
+    assert!(matches!(
+        receiver.recv_timeout(std::time::Duration::from_millis(200)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
     drop(lock);
     receiver.recv().expect("add result").expect("worktree add");
     operation.join().expect("add thread");

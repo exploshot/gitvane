@@ -800,7 +800,7 @@ fn oauth_gitlab_browser_callback_reaches_the_session_registry() {
     let callback = oauth_callback_cli(temp.path(), wrong);
     assert_eq!(callback.status.code(), Some(2));
     let refusal: serde_json::Value = serde_json::from_slice(&callback.stdout).unwrap();
-    common::assert_failure(&refusal, "validation", "invalid_input");
+    common::assert_failure(&refusal, "oauth_callback_unmatched", "invalid_input");
     let callback_url = format!("dev.gitvane.app://oauth/gitlab?state={state}&error=access_denied");
     let callback = oauth_callback_cli(temp.path(), &callback_url);
     assert_eq!(callback.status.code(), Some(0));
@@ -954,7 +954,7 @@ fn oauth_gitlab_deep_link_forwards_to_cli_and_cancel_stops_a_second_attempt() {
     let refused = oauth_callback_cli(temp.path(), &callback);
     assert_eq!(refused.status.code(), Some(2));
     let refusal: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
-    common::assert_failure(&refusal, "validation", "invalid_input");
+    common::assert_failure(&refusal, "oauth_callback_unmatched", "invalid_input");
 }
 
 #[cfg(unix)]

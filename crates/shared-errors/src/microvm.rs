@@ -561,7 +561,7 @@ impl HostFailureCause {
             crate::Error::Git { operation, .. } => {
                 HostFailureSource::Git { operation: (*operation).to_owned() }
             }
-            crate::Error::Validation { .. } => HostFailureSource::Validation,
+            error if error.validation_reason().is_some() => HostFailureSource::Validation,
             _ => HostFailureSource::Other,
         };
         cause

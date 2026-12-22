@@ -900,7 +900,7 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             };
             RunTransition::Failed(RunFailure::InvalidRequestAt(site))
         }
-        Error::Validation { reason } => {
+        Error::Validation { reason } | Error::RevisionSpecInvalid { reason } => {
             RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })
         }
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),

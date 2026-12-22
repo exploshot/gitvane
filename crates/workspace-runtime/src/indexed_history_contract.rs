@@ -1,9 +1,9 @@
 use super::{ReadOperation, ReadResult};
-use shared_errors::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_errors::{Error, Result};
 use shared_types::dependency_actions::{
     MAX_PATHS_PER_PACKAGE, MAX_TREE_NODES, MAX_USAGE_TEXT_BYTES, MAX_USAGES, license_within_cap,
 };
+use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_types::repository_insights::{OwnershipGaps, RepositoryActivity};
 use shared_types::{
     BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyInsightSelector, DependencyInventoryOutcome,

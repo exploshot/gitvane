@@ -1441,3 +1441,17 @@ fn account_conflicts_keep_typed_sign_in_refusals() {
     let failure = providers::oauth::attempt::classify(&mismatch);
     assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::ProviderRejected);
 }
+
+#[test]
+fn typed_provider_failures_still_reject_sign_in() {
+    for error in [
+        Error::ProviderReconnectRequired { provider: "github".into() },
+        Error::ProviderAccountNotConnected,
+        Error::ProviderPageRepeated,
+    ] {
+        assert_eq!(
+            providers::oauth::attempt::classify(&error).code,
+            ProviderSignInErrorCode::ProviderRejected
+        );
+    }
+}

@@ -17,7 +17,7 @@ impl RepositoryUnavailableReason {
                 reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
                 ..
             } => Some(Self::PermissionDenied),
-            shared_errors::Error::Validation { .. } => Some(Self::InvalidRepository),
+            error if error.validation_reason().is_some() => Some(Self::InvalidRepository),
             _ => None,
         }
     }

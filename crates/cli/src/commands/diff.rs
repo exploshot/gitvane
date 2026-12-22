@@ -191,11 +191,11 @@ async fn positional_range(
         let known_path = path_is_known(target, &DiffTarget::WorkdirToIndex, &normalized).await?;
         let selected = match parse_range(first) {
             Ok(selected) => selected,
-            Err(Error::DiffRangeMalformed) => {
+            Err(error @ Error::DiffRangeMalformed) => {
                 if known_path {
                     return Ok(None);
                 }
-                return Err(Error::Validation { reason }.into());
+                return Err(error.into());
             }
             Err(error) => return Err(error.into()),
         };

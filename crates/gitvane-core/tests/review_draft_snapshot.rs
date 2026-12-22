@@ -75,6 +75,7 @@ impl Clock for SavingClock {
 }
 
 struct CapturingProvider {
+    error: Option<Error>,
     submission: Mutex<Option<ReviewSubmission>>,
 }
 
@@ -102,6 +103,9 @@ impl ReviewDraftProvider for CapturingProvider {
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt> {
         Box::pin(async move {
             *self.submission.lock().expect("submission lock") = Some(submission);
+            if let Some(error) = &self.error {
+                return Err(error.clone());
+            }
             Ok(ProviderReviewReceipt {
                 confirmed: true,
                 receipt_id: Some("review-1050".to_owned()),
@@ -129,6 +133,16 @@ impl ReviewDraftProvider for CapturingProvider {
 
 #[tokio::test]
 async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_transition() {
+    submission_snapshot(None).await;
+}
+
+#[tokio::test]
+async fn typed_refusals_return_the_submission_to_queued() {
+    submission_snapshot(Some(Error::ReviewHeadChanged { reason: "head moved".into() })).await;
+    submission_snapshot(Some(Error::ProviderAccountNotConnected)).await;
+}
+
+async fn submission_snapshot(error: Option<Error>) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let local_repository_id = RecordId::generate().expect("local repository id");
@@ -275,25 +289,28 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         comment: updated_comment,
         calls: AtomicUsize::new(0),
     };
-    let provider = CapturingProvider { submission: Mutex::new(None) };
-    let receipt = submit_review_draft_impl(
-        &sql,
-        &provider,
-        &clock,
-        SubmitReviewDraftRequest {
-            review_draft_id: draft_id.as_str().to_owned(),
-            repository: ProviderRepository {
-                connection_id: CONNECTION_ID.to_owned(),
-                remote_id: REMOTE_REPOSITORY_ID.to_owned(),
-                full_path: "group/repository".to_owned(),
-                web_url: ORIGIN.to_owned(),
-                can_write: true,
-            },
-            number: PULL_REQUEST_NUMBER,
+    let request = SubmitReviewDraftRequest {
+        review_draft_id: draft_id.as_str().to_owned(),
+        repository: ProviderRepository {
+            connection_id: CONNECTION_ID.to_owned(),
+            remote_id: REMOTE_REPOSITORY_ID.to_owned(),
+            full_path: "group/repository".to_owned(),
+            web_url: ORIGIN.to_owned(),
+            can_write: true,
         },
-    )
-    .await
-    .expect("draft submitted");
+        number: PULL_REQUEST_NUMBER,
+    };
+    let provider = CapturingProvider { submission: Mutex::new(None), error: error.clone() };
+    let result = submit_review_draft_impl(&sql, &provider, &clock, request).await;
+    if let Some(error) = error {
+        assert_eq!(result.unwrap_err().code(), error.code());
+        assert_eq!(
+            sql.find_review_draft(draft_id).await.unwrap().unwrap().state,
+            OutboxState::Queued
+        );
+        return;
+    }
+    let receipt = result.expect("draft submitted");
 
     assert!(receipt.confirmed);
     let submission =

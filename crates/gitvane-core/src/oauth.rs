@@ -125,6 +125,7 @@ pub struct SessionResponse {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SessionError {
+    CallbackUnmatched,
     Validation { reason: String },
     Ipc { detail: String },
     Provider { provider: String, detail: String },
@@ -134,6 +135,7 @@ pub enum SessionError {
 impl From<Error> for SessionError {
     fn from(error: Error) -> Self {
         match error {
+            Error::OAuthCallbackUnmatched => Self::CallbackUnmatched,
             Error::Validation { reason } => Self::Validation { reason },
             Error::Ipc { detail } => Self::Ipc { detail },
             Error::Provider { provider, detail } => Self::Provider { provider, detail },
@@ -145,6 +147,7 @@ impl From<Error> for SessionError {
 impl SessionError {
     fn into_error(self) -> Error {
         match self {
+            Self::CallbackUnmatched => Error::OAuthCallbackUnmatched,
             Self::Validation { reason } => Error::Validation { reason },
             Self::Ipc { detail } | Self::Other { detail } => Error::Ipc { detail },
             Self::Provider { provider, detail } => Error::Provider { provider, detail },

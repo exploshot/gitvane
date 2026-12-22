@@ -797,9 +797,9 @@ impl AppShell {
     }
 
     fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {
-        let detail = match error {
-            Error::Validation { reason } => reason,
-            other => other.to_string(),
+        let detail = match error.validation_reason() {
+            Some(reason) => reason.to_owned(),
+            None => error.to_string(),
         };
         self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }

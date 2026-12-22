@@ -160,3 +160,20 @@ fn reopened_inventory_cache_reuses_the_tree_without_reading_blobs() {
     .expect("cached inventory without blobs");
     assert_eq!(cached, DependencyInventoryOutcome::Ready(expected));
 }
+
+#[test]
+fn unborn_revision_is_an_unavailable_dependency_inventory() {
+    let root = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    let path = root.path().to_string_lossy().into_owned();
+    let revision = DependencyRevision::try_new("HEAD".into()).unwrap();
+    let outcome =
+        read_inventory(&path, &revision, &DEPENDENCY_ECOSYSTEMS, None, &DependencyIndex::default())
+            .unwrap();
+    assert_eq!(
+        outcome,
+        DependencyInventoryOutcome::Unavailable {
+            reason: shared_types::DependencyUnavailable::Revision
+        }
+    );
+}

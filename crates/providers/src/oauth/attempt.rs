@@ -146,12 +146,13 @@ pub fn classify(error: &Error) -> ProviderSignInFailure {
         Error::ProviderAccountInUse { .. } => ProviderSignInErrorCode::AccountInUse,
         Error::Transport { .. } => ProviderSignInErrorCode::Network,
         Error::Provider { .. }
+        | Error::ProviderReconnectRequired { .. }
         | Error::ProviderAccountMismatch { .. }
         | Error::ProviderResponse { .. }
         | Error::ProviderRefused { .. }
         | Error::ProviderVersionBelowMinimum { .. }
-        | Error::Validation { .. }
         | Error::Authentication { .. } => ProviderSignInErrorCode::ProviderRejected,
+        error if error.validation_reason().is_some() => ProviderSignInErrorCode::ProviderRejected,
         _ => ProviderSignInErrorCode::Unknown,
     };
     failure(code)

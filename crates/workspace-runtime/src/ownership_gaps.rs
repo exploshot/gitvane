@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 
 use glob::{MatchOptions, Pattern};
 use sha2::{Digest, Sha256};
-use shared_errors::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_errors::{Error, Result};
 use shared_types::WorkingFileRead;
 use shared_types::provider::ProviderKind;
+use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_types::repository_insights::{OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps};
 
 use crate::file_hotspots::{FileHotspot, FileHotspots};

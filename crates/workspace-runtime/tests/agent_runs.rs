@@ -1997,7 +1997,9 @@ struct SetupFailureRunner {
     cleanup_fails: bool,
 }
 
-struct ValidationFailureRunner;
+struct ValidationFailureRunner {
+    typed: bool,
+}
 
 impl AgentRunner for ValidationFailureRunner {
     fn isolation(&self) -> IsolationClass {
@@ -2005,7 +2007,12 @@ impl AgentRunner for ValidationFailureRunner {
     }
 
     fn start(&self, _context: RunContext) -> AgentRunFuture<RunHandle> {
-        Box::pin(async { Err(Error::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() }) })
+        let error = if self.typed {
+            Error::RevisionSpecInvalid { reason: VALIDATION_FAILURE_REASON.to_owned() }
+        } else {
+            Error::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() }
+        };
+        Box::pin(async move { Err(error) })
     }
 
     fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
@@ -2999,14 +3006,23 @@ async fn live_fixture() -> Fixture {
 
 #[tokio::test]
 async fn validation_reason_survives_submitted_and_queued_dispatch() {
+    validation_dispatch(false).await;
+}
+
+#[tokio::test]
+async fn revision_spec_reason_survives_submitted_and_queued_dispatch() {
+    validation_dispatch(true).await;
+}
+
+async fn validation_dispatch(typed: bool) {
     let fixture = live_fixture().await;
-    let services = fixture.services.with_runner_for_test(Arc::new(ValidationFailureRunner));
+    let services =
+        fixture.services.with_runner_for_test(Arc::new(ValidationFailureRunner { typed }));
     let submitted = request(&fixture.path);
     let submitted_id = submitted.run_id;
-    assert!(matches!(
-        services.submit(submitted).await,
-        Err(Error::Validation { reason }) if reason == VALIDATION_FAILURE_REASON
-    ));
+    let error = services.submit(submitted).await.expect_err("dispatch refused");
+    assert_eq!(error.code(), if typed { "revision_spec_invalid" } else { "validation" });
+    assert_eq!(error.validation_reason(), Some(VALIDATION_FAILURE_REASON));
     let failed = services.get(submitted_id).await.expect("submitted failure");
     assert_eq!(failed.state, RunState::Failed);
     assert_eq!(

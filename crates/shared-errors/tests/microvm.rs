@@ -246,3 +246,10 @@ fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
         "validation rejected input: invalid remote input"
     );
 }
+
+#[test]
+fn revision_spec_failure_keeps_the_validation_source() {
+    let error = shared_errors::Error::RevisionSpecInvalid { reason: "bad revision".into() };
+    let cause = HostFailureCause::from_error(&error, MicroVmStage::Stream);
+    assert_eq!(cause.source, shared_errors::HostFailureSource::Validation);
+}

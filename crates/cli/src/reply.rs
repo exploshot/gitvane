@@ -120,9 +120,9 @@ impl Failure {
                 path: None,
                 detail: "value validation has no parser error".to_owned(),
             })?;
-            let message = match source.downcast_ref::<Error>() {
-                Some(Error::Validation { reason }) => reason.clone(),
-                _ => source.to_string(),
+            let message = match source.downcast_ref::<Error>().and_then(Error::validation_reason) {
+                Some(reason) => reason.to_owned(),
+                None => source.to_string(),
             };
             format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
         } else if error.kind() == ErrorKind::MissingRequiredArgument {

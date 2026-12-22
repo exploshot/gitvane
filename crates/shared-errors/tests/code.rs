@@ -763,19 +763,89 @@ fn remote_branch_unavailable_is_a_registered_not_found_code() {
 }
 
 #[test]
-fn typed_ownership_reasons_preserve_the_existing_wire_strings() {
-    use shared_errors::OwnershipGapUnavailability;
-    let unknown = OwnershipGapUnavailability::SyntaxUnknown;
-    assert_eq!(serde_json::to_value(&unknown).unwrap(), "ownership syntax unknown");
-    assert_eq!(
-        serde_json::from_str::<OwnershipGapUnavailability>("\"ownership syntax unknown\"").unwrap(),
-        unknown
-    );
-    let limited = OwnershipGapUnavailability::Limited("CODEOWNERS cannot be read".into());
-    assert_eq!(serde_json::to_value(&limited).unwrap(), "CODEOWNERS cannot be read");
-    assert_eq!(
-        serde_json::from_str::<OwnershipGapUnavailability>("\"CODEOWNERS cannot be read\"")
-            .unwrap(),
-        limited
-    );
+fn typed_errors_preserve_legacy_classes_and_register_specific_codes() {
+    let cases = [
+        (
+            Error::FeedbackDeliveryUncertain { detail: "lost receipt".into() },
+            "feedback_delivery_uncertain",
+            ErrorClass::Transport,
+        ),
+        (
+            Error::ReviewHeadChanged { reason: "moved".into() },
+            "review_head_changed",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            Error::ProviderAccountNotConnected,
+            "provider_account_not_connected",
+            ErrorClass::InvalidInput,
+        ),
+        (Error::OAuthCallbackUnmatched, "oauth_callback_unmatched", ErrorClass::InvalidInput),
+        (Error::ProviderPageRepeated, "provider_page_repeated", ErrorClass::InvalidInput),
+        (
+            Error::ProviderReconnectRequired { provider: "github".into() },
+            "provider_reconnect_required",
+            ErrorClass::Transport,
+        ),
+        (
+            Error::ProviderNativeStackMissing { provider: "github".into() },
+            "provider_native_stack_missing",
+            ErrorClass::NotFound,
+        ),
+        (Error::DiffRangeMalformed, "diff_range_malformed", ErrorClass::InvalidInput),
+        (Error::StackCandidateStale, "stack_candidate_stale", ErrorClass::InvalidInput),
+        (
+            Error::RevisionSpecInvalid { reason: "invalid".into() },
+            "revision_spec_invalid",
+            ErrorClass::InvalidInput,
+        ),
+    ];
+    let population = ERROR_CODES
+        .iter()
+        .filter(|registered| cases.iter().any(|(_, code, _)| code == *registered))
+        .count();
+    assert!(population >= 10);
+    assert_eq!(population, cases.len());
+    for (error, code, class) in cases {
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+        assert_eq!(shared_errors::error_class_for_code(code), Some(class));
+        assert!(ERROR_CODES.contains(&code));
+    }
+}
+
+#[test]
+fn typed_validation_reasons_preserve_local_detail_and_remote_redaction() {
+    use shared_errors::MessageAudience;
+    let cases = [
+        (Error::ReviewHeadChanged { reason: "head\nmoved".into() }, "head\nmoved"),
+        (Error::RevisionSpecInvalid { reason: "bad\nrevision".into() }, "bad\nrevision"),
+        (Error::ProviderAccountNotConnected, "Provider account is not connected"),
+        (Error::OAuthCallbackUnmatched, "provider OAuth callback did not match a pending sign-in"),
+        (Error::ProviderPageRepeated, "pagination cursor repeated the provider page"),
+        (Error::DiffRangeMalformed, "range must be formatted as OLD..NEW"),
+        (Error::StackCandidateStale, "stack candidate changed; refresh discovery before adopting"),
+    ];
+    let population = cases.iter().filter(|(error, _)| ERROR_CODES.contains(&error.code())).count();
+    assert!(population >= 7);
+    for (error, reason) in cases {
+        let old = Error::Validation { reason: reason.into() };
+        assert_eq!(error.validation_reason(), Some(reason));
+        assert_eq!(error.to_string(), old.to_string());
+        assert_eq!(
+            error.user_message(MessageAudience::Local),
+            old.user_message(MessageAudience::Local)
+        );
+        if reason.contains('\n') {
+            assert_eq!(
+                error.user_message(MessageAudience::Remote),
+                format!("validation rejected input, details withheld ({})", error.code())
+            );
+        } else {
+            assert_eq!(
+                error.user_message(MessageAudience::Remote),
+                old.user_message(MessageAudience::Remote)
+            );
+        }
+    }
 }

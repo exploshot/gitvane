@@ -736,7 +736,9 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
 
 fn resolve(path: &str, revision: &str) -> Result<String> {
     git_engine::resolve_revision(path, revision).map_err(|error| match error {
-        Error::Validation { .. } => Error::RevisionInvalid { revision: revision.to_owned() },
+        Error::Validation { .. } | Error::RevisionSpecInvalid { .. } => {
+            Error::RevisionInvalid { revision: revision.to_owned() }
+        }
         error => error,
     })
 }

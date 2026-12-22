@@ -177,11 +177,14 @@ fn uncertain_stack_readback<T>(error: &Error) -> WriteOutcome<T> {
         Error::ProviderResponse { status_code, .. } => {
             format!("{STACK_READBACK_HTTP_PREFIX} {status_code}")
         }
+        Error::ProviderNativeStackMissing { .. } => {
+            format!("{STACK_READBACK_HTTP_PREFIX} {}", shared_errors::PROVIDER_NOT_FOUND_STATUS)
+        }
         Error::RateLimited { .. } => STACK_READBACK_RATE_LIMITED.to_owned(),
         Error::Validation { .. } => STACK_READBACK_INVALID_RESPONSE.to_owned(),
-        Error::Provider { .. } | Error::Transport { .. } => {
-            STACK_READBACK_TRANSPORT_FAILED.to_owned()
-        }
+        Error::Provider { .. }
+        | Error::ProviderReconnectRequired { .. }
+        | Error::Transport { .. } => STACK_READBACK_TRANSPORT_FAILED.to_owned(),
         _ => STACK_READBACK_FAILED.to_owned(),
     };
     WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {cause}") }

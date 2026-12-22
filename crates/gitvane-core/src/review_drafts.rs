@@ -475,6 +475,8 @@ fn refused_before_write(error: &Error) -> bool {
     matches!(
         error,
         Error::Validation { .. }
+            | Error::ProviderAccountNotConnected
+            | Error::ReviewHeadChanged { .. }
             | Error::Authentication { .. }
             | Error::OAuthSessionUnavailable
             | Error::ProviderPermissionDenied { .. }

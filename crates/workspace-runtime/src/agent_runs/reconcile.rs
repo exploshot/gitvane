@@ -617,11 +617,11 @@ impl RunServices {
                         return Err(error);
                     }
                 }
-                Err(Error::Validation { reason }) => {
-                    self.fail_queued(run_id, RunFailure::Validation { reason: reason.clone() })
-                        .await?;
+                Err(error) if error.validation_reason().is_some() => {
+                    let reason = error.validation_reason().ok_or_else(persistence)?.to_owned();
+                    self.fail_queued(run_id, RunFailure::Validation { reason }).await?;
                     if submitted_run == Some(run_id) {
-                        return Err(Error::Validation { reason });
+                        return Err(error);
                     }
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {

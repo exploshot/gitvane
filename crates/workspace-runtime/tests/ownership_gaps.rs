@@ -215,7 +215,7 @@ fn unknown_provider_returns_typed_ownership_syntax_unavailable() {
     assert!(matches!(
         result,
         OwnershipGaps::Unavailable {
-            reason: shared_errors::OwnershipGapUnavailability::SyntaxUnknown
+            reason: shared_types::repository_insights::OwnershipGapUnavailability::SyntaxUnknown
         }
     ));
 }

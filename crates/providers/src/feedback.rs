@@ -510,7 +510,7 @@ pub async fn submit_feedback(draft: FeedbackDraft) -> Result<FeedbackReceipt> {
         .await
         .map_err(|_| submission_uncertain())?;
     let receipt = read_json(response, true).await?;
-    let id = receipt["idReadable"].as_str().ok_or_else(|| submission_uncertain())?;
+    let id = receipt["idReadable"].as_str().ok_or_else(submission_uncertain)?;
     if !valid_id(id) {
         return Err(submission_uncertain());
     }

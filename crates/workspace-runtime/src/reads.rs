@@ -1569,7 +1569,7 @@ fn dispatch_read(
                     let sha =
                         git_engine::resolve_revision(path, &revision).map_err(
                             |error| match error {
-                                Error::Validation { .. } => {
+                                Error::Validation { .. } | Error::RevisionSpecInvalid { .. } => {
                                     Error::RevisionInvalid { revision: revision.clone() }
                                 }
                                 other => other,

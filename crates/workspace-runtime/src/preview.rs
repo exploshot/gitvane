@@ -1338,10 +1338,7 @@ impl PreviewService {
             session.guest_running = Some(false);
             session.snapshot_residue = Some(false);
         } else {
-            let pending = match self.store.list_preview_recovery_snapshots() {
-                Ok(pending) => pending,
-                Err(error) => return Err(error),
-            };
+            let pending = self.store.list_preview_recovery_snapshots()?;
             session.snapshot_residue = pending
                 .iter()
                 .any(|snapshot| {
@@ -2034,10 +2031,7 @@ impl PreviewService {
         identity: PreviewIdentity,
         generation: u64,
     ) -> Result<PreviewSessionOutcome> {
-        let recorded = match PreviewResidue::load(&self.store, &identity, generation) {
-            Ok(recorded) => recorded,
-            Err(error) => return Err(error),
-        };
+        let recorded = PreviewResidue::load(&self.store, &identity, generation)?;
         if recorded.is_empty() {
             return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Workspace));
         }
@@ -2051,10 +2045,7 @@ impl PreviewService {
         )?;
         let cleanup_failed =
             self.drain_recorded_residue(&identity, generation, false, true).is_err();
-        let remaining = match PreviewResidue::load(&self.store, &identity, generation) {
-            Ok(remaining) => remaining,
-            Err(error) => return Err(error),
-        };
+        let remaining = PreviewResidue::load(&self.store, &identity, generation)?;
         let cleanup_failed = cleanup_failed || !remaining.is_empty();
         let mut settled = self.store.advance_preview_session(
             identity.clone(),

@@ -167,6 +167,22 @@ pub struct AgentTypeRunStats {
 pub struct RepositoryAgentRunStats {
     pub repository_id: String,
     pub by_agent_type: Vec<AgentTypeRunStats>,
+    pub by_agent: Vec<AgentToolRunStats>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentToolRunStats {
+    pub agent: Option<crate::AgentCli>,
+    pub provider: Option<String>,
+    pub run_count: u64,
+    pub finished_count: u64,
+    pub completed_count: u64,
+    pub total_duration_ms: u64,
+    pub delivered_count: u64,
+    pub merged_count: u64,
+    pub edited_count: u64,
+    pub edit_known_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -5,7 +5,8 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{MAX_TEAM_DOCUMENT_BYTES, OperationSpan};
 
 use crate::{
-    MAX_PAYLOAD_BYTES, Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, rejected,
+    MAX_PAYLOAD_BYTES, Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, WeeklyTotals,
+    rejected,
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -24,15 +25,17 @@ pub enum TeamDocumentKind {
     ReviewState,
     Multiplan,
     PullRequestThreads,
+    WeeklyTotals,
 }
 
 impl TeamDocumentKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Threads,
         Self::ReadMarks,
         Self::ReviewState,
         Self::Multiplan,
         Self::PullRequestThreads,
+        Self::WeeklyTotals,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -42,6 +45,7 @@ impl TeamDocumentKind {
             Self::ReviewState => "review_state",
             Self::Multiplan => "multiplan",
             Self::PullRequestThreads => "pull_request_threads",
+            Self::WeeklyTotals => "weekly_totals",
         }
     }
 
@@ -52,6 +56,7 @@ impl TeamDocumentKind {
             Self::ReviewState => "branch-review-state",
             Self::Multiplan => "multiplan",
             Self::PullRequestThreads => "pr-threads",
+            Self::WeeklyTotals => "weekly-totals",
         }
     }
 
@@ -69,6 +74,7 @@ impl TeamDocumentKind {
             Self::ReviewState => Box::new(TeamDocument::<ReviewState>::new(peer)?),
             Self::Multiplan => Box::new(TeamDocument::<Multiplan>::named(name, peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
+            Self::WeeklyTotals => Box::new(TeamDocument::<WeeklyTotals>::named(name, peer)?),
         })
     }
 
@@ -79,6 +85,7 @@ impl TeamDocumentKind {
             Self::ReviewState => Box::new(TeamDocument::<ReviewState>::bare(None, peer)?),
             Self::Multiplan => Box::new(TeamDocument::<Multiplan>::bare(Some(name), peer)?),
             Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
+            Self::WeeklyTotals => Box::new(TeamDocument::<WeeklyTotals>::bare(Some(name), peer)?),
         })
     }
 }

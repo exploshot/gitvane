@@ -331,8 +331,12 @@ pub use schema::repository_configuration_identity;
 
 pub use sql::AccountRegistryMutation;
 
+pub use agent_records::{
+    StoredAgentRunDelivery, StoredDeliveredCommits, StoredDeliveredPullRequest, StoredDeliveryMerge,
+};
 pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
+pub use sql::AgentRunTool;
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
 };

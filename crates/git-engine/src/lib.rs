@@ -450,8 +450,8 @@ mod checkout_reservations;
 
 pub use anchor_source::{
     MAX_BLOB_TEXT_BYTES, MAX_MANIFEST_BLOB_BYTES, MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH,
-    MAX_MANIFEST_TREE_ENTRIES_WALKED, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
-    RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
+    MAX_MANIFEST_TREE_ENTRIES_WALKED, RangeCommit, RevisionBlobReader, RevisionBlobSource,
+    RevisionTreeListing, RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
 };
 
 mod review_anchor;

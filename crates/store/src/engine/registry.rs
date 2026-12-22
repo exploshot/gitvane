@@ -16,13 +16,13 @@ use crate::{
     advisory::records::{AdvisoryPointerRecord, AdvisoryProvenanceRecord, StoredAdvisoryPackage},
     agent_records::{
         StoredAgentArtifact, StoredAgentEgressAllowed, StoredAgentEgressDenial, StoredAgentRun,
-        StoredAgentRunInboxWake, StoredAgentRunProcessIdentity, StoredAgentRunProvenance,
-        StoredAgentRunStep, StoredAgentRunUnreadOutput, StoredAgentRunUsage,
-        StoredAgentRunUserLayer, StoredAgentToolCall, StoredBusClockState, StoredBusDeliveryRow,
-        StoredBusGrant, StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal,
-        StoredBusRetentionCursor, StoredBusThread, StoredMicroVmResidue, StoredMicroVmSession,
-        StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
-        StoredPoolState,
+        StoredAgentRunDelivery, StoredAgentRunInboxWake, StoredAgentRunProcessIdentity,
+        StoredAgentRunProvenance, StoredAgentRunStep, StoredAgentRunUnreadOutput,
+        StoredAgentRunUsage, StoredAgentRunUserLayer, StoredAgentToolCall, StoredBusClockState,
+        StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
+        StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread, StoredMicroVmResidue,
+        StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+        StoredPoolHistoryRetention, StoredPoolState,
     },
     code_index::{CodeSegment, CodeTreeFiles, StoredCodeManifest, StoredCodePostings},
     conflict_agent_drafts::StoredDraftRow,
@@ -443,6 +443,9 @@ pub const AGENT_RUN_PROVENANCE: Keyspace<StoredAgentRunProvenance> =
 
 pub const AGENT_RUN_PROCESS_IDENTITY: Keyspace<StoredAgentRunProcessIdentity> =
     Keyspace::new("durable.agent_run_process_identity", &[0x55, 0x08], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_DELIVERIES: Keyspace<StoredAgentRunDelivery> =
+    Keyspace::new("durable.agent_run_deliveries", &[0x55, 0x11], 1, DurabilityClass::Synced);
 
 pub const AGENT_RUN_USER_LAYERS: Keyspace<StoredAgentRunUserLayer> =
     Keyspace::new("durable.agent_run_user_layers", &[0x55, 0x09], 1, DurabilityClass::Synced);
@@ -944,6 +947,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_RUN_STEPS_BY_RUN.descriptor(),
         AGENT_RUN_EVENT_CLOCK.descriptor(),
         AGENT_RUN_USAGE.descriptor(),
+        AGENT_RUN_DELIVERIES.descriptor(),
         AGENT_RUN_PROVENANCE.descriptor(),
         AGENT_RUN_PROCESS_IDENTITY.descriptor(),
         AGENT_RUN_USER_LAYERS.descriptor(),
@@ -1169,6 +1173,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_RUN_STEPS_BY_RUN.prefix(),
     AGENT_RUN_EVENT_CLOCK.prefix(),
     AGENT_RUN_USAGE.prefix(),
+    AGENT_RUN_DELIVERIES.prefix(),
     AGENT_RUN_PROVENANCE.prefix(),
     AGENT_RUN_PROCESS_IDENTITY.prefix(),
     AGENT_RUN_USER_LAYERS.prefix(),

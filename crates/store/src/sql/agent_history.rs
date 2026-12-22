@@ -28,12 +28,12 @@ use crate::agent_records::{
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
     AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED, AGENT_EGRESS_ALLOWED_OVERFLOW,
-    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_INJECTED_CREDENTIALS,
-    AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
-    AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS,
-    Keyspace, MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE,
-    MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES, Record, RecordKey, RecordVersion, Snapshot,
-    WriteSet,
+    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_DELIVERIES,
+    AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE,
+    AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE,
+    AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS, Keyspace, MICROVM_RESIDUE,
+    MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE, MODEL_POOL_BINDINGS,
+    MODEL_POOL_CAPACITY_SAMPLES, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_run_metrics::run_metrics;
@@ -564,6 +564,10 @@ fn stage_run_removal(
         writes.delete(&AGENT_RUN_STEPS, &RecordKey::new().u64(entry.value))?;
     }
     writes.delete_prefix(&AGENT_RUN_STEPS_BY_RUN, &run)?;
+    if let Some(held) = snapshot.get(&AGENT_RUNS, &run)? {
+        let delivery = RecordKey::new().text(&held.value.repository_id).text(run_id);
+        writes.delete(&AGENT_RUN_DELIVERIES, &delivery)?;
+    }
     writes.delete(&AGENT_RUN_USAGE, &run)?;
     writes.delete(&AGENT_RUN_PROVENANCE, &run)?;
     writes.delete(&AGENT_RUN_PROCESS_IDENTITY, &run)?;

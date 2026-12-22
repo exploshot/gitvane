@@ -511,6 +511,7 @@ enum SettingsKey {
     WorktreePruneStaleOnOpen,
     FeedbackLastEmail,
     ShowPointer,
+    ShareWeeklyTotals,
     TeamRelay,
     TeamRelayUrl,
     SigningFormat,
@@ -569,6 +570,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
     ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
     ("app.presence.showPointer", SettingsKey::ShowPointer),
+    ("app.presence.shareWeeklyTotals", SettingsKey::ShareWeeklyTotals),
     ("app.presence.relay", SettingsKey::TeamRelay),
     ("app.presence.relayUrl", SettingsKey::TeamRelayUrl),
     ("signing.format", SettingsKey::SigningFormat),
@@ -716,6 +718,7 @@ impl SettingsKey {
             }
             Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
             Self::ShowPointer => setting_value(&settings.app.presence.show_pointer),
+            Self::ShareWeeklyTotals => setting_value(&settings.app.presence.share_weekly_totals),
             Self::TeamRelay => setting_value(&settings.app.presence.relay),
             Self::TeamRelayUrl => setting_value(&settings.app.presence.relay_url),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
@@ -999,6 +1002,9 @@ impl SettingsKey {
                     return Err(invalid());
                 }
                 settings.app.feedback.last_email = value.to_owned()
+            }
+            Self::ShareWeeklyTotals => {
+                settings.app.presence.share_weekly_totals = value.parse().map_err(|_| invalid())?
             }
             Self::ShowPointer => {
                 settings.app.presence.show_pointer =

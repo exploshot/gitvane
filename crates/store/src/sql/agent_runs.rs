@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1558,13 +1558,13 @@ impl SqlStore {
 
     pub async fn agent_run_records(
         &self,
-        repository_id: String,
+        repository_ids: BTreeSet<String>,
     ) -> Result<Vec<Result<AgentRunRecord>>> {
         self.read_runs(move |snapshot| {
-            validate_repository_id(&repository_id)?;
+            repository_ids.iter().try_for_each(|id| validate_repository_id(id))?;
             Ok(all_runs(snapshot)?
                 .into_iter()
-                .filter(|run| run.repository_id == repository_id)
+                .filter(|run| repository_ids.contains(&run.repository_id))
                 .map(run_record)
                 .collect())
         })

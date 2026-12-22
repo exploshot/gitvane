@@ -537,7 +537,10 @@ impl SqlStore {
         let ModelPoolBindingLane { lane, vendor, model, version } = binding;
         ModelField::new(model.clone())?;
         ModelField::new(version.clone())?;
-        if !matches!(vendor.as_str(), "anthropic" | "openai" | "other" | "ollama" | "lmstudio") {
+        if !matches!(
+            vendor.as_str(),
+            "anthropic" | "openai" | "google" | "other" | "ollama" | "lmstudio"
+        ) {
             return Err(persistence());
         }
         let lane = match lane {

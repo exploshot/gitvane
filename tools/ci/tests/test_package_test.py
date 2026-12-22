@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import re
 import sys
 import tempfile
 import tomllib
@@ -127,6 +128,19 @@ class UntestedLibManifestTests(unittest.TestCase):
             holds_tests = any(package_test.UNIT_TEST_CODE.search(path.read_text()) for path in sources)
             with self.subTest(crate=crate.name):
                 self.assertEqual(tested, holds_tests)
+
+    def test_binaries_whose_tests_never_run_hold_no_test_code(self):
+        sources = []
+        for root in (ROOT / 'crates').rglob('src/main.rs'):
+            modules = re.findall(r'^\s*(?:pub )?mod (\w+);', root.read_text(), re.MULTILINE)
+            sources += [root, *(path for name in modules for path in
+                                [root.with_name(f'{name}.rs'), *(root.parent / name).rglob('*.rs')] if path.exists())]
+        self.assertTrue(sources)
+        nested = [path for directory in (ROOT / 'crates').rglob('src/bin') for path in directory.rglob('*.rs')]
+        self.assertTrue(nested)
+        for path in (*sources, *nested):
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertIsNone(package_test.UNIT_TEST_CODE.search(path.read_text()))
 
 
 class RecordFileTests(unittest.TestCase):

@@ -50,12 +50,13 @@ test('lint and test build share the job budget of one lease', () => {
   const wide = { ...lab, lease_memory_bytes: 12.5 * GIB }
   const sizing = sizeGate(wide, 0, 0, [...FAST_VERIFY_LANE_NAMES, 'macosClippy'], CARGO_LANE_NAMES, new Map([['rust', 1]]))
   assert.equal(sizing.cargoConcurrency, 1)
-  const split = resourceSizing.splitCargoJobs(wide, sizing)
-  assert.deepEqual(split, { buildJobs: 3, lintJobs: 2 })
-  assert.equal(split.buildJobs + split.lintJobs, sizing.cargoJobs)
-  assert.equal(resourceSizing.splitCargoJobs(wide, { ...sizing, cargoConcurrency: 2 }), undefined)
-  assert.equal(resourceSizing.splitCargoJobs(wide, { ...sizing, cargoJobs: 3 }), undefined)
-  assert.equal(resourceSizing.splitCargoJobs({ ...lab, lease_memory_bytes: 11 * GIB }, sizing), undefined)
+  const tokens = resourceSizing.sizeRustcTokens(wide, sizing)
+  assert.equal(tokens, sizing.cargoJobs)
+  assert.ok((2 * tokens + 2) * GIB <= wide.lease_memory_bytes)
+  assert.equal(resourceSizing.sizeRustcTokens(wide, { ...sizing, cargoConcurrency: 2 }), undefined)
+  assert.equal(resourceSizing.sizeRustcTokens(wide, { ...sizing, cargoJobs: 3 }), undefined)
+  assert.equal(resourceSizing.sizeRustcTokens({ ...lab, lease_memory_bytes: 11 * GIB }, sizing), 4)
+  assert.equal(resourceSizing.sizeRustcTokens({ ...lab, lease_memory_bytes: 9 * GIB }, sizing), undefined)
 })
 
 test('ciTests workers follow the CPU share of a lease, not the cargo job count', () => {

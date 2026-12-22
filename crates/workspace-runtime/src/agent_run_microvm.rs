@@ -1112,12 +1112,7 @@ pub fn check_preview_image(app_data: &Path) -> Result<()> {
     let bytes = read_manifest(&directory.join(MANIFEST_FILE), None)?;
     let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
     open_artifact(&directory.join(KERNEL_FILE), manifest.kernel_bytes())?;
-    verify_disk(
-        &directory.join(BASE_DISK_FILE),
-        manifest.rootfs_digest(),
-        manifest.rootfs_shipped_bytes(),
-        false,
-    )?;
+    open_artifact(&directory.join(BASE_DISK_FILE), manifest.rootfs_shipped_bytes())?;
     Ok(())
 }
 

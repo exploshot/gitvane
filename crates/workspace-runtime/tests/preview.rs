@@ -1073,6 +1073,8 @@ async fn preview_open_without_resources_preserves_authorization_and_foreign_owne
         .unwrap()
         .common()
         .to_path_buf();
+    let expected_preconditions = service.preflight().await.unwrap();
+    assert!(expected_preconditions.contains(&PreviewUnavailable::Sidecars));
     let opened = service
         .open_review(
             Path::new(&common),
@@ -1090,7 +1092,7 @@ async fn preview_open_without_resources_preserves_authorization_and_foreign_owne
         opened.session,
         PreviewSessionOutcome::Unavailable(PreviewUnavailable::GuestRuntime)
     );
-    assert!(opened.preconditions.contains(&PreviewUnavailable::Sidecars));
+    assert_eq!(opened.preconditions, expected_preconditions);
     fixture.service.stop(fixture.identity, generation).unwrap();
 }
 

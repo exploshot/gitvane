@@ -402,7 +402,12 @@ impl PreviewModel {
         }
         view.commands
             .extend(opened.preconditions.iter().copied().map(unavailable_line).map(str::to_owned));
-        view.commands.extend(opened.preflight_error.iter().map(ToString::to_string));
+        view.commands.extend(
+            opened
+                .preflight_error
+                .iter()
+                .flat_map(|error| [copy::PREVIEW_PREFLIGHT_FAILED.to_owned(), error.to_string()]),
+        );
         view.can_stop = !self.busy && stoppable(&opened.session).is_some();
         match &opened.session {
             PreviewSessionOutcome::Session(session) => {

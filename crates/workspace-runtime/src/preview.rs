@@ -938,6 +938,8 @@ impl PreviewService {
                 PreviewConfigurationOutcome::Rejected(_) => {
                     preconditions.push(PreviewUnavailable::Configuration)
                 }
+                PreviewConfigurationOutcome::Unavailable(reason)
+                    if preconditions.contains(&reason) => {}
                 PreviewConfigurationOutcome::Unavailable(reason) => preconditions.push(reason),
             }
         }

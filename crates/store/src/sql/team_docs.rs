@@ -204,7 +204,7 @@ pub fn migrate_team_document(
     store: &SqlStore,
     from: &str,
     to: &str,
-    mut merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+    mut merge: impl FnMut(&[Vec<u8>], &[Vec<u8>]) -> Result<Vec<u8>>,
 ) -> Result<()> {
     identifier(from)?;
     identifier(to)?;
@@ -226,10 +226,8 @@ pub fn migrate_team_document(
         let expected = snapshot
             .get(&TEAM_CHANGE_LOG, &snapshot_key)?
             .map_or(RecordVersion::ABSENT, |record| record.version);
-        let mut inputs: Vec<Vec<u8>> =
-            legacy.iter().map(|(_, record)| record.value.clone()).collect();
-        inputs.extend(changes_in(snapshot, to)?);
-        let merged = merge(&inputs)?;
+        let moved: Vec<Vec<u8>> = legacy.iter().map(|(_, record)| record.value.clone()).collect();
+        let merged = merge(&moved, &changes_in(snapshot, to)?)?;
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
         for (key, record) in legacy.iter() {
             writes.delete_if(&TEAM_CHANGE_LOG, key, record.version)?;

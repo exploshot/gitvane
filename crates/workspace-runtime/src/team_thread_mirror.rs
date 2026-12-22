@@ -4,7 +4,9 @@ use std::sync::Arc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use shared_types::provider::ProviderReviewComment;
-use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, SnapshotResource, SnapshotResourceState,
+};
 use store::{
     PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, RecordId, SqlStore,
     fresh_team_document_peer, list_team_changes, merge_team_snapshot, migrate_team_document,
@@ -46,7 +48,7 @@ pub async fn thread_document_name(
         .await?
         .ok_or_else(|| not_cached(PROVIDER_ACCOUNT_TABLE))?;
     let identity =
-        format!("{}{IDENTITY_SEPARATOR}{}", account.host.as_str(), repository.remote_repository_id);
+        format!("{}{IDENTITY_SEPARATOR}{}", account.origin, repository.remote_repository_id);
     Ok(scoped_thread_name(&identity, key.number))
 }
 
@@ -99,12 +101,42 @@ fn blocking_failed(_: tokio::task::JoinError) -> Error {
     rejected(TeamDocumentRejection::BlockingTaskFailed)
 }
 
-fn folded(updates: &[Vec<u8>]) -> Result<Vec<u8>> {
-    let document = ThreadDocument::new(fresh_team_document_peer()?)?;
-    for update in updates {
+fn folded(earlier: &[Vec<u8>], current: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let moved = ThreadDocument::new(fresh_team_document_peer()?)?;
+    for update in earlier {
+        moved.merge_stored(update)?;
+    }
+    let document = moved.without_provider_threads(fresh_team_document_peer()?)?;
+    for update in current {
         document.merge_stored(update)?;
     }
     document.snapshot()
+}
+
+async fn holds_changes(store: &Arc<SqlStore>, names: [String; 2]) -> Result<bool> {
+    let store = Arc::clone(store);
+    tokio::task::spawn_blocking(move || {
+        names
+            .iter()
+            .try_fold(false, |held, name| Ok(held | !list_team_changes(&store, name)?.is_empty()))
+    })
+    .await
+    .map_err(blocking_failed)?
+}
+
+async fn require_thread_sweep(store: &SqlStore, key: &PullRequestSnapshotKey) -> Result<()> {
+    let Some(manifest) = store.read_pull_request_snapshot(key.clone()).await? else {
+        return Ok(());
+    };
+    for state in manifest.resources {
+        if state.resource == SnapshotResource::Threads {
+            let due = SnapshotResourceState { swept_at: None, ..state };
+            store
+                .record_pull_request_snapshot_resource(key.clone(), due, manifest.head_oid.clone())
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn load_thread_document(
@@ -116,6 +148,9 @@ pub async fn load_thread_document(
         scoped_thread_name(&key.provider_repository_id, key.number),
         legacy_thread_document_name(key),
     ];
+    if holds_changes(store, replaced.clone()).await? {
+        require_thread_sweep(store, key).await?;
+    }
     let store = Arc::clone(store);
     tokio::task::spawn_blocking(move || {
         for earlier in &replaced {

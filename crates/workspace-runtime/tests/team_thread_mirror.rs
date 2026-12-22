@@ -1,20 +1,30 @@
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
-use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
+};
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
     SqlStore, StoredDeployment, StoredProviderKind, list_team_changes, merge_team_snapshot,
     open_app_sql_store,
 };
-use team_docs::{ThreadComment, ThreadDocument, ThreadRecord};
+use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord};
 use workspace_runtime::team_thread_mirror::{
     load_thread_document, persist_thread_document, thread_document_name,
 };
 
 const NUMBER: u64 = 7;
 
-async fn machine(directory: &std::path::Path) -> (Arc<SqlStore>, PullRequestSnapshotKey) {
+const ORIGIN: &str = "https://github.com:443";
+const OTHER_PORT_ORIGIN: &str = "https://github.com:8443";
+const HEAD: &str = "1111111111111111111111111111111111111111";
+const SWEPT_AT: i64 = 1;
+
+async fn machine(
+    directory: &std::path::Path,
+    origin: &str,
+) -> (Arc<SqlStore>, PullRequestSnapshotKey) {
     let store = Arc::new(open_app_sql_store(directory).expect("store"));
     let account = RecordId::generate().expect("account id");
     store
@@ -23,7 +33,7 @@ async fn machine(directory: &std::path::Path) -> (Arc<SqlStore>, PullRequestSnap
             provider_kind: StoredProviderKind::GitHub,
             deployment: StoredDeployment::Cloud,
             host: ProviderHost::parse("github.com").expect("host"),
-            origin: "https://github.com:443".to_owned(),
+            origin: origin.to_owned(),
             remote_account_id: "account-1".to_owned(),
             credential_reference: CredentialReference::parse("keychain:credential-1")
                 .expect("credential"),
@@ -47,6 +57,34 @@ async fn machine(directory: &std::path::Path) -> (Arc<SqlStore>, PullRequestSnap
         number: NUMBER,
     };
     (store, key)
+}
+
+async fn pin_swept(store: &SqlStore, key: &PullRequestSnapshotKey) {
+    let repository = store
+        .find_provider_repository(RecordId::parse(&key.provider_repository_id).expect("id"))
+        .await
+        .expect("repository read")
+        .expect("repository");
+    let resources = SnapshotResource::ALL
+        .into_iter()
+        .map(|resource| SnapshotResourceState {
+            swept_at: Some(SWEPT_AT),
+            ..SnapshotResourceState::pending(resource)
+        })
+        .collect();
+    store
+        .cache_pull_request_snapshot(PullRequestSnapshotManifest {
+            key: key.clone(),
+            provider_account_id: repository.provider_account_id.as_str().to_owned(),
+            head_oid: HEAD.to_owned(),
+            base_oid: None,
+            pinned_at: SWEPT_AT,
+            resources,
+            pinned: true,
+            opened_at: SWEPT_AT,
+        })
+        .await
+        .expect("snapshot cached");
 }
 
 fn draft(body: &str) -> ThreadRecord {
@@ -78,12 +116,22 @@ fn record_scoped_name(key: &PullRequestSnapshotKey) -> String {
 async fn two_machines_share_one_thread_document_and_keep_earlier_threads() {
     let first_directory = tempfile::tempdir().expect("first directory");
     let second_directory = tempfile::tempdir().expect("second directory");
-    let (first, first_key) = machine(first_directory.path()).await;
-    let (second, second_key) = machine(second_directory.path()).await;
+    let (first, first_key) = machine(first_directory.path(), ORIGIN).await;
+    let (second, second_key) = machine(second_directory.path(), ORIGIN).await;
     assert_ne!(first_key.provider_repository_id, second_key.provider_repository_id);
 
     let earlier = ThreadDocument::new(1).expect("earlier document");
     earlier.open_local("earlier", draft("earlier")).expect("earlier thread");
+    earlier
+        .mirror_provider(&[ProviderThread {
+            origin: ThreadOrigin { provider: "earlier".to_owned(), thread_id: "1".to_owned() },
+            path: None,
+            line: None,
+            resolved: false,
+            comments: Vec::new(),
+        }])
+        .expect("earlier provider thread");
+    pin_swept(&second, &second_key).await;
     let earlier_snapshot = earlier.snapshot().expect("earlier snapshot");
     let earlier_name = record_scoped_name(&second_key);
     merge_team_snapshot(&second, &earlier_name, |_| Ok(earlier_snapshot.clone()))
@@ -112,5 +160,30 @@ async fn two_machines_share_one_thread_document_and_keep_earlier_threads() {
 
     let shared = load_thread_document(&second, &second_key).await.expect("second document");
     assert_eq!(shared.local_threads().expect("threads").len(), 2);
+    assert!(shared.provider_threads().expect("provider threads").is_empty());
     assert!(list_team_changes(&second, &earlier_name).expect("earlier updates").is_empty());
+    let manifest = second
+        .read_pull_request_snapshot(second_key)
+        .await
+        .expect("snapshot read")
+        .expect("snapshot");
+    let threads: Vec<_> = manifest
+        .resources
+        .iter()
+        .filter(|state| state.resource == SnapshotResource::Threads)
+        .collect();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].swept_at, None);
+}
+
+#[tokio::test]
+async fn forges_on_one_host_with_equal_ids_keep_separate_thread_documents() {
+    let first_directory = tempfile::tempdir().expect("first directory");
+    let second_directory = tempfile::tempdir().expect("second directory");
+    let (first, first_key) = machine(first_directory.path(), ORIGIN).await;
+    let (second, second_key) = machine(second_directory.path(), OTHER_PORT_ORIGIN).await;
+    assert_ne!(
+        thread_document_name(&first, &first_key).await.expect("first name"),
+        thread_document_name(&second, &second_key).await.expect("second name")
+    );
 }

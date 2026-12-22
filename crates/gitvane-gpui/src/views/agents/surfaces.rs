@@ -21,6 +21,10 @@ use crate::runtime::RuntimeFuture;
 
 impl AgentsView {
     pub(super) fn reload_map(&mut self, cx: &mut Context<Self>) {
+        self.load_map(Some(copy::JOB_LOADING_AGENT_MAP), cx);
+    }
+
+    pub(super) fn load_map(&mut self, label: Option<&'static str>, cx: &mut Context<Self>) {
         let Some(key) = self.repository_key() else {
             return;
         };
@@ -31,11 +35,8 @@ impl AgentsView {
             Ok((flows.live_executions().await?, ownership))
         });
         self.runs_job(
-            RunsJob::new(
-                Some(copy::JOB_LOADING_AGENT_MAP),
-                copy::AGENT_MAP_LOAD_FAILED,
-                copy::AGENT_MAP_LOAD_GROUP,
-            ),
+            RunsJob::new(label, copy::AGENT_MAP_LOAD_FAILED, copy::AGENT_MAP_LOAD_GROUP)
+                .failing(|view| view.map.load_failed()),
             work,
             |view, (executions, ownership), _| view.map.apply(executions, ownership),
             cx,

@@ -81,6 +81,7 @@ pub struct AgentsView {
     shown: bool,
     poll_in_flight: bool,
     rerun_pending: bool,
+    flow_started: bool,
     reload: ReloadState,
     epoch: u64,
     messages: Entity<MessageCentre>,
@@ -131,6 +132,7 @@ impl AgentsView {
             shown: false,
             poll_in_flight: false,
             rerun_pending: false,
+            flow_started: false,
             reload: ReloadState::default(),
             epoch: 0,
             messages,
@@ -185,6 +187,7 @@ impl AgentsView {
             self.epoch += 1;
             self.poll_in_flight = false;
             self.rerun_pending = false;
+            self.flow_started = false;
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_repository(self.repository.as_deref());
@@ -493,9 +496,8 @@ impl AgentsView {
             self.reload_runs(cx);
             return;
         }
-        if (!self.shown && self.runs.active_count() == 0)
-            || (self.shown && !self.runs.mode().needs_runs())
-        {
+        let idle = !self.flow_started && self.runs.active_count() == 0;
+        if idle && (!self.shown || !self.runs.mode().needs_runs()) {
             return;
         }
         self.poll_in_flight = true;
@@ -511,6 +513,9 @@ impl AgentsView {
                     ReplayOutcome::Reload => view.reload_runs(cx),
                     ReplayOutcome::Refresh(ids) => {
                         let selected = view.selected_run_id().filter(|run_id| ids.contains(run_id));
+                        if !ids.is_empty() && view.runs.ownership_open() {
+                            view.load_map(None, cx);
+                        }
                         view.refresh_metrics(ids, cx);
                         if let Some(run_id) = selected {
                             view.load_detail(run_id, false, cx);
@@ -881,6 +886,7 @@ impl AgentsView {
             |view, execution, cx| {
                 view.model.close_run();
                 let flow_id = execution.flow_id.clone();
+                view.flow_started = true;
                 view.model.show_started(execution);
                 view.load_runs(flow_id, cx);
             },

@@ -167,6 +167,13 @@ impl AgentMapSession {
         self.canvas.refit_unless_adjusted();
     }
 
+    pub fn load_failed(&mut self) {
+        if matches!(self.worktrees, Worktrees::Pending) {
+            self.worktrees = Worktrees::Unavailable;
+            self.built = None;
+        }
+    }
+
     pub fn worktrees(&self) -> &Worktrees {
         &self.worktrees
     }

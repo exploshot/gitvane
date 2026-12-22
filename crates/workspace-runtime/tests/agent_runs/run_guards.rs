@@ -17,7 +17,7 @@ use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, Wor
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::GuestArchitecture;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
@@ -153,27 +153,28 @@ fn hold_lease_until_killed(path: PathBuf) {
     std::io::stdin().read_line(&mut String::new()).expect("parent pipe");
 }
 
-fn lease_child(fixture: &Fixture, run_id: AgentRunId) -> Child {
-    Command::new(std::env::current_exe().expect("test binary"))
+fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
         .args(["--exact", LEASE_CHILD_TEST, "--nocapture"])
         .env(LEASE_CHILD_PATH, &fixture.path)
         .env(LEASE_CHILD_RUN, run_id.to_hex())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("lease holder")
+        .expect("lease holder");
+    let output = child.stdout.take().expect("child output");
+    (child, published_lease(output))
 }
 
-fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
-    let mut child = lease_child(fixture, run_id);
-    let mut output = BufReader::new(child.stdout.take().expect("child output"));
+fn published_lease(output: ChildStdout) -> RunTransition {
+    let mut output = BufReader::new(output);
     let mut line = String::new();
     loop {
         line.clear();
         assert_ne!(output.read_line(&mut line).expect("child line"), 0, "child held no lease");
         if let Some(identity) = line.trim().strip_prefix(LEASE_CHILD_MARKER) {
             let (lease_id, fence) = identity.split_once(' ').expect("lease identity");
-            return (child, prepare(lease_id, fence.parse().expect("fence")));
+            return prepare(lease_id, fence.parse().expect("fence"));
         }
     }
 }

@@ -118,7 +118,7 @@ jiff = "=0.2.37"
 toml = "0.8"
 toml_edit = "0.22.27"
 zip = { version = "6", default-features = false, features = ["deflate"] }
-rustix = { version = "1.1.4", features = ["fs"] }
+rustix = { version = "1.1.4", features = ["event", "fs", "pipe", "process", "stdio", "termios", "time"] }
 libc = "=0.2.189"
 syn = { version = "2", features = ["full", "visit", "extra-traits", "parsing", "proc-macro"] }
 tree-sitter = "=0.27.0"
@@ -135,8 +135,25 @@ debug = 0
 incremental = false
 codegen-units = 256
 
-[profile.test.package."*"]
-opt-level = 2
+# NGG-4143
+[profile.test.package]
+"*" = { opt-level = 2 }
+gpui-component = { opt-level = 0 }
+gpui-pre-linux = { opt-level = 0 }
+gpui-pre-macos = { opt-level = 0 }
+gpui-pre-wgpu = { opt-level = 0 }
+accesskit_unix = { opt-level = 0 }
+accesskit_atspi_common = { opt-level = 0 }
+atspi-common = { opt-level = 0 }
+atspi-proxies = { opt-level = 0 }
+zbus = { opt-level = 0 }
+ashpd = { opt-level = 0 }
+oo7 = { opt-level = 0 }
+x11rb = { opt-level = 0 }
+x11rb-protocol = { opt-level = 0 }
+wayland-protocols = { opt-level = 0 }
+wayland-protocols-plasma = { opt-level = 0 }
+wayland-protocols-wlr = { opt-level = 0 }
 
 [profile.release]
 opt-level = "z"

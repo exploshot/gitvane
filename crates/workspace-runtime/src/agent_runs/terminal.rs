@@ -171,7 +171,7 @@ impl RunServices {
                 stop.as_ref().map(RunnerStopReport::verdict),
                 Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                     code
-                }))) if *code != SUCCESS_GUEST_EXIT_CODE
+                }))) if code != SUCCESS_GUEST_EXIT_CODE
             )
             && let Some(refusal) = *entry.output_slot.account_refusal.lock().await
         {

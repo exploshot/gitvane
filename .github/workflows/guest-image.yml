@@ -83,18 +83,12 @@ jobs:
       matrix:
         include:
           - arch: x86_64-linux
-            engine_group: ngg-remote-dagger-engine
             output: x86_64_pins
             platform: linux/amd64
           - arch: aarch64-linux
-            engine_group: ngg-macbook-dagger-engine
             output: aarch64_pins
             platform: linux/arm64
     runs-on: [arc-next-git-gui]
-    concurrency:
-      group: ${{ matrix.engine_group }}
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     outputs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}

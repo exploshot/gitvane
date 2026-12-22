@@ -562,15 +562,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
-        engine_groups = re.findall(
-            r'- arch: (aarch64-linux|x86_64-linux)\n\s+engine_group: ([^\n]+)',
-            workflow,
-        )
-        self.assertEqual(len(engine_groups), 2)
-        self.assertEqual(set(engine_groups), {
-            ('x86_64-linux', 'ngg-remote-dagger-engine'),
-            ('aarch64-linux', 'ngg-macbook-dagger-engine'),
-        })
+        architectures = re.findall(r'- arch: (aarch64-linux|x86_64-linux)\n', workflow)
+        self.assertEqual(len(architectures), 2)
+        self.assertEqual(set(architectures), {'x86_64-linux', 'aarch64-linux'})
+        self.assertNotIn('engine_group', workflow)
         self.assertNotIn('engine: tcp://', workflow)
         self.assertEqual(workflow.count('runs-on: [arc-next-git-gui]'), 2)
 

@@ -21,7 +21,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                      if job.get('runs-on') != ['arc-next-git-gui']]
         self.assertEqual(offenders, [])
 
-    def test_macbook_engine_jobs_share_concurrency_group(self):
+    def test_leased_jobs_have_no_fixed_engine_concurrency_group(self):
         path = WORKFLOWS / 'verify.yml'
         for name, prefix in [('verify.yml', 'ngg-ci'), ('guest-image.yml', 'ngg-guest-image')]:
             workflow = yaml.safe_load((WORKFLOWS / name).read_text())
@@ -30,8 +30,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
             })
         bundles = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
-        self.assertEqual(bundles['jobs']['bundle']['concurrency'], {
-            'group': '${{ matrix.engine_group }}', 'cancel-in-progress': False, 'queue': 'max'})
+        self.assertNotIn('concurrency', bundles['jobs']['bundle'])
         jobs = yaml.safe_load(path.read_text())['jobs']
         self.assertEqual(list(jobs), ['verify-shard', 'verify'])
         self.assertNotIn('concurrency', jobs['verify-shard'])

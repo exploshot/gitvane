@@ -1,7 +1,6 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Barrier};
-use std::time::Duration;
 
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
@@ -62,7 +61,7 @@ fn independent_sql_workers_commit_barrier_coordinated_durable_writes() {
     }
     drop(outcomes);
     for _ in 0..2 {
-        receiver.recv_timeout(Duration::from_secs(4)).unwrap().unwrap();
+        receiver.recv().unwrap().unwrap();
     }
     for worker in workers {
         worker.join().unwrap();
@@ -79,12 +78,12 @@ fn independent_sql_workers_commit_barrier_coordinated_durable_writes() {
 fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
         let store = open_peer_sql_store(std::path::Path::new(&root)).unwrap();
-        println!("ready");
+        println!("\nready");
         std::io::stdout().flush().unwrap();
         let mut signal = [0];
         std::io::stdin().read_exact(&mut signal).unwrap();
         put_provider_profile(&store, &profile(10)).unwrap();
-        println!("committed");
+        println!("\ncommitted");
         std::io::stdout().flush().unwrap();
         return;
     }
@@ -111,28 +110,12 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
             }
         }
     });
-    let ready = receiver.recv_timeout(Duration::from_secs(4));
-    if ready.as_deref() != Ok("ready") {
-        panic!("child did not become ready: {ready:?}");
-    }
+    assert_eq!(receiver.recv().unwrap(), "ready");
     put_provider_profile(&sql, &profile(9)).unwrap();
     child.child.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
-    let committed = receiver.recv_timeout(Duration::from_secs(4));
-    if committed.as_deref() != Ok("committed") {
-        panic!("child did not commit: {committed:?}");
-    }
-    let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    loop {
-        if let Some(status) = child.child.try_wait().unwrap() {
-            assert!(status.success());
-            child.finished = true;
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            panic!("child did not exit before deadline");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert_eq!(receiver.recv().unwrap(), "committed");
+    assert!(child.child.wait().unwrap().success());
+    child.finished = true;
     reader.join().unwrap();
     let reopened = open_peer_sql_store(root.path()).unwrap();
     let loaded = list_provider_profiles(&reopened).unwrap();

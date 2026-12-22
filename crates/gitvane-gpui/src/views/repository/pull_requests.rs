@@ -720,6 +720,10 @@ impl RepositoryView {
         });
     }
 
+    pub(crate) fn shared_issue_binding(&self) -> (Rc<[String]>, Option<Rc<str>>) {
+        self.settings.shared_issue_binding()
+    }
+
     pub(crate) fn is_linked_to_target(&self, target: &ReviewTarget) -> bool {
         self.repository_pull_requests.is_linked_to_remote(&target.connection_id, &target.remote_id)
     }

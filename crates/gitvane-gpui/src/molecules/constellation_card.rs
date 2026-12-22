@@ -17,13 +17,13 @@ use crate::copy;
 use crate::element_ids::{
     CONSTELLATION_CODE_PREFIX, CONSTELLATION_RESIZE_PREFIXES, constellation_card_id,
     constellation_line_id, constellation_location_id, constellation_open_id,
-    constellation_reviewed_id, constellation_title_id,
+    constellation_reviewed_id, constellation_title_id, diff_ticket_id,
 };
 use crate::model::{
     CARD_GUTTERS, CardEdge, CardHunk, CardNote, CardThread, DetailLevel, FoldView, LineAnchor,
     LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text,
 };
-use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
+use crate::molecules::{ThreadAction, TicketLinks, icon_label, inline_thread, review_mark_toggle};
 use crate::theme::{self, ThemeStyle};
 
 const RESIZE_EDGES: [CardEdge; 3] = [CardEdge::Right, CardEdge::Bottom, CardEdge::Corner];
@@ -69,6 +69,7 @@ pub struct ConstellationCard<'a> {
     pub folded: bool,
     pub hunk_open: bool,
     pub actions: CardActions,
+    pub tickets: Option<TicketLinks<'a>>,
 }
 
 fn reviewed(props: &ConstellationCard<'_>) -> bool {
@@ -130,7 +131,7 @@ fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement 
         .h(px(thread.block.rows as f32 * theme::ROW_H_DENSE_PX))
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(inline_thread(&thread.block, Some(&props.actions.thread)))
+        .child(inline_thread(&thread.block, Some(&props.actions.thread), props.tickets))
         .into_any_element()
 }
 
@@ -152,6 +153,10 @@ fn diff_block(props: &ConstellationCard<'_>, hunk: &CardHunk) -> Div {
             Some(line.origin),
             text,
             &emphases[position],
+            props.tickets.and_then(|tickets| {
+                let id = || diff_ticket_id(props.index, line.old_lineno, line.new_lineno);
+                tickets.comment_wrap(id, &diff_text(&line.content), &emphases[position])
+            }),
         )
         .when(marked, |content| content.bg(rgb(range_background(Some(line.origin)))));
         let row = div().flex_none().h(px(theme::ROW_H_DENSE_PX)).flex().child(content);

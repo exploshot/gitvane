@@ -3,15 +3,17 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, HighlightStyle, Hsla, MouseButton, Pixels, Point, SharedString, Stateful,
-    UnderlineStyle, div, px, rgb, transparent_black,
+    AnyElement, App, Div, ElementId, HighlightStyle, Hsla, MouseButton, Pixels, Point,
+    SharedString, Stateful, StyledText, UnderlineStyle, div, px, rgb, transparent_black,
 };
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{press, pressable, wrapped_styled};
 use crate::copy;
 use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
-use crate::model::{Emphasis, LineAnchor, LineToken, RangeGesture, TokenPointer, text_runs};
+use crate::model::{
+    Emphasis, LineAnchor, LineToken, RangeGesture, TokenPointer, WrappedText, text_runs,
+};
 use crate::theme;
 
 pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
@@ -54,6 +56,14 @@ pub struct LineDecoration<'a> {
     pub tokens: &'a [LineToken],
     pub line: u32,
     pub on_token: &'a TokenHover,
+}
+
+pub type TextWrap = Box<dyn FnOnce(StyledText, &WrappedText) -> AnyElement>;
+
+#[derive(Default)]
+pub struct LineLayers<'a> {
+    pub tokens: Option<LineDecoration<'a>>,
+    pub wrap: Option<TextWrap>,
 }
 
 pub fn line_background(origin: Option<DiffLineOrigin>) -> u32 {
@@ -220,7 +230,8 @@ pub fn diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
-    decorated_diff_line(numbers, origin, selected, text, emphasis, None, LineFlow::default())
+    let layers = LineLayers::default();
+    decorated_diff_line(numbers, origin, selected, text, emphasis, layers, LineFlow::default())
 }
 
 pub fn scrolling_diff_line(
@@ -228,6 +239,7 @@ pub fn scrolling_diff_line(
     origin: Option<DiffLineOrigin>,
     text: SharedString,
     emphasis: &Emphasis,
+    wrap: Option<TextWrap>,
 ) -> Div {
     decorated_diff_line(
         numbers,
@@ -235,7 +247,7 @@ pub fn scrolling_diff_line(
         false,
         text,
         emphasis,
-        None,
+        LineLayers { tokens: None, wrap },
         LineFlow { scroll: true, ..LineFlow::default() },
     )
 }
@@ -246,10 +258,10 @@ pub fn decorated_diff_line(
     selected: bool,
     text: SharedString,
     emphasis: &Emphasis,
-    decoration: Option<LineDecoration>,
+    layers: LineLayers,
     flow: LineFlow,
 ) -> Div {
-    let decoration = decoration.filter(|decoration| !decoration.tokens.is_empty());
+    let decoration = layers.tokens.filter(|decoration| !decoration.tokens.is_empty());
     let marks = highlights(&text, origin, emphasis);
     let marks = match &decoration {
         Some(decoration) => with_tokens(marks, decoration.tokens),
@@ -257,7 +269,11 @@ pub fn decorated_diff_line(
     };
     let (styled, wrapped) = wrapped_styled(text, marks, flow.columns);
     let layout = styled.layout().clone();
-    let shifted = div().flex_none().ml(px(-flow.x_px)).child(styled);
+    let content = match layers.wrap {
+        Some(wrap) => wrap(styled, &wrapped),
+        None => styled.into_any_element(),
+    };
+    let shifted = div().flex_none().ml(px(-flow.x_px)).child(content);
     let body = match decoration {
         Some(decoration) => {
             let tokens = decoration.tokens.to_vec();

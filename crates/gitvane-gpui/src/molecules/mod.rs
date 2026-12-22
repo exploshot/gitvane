@@ -211,7 +211,10 @@ pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,
     state_pill,
 };
-pub use issue_text::{IssueClick, IssueHover, IssueOpen, issue_click, issue_links, issue_text};
+pub use issue_text::{
+    IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_links,
+    issue_text,
+};
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
 pub use managed_row::{managed_row, value_row};

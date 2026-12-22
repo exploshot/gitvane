@@ -1259,6 +1259,9 @@ pub const FLOW_PORT_HEIGHT_PX: f32 = 16.0;
 pub const FLOW_PORT_OVERLAP_PX: f32 = 6.0;
 pub const FLOW_PORT_HANDLE_PX: f32 = 8.0;
 pub const FLOW_PORT_HIT_PX: f32 = 16.0;
+pub const FLOW_GRID_PX: f32 = 16.0;
+pub const FLOW_COPY_OFFSET_PX: f32 = 2.0 * FLOW_GRID_PX;
+pub const FLOW_YAML_HEIGHT_PX: f32 = 420.0;
 
 pub const AGENT_RUN_ROW_HEIGHT_PX: f32 = 44.0;
 pub const AGENT_RUN_LINE_PX: f32 = 4.0;

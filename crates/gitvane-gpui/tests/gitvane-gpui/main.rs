@@ -58,6 +58,8 @@ mod diff_viewer;
 mod external_browser;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../flow_editing.rs"]
+mod flow_editing;
 #[path = "../flow_runs.rs"]
 mod flow_runs;
 #[path = "../footer_parity.rs"]

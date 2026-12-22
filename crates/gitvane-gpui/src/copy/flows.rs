@@ -131,6 +131,14 @@ pub const FLOW_RUN_HOURS_SUFFIX: &str = "h";
 pub const FLOW_RUN_DAYS_SUFFIX: &str = "d";
 pub const FLOW_RUN_SEPARATOR: &str = " · ";
 
+pub fn flow_versions_title(count: usize) -> String {
+    format!("Versions ({count})")
+}
+
+pub fn flow_version_summary(version: u32, nodes: usize, connections: usize) -> String {
+    format!("v{version} · {nodes} steps · {connections} connections")
+}
+
 pub fn flow_version_saved(version: u32) -> String {
     format!("Saved version {version}")
 }
@@ -188,6 +196,19 @@ pub const FLOW_DISCARD: &str = "Discard";
 pub const FLOW_UNSAVED: &str = "Unsaved changes";
 pub const FLOW_VALID: &str = "Valid";
 pub const FLOW_DELETE_STEP: &str = "Delete step";
+pub const FLOW_UNDO: &str = "Undo";
+pub const FLOW_REDO: &str = "Redo";
+pub const FLOW_YAML_SHOW: &str = "Edit YAML";
+pub const FLOW_YAML_HIDE: &str = "Show canvas";
+pub const FLOW_YAML_APPLY: &str = "Apply YAML";
+pub const FLOW_VERSIONS_EMPTY: &str = "No saved versions yet.";
+pub const FLOW_VERSION_YAML: &str = "View YAML";
+pub const FLOW_VERSION_COPY: &str = "Copy to draft";
+pub const FLOW_RUN_OPEN_AGENT: &str = "Open run";
+pub const FLOW_RUN_OPEN_FAILED: &str = "Agent run could not be opened";
+pub const FLOW_ROLE_PLANNER: &str = "Planner";
+pub const FLOW_ROLE_AUTHOR: &str = "Author";
+pub const FLOW_ROLE_REVIEWER: &str = "Reviewer";
 pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
 pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
 pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";

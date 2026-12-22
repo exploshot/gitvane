@@ -2,6 +2,7 @@ use crate::commands::account::{AccountCommand, ProviderAccountCommand};
 use crate::commands::agent::AgentCommand;
 use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
 use crate::commands::agent_conflict;
+use crate::commands::branch::BranchCommand;
 use crate::commands::git::{
     ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
 };
@@ -196,6 +197,9 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "stack.land-recover",
     "stack.bind-provider",
 ];
+const BRANCH_DELETE_TOOL: &str = "branch.delete";
+const REMOTE_BRANCH_ARGS: [&str; 2] = ["on_remote", "into"];
+const REMOTE_BRANCH_DELETE_REFUSED: &str = "MCP tools cannot delete branches on a remote";
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
 const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
@@ -663,6 +667,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         if (GRANTED_PROVIDER_TOOLS.contains(&tool)
             && (name == PROVIDER_TOKEN_ENV || name == PROVIDER_REMOTE_ID))
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
+            || (tool == BRANCH_DELETE_TOOL && REMOTE_BRANCH_ARGS.contains(&name))
         {
             continue;
         }
@@ -2050,6 +2055,12 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             };
             if supplied {
                 return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
+            if matches!(
+                &cli.command,
+                Command::Branch { command: BranchCommand::Delete { on_remote: Some(_), .. } }
+            ) {
+                return Err(validation(REMOTE_BRANCH_DELETE_REFUSED));
             }
             if RESOURCE_DIR_TOOLS.contains(&name) {
                 let overridden = match &cli.command {

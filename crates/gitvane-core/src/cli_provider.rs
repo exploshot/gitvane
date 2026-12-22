@@ -224,6 +224,34 @@ pub async fn find_linked_account(
     })))
 }
 
+pub async fn persisted_link_profile(
+    sql: &SqlStore,
+    canonical_git_dir: &Path,
+) -> Result<Option<ProviderProfile>> {
+    let path = canonical_git_dir.to_str().ok_or_else(|| invalid(REPOSITORY_UNAVAILABLE))?;
+    let path = LocalDirectoryPath::parse(path)?;
+    let Some(repository) = sql.find_repository_by_canonical_git_dir(path).await? else {
+        return Ok(None);
+    };
+    let Some(link) = sql.find_repository_provider_link_by_local_repository(repository.id).await?
+    else {
+        return Ok(None);
+    };
+    let Some(linked) = sql.find_provider_repository(link.provider_repository_id).await? else {
+        return Ok(None);
+    };
+    let Some(account) = sql.find_provider_account(linked.provider_account_id).await? else {
+        return Ok(None);
+    };
+    for profile in store::list_provider_profiles(sql)?.profiles {
+        let identity = provider_adapter::scope_identity(&profile_scope(&profile)?)?;
+        if same_account(&identity, &account) {
+            return Ok(Some(profile));
+        }
+    }
+    Ok(None)
+}
+
 async fn resolve_existing_link(
     sql: &SqlStore,
     canonical_git_dir: &str,

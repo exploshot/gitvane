@@ -216,9 +216,12 @@ impl CredentialSource for StoredProviderCredentialSource {
         }
         if request.intent() == RemoteIntent::Push {
             return match self.fallback.credential(request) {
-                Err(Error::MissingCredential { .. } | Error::Authentication { .. })
-                    if !self.attempted.swap(true, Ordering::AcqRel) =>
-                {
+                Err(
+                    Error::MissingCredential { .. }
+                    | Error::Authentication { .. }
+                    | Error::Git { .. }
+                    | Error::Repo { .. },
+                ) if !self.attempted.swap(true, Ordering::AcqRel) => {
                     self.account_credential(request)
                 }
                 answered => answered,

@@ -131,6 +131,43 @@ pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSou
     ))
 }
 
+struct HelperAfterSignInFailure {
+    helper: Arc<dyn git_engine::CredentialSource>,
+    sign_in: Error,
+}
+
+impl git_engine::CredentialSource for HelperAfterSignInFailure {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential> {
+        self.helper.credential(request).map_err(|_| self.sign_in.clone())
+    }
+
+    fn interactive_credentials(&self) -> bool {
+        self.helper.interactive_credentials()
+    }
+
+    fn ssh_transport(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::SshTransport> {
+        self.helper.ssh_transport(request)
+    }
+
+    fn authenticated(&self) {
+        self.helper.authenticated();
+    }
+
+    fn rejected(&self) {
+        self.helper.rejected();
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        self.helper.take_warning()
+    }
+}
+
 pub type StoreOpener = Box<dyn Fn() -> Result<Arc<store::SqlStore>> + Send + Sync>;
 
 struct ProviderFirstSource {
@@ -230,13 +267,34 @@ pub async fn recovery_credentials(
 ) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
     match lookup {
         LinkedAccountLookup::Linked(linked) => {
-            linked.connect(store, None, SpendCaller::Cli)?.refresh_sign_in().await?;
-            provider_first_credentials(store, repository, &linked.profile)
+            let helper = git_config_source(repository);
+            let source = refreshed_account_source(store, &linked.profile, helper).await?;
+            Ok(Arc::new(SingleSourceCredentials(source)))
         }
         LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
             Ok(Arc::new(SingleSourceCredentials(git_config_source(repository))))
         }
     }
+}
+
+pub async fn refreshed_account_source(
+    store: &Arc<store::SqlStore>,
+    profile: &ProviderProfile,
+    helper: Arc<dyn git_engine::CredentialSource>,
+) -> Result<Arc<dyn git_engine::CredentialSource>> {
+    let refreshed: Result<()> = async {
+        HeadlessConnection::connect(store, profile, None, SpendCaller::Cli)?
+            .refresh_sign_in()
+            .await?;
+        Ok(())
+    }
+    .await;
+    if let Err(sign_in) = refreshed {
+        return Ok(Arc::new(HelperAfterSignInFailure { helper, sign_in }));
+    }
+    let scope = crate::provider_commands::profile_scope(profile)?;
+    let store = Arc::clone(store);
+    Ok(provider_first_over(Box::new(move || Ok(Arc::clone(&store))), helper, Some(scope)))
 }
 
 pub(crate) fn provider_first_credentials_for_account(

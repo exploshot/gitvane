@@ -1181,6 +1181,17 @@ fn initialize_and_list_match_the_clap_tree() {
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
     }
+    let delete = actual.iter().find(|tool| tool["name"] == "branch.delete").unwrap();
+    assert!(delete["inputSchema"]["properties"]["on_remote"].is_null());
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {
+            "owner": "marc", "task": "ngg-3710",
+            "command": ["branch", "delete", "--on-remote", "origin", "topic"]
+        }}
+    }));
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
     let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
     assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
     for advertised in [

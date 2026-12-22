@@ -12,6 +12,7 @@ use crate::model::WorkingTreeModel;
 
 pub(super) struct InspectedWorktree {
     path: PathBuf,
+    select_first: bool,
     _following: Task<()>,
 }
 
@@ -77,7 +78,7 @@ impl RepositoryView {
             Some(inspected) => {
                 let shown = match inspected.path.file_name() {
                     Some(name) => name.to_string_lossy().into_owned(),
-                    None => inspected.path.display().to_string(),
+                    None => copy::home_relative(&inspected.path),
                 };
                 SharedString::from(copy::worktree_title(&shown))
             }
@@ -88,7 +89,7 @@ impl RepositoryView {
     pub(super) fn working_path_line(&self) -> Option<SharedString> {
         self.inspected
             .as_ref()
-            .map(|inspected| SharedString::from(inspected.path.display().to_string()))
+            .map(|inspected| SharedString::from(copy::home_relative(&inspected.path)))
     }
 
     pub(super) fn selected_worktree(&self) -> Option<&str> {
@@ -123,7 +124,7 @@ impl RepositoryView {
         if target == self.path {
             self.close_inspection();
             self.refresh_amend_notices(cx);
-            self.select_working(0, cx);
+            self.select_first_shown(cx);
             return true;
         }
         let watching = self.runtime.watch(target.clone());
@@ -131,13 +132,29 @@ impl RepositoryView {
         let following = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             super::follow_inspection(&this, watching, &followed, cx).await;
         });
-        self.show_worktree(Some(InspectedWorktree { path: target, _following: following }));
+        self.show_worktree(Some(InspectedWorktree {
+            path: target,
+            select_first: true,
+            _following: following,
+        }));
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail_mut().reset();
         self.load_working(WorkingTarget::Inspected, cx);
         cx.notify();
         true
+    }
+
+    fn select_first_shown(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.shown().first_shown() {
+            self.select_working(index, cx);
+        }
+    }
+
+    pub(super) fn select_first_inspected(&mut self, cx: &mut Context<Self>) {
+        if self.inspected.as_mut().is_some_and(|held| std::mem::take(&mut held.select_first)) {
+            self.select_first_shown(cx);
+        }
     }
 
     pub(super) fn inspects(&self, path: &Path) -> bool {

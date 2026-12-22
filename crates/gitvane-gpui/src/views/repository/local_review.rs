@@ -32,7 +32,7 @@ impl RepositoryView {
             (Some(location), _) => {
                 SharedString::from(copy::footer_remote_repository(&self.repository_label, location))
             }
-            (None, true) => SharedString::from(self.path.to_string_lossy().into_owned()),
+            (None, true) => SharedString::from(copy::home_relative(&self.path)),
             (None, false) => self.repository_label.clone(),
         }
     }

@@ -623,6 +623,8 @@ impl AppShell {
                     .update(cx, |messages, cx| messages.push(copy::REMOTE_WATCH_STOPPED, None, cx));
             }
         });
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let action = action.tracked(jobs, copy::JOB_REWATCHING_REMOTE);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed_with_action(key, copy::REMOTE_WATCH_STOPPED, name, action, cx)
         });
@@ -2794,7 +2796,7 @@ impl AppShell {
         let reopen = (shell.clone(), path.to_path_buf());
         let remove = (shell.clone(), path.to_path_buf());
         let title =
-            if is_remote_path(path) { label.to_string() } else { path.display().to_string() };
+            if is_remote_path(path) { label.to_string() } else { copy::home_relative(path) };
         repository_recovery(
             title,
             None,

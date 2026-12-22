@@ -247,7 +247,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 format!(
                     "{} {}",
                     copy::WORKTREES_CREATE_PATH_LABEL,
-                    middle_ellipsis(path, theme::WORKTREES_PATH_MAX_CHARS)
+                    middle_ellipsis(&copy::home_relative(path), theme::WORKTREES_PATH_MAX_CHARS)
                 ),
                 palette.text_muted,
             ))
@@ -449,10 +449,13 @@ fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler
                 .min_w_0()
                 .truncate()
                 .child(mono_text(
-                    middle_ellipsis(&entry.path, theme::WORKTREES_PATH_MAX_CHARS),
+                    middle_ellipsis(
+                        &copy::home_relative(&entry.path),
+                        theme::WORKTREES_PATH_MAX_CHARS,
+                    ),
                     palette.text_muted,
                 ))
-                .hint(entry.path.clone()),
+                .hint(copy::home_relative(&entry.path)),
         )
         .child(
             fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)

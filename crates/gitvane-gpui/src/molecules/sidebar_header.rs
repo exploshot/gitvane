@@ -55,7 +55,7 @@ pub fn sidebar_header(
                         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when_some(path, |name, path| {
-                            name.hint(SharedString::from(path.to_owned()))
+                            name.hint(SharedString::from(copy::home_relative(path)))
                         })
                         .children(name.map(|name| SharedString::from(name.to_owned()))),
                 )

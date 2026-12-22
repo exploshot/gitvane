@@ -765,8 +765,8 @@ pub fn about_rows(
     let mut rows: Vec<ManagedRow> = [
         (copy::ABOUT_NAME, name.to_owned()),
         (copy::ABOUT_VERSION, version.to_owned()),
-        (copy::ABOUT_DATA_DIRECTORY, data_dir.display().to_string()),
-        (copy::ABOUT_SETTINGS_FILE, settings_file.display().to_string()),
+        (copy::ABOUT_DATA_DIRECTORY, copy::home_relative(data_dir)),
+        (copy::ABOUT_SETTINGS_FILE, copy::home_relative(settings_file)),
         (copy::ABOUT_SCHEMA, identity.schema_version.to_string()),
         (copy::STORAGE_FILE, identity.file_name.clone()),
         (copy::STORAGE_GRAPH_ROWS, identity.commit_graph_cache_rows.to_string()),

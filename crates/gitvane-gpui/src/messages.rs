@@ -11,10 +11,10 @@ use gpui::{
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
-use crate::atoms::{ScrollRegion, press, text_action};
+use crate::atoms::{ScrollRegion, press_if, text_action};
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
-use crate::jobs::{is_endpoint_unsupported, is_superseded};
+use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
 use crate::model::{SyntaxFailure, WorktreeFailure, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
@@ -292,23 +292,38 @@ pub struct ToastAction {
     label: &'static str,
     handler: ToastHandler,
     dismissed: Option<DismissHandler>,
+    job: Option<(Entity<BackgroundJobs>, &'static str)>,
 }
 
 impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label, handler: Rc::new(handler), dismissed: None }
+        Self { label, handler: Rc::new(handler), dismissed: None, job: None }
     }
 
     pub fn when_dismissed(self, handler: impl Fn(&mut App) + 'static) -> Self {
         Self { dismissed: Some(Rc::new(handler)), ..self }
     }
 
+    pub fn tracked(self, jobs: Entity<BackgroundJobs>, job: &'static str) -> Self {
+        Self { job: Some((jobs, job)), ..self }
+    }
+
+    pub fn busy(&self, cx: &App) -> bool {
+        self.job.as_ref().is_some_and(|(jobs, job)| jobs.read(cx).holds_any(&[job]))
+    }
+
     pub fn label(&self) -> &'static str {
         self.label
     }
 
+    pub fn shown_label(&self, cx: &App) -> &'static str {
+        if self.busy(cx) { copy::ACTION_RUNNING } else { self.label }
+    }
+
     pub fn run(&self, window: &mut Window, cx: &mut App) {
-        (self.handler)(window, cx);
+        if !self.busy(cx) {
+            (self.handler)(window, cx);
+        }
     }
 }
 
@@ -1053,14 +1068,19 @@ impl MessageCentre {
     ) -> AnyElement {
         let id = toast.id;
         let action = toast.action.map(|action| {
-            let handler = action.handler.clone();
+            let (label, busy) = (action.shown_label(cx), action.busy(cx));
             text_action(
                 (TOAST_ACTION_ID, id as usize),
-                action.label,
-                press(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    handler(window, cx);
-                    this.dismiss_toast(id, cx);
-                })),
+                label,
+                press_if(
+                    !busy,
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        action.run(window, cx);
+                        if action.job.is_none() {
+                            this.dismiss_toast(id, cx);
+                        }
+                    }),
+                ),
             )
             .debug_selector(move || toast_action_selector(id))
         });

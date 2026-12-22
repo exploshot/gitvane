@@ -1094,7 +1094,7 @@ pub struct SavedGraphView {
 
 #[derive(Clone)]
 pub struct RepositoryRuntime {
-    handle: Handle,
+    pub(crate) handle: Handle,
     pub(crate) session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
     issues: Option<Arc<IssueIntake>>,

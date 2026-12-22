@@ -1401,10 +1401,8 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
 #[test]
 fn merge_cleanup_completes_when_checkout_registration_and_branch_are_gone_without_quarantine() {
     let fixture = linked_replay_fixture_with_interruption(true);
-    if let Some(quarantine) = &fixture.quarantine
-        && quarantine.exists()
-    {
-        std::fs::remove_dir_all(quarantine).expect("remove interrupted quarantine directory");
+    if fixture.quarantine.exists() {
+        std::fs::remove_dir_all(&fixture.quarantine).expect("remove interrupted quarantine directory");
     }
     let mut journal: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
@@ -1480,8 +1478,7 @@ fn merge_cleanup_recovery_resolves_observed_stale_states_without_losing_copies()
                 std::fs::metadata(&displaced).expect("original").ino(),
                 std::fs::metadata(&fixture.recovery).expect("replacement").ino()
             );
-            std::fs::remove_dir(fixture.quarantine.as_ref().expect("quarantine"))
-                .expect("quarantine already gone");
+            std::fs::remove_dir(&fixture.quarantine).expect("quarantine already gone");
         }
         let tip = fixture.repo.head().expect("HEAD").peel_to_commit().expect("commit");
         fixture.repo.branch("unrelated", &tip, false).expect("unrelated branch");

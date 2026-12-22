@@ -191,7 +191,7 @@ pub fn drain(
 
 pub fn stop_previews(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
     let host = runtime.preview_host();
-    run_on(runtime.handle(), async move {
+    run_on(&runtime.handle, async move {
         if let Err(error) = bounded(PREVIEW_STOP_BUDGET, async { host?.stop_all().await }).await {
             tracing::warn!(%error, "{PREVIEWS_NOT_STOPPED}");
         }

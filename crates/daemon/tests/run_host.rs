@@ -33,6 +33,7 @@ const OLDER_VERSION: u16 = FINISH_SIGNAL_PROTOCOL - 1;
 const POLL: Duration = Duration::from_millis(20);
 const TASK_REF: &str = "run-host-fixture";
 const LAUNCHER_MODE: u32 = 0o755;
+const PRIVATE_MODE: u32 = 0o700;
 const DAEMON_LAUNCHER: &str =
     concat!("#!/bin/sh\nexec '", env!("CARGO_BIN_EXE_gitvane-daemon"), "' \"$@\"\n");
 const SHELL_SCRIPT: &str = "trap 'exit 0' TERM; while :; do /bin/sleep 1; done";
@@ -113,7 +114,11 @@ async fn wait_for(host: &RunHost, common: &Path, run_id: AgentRunId, state: RunS
 
 #[test]
 fn a_run_started_from_a_linked_worktree_outlives_its_client_and_is_stopped_by_another() {
-    let root = tempfile::Builder::new().prefix("gvh").tempdir_in("/tmp").unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("gvh")
+        .permissions(Permissions::from_mode(PRIVATE_MODE))
+        .tempdir_in("/tmp")
+        .unwrap();
     let root = root.path().canonicalize().unwrap();
     let (common, linked) = repository_with_linked_worktree(&root);
     install_daemon(&root.join("resources"));
@@ -189,7 +194,7 @@ async fn older_host_is_replaced_after_it_ends(common: &Path) {
     })
     .await
     .unwrap();
-    std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+    std::fs::DirBuilder::new().mode(PRIVATE_MODE).create(&runtime).unwrap();
     std::fs::write(runtime.join(TOKEN_NAME), [7; TOKEN_BYTES]).unwrap();
     let ended = Arc::new(Notify::new());
     let listener = UnixListener::bind(runtime.join(SOCKET_NAME)).unwrap();

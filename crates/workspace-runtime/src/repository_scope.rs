@@ -543,6 +543,26 @@ impl RepositoryScope {
         }
     }
 
+    pub fn granted_worktree_for_common_identity(
+        &self,
+        identity: &str,
+    ) -> shared_errors::Result<Option<PathBuf>> {
+        for (_, granted_metadata) in self.list_with_granted_metadata()? {
+            let Some(metadata) = granted_metadata else { continue };
+            match repository_identity_from_directory(metadata.common()) {
+                Ok(common) if common.as_str() == identity => {
+                    return self
+                        .admitted_worktree_for_common_directory(metadata.common())
+                        .map(Some);
+                }
+                Ok(_) => {}
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
     fn prepare_grant(
         identity: RepositoryIdentity,
         canonical: &Path,

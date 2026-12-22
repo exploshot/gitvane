@@ -333,6 +333,28 @@ fn filtered_checkout_refuses_staged_changes_without_overwriting_them() {
 }
 
 #[test]
+fn filtered_checkout_from_an_unborn_head_keeps_a_staged_file() {
+    let fixture = Fixture::new("file.txt", true);
+    fixture.repository.set_head("refs/heads/unborn").unwrap();
+    for path in [".gitattributes", "file.txt"] {
+        fs::remove_file(fixture.directory.path().join(path)).unwrap();
+    }
+    let staged = fixture.directory.path().join("staged.md");
+    fs::write(&staged, b"staged\n").unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.clear().unwrap();
+    index.add_path(Path::new("staged.md")).unwrap();
+    index.write().unwrap();
+
+    fixture.checkout().unwrap();
+
+    assert_eq!(fs::read(&staged).unwrap(), b"staged\n");
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"TARGET\n");
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new("staged.md"), 0).is_some());
+}
+
+#[test]
 fn filtered_checkout_refuses_ignored_untracked_collisions() {
     let fixture = Fixture::new("file.txt", true);
     let parent = fixture.repository.head().unwrap().peel_to_commit().unwrap();

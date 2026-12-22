@@ -19,7 +19,7 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
-use workspace_runtime::team_document_sync::peer_routes;
+use workspace_runtime::team_document_sync::{document_repository, peer_routes};
 use workspace_runtime::team_identity::{create_graph_document, local_device};
 
 use super::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -274,8 +274,7 @@ impl TeamDocumentRuntime {
         let replica = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
             dashboard.peer_document_replica(&opening, &local_key_vault())
         })
-        .await?
-        .taking_ownership();
+        .await?;
         replica.converge(document.clone(), replica.key().device_id(), None).await?;
         *current = Some(ActiveDocument {
             repository,
@@ -294,6 +293,12 @@ impl TeamDocumentRuntime {
     ) -> Result<SyncTick> {
         let session = self.session.get_or_try_init(|| self.open()).await?;
         let document = programme_document(&programme);
+        let (store, scope) = (Arc::clone(&self.store), dashboard.repository_scope());
+        let name = document.clone();
+        let repository = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+            document_repository(&store, &scope, &name, repository)
+        })
+        .await?;
         self.activate_replica(session, dashboard, repository, document.clone()).await?;
         let routes = match session.replica.current.lock().await.as_ref() {
             Some(active) => active.replica.0.peer_routes()?,

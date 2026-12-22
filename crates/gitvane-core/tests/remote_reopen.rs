@@ -967,7 +967,6 @@ fn remote_working_tree_stage_commit_and_diff_stats_are_sent_to_the_daemon() {
         MutationOperation::UnstageFile { path: "a.txt".to_owned() },
         MutationOperation::CreateCommit { request },
     ];
-    assert!(!mutations.is_empty());
     for operation in &mutations {
         let sent = mutation_request(operation).unwrap();
         assert!(matches!(sent, RepositoryOperation::Mutation(_)));
@@ -978,5 +977,8 @@ fn remote_working_tree_stage_commit_and_diff_stats_are_sent_to_the_daemon() {
         tracked_only: false,
     };
     let sent = read_request(&stats, JobLane::Interactive).unwrap();
-    assert!(matches!(sent, RepositoryOperation::ReadInLane { .. }));
+    assert!(matches!(
+        sent,
+        RepositoryOperation::ReadInLane { operation: ReadOperation::DiffStats { .. }, .. }
+    ));
 }

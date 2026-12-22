@@ -72,6 +72,7 @@ class WorkflowRunnerTests(unittest.TestCase):
                     continue
                 leased.append((path.name, name))
                 self.assertEqual(len(runs), 1)
+                self.assertEqual(steps[runs[0]]['env']['DAGGER_LEASE_WAIT'], '600')
                 self.assertLess(names.index('Join tailnet'), names.index('Prepare dagger-lease'))
                 self.assertLess(names.index('Prepare dagger-lease'), runs[0])
         self.assertGreaterEqual(len(leased), 3)

@@ -69,6 +69,7 @@ const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
 const WORKING_BASE_REVISION: &str = "HEAD";
 const WORKING_OPERATION: &str = "dependency_working_tree";
+const LOCAL_OPERATION: &str = "dependency_local";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
@@ -439,7 +440,7 @@ fn summarize(
 fn invalid(detail: &str) -> Error {
     Error::DependencyInsights {
         reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
-            identifier: detail.to_owned(),
+            identifier: LOCAL_OPERATION.to_owned(),
             detail: detail.to_owned(),
         },
     }

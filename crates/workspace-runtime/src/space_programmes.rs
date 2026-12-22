@@ -666,11 +666,7 @@ pub(crate) fn state<S: Schema>(
         for update in stored {
             document.merge(update)?;
         }
-        let snapshot = document.snapshot()?;
-        if snapshot.len() > MAX_TEAM_DOCUMENT_BYTES {
-            return Err(team_docs::rejected(TeamDocumentRejection::TooLarge));
-        }
-        Ok(snapshot)
+        document.snapshot()
     })?;
     Ok(outcome)
 }

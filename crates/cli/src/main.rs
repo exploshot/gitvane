@@ -21,7 +21,21 @@ fn main() -> ExitCode {
 
 #[tokio::main]
 async fn run_with_runtime() -> ExitCode {
-    match execute().await {
+    let mut startup = None;
+    let result = execute(&mut startup).await;
+    if result.is_err() && startup.is_none() {
+        startup = match gitvane_cli::oauth_session::startup_channel() {
+            Ok(channel) => channel,
+            Err(error) => return report_internal(&error),
+        };
+    }
+    if let Err(error) = gitvane_cli::oauth_session::signal_startup(
+        &mut startup,
+        result.as_ref().map(|_| ()).map_err(Clone::clone),
+    ) {
+        return report_internal(&error);
+    }
+    match result {
         Ok(code) => code,
         Err(Error::CliOutputClosed) => ExitCode::from(CLOSED_OUTPUT_EXIT_CODE),
         Err(error) => report_internal(&error),
@@ -49,24 +63,22 @@ fn report_internal(error: &Error) -> ExitCode {
     }
 }
 
-async fn execute() -> Result<ExitCode, Error> {
+async fn execute(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     let executable = gitvane_cli::release_lease::running_executable()?;
     gitvane_cli::release_lease::launch_current(&executable)?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;
     gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?;
+    *startup = gitvane_cli::oauth_session::startup_channel()?;
     gitvane_core::feedback_log::initialize_deferred()?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
-    match run().await {
-        Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),
-        result => result,
-    }
+    run(startup).await
 }
 
-async fn run() -> Result<ExitCode, Error> {
+async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     let mut arguments: Vec<_> = std::env::args_os().collect();
     gitvane_cli::expand_log_count(&mut arguments);
     if gitvane_cli::oauth_session::is_service_argument(&arguments) {
-        gitvane_cli::oauth_session::serve().await?;
+        gitvane_cli::oauth_session::serve(startup).await?;
         return Ok(ExitCode::SUCCESS);
     }
     let mut cli = match Cli::try_parse_from(&arguments) {

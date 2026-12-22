@@ -3,6 +3,8 @@ pub use merge_cleanup::MergeCleanupCheck;
 
 mod branch_integration;
 mod copy;
+mod oauth_session;
+pub use oauth_session::OAuthSessionStartFailure;
 mod nested_reason;
 mod worktree_path;
 pub use nested_reason::NestedReason;
@@ -517,6 +519,8 @@ pub enum Error {
     AgentLeaseOwnerStale,
     #[error("provider sign-in session is unavailable")]
     OAuthSessionUnavailable,
+    #[error("OAuth session startup failed: {reason}")]
+    OAuthSessionStart { reason: OAuthSessionStartFailure },
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("remote host specs request refused: {0}")]

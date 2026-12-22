@@ -205,10 +205,7 @@ impl RepositoryView {
         let model = &self.worktrees_modal.model;
         let entries = self.worktree_entries();
         let rows = self.worktree_rows(&entries);
-        let stashes = match &self.state {
-            RepositoryState::Ready(data) => data.stashes.as_slice(),
-            _ => &[],
-        };
+        let stashes = self.stashes();
         Some(worktrees_modal(
             &WorktreesModal {
                 entries: &entries,

@@ -1818,6 +1818,13 @@ impl RepositoryView {
         }
     }
 
+    pub(super) fn stashes(&self) -> &[StashEntry] {
+        match &self.state {
+            RepositoryState::Ready(data) => data.stashes.as_slice(),
+            _ => &[],
+        }
+    }
+
     fn sync_shown_stash(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
         let Some(oid) = self.shown_stash.as_ref().map(|preview| preview.oid().to_owned()) else {
             return;

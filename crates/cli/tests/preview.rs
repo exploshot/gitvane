@@ -331,7 +331,11 @@ fn preview_stop_times_out_when_live_owner_cannot_service_request() {
             .expect("claim owner")
     );
     let (code, stopped) = run(data.path(), &fixture.path, &["stop", VM_SESSION_ID]);
-    assert_ne!(code, 0);
+    assert_eq!(
+        code,
+        i32::from(gitvane_cli::reply::exit_code(shared_errors::ErrorClass::Unavailable))
+    );
+    assert_eq!(stopped["class"], "unavailable");
     assert_eq!(stopped["result"], json!({"kind":"unavailable","value":"guest"}));
     assert!(share.exists());
     let records = store.list_preview_recovery_vms().expect("ownership");
@@ -1418,14 +1422,6 @@ impl CompareLauncher {
     }
 }
 
-impl workspace_runtime::preview_preflight::PreviewPreflightHost for CompareLauncher {
-    fn checks(
-        &self,
-    ) -> Vec<(shared_types::preview::PreviewPrecondition, shared_errors::Result<()>)> {
-        Vec::new()
-    }
-}
-
 impl workspace_runtime::preview::PreviewGuestLauncher for CompareLauncher {
     fn launch(
         &self,
@@ -1483,7 +1479,6 @@ fn preview_compare_output_failure_stops_the_launched_session() {
                 data_directory: Some(data.path()),
                 guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
                     launcher: launcher.clone(),
-                    host: launcher.clone(),
                     layers: std::sync::Arc::new(InstalledGuestLayers),
                 }),
             },
@@ -1521,7 +1516,6 @@ fn preview_compare_signal_failure_after_second_launch_refusal_stops_first_sessio
                 data_directory: Some(data.path()),
                 guest: Some(gitvane_cli::commands::preview::InjectedPreviewGuest {
                     launcher: launcher.clone(),
-                    host: launcher.clone(),
                     layers: std::sync::Arc::new(InstalledGuestLayers),
                 }),
             },

@@ -160,18 +160,6 @@ pub struct PreviewAdapterState {
 }
 
 impl PreviewAdapterState {
-    pub fn with_initial_source_paths(
-        root: Option<PathBuf>,
-        paths: &[String],
-    ) -> Result<(Self, Vec<String>)> {
-        let mut state = match root {
-            Some(root) => Self::new(root),
-            None => Self::unavailable(),
-        };
-        let (sources, _) = state.source_paths(paths)?;
-        Ok((state, sources))
-    }
-
     pub fn source_paths(&mut self, paths: &[String]) -> Result<(Vec<String>, bool)> {
         let result = self.validate_source_paths(paths);
         match result {

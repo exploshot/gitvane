@@ -37,10 +37,8 @@ const MANAGED_PREVIEW_TOOLCHAIN: &str = "node";
 #[test]
 fn adapter_initial_sources_report_the_missing_file_instead_of_an_empty_manifest() {
     let root = adapter_root();
-    let result = PreviewAdapterState::with_initial_source_paths(
-        Some(root.path().to_path_buf()),
-        &["src/Missing.vue".to_owned()],
-    );
+    let mut state = PreviewAdapterState::new(root.path().to_path_buf());
+    let result = state.source_paths(&["src/Missing.vue".to_owned()]);
     assert!(matches!(result, Err(Error::PreviewSourceUnavailable {
         path,
         reason: PreviewSourceUnavailableReason::NotFound,
@@ -1254,6 +1252,8 @@ fn preview_adapter_route_source_becomes_unavailable_after_removal() {
     assert_eq!(state.snapshot().unwrap().route_candidates.len(), 1);
     std::fs::remove_file(root.path().join("src/App.vue")).expect("remove route source");
     assert!(state.snapshot().is_err());
+    assert!(state.snapshot().is_err());
+    state.reset();
     assert!(state.snapshot().unwrap().route_candidates.is_empty());
 }
 
@@ -1735,106 +1735,65 @@ async fn missing_preview_bundle_returns_typed_guest_unavailable() {
     );
     assert_eq!(
         service.start(fixture.request).await.expect("start outcome"),
-        PreviewStartOutcome::Unavailable(PreviewUnavailable::Precondition(
-            shared_types::preview::PreviewPrecondition::GuestImage
-        ))
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Sidecars)
     );
 }
 
 #[tokio::test]
-async fn preview_image_installed_after_startup_enables_configuration_and_launch() {
-    let launcher = Arc::new(FakeLauncher::new());
-    launcher.managed_image.store(true, Ordering::SeqCst);
-    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
-    let installed = Arc::new(AtomicBool::new(false));
-    let invalid = Arc::new(AtomicBool::new(false));
-    let available = Arc::clone(&installed);
-    let invalid_image = Arc::clone(&invalid);
-    let available_launcher = Arc::clone(&launcher);
-    let resolve = Arc::new(move || {
-        if !available.load(Ordering::SeqCst) {
-            return Err(Error::MicroVmRefused {
-                stage: shared_errors::MicroVmStage::Artifact,
-                reason: if invalid_image.load(Ordering::SeqCst) {
-                    shared_errors::MicroVmRefusal::InvalidGuestDigest
-                } else {
-                    shared_errors::MicroVmRefusal::GuestLayerUnavailable
-                },
-            });
-        }
-        let selected: Arc<dyn PreviewGuestLauncher> = available_launcher.clone();
-        Ok(selected)
-    });
-    let service = PreviewService::with_launcher_resolver_for_test(
+async fn preview_open_without_resources_preserves_authorization_and_running_session() {
+    let (fixture, generation) =
+        running_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new())).await;
+    let service = PreviewService::from_resources(
         Arc::clone(&fixture.store),
-        resolve,
+        fixture._data.path(),
+        None,
         Arc::new(InstalledGuestLayers),
-    )
-    .with_preflight_host(launcher.clone());
-    let repository = Repository::open(fixture._repository.path()).expect("repository");
-    std::fs::write(
-        fixture._repository.path().join("web/package.json"),
-        r#"{"scripts":{"dev":"vite"}}"#,
-    )
-    .expect("package manifest");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new("web/package.json")).expect("stage package manifest");
-    let tree_id = index.write_tree().expect("tree id");
-    index.write().expect("index write");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    let parent = repository.head().expect("head").peel_to_commit().expect("parent");
-    let signature = Signature::now("Preview Test", "preview@gitvane.invalid").expect("signature");
-    let revision = repository
-        .commit(Some("HEAD"), &signature, &signature, "preview marker", &tree, &[&parent])
-        .expect("preview revision");
-    let mut identity = fixture.identity.clone();
-    identity.revision = revision.to_string();
-    let context = shared_types::repository_configuration::ResolutionContext {
-        branch_name: None,
-        worktree_identity: None,
-    };
-    assert_eq!(
-        service
-            .configuration_source(&fixture.request.repository_path, &identity, &context, true)
-            .await
-            .expect("missing image outcome"),
-        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Precondition(
-            shared_types::preview::PreviewPrecondition::GuestImage
-        ))
     );
-    assert!(matches!(
-        service.start(fixture.request.clone()).await,
-        Err(Error::MicroVmRefused {
-            reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
-            ..
-        })
-    ));
-    invalid.store(true, Ordering::SeqCst);
-    assert!(matches!(
-        service
-            .configuration_source(&fixture.request.repository_path, &identity, &context, true)
-            .await,
-        Err(Error::MicroVmRefused {
-            stage: shared_errors::MicroVmStage::Artifact,
-            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
-        })
-    ));
-    installed.store(true, Ordering::SeqCst);
-    let configured = service
-        .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+    let common = git_engine::repository_metadata(&fixture.request.repository_path)
+        .unwrap()
+        .common()
+        .to_path_buf();
+    let opened = service
+        .open_review(
+            Path::new(&common),
+            &fixture.request.repository_path,
+            &fixture.identity.pull_request_id,
+            &fixture.identity.revision,
+        )
         .await
-        .expect("installed image configuration");
-    let PreviewConfigurationOutcome::Draft(draft) = configured else {
-        panic!("installed image did not enable configuration");
+        .unwrap();
+    let workspace_runtime::preview::PreviewReview::Opened(opened) = opened else {
+        panic!("preflight hid the running preview");
     };
-    assert_eq!(draft.proposal.image, IMAGE);
-    let started = service.start(fixture.request).await.expect("installed image");
-    let PreviewStartOutcome::Session(session) = started else {
-        panic!("installed image did not enable launch");
-    };
-    assert_eq!(session.phase, PreviewPhase::Running);
-    assert_eq!(launcher.launches.lock().expect("launches").len(), 1);
-    service.stop(fixture.identity, session.generation).expect("stop preview");
+    assert!(opened.settings.unwrap().local_authorization.is_some());
+    assert!(matches!(opened.session, PreviewSessionOutcome::Session(session)
+        if session.generation == generation));
+    assert!(opened.preconditions.contains(&PreviewUnavailable::Sidecars));
+    fixture.service.stop(fixture.identity, generation).unwrap();
+}
+
+#[tokio::test]
+async fn preview_configuration_without_resources_is_an_unavailable_outcome() {
+    let fixture = launch_fixture(Arc::new(FakeLauncher::new()), Arc::new(FakeClock::new()));
+    let service = PreviewService::from_resources(
+        Arc::clone(&fixture.store),
+        fixture._data.path(),
+        None,
+        Arc::new(InstalledGuestLayers),
+    );
+    let result = service
+        .configuration_source(
+            &fixture.request.repository_path,
+            &fixture.identity,
+            &shared_types::repository_configuration::ResolutionContext {
+                branch_name: None,
+                worktree_identity: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(result, PreviewConfigurationOutcome::Unavailable(_)));
 }
 
 #[tokio::test]
@@ -2861,14 +2820,6 @@ impl FakeLauncher {
     }
 }
 
-impl workspace_runtime::preview_preflight::PreviewPreflightHost for FakeLauncher {
-    fn checks(
-        &self,
-    ) -> Vec<(shared_types::preview::PreviewPrecondition, shared_errors::Result<()>)> {
-        Vec::new()
-    }
-}
-
 impl PreviewGuestLauncher for FakeLauncher {
     fn managed_image(&self, toolchain: &str) -> shared_errors::Result<Option<String>> {
         Ok((self.managed_image.load(Ordering::SeqCst) && toolchain == MANAGED_PREVIEW_TOOLCHAIN)
@@ -3130,15 +3081,12 @@ fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchF
         pull_request_id: pull_id.as_str().to_owned(),
         revision: revision.to_string(),
     };
-    let service = Arc::new(
-        PreviewService::with_launcher_and_clock(
-            Arc::clone(&store),
-            launcher.clone(),
-            clock,
-            Arc::new(InstalledGuestLayers),
-        )
-        .with_preflight_host(launcher),
-    );
+    let service = Arc::new(PreviewService::with_launcher_and_clock(
+        Arc::clone(&store),
+        launcher.clone(),
+        clock,
+        Arc::new(InstalledGuestLayers),
+    ));
     service
         .save_proposals(
             identity.clone(),

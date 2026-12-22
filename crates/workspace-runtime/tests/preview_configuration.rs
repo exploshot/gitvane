@@ -215,9 +215,9 @@ fn managed_image_resolution_is_scoped_to_the_detected_toolchain() {
     );
     assert_eq!(
         unavailable,
-        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Precondition(
-            shared_types::preview::PreviewPrecondition::GuestImage
-        ))
+        PreviewConfigurationOutcome::Unavailable(
+            shared_types::preview::PreviewUnavailable::GuestImage
+        )
     );
 }
 

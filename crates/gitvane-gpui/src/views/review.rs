@@ -2903,39 +2903,10 @@ impl ReviewView {
         self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
             view.preview_card.dismiss();
             view.preview_runtime = match outcome {
-                Ok(reasons) => {
-                    let lines: Vec<String> = reasons
-                        .iter()
-                        .map(|reason| crate::model::precondition_line(*reason).to_owned())
-                        .collect();
-                    let target = view.model.target();
-                    let group = format!(
-                        "{}{}#{}",
-                        copy::PREVIEW_UNAVAILABLE_GROUP,
-                        target.full_path,
-                        target.number
-                    );
-                    view.messages.update(cx, |messages, cx| {
-                        messages.dismiss_group(&group, cx);
-                        if !lines.is_empty() {
-                            messages.push_keyed_lines_in(
-                                MessageKey::bare(group, MessageKind::PreviewUnavailable),
-                                MessageSeverity::Warning,
-                                None,
-                                copy::PREVIEW_OPEN_FAILED,
-                                &lines,
-                                cx,
-                            );
-                        }
-                    });
-                    match reasons.first() {
-                        None => PreviewRuntimeState::Available,
-                        Some(shared_types::preview::PreviewPrecondition::GuestImage) => {
-                            PreviewRuntimeState::Missing
-                        }
-                        Some(reason) => PreviewRuntimeState::Blocked(*reason),
-                    }
-                }
+                Ok(reasons) => match reasons.first() {
+                    None => PreviewRuntimeState::Available,
+                    Some(reason) => PreviewRuntimeState::Blocked(*reason),
+                },
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
                     PreviewRuntimeState::ProbeFailed
@@ -2947,7 +2918,8 @@ impl ReviewView {
 
     fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
         self.install_confirm = false;
-        if self.preview_runtime != PreviewRuntimeState::Missing {
+        if !matches!(self.preview_runtime, PreviewRuntimeState::Blocked(reason) if reason.is_image())
+        {
             return;
         }
         self.preview_runtime = PreviewRuntimeState::Installing;
@@ -2960,7 +2932,9 @@ impl ReviewView {
                 Ok(()) => view.probe_preview_runtime(cx),
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
-                    view.preview_runtime = PreviewRuntimeState::Missing;
+                    view.preview_runtime = PreviewRuntimeState::Blocked(
+                        shared_types::preview::PreviewUnavailable::GuestImage,
+                    );
                     cx.notify();
                 }
             },
@@ -3973,15 +3947,10 @@ impl Render for ReviewView {
                 tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
-                preview_block: self
-                    .linked
-                    .is_none()
-                    .then_some(copy::REVIEW_PREVIEW_UNLINKED)
-                    .or(self.preview_runtime.block()),
+                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
                 preview_hover: matches!(
                     self.preview_runtime,
-                    PreviewRuntimeState::Missing
-                        | PreviewRuntimeState::Installing
+                    PreviewRuntimeState::Installing
                         | PreviewRuntimeState::Blocked(_)
                         | PreviewRuntimeState::ProbeFailed
                 )

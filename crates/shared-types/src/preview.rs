@@ -645,15 +645,10 @@ pub enum PreviewUnavailable {
     Capacity,
     Session,
     Workspace,
+    #[serde(rename = "guest")]
     GuestRuntime,
     GuestCommand,
-    Precondition(PreviewPrecondition),
     Storage,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PreviewPrecondition {
     Kvm,
     UserNamespaces,
     AppArmor,
@@ -664,6 +659,12 @@ pub enum PreviewPrecondition {
     Sidecars,
     Isolation,
     Hypervisor,
+}
+
+impl PreviewUnavailable {
+    pub fn is_image(self) -> bool {
+        matches!(self, Self::GuestImage | Self::GuestImageInvalid)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

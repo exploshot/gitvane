@@ -283,17 +283,24 @@ fn issue_footer_dispatches_open_in_app_and_loading_has_no_actions() {
 
 #[test]
 fn preview_footer_dispatches_install_and_disables_it_while_installing() {
-    let log = Rc::new(RefCell::new(Vec::new()));
-    let clicked = Rc::clone(&log);
-    exercise(
-        Box::new(move |_, _| {
-            let callback = primary(&clicked, REVIEW_PREVIEW_INSTALL_ID);
-            molecules::preview_runtime_hovercard(PreviewRuntimeState::Missing, callback)
+    for reason in [
+        shared_types::preview::PreviewUnavailable::GuestImage,
+        shared_types::preview::PreviewUnavailable::GuestImageInvalid,
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let clicked = Rc::clone(&log);
+        exercise(
+            Box::new(move |_, _| {
+                molecules::preview_runtime_hovercard(
+                    PreviewRuntimeState::Blocked(reason),
+                    primary(&clicked, REVIEW_PREVIEW_INSTALL_ID),
+                )
                 .into_any_element()
-        }),
-        &[REVIEW_PREVIEW_INSTALL_ID],
-        log,
-    );
+            }),
+            &[REVIEW_PREVIEW_INSTALL_ID],
+            log,
+        );
+    }
     let mut cx = TestAppContext::single();
     cx.update(gpui_component::init);
     let clicked = Rc::new(RefCell::new(Vec::new()));
@@ -313,7 +320,7 @@ fn preview_footer_dispatches_install_and_disables_it_while_installing() {
     exercise(
         Box::new(|_, _| {
             molecules::preview_runtime_hovercard(
-                PreviewRuntimeState::Blocked(shared_types::preview::PreviewPrecondition::Sidecars),
+                PreviewRuntimeState::Blocked(shared_types::preview::PreviewUnavailable::Sidecars),
                 |_, _, _| {},
             )
             .into_any_element()

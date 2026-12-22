@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewPrecondition,
-    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
+    PreviewCommand, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewSession,
+    PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
@@ -58,7 +58,6 @@ pub struct PreviewPanelView {
 enum PreviewBody {
     Opening,
     Unavailable(PreviewUnavailable),
-    Preflight(Vec<PreviewPrecondition>),
     Open(Box<PreviewReviewState>),
 }
 
@@ -75,23 +74,17 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Workspace => copy::PREVIEW_UNAVAILABLE_WORKSPACE,
         PreviewUnavailable::GuestRuntime => copy::PREVIEW_UNAVAILABLE_GUEST_RUNTIME,
         PreviewUnavailable::GuestCommand => copy::PREVIEW_UNAVAILABLE_GUEST_COMMAND,
-        PreviewUnavailable::Precondition(reason) => precondition_line(reason),
         PreviewUnavailable::Storage => copy::PREVIEW_UNAVAILABLE_STORAGE,
-    }
-}
-
-pub fn precondition_line(reason: PreviewPrecondition) -> &'static str {
-    match reason {
-        PreviewPrecondition::Kvm => copy::PREVIEW_PREFLIGHT_KVM,
-        PreviewPrecondition::UserNamespaces => copy::PREVIEW_PREFLIGHT_USERNS,
-        PreviewPrecondition::AppArmor => copy::PREVIEW_PREFLIGHT_APPARMOR,
-        PreviewPrecondition::Entitlement => copy::PREVIEW_PREFLIGHT_ENTITLEMENT,
-        PreviewPrecondition::ScratchDisk => copy::PREVIEW_PREFLIGHT_SCRATCH,
-        PreviewPrecondition::GuestImage => copy::PREVIEW_PREFLIGHT_IMAGE,
-        PreviewPrecondition::GuestImageInvalid => copy::PREVIEW_PREFLIGHT_IMAGE_INVALID,
-        PreviewPrecondition::Sidecars => copy::PREVIEW_PREFLIGHT_SIDECARS,
-        PreviewPrecondition::Isolation => copy::PREVIEW_PREFLIGHT_ISOLATION,
-        PreviewPrecondition::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
+        PreviewUnavailable::Kvm => copy::PREVIEW_PREFLIGHT_KVM,
+        PreviewUnavailable::UserNamespaces => copy::PREVIEW_PREFLIGHT_USERNS,
+        PreviewUnavailable::AppArmor => copy::PREVIEW_PREFLIGHT_APPARMOR,
+        PreviewUnavailable::Entitlement => copy::PREVIEW_PREFLIGHT_ENTITLEMENT,
+        PreviewUnavailable::ScratchDisk => copy::PREVIEW_PREFLIGHT_SCRATCH,
+        PreviewUnavailable::GuestImage => copy::PREVIEW_PREFLIGHT_IMAGE,
+        PreviewUnavailable::GuestImageInvalid => copy::PREVIEW_PREFLIGHT_IMAGE_INVALID,
+        PreviewUnavailable::Sidecars => copy::PREVIEW_PREFLIGHT_SIDECARS,
+        PreviewUnavailable::Isolation => copy::PREVIEW_PREFLIGHT_ISOLATION,
+        PreviewUnavailable::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
     }
 }
 
@@ -271,7 +264,6 @@ impl PreviewModel {
         self.body = Some(match opened {
             PreviewReview::Opened(opened) => PreviewBody::Open(opened),
             PreviewReview::Unavailable(reason) => PreviewBody::Unavailable(reason),
-            PreviewReview::Preflight(reasons) => PreviewBody::Preflight(reasons),
         });
     }
 
@@ -288,7 +280,7 @@ impl PreviewModel {
     fn opened(&self) -> Option<&PreviewReviewState> {
         match self.body.as_ref()? {
             PreviewBody::Open(opened) => Some(opened),
-            PreviewBody::Opening | PreviewBody::Unavailable(_) | PreviewBody::Preflight(_) => None,
+            PreviewBody::Opening | PreviewBody::Unavailable(_) => None,
         }
     }
 
@@ -343,26 +335,18 @@ impl PreviewModel {
         self.sequence == sequence
     }
 
-    pub fn unavailable_message(&self) -> Option<String> {
-        if let PreviewBody::Preflight(reasons) = self.body.as_ref()? {
-            return Some(
-                reasons
-                    .iter()
-                    .map(|reason| precondition_line(*reason))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-        }
-        let line = match self.body.as_ref()? {
+    pub fn unavailable_message(&self) -> Option<&'static str> {
+        match self.body.as_ref()? {
             PreviewBody::Unavailable(reason) => Some(unavailable_line(*reason)),
             PreviewBody::Open(opened) => match &opened.session {
                 PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
                 PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
-                PreviewSessionOutcome::Absent => None,
+                PreviewSessionOutcome::Absent => {
+                    opened.preconditions.first().copied().map(unavailable_line)
+                }
             },
-            PreviewBody::Opening | PreviewBody::Preflight(_) => None,
-        };
-        line.map(str::to_owned)
+            PreviewBody::Opening => None,
+        }
     }
 
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {
@@ -402,8 +386,10 @@ impl PreviewModel {
                     format!("{}{}{seeded}", copy::PREVIEW_REQUIREMENTS_PREFIX, requirement.name)
                 }));
                 if approved(settings) {
-                    view.can_start =
-                        !self.busy && launchable(settings) && startable(&opened.session);
+                    view.can_start = !self.busy
+                        && launchable(settings)
+                        && startable(&opened.session)
+                        && opened.preconditions.iter().all(|reason| reason.is_image());
                     if !launchable(settings) {
                         view.notice = Some(copy::PREVIEW_BROWSER_REQUIRED);
                     }
@@ -413,6 +399,8 @@ impl PreviewModel {
                 }
             }
         }
+        view.commands
+            .extend(opened.preconditions.iter().copied().map(unavailable_line).map(str::to_owned));
         view.can_stop = !self.busy && stoppable(&opened.session).is_some();
         match &opened.session {
             PreviewSessionOutcome::Session(session) => {

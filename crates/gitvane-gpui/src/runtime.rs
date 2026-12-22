@@ -2158,7 +2158,7 @@ impl RepositoryRuntime {
 
     pub fn preview_preflight(
         &self,
-    ) -> RuntimeFuture<Vec<shared_types::preview::PreviewPrecondition>> {
+    ) -> RuntimeFuture<Vec<shared_types::preview::PreviewUnavailable>> {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(

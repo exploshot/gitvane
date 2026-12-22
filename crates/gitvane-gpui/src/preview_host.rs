@@ -14,7 +14,6 @@ use workspace_runtime::preview::{PreviewReview, PreviewService};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
-const PREVIEW_PROBE_OPERATION: &str = "preview_guest_probe";
 const PREVIEW_STOP_OPERATION: &str = "preview_stop";
 const PREVIEW_SESSION_OPERATION: &str = "preview_session";
 
@@ -90,8 +89,8 @@ pub async fn fetch_guest_layer(directory: &Path, name: &str) -> Result<()> {
 
 pub async fn preflight(
     service: Arc<PreviewService>,
-) -> Result<Vec<shared_types::preview::PreviewPrecondition>> {
-    run_blocking(PREVIEW_PROBE_OPERATION, move || service.preflight()).await
+) -> Result<Vec<shared_types::preview::PreviewUnavailable>> {
+    service.preflight().await
 }
 
 pub async fn open(

@@ -22,17 +22,18 @@ pub fn preview_runtime_hovercard(
     let body = v_flex().child(
         div().text_color(rgb(palette.text_secondary)).child(copy::REVIEW_PREVIEW_CARD_PURPOSE),
     );
-    let action = matches!(state, PreviewRuntimeState::Missing | PreviewRuntimeState::Installing)
-        .then(|| {
-            let installing = state == PreviewRuntimeState::Installing;
-            let label = if installing {
-                copy::REVIEW_PREVIEW_RUNTIME_INSTALLING
-            } else {
-                copy::REVIEW_PREVIEW_INSTALL
-            };
-            (REVIEW_PREVIEW_INSTALL_ID, label, press_if(!installing, on_install))
-        });
-    let body = if matches!(state, PreviewRuntimeState::Missing | PreviewRuntimeState::Installing) {
+    let installable = matches!(state, PreviewRuntimeState::Installing)
+        || matches!(state, PreviewRuntimeState::Blocked(reason) if reason.is_image());
+    let action = installable.then(|| {
+        let installing = state == PreviewRuntimeState::Installing;
+        let label = if installing {
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING
+        } else {
+            copy::REVIEW_PREVIEW_INSTALL
+        };
+        (REVIEW_PREVIEW_INSTALL_ID, label, press_if(!installing, on_install))
+    });
+    let body = if installable {
         body.child(
             layout::row(layout::COMPACT)
                 .child(muted_text(copy::REVIEW_PREVIEW_CARD_MISSING_LABEL))

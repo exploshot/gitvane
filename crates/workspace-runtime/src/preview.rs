@@ -11,14 +11,14 @@ pub use agents::microvm::preview::{
     UnavailablePreviewLauncher,
 };
 use serde::Serialize;
-use shared_errors::{Error, MicroVmSessionId, Result};
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
     PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewFailure, PreviewIdentity,
-    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewPrecondition,
-    PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewSession, PreviewSessionOutcome, PreviewSettings,
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
@@ -27,7 +27,7 @@ use store::{LocalDirectoryPath, RecordId, SqlStore};
 
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
-use crate::preview_preflight::{PreviewHostPaths, PreviewPreflightHost, preview_preflight};
+use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::repository_scope::RepositoryScope;
 
 const INVALID_REQUEST: &str = "invalid preview request";
@@ -42,19 +42,44 @@ pub trait PreviewClock: Send + Sync {
     fn now(&self) -> Instant;
 }
 
-type PreviewLauncherResolver = dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync;
-
 struct ReloadingPreviewLauncher {
-    resolve: Arc<PreviewLauncherResolver>,
+    paths: PreviewHostPaths,
+}
+
+impl ReloadingPreviewLauncher {
+    fn resolve(&self) -> Result<Arc<dyn PreviewGuestLauncher>> {
+        let resources = self.paths.resources.as_deref().ok_or(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        })?;
+        let bundle =
+            crate::agent_run_microvm::MicroVmBundle::locate(resources, &self.paths.app_data)?;
+        Ok(Arc::new(bundle.replaceable_preview_launcher()))
+    }
 }
 
 impl PreviewGuestLauncher for ReloadingPreviewLauncher {
-    fn managed_image(&self, toolchain: &str) -> Result<Option<String>> {
-        (self.resolve)()?.managed_image(toolchain)
+    fn preflight(&self) -> Result<Vec<PreviewUnavailable>> {
+        let mut failures = preview_preflight(&self.paths);
+        if let Err(error) = crate::agent_run_microvm::check_preview_image(&self.paths.app_data) {
+            failures.insert(
+                0,
+                match error {
+                    Error::MicroVmRefused {
+                        reason:
+                            MicroVmRefusal::MissingGuestImage
+                            | MicroVmRefusal::GuestLayerUnavailable,
+                        ..
+                    } => PreviewUnavailable::GuestImage,
+                    _ => PreviewUnavailable::GuestImageInvalid,
+                },
+            );
+        }
+        Ok(failures)
     }
 
     fn managed_images(&self) -> Result<BTreeMap<&'static str, String>> {
-        (self.resolve)()?.managed_images()
+        self.resolve()?.managed_images()
     }
 
     fn launch(
@@ -62,7 +87,7 @@ impl PreviewGuestLauncher for ReloadingPreviewLauncher {
         request: PreviewLaunchRequest<'_>,
         record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
     ) -> Result<Arc<dyn PreviewGuest>> {
-        (self.resolve)()?.launch(request, record)
+        self.resolve()?.launch(request, record)
     }
 }
 
@@ -204,7 +229,6 @@ pub struct PreviewService {
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
     guest_layers: Arc<dyn PreviewGuestLayers>,
-    host: Option<Arc<dyn PreviewPreflightHost + Send + Sync>>,
 }
 
 pub struct PreviewAdapterSource {
@@ -370,50 +394,18 @@ impl PreviewService {
         resource_dir: Option<&Path>,
         guest_layers: Arc<dyn PreviewGuestLayers>,
     ) -> Self {
-        let resource_dir = resource_dir.map(Path::to_path_buf);
-        let host = Arc::new(PreviewHostPaths {
-            app_data: app_data_dir.to_path_buf(),
-            resources: resource_dir.clone(),
+        let launcher = Arc::new(ReloadingPreviewLauncher {
+            paths: PreviewHostPaths {
+                app_data: app_data_dir.to_path_buf(),
+                resources: resource_dir.map(Path::to_path_buf),
+            },
         });
-        let launcher_data_dir = app_data_dir.to_path_buf();
-        let resolve: Arc<PreviewLauncherResolver> = Arc::new(move || {
-            let resource_dir = resource_dir.as_deref().ok_or(Error::MicroVmRefused {
-                stage: shared_errors::MicroVmStage::Artifact,
-                reason: shared_errors::MicroVmRefusal::MissingSidecar,
-            })?;
-            let bundle =
-                crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &launcher_data_dir)?;
-            Ok(Arc::new(bundle.replaceable_preview_launcher()))
-        });
-        let launcher: Arc<dyn PreviewGuestLauncher> =
-            Arc::new(ReloadingPreviewLauncher { resolve });
-        let mut service = Self::with_launcher_and_clock(
-            store,
-            launcher,
-            Arc::new(SystemPreviewClock),
-            guest_layers,
-        );
-        service.host = Some(host);
-        service
+        Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock), guest_layers)
     }
 
     async fn provision_guest_layers(&self, proposal: &PreviewProposal) -> Result<()> {
         let layers = crate::preview_guest_layers::required_layers(proposal)?;
         self.guest_layers.ensure(&layers).await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_launcher_resolver_for_test(
-        store: Arc<SqlStore>,
-        resolve: Arc<dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync>,
-        guest_layers: Arc<dyn PreviewGuestLayers>,
-    ) -> Self {
-        Self::with_launcher_and_clock(
-            store,
-            Arc::new(ReloadingPreviewLauncher { resolve }),
-            Arc::new(SystemPreviewClock),
-            guest_layers,
-        )
     }
 
     fn drain_recorded_residue_with(
@@ -787,7 +779,6 @@ impl PreviewService {
             repository_scope: None,
             scheduler: None,
             guest_layers: Arc::new(UnavailableGuestLayers),
-            host: None,
         }
     }
 
@@ -814,7 +805,6 @@ impl PreviewService {
             repository_scope: None,
             scheduler: None,
             guest_layers,
-            host: None,
         }
     }
 
@@ -835,20 +825,9 @@ impl PreviewService {
         Ok(digest)
     }
 
-    pub fn preflight(&self) -> Result<Vec<PreviewPrecondition>> {
-        let host = self.host.as_ref().ok_or(Error::MicroVmRefused {
-            stage: shared_errors::MicroVmStage::Preflight,
-            reason: shared_errors::MicroVmRefusal::RunnerUnavailable,
-        })?;
-        preview_preflight(host.as_ref())
-    }
-
-    pub fn with_preflight_host(
-        mut self,
-        host: Arc<dyn PreviewPreflightHost + Send + Sync>,
-    ) -> Self {
-        self.host = Some(host);
-        self
+    pub async fn preflight(&self) -> Result<Vec<PreviewUnavailable>> {
+        let launcher = Arc::clone(&self.launcher);
+        crate::blocking::run_blocking(PREVIEW_REPOSITORY_JOB, move || launcher.preflight()).await
     }
 
     pub async fn configuration_source(
@@ -861,14 +840,18 @@ impl PreviewService {
         if identity.validate().is_err() {
             return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision));
         }
-        let images = match self.launcher.managed_images() {
+        let launcher = Arc::clone(&self.launcher);
+        let images = match crate::blocking::run_blocking(PREVIEW_REPOSITORY_JOB, move || {
+            launcher.managed_images()
+        })
+        .await
+        {
             Ok(images) => images,
             Err(Error::MicroVmRefused {
-                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
-                ..
+                reason: MicroVmRefusal::GuestLayerUnavailable, ..
             }) => {
                 return Ok(PreviewConfigurationOutcome::Unavailable(
-                    PreviewUnavailable::Precondition(PreviewPrecondition::GuestImage),
+                    PreviewUnavailable::GuestImage,
                 ));
             }
             Err(error) => return Err(error),
@@ -926,33 +909,41 @@ impl PreviewService {
         pull_request_id: &str,
         revision: &str,
     ) -> Result<PreviewReview> {
-        let failures = self.preflight()?;
-        if !failures.is_empty() {
-            return Ok(PreviewReview::Preflight(failures));
-        }
         let identity = match self.resolve_identity(common, pull_request_id, revision).await {
             PreviewIdentityOutcome::Identity(identity) => identity,
             PreviewIdentityOutcome::Unavailable(reason) => {
                 return Ok(PreviewReview::Unavailable(reason));
             }
         };
-        if self.settings(identity.clone())?.is_none() {
-            match self.read_configuration(repository_path, &identity, false).await? {
-                PreviewConfigurationOutcome::Draft(draft) => {
+        let mut preconditions = match self.preflight().await {
+            Ok(preconditions) => preconditions,
+            Err(_) => vec![PreviewUnavailable::Isolation],
+        };
+        let mut settings = self.settings(identity.clone())?;
+        if settings.is_none() && !preconditions.iter().any(|reason| reason.is_image()) {
+            match self.read_configuration(repository_path, &identity, false).await {
+                Ok(PreviewConfigurationOutcome::Draft(draft)) => {
                     let draft = *draft;
                     self.save_proposals(identity.clone(), draft.layers, draft.context, None)?;
+                    settings = self.settings(identity.clone())?;
                 }
-                PreviewConfigurationOutcome::Rejected(_) => {
-                    return Ok(PreviewReview::Unavailable(PreviewUnavailable::Configuration));
+                Ok(PreviewConfigurationOutcome::Rejected(_)) => {
+                    preconditions.push(PreviewUnavailable::Configuration)
                 }
-                PreviewConfigurationOutcome::Unavailable(reason) => {
-                    return Ok(PreviewReview::Unavailable(reason));
-                }
+                Ok(PreviewConfigurationOutcome::Unavailable(reason)) => preconditions.push(reason),
+                Err(_) => preconditions.push(PreviewUnavailable::Storage),
             }
         }
-        let settings = self.settings(identity.clone())?;
-        let session = self.session(identity.clone())?;
-        Ok(PreviewReview::Opened(Box::new(PreviewReviewState { identity, settings, session })))
+        let session = match self.store.get_preview_session(identity.clone())? {
+            Some(session) => PreviewSessionOutcome::Session(session),
+            None => PreviewSessionOutcome::Absent,
+        };
+        Ok(PreviewReview::Opened(Box::new(PreviewReviewState {
+            identity,
+            settings,
+            session,
+            preconditions,
+        })))
     }
 
     pub fn authorize(
@@ -1091,6 +1082,13 @@ impl PreviewService {
     }
 
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
+        match self.session_inner(identity) {
+            Ok(outcome) => Ok(outcome),
+            Err(_) => Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)),
+        }
+    }
+
+    fn session_inner(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
                 Ok(Some(record))
@@ -1540,8 +1538,8 @@ impl PreviewService {
         {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::GuestCommand));
         }
-        if let Some(reason) = self.preflight()?.first() {
-            return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Precondition(*reason)));
+        if let Some(reason) = self.preflight().await?.iter().find(|reason| !reason.is_image()) {
+            return Ok(PreviewStartOutcome::Unavailable(*reason));
         }
         self.provision_guest_layers(&proposal).await?;
         let session = {
@@ -1742,10 +1740,7 @@ impl PreviewService {
         let launch_residue = matches!(&launch_result, Err(Error::MicroVmTeardown { .. }));
         let readiness_failed = matches!(
             &launch_result,
-            Err(Error::MicroVmRefused {
-                reason: shared_errors::MicroVmRefusal::PreviewNotReady,
-                ..
-            })
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::PreviewNotReady, .. })
         );
         let guest = match launch_result {
             Ok(guest) => guest,
@@ -2226,11 +2221,11 @@ pub struct PreviewReviewState {
     pub identity: PreviewIdentity,
     pub settings: Option<PreviewSettings>,
     pub session: PreviewSessionOutcome,
+    pub preconditions: Vec<PreviewUnavailable>,
 }
 
 #[derive(Debug, Clone)]
 pub enum PreviewReview {
     Opened(Box<PreviewReviewState>),
     Unavailable(PreviewUnavailable),
-    Preflight(Vec<PreviewPrecondition>),
 }

@@ -1264,27 +1264,6 @@ impl OwnedProcess {
     }
 }
 
-pub fn start_owned_process(
-    service: Arc<LeaseService>,
-    worktree: WorktreeHandle,
-    owner: &str,
-    task: &str,
-    timing: WorkerTiming,
-    launch: WorkerProcessLaunch,
-) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-    start_owned_process_with_start_check(
-        WorkerAdmission {
-            service,
-            worktree,
-            owner: owner.to_owned(),
-            task: task.to_owned(),
-            timing,
-        },
-        launch,
-        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
-    )
-}
-
 pub fn start_owned_process_with_start_check(
     admission: WorkerAdmission,
     launch: WorkerProcessLaunch,

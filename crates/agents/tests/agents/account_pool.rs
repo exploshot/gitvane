@@ -271,7 +271,12 @@ fn cooling_expires_at_the_stated_reset() {
         PoolAdmission::Queued
     );
     assert_eq!(
-        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        pool.snapshot()
+            .expect("pool snapshot")
+            .into_iter()
+            .find(|account| account.id == account_id(FIRST_ACCOUNT))
+            .expect("first account")
+            .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(RESET_MS).expect("reset")))
     );
     assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
@@ -427,7 +432,12 @@ fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
     .expect("signal");
     assert_eq!(pool.limited(&first, &package, &signal).expect("limited"), PoolAdmission::Queued);
     assert_eq!(
-        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        pool.snapshot()
+            .expect("pool snapshot")
+            .into_iter()
+            .find(|account| account.id == account_id(FIRST_ACCOUNT))
+            .expect("first account")
+            .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(distant_reset).expect("stated reset")))
     );
 }

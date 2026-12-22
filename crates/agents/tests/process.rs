@@ -2,9 +2,9 @@ use agents::{
     ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, DirectoryIdentity, GuestTask,
     LeaseError, LeaseResult, LeaseService, MAX_WORKER_PROCESS_STOP_WINDOW,
     MIN_WORKER_OUTPUT_UPDATES, OwnedProcess, SystemLeaseClock, WORKER_PROCESS_RUNTIME_OPERATION,
-    WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
-    WorkerTiming, WorktreeAuthority, WorktreeHandle, start_owned_contained_worker,
-    start_owned_process,
+    WorkerAdmission, WorkerOutputReceiver, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerStartChecks, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    start_owned_contained_worker, start_owned_process_with_start_check,
 };
 use rustix::io::Errno;
 use rustix::process::{
@@ -192,17 +192,20 @@ impl Fixture {
         input: Option<&str>,
         limits: WorkerProcessLimits,
     ) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-        start_owned_process(
-            self.service.clone(),
-            self.worktree(),
-            "fixture-owner",
-            "process-task",
-            WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        start_owned_process_with_start_check(
+            WorkerAdmission {
+                service: self.service.clone(),
+                worktree: self.worktree(),
+                owner: "fixture-owner".to_owned(),
+                task: "process-task".to_owned(),
+                timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+            },
             WorkerProcessLaunch {
                 profile: Arc::new(profile),
                 input: input.map(|value| WorkerTaskInput::try_from(value.to_owned()).unwrap()),
                 limits,
             },
+            WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
         )
     }
     fn start(
@@ -237,17 +240,20 @@ async fn cancellation_after_begin_mutation_before_process_spawn_never_starts_chi
     let service =
         Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("lease service"));
     let worktree = service.register_worktree(authority).expect("worktree");
-    let (process, _output) = start_owned_process(
-        Arc::clone(&service),
-        worktree,
-        "fixture-owner",
-        "before-child-spawn",
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+    let (process, _output) = start_owned_process_with_start_check(
+        WorkerAdmission {
+            service: Arc::clone(&service),
+            worktree,
+            owner: "fixture-owner".to_owned(),
+            task: "before-child-spawn".to_owned(),
+            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&format!(": > {LAUNCH_MARKER}"))),
             input: None,
             limits: limits(),
         },
+        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
     )
     .expect("process");
     tokio::time::timeout(WAIT, tokio::task::spawn_blocking(move || observed.recv_timeout(WAIT)))
@@ -441,17 +447,20 @@ async fn persistent_reap_error_quarantines_and_completes_after_bounded_probes() 
     });
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let worktree = service.register_worktree(authority.clone()).unwrap();
-    let (process, mut output) = start_owned_process(
-        service.clone(),
-        worktree,
-        "fixture-owner",
-        "process-task",
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+    let (process, mut output) = start_owned_process_with_start_check(
+        WorkerAdmission {
+            service: service.clone(),
+            worktree,
+            owner: "fixture-owner".to_owned(),
+            task: "process-task".to_owned(),
+            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        },
         WorkerProcessLaunch {
             profile: Arc::new(shell("echo \"$$\"; exec sleep 60")),
             input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: WorkerProcessLimits { drain_deadline: SHORT_DRAIN, ..limits() },
         },
+        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
     )
     .unwrap();
     let (ids, _) = first_line(&mut output).await;
@@ -570,17 +579,20 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
         "echo $$; while [ ! -e {PANIC_RELEASE} ]; do sleep {PANIC_POLL_SECONDS}; done; \
          touch {PANIC_TRIGGER}; exec sleep 60"
     );
-    let (process, mut output) = start_owned_process(
-        service.clone(),
-        worktree,
-        "fixture-owner",
-        "process-task",
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+    let (process, mut output) = start_owned_process_with_start_check(
+        WorkerAdmission {
+            service: service.clone(),
+            worktree,
+            owner: "fixture-owner".to_owned(),
+            task: "process-task".to_owned(),
+            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&script)),
             input: Some(WorkerTaskInput::try_from(INPUT.to_owned()).unwrap()),
             limits: limits(),
         },
+        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
     )
     .unwrap();
     let snapshot = service.snapshot().unwrap();
@@ -673,17 +685,20 @@ async fn worktree_symlink_swap_during_launch_uses_pinned_directory() {
     });
     let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service.register_worktree(authority).unwrap();
-    let (process, mut output) = start_owned_process(
-        service.clone(),
-        handle,
-        "fixture-owner",
-        "symlink-swap-task",
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+    let (process, mut output) = start_owned_process_with_start_check(
+        WorkerAdmission {
+            service: service.clone(),
+            worktree: handle,
+            owner: "fixture-owner".to_owned(),
+            task: "symlink-swap-task".to_owned(),
+            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
+        },
         WorkerProcessLaunch {
             profile: Arc::new(shell(&format!("pwd -P; : > {LAUNCH_MARKER}"))),
             input: None,
             limits: limits(),
         },
+        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
     )
     .unwrap();
     entered.recv_timeout(WAIT).unwrap();

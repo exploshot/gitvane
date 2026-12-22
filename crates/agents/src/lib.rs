@@ -44,8 +44,7 @@ pub use process::{
     WORKER_PROCESS_WAIT_OPERATION, WorkerAdmission, WorkerOutputReceiver, WorkerProcessLaunch,
     WorkerProcessLimits, WorkerProcessProfile, current_process_identity_json,
     process_identity_live_json, start_owned_contained_worker,
-    start_owned_contained_worker_with_start_check, start_owned_process,
-    start_owned_process_with_start_check,
+    start_owned_contained_worker_with_start_check, start_owned_process_with_start_check,
 };
 mod vendor_auth_probe;
 pub use model_lanes::checked_profile_directory;

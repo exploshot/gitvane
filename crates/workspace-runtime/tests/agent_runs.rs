@@ -2981,8 +2981,22 @@ async fn rate_limit_fallback_lease_relaunches_the_same_run() {
     assert_eq!(completed.attempt.value(), started.attempt.value() + LIMIT_RETRY_ATTEMPTS);
     let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
     let second = AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("second account");
-    let first_cooled = pool.cooling_until(&first).expect("first cooling").is_some();
-    let second_cooled = pool.cooling_until(&second).expect("second cooling").is_some();
+    let first_cooled = pool
+        .snapshot()
+        .expect("pool snapshot")
+        .into_iter()
+        .find(|account| account.id == first)
+        .expect("first account")
+        .cooling
+        .is_some();
+    let second_cooled = pool
+        .snapshot()
+        .expect("pool snapshot")
+        .into_iter()
+        .find(|account| account.id == second)
+        .expect("second account")
+        .cooling
+        .is_some();
     assert_ne!(first_cooled, second_cooled);
 }
 

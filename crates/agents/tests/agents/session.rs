@@ -5524,13 +5524,6 @@ async fn live_bundle_memory_probe(
         Ok::<_, Box<dyn std::error::Error>>((descriptor, result))
     }
     .await;
-    if measured.is_err()
-        && let Ok(Some(console)) = session.console_tail_for_test()
-    {
-        for line in String::from_utf8_lossy(&console).lines() {
-            eprintln!("GUEST_CONSOLE:{line}");
-        }
-    }
     let stopped = session.stop(STOP_GRACE).await?;
     assert!(stopped.guest_stopped);
     let (descriptor, result) = measured?;
@@ -5882,7 +5875,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     assert_eq!(result["direct_external"], "refused");
     assert_eq!(result["direct_lan"], "refused");
     let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
-    let mut run_events = handle.take_micro_vm_events().expect("run events");
+    let mut run_events = handle.take_output().await.expect("run events");
     drop(task_stream);
     handle.stop_micro_vm().await.expect("native stop");
     let mut decisions = Vec::new();
@@ -5890,19 +5883,24 @@ print(json.dumps(results, sort_keys=True), flush=True)
         let event = tokio::time::timeout(PROBE_RUNTIME, run_events.recv())
             .await
             .expect("event deadline")
+            .expect("event read")
             .expect("run event");
-        if matches!(event, SessionEvent::Exited { .. }) {
+        if matches!(event, RunnerOutputFrame::Terminal(_)) {
             break;
         }
-        if matches!(event, SessionEvent::EgressAllowed { .. } | SessionEvent::EgressDenied { .. }) {
-            decisions.push(event);
+        if let RunnerOutputFrame::Control(
+            decision @ (agents::RunnerControlFrame::EgressAllowed { .. }
+            | agents::RunnerControlFrame::EgressDenied { .. }),
+        ) = event
+        {
+            decisions.push(decision);
         }
     }
     assert_eq!(decisions.len(), EXPECTED_DECISIONS);
-    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { host, .. } if host.as_str() == MODEL_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressAllowed { host, .. } if host.as_str() == PACKAGE_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. } if host.as_str() == EXTERNAL_HOST)));
-    assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == MODEL_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == PACKAGE_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressDenied { host, reason: EgressDenyReason::HostNotAllowed, .. } if host.as_str() == EXTERNAL_HOST)));
+    assert!(decisions.iter().any(|event| matches!(event, agents::RunnerControlFrame::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6017,7 +6015,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     assert_eq!(result["rebind"], 1);
     assert_eq!(calls.load(Ordering::Acquire), 2);
     let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
-    let mut run_events = handle.take_micro_vm_events().expect("run events");
+    let mut run_events = handle.take_output().await.expect("run events");
     drop(task_stream);
     handle.stop_micro_vm().await.expect("native stop");
     let mut decisions = Vec::new();
@@ -6025,20 +6023,25 @@ print(json.dumps(results, sort_keys=True), flush=True)
         let event = tokio::time::timeout(PROBE_RUNTIME, run_events.recv())
             .await
             .expect("event deadline")
+            .expect("event read")
             .expect("run event");
-        if matches!(event, SessionEvent::Exited { .. }) {
+        if matches!(event, RunnerOutputFrame::Terminal(_)) {
             break;
         }
-        if matches!(event, SessionEvent::EgressAllowed { .. } | SessionEvent::EgressDenied { .. }) {
-            decisions.push(event);
+        if let RunnerOutputFrame::Control(
+            decision @ (agents::RunnerControlFrame::EgressAllowed { .. }
+            | agents::RunnerControlFrame::EgressDenied { .. }),
+        ) = event
+        {
+            decisions.push(decision);
         }
     }
     assert_eq!(decisions.len(), EXPECTED_DECISIONS);
     assert!(decisions.iter().any(|event| matches!(event,
-        SessionEvent::EgressAllowed { host, .. } if host.as_str() == STABLE_HOST
+        agents::RunnerControlFrame::EgressAllowed { host, .. } if host.as_str() == STABLE_HOST
     )));
     assert!(decisions.iter().any(|event| matches!(event,
-        SessionEvent::EgressDenied {
+        agents::RunnerControlFrame::EgressDenied {
             host,
             reason: EgressDenyReason::AddressForbidden,
             ..

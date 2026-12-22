@@ -10,6 +10,7 @@ use providers::contract::{
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     time::{Clock, SleepFuture, Sleeper},
 };
+use providers::provider_issues::issue_rows;
 use providers::transport::{
     ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
     MAX_GITHUB_CONCURRENT_REQUESTS, ResponseFuture, TransportResult,
@@ -226,6 +227,25 @@ async fn a_reopened_github_file_page_reuses_its_conditional_response() {
 
     assert_eq!(first.items, reopened.items);
     assert_eq!(transport.header_count(0, IF_NONE_MATCH), 0);
+    assert_eq!(transport.header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn reopened_issue_comments_reuse_their_conditional_response() {
+    let scope = github_scope("cached-issue-rows");
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, "[{\"id\":1}]", &[("etag", ETAG)]),
+        not_modified(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let segments = ["repos", "owner", "repository", "issues", "59", "comments"];
+    let first = issue_rows(&api, &segments).await.unwrap();
+    let reopened = issue_rows(&api, &segments).await.unwrap();
+
+    assert!(!first.items.is_empty());
+    assert_eq!(first.items, reopened.items);
+    assert!(reopened.complete);
     assert_eq!(transport.header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
     transport.assert_exhausted(2);
 }

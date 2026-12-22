@@ -1127,7 +1127,7 @@ impl AppShell {
             jobs,
             messages,
             Some(copy::JOB_LOADING_LOCAL_PRS),
-            JobTracking::finished(),
+            JobTracking::routine(),
             work,
             cx,
             move |shell, outcome, cx| {
@@ -1803,7 +1803,7 @@ impl AppShell {
             jobs,
             self.messages.clone(),
             Some(copy::JOB_LOADING_ACCOUNTS),
-            JobTracking::finished(),
+            JobTracking::routine(),
             accounts,
             cx,
             |this, outcome, cx| {

@@ -91,7 +91,7 @@ impl RepositoryView {
         };
         let loading =
             self.runtime.open_local_review(self.path.clone(), LocalPullRequestId::new(id));
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_LOCAL_REVIEW,
             loading,
             cx,

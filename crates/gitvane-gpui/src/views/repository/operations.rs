@@ -52,7 +52,7 @@ impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
         self.load_recoveries(cx);
         let loading = self.runtime.integration_sessions(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(sessions) => {
                     view.operations.sessions = sessions;
@@ -64,7 +64,7 @@ impl RepositoryView {
 
     fn load_recoveries(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.rebase_recoveries(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(recoveries) => {
                     view.operations.recoveries = recoveries;
@@ -279,7 +279,7 @@ impl RepositoryView {
         };
         self.history_reorder.checking();
         let loading = self.runtime.history_reorder_preflight(self.path.clone(), branch);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_CHECKING_HISTORY_REORDER,
             loading,
             cx,

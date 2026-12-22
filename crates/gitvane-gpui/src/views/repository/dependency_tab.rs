@@ -41,7 +41,7 @@ impl RepositoryView {
         let load = self.history_deps_mut().begin_inventory();
         let generation = load.generation;
         let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
             reading,
             cx,

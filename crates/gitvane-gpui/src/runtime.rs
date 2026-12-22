@@ -3811,8 +3811,7 @@ impl RepositoryRuntime {
                 None => None,
             };
             index_ready::read_indexed(
-                session.index_progress(),
-                &path,
+                index_ready::IndexSignal::of(&session, &path),
                 || async {
                     session
                         .load(
@@ -3838,8 +3837,8 @@ impl RepositoryRuntime {
     ) -> ReadFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
-            let mut wake = index_ready::IndexWake::new(session.index_progress(), &path)?;
-            let mut idle_waits = 0;
+            let signal = index_ready::IndexSignal::of(&session, &path);
+            let mut wake = index_ready::IndexWake::new(signal, &path)?;
             loop {
                 wake.mark();
                 let insights = session
@@ -3847,12 +3846,10 @@ impl RepositoryRuntime {
                     .await
                     .and_then(|output| output.into_message_insights())?;
                 if insights.availability != shared_types::MessageAvailability::Indexing
-                    || idle_waits >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                    || !wake.wait(crate::theme::MESSAGE_INSIGHTS_IDLE_LIMIT).await?
                 {
                     return Ok(insights);
                 }
-                let woken = wake.wait(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
-                idle_waits = if woken { 0 } else { idle_waits + 1 };
             }
         })
     }
@@ -4316,8 +4313,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         index_ready::subscribed(&self.handle, async move {
             index_ready::read_indexed(
-                session.index_progress(),
-                &path,
+                index_ready::IndexSignal::of(&session, &path),
                 || async {
                     let operation = ReadOperation::CommitIndexStatus {
                         seed_filter: seed_filter.clone(),

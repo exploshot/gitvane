@@ -293,7 +293,7 @@ impl RepositoryView {
         apply: fn(&mut ManagementModel, T),
         cx: &mut Context<Self>,
     ) {
-        self.spawn_tracked(job, reading, cx, move |view, outcome, cx| match outcome {
+        self.spawn_loading(job, reading, cx, move |view, outcome, cx| match outcome {
             Ok(value) => apply(&mut view.management, value),
             Err(error) => view.report_operation_error(failure, &error, cx),
         });

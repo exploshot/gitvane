@@ -603,22 +603,25 @@ impl GithubAdapter {
             &self.client,
             &borrow_path(&[issue_path, &[GITHUB_COMMENTS_SEGMENT.to_owned()]].concat()),
         )
-        .await?
-        .iter()
-        .map(crate::provider_issues::github_comment)
-        .collect::<Result<Vec<_>>>()?;
-        let mut linked_issues = Vec::new();
-        let mut linked_pull_requests = Vec::new();
-        for event in crate::provider_issues::issue_rows(
+        .await?;
+        let timeline = crate::provider_issues::issue_rows(
             &self.client,
             &borrow_path(&[issue_path, &[GITHUB_TIMELINE_SEGMENT.to_owned()]].concat()),
         )
-        .await?
-        {
+        .await?;
+        let complete = comments.complete && timeline.complete;
+        let comments = comments
+            .items
+            .iter()
+            .map(crate::provider_issues::github_comment)
+            .collect::<Result<Vec<_>>>()?;
+        let mut linked_issues = Vec::new();
+        let mut linked_pull_requests = Vec::new();
+        for event in &timeline.items {
             if let Some(relation) =
-                crate::provider_issues::github_reference(&event, self.scope().instance())?
+                crate::provider_issues::github_reference(event, self.scope().instance())?
             {
-                if crate::provider_issues::github_reference_is_pull(&event)? {
+                if crate::provider_issues::github_reference_is_pull(event)? {
                     linked_pull_requests.push(relation);
                 } else {
                     linked_issues.push(relation);
@@ -630,6 +633,7 @@ impl GithubAdapter {
             comments,
             linked_issues,
             linked_pull_requests,
+            complete,
         );
         Ok(issue)
     }
@@ -2042,6 +2046,10 @@ fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
         head_ref: wire::ref_name_field(head, "ref")?,
         head_oid: wire::commit_oid_field(head, "sha")?,
     })
+}
+
+pub(crate) fn check_changed_file(value: &Value) -> Result<()> {
+    parse_changed_file(value).map(|_| ())
 }
 
 pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {

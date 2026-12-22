@@ -8,7 +8,6 @@ use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus}
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use sha1::{Digest, Sha1};
@@ -16,12 +15,11 @@ use sha2::Sha256;
 
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output_cancellable, select_repository_location,
+    worktree_git_command,
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
 use crate::scan_checkpoint::with_deadline;
 
-const GIT_PROGRAM: &str = "git";
-pub(crate) const FSMONITOR_DISABLED_ARGS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 const STATUS_CLI_ARGS: [&str; 4] = ["status", "--porcelain=v2", "-z", "--renames"];
 const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
 pub const STATUS_RUN_DEADLINE: Duration = Duration::from_secs(60);
@@ -524,10 +522,10 @@ fn cli_status_entries(
     untracked_mode: &UntrackedFilesMode,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
     command.arg(NO_OPTIONAL_LOCKS);
-    command.args(FSMONITOR_DISABLED_ARGS).args(STATUS_CLI_ARGS).arg(match untracked_mode {
+    command.args(STATUS_CLI_ARGS).arg(match untracked_mode {
         UntrackedFilesMode::No => "--untracked-files=no",
         UntrackedFilesMode::Normal => "--untracked-files=normal",
         UntrackedFilesMode::All => "--untracked-files=all",

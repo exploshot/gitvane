@@ -27,20 +27,25 @@ const GITLAB_RELATES_TO: &str = "relates_to";
 const GITLAB_RELATED_MERGE_REQUEST: &str = "related_merge_request";
 const MAX_ISSUE_DETAIL_PAGES: usize = 20;
 
-pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<Vec<Value>> {
+pub struct IssueRows {
+    pub items: Vec<Value>,
+    pub complete: bool,
+}
+
+pub async fn issue_rows(client: &ApiClient, path: &[&str]) -> Result<IssueRows> {
     let query = [("per_page", DEFAULT_PAGE_SIZE.to_string())];
     let mut cursor = PageCursor::First;
-    let mut rows = Vec::new();
+    let mut items = Vec::new();
     for _ in 0..MAX_ISSUE_DETAIL_PAGES {
-        let page = client.page(path, &query, cursor).await?;
+        let page = client.detail_page(path, &query, cursor).await?;
         let next = page.cursor();
-        rows.extend(page.items);
+        items.extend(page.items);
         match next {
             Some(next) => cursor = next,
-            None => return Ok(rows),
+            None => return Ok(IssueRows { items, complete: true }),
         }
     }
-    Err(wire::rejected("issue detail pages"))
+    Ok(IssueRows { items, complete: false })
 }
 
 pub fn attach_details(
@@ -48,14 +53,17 @@ pub fn attach_details(
     comments: Vec<IssueComment>,
     linked_issues: Vec<IssueRelation>,
     linked_pull_requests: Vec<IssueRelation>,
+    complete: bool,
 ) {
+    let comments =
+        if complete { complete_comments(issue.comment_count, comments) } else { Some(comments) };
     issue.details = Some(IssueDetails {
         jira: None,
         description: issue.description.clone(),
-        comments: complete_comments(issue.comment_count, comments),
+        partial: !complete || comments.is_none(),
+        comments,
         linked_issues: Some(linked_issues),
         linked_pull_requests: Some(linked_pull_requests),
-        partial: false,
     });
 }
 

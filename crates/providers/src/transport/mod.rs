@@ -100,15 +100,15 @@ pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
 const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
-const MAX_CACHED_GITHUB_FILE_PAGE_BYTES: usize = 2 * 1024 * 1024;
-const POISONED_FILE_PAGE_CACHE: &str = "provider file page cache is unavailable";
+const MAX_CACHED_PAGE_BYTES: usize = 2 * 1024 * 1024;
+const POISONED_PAGE_CACHE: &str = "provider page cache is unavailable";
 const GITHUB_PERMIT_CLOSED: &str = "provider request concurrency limiter is closed";
 const POISONED_GITHUB_LIMITERS: &str = "provider request concurrency limiters are unavailable";
 const VALIDATOR_ON_CONTINUED_PAGE: &str =
     "a conditional validator applies only to the first provider page";
 const UNAVAILABLE_CONDITIONAL_ENDPOINT: &str =
     "the provider endpoint answered a conditional request as unavailable";
-const STALE_FILE_PAGE: &str = "provider returned an unchanged file page without a cached response";
+const STALE_PAGE: &str = "provider returned an unchanged page without a cached response";
 const INVALID_API_ROUTE: &str = "provider request is outside the configured API origin";
 const PATH_PLACEHOLDER: &str = "{value}";
 const CODE_SEARCH_SEGMENT: &str = "code";
@@ -946,12 +946,12 @@ pub struct ApiClient {
     credential_source: CredentialSource,
     caller: SpendCaller,
     github_requests: Arc<Semaphore>,
-    file_pages: Mutex<BoundedFifoMap<CachedFilePage>>,
+    revalidated_pages: Mutex<BoundedFifoMap<CachedPage>>,
     list_pages: ListPageCache,
 }
 
 #[derive(Clone)]
-struct CachedFilePage {
+struct CachedPage {
     validator: CachedValidator,
     response: HttpResponse,
 }
@@ -990,7 +990,7 @@ impl ApiClient {
             credential_source: CredentialSource::Supplied,
             caller,
             github_requests,
-            file_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
+            revalidated_pages: Mutex::new(BoundedFifoMap::new(MAX_CACHED_GITHUB_FILE_PAGES)?),
             list_pages: ListPageCache::new()?,
         })
     }
@@ -1069,7 +1069,9 @@ impl ApiClient {
         let sweep = cursor.take_sweep();
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if validator.is_none() && self.is_github_file_route(segments) {
-            let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
+            let page = self
+                .revalidated_page(&endpoint, &url, visited_pages, crate::github::check_changed_file)
+                .await?;
             return Ok(ConditionalFetch::Fresh { value: page, validator: None, server_at: None });
         }
         let key = RequestKey::for_url(&url)?;
@@ -1520,7 +1522,9 @@ impl ApiClient {
         let sweep = cursor.take_sweep();
         let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
         if self.is_github_file_route(segments) {
-            return self.github_file_page(&endpoint, &url, visited_pages).await;
+            return self
+                .revalidated_page(&endpoint, &url, visited_pages, crate::github::check_changed_file)
+                .await;
         }
         let response = self.request(Method::GET, url.clone(), None).await?;
         let mut page = self.page_from_response(&endpoint, &url, &response, None, visited_pages)?;
@@ -1539,6 +1543,16 @@ impl ApiClient {
         Ok(page)
     }
 
+    pub(crate) async fn detail_page(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+        cursor: PageCursor,
+    ) -> Result<Page<Value>> {
+        let (endpoint, url, visited_pages) = self.page_url(segments, query, cursor, None)?;
+        self.revalidated_page(&endpoint, &url, visited_pages, |_| Ok(())).await
+    }
+
     fn is_github_file_route(&self, segments: &[&str]) -> bool {
         self.scope().instance().kind() == ProviderKind::GitHub
             && matches!(
@@ -1547,17 +1561,18 @@ impl ApiClient {
             )
     }
 
-    async fn github_file_page(
+    async fn revalidated_page(
         &self,
         endpoint: &Url,
         url: &Url,
         visited_pages: BTreeSet<u32>,
+        accept: fn(&Value) -> Result<()>,
     ) -> Result<Page<Value>> {
         let key = RequestKey::for_url(url)?;
         let cached = self
-            .file_pages
+            .revalidated_pages
             .lock()
-            .map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?
+            .map_err(|_| invalid(POISONED_PAGE_CACHE))?
             .get(key.as_str())
             .cloned();
         let conditional = match &cached {
@@ -1569,7 +1584,7 @@ impl ApiClient {
             .await?;
         if fetched.status == StatusCode::NOT_MODIFIED {
             let mut response =
-                cached.map(|page| page.response).ok_or_else(|| invalid(STALE_FILE_PAGE))?;
+                cached.map(|page| page.response).ok_or_else(|| invalid(STALE_PAGE))?;
             for name in RATE_LIMIT_LIMIT_HEADERS
                 .into_iter()
                 .chain(RATE_LIMIT_REMAINING_HEADERS)
@@ -1586,19 +1601,20 @@ impl ApiClient {
         let response = fetched;
         let page = self.page_from_response(endpoint, url, &response, None, visited_pages)?;
         for item in &page.items {
-            crate::github::parse_changed_file(item)?;
+            accept(item)?;
         }
         if response.status.is_success() {
-            let validator = if response.body.len() <= MAX_CACHED_GITHUB_FILE_PAGE_BYTES {
+            let validator = if response.body.len() <= MAX_CACHED_PAGE_BYTES {
                 CachedValidator::from_headers(&response.headers, self.clock.unix_seconds()?)
             } else {
                 None
             };
             let mut pages =
-                self.file_pages.lock().map_err(|_| invalid(POISONED_FILE_PAGE_CACHE))?;
+                self.revalidated_pages.lock().map_err(|_| invalid(POISONED_PAGE_CACHE))?;
             match validator {
-                Some(validator) => pages
-                    .insert(key.as_str(), CachedFilePage { validator, response: response.clone() }),
+                Some(validator) => {
+                    pages.insert(key.as_str(), CachedPage { validator, response: response.clone() })
+                }
                 None => {
                     pages.remove(key.as_str());
                 }

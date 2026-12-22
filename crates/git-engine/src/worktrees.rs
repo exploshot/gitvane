@@ -33,6 +33,7 @@ use crate::{
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{
         GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
+        worktree_git_command,
     },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{
@@ -140,7 +141,6 @@ const WORKTREE_PATH_TRAVERSAL: &str = "worktree path must not contain parent com
 const WORKTREE_PATH_NOT_EMPTY_DIRECTORY: &str = "worktree path is not an empty directory";
 const WORKTREE_PATH_NOT_UTF8: &str = "worktree path is not UTF-8";
 const CHECKOUT_DEFAULT_REMOTE_KEY: &str = "checkout.defaultRemote";
-const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const CHECKOUT_INDEX: &str = "checkout-index";
 const READ_TREE: &str = "read-tree";
@@ -1089,7 +1089,7 @@ fn run_worktree_git_command(
     args: &[&str],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     command.arg(GIT_DIRECTORY_FLAG).arg(path).args(args).stdin(Stdio::null());
     select_repository_location_without_selection(&mut command, environment);
     command.env(GIT_DIR_ENV, git_dir).env(GIT_WORK_TREE_ENV, path);

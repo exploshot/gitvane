@@ -37,6 +37,9 @@ pub enum RepositoryOperation {
     Settings(RepositorySettingsOperation),
     PreviewMapping,
     RestartWatch,
+    IndexProgress {
+        seen: Option<u64>,
+    },
     JobProgress(JobId),
     JobCancel(JobCancelRequest),
     ReadInLane {
@@ -69,6 +72,9 @@ pub enum RepositoryResult {
     Settings(RepositorySettings),
     PreviewMapping(PreviewMappingOutcome),
     WatchRestarted,
+    IndexProgress {
+        generation: Option<u64>,
+    },
     JobProgress(JobProgress),
     JobCancel(JobProgress),
     Mutation(MutationResult),
@@ -90,7 +96,7 @@ impl RpcOperation for RepositoryOperation {
             Self::Read(operation) => operation.method(),
             Self::Settings(RepositorySettingsOperation::Show) => RpcMethod::RepositoryRead,
             Self::Settings(_) => RpcMethod::RepositoryMutation,
-            Self::PreviewMapping => RpcMethod::RepositoryRead,
+            Self::PreviewMapping | Self::IndexProgress { .. } => RpcMethod::RepositoryRead,
             Self::RestartWatch => RpcMethod::RepositoryMutation,
             Self::JobProgress(_) => RpcMethod::RepositoryJobProgress,
             Self::JobCancel(_) => RpcMethod::RepositoryJobCancel,
@@ -183,6 +189,7 @@ impl RepositoryResult {
             (Self::Settings(_), RepositoryOperation::Settings(_)) => true,
             (Self::PreviewMapping(_), RepositoryOperation::PreviewMapping) => true,
             (Self::WatchRestarted, RepositoryOperation::RestartWatch) => true,
+            (Self::IndexProgress { .. }, RepositoryOperation::IndexProgress { .. }) => true,
             (Self::JobProgress(result), RepositoryOperation::JobProgress(job)) => {
                 &result.job == job
             }

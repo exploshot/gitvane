@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gitvane_gpui::runtime::index_ready::IndexWake;
+use gitvane_gpui::runtime::index_ready::{IndexSignal, IndexWake};
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
 
@@ -20,14 +20,14 @@ fn a_symlinked_view_path_wakes_only_for_its_own_repository() {
     let canonical = canonical.to_str().expect("utf8").to_owned();
     let tokio = Runtime::new().expect("tokio runtime");
     let (changes, receiver) = watch::channel(HashMap::new());
-    let mut wake = IndexWake::new(Some(receiver), &link).expect("wake");
+    let mut wake = IndexWake::new(IndexSignal::Local(Some(receiver)), &link).expect("wake");
     wake.mark();
     changes.send_modify(|generations| {
         generations.insert(OTHER_REPOSITORY.to_owned(), 1);
     });
-    assert!(!tokio.block_on(wake.wait(IDLE_BUDGET)));
+    assert!(!tokio.block_on(wake.wait(IDLE_BUDGET)).expect("idle wait"));
     changes.send_modify(|generations| {
         generations.insert(canonical, 1);
     });
-    assert!(tokio.block_on(wake.wait(WOKEN_BUDGET)));
+    assert!(tokio.block_on(wake.wait(WOKEN_BUDGET)).expect("woken wait"));
 }

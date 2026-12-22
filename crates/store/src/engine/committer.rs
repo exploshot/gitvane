@@ -42,6 +42,19 @@ impl PendingCommit {
     pub fn wait(self) -> Result<RecordVersion, Error> {
         self.completion.recv().map_err(store_err("await_commit", ENGINE_SUBJECT))?
     }
+
+    pub fn wait_within(self, limit: Duration) -> Result<RecordVersion, Error> {
+        match self.completion.recv_timeout(limit) {
+            Ok(outcome) => outcome,
+            Err(RecvTimeoutError::Timeout) => Err(Error::StoreBusy {
+                operation: "await_commit",
+                table: ENGINE_SUBJECT.to_owned(),
+            }),
+            Err(error @ RecvTimeoutError::Disconnected) => {
+                Err(store_err("await_commit", ENGINE_SUBJECT)(error))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

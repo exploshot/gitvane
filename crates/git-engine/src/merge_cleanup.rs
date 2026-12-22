@@ -9,6 +9,7 @@ use shared_types::{BranchHygieneVerdict, MergeCleanup};
 use crate::command_failure::full_failure_detail;
 use crate::git_environment::{
     GitEnvironmentPolicy, select_repository_location_without_selection, spawn_error,
+    worktree_git_command,
 };
 use crate::merge::command;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
@@ -76,7 +77,6 @@ pub(crate) const UNTRACKED_NO: &str = "--untracked-files=no";
 const INCLUDE_SUBMODULES: &str = "--ignore-submodules=none";
 const IGNORE_SUBMODULES: &str = "--ignore-submodules=all";
 const MODULES_DIRECTORY: &str = "modules";
-const GIT_PROGRAM: &str = "git";
 const GIT_DIR_FLAG: &str = "--git-dir";
 const WORK_TREE_FLAG: &str = "--work-tree";
 const GITLINK_MODE: u32 = 0o160000;
@@ -953,14 +953,13 @@ fn submodule_output(
     environment: GitEnvironmentPolicy,
     arguments: &[&str],
 ) -> Result<Vec<u8>, Error> {
-    let mut command = std::process::Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     select_repository_location_without_selection(&mut command, environment);
     command.arg(GIT_DIR_FLAG).arg(git_dir);
     if let Some(work_tree) = work_tree {
         command.arg(WORK_TREE_FLAG).arg(work_tree);
     }
     let output = command
-        .args(crate::status::FSMONITOR_DISABLED_ARGS)
         .args(arguments)
         .stdin(std::process::Stdio::null())
         .output()

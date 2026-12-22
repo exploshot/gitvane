@@ -731,43 +731,42 @@ impl GitlabAdapter {
     ) -> Result<ProviderIssue> {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(issue.number)?]);
-        let mut notes_path = path.clone();
-        notes_path.push("notes".to_owned());
-        let comments = crate::provider_issues::issue_rows(&self.client, &borrow_path(&notes_path))
-            .await?
+        let notes = self.issue_detail_rows(&path, "notes").await?;
+        let links = self.issue_detail_rows(&path, "links").await?;
+        let pulls = self.issue_detail_rows(&path, "related_merge_requests").await?;
+        let complete = notes.complete && links.complete && pulls.complete;
+        let comments = notes
+            .items
             .iter()
-            .map(crate::provider_issues::gitlab_comment)
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-        let mut links_path = path.clone();
-        links_path.push("links".to_owned());
-        let linked_issues =
-            crate::provider_issues::issue_rows(&self.client, &borrow_path(&links_path))
-                .await?
-                .iter()
+            .filter_map(|note| crate::provider_issues::gitlab_comment(note).transpose())
+            .collect::<Result<Vec<_>>>()?;
+        let relations = |rows: &[Value], is_pull| {
+            rows.iter()
                 .map(|row| {
-                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), false)
+                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), is_pull)
                 })
-                .collect::<Result<Vec<_>>>()?;
-        let mut pulls_path = path;
-        pulls_path.push("related_merge_requests".to_owned());
-        let linked_pull_requests =
-            crate::provider_issues::issue_rows(&self.client, &borrow_path(&pulls_path))
-                .await?
-                .iter()
-                .map(|row| {
-                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), true)
-                })
-                .collect::<Result<Vec<_>>>()?;
+                .collect::<Result<Vec<_>>>()
+        };
+        let linked_issues = relations(&links.items, false)?;
+        let linked_pull_requests = relations(&pulls.items, true)?;
         crate::provider_issues::attach_details(
             &mut issue,
             comments,
             linked_issues,
             linked_pull_requests,
+            complete,
         );
         Ok(issue)
+    }
+
+    async fn issue_detail_rows(
+        &self,
+        issue_path: &[String],
+        segment: &str,
+    ) -> Result<crate::provider_issues::IssueRows> {
+        let mut path = borrow_path(issue_path);
+        path.push(segment);
+        crate::provider_issues::issue_rows(&self.client, &path).await
     }
 
     pub async fn change_request(

@@ -5,7 +5,10 @@ use shared_errors::Error;
 use shared_types::{CherryPickOutcome, CommitOutcome};
 
 use crate::{
-    git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
+    git_environment::{
+        GitEnvironmentPolicy, capture_capped_output, select_repository_location,
+        worktree_git_command,
+    },
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     validation::repository_operation_in_progress,
@@ -22,7 +25,6 @@ const MISSING_WORKTREE: &str = "cherry-pick requires a worktree";
 const MISSING_IDENTITY: &str = "cherry-pick requires a configured committer identity";
 const NO_ACTIVE_CHERRY_PICK: &str = "no paused cherry-pick is recoverable in this repository";
 const GIT_FAILURE: &str = "git cherry-pick failed without diagnostic output";
-const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_CHERRY_PICK: &str = "cherry-pick";
 const GIT_NO_EDIT: &str = "--no-edit";
@@ -209,7 +211,7 @@ fn run_command(command: &mut Command) -> Result<Option<String>, Error> {
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
     let workdir = repo.workdir().ok_or_else(|| validation_error(MISSING_WORKTREE))?;
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
     select_repository_location(&mut command, repo, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);

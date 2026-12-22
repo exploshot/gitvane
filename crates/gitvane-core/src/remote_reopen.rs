@@ -64,6 +64,7 @@ const TRANSPORT_JOBS_STATE: &str = "remote transport jobs";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const WATCH_RESULT_MISMATCH: &str = "remote watch restart result mismatch";
+const INDEX_RESULT_MISMATCH: &str = "remote index progress result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
@@ -1351,6 +1352,21 @@ impl RemoteReopener for SessionRemoteReopener {
             let request = read_request(&operation, lane)?;
             let result = session.request(endpoint, request).await.and_then(settle_response)?;
             settle_read(result, &operation)
+        })
+    }
+
+    fn index_progress(
+        &self,
+        endpoint: String,
+        seen: Option<u64>,
+    ) -> DashboardFuture<'_, Option<u64>> {
+        Box::pin(async move {
+            let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
+            let request = RepositoryOperation::IndexProgress { seen };
+            match session.request(endpoint, request).await.and_then(settle_response)? {
+                RepositoryResult::IndexProgress { generation } => Ok(generation),
+                _ => Err(Error::RemoteTransport { reason: INDEX_RESULT_MISMATCH }),
+            }
         })
     }
 

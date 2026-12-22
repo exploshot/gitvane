@@ -12,7 +12,9 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+    },
     rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
     structural_replay,
@@ -20,7 +22,6 @@ use crate::{
 };
 
 const OPERATION: &str = "native_rebase";
-const GIT_PROGRAM: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
@@ -506,7 +507,7 @@ fn run_with_policy(
 }
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     command
         .arg(DIRECTORY_FLAG)
         .arg(repo.workdir().ok_or_else(|| rebase_error("rebase requires a worktree".to_owned()))?);

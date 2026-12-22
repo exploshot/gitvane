@@ -216,7 +216,11 @@ pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
             kind: flow_kind_label(node.kind),
             node_kind: node.kind,
             role: node.settings.role.clone(),
-            runner: node.settings.provider.clone(),
+            runner: node
+                .settings
+                .provider
+                .as_deref()
+                .map(|provider| copy::flow_agent_label(provider).to_owned()),
         })
         .collect()
 }

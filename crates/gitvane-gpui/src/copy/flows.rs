@@ -1,3 +1,5 @@
+use workspace_runtime::flows::{FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX};
+
 use super::SPACED_ARROW;
 
 pub const FLOWS_RAIL_TITLE: &str = "Flows";
@@ -239,9 +241,17 @@ pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
 pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
 pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
 pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
-pub const FLOW_INSPECTOR_PROVIDER: &str = "Provider";
+pub const FLOW_INSPECTOR_PROVIDER: &str = "Agent";
 pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
 pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
+pub fn flow_agent_label(value: &str) -> &str {
+    match value {
+        FLOW_AGENT_AUTOMATIC => "Automatic",
+        FLOW_AGENT_CODEX => "Codex",
+        FLOW_AGENT_CLAUDE => "Claude Code",
+        model => model,
+    }
+}
 pub const FLOW_INSPECTOR_EDGES_TITLE: &str = "Connections";
 pub const FLOW_EDGE_MISSING_TARGET: &str = "missing step";
 pub const FLOW_INSPECTOR_EDGES_EMPTY: &str = "Drag from an outcome port to connect a step.";

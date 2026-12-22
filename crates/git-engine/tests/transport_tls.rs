@@ -508,11 +508,7 @@ fn per_remote_ca_locations_preserve_verification() {
     assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
     let mut config = fixture.local.config().unwrap();
     config.set_str("http.sslCAInfo", ca_file.to_str().unwrap()).unwrap();
-    fetch(&fixture, &source).unwrap_or_else(|error| {
-        let raw =
-            fixture.local.find_remote("origin").unwrap().fetch(&["refs/heads/main"], None, None);
-        panic!("trusted fetch failed: {error:?}; direct libgit2 result: {raw:?}");
-    });
+    fetch(&fixture, &source).unwrap();
     config.set_str("http.sslCAInfo", other_file.to_str().unwrap()).unwrap();
     assert!(matches!(fetch(&fixture, &source), Err(Error::Transport { .. })));
     let specific = format!("http.{}.sslCAInfo", server.url());

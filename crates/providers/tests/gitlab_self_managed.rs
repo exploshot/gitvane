@@ -330,10 +330,7 @@ async fn review_head_is_verified_against_the_source_branch_tip_not_the_lagging_m
     let scope = server.scope("1");
     let adapter = server.adapter(scope.clone());
     let refused = adapter.verified_review_head(&identity(&scope), 7, HEAD).await;
-    assert!(
-        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("review head changed")),
-        "{refused:?}"
-    );
+    assert!(matches!(&refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     let requests = server.finish();
     assert_eq!(requests.len(), 2);
     assert!(
@@ -465,10 +462,7 @@ async fn a_head_that_moves_discards_only_this_submissions_drafts() {
     let notes = vec![inline_note("first"), GitlabDraftNote::body("summary").unwrap()];
     let refused =
         adapter.publish_review_notes(review_lock_dir(), &identity(&scope), 7, HEAD, notes).await;
-    assert!(
-        matches!(&refused, Err(Error::Validation { reason }) if reason.contains("review head changed")),
-        "{refused:?}"
-    );
+    assert!(matches!(&refused, Err(Error::ReviewHeadChanged { .. })), "{refused:?}");
     let requests = server.finish();
     assert_eq!(requests.len(), 7);
     let lines: Vec<String> = requests.iter().map(|request| request_line(request)).collect();

@@ -38,7 +38,6 @@ pub const FEEDBACK_JOB_LOGS: &str = "Loading redacted feedback logs";
 pub const FEEDBACK_LOAD_FAILED: &str = "Could not load the feedback form. Reload it to try again.";
 pub const FEEDBACK_SUBMIT_FAILED: &str = "Could not send the feedback. Your draft is retained.";
 pub const FEEDBACK_UNCERTAIN: &str = "Submission could not be confirmed. It may have reached YouTrack. Check your email before submitting again.";
-pub const FEEDBACK_UNCERTAIN_MARKER: &str = "could not be confirmed";
 pub const FEEDBACK_IMAGES_FAILED: &str = "Could not add the selected image.";
 pub const FEEDBACK_VIEW_FAILED: &str = "Could not attach a screenshot of the current view.";
 pub const FEEDBACK_VIEW_CAPTURE_REASON: &str = "window capture";

@@ -761,3 +761,21 @@ fn remote_branch_unavailable_is_a_registered_not_found_code() {
     assert_eq!(error.class(), ErrorClass::NotFound);
     assert!(ERROR_CODES.contains(&error.code()));
 }
+
+#[test]
+fn typed_ownership_reasons_preserve_the_existing_wire_strings() {
+    use shared_errors::OwnershipGapUnavailability;
+    let unknown = OwnershipGapUnavailability::SyntaxUnknown;
+    assert_eq!(serde_json::to_value(&unknown).unwrap(), "ownership syntax unknown");
+    assert_eq!(
+        serde_json::from_str::<OwnershipGapUnavailability>("\"ownership syntax unknown\"").unwrap(),
+        unknown
+    );
+    let limited = OwnershipGapUnavailability::Limited("CODEOWNERS cannot be read".into());
+    assert_eq!(serde_json::to_value(&limited).unwrap(), "CODEOWNERS cannot be read");
+    assert_eq!(
+        serde_json::from_str::<OwnershipGapUnavailability>("\"CODEOWNERS cannot be read\"")
+            .unwrap(),
+        limited
+    );
+}

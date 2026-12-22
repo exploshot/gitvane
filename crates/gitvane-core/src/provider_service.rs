@@ -13,8 +13,8 @@ use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
-    HttpTransport, REPEATED_PROVIDER_PAGE, ReqwestTransport, SpendCaller, TransportConfig,
-    conditional::ValidatorCapture, pagination::PageCursor,
+    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, conditional::ValidatorCapture,
+    pagination::PageCursor,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::provider::*;
@@ -287,7 +287,7 @@ fn emit_sync_failed(emit: &FactRefreshEmitter, account: &str, reason: &str, code
 fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str) -> Error {
     match state.credential_unavailable.get(connection_id) {
         Some(reason) => Error::CredentialStoreUnavailable { reason: *reason },
-        None => invalid(PROVIDER_ACCOUNT_NOT_CONNECTED),
+        None => Error::ProviderAccountNotConnected,
     }
 }
 
@@ -723,7 +723,7 @@ impl ProviderService {
                         .profiles
                         .iter()
                         .find(|profile| profile.account.connection_id == connection_id)
-                        .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+                        .ok_or(Error::ProviderAccountNotConnected)?;
                     if profile.token_kind == ProviderTokenKind::OAuth {
                         return Err(invalid(OAUTH_TOKEN_OVERRIDE_UNSUPPORTED));
                     }
@@ -792,8 +792,7 @@ impl ProviderService {
                 self.fact_refresh.enqueue(provider_account_id, connection, emit).await;
             }
             None => {
-                let code =
-                    Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }.code();
+                let code = Error::ProviderAccountNotConnected.code();
                 emit_sync_failed(&emit, &provider_account_id, PROVIDER_ACCOUNT_NOT_CONNECTED, code);
             }
         }
@@ -831,7 +830,7 @@ impl ProviderService {
             .connections
             .get(id)
             .cloned()
-            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+            .ok_or(Error::ProviderAccountNotConnected)?;
         scope_identity(connection.adapter.scope())
     }
 
@@ -844,10 +843,8 @@ impl ProviderService {
             .connections
             .get(connection_id)
             .ok_or_else(|| connection_unavailable_error(&state, connection_id))?;
-        let provider_account_id = state
-            .account_ids
-            .get(connection_id)
-            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+        let provider_account_id =
+            state.account_ids.get(connection_id).ok_or(Error::ProviderAccountNotConnected)?;
         Ok((
             scope_identity(connection.adapter.scope())?,
             store::RecordId::parse(provider_account_id)?,
@@ -865,7 +862,7 @@ impl ProviderService {
                 .iter()
                 .find(|(_, stored)| stored.as_str() == provider_account_id)
                 .map(|(connection_id, _)| connection_id.clone())
-                .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?
+                .ok_or(Error::ProviderAccountNotConnected)?
         };
         self.connection(&connection_id).await
     }
@@ -888,7 +885,7 @@ impl ProviderService {
                 return Ok(account_id);
             }
             if state.credential_unavailable.is_empty() {
-                return Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED));
+                return Err(Error::ProviderAccountNotConnected);
             }
         }
         let reconnect = self.reconnect_required().await?;
@@ -905,7 +902,7 @@ impl ProviderService {
                 return Err(Error::CredentialStoreUnavailable { reason: *reason });
             }
         }
-        Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))
+        Err(Error::ProviderAccountNotConnected)
     }
 
     pub async fn require_connection_registered_account(
@@ -954,7 +951,7 @@ impl ProviderService {
         for page_number in 0..MAX_REMOTE_BRANCH_REVIEW_PAGES {
             let page = match connection.adapter.requests(&identity, cursor).await {
                 Ok(page) => page,
-                Err(Error::Validation { reason }) if reason == REPEATED_PROVIDER_PAGE => {
+                Err(Error::ProviderPageRepeated) => {
                     return Ok(remote_branch_review_unavailable(
                         RemoteBranchReviewUnavailableReason::RepeatedInventoryCursor,
                     ));
@@ -1097,7 +1094,7 @@ impl ProviderService {
     pub async fn disconnect_test_connection(&self, connection_id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().await;
         if state.connections.remove(connection_id).is_none() {
-            return Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED));
+            return Err(Error::ProviderAccountNotConnected);
         }
         if let Some(account_id) = state.account_ids.remove(connection_id) {
             self.fact_refresh.cancel(&account_id).await;

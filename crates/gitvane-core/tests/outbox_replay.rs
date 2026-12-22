@@ -301,3 +301,24 @@ async fn queued_review_draft_is_never_sent() {
     replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
     assert!(!sent(&provider).contains(&draft_id.as_str().to_owned()));
 }
+
+#[test]
+fn review_head_change_holds_delivery_independently_of_message_wording() {
+    let error = shared_errors::Error::ReviewHeadChanged { reason: "the revision moved".into() };
+    assert!(matches!(
+        SendOutcome::from_provider_result(Err(error.clone())),
+        Ok(SendOutcome::HeadChanged)
+    ));
+    assert!(matches!(
+        SendOutcome::from_provider_result(Err(
+            error.with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
+        )),
+        Ok(SendOutcome::HeadChanged)
+    ));
+    assert!(
+        SendOutcome::from_provider_result(Err(shared_errors::Error::Validation {
+            reason: "review head changed".into(),
+        }))
+        .is_err()
+    );
+}

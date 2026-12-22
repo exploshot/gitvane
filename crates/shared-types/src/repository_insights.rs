@@ -205,7 +205,7 @@ pub enum OwnershipGaps {
     IndexBuilding,
     SnapshotReplaced,
     Unavailable {
-        reason: String,
+        reason: shared_errors::OwnershipGapUnavailability,
     },
     RepositoryUnavailable {
         reason: String,

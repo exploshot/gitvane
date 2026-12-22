@@ -174,8 +174,6 @@ const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
-pub const STACK_CANDIDATE_STALE: &str =
-    "stack candidate changed; refresh discovery before adopting";
 const STACK_ADOPTION_TARGET_INVALID: &str = "stack candidate overlaps another saved stack";
 const STACK_DISCOVERY_TASK_FAILED: &str = "local stack discovery did not complete";
 const GET_STACK_COMMAND: &str = "get_stack";
@@ -1960,7 +1958,7 @@ pub fn adopt_stack_candidate_impl(
         .into_iter()
         .find(|validated| validated.stack().id.as_str() == candidate_id)
         .and_then(|validated| discovery_candidate(validated.stack().clone(), &saved))
-        .ok_or_else(|| Error::Validation { reason: STACK_CANDIDATE_STALE.to_string() })?;
+        .ok_or(Error::StackCandidateStale)?;
     let into_stack_id =
         into_stack_id.or_else(|| match candidate.overlapping_stack_ids.as_slice() {
             [only] => Some(only.as_str().to_owned()),

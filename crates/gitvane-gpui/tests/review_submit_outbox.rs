@@ -21,3 +21,20 @@ fn a_review_in_flight_marks_the_row_as_submitting() {
     assert!(mark.texts(0).contains(&copy::OFFLINE_REVIEW_SUBMITTING.to_owned()));
     assert!(!OfflineMark::default().texts(0).contains(&copy::OFFLINE_REVIEW_SUBMITTING.to_owned()));
 }
+
+#[test]
+fn feedback_uncertainty_guard_ignores_message_wording() {
+    let mut form = gitvane_gpui::model::FeedbackForm::default();
+    let plain = shared_errors::Error::Provider {
+        provider: "YouTrack feedback".into(),
+        detail: "could not be confirmed".into(),
+    };
+    assert!(!form.mark_uncertain(&plain));
+    assert!(!form.uncertain());
+    assert!(form.mark_uncertain(&shared_errors::Error::FeedbackDeliveryUncertain {
+        detail: "delivery acknowledgement was lost".into(),
+    }));
+    assert!(form.uncertain());
+    assert!(!form.mark_uncertain(&plain));
+    assert!(form.uncertain());
+}

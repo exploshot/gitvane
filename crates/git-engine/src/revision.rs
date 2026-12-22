@@ -44,12 +44,12 @@ pub(crate) fn revparse_checked<'repo>(
         || revision.len() > MAX_REVISION_BYTES
         || revision.chars().any(char::is_control)
     {
-        return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
+        return Err(Error::RevisionSpecInvalid { reason: INVALID_REVISION.to_owned() });
     }
     repo.revparse_single(revision).map_err(|error| match error.code() {
         ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_owned() },
         ErrorCode::UnbornBranch | ErrorCode::InvalidSpec | ErrorCode::Invalid => {
-            Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") }
+            Error::RevisionSpecInvalid { reason: format!("{INVALID_REVISION}: {revision}") }
         }
         ErrorCode::Ambiguous => Error::RevisionAmbiguous { revision: revision.to_owned() },
         _ => git_err(RESOLVE_REVISION, error),

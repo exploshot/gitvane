@@ -1,5 +1,4 @@
 use providers::contract::time::{Clock, SystemClock};
-use providers::github::REVIEW_HEAD_CHANGED;
 use shared_errors::Error;
 use shared_types::WorkspaceReview;
 use shared_types::outbox::{OutboxEnqueue, OutboxEntry, OutboxOperation, ReplayReport};
@@ -224,22 +223,25 @@ impl ServiceOutboxProvider<'_> {
     }
 }
 
+impl SendOutcome {
+    pub fn from_provider_result(outcome: Result<Self, Error>) -> Result<Self, Error> {
+        let error = match &outcome {
+            Err(Error::Dispatch { source, .. }) => source.as_ref(),
+            Err(error) => error,
+            Ok(_) => return outcome,
+        };
+        match error {
+            Error::ReviewHeadChanged { .. } => Ok(Self::HeadChanged),
+            Error::ProviderRefused { .. } => Ok(Self::Invalid),
+            Error::ProviderPermissionDenied { .. } => Ok(Self::Rejected),
+            _ => outcome,
+        }
+    }
+}
+
 impl OutboxProvider for ServiceOutboxProvider<'_> {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
-        Box::pin(async move {
-            match self.deliver(entry).await {
-                Err(Error::Dispatch { phase, source }) => match *source {
-                    Error::ProviderRefused { .. } => Ok(SendOutcome::Invalid),
-                    Error::ProviderPermissionDenied { .. } => Ok(SendOutcome::Rejected),
-                    other if review_head_changed(&other) => Ok(SendOutcome::HeadChanged),
-                    other => Err(Error::Dispatch { phase, source: Box::new(other) }),
-                },
-                Err(Error::ProviderRefused { .. }) => Ok(SendOutcome::Invalid),
-                Err(Error::ProviderPermissionDenied { .. }) => Ok(SendOutcome::Rejected),
-                Err(error) if review_head_changed(&error) => Ok(SendOutcome::HeadChanged),
-                outcome => outcome,
-            }
-        })
+        Box::pin(async move { SendOutcome::from_provider_result(self.deliver(entry).await) })
     }
 
     fn delivery<'a>(
@@ -256,10 +258,6 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     ) -> ReviewProviderFuture<'a, AnchorFate> {
         Box::pin(self.anchor_fate(entry))
     }
-}
-
-fn review_head_changed(error: &Error) -> bool {
-    matches!(error, Error::Validation { reason } if reason.contains(REVIEW_HEAD_CHANGED))
 }
 
 const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";

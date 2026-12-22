@@ -28,7 +28,7 @@ use crate::contract::{
 };
 use crate::probe_cache::ProbeCache;
 use crate::transport::{
-    ApiClient, GuardedPage, MISSING_NATIVE_STACK,
+    ApiClient, GuardedPage,
     conditional::ConditionalFetch,
     diagnostics::ConnectionFailure,
     origin::GHES_REST_SUFFIX,
@@ -47,7 +47,6 @@ pub(crate) const INTERNAL_VISIBILITY: &str = "internal";
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
-pub const REVIEW_HEAD_CHANGED: &str = "review head changed";
 const REVIEW_NODE_ID_FIELD: &str = "review node id";
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
@@ -778,11 +777,7 @@ impl GithubAdapter {
     async fn get_stack_once(&self, path: &[String]) -> Result<StackReadback> {
         match self.client.get_once(&borrow_path(path)).await {
             Ok(value) => Ok(StackReadback::Available(parse_provider_stack(&value)?)),
-            Err(Error::ProviderResponse { status_code: 404, detail, .. })
-                if detail == MISSING_NATIVE_STACK =>
-            {
-                Ok(StackReadback::Absent)
-            }
+            Err(Error::ProviderNativeStackMissing { .. }) => Ok(StackReadback::Absent),
             Err(Error::ProviderResponse { status_code: 422, .. }) => Ok(StackReadback::Unavailable),
             Err(error) => Err(error),
         }
@@ -1101,7 +1096,7 @@ impl GithubAdapter {
         if current.head_oid != expected_head
             || draft.commit_oid.as_ref().is_some_and(|oid| oid != &expected_head)
         {
-            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+            return Err(wire::review_head_changed());
         }
         let event = crate::github_mutations::review_event(draft.verdict)?;
         let comments = draft
@@ -1147,7 +1142,7 @@ impl GithubAdapter {
         let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
         let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head {
-            return pre_send(Err(wire::rejected(REVIEW_HEAD_CHANGED)));
+            return pre_send(Err(wire::review_head_changed()));
         }
         let mut path = pre_send(self.repository_path(repository).await)?;
         path.extend(["pulls".into(), pre_send(positive_number(number))?]);
@@ -1179,7 +1174,7 @@ impl GithubAdapter {
         let payload = pre_send(action_payload(action, &expected_head))?;
         let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head {
-            return pre_send(Err(wire::rejected(REVIEW_HEAD_CHANGED)));
+            return pre_send(Err(wire::review_head_changed()));
         }
         let mut path = pre_send(self.repository_path(repository).await)?;
         match action {

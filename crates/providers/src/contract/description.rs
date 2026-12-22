@@ -4,7 +4,6 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 
 use super::dto::{ChangeRequest, WriteOutcome};
-use crate::github::REVIEW_HEAD_CHANGED;
 use crate::wire;
 
 const DESCRIPTION_READBACK_MISMATCH: &str =
@@ -92,7 +91,7 @@ where
 {
     let DescriptionUpdate { expected_head, expected_body, body, number, provider } = update;
     if current.head_oid != expected_head {
-        return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+        return Err(wire::review_head_changed());
     }
     if current.body != expected_body {
         return Err(description_body_stale(number, provider));

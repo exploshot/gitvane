@@ -310,7 +310,7 @@ fn malformed_positional_range_returns_a_typed_error() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["diff", "HEAD...HEAD"]);
     assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "diff_range_malformed", "invalid_input");
     assert!(reply["message"].as_str().unwrap().contains("OLD..NEW"));
 }
 
@@ -766,7 +766,7 @@ fn a_malformed_range_is_rejected_as_invalid_input() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["diff", "--range", "not-a-range"]);
     assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "diff_range_malformed", "invalid_input");
 }
 
 #[test]
@@ -774,7 +774,7 @@ fn three_dot_range_is_rejected_as_invalid_input() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["diff", "--range", "HEAD...HEAD"]);
     assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "diff_range_malformed", "invalid_input");
 }
 
 #[test]

@@ -30,7 +30,6 @@ const BROWSER_LAUNCH_CHECK: Duration = Duration::from_millis(100);
 
 const INVALID_ATTEMPT_ID: &str = "provider sign-in attempt identifier is invalid";
 const UNKNOWN_ATTEMPT: &str = "provider sign-in attempt is unknown or already finished";
-pub const UNMATCHED_CALLBACK: &str = "provider OAuth callback did not match a pending sign-in";
 const ATTEMPT_NOT_DEVICE_CODE: &str = "provider sign-in attempt is not a device-code sign-in";
 const ATTEMPT_ALREADY_TERMINAL: &str = "provider sign-in attempt has already finished";
 const ATTEMPT_NO_VERIFICATION_URL: &str = "provider sign-in attempt has no verification page yet";
@@ -443,10 +442,10 @@ impl SignInRegistry {
             drop(pending);
             return match waiting.sender.send(outcome) {
                 Ok(()) => Ok(()),
-                Err(_) => Err(unmatched_callback()),
+                Err(_) => Err(Error::OAuthCallbackUnmatched),
             };
         }
-        Err(unmatched_callback())
+        Err(Error::OAuthCallbackUnmatched)
     }
 
     async fn admit(&self, attempt: &Arc<Attempt>) -> Result<()> {
@@ -796,10 +795,6 @@ enum CallbackDelivery {
     Cancelled,
     Expired,
     Rejected,
-}
-
-fn unmatched_callback() -> Error {
-    Error::Validation { reason: UNMATCHED_CALLBACK.to_owned() }
 }
 
 fn secret_eq(left: &str, right: &str) -> bool {

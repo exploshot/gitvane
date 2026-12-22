@@ -1090,16 +1090,13 @@ const ADOPT_TRUNK_REMEDY: &str = "rerun with the trunk branch used for discovery
 
 fn with_trunk_remedy(failure: Failure, candidate_id: &str, trunk_given: bool) -> Failure {
     match failure {
-        Failure::Local(error) if !trunk_given => match &error {
-            Error::Validation { reason } if reason == stack_commands::STACK_CANDIDATE_STALE => {
-                let warning = format!(
-                    "{ADOPT_TRUNK_REMEDY} gv stack adopt {} --trunk-branch <trunk>",
-                    crate::views::shell_quote(candidate_id)
-                );
-                Failure::LocalWithWarning { error: Box::new(error), warning }
-            }
-            _ => Failure::Local(error),
-        },
+        Failure::Local(error @ Error::StackCandidateStale) if !trunk_given => {
+            let warning = format!(
+                "{ADOPT_TRUNK_REMEDY} gv stack adopt {} --trunk-branch <trunk>",
+                crate::views::shell_quote(candidate_id)
+            );
+            Failure::LocalWithWarning { error: Box::new(error), warning }
+        }
         other => other,
     }
 }

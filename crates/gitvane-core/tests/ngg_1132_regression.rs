@@ -8,7 +8,6 @@ use gitvane_core::provider_commands::{
     map_provider_repository_and_cache_impl, map_provider_repository_impl,
     resolve_repository_by_path_or_remote_id,
 };
-use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_sync::{PARTIAL_SYNC_STALL_BOUND_SECONDS, partial_sync_in_progress};
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
@@ -776,10 +775,7 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
         },
     )
     .await;
-    assert!(matches!(
-        rejected,
-        Err(Error::Validation { reason }) if reason == PROVIDER_ACCOUNT_NOT_CONNECTED
-    ));
+    assert!(matches!(rejected, Err(Error::ProviderAccountNotConnected)));
     let accepted = map_linked_provider_repository_impl(
         &source,
         &sql,
@@ -849,10 +845,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
     let disconnected =
         FakeSource { connection: Arc::clone(&source.connection), registered_account: None };
     let rejected = map_linked_provider_repository_impl(&disconnected, &sql, request()).await;
-    assert!(matches!(
-        rejected,
-        Err(Error::Validation { reason }) if reason == PROVIDER_ACCOUNT_NOT_CONNECTED
-    ));
+    assert!(matches!(rejected, Err(Error::ProviderAccountNotConnected)));
     assert_eq!(source.connection.repository_calls.load(Ordering::SeqCst), 1);
 
     let replaced = FakeSource {
@@ -1184,9 +1177,7 @@ impl ProviderCommandSource for FakeSource {
         _connection_id: &'a str,
     ) -> ProviderFuture<'a, store::RecordId> {
         Box::pin(async move {
-            let id = self.registered_account.as_ref().ok_or_else(|| Error::Validation {
-                reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
-            })?;
+            let id = self.registered_account.as_ref().ok_or(Error::ProviderAccountNotConnected)?;
             RecordId::parse(id)
         })
     }
@@ -1206,11 +1197,7 @@ impl ProviderCommandSource for FakeSource {
     ) -> ProviderFuture<'a, ()> {
         let registered = self.registered_account.as_deref() == Some(account_id.as_str());
         Box::pin(async move {
-            if registered {
-                Ok(())
-            } else {
-                Err(Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_string() })
-            }
+            if registered { Ok(()) } else { Err(Error::ProviderAccountNotConnected) }
         })
     }
 

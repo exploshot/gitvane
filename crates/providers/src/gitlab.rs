@@ -22,9 +22,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    INTERNAL_VISIBILITY, PAGE_PARAMETER, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY,
-    REVIEW_HEAD_CHANGED, borrow_path, map_page, map_write, page_query, positive_number,
-    settle_retarget,
+    INTERNAL_VISIBILITY, PAGE_PARAMETER, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path,
+    map_page, map_write, page_query, positive_number, settle_retarget,
 };
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
@@ -845,7 +844,7 @@ impl GitlabAdapter {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let (value, tip) = self.merge_request_with_tip(repository, number).await?;
         if tip != expected_head {
-            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+            return Err(wire::review_head_changed());
         }
         let refs = wire::object(&value, "diff_refs")?;
         let refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
@@ -1401,9 +1400,7 @@ impl GitlabAdapter {
             .await
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         if current.head_oid != expected_head {
-            return Err(
-                wire::rejected(REVIEW_HEAD_CHANGED).with_dispatch_phase(DispatchPhase::PreSend)
-            );
+            return Err(wire::review_head_changed().with_dispatch_phase(DispatchPhase::PreSend));
         }
         let mut path = self
             .repository_path(repository)
@@ -1530,7 +1527,7 @@ impl GitlabAdapter {
             return Err(wire::rejected("merge request number"));
         }
         if change.head_oid != expected_head {
-            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+            return Err(wire::review_head_changed());
         }
         match action {
             ProviderPullRequestAction::Merge { method } => {

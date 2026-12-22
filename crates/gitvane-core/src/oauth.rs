@@ -53,9 +53,7 @@ pub async fn deliver_oauth_callback_with_session(
 ) -> shared_errors::Result<()> {
     match registry.deliver_callback(url).await {
         Ok(()) => Ok(()),
-        Err(Error::Validation { reason })
-            if reason == providers::oauth::attempt::UNMATCHED_CALLBACK =>
-        {
+        Err(Error::OAuthCallbackUnmatched) => {
             deliver_oauth_callback_to_session(directory, url).await
         }
         Err(error) => Err(error),

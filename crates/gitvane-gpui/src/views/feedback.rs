@@ -296,17 +296,12 @@ impl FeedbackView {
             }
             Err(error) => {
                 let detail = error.to_string();
-                if detail.contains(copy::FEEDBACK_UNCERTAIN_MARKER) {
-                    self.form.mark_uncertain(true);
-                    self.push(MessageSeverity::Warning, copy::FEEDBACK_UNCERTAIN, Some(detail), cx);
+                let (severity, summary) = if self.form.mark_uncertain(&error) {
+                    (MessageSeverity::Warning, copy::FEEDBACK_UNCERTAIN)
                 } else {
-                    self.push(
-                        MessageSeverity::Error,
-                        copy::FEEDBACK_SUBMIT_FAILED,
-                        Some(detail),
-                        cx,
-                    );
-                }
+                    (MessageSeverity::Error, copy::FEEDBACK_SUBMIT_FAILED)
+                };
+                self.push(severity, summary, Some(detail), cx);
             }
         }
         cx.notify();

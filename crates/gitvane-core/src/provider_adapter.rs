@@ -1501,7 +1501,7 @@ pub async fn write_review_comment(
     if let ProviderCommentWrite::Reply(request) = &write {
         let current = adapter.request(&repository, request.number).await?;
         if current.head_oid != request.expected_head {
-            return Err(invalid(REVIEW_HEAD_CHANGED));
+            return Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() });
         }
     }
     if let Some(target) = write.target() {

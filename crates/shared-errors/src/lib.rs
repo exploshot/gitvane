@@ -287,6 +287,30 @@ impl std::error::Error for MergeCleanupRecoveryCause {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("provider 'YouTrack feedback' request failed: {detail}")]
+    FeedbackDeliveryUncertain { detail: String },
+    #[error("validation rejected input: {reason}")]
+    ReviewHeadChanged { reason: String },
+    #[error("validation rejected input: Provider account is not connected")]
+    ProviderAccountNotConnected,
+    #[error("validation rejected input: provider OAuth callback did not match a pending sign-in")]
+    OAuthCallbackUnmatched,
+    #[error("validation rejected input: pagination cursor repeated the provider page")]
+    ProviderPageRepeated,
+    #[error(
+        "provider '{provider}' request failed: the stored provider authorization is no longer valid; reconnect the account"
+    )]
+    ProviderReconnectRequired { provider: String },
+    #[error("provider '{provider}' returned HTTP 404: the requested native stack does not exist")]
+    ProviderNativeStackMissing { provider: String },
+    #[error("validation rejected input: range must be formatted as OLD..NEW")]
+    DiffRangeMalformed,
+    #[error(
+        "validation rejected input: stack candidate changed; refresh discovery before adopting"
+    )]
+    StackCandidateStale,
+    #[error("validation rejected input: {reason}")]
+    RevisionSpecInvalid { reason: String },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: &'static str },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -1413,3 +1437,13 @@ pub use code::{
     SECONDARY_RATE_LIMITED_CODE, canonical_error_code, error_class_for_code,
     is_repository_unavailable_code,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+pub enum OwnershipGapUnavailability {
+    #[serde(rename = "ownership syntax unknown")]
+    #[error("ownership syntax unknown")]
+    SyntaxUnknown,
+    #[serde(untagged)]
+    #[error("{0}")]
+    Limited(String),
+}

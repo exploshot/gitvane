@@ -76,6 +76,10 @@ fn failure(detail: &str) -> Error {
     Error::Provider { provider: PROVIDER.into(), detail: detail.into() }
 }
 
+fn submission_uncertain() -> Error {
+    Error::FeedbackDeliveryUncertain { detail: SUBMISSION_UNCERTAIN.into() }
+}
+
 fn endpoint() -> Result<String> {
     let origin = match std::env::var(FIXTURE_ORIGIN_ENV) {
         Ok(raw) => {
@@ -111,18 +115,18 @@ fn client() -> Result<Client> {
 }
 
 async fn read_json(mut response: Response, uncertain: bool) -> Result<Value> {
-    let detail = if uncertain { SUBMISSION_UNCERTAIN } else { CONNECTION_FAILED };
+    let error = || if uncertain { submission_uncertain() } else { failure(CONNECTION_FAILED) };
     if !response.status().is_success() {
-        return Err(failure(detail));
+        return Err(error());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| failure(detail))? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| error())? {
         if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err(failure(detail));
+            return Err(error());
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| failure(detail))
+    serde_json::from_slice(&bytes).map_err(|_| error())
 }
 
 pub fn valid_reporter_email(email: &str) -> bool {
@@ -504,11 +508,11 @@ pub async fn submit_feedback(draft: FeedbackDraft) -> Result<FeedbackReceipt> {
         .multipart(submission_form(&draft, payload)?)
         .send()
         .await
-        .map_err(|_| failure(SUBMISSION_UNCERTAIN))?;
+        .map_err(|_| submission_uncertain())?;
     let receipt = read_json(response, true).await?;
-    let id = receipt["idReadable"].as_str().ok_or_else(|| failure(SUBMISSION_UNCERTAIN))?;
+    let id = receipt["idReadable"].as_str().ok_or_else(|| submission_uncertain())?;
     if !valid_id(id) {
-        return Err(failure(SUBMISSION_UNCERTAIN));
+        return Err(submission_uncertain());
     }
     Ok(FeedbackReceipt { issue_id: id.to_string() })
 }

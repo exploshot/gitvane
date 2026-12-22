@@ -37,7 +37,7 @@ fn malformed_revision_is_invalid_input() {
     repo.commit(Some("HEAD"), &signature, &signature, "root", &tree, &[]).unwrap();
     let path = directory.path().to_str().unwrap();
     let malformed = resolve_revision(path, "HEAD^{bogus}").unwrap_err();
-    assert!(matches!(malformed, Error::Validation { .. }), "{malformed}");
+    assert!(matches!(malformed, Error::RevisionSpecInvalid { .. }), "{malformed}");
     assert_eq!(malformed.class(), shared_errors::ErrorClass::InvalidInput);
 }
 

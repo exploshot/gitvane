@@ -3198,10 +3198,7 @@ async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let result = adapter.sync_pull_requests(&repo, cursor).await;
     let err = result.unwrap_err();
-    assert!(matches!(
-        err,
-        Error::Validation { reason } if reason == "pagination cursor repeated the provider page"
-    ));
+    assert!(matches!(err, Error::ProviderPageRepeated));
     transport.assert_exhausted(1);
 }
 

@@ -1175,7 +1175,7 @@ pub async fn start_review_analysis(
             detail: REVIEW_ANALYSIS_NOT_PUBLISHED.to_owned(),
         })?;
     if manifest.scope.head_oid != target.pull_request.head_oid.as_str() {
-        return Err(invalid(REVIEW_HEAD_CHANGED));
+        return Err(Error::ReviewHeadChanged { reason: REVIEW_HEAD_CHANGED.to_owned() });
     }
     progress(&sink, ReviewRepositoryPhase::Complete)?;
     Ok(manifest)

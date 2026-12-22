@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use glob::{MatchOptions, Pattern};
 use sha2::{Digest, Sha256};
+use shared_errors::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
 use shared_errors::{Error, Result};
 use shared_types::WorkingFileRead;
 use shared_types::provider::ProviderKind;
@@ -22,7 +23,6 @@ const ROOT_GLOBSTAR: &str = "**/";
 const INNER_GLOBSTAR: &str = "/**/";
 pub(crate) const UNAVAILABLE_REPOSITORY: &str = "repository is unavailable";
 const UNAVAILABLE_CODEOWNERS: &str = "CODEOWNERS cannot be read";
-pub const OWNERSHIP_SYNTAX_UNKNOWN: &str = "ownership syntax unknown";
 const CODEOWNERS_TOO_LARGE: &str = "CODEOWNERS exceeds the analysis limit";
 const CODEOWNERS_RULE_LIMIT: &str = "CODEOWNERS has too many rules";
 const CODEOWNERS_PATTERN_LIMIT: &str = "CODEOWNERS pattern has too many globstars";
@@ -463,7 +463,7 @@ pub fn from_hotspots(
         FileHotspots::SnapshotReplaced => return Ok(OwnershipGaps::SnapshotReplaced),
         FileHotspots::Unavailable { reason } => {
             return match git_engine::repository_metadata(repository_path) {
-                Ok(_) => Ok(OwnershipGaps::Unavailable { reason }),
+                Ok(_) => Ok(OwnershipGaps::Unavailable { reason: Limited(reason) }),
                 Err(error) if error.is_repository_unavailable() => {
                     Ok(OwnershipGaps::RepositoryUnavailable {
                         reason: UNAVAILABLE_REPOSITORY.to_owned(),
@@ -473,11 +473,8 @@ pub fn from_hotspots(
             };
         }
     };
-    let provider_kind = match provider_kind {
-        Some(kind) => kind,
-        None => {
-            return Ok(OwnershipGaps::Unavailable { reason: OWNERSHIP_SYNTAX_UNKNOWN.to_owned() });
-        }
+    let Some(provider_kind) = provider_kind else {
+        return Ok(OwnershipGaps::Unavailable { reason: SyntaxUnknown });
     };
     let syntax = match provider_kind {
         ProviderKind::GitHub => CodeownersSyntax::GitHub,
@@ -492,7 +489,7 @@ pub fn from_hotspots(
             });
         }
         SourceRead::Unavailable(reason) => {
-            return Ok(OwnershipGaps::Unavailable { reason: reason.to_owned() });
+            return Ok(OwnershipGaps::Unavailable { reason: Limited(reason.to_owned()) });
         }
     };
     let key = cache_key(repository_path, since, syntax, source.as_ref(), &files)?;
@@ -501,7 +498,9 @@ pub fn from_hotspots(
     }
     let result = match compute(since, syntax, source.as_ref(), &files) {
         Ok(result) => result,
-        Err(Error::Validation { reason }) => return Ok(OwnershipGaps::Unavailable { reason }),
+        Err(Error::Validation { reason }) => {
+            return Ok(OwnershipGaps::Unavailable { reason: Limited(reason) });
+        }
         Err(error) => return Err(error),
     };
     store::put_ownership_gaps(database, repository_path, &key, &result)?;

@@ -102,3 +102,26 @@ fn typed_execution_failures_reject_unknown_and_mismatched_codes() {
     invalid["code"] = serde_json::json!(-32002);
     assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
 }
+
+#[test]
+fn head_change_and_uncertain_feedback_have_registered_daemon_wire_codes() {
+    use shared_errors::{Error, ErrorClass};
+    use shared_types::remote_protocol::RpcTypedFailure;
+    fn roundtrip(error: Error, expected_code: &str, expected_class: ErrorClass) {
+        let failure = RpcTypedFailure::from_error(&error).unwrap();
+        let json = serde_json::to_value(failure).unwrap();
+        let decoded: RpcTypedFailure = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.code().unwrap(), expected_code);
+        assert_eq!(decoded.class().unwrap(), expected_class);
+    }
+    roundtrip(
+        Error::ReviewHeadChanged { reason: "the revision moved".into() },
+        "review_head_changed",
+        ErrorClass::Conflict,
+    );
+    roundtrip(
+        Error::FeedbackDeliveryUncertain { detail: "acknowledgement lost".into() },
+        "feedback_delivery_uncertain",
+        ErrorClass::Transport,
+    );
+}

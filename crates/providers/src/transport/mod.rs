@@ -254,7 +254,6 @@ const READ_POST_COMMIT_FAULT: &str =
     "the response was received but the rate-limit ledger could not record it";
 const RETRY_DELAY_OUT_OF_RANGE: &str = "provider retry delay exceeds the supported range";
 const RETRY_JITTER_OUT_OF_RANGE: &str = "provider retry jitter exceeded its full-jitter ceiling";
-pub const REPEATED_PROVIDER_PAGE: &str = "pagination cursor repeated the provider page";
 const NON_SEQUENTIAL_PROVIDER_PAGE: &str = "pagination link skipped a provider page";
 const POST_COMMIT_FAULT_PREFIX: &str = "; post-commit fault: ";
 const MALFORMED_REDIRECT_LOCATION: &str =
@@ -1385,10 +1384,8 @@ impl ApiClient {
 
     fn reject_missing_native_stack(&self, response: &HttpResponse) -> Result<()> {
         if response.status == StatusCode::NOT_FOUND && missing_native_stack(response)? {
-            return Err(Error::ProviderResponse {
+            return Err(Error::ProviderNativeStackMissing {
                 provider: self.scope().instance().kind().label().to_string(),
-                status_code: response.status.as_u16(),
-                detail: MISSING_NATIVE_STACK.to_string(),
             });
         }
         Ok(())
@@ -1617,7 +1614,7 @@ impl ApiClient {
             validate_page_url(endpoint, next, alternate_path)?;
             let next_page = page_number(next)?;
             if next_page <= current_page || visited_pages.contains(&next_page) {
-                return Err(invalid(REPEATED_PROVIDER_PAGE));
+                return Err(Error::ProviderPageRepeated);
             }
             if next_page != current_page + 1 {
                 return Err(invalid(NON_SEQUENTIAL_PROVIDER_PAGE));
@@ -2383,7 +2380,6 @@ impl ApiClient {
 
 const GITHUB_STACK_GET_DOCUMENTATION_URL: &str =
     "https://docs.github.com/rest/pulls/stacks#get-a-pull-request-stack";
-pub(crate) const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
 
 fn provider_message(body: &[u8]) -> Option<String> {
     if body.len() > MAX_RESPONSE_BYTES {

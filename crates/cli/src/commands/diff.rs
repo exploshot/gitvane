@@ -14,7 +14,6 @@ const COMMAND: &str = "diff";
 const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
-const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
@@ -26,8 +25,7 @@ const AMBIGUOUS_REVISION_PATH: &str =
 const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
 const REVISION_NOT_COMMIT_CODE: &str = "revision_not_commit";
 const REVISION_INVALID_CODE: &str = "revision_invalid";
-const REVISION_VALIDATION_CODE: &str = "validation";
-const INVALID_REVISION_MESSAGE: &str = "revision is invalid";
+const REVISION_SPEC_INVALID_CODE: &str = "revision_spec_invalid";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -42,15 +40,13 @@ pub struct DiffRange {
 }
 
 pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
-    let (old, new) = value
-        .split_once(RANGE_SEPARATOR)
-        .ok_or_else(|| Error::Validation { reason: MALFORMED_RANGE.to_owned() })?;
+    let (old, new) = value.split_once(RANGE_SEPARATOR).ok_or(Error::DiffRangeMalformed)?;
     if old.is_empty()
         || new.is_empty()
         || value.contains(THREE_DOT_SEPARATOR)
         || new.contains(RANGE_SEPARATOR)
     {
-        return Err(Error::Validation { reason: MALFORMED_RANGE.to_owned() });
+        return Err(Error::DiffRangeMalformed);
     }
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
@@ -195,7 +191,7 @@ async fn positional_range(
         let known_path = path_is_known(target, &DiffTarget::WorkdirToIndex, &normalized).await?;
         let selected = match parse_range(first) {
             Ok(selected) => selected,
-            Err(Error::Validation { reason }) if reason == MALFORMED_RANGE => {
+            Err(Error::DiffRangeMalformed) => {
                 if known_path {
                     return Ok(None);
                 }
@@ -311,9 +307,11 @@ async fn classify_revision(target: &Target, revision: &str) -> Result<Option<Str
         Err(failure)
             if matches!(
                 failure.code(),
-                REVISION_NOT_FOUND_CODE | REVISION_NOT_COMMIT_CODE | REVISION_INVALID_CODE
-            ) || (failure.code() == REVISION_VALIDATION_CODE
-                && failure.message().contains(INVALID_REVISION_MESSAGE)) =>
+                REVISION_NOT_FOUND_CODE
+                    | REVISION_NOT_COMMIT_CODE
+                    | REVISION_INVALID_CODE
+                    | REVISION_SPEC_INVALID_CODE
+            ) =>
         {
             Ok(None)
         }

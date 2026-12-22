@@ -194,6 +194,16 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::FeedbackDeliveryUncertain { .. } => "feedback_delivery_uncertain", Transport,
+    Error::ReviewHeadChanged { .. } => "review_head_changed", Conflict,
+    Error::ProviderAccountNotConnected => "provider_account_not_connected", Credential,
+    Error::OAuthCallbackUnmatched => "oauth_callback_unmatched", Refused,
+    Error::ProviderPageRepeated => "provider_page_repeated", Transport,
+    Error::ProviderReconnectRequired { .. } => "provider_reconnect_required", Credential,
+    Error::ProviderNativeStackMissing { .. } => "provider_native_stack_missing", NotFound,
+    Error::DiffRangeMalformed => "diff_range_malformed", InvalidInput,
+    Error::StackCandidateStale => "stack_candidate_stale", Conflict,
+    Error::RevisionSpecInvalid { .. } => "revision_spec_invalid", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

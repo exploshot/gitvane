@@ -427,10 +427,7 @@ async fn gitlab_stale_head_at_publish_time_discards_the_drafts_and_publishes_not
     let server = MockGitlab::new(replies);
     let (adapter, repository) = server.adapter();
     let result = submit_review(&adapter, true, &repository, submission()).await;
-    assert!(
-        matches!(&result, Err(Error::Validation { reason }) if reason.contains("review head changed")),
-        "{result:?}"
-    );
+    assert!(matches!(&result, Err(Error::ReviewHeadChanged { .. })), "{result:?}");
     let requests = server.captured();
     assert_eq!(requests.len(), 10);
     assert_eq!(deletions(&requests).len(), 2);

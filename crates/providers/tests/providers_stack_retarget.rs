@@ -1098,11 +1098,7 @@ async fn github_missing_stack_uses_live_documented_404_as_not_found() {
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.get_stack(&identity(&scope), 999999).await.unwrap_err();
-    assert!(matches!(
-        error,
-        Error::ProviderResponse { status_code: 404, detail, .. }
-            if detail == "the requested native stack does not exist"
-    ));
+    assert!(matches!(error, Error::ProviderNativeStackMissing { .. }));
     transport.assert_exhausted(2);
 }
 

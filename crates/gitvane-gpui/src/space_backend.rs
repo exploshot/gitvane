@@ -20,6 +20,7 @@ use crate::runtime::{RuntimeFuture, run_on};
 pub struct SpaceBackend {
     handle: Handle,
     service: Arc<SpaceService>,
+    pub(crate) relay: Arc<GitVaneAccountRelay>,
     pub account: Arc<GitVaneAccountService>,
     pub live: Arc<LiveSpaces>,
 }
@@ -187,6 +188,7 @@ impl SpaceBackend {
         Self {
             handle,
             service: Arc::new(SpaceService::new(Arc::clone(&relay), Arc::clone(&store))),
+            relay: Arc::clone(&relay),
             account: Arc::new(GitVaneAccountService::new(relay)),
             live: Arc::new(LiveSpaces::new(store, vault)),
         }

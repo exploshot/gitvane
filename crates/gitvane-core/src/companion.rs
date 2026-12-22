@@ -30,7 +30,7 @@ use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{BranchRef, RepositoryStatus, StatusEntry, WorkingTreeStatus, Worktree};
 use store::AgentRunRecord;
 use team_docs::{DeviceId, encode_hex};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_runs::RunServices;
@@ -39,12 +39,14 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard::summarize;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::flow_service::{self, FlowService};
+use workspace_runtime::gitvane_account::AccountRelay;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
+use crate::gitvane_account::GitVaneAccountRelay;
 use crate::provider_commands::{
     get_provider_review_overview_impl, load_provider_review_comments_impl,
     submit_provider_review_impl,
@@ -75,6 +77,7 @@ const RUN_PAGE: u32 = 50;
 const STEP_PAGE: u32 = 100;
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 const ACTIVITY_INTERVAL_MS: i64 = 60_000;
+const REGISTRATION_INTERVAL: Duration = Duration::from_secs(60);
 const ACTION_SETTLE: Duration = Duration::from_secs(5);
 const ACTION_NOTICES: usize = 32;
 const MAX_ACTIONS_SHOWN: usize = 25;
@@ -174,6 +177,44 @@ pub struct CompanionHost {
     pairing: watch::Sender<Option<Pairing>>,
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
+    phones_changed: Notify,
+}
+
+pub struct PhoneRegistration {
+    store: Arc<store::SqlStore>,
+    account: Arc<GitVaneAccountRelay>,
+    registered: Option<(Option<String>, Vec<DeviceId>)>,
+}
+
+impl PhoneRegistration {
+    pub fn new(store: Arc<store::SqlStore>, account: Arc<GitVaneAccountRelay>) -> Self {
+        Self { store, account, registered: None }
+    }
+
+    pub async fn refresh(&mut self) -> Result<()> {
+        let signed_at = now_ms()?;
+        let store = Arc::clone(&self.store);
+        let phones = run_blocking(COMPANION_OPERATION, move || {
+            let paired = store::list_companion_devices(&store)?;
+            paired.iter().map(|phone| DeviceId::from_hex(&phone.id)).collect::<Result<Vec<_>>>()
+        })
+        .await?;
+        if phones.is_empty() && self.registered.as_ref().is_some_and(|(_, held)| held.is_empty()) {
+            return Ok(());
+        }
+        let account = Arc::clone(&self.account);
+        let computer =
+            run_blocking(COMPANION_OPERATION, move || account.local_status()).await?.device_id;
+        let wanted = Some((computer, phones));
+        if self.registered == wanted {
+            return Ok(());
+        }
+        if let Some((Some(_), phones)) = &wanted {
+            self.account.replace_phones(signed_at, phones).await?;
+        }
+        self.registered = wanted;
+        Ok(())
+    }
 }
 
 impl CompanionHost {
@@ -184,7 +225,28 @@ impl CompanionHost {
     ) -> Self {
         let acted = broadcast::Sender::new(ACTION_NOTICES);
         let pairing = watch::Sender::new(None);
-        Self { session, runs, providers, pairing, acted, owners: RunOwners::default() }
+        let owners = RunOwners::default();
+        Self { session, runs, providers, pairing, acted, owners, phones_changed: Notify::new() }
+    }
+
+    pub async fn keep_phones_registered(&self, account: Arc<GitVaneAccountRelay>) {
+        let mut registration = PhoneRegistration::new(self.session.store(), account);
+        loop {
+            if let Err(error) = registration.refresh().await {
+                tracing::info!(code = error.code(), "phones are not registered at the relay yet");
+            }
+            tokio::select! {
+                () = self.phones_changed.notified() => {}
+                () = tokio::time::sleep(REGISTRATION_INTERVAL) => {}
+            }
+        }
+    }
+
+    pub async fn revoke(&self, device: String) -> Result<()> {
+        let store = self.session.store();
+        run_blocking(COMPANION_OPERATION, move || revoke_companion(&store, &device)).await?;
+        self.phones_changed.notify_one();
+        Ok(())
     }
 
     pub fn acted(&self) -> broadcast::Receiver<CompanionActionRecord> {
@@ -259,6 +321,7 @@ impl CompanionHost {
                 .await;
         self.close_pairing(device);
         let paired = stored?;
+        self.phones_changed.notify_one();
         tracing::info!(device = %paired.fingerprint, "companion device paired");
         if confirm.send(paired.capabilities.clone()).is_err() {
             tracing::debug!(device = %paired.fingerprint, "companion left before it was confirmed");

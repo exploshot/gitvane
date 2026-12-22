@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use team_docs::{DeviceKey, encode_hex};
+use team_docs::{DeviceId, DeviceKey, encode_hex};
 use uuid::Uuid;
 
 use reqwest::{
@@ -30,8 +30,10 @@ const DEVICES_PATH: &str = "v1/devices";
 const ENROLL_PATH: &str = "v1/devices/enroll";
 const TOKEN_PATH: &str = "v1/devices/enroll/token";
 const ENDPOINT_KEY_PATH: &str = "v1/devices/endpoint-key";
+const PHONES_PATH: &str = "v1/devices/phones";
 const ENROLL_DOMAIN: &[u8] = b"gitvane.relay.endpoint.enroll.v1";
 const BIND_DOMAIN: &[u8] = b"gitvane.relay.endpoint.bind.v1";
+const PHONES_DOMAIN: &[u8] = b"gitvane.relay.endpoint.phones.v1";
 const VERIFICATION_ORIGIN_CODE: &str = "verification_uri_origin";
 const BEARER_PREFIX: &str = "Bearer ";
 const INVALID_ORIGIN: &str = "GitVane account relay url is invalid";
@@ -120,6 +122,14 @@ struct EnrollRequest<'a> {
 #[derive(Serialize)]
 struct PollRequest<'a> {
     device_code: &'a str,
+    #[serde(flatten)]
+    endpoint: EndpointProof,
+}
+
+#[derive(Serialize)]
+struct PhonesRequest {
+    phones: Vec<String>,
+    signed_at: i64,
     #[serde(flatten)]
     endpoint: EndpointProof,
 }
@@ -348,6 +358,37 @@ impl RelayClient {
             .await?;
         match reply.status {
             StatusCode::NO_CONTENT => Ok(()),
+            _ => Err(reply.rejected()),
+        }
+    }
+
+    pub async fn replace_phones(
+        &self,
+        credential: &DeviceCredential,
+        key: &DeviceKey,
+        signed_at: i64,
+        phones: &[DeviceId],
+    ) -> Result<()> {
+        let device = checked_device_id(&credential.device_id)?;
+        let mut context = device.as_bytes().to_vec();
+        context.extend(signed_at.to_be_bytes());
+        for phone in phones {
+            context.extend(phone.as_bytes());
+        }
+        let body = serde_json::to_vec(&PhonesRequest {
+            phones: phones.iter().map(DeviceId::to_hex).collect(),
+            signed_at,
+            endpoint: EndpointProof::new(key, &self.origin, PHONES_DOMAIN, &context),
+        })
+        .map_err(|_| malformed())?;
+        let token = Some(&credential.token);
+        let reply = self
+            .send(Method::PUT, PHONES_PATH, token, Some(body), MAX_OAUTH_RESPONSE_BYTES)
+            .await?;
+        match reply.status {
+            StatusCode::NO_CONTENT | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+                Ok(())
+            }
             _ => Err(reply.rejected()),
         }
     }

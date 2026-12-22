@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::space_log::{RelaySpaceAccount, SpaceConnection};
 use crate::team_document_endpoint::local_key_vault;
 use git_engine::network_timeouts::NetworkTimeouts;
-use team_docs::KeyVault;
+use team_docs::{DeviceId, KeyVault};
 use tokio::sync::{Mutex, broadcast};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::team_identity::local_device;
@@ -86,6 +86,20 @@ impl GitVaneAccountRelay {
 
     pub(crate) fn vault(&self) -> Result<Arc<dyn KeyVault + Send + Sync>> {
         Ok(Arc::clone(&self.configured()?.vault))
+    }
+
+    pub(crate) async fn replace_phones(&self, signed_at: i64, phones: &[DeviceId]) -> Result<()> {
+        let relay = self.configured()?;
+        let (store, vault) = (relay.store.clone(), Arc::clone(&relay.vault));
+        let (credential, key) = run_blocking(OPERATION, move || {
+            let credential = store.load()?.ok_or(Error::GitVaneAccountNotConnected)?;
+            Ok((credential, local_device(vault.as_ref())?))
+        })
+        .await?;
+        match relay.client.replace_phones(&credential, &key, signed_at, phones).await {
+            Err(error) if is_unauthorized(&error) => Ok(()),
+            replaced => replaced,
+        }
     }
 
     pub(crate) async fn space_account(&self) -> Result<RelaySpaceAccount> {

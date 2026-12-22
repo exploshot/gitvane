@@ -284,7 +284,15 @@ impl ManagedBackend {
 
     pub fn resume_companion(&self) -> RuntimeFuture<()> {
         let companion = companion_runtime(self.companion.clone());
-        run_on(&self.handle, async move { companion?.resume().await })
+        let account = self.space_backend().map(|spaces| spaces.relay);
+        run_on(&self.handle, async move {
+            let companion = companion?;
+            match account {
+                Ok(account) => companion.keep_phones_registered(account),
+                Err(error) => tracing::warn!(%error, "phones reach this computer without a relay"),
+            }
+            companion.resume().await
+        })
     }
 
     pub fn next_companion_pairing(

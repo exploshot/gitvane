@@ -4,13 +4,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::companion::{CompanionHost, PairingStage, allow_companion, revoke_companion};
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
-use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
+use providers::gitvane_account::{
+    DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
+};
+use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore, OAuthSecret};
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
@@ -30,9 +34,14 @@ use shared_types::provider::{
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use store::{AgentRunRecord, ProviderRepositoryRecord, RecordId, SqlStore};
-use team_docs::DeviceId;
+use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+
+#[path = "common/memory_keychain.rs"]
+mod memory_keychain;
+
+use memory_keychain::MemoryKeychain;
 
 const REPLIES: usize = 4;
 const LEFT_AFTER: Duration = Duration::from_millis(20);
@@ -494,4 +503,71 @@ async fn closing_a_repository_ends_a_phone_watching_one_of_its_runs() {
     let both = async { tokio::join!(watching, closing) };
     let (watched, ()) = tokio::time::timeout(WATCH_ENDS_WITHIN, both).await.unwrap();
     refused(watched, CompanionRejection::RepositoryUnknown);
+}
+
+struct AccountServer {
+    listed: mpsc::UnboundedSender<Vec<String>>,
+    outage: Mutex<Option<StatusCode>>,
+}
+
+impl HttpTransport for AccountServer {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        assert_eq!((request.method(), request.url().path()), (&Method::PUT, "/v1/devices/phones"));
+        let body = request.body().unwrap().as_bytes().unwrap();
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        self.listed.send(serde_json::from_value(body["phones"].clone()).unwrap()).unwrap();
+        let outage = self.outage.lock().unwrap().take();
+        let status = outage.unwrap_or(StatusCode::NO_CONTENT);
+        Box::pin(
+            async move { Ok(HttpResponse { status, headers: HeaderMap::new(), body: vec![] }) },
+        )
+    }
+}
+
+struct ComputerKey;
+
+impl KeyVault for ComputerKey {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Ok(Some(vec![7; 32]))
+    }
+
+    fn write(&self, _: &[u8]) -> Result<()> {
+        panic!("existing key")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_relay_learns_a_confirmed_phone_after_an_outage_and_forgets_a_revoked_one() {
+    let Desktop { _directory, store: _store, session: _session, host } = desktop();
+    let origin = RelayOrigin::parse("https://relay.example/").unwrap();
+    let accounts = OsGitVaneAccountStore::with_keychain(&origin, Arc::<MemoryKeychain>::default());
+    let device_id = "00112233-4455-6677-8899-aabbccddeeff".to_owned();
+    let token = OAuthSecret::new("fixture-device-token-never-live").unwrap();
+    accounts.save(&DeviceCredential { device_id, token }).unwrap();
+    let (listed, mut lists) = mpsc::unbounded_channel();
+    let server = Arc::new(AccountServer { listed, outage: Mutex::new(None) });
+    let client = RelayClient::new(Arc::clone(&server) as Arc<dyn HttpTransport>, origin);
+    let account = GitVaneAccountRelay::with_key_vault(client, accounts, Arc::new(ComputerKey));
+
+    let phone = DeviceId::from_bytes([1; 32]);
+    let known = vec![phone.to_hex()];
+    let phone_comes_and_goes = async {
+        assert!(lists.recv().await.unwrap().is_empty());
+        let (link, scan) = offer(&host);
+        *server.outage.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
+        let (answered, ()) = tokio::join!(ask(&host, phone, pair(&link.secret)), async {
+            let waited = waiting(&host, &scan).await;
+            assert!(lists.try_recv().is_err());
+            host.confirm_pairing(&waited.id).await.unwrap();
+        });
+        answered.unwrap();
+        assert_eq!(lists.recv().await.unwrap(), known);
+        assert_eq!(lists.recv().await.unwrap(), known);
+        host.revoke(phone.to_hex()).await.unwrap();
+        assert!(lists.recv().await.unwrap().is_empty());
+    };
+    tokio::select! {
+        () = host.keep_phones_registered(Arc::new(account)) => {}
+        () = phone_comes_and_goes => {}
+    }
 }

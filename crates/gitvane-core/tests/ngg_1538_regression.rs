@@ -329,7 +329,7 @@ fn the_linked_account_authenticates_when_the_host_has_two_accounts() {
     store::put_provider_profile(&database, &linked).unwrap();
     let source = provider_first_credentials(&database, directory.path(), &linked)
         .unwrap()
-        .for_repository(directory.path());
+        .for_repository(directory.path(), Arc::default());
     let request =
         https_request("https://gitlab.com/team/repo.git", true, false, RemoteIntent::Fetch);
     assert!(matches!(

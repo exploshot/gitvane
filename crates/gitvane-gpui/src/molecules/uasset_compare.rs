@@ -21,6 +21,7 @@ pub struct UassetCompare {
     after: Option<UassetPreview>,
     layout: DiffLayout,
     key: SharedString,
+    slice: usize,
 }
 
 pub fn uasset_compare(
@@ -28,8 +29,9 @@ pub fn uasset_compare(
     after: Option<&UassetPreview>,
     layout: DiffLayout,
     key: impl Into<SharedString>,
+    slice: usize,
 ) -> UassetCompare {
-    UassetCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into() }
+    UassetCompare { before: before.cloned(), after: after.cloned(), layout, key: key.into(), slice }
 }
 
 fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&UassetSummaryRead>) {
@@ -95,6 +97,7 @@ impl RenderOnce for UassetCompare {
                     after_thumbnail.as_ref(),
                     self.layout,
                     self.key.clone(),
+                    self.slice,
                 )
                 .into_any_element();
                 let no_thumbnail = (before_thumbnail.is_none() && after_thumbnail.is_none())

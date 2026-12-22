@@ -1302,10 +1302,6 @@ impl MultiplanTab {
         Ok(())
     }
 
-    pub fn shown_lens(&self) -> &MultiplanLens {
-        self.past.as_ref().map_or(&self.lens, |past| &past.lens)
-    }
-
     pub fn set_lens(&mut self, lens: MultiplanLens) {
         self.graph_focus = None;
         self.lens = lens;

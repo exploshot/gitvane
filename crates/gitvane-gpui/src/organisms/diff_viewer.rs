@@ -226,7 +226,7 @@ fn uasset_slice(
     before: Option<&UassetPreview>,
     after: Option<&UassetPreview>,
 ) -> Div {
-    row_slice(slice, uasset_compare(before, after, layout, key))
+    row_slice(slice, uasset_compare(before, after, layout, key, slice))
 }
 
 fn row_slice(slice: usize, content: impl IntoElement) -> Div {

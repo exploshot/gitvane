@@ -30,7 +30,7 @@ use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCan
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
-use super::{RepositoryRuntime, RuntimeFuture, repository_text};
+use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
 use crate::model::{AgentReviewDigest, AgentSuggestionRow, LocalReviewSnapshot, MergeChoice};
 use crate::pull_requests::now_seconds;

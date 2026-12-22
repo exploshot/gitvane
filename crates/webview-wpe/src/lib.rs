@@ -1,10 +1,4 @@
-// NGG-4180: headless WPE Platform FFI foundation. No element-API (NGG-4153)
-// or GPUI-side wiring (NGG-4154) dependency; this crate only opens a
-// headless WPEDisplay/WPEView, drives navigation, forwards input and
-// hands out frames. Kept outside the Cargo workspace (own [workspace] in
-// Cargo.toml) so a host without WPE WebKit still builds everything the
-// workspace gate covers; see NGG-4180 for the decision.
-
+// see NGG-4180
 mod sys;
 
 use std::cell::RefCell;
@@ -110,8 +104,7 @@ unsafe extern "C" fn on_buffer_rendered(
 
 unsafe fn import_pixels(buffer: *mut sys::WPEBuffer) -> Vec<u8> {
     let mut error: *mut sys::GError = ptr::null_mut();
-    // wpe_buffer_import_to_pixels is (transfer none): the GBytes is owned by
-    // `buffer`, not by us, so it must never be unref'd here.
+    // The GBytes stays owned by `buffer` (transfer none, NGG-4180).
     let bytes = unsafe { sys::wpe_buffer_import_to_pixels(buffer, &mut error) };
     if !error.is_null() {
         unsafe { sys::g_error_free(error) };

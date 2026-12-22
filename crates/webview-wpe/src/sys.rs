@@ -1,9 +1,5 @@
 #![allow(non_camel_case_types, non_snake_case)]
-// NGG-4180: hand-transcribed from the wpewebkit-2.52.6 source headers
-// (Source/WebKit/WPEPlatform/wpe/*.h, Source/WebKit/UIProcess/API/glib/
-// WebKitWebView.h.in) that nix/wpewebkit.nix builds, not bindgen output.
-// GObject-derived types are opaque; every access goes through the
-// functions declared below, so no internal struct layout is assumed.
+// Hand-transcribed from the wpewebkit-2.52.6 headers, see NGG-4180.
 
 use std::os::raw::{c_char, c_int, c_void};
 

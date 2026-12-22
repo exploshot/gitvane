@@ -1,9 +1,5 @@
 #![cfg(target_os = "linux")]
-// NGG-4180: needs a WPE WebKit runtime (libWPEWebKit-2.0, WPEWebProcess,
-// WPENetworkProcess, WPEGPUProcess) reachable at runtime. webview-wpe is
-// excluded from the root workspace, so this only ever runs via
-// `nix build .#webview-wpe` (nix/webview-wpe.nix checkPhase) or manually
-// inside `nix develop .#webview`, both of which always provide WPE.
+// see NGG-4180
 
 use std::time::Duration;
 use webview_wpe::{Display, View};

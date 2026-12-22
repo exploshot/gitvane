@@ -786,7 +786,7 @@ pub async fn recover_submission(
         let lookup = linked_account_lookup(session, path.clone()).await?;
         (recovery_credentials(lookup, &store, &path).await?, None)
     };
-    let source = credentials.for_repository(&path);
+    let source = credentials.for_repository(&path, Arc::default());
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;

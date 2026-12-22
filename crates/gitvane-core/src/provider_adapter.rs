@@ -171,6 +171,7 @@ macro_rules! forward_async_adapter_methods {
             match self {
                 Self::GitHub(adapter) => adapter.$method($($argument),*).await,
                 Self::GitLab(adapter) => adapter.$method($($argument),*).await,
+                Self::Forgejo(adapter) => adapter.$method($($argument),*).await,
             }
         })+
     };
@@ -1403,7 +1404,7 @@ pub async fn submit_review(
             Ok(receipt(
                 adapter.submit_review(&repository, number, &expected_head, draft).await?,
                 CONFIRMED_REVIEW_DETAIL,
-                |review| review.id,
+                |review| Some(review.id),
             ))
         }
     }
@@ -1731,7 +1732,7 @@ async fn write_forgejo_comment(
             return Err(unsupported(identity::ProviderKind::Forgejo));
         }
     };
-    Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id))
+    Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| Some(node.id)))
 }
 
 fn conversation_contains(conversation: &GithubConversation, id: &str, scope: TargetScope) -> bool {

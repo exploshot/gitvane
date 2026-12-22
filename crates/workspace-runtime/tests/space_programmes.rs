@@ -14,6 +14,7 @@ use workspace_runtime::space_programmes::{
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::memory_key_vault::memory_vault;
+use crate::record_seed::SeedStore;
 use crate::space_sync::{Device, OWNER, READER, REMOVED, SPACE, Team};
 
 const GROUP: &str = "group";
@@ -47,7 +48,7 @@ async fn register(device: &Device, git_dir: &str) -> RecordId {
     let repository = RecordId::generate().expect("id");
     device
         .store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             id: repository.clone(),
             canonical_git_dir: LocalDirectoryPath::parse(git_dir).expect("directory path"),
             display_name: "Repository".to_owned(),

@@ -12,7 +12,7 @@ use gitvane_gpui::space_backend::SpaceBackend;
 use gitvane_gpui::views::SpacesView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
-use providers::transport::ReqwestTransport;
+use providers::transport::{ReqwestTransport, TransportConfig};
 use team_docs::Zeroizing;
 use tokio::runtime::Runtime;
 use workspace_runtime::team_identity::local_device;
@@ -37,7 +37,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
     let directory = tempfile::tempdir().expect("directory");
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
     let origin = RelayOrigin::parse(UNUSED_ORIGIN).expect("origin");
-    let transport = Arc::new(ReqwestTransport::oauth_loopback_fixture().expect("transport"));
+    let transport = Arc::new(ReqwestTransport::new(TransportConfig::default()).expect("transport"));
     let accounts = OsGitVaneAccountStore::new(&origin);
     let vault = memory_vault();
     let client = RelayClient::new(transport, origin);

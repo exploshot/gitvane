@@ -46,7 +46,29 @@ pub const PREVIEW_UNAVAILABLE_AUTHORIZATION: &str = "The preview needs authoriza
 pub const PREVIEW_UNAVAILABLE_CAPACITY: &str = "Too many previews are running. Stop one first.";
 pub const PREVIEW_UNAVAILABLE_SESSION: &str = "The preview session is no longer available.";
 pub const PREVIEW_UNAVAILABLE_WORKSPACE: &str = "The preview workspace is unavailable.";
-pub const PREVIEW_UNAVAILABLE_GUEST: &str = "The preview guest runtime is not installed.";
+pub const PREVIEW_UNAVAILABLE_GUEST_RUNTIME: &str =
+    "The preview guest is unavailable; stop the preview and start it again.";
+pub const PREVIEW_UNAVAILABLE_GUEST_COMMAND: &str =
+    "The preview command is unsupported; choose a command supported by the guest.";
+pub const PREVIEW_PREFLIGHT_FAILED: &str =
+    "The preview check failed; close the preview and open it again.";
+pub const PREVIEW_PREFLIGHT_KVM: &str =
+    "KVM is inaccessible; enable virtualization and grant this user read/write access to /dev/kvm.";
+pub const PREVIEW_PREFLIGHT_USERNS: &str =
+    "User namespaces are blocked; allow unprivileged user namespaces for GitVane.";
+pub const PREVIEW_PREFLIGHT_APPARMOR: &str = "AppArmor isolation is unavailable; load the GitVane profiles in enforce mode and launch GitVane under its profile.";
+pub const PREVIEW_PREFLIGHT_ENTITLEMENT: &str = "The virtualization signature or entitlement could not be verified; use a signed GitVane build with the virtualization entitlement.";
+pub const PREVIEW_PREFLIGHT_SCRATCH: &str = "The preview scratch disk is unavailable; configure its path, mount the disk, and grant this user access.";
+pub const PREVIEW_PREFLIGHT_IMAGE: &str =
+    "The preview guest image is not installed; install it to continue.";
+pub const PREVIEW_PREFLIGHT_IMAGE_INVALID: &str =
+    "The preview guest image failed verification; reinstall the guest image.";
+pub const PREVIEW_PREFLIGHT_SIDECARS: &str =
+    "Packaged preview resources are missing or invalid; reinstall GitVane with its sidecars.";
+pub const PREVIEW_PREFLIGHT_ISOLATION: &str =
+    "The kernel cannot provide preview process isolation; use a kernel with pidfd support.";
+pub const PREVIEW_PREFLIGHT_HYPERVISOR: &str =
+    "Hardware virtualization is unavailable; use a Mac that supports virtualization.";
 pub const PREVIEW_UNAVAILABLE_STORAGE: &str = "Preview storage is unavailable.";
 pub const PREVIEW_UNAVAILABLE_GROUP: &str = "pull-request-preview";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";

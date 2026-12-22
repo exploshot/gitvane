@@ -2899,14 +2899,17 @@ impl ReviewView {
     }
 
     fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
-        let probing = self.runtime.preview_guest_available();
+        let probing = self.runtime.preview_preflight();
         self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
             view.preview_card.dismiss();
             view.preview_runtime = match outcome {
-                Ok(state) => state,
+                Ok(reasons) => match reasons.first() {
+                    None => PreviewRuntimeState::Available,
+                    Some(reason) => PreviewRuntimeState::Blocked(*reason),
+                },
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
-                    PreviewRuntimeState::Missing
+                    PreviewRuntimeState::ProbeFailed
                 }
             };
             cx.notify();
@@ -2915,7 +2918,8 @@ impl ReviewView {
 
     fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
         self.install_confirm = false;
-        if self.preview_runtime != PreviewRuntimeState::Missing {
+        if !matches!(self.preview_runtime, PreviewRuntimeState::Blocked(reason) if reason.is_image())
+        {
             return;
         }
         self.preview_runtime = PreviewRuntimeState::Installing;
@@ -2928,7 +2932,9 @@ impl ReviewView {
                 Ok(()) => view.probe_preview_runtime(cx),
                 Err(error) => {
                     view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
-                    view.preview_runtime = PreviewRuntimeState::Missing;
+                    view.preview_runtime = PreviewRuntimeState::Blocked(
+                        shared_types::preview::PreviewUnavailable::GuestImage,
+                    );
                     cx.notify();
                 }
             },
@@ -3941,16 +3947,12 @@ impl Render for ReviewView {
                 tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
-                preview_block: self
-                    .linked
-                    .is_none()
-                    .then_some(copy::REVIEW_PREVIEW_UNLINKED)
-                    .or(self.preview_runtime.block()),
+                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
                 preview_hover: matches!(
                     self.preview_runtime,
-                    PreviewRuntimeState::Missing
-                        | PreviewRuntimeState::Installing
-                        | PreviewRuntimeState::UnavailableInBuild
+                    PreviewRuntimeState::Installing
+                        | PreviewRuntimeState::Blocked(_)
+                        | PreviewRuntimeState::ProbeFailed
                 )
                 .then_some(&on_preview_hover),
                 patch_block: self

@@ -245,16 +245,16 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 1171),
     'shared-errors': ('shared_errors_integration', 70),
     'shared-types': ('shared_types_integration', 542),
-    'workspace-runtime': ('workspace_runtime_integration', 1940),
-    'gitvane-cli': ('gitvane_cli_integration', 1619),
+    'workspace-runtime': ('workspace_runtime_integration', 1935),
+    'gitvane-cli': ('gitvane_cli_integration', 1621),
     'gitvane-gpui': ('gitvane_gpui_integration', 1305),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None, None): 608,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 621, 'git-engine': 2619, 'shared-types': 543, 'workspace-runtime': 1943, 'gitvane-cli': 1619, 'providers': 1170}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1966}
+MACOS_CONSOLIDATED_TESTS = {'agents': 621, 'git-engine': 2619, 'shared-types': 543, 'workspace-runtime': 1938, 'gitvane-cli': 1621, 'providers': 1170}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1961}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
     ('gitvane-core', 'issue_intake', 5),
@@ -300,7 +300,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1963)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1958)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '59c9002b61e9e65ffbd88bad9f631755331dbd6a411f2d5c4b09cbd9c60be1f2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
@@ -328,10 +328,10 @@ EXPECTED_NAME_DIGESTS = {
     'providers': '73c93e713a2bf838a04845fc3531418a2a9d1fa6fc3b3d5f9517d8c217686ba2',
     'shared-errors': '66cc4cf3b14fd5895f98e6a5427004e9f838d87420dfc3afffd4e1cfb7138c0e',
     'shared-types': '18dfb3f5812a0cd7f517677526dac43056f33d94e01b199ae500a5f4a46c1411',
-    'gitvane-cli': 'f2173046a0d92c45d93d4b6028a5f6dbaa0f6d99ef6874f85ff8c27206c6f41d',
+    'gitvane-cli': '1a523875ef2cf718a0f447ec00a3d656840f8cc3c686395d7a32d502ba6a9a62',
     'gitvane-gpui': 'b08a7de4b2c85caa43bf6bb2a14f6c6c6e17c1aec15f33f54a5d55b369d9c332',
-    'workspace-runtime': 'dc6f65fda4944cae2732a45fc5a760950f390d27ffc4c8ab773f923ea21d281e',
-    'workspace-runtime+lease-test-support': '606997d2fefb387cc3911e0ef7c2a6f132f5877356d37ef6e3326d16954346b1',
+    'workspace-runtime': '617e571b75d725cf38c0d657a4176fac5293b37a9f8a415e9dbed41506353a4a',
+    'workspace-runtime+lease-test-support': '194e7b0443b3ca26ccfeefc3f01d653602002783fa5df3e6b1df927c71defec6',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
     'agents/conflict_delivery': '3ff798f3579c3ab55eb297edce6cb5e6ae7e221c50e67a6bc7086310b75925c8',
     'workspace-runtime/dashboard_status_memo': 'eb2fdc821e7c7a3684c33091615d7e70aedee1009a649532ccae276f5e6f1735',
@@ -347,9 +347,9 @@ MACOS_NAME_DIGESTS = {
     'git-engine': '6300c0c1214ff4647cb1d09ccd2c5a7a0836be15c22f9ef111dc71904687cf2c',
     'agents': '349bf8af28b7227aa5eb9a5c44821c7c113bea7a9ddc1c02a52b16877882a0de',
     'shared-types': 'e6e3292346c09865aeff38d51bcab372eb605f89769516b58dcadb768ad9c4c0',
-    'gitvane-cli': '5d25397bfa1bacec61141140c456142843592767d4df7fae274a3382b26a9b34',
-    'workspace-runtime': '106399064cf0b51d536592f8fbec325c54db32412e5033c5b12afb679d8ac9ac',
-    'workspace-runtime+lease-test-support': 'e8eb6a3218e01c0f3e1099003c278b44de8ec3b512f5167dd28d2415cc52fb64',
+    'gitvane-cli': '412ac7336b4fd23b39bc02d56e2a5eafc4bcea7d840132bc5ecc67a5fa3e61da',
+    'workspace-runtime': 'bfa93d13a57e43bd0e32860cf01986d4b3afec3a2e49404d1ae91e59f1cecf41',
+    'workspace-runtime+lease-test-support': '645440fae48ba6c18c826896376d1d8fcf22d3bc54f01596e875379ecc8fe9b8',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1059),

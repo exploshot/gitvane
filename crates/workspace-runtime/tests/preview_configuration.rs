@@ -213,7 +213,12 @@ fn managed_image_resolution_is_scoped_to_the_detected_toolchain() {
         &|toolchain| (toolchain == "node").then(|| IMAGE.to_owned()),
         false,
     );
-    assert_eq!(unavailable, PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest));
+    assert_eq!(
+        unavailable,
+        PreviewConfigurationOutcome::Unavailable(
+            shared_types::preview::PreviewUnavailable::GuestImage
+        )
+    );
 }
 
 #[test]

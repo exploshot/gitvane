@@ -645,8 +645,26 @@ pub enum PreviewUnavailable {
     Capacity,
     Session,
     Workspace,
-    Guest,
+    #[serde(rename = "guest")]
+    GuestRuntime,
+    GuestCommand,
     Storage,
+    Kvm,
+    UserNamespaces,
+    AppArmor,
+    Entitlement,
+    ScratchDisk,
+    GuestImage,
+    GuestImageInvalid,
+    Sidecars,
+    Isolation,
+    Hypervisor,
+}
+
+impl PreviewUnavailable {
+    pub fn is_image(self) -> bool {
+        matches!(self, Self::GuestImage | Self::GuestImageInvalid)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -128,6 +128,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.thread-post-back",
     "preview.config.authorize",
     "preview.config.approve",
+    "preview.config.edit",
     "preview.compare",
     "account.provider.connect",
     "account.provider.disconnect",

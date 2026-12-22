@@ -26,7 +26,8 @@ downloads both executables to `dist/cli/<target>/`. No local Cargo build or GUI
 process runs. The command shares the gate lock and preserves the previous
 exported pair if building or exporting fails. Run `make install-cli` to install
 both beside each other in `../ngg-tools`, or set `CLI_INSTALL_DIR` to choose
-another development tool directory.
+another development tool directory. For the host target it starts the new `gv`
+once before it switches to it; if that fails, the installed `gv` stays.
 
 A Linux target builds natively: the engine's own Rust host must equal the
 requested target, so an `aarch64-unknown-linux-gnu` build needs an arm64 engine.

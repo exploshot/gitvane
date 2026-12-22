@@ -509,6 +509,7 @@ pub struct RepositoryView {
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
     preview_pages: pull_request_preview::PreviewPages,
+    preview_form_focus: FocusHandle,
     outbox: OutboxList,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
@@ -735,6 +736,7 @@ impl RepositoryView {
             integrations: integrations::IntegrationsState::new(cx),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             preview_pages: pull_request_preview::PreviewPages::default(),
+            preview_form_focus: cx.focus_handle(),
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
@@ -6606,6 +6608,7 @@ impl Render for RepositoryView {
             .child(body)
             .children(self.discard_modal(cx))
             .children(self.dependency_config_modal(cx))
+            .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
             .children(self.submodule_modal(cx))

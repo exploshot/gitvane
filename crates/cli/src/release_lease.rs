@@ -158,6 +158,14 @@ fn same_file(left: &Metadata, right: &Metadata) -> bool {
     left.dev() == right.dev() && left.ino() == right.ino()
 }
 
+fn existing_directory(path: &Path, unavailable: &impl Fn() -> Error) -> Result<Option<Metadata>> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(unavailable()),
+    }
+}
+
 fn lease_deadline(
     executable: &Path,
     release: &Path,
@@ -167,11 +175,8 @@ fn lease_deadline(
     let Some((_, lease)) = inherited_lease(executable, unavailable)? else {
         return Ok(fresh);
     };
-    let handed_over = match std::fs::metadata(release) {
-        Ok(directory) => same_file(&lease, &directory),
-        Err(error) if error.kind() == ErrorKind::NotFound => false,
-        Err(_) => return Err(unavailable()),
-    };
+    let handed_over = existing_directory(release, unavailable)?
+        .is_some_and(|directory| same_file(&lease, &directory));
     let Some(text) = std::env::var_os(LEASE_BUDGET_ENV).filter(|_| handed_over) else {
         return Ok(fresh);
     };
@@ -186,6 +191,10 @@ fn lease_deadline(
 
 fn has_install_lock(path: &Path) -> bool {
     path.join(INSTALL_LOCK_NAME).is_file()
+}
+
+fn releases_of(release: &Path) -> Option<&Path> {
+    release.ancestors().skip(1).find(|path| has_install_lock(path))
 }
 
 fn is_releases_directory(path: &Path) -> bool {
@@ -307,16 +316,23 @@ fn compatible_release(executable: &Path, releases: &Path, current: PathBuf) -> R
 }
 
 pub fn launch_current(executable: &Path) -> Result<()> {
-    if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))
-        || !executable.parent().is_some_and(has_install_lock)
-    {
+    let unavailable = || launcher_unavailable(executable, LAUNCH_UNAVAILABLE);
+    let release = executable.parent().ok_or_else(unavailable)?;
+    let Some(releases) = releases_of(release) else {
+        return Ok(());
+    };
+    let current = existing_directory(&releases.join(CURRENT_NAME), &unavailable)?;
+    let running = existing_directory(release, &unavailable)?;
+    if !current.zip(running).is_some_and(|(current, running)| same_file(&current, &running)) {
         return Ok(());
     }
-    let unavailable = || launcher_unavailable(executable, LAUNCH_UNAVAILABLE);
+    let compatible = compatible_release(executable, releases, release.to_path_buf())?;
+    if compatible == release {
+        return Ok(());
+    }
     let deadline = Instant::now() + LEASE_ACQUIRE_TIMEOUT;
-    let releases = executable.parent().ok_or_else(unavailable)?;
     let _guard = lock_install(releases, deadline, &unavailable)?;
-    launch_locked_current(executable, releases, deadline)
+    launch_release(executable, &compatible, deadline)
 }
 
 fn launch_locked_current(executable: &Path, releases: &Path, deadline: Instant) -> Result<()> {
@@ -335,8 +351,12 @@ fn launch_locked_current(executable: &Path, releases: &Path, deadline: Instant) 
     if resolved == root || !resolved.starts_with(root) {
         return Err(unavailable());
     }
-    let release = compatible_release(executable, releases, release)?;
-    let directory = hold_directory(&release, deadline, &unavailable)?;
+    launch_release(executable, &compatible_release(executable, releases, release)?, deadline)
+}
+
+fn launch_release(executable: &Path, release: &Path, deadline: Instant) -> Result<()> {
+    let unavailable = || launcher_unavailable(executable, LAUNCH_UNAVAILABLE);
+    let directory = hold_directory(release, deadline, &unavailable)?;
     let inherited =
         unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD, LAUNCHER_LEASE_MIN_FD) };
     if inherited < 0 {
@@ -368,7 +388,7 @@ fn launch_locked_current(executable: &Path, releases: &Path, deadline: Instant) 
 pub fn hold_release(executable: &Path) -> Result<Option<ReleaseLease>> {
     let unavailable = || launcher_unavailable(executable, RELEASE_UNAVAILABLE);
     let release = executable.parent().ok_or_else(unavailable)?;
-    let Some(releases) = release.ancestors().skip(1).find(|path| has_install_lock(path)) else {
+    let Some(releases) = releases_of(release) else {
         return Ok(None);
     };
     let deadline = lease_deadline(executable, release, &unavailable)?;

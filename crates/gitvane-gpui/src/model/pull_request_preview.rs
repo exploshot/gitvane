@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use gpui::WebViewNavigation;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewApproval, PreviewCommand, PreviewExportOutcome, PreviewFailure, PreviewIdentity,
-    PreviewPhase, PreviewProposal, PreviewRejection, PreviewSession, PreviewSessionOutcome,
-    PreviewSettings, PreviewUnavailable,
+    PreviewApproval, PreviewCommand, PreviewConfigurationEdit, PreviewConfigurationOutcome,
+    PreviewExportOutcome, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewProposal,
+    PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
@@ -15,6 +15,10 @@ use workspace_runtime::preview::{
 
 use super::preview_components::PreviewStep;
 use crate::copy;
+use crate::element_ids::{
+    PR_PREVIEW_FORM_ENVIRONMENT_ID, PR_PREVIEW_FORM_INSTALL_ID, PR_PREVIEW_FORM_PORT_ID,
+    PR_PREVIEW_FORM_START_ID,
+};
 
 const LOG_TAIL_LINES: usize = 40;
 const LOG_LINE_CHARS: usize = 400;
@@ -33,10 +37,103 @@ pub enum PreviewSide {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewField {
+    Start,
+    Install,
+    Port,
+    Environment,
+}
+
+impl PreviewField {
+    pub const ALL: [Self; 4] = [Self::Start, Self::Install, Self::Port, Self::Environment];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Start => PR_PREVIEW_FORM_START_ID,
+            Self::Install => PR_PREVIEW_FORM_INSTALL_ID,
+            Self::Port => PR_PREVIEW_FORM_PORT_ID,
+            Self::Environment => PR_PREVIEW_FORM_ENVIRONMENT_ID,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Start => copy::PREVIEW_FIELD_START,
+            Self::Install => copy::PREVIEW_FIELD_INSTALL,
+            Self::Port => copy::PREVIEW_FIELD_PORT,
+            Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT,
+        }
+    }
+
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::Start => copy::PREVIEW_FIELD_START_PLACEHOLDER,
+            Self::Install => copy::PREVIEW_FIELD_INSTALL_PLACEHOLDER,
+            Self::Port => copy::PREVIEW_FIELD_PORT_PLACEHOLDER,
+            Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewForm {
+    start: String,
+    install: String,
+    port: String,
+    environment: String,
+}
+
+impl PreviewForm {
+    fn new(proposal: &PreviewProposal) -> Self {
+        let names: Vec<&str> =
+            proposal.requirements.iter().map(|requirement| requirement.name.as_str()).collect();
+        Self {
+            start: proposal.start.line(),
+            install: proposal.install.line(),
+            port: proposal.readiness.port.to_string(),
+            environment: names.join(", "),
+        }
+    }
+
+    pub fn text(&self, field: PreviewField) -> &str {
+        match field {
+            PreviewField::Start => &self.start,
+            PreviewField::Install => &self.install,
+            PreviewField::Port => &self.port,
+            PreviewField::Environment => &self.environment,
+        }
+    }
+
+    fn set(&mut self, field: PreviewField, text: String) {
+        match field {
+            PreviewField::Start => self.start = text,
+            PreviewField::Install => self.install = text,
+            PreviewField::Port => self.port = text,
+            PreviewField::Environment => self.environment = text,
+        }
+    }
+
+    fn edit(&self) -> std::result::Result<PreviewConfigurationEdit, PreviewRejection> {
+        let names =
+            self.environment.split(|character: char| character == ',' || character.is_whitespace());
+        Ok(PreviewConfigurationEdit {
+            install: Some(PreviewCommand::parse_line(&self.install)?),
+            start: Some(PreviewCommand::parse_line(&self.start)?),
+            port: Some(self.port.trim().parse().map_err(|_| PreviewRejection::InvalidPort)?),
+            environment: Some(names.filter(|name| !name.is_empty()).map(str::to_owned).collect()),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewAction {
     Open(u64),
     Approve(PreviewApproval),
     Export,
+    Configure,
+    Edit(PreviewField, String),
+    Save,
+    CancelEdit,
     Start,
     Stop,
     Refresh,
@@ -59,6 +156,7 @@ pub struct PreviewPanelView {
     pub can_open: bool,
     pub approval: Option<PreviewApproval>,
     pub can_export: bool,
+    pub can_configure: bool,
     pub can_start: bool,
     pub can_stop: bool,
     pub can_clean: bool,
@@ -134,10 +232,7 @@ fn failure_line(failure: PreviewFailure) -> &'static str {
 }
 
 fn command_line(prefix: &str, command: &PreviewCommand) -> String {
-    let words: Vec<&str> = std::iter::once(command.executable.as_str())
-        .chain(command.args.iter().map(String::as_str))
-        .collect();
-    format!("{prefix}{}", words.join(" "))
+    format!("{prefix}{}", command.line())
 }
 
 fn launchable(settings: &PreviewSettings) -> bool {
@@ -200,6 +295,27 @@ pub fn preview_export_result(outcome: PreviewExportOutcome) -> Result<()> {
     Err(Error::Validation { reason: reason.to_owned() })
 }
 
+pub fn preview_rejection_line(rejection: PreviewRejection) -> &'static str {
+    match rejection {
+        PreviewRejection::InvalidCommand => copy::PREVIEW_REJECTED_COMMAND,
+        PreviewRejection::InvalidPort => copy::PREVIEW_REJECTED_PORT,
+        PreviewRejection::InvalidRequirement => copy::PREVIEW_REJECTED_ENVIRONMENT,
+        PreviewRejection::InvalidConfiguration => copy::PREVIEW_REJECTED_FILE,
+        PreviewRejection::UnsupportedVersion => copy::PREVIEW_REJECTED_VERSION,
+        PreviewRejection::ConfigurationTooLarge => copy::PREVIEW_REJECTED_SIZE,
+        _ => copy::PREVIEW_EXPORT_REJECTED,
+    }
+}
+
+pub fn preview_edit_result(outcome: PreviewConfigurationOutcome) -> Result<()> {
+    let reason = match outcome {
+        PreviewConfigurationOutcome::Draft(_) => return Ok(()),
+        PreviewConfigurationOutcome::Rejected(rejection) => preview_rejection_line(rejection),
+        PreviewConfigurationOutcome::Unavailable(reason) => unavailable_line(reason),
+    };
+    Err(Error::Validation { reason: reason.to_owned() })
+}
+
 pub type PreviewInputs = (HashMap<u64, PreviewTarget>, HashMap<u64, String>);
 
 pub fn preview_inputs(items: &[NormalizedPullRequest]) -> Result<PreviewInputs> {
@@ -223,6 +339,7 @@ pub struct PreviewModel {
     targets: HashMap<u64, PreviewTarget>,
     number: Option<u64>,
     body: Option<PreviewBody>,
+    form: Option<PreviewForm>,
     busy: bool,
     starting: bool,
     watching: bool,
@@ -257,6 +374,7 @@ impl PreviewModel {
             self.abandoned.push(opened.identity);
         }
         self.number = None;
+        self.form = None;
         self.busy = false;
         self.starting = false;
         self.watching = false;
@@ -308,6 +426,7 @@ impl PreviewModel {
             return;
         }
         self.busy = false;
+        self.form = None;
         self.body = Some(match opened {
             PreviewReview::Opened(opened) => PreviewBody::Open(opened),
             PreviewReview::Unavailable(reason) => PreviewBody::Unavailable(reason),
@@ -362,6 +481,39 @@ impl PreviewModel {
         if self.sequence == sequence {
             self.busy = false;
         }
+    }
+
+    fn configurable(&self) -> Option<&PreviewSettings> {
+        let opened = self.idle_opened()?;
+        opened.settings.as_ref().filter(|_| startable(&opened.session))
+    }
+
+    pub fn form(&self) -> Option<&PreviewForm> {
+        self.form.as_ref()
+    }
+
+    pub fn configure(&mut self) {
+        self.form = self.configurable().map(|settings| PreviewForm::new(&settings.proposal));
+    }
+
+    pub fn edit_form(&mut self, field: PreviewField, text: String) {
+        if let Some(form) = &mut self.form {
+            form.set(field, text);
+        }
+    }
+
+    pub fn cancel_form(&mut self) {
+        self.form = None;
+    }
+
+    pub fn begin_save(
+        &mut self,
+    ) -> Option<std::result::Result<(PreviewIdentity, PreviewConfigurationEdit), PreviewRejection>>
+    {
+        let edit = self.form.as_ref()?.edit();
+        let identity = self.configurable()?.identity.clone();
+        self.busy = edit.is_ok();
+        Some(edit.map(|edit| (identity, edit)))
     }
 
     pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
@@ -535,6 +687,7 @@ impl PreviewModel {
                 let pending = settings.pending_approval();
                 view.approval = pending.filter(|_| !self.busy);
                 view.can_export = !self.busy && pending.is_none();
+                view.can_configure = self.configurable().is_some();
                 view.can_start = self.startable_identity().is_some();
                 view.notice = match pending {
                     Some(PreviewApproval::Configuration) => Some(copy::PREVIEW_APPROVAL_REQUIRED),

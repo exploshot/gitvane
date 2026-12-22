@@ -5,9 +5,9 @@ use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewAdapterSnapshot, PreviewApproval, PreviewExportOutcome, PreviewIdentity,
-    PreviewProposal, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
-    StartPreviewRequest,
+    PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
+    PreviewIdentity, PreviewProposal, PreviewSessionOutcome, PreviewStartOutcome,
+    PreviewUnavailable, StartPreviewRequest,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -16,6 +16,8 @@ use workspace_runtime::preview::{
     PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
 };
 use workspace_runtime::preview_adapter::read_report;
+
+use crate::model::preview_edit_result;
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -86,6 +88,18 @@ impl PreviewHost {
         Ok(service)
     }
 
+    pub async fn stop_all(&self) -> Result<()> {
+        let service = self
+            .service
+            .lock()
+            .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?
+            .clone();
+        match service {
+            Some(service) => service.stop_all().await,
+            None => Ok(()),
+        }
+    }
+
     pub async fn install_guest(&self) -> Result<()> {
         fetch_guest_layer(&self.directory, guest_layers::BASE_LAYER_NAME).await
     }
@@ -131,6 +145,21 @@ pub async fn approve(
     let pull_request_id = identity.pull_request_id.clone();
     let revision = identity.revision.clone();
     service.approve(identity, digest, approval)?;
+    open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn edit(
+    service: Arc<PreviewService>,
+    dashboard: Arc<DashboardSession>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+    edit: PreviewConfigurationEdit,
+) -> Result<PreviewReview> {
+    let pull_request_id = identity.pull_request_id.clone();
+    let revision = identity.revision.clone();
+    preview_edit_result(
+        service.edit_configuration(repository_text(&path)?, identity, edit).await?,
+    )?;
     open(service, dashboard, path, pull_request_id, revision).await
 }
 

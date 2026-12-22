@@ -45,9 +45,7 @@ impl RunServices {
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
-        let strict_cli_records = matches!(&lane_launch, Some(LaneLaunch::Subscription(_)));
-        let observe_cli_limits = strict_cli_records;
-        let subscription_cli = observe_cli_limits;
+        let subscription_cli = matches!(&lane_launch, Some(LaneLaunch::Subscription(_)));
 
         let record = self.store.get_agent_run(run_id).await?;
         let account_package = self.account_package(&record)?;
@@ -389,8 +387,8 @@ impl RunServices {
                         validate_runner_output_until_stop(
                             run_id,
                             &mut stream,
-                            observe_cli_limits,
-                            strict_cli_records,
+                            subscription_cli,
+                            subscription_cli,
                             slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
                             OutputStopSignals {
                                 stop: Some((&slot.stop_output, &slot.stop_output_notify)),

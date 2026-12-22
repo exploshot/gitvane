@@ -504,14 +504,7 @@ impl GitScheduler {
 
     pub fn poll(&self, job: &JobId) -> Result<JobProgress, Error> {
         let record = self.record(job)?;
-        let state = lock(&record.state)?;
-        let mut progress = if state.detached.contains(job) && !record.kind.is_mutation() {
-            cancelled_progress(job, JobCancellationReason::RequestedByUser)
-        } else {
-            state.progress.clone()
-        };
-        progress.job = job.clone();
-        Ok(progress)
+        progress_of(&record, job)
     }
 
     pub fn poll_for_repository(
@@ -520,14 +513,7 @@ impl GitScheduler {
         repository: &Path,
     ) -> Result<JobProgress, Error> {
         let record = self.record_for_repository(job, repository)?;
-        let state = lock(&record.state)?;
-        let mut progress = if state.detached.contains(job) && !record.kind.is_mutation() {
-            cancelled_progress(job, JobCancellationReason::RequestedByUser)
-        } else {
-            state.progress.clone()
-        };
-        progress.job = job.clone();
-        Ok(progress)
+        progress_of(&record, job)
     }
 
     pub fn invalidate_reads(&self) {
@@ -2079,6 +2065,16 @@ fn terminal(phase: &JobPhase) -> bool {
 }
 fn cancelled_progress(job: &JobId, reason: JobCancellationReason) -> JobProgress {
     cancelled_progress_at(job, reason, JobCancellationPoint::BeforeExecution)
+}
+fn progress_of(record: &Record, job: &JobId) -> Result<JobProgress, Error> {
+    let state = lock(&record.state)?;
+    let mut progress = if state.detached.contains(job) && !record.kind.is_mutation() {
+        cancelled_progress(job, JobCancellationReason::RequestedByUser)
+    } else {
+        state.progress.clone()
+    };
+    progress.job = job.clone();
+    Ok(progress)
 }
 pub(crate) fn cancelled_progress_at(
     job: &JobId,

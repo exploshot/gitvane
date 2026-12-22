@@ -153,15 +153,6 @@ impl RunServices {
         }
     }
 
-    pub fn isolation_status_for(
-        &self,
-        kind: RunKind,
-        input: Option<&AgentRunInput>,
-    ) -> Result<(Option<IsolationClass>, Option<MicroVmRefusal>)> {
-        let (selected, refusal) = self.select_isolation(kind, input)?;
-        Ok((selected.ok(), refusal))
-    }
-
     pub fn effective_isolation(&self) -> Result<IsolationClass> {
         self.effective_isolation_for(RunKind::Reviewer, None)
     }

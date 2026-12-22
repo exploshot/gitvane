@@ -679,6 +679,23 @@ pub(crate) fn list_for_provider_repository(
     entries.into_iter().rev().map(|entry| indexed(snapshot, &entry)?.into_record()).collect()
 }
 
+pub(crate) fn updated_since_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+    since: i64,
+) -> Result<Vec<PullRequestRecord>> {
+    let mut updated = Vec::new();
+    for (_, entry) in snapshot
+        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+    {
+        let record = indexed(snapshot, &entry.value)?.into_record()?;
+        if record.provider_updated_at.is_none_or(|at| at >= since) {
+            updated.push(record);
+        }
+    }
+    Ok(updated)
+}
+
 pub(crate) fn identities_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,

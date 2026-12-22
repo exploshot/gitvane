@@ -33,6 +33,7 @@ pub mod pull_request_cache;
 pub mod pull_request_inbox;
 mod pull_request_inbox_poll;
 pub mod team_docs;
+pub mod team_spaces;
 pub use pull_request_inbox_poll::PullRequestInboxPollClaim;
 pub mod pull_request_sync;
 pub(crate) mod recent_repositories;

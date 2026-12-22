@@ -10,13 +10,10 @@ impl RunServices {
         scope: ReconcileScope,
     ) -> Result<agents::ReconcileReport> {
         let _reconcile = self.reconcile_lock.lock().await;
-        let (recovery_pending, direct_recovery_pending) = if scope == ReconcileScope::All {
-            (
-                self.retry_unsettled_microvm_recoveries().await?,
-                self.retry_terminal_direct_recoveries().await?,
-            )
+        let recovery_pending = if scope == ReconcileScope::All {
+            self.retry_unsettled_microvm_recoveries().await?
         } else {
-            (false, false)
+            false
         };
         if scope == ReconcileScope::All {
             self.reconcile_terminal_recovery().await?;
@@ -357,7 +354,6 @@ impl RunServices {
                             || waiting
                             || report.blocked > 0
                             || recovery_pending
-                            || direct_recovery_pending
                             || !self.pending_recovery_proofs.lock().await.is_empty()
                         {
                             self.start_queue_worker();
@@ -386,9 +382,6 @@ impl RunServices {
                 services.retry_pending_recovery_proofs().await;
                 if let Err(error) = Box::pin(services.retry_unsettled_microvm_recoveries()).await {
                     eprintln!("agent run microVM retirement retry failed: {error}");
-                }
-                if let Err(error) = Box::pin(services.retry_terminal_direct_recoveries()).await {
-                    eprintln!("agent run direct retirement retry failed: {error}");
                 }
                 let interval = match Box::pin(services.drain_queue()).await {
                     Ok((queued, blocked)) => {

@@ -47,7 +47,7 @@ use agents::{
     AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestRunLaunch, GuestStdinMode,
     GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence,
-    RunContext, RunLaunch, RunStartFence, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    RunContext, RunStartFence, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
     SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
 };
@@ -2895,7 +2895,7 @@ async fn fenced_owner_cannot_launch_after_preparing_record() {
         .expect("task input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: RunLaunch::Guest(GuestRunLaunch {
+        launch: GuestRunLaunch {
             profile: GuestLaunchProfile {
                 arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
                 ..contained_guest_launch()
@@ -2907,7 +2907,7 @@ async fn fenced_owner_cannot_launch_after_preparing_record() {
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        }),
+        },
         lane_launch: None,
         guest_mcp: None,
         environment: None,
@@ -3508,7 +3508,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         task: CONTAINED_TASK.to_owned(),
         input,
         timing: contained_timing(),
-        launch: RunLaunch::Guest(GuestRunLaunch {
+        launch: GuestRunLaunch {
             profile: GuestLaunchProfile {
                 arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
                 ..contained_guest_launch()
@@ -3520,7 +3520,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        }),
+        },
         lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {

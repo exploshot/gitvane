@@ -1,13 +1,12 @@
 use agents::{
     ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession, DirectoryIdentity, GuestTask,
     LeaseError, LeaseResult, LeaseService, MAX_WORKER_PROCESS_STOP_WINDOW,
-    MIN_WORKER_OUTPUT_UPDATES, SystemLeaseClock, WorkerAdmission, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerStartChecks, WorkerTiming, WorktreeAuthority,
-    WorktreeHandle, start_owned_contained_worker, start_owned_process_with_start_check,
+    MIN_WORKER_OUTPUT_UPDATES, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, WorktreeHandle,
+    start_owned_contained_worker,
 };
 use shared_errors::{
-    AgentRunError, Error, InvalidRequestSite, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
-    WorkerError, WorkerResult,
+    AgentRunError, Error, InvalidRequestSite, MicroVmSessionId, WorkerError, WorkerResult,
 };
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::WorkerOutcome;
@@ -314,30 +313,6 @@ fn legacy_boottime_identity_is_unproven_not_dead() {
     identity["boot_id"] = serde_json::json!("1700000000:123456");
     let legacy = identity.to_string();
     assert!(agents::process_identity_live_json(&legacy).is_err());
-}
-
-#[test]
-fn direct_process_launch_refuses_insufficient_isolation_without_acquiring_lease() {
-    let fixture = Fixture::new();
-    let result = start_owned_process_with_start_check(
-        WorkerAdmission {
-            service: Arc::clone(&fixture.service),
-            worktree: fixture.worktree(),
-            owner: "owner".to_owned(),
-            task: "task".to_owned(),
-            timing: WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
-        },
-        WorkerProcessLaunch { profile: Arc::new(shell("exit 0")), input: None, limits: limits() },
-        WorkerStartChecks { before_spawn: &|| Ok(()), worker_start: Arc::new(|| Ok(())) },
-    );
-    assert!(matches!(
-        result,
-        Err(WorkerError::Operation(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation,
-        }))
-    ));
-    assert!(fixture.released());
 }
 
 struct SwapBackAuthority {

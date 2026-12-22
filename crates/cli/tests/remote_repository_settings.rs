@@ -150,7 +150,6 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
                     .expect("host repository settings");
             match key {
                 "repository.structuralMergeEnabled" => assert!(!stored.structural_merge()),
-                "repository.osSandboxAgentsEnabled" => assert!(!stored.os_sandbox_agents()),
                 "repository.pullRequests.automaticSync" => {
                     assert_eq!(stored.pull_requests.automatic_sync, Some(false))
                 }

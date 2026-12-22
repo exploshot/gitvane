@@ -4,20 +4,17 @@ impl RunServices {
     pub(super) async fn dispatch(
         &self,
         run: AgentRun,
-        mut launch: agents::RunLaunch,
+        mut launch: agents::GuestRunLaunch,
         grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
-        launch.limits_mut().max_runtime = std::time::Duration::from_secs(
+        launch.limits.max_runtime = std::time::Duration::from_secs(
             crate::operational_settings::app_settings(self.store.as_ref())?
                 .sandboxing
                 .runtime_seconds,
         );
         let backend = self.select_backend(run.required_isolation)?;
-        if run.required_isolation == IsolationClass::OsSandbox {
-            self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
-        }
         let run_id = run.run_id;
 
         let result = Box::pin(self.dispatch_with_permit(
@@ -38,7 +35,7 @@ impl RunServices {
     pub(super) async fn dispatch_with_permit(
         &self,
         run: AgentRun,
-        launch: agents::RunLaunch,
+        launch: agents::GuestRunLaunch,
         grant: RunGrant,
         backend: (Arc<dyn AgentRunner>, Arc<RunLifecycle>),
         account_lease: Option<AccountLeaseGuard>,
@@ -520,7 +517,6 @@ impl RunServices {
                         permit,
                         repository_id: running.run.repository_id.clone(),
                         kind: running.run.kind,
-                        required_isolation: running.run.required_isolation,
                         repository_path,
                         account_lease,
                         account_package,
@@ -1230,7 +1226,7 @@ impl RunServices {
         lifecycle: Arc<RunLifecycle>,
         prepared: AgentRunRecord,
         grant: RunGrant,
-        mut launch: agents::RunLaunch,
+        mut launch: agents::GuestRunLaunch,
         account_lease: Option<agents::AccountLease>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<(
@@ -1333,14 +1329,14 @@ impl RunServices {
             })
             .transpose()?;
         let restored_environment_key = match environment.as_ref() {
-            Some(environment) if prepared.run.required_isolation == IsolationClass::MicroVm => {
+            Some(environment) => {
                 let capacity =
                     crate::agent_run_microvm::configured_resource_limits()?.scratch_bytes();
                 let key =
                     AgentEnvironmentRun::scratch_snapshot_key(&environment.snapshot_key, capacity);
                 environment.cache.select_setup_snapshot(&key)?
             }
-            _ => None,
+            None => None,
         };
         let common_directory = File::from(
             open(
@@ -1369,21 +1365,15 @@ impl RunServices {
             .leases
             .register_worktree(authority)
             .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
-        let guest_mcp = if prepared.run.required_isolation == IsolationClass::MicroVm
-            || prepared.run.kind == RunKind::LocalTask
-        {
-            Box::pin(self.guest_mcp_admission(
-                GuestMcpRun { run_id, run_kind: prepared.run.kind },
-                repository_identity.as_str(),
-                &repository_path,
-                &identity.canonical_path,
-                permit.grant().record().fence().get(),
-                launch.limits().max_runtime,
-            ))
-            .await?
-        } else {
-            None
-        };
+        let guest_mcp = Box::pin(self.guest_mcp_admission(
+            GuestMcpRun { run_id, run_kind: prepared.run.kind },
+            repository_identity.as_str(),
+            &repository_path,
+            &identity.canonical_path,
+            permit.grant().record().fence().get(),
+            launch.limits.max_runtime,
+        ))
+        .await?;
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));

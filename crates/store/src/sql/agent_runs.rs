@@ -12,18 +12,19 @@ use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::MicroVmState;
 
 use crate::agent_records::{
-    StoredAgentRun, StoredAgentRunInboxWake, StoredAgentRunProcessIdentity, StoredAgentRunStep,
-    StoredAgentRunUnreadOutput,
+    StoredAgentRun, StoredAgentRunInboxWake, StoredAgentRunStep, StoredAgentRunUnreadOutput,
 };
 use crate::engine::{
-    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY,
-    AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS,
-    MICROVM_SESSIONS_BY_RUN, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
+    AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
+    RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
 
 pub const AGENT_RUN_PAGE_LIMIT: u32 = 100;
+const RETIRED_PROCESS_ISOLATION: &str = "directProcess";
+const RETIRED_SANDBOX_ISOLATION: &str = "osSandbox";
 const PAGE_PROBE: usize = 1;
 const EVENT_SCAN_BATCH: usize = 256;
 const FIRST_REVISION: u64 = 0;
@@ -34,9 +35,6 @@ const CURSOR_SEPARATOR: char = ':';
 const MAX_CURSOR_BYTES: usize = 64;
 const MAX_TASK_REF_BYTES: usize = 4096;
 const MAX_METADATA_BYTES: usize = 4096;
-const MAX_PROCESS_IDENTITY_BYTES: usize = 4096;
-const PROCESS_EXIT_UNOBSERVED: i32 = 0;
-const PROCESS_EXIT_OBSERVED: i32 = 1;
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
 const OCCUPIED_STATES: [RunState; 4] =
@@ -81,12 +79,6 @@ pub struct AgentRunRecord {
 pub struct AgentRunRecordPage {
     pub rows: Vec<AgentRunRecord>,
     pub next_cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentRunProcessIdentity {
-    pub identity_json: Option<String>,
-    pub observed_exit: bool,
 }
 
 pub(crate) fn run_error(reason: AgentRunError) -> Error {
@@ -134,8 +126,11 @@ fn encode_optional<T: Serialize>(value: &Option<T>) -> Result<Option<String>> {
     value.as_ref().map(encode).transpose()
 }
 
-fn decode_optional<T: DeserializeOwned>(value: Option<String>) -> Result<Option<T>> {
-    value.map(decode).transpose()
+fn decode_stored_isolation(value: String) -> Result<IsolationClass> {
+    match value.as_str() {
+        RETIRED_PROCESS_ISOLATION | RETIRED_SANDBOX_ISOLATION => Ok(IsolationClass::MicroVm),
+        _ => decode(value),
+    }
 }
 
 fn encode_optional_failure(value: &Option<RunFailure>) -> Result<Option<String>> {
@@ -275,8 +270,8 @@ pub(crate) fn run_record(stored: StoredAgentRun) -> Result<AgentRunRecord> {
         worktree_path: stored.worktree_path,
         kind: decode::<RunKind>(stored.kind)?,
         state: decode::<RunState>(stored.state)?,
-        required_isolation: decode::<IsolationClass>(stored.required_isolation)?,
-        actual_isolation: decode_optional::<IsolationClass>(stored.actual_isolation)?,
+        required_isolation: decode_stored_isolation(stored.required_isolation)?,
+        actual_isolation: stored.actual_isolation.map(decode_stored_isolation).transpose()?,
         attempt: RunAttempt::new(positive_u64(stored.attempt)?),
         revision: positive_u64(stored.revision)?,
         disposition: decode::<WorktreeDisposition>(stored.disposition)?,
@@ -543,21 +538,16 @@ fn occupies_capacity(snapshot: &Snapshot, run: &StoredAgentRun) -> Result<bool> 
     if state != RunState::RecoveryBlocked {
         return Ok(false);
     }
-    if decode::<IsolationClass>(run.required_isolation.clone())? != IsolationClass::MicroVm {
-        return Ok(true);
-    }
     live_microvm_session(snapshot, &run.run_id)
 }
 
 fn yields_to_author_microvm(run: &StoredAgentRun) -> Result<bool> {
     Ok(decode::<RunKind>(run.kind.clone())? == RunKind::Author
-        && decode::<IsolationClass>(run.required_isolation.clone())? == IsolationClass::MicroVm
         && matches!(run_state_of(run)?, RunState::Preparing | RunState::Running))
 }
 
 fn check_admission(snapshot: &Snapshot, next: &AgentRunRecord, limit: usize) -> Result<()> {
-    let next_yields =
-        next.run.kind == RunKind::Author && next.run.required_isolation == IsolationClass::MicroVm;
+    let next_yields = next.run.kind == RunKind::Author;
     let mut active = 0usize;
     let mut conflicts = 0usize;
     for run in all_runs(snapshot)? {
@@ -722,11 +712,6 @@ pub(crate) fn stage_transition(
             && (current.run.worktree_id != next.run.worktree_id
                 || current.run.worktree_path != next.run.worktree_path
                 || current.worktree_admin_identity != next.worktree_admin_identity)
-        || next.run.required_isolation == IsolationClass::MicroVm
-            && matches!(
-                next.run.actual_isolation,
-                Some(IsolationClass::DirectProcess | IsolationClass::OsSandbox)
-            )
         || step.finished_at_ms.is_some_and(|finished| finished < step.started_at_ms)
         || (current.run.worktree_id.is_none() && next.run.worktree_id.is_some())
             && (!matches!(current.run.state, RunState::Preparing | RunState::RecoveryBlocked)
@@ -814,163 +799,6 @@ pub(crate) fn stage_transition(
     }
     stage_output_state(writes, &run_id.to_hex(), output_record, output_state)?;
     Ok((next.run.clone(), current))
-}
-
-fn check_process_attempt(
-    snapshot: &Snapshot,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<()> {
-    let current = get_record(snapshot, run_id)?;
-    if current.run.attempt != attempt || current.lease_fence != Some(fence) {
-        return Err(invalid_request());
-    }
-    Ok(())
-}
-
-fn process_identity_matches(
-    row: &StoredAgentRunProcessIdentity,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<bool> {
-    Ok(row.attempt == positive_i64(attempt.value())? && row.fence == positive_i64(fence)?)
-}
-
-fn stage_process_identity(
-    writes: &mut WriteSet,
-    previous: Option<Record<StoredAgentRunProcessIdentity>>,
-    row: &StoredAgentRunProcessIdentity,
-) -> Result<()> {
-    let version = previous.map_or(RecordVersion::ABSENT, |record| record.version);
-    writes.put_if(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&row.run_id), version, row)
-}
-
-fn record_process_identity(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-    identity_json: &str,
-) -> Result<()> {
-    if identity_json.is_empty() || identity_json.len() > MAX_PROCESS_IDENTITY_BYTES {
-        return Err(invalid_request());
-    }
-    check_process_attempt(snapshot, run_id, attempt, fence)?;
-    let prior = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&run_id.to_hex()))?;
-    if let Some(prior) = &prior
-        && process_identity_matches(&prior.value, attempt, fence)?
-    {
-        return Err(invalid_request());
-    }
-    stage_process_identity(
-        writes,
-        prior,
-        &StoredAgentRunProcessIdentity {
-            run_id: run_id.to_hex(),
-            attempt: positive_i64(attempt.value())?,
-            fence: positive_i64(fence)?,
-            identity_json: Some(identity_json.to_owned()),
-            observed_exit: PROCESS_EXIT_UNOBSERVED,
-        },
-    )
-}
-
-fn record_process_exit(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<()> {
-    check_process_attempt(snapshot, run_id, attempt, fence)?;
-    let prior = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&run_id.to_hex()))?;
-    let identity_json = match &prior {
-        Some(prior) if process_identity_matches(&prior.value, attempt, fence)? => {
-            prior.value.identity_json.clone()
-        }
-        Some(_) => return Err(invalid_request()),
-        None => None,
-    };
-    stage_process_identity(
-        writes,
-        prior,
-        &StoredAgentRunProcessIdentity {
-            run_id: run_id.to_hex(),
-            attempt: positive_i64(attempt.value())?,
-            fence: positive_i64(fence)?,
-            identity_json,
-            observed_exit: PROCESS_EXIT_OBSERVED,
-        },
-    )
-}
-
-fn get_process_identity(
-    snapshot: &Snapshot,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<Option<AgentRunProcessIdentity>> {
-    let Some(record) = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&run_id.to_hex()))?
-    else {
-        return Ok(None);
-    };
-    if !process_identity_matches(&record.value, attempt, fence)? {
-        return Ok(None);
-    }
-    Ok(Some(AgentRunProcessIdentity {
-        identity_json: record.value.identity_json,
-        observed_exit: record.value.observed_exit == PROCESS_EXIT_OBSERVED,
-    }))
-}
-
-fn clear_process_identity(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<()> {
-    let key = run_key(&run_id.to_hex());
-    if let Some(record) = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &key)?
-        && process_identity_matches(&record.value, attempt, fence)?
-    {
-        writes.delete_if(&AGENT_RUN_PROCESS_IDENTITY, &key, record.version)?;
-    }
-    Ok(())
-}
-
-fn list_terminal_direct_process_identities(
-    snapshot: &Snapshot,
-    after: Option<AgentRunId>,
-    limit: u32,
-) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
-    let size = page_size(limit)?;
-    let after = after.map(AgentRunId::to_hex);
-    let mut identities = Vec::new();
-    for (_, record) in snapshot.scan_prefix(&AGENT_RUN_PROCESS_IDENTITY, &RecordKey::new())? {
-        let row = record.value;
-        if after.as_ref().is_some_and(|after| row.run_id <= *after) {
-            continue;
-        }
-        let Some(run) = snapshot.get(&AGENT_RUNS, &run_key(&row.run_id))? else { continue };
-        let state = run_state_of(&run.value)?;
-        let isolation = decode::<IsolationClass>(run.value.required_isolation)?;
-        if matches!(isolation, IsolationClass::DirectProcess | IsolationClass::OsSandbox)
-            && (is_terminal_state(state) || state == RunState::Paused)
-        {
-            identities.push((
-                AgentRunId::try_from(row.run_id).map_err(|_| persistence())?,
-                RunAttempt::new(positive_u64(row.attempt)?),
-                positive_u64(row.fence)?,
-            ));
-        }
-        if identities.len() == size {
-            break;
-        }
-    }
-    Ok(identities)
 }
 
 fn has_unread_output(snapshot: &Snapshot, run_id: AgentRunId) -> Result<bool> {
@@ -1252,70 +1080,6 @@ impl SqlStore {
         })
         .await
         .map_err(typed_store_error)
-    }
-
-    pub async fn list_terminal_direct_process_identities(
-        &self,
-        after: Option<AgentRunId>,
-        limit: u32,
-    ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
-        self.read_runs(move |snapshot| {
-            list_terminal_direct_process_identities(snapshot, after, limit)
-        })
-        .await
-    }
-
-    pub async fn record_agent_run_process_identity(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-        identity_json: String,
-    ) -> Result<()> {
-        self.commit_runs(
-            payload_bytes_of(&(&attempt, &fence, &identity_json, &run_id))?,
-            move |snapshot, writes| {
-                record_process_identity(snapshot, writes, run_id, attempt, fence, &identity_json)
-            },
-        )
-        .await
-    }
-
-    pub async fn record_agent_run_process_exit(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-    ) -> Result<()> {
-        self.commit_runs(
-            payload_bytes_of(&(&attempt, &fence, &run_id))?,
-            move |snapshot, writes| record_process_exit(snapshot, writes, run_id, attempt, fence),
-        )
-        .await
-    }
-
-    pub async fn get_agent_run_process_identity(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-    ) -> Result<Option<AgentRunProcessIdentity>> {
-        self.read_runs(move |snapshot| get_process_identity(snapshot, run_id, attempt, fence)).await
-    }
-
-    pub async fn clear_agent_run_process_identity(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-    ) -> Result<()> {
-        self.commit_runs(
-            payload_bytes_of(&(&attempt, &fence, &run_id))?,
-            move |snapshot, writes| {
-                clear_process_identity(snapshot, writes, run_id, attempt, fence)
-            },
-        )
-        .await
     }
 
     pub async fn agent_run_injected(&self, run_id: AgentRunId) -> Result<bool> {

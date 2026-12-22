@@ -61,7 +61,6 @@ fn legacy_repository_settings_payloads_are_rewritten_to_the_optional_layout() {
         first.value,
         RepositorySettings {
             structural_merge_enabled: Some(true),
-            os_sandbox_agents_enabled: Some(false),
             ..RepositorySettings::default()
         }
     );
@@ -69,7 +68,6 @@ fn legacy_repository_settings_payloads_are_rewritten_to_the_optional_layout() {
         second.value,
         RepositorySettings {
             structural_merge_enabled: Some(false),
-            os_sandbox_agents_enabled: Some(true),
             ..RepositorySettings::default()
         }
     );
@@ -128,7 +126,6 @@ fn a_format_one_export_imports_through_the_format_migration() {
         record.value,
         RepositorySettings {
             structural_merge_enabled: Some(true),
-            os_sandbox_agents_enabled: Some(false),
             ..RepositorySettings::default()
         }
     );

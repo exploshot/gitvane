@@ -5,13 +5,11 @@ use crate::worker::{
     WorkerTiming, spawn_owned,
 };
 use crate::{LeaseId, LeaseService, MutationPermit, WorktreeHandle};
-use rustix::io::Errno;
-use rustix::process::{Pid, test_kill_process_group};
 use serde::{Deserialize, Serialize};
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{Error, InvalidRequestSite, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
-use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
+use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
     MAX_WORKER_OUTPUT_CHUNK_BYTES, WorkerDroppedBytes, WorkerOutcome, WorkerOutputText,
     WorkerOutputUpdate, WorkerSignal, WorkerStream, WorkerTaskInput,
@@ -41,13 +39,8 @@ pub const MAX_WORKER_PROCESS_STOP_WINDOW: Duration = Duration::from_secs(300);
 pub const MAX_WORKER_OUTPUT_UPDATES: usize = 256;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
 pub const MIN_WORKER_OUTPUT_UPDATES: usize = RESERVED_OUTPUT_UPDATES + 1;
-pub const WORKER_PROCESS_INPUT_OPERATION: &str = "worker_process_input";
 pub const WORKER_PROCESS_OUTPUT_OPERATION: &str = "worker_process_output";
-pub const WORKER_PROCESS_RUNTIME_OPERATION: &str = "worker_process_runtime";
-pub const WORKER_PROCESS_SIGNAL_OPERATION: &str = "worker_process_signal";
 pub const WORKER_PROCESS_WAIT_OPERATION: &str = "worker_process_wait";
-pub const WORKER_PROCESS_DRAIN_OPERATION: &str = "worker_process_drain";
-pub const WORKER_PROCESS_DIRECTORY_OPERATION: &str = "worker_process_directory";
 const AGENT: &str = "worker-process";
 const MAX_UTF8_TAIL_BYTES: usize = 3;
 const CONTAINED_OUTPUT_STREAMS: usize = 2;
@@ -93,15 +86,6 @@ impl ExecutableIdentity {
             _ => Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED)),
         }
     }
-}
-
-pub(crate) type ProcessIdentityRecorder =
-    Arc<dyn Fn(ProcessIdentity) -> WorkerResult<()> + Send + Sync>;
-pub(crate) type ProcessExitRecorder = Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>;
-
-pub(crate) struct ProcessRecorders {
-    pub(crate) identity: Option<ProcessIdentityRecorder>,
-    pub(crate) exit: Option<ProcessExitRecorder>,
 }
 
 pub struct WorkerAdmission {
@@ -322,31 +306,7 @@ pub fn process_identity_live_json(identity: &str) -> WorkerResult<bool> {
     Ok(process_start_time(identity.pid)? == Some(identity.start_time))
 }
 
-pub(crate) fn process_identity_stopped(identity: &ProcessIdentity) -> WorkerResult<bool> {
-    if identity.pid == 0 || identity.start_time == 0 || identity.boot_id.is_empty() {
-        return Err(fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED));
-    }
-    if boot_id_differs(&identity.boot_id)? {
-        return Ok(true);
-    }
-    if process_start_time(identity.pid)? == Some(identity.start_time) {
-        return Ok(false);
-    }
-    let raw_pid =
-        i32::try_from(identity.pid).map_err(|error| fault(WORKER_PROCESS_WAIT_OPERATION, error))?;
-    let group = Pid::from_raw(raw_pid)
-        .ok_or_else(|| fault(WORKER_PROCESS_WAIT_OPERATION, LEADER_UNREAPED))?;
-    Ok(!group_alive(group)?)
-}
-
 pub type WorkerOutputReceiver = Receiver<WorkerOutputUpdate>;
-pub type RawOutputReceiver = Receiver<RawOutputUpdate>;
-
-pub enum RawOutputUpdate {
-    Chunk { stream: WorkerStream, bytes: EventBytes },
-    Truncated { dropped_bytes: u64 },
-    Finished { outcome: WorkerOutcome },
-}
 
 pub struct GuestTask {
     launch: WorkerProcessLaunch,
@@ -1142,68 +1102,6 @@ pub struct WorkerProcessLaunch {
     pub limits: WorkerProcessLimits,
 }
 
-pub struct OwnedProcess {
-    worker: OwnedWorker,
-    outcome: Arc<OnceLock<WorkerOutcome>>,
-}
-
-impl OwnedProcess {
-    pub fn id(&self) -> LeaseId {
-        self.worker.id()
-    }
-    pub fn cancel(&self) {
-        self.worker.cancel();
-    }
-    pub(crate) fn confirmed_failed_launch_stop(&self) -> bool {
-        false
-    }
-    pub async fn wait_started(&self) -> WorkerResult<()> {
-        Err(WorkerError::JoinFailed)
-    }
-    pub async fn wait(&self) -> Result<WorkerOutcome, WorkerProcessWaitError<WorkerOutcome>> {
-        let completion = self.worker.wait().await;
-        let outcome = self.outcome.get().copied();
-        match (completion, outcome) {
-            (Ok(()), Some(outcome)) => Ok(outcome),
-            (Ok(()), None) => Err(WorkerProcessWaitError {
-                outcome: None,
-                error: Box::new(WorkerError::JoinFailed),
-            }),
-            (Err(error), outcome) => {
-                Err(WorkerProcessWaitError { outcome, error: Box::new(error) })
-            }
-        }
-    }
-}
-
-pub fn start_owned_process_with_start_check(
-    admission: WorkerAdmission,
-    launch: WorkerProcessLaunch,
-    checks: WorkerStartChecks<'_>,
-) -> WorkerResult<(OwnedProcess, WorkerOutputReceiver)> {
-    let _ = (admission, launch, checks);
-    Err(WorkerError::Operation(Error::MicroVmRefused {
-        stage: MicroVmStage::Preflight,
-        reason: MicroVmRefusal::InsufficientIsolation,
-    }))
-}
-
-pub(crate) fn start_owned_process_raw_recorded(
-    service: Arc<LeaseService>,
-    worktree: WorktreeHandle,
-    owner: &str,
-    task: &str,
-    timing: WorkerTiming,
-    launch: WorkerProcessLaunch,
-    recorders: ProcessRecorders,
-) -> WorkerResult<(OwnedProcess, RawOutputReceiver)> {
-    let _ = (service, worktree, owner, task, timing, launch, recorders.identity, recorders.exit);
-    Err(WorkerError::Operation(Error::MicroVmRefused {
-        stage: MicroVmStage::Preflight,
-        reason: MicroVmRefusal::InsufficientIsolation,
-    }))
-}
-
 fn complete_len(bytes: &[u8]) -> usize {
     let mut start = 0;
     loop {
@@ -1214,14 +1112,6 @@ fn complete_len(bytes: &[u8]) -> usize {
                 None => return start + error.valid_up_to(),
             },
         }
-    }
-}
-
-fn group_alive(group: Pid) -> WorkerResult<bool> {
-    match test_kill_process_group(group) {
-        Ok(()) | Err(Errno::PERM) => Ok(true),
-        Err(Errno::SRCH) => Ok(false),
-        Err(error) => Err(fault(WORKER_PROCESS_WAIT_OPERATION, error)),
     }
 }
 

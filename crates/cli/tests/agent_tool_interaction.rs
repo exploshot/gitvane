@@ -111,7 +111,7 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
                 worktree_path: None,
                 kind: RunKind::Author,
                 state: RunState::Queued,
-                required_isolation: IsolationClass::DirectProcess,
+                required_isolation: IsolationClass::MicroVm,
                 actual_isolation: None,
                 attempt: RunAttempt::new(INITIAL_ATTEMPT),
                 revision: INITIAL_REVISION,

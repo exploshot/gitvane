@@ -1,13 +1,12 @@
 use agents::{
-    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseError, LeaseId, LeaseService,
-    MicroVmBackendHandle, PublicationPermit, ReconcileObservation, RepositoryLeaseControlRecord,
-    RepositoryLeaseFence, RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeasePermit,
-    RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle, RunLifecycle,
-    RunTransition, RunnerLiveness, RunnerStopReport, RunnerStopVerdict, SystemLeaseClock,
-    apply_run_transition,
+    AgentRunFuture, AgentRunner, LeaseError, LeaseId, MicroVmBackendHandle, PublicationPermit,
+    ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
+    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport,
+    RunnerStopVerdict, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal};
+use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
@@ -17,7 +16,7 @@ use shared_types::microvm::{
 };
 use std::path::PathBuf;
 use std::sync::Arc;
-use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store};
+use store::{AgentRunRecord, SqlStore, open_app_sql_store};
 use tokio::sync::watch;
 
 const FIRST_TIME: i64 = 100;
@@ -27,7 +26,6 @@ const NEXT_FENCE: u64 = 2;
 const FAILURE_EXIT_CODE: i32 = 1;
 const GUEST_KILL_SIGNAL: i32 = 9;
 const SUCCESS_EXIT_CODE: i32 = 0;
-const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const REPOSITORY: &str = "/repository/common";
 const WORKTREE_RUN: &str = "/repository/runs/00000000000000000000000000000001";
@@ -43,33 +41,6 @@ fn worktree_id() -> WorktreeId {
     WorktreeId::from_bytes([2; 16])
 }
 
-#[tokio::test]
-async fn runner_stop_proof_requires_matching_attempt_and_advanced_fence() {
-    let attempt = RunAttempt::new(FIRST_FENCE);
-    let old_fence = RepositoryLeaseFence::new(FIRST_FENCE).expect("old fence");
-    let new_fence = RepositoryLeaseFence::new(NEXT_FENCE).expect("new fence");
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let current = prepared(&store, false).await;
-    assert_eq!(current.run.attempt, attempt);
-    assert_eq!(current.lease_fence, Some(old_fence.get()));
-    store
-        .record_agent_run_process_exit(run_id(), attempt, old_fence.get())
-        .await
-        .expect("record stopped process");
-    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
-    let runner = DirectProcessRunner::new(leases, store);
-    let proof = runner
-        .recover_lost(run_id(), attempt, old_fence)
-        .await
-        .expect("recover stopped process")
-        .expect("stop proof");
-    assert!(proof.confirms_fenced_attempt(run_id(), attempt, old_fence, new_fence));
-    assert!(!proof.confirms_fenced_attempt(run_id(), attempt, old_fence, old_fence));
-    assert!(!proof.matches_attempt(run_id(), RunAttempt::new(NEXT_FENCE), old_fence));
-    assert!(!proof.matches_attempt(AgentRunId::from_bytes(OTHER_RUN_ID_BYTES), attempt, old_fence));
-}
-
 fn queued() -> AgentRunRecord {
     AgentRunRecord {
         run: AgentRun {
@@ -83,7 +54,7 @@ fn queued() -> AgentRunRecord {
             worktree_path: None,
             kind: RunKind::LocalTask,
             state: RunState::Queued,
-            required_isolation: IsolationClass::DirectProcess,
+            required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(0),
             revision: 0,
@@ -221,7 +192,7 @@ struct ProviderRunner;
 
 impl AgentRunner for ProviderRunner {
     fn isolation(&self) -> IsolationClass {
-        IsolationClass::DirectProcess
+        IsolationClass::MicroVm
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
@@ -251,52 +222,6 @@ impl AgentRunner for ProviderRunner {
 
 fn scope(permit: &Arc<TestPermit>) -> RepositoryLeaseScope<'_, TestPermit> {
     RepositoryLeaseScope { repository_path: REPOSITORY, permit }
-}
-
-#[tokio::test]
-async fn lost_process_handle_without_exit_evidence_stays_blocked() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let current = prepared(&store, false).await;
-    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
-    let lifecycle = RunLifecycle::new(
-        Arc::clone(&store),
-        Arc::new(DirectProcessRunner::new(leases, Arc::clone(&store))),
-    );
-    let grant = permit();
-    let blocked = lifecycle
-        .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
-        .await
-        .expect("reconcile");
-    assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
-    assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
-    assert_eq!(blocked.ended_at_ms, None);
-}
-
-#[tokio::test]
-async fn fresh_direct_runner_reconciles_a_durable_exit_proof() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let current = prepared(&store, false).await;
-    store
-        .record_agent_run_process_exit(run_id(), current.run.attempt, FIRST_FENCE)
-        .await
-        .expect("persist exit observation");
-    drop(store);
-    let reopened = Arc::new(open_peer_sql_store(scratch.path()).expect("reopened store"));
-    let leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).expect("leases"));
-    let lifecycle = RunLifecycle::new(
-        Arc::clone(&reopened),
-        Arc::new(DirectProcessRunner::new(leases, Arc::clone(&reopened))),
-    );
-    let grant = permit();
-    let settled = lifecycle
-        .reconcile_one(current, scope(&grant), ReconcileObservation::LostHandle, NEXT_TIME)
-        .await
-        .expect("reconcile observed exit");
-    assert_eq!(settled.run.state, RunState::Failed);
-    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
-    assert_eq!(settled.ended_at_ms, Some(NEXT_TIME));
 }
 
 #[tokio::test]
@@ -594,14 +519,4 @@ async fn unconfirmed_cancel_keeps_runner_lost_blocked_until_retry_proves_stop() 
     assert_eq!(failed.run.state, RunState::Failed);
     assert_eq!(failed.run.failure, Some(RunFailure::RunnerLost));
     assert_eq!(failed.ended_at_ms, Some(NEXT_TIME));
-}
-
-#[tokio::test]
-async fn vm_handle_refuses_isolation_mismatch() {
-    let (backend, _status) = fake_micro_vm(IsolationClass::DirectProcess, teardown(Vec::new()));
-    let result = RunHandle::micro_vm(run_id(), RunAttempt::new(0), backend);
-    assert!(matches!(
-        result,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
-    ));
 }

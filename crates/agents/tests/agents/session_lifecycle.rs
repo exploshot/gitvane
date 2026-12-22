@@ -132,7 +132,7 @@ async fn launch_fixture_cli(
         .expect("task input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: RunLaunch::Guest(GuestRunLaunch {
+        launch: GuestRunLaunch {
             profile: contained_guest_launch(),
             environment: Vec::new(),
             limits: WorkerProcessLimits {
@@ -141,7 +141,7 @@ async fn launch_fixture_cli(
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        }),
+        },
         lane_launch: None,
         guest_mcp: None,
         environment: None,

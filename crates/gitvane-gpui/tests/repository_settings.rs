@@ -39,16 +39,12 @@ fn context<'a>(
 #[test]
 fn toggles_flip_the_stored_value_into_a_typed_operation() {
     let mut model = RepositorySettingsModel::default();
-    assert_eq!(model.toggle_operation(RepositorySettingsAction::ToggleOsSandbox), None);
+    assert_eq!(model.toggle_operation(RepositorySettingsAction::ToggleStructuralMerge), None);
     let settings = RepositorySettings::default();
     model.set_settings(settings);
     assert_eq!(
         model.toggle_operation(RepositorySettingsAction::ToggleStructuralMerge),
         Some(RepositorySettingsOperation::SetStructuralMergeEnabled(!settings.structural_merge()))
-    );
-    assert_eq!(
-        model.toggle_operation(RepositorySettingsAction::ToggleOsSandbox),
-        Some(RepositorySettingsOperation::SetOsSandboxAgentsEnabled(!settings.os_sandbox_agents()))
     );
     assert_eq!(model.toggle_operation(RepositorySettingsAction::Close), None);
 }

@@ -283,9 +283,7 @@ impl AgentRunner for MicroVmRunner {
                 None => limits,
             };
             context.input.validate()?;
-            let crate::RunLaunch::Guest(guest_run) = &context.launch else {
-                return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::MissingLaunchProfile));
-            };
+            let guest_run = &context.launch;
             let guest_launch = guest_run.profile.clone();
             let (guest_program, guest_cli_layer) = match guest_launch.program.as_str() {
                 CODEX_CLI => (CODEX_PROGRAM, CODEX_CLI),

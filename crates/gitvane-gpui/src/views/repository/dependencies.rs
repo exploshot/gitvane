@@ -50,10 +50,10 @@ impl RepositoryView {
 
     fn dependency_path_in(&self, slot: DiffSlot) -> Option<&str> {
         match slot {
-            DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
+            DiffSlot::Review => self.review_diff.listed_path(self.local_review.selected_file()?),
             DiffSlot::History if self.comparing() => match self.range_files() {
-                Some(range) => range.path(self.compare_file?),
-                None => self.diff.new_path(self.compare_file?),
+                Some(range) => range.path(self.compared_file()?),
+                None => self.diff.listed_path(self.compared_file()?),
             },
             DiffSlot::History if self.showing_working_diff() => self.shown().selected_path(),
             DiffSlot::History => self.detail.selected_path(),

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use gitvane_core::companion::{CompanionHost, PairingStage, revoke_companion};
+use gitvane_core::companion::{CompanionHost, PairingStage};
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use providers::companion_iroh::CompanionService;
 use providers::team_document_iroh::TeamDocumentEndpoint;
@@ -38,6 +39,11 @@ impl CompanionRuntime {
 
     pub fn acted(&self) -> broadcast::Receiver<CompanionActionRecord> {
         self.host.acted()
+    }
+
+    pub(crate) fn keep_phones_registered(&self, account: Arc<GitVaneAccountRelay>) {
+        let host = Arc::clone(&self.host);
+        tokio::spawn(async move { host.keep_phones_registered(account).await });
     }
 
     async fn accept(&self, endpoint: &TeamDocumentEndpoint) {
@@ -95,8 +101,7 @@ impl CompanionRuntime {
     }
 
     pub async fn revoke(&self, device: String) -> Result<()> {
-        let store = Arc::clone(&self.store);
-        run_blocking(COMPANION_OPERATION, move || revoke_companion(&store, &device)).await?;
+        self.host.revoke(device).await?;
         self.rest().await;
         Ok(())
     }
@@ -111,6 +116,7 @@ impl CompanionRuntime {
             pairing: self.host.pairing(),
             devices: self.devices().await?,
             endpoint: self.documents.opened().await.map(|endpoint| endpoint.status()),
+            registration_failure: self.host.registration_failure(),
         })
     }
 }

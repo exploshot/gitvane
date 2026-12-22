@@ -867,6 +867,7 @@ impl RepositoryView {
                     if everything {
                         self.load_deferred_open(cx);
                     } else if head_moved {
+                        self.load_identity(cx);
                         self.load_commit_prefix(cx);
                     }
                     if everything || head_moved {
@@ -1046,9 +1047,16 @@ impl RepositoryView {
         if !submodules.superseded() {
             data.submodules = submodules;
         }
-        let mut moved = false;
+        let (mut moved, mut unproven) = (false, false);
         if !worktrees.superseded() {
-            moved = history_misses_heads(&self.graph, &self.history_worktrees, &worktrees);
+            if let Some(heads) = worktrees.detached_heads() {
+                match self.history_worktrees.detached_heads() {
+                    Some(built_from) => moved = heads != built_from,
+                    None => {
+                        unproven = heads.iter().any(|head| self.graph.index_of(head).is_none());
+                    }
+                }
+            }
             if worktrees.listed().is_some() {
                 self.history_worktrees = worktrees.clone();
             }
@@ -1068,11 +1076,36 @@ impl RepositoryView {
         self.sync_graph_worktrees();
         if moved {
             self.reload_history(cx);
+        } else if unproven {
+            self.check_history(cx);
         }
         if superseded {
             self.load_listings(cx);
         }
         cx.notify();
+    }
+
+    fn check_history(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = self.graph.snapshot().map(str::to_owned) else {
+            return;
+        };
+        let checking = self.runtime.history_snapshot(self.path.clone(), self.graph.seed_filter());
+        self.spawn_single_flight(
+            LoadKind::HistoryCheck,
+            copy::JOB_LOADING_HISTORY,
+            checking,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(current) if current == shown => {}
+                Err(error) if !is_superseded(&error) => {
+                    view.report_read_error(copy::HISTORY_LOAD_FAILED, &error, cx);
+                }
+                Ok(_) | Err(_) if view.graph.snapshot() == Some(shown.as_str()) => {
+                    view.reload_history(cx)
+                }
+                Ok(_) | Err(_) => {}
+            },
+        );
     }
 
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
@@ -6082,24 +6115,6 @@ fn finish_orphaned_history_job(
     };
     if let Err(error) = jobs.update(cx, |jobs, cx| jobs.discard(job, cx)) {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-    }
-}
-
-fn history_misses_heads(
-    graph: &GraphModel,
-    built_from: &Listing<Vec<Worktree>>,
-    listed: &Listing<Vec<Worktree>>,
-) -> bool {
-    let Some(heads) = listed.detached_heads() else {
-        return false;
-    };
-    match built_from.detached_heads() {
-        Some(built_from) => heads != built_from,
-        None => {
-            !graph.is_empty()
-                && graph.seed_filter().is_none()
-                && heads.iter().any(|head| graph.index_of(head).is_none())
-        }
     }
 }
 

@@ -174,7 +174,7 @@ use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, reveal_window, unreachable_commits,
+    RevealOutcome, index_page, open_index, reveal_window, unreachable_commits,
 };
 use workspace_runtime::jobs::{JobLane, MutationInterruption, ReadStarted, announcing_start};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
@@ -3303,6 +3303,18 @@ impl RepositoryRuntime {
     {
         let session = Arc::clone(&self.session);
         async move { session.with_repository_lease(path, work).await }
+    }
+
+    pub fn history_snapshot(
+        &self,
+        path: PathBuf,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            open_index(&read, seed_filter.as_ref()).await
+        })
     }
 
     pub fn unreachable_commits(

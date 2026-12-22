@@ -410,7 +410,8 @@ impl RepositoryData {
     }
 
     pub fn moves_head(&self, previous: &Self) -> bool {
-        head_target(&self.branches) != head_target(&previous.branches)
+        let head = head_target(&self.branches);
+        head.is_none() || head != head_target(&previous.branches)
     }
 
     pub fn moves_graph(&self, previous: &Self) -> bool {

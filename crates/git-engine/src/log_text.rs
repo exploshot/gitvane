@@ -1,0 +1,318 @@
+use std::fs::File;
+use std::io::Read;
+
+use git2::{Commit, ErrorCode, Mailmap, Odb, Oid, Repository, Time};
+use jiff::Timestamp;
+use jiff::fmt::strtime;
+use jiff::tz::{Offset, TimeZone};
+use shared_errors::Error;
+use unicode_width::UnicodeWidthStr;
+
+use crate::git_environment::optional_config;
+use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap};
+use crate::repository::git_err;
+
+const ABBREVIATION_KEY: &str = "core.abbrev";
+const DATE_KEY: &str = "log.date";
+const DEFAULT_ABBREVIATION: usize = 7;
+const MIN_ABBREVIATION: usize = 4;
+const UNKNOWN_ABBREVIATION: &str = "core.abbrev is not supported";
+const UNKNOWN_DATE_STYLE: &str = "log.date is not supported";
+const OBJECTS_DIRECTORY: &str = "objects";
+const PACK_DIRECTORY: &str = "pack";
+const PACK_HEADER_BYTES: usize = 12;
+const PACK_COUNT_BYTES: usize = 4;
+const BODY_INDENT: &str = "    ";
+const TAB_COLUMNS: usize = 8;
+const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
+const DEFAULT_NOTES_REF: &str = "refs/notes/commits";
+const LOCAL_SUFFIX: &str = "-local";
+const DEFAULT_LAYOUT: &str = "%a %b %-d %H:%M:%S %Y %z";
+const LOCAL_LAYOUT: &str = "%a %b %-d %H:%M:%S %Y";
+const STRICT_LAYOUT: &str = "%Y-%m-%dT%H:%M:%S%:z";
+const STRICT_UTC_LAYOUT: &str = "%Y-%m-%dT%H:%M:%SZ";
+const SECONDS_PER_MINUTE: i32 = 60;
+const MAX_OFFSET_MINUTES: i32 = 25 * SECONDS_PER_MINUTE + 59;
+const CLOCK_AGES: [(i64, i64, &str); 3] =
+    [(90, 60, "second"), (90, 60, "minute"), (36, 24, "hour")];
+const CALENDAR_AGES: [(i64, i64, &str); 3] = [(14, 1, "day"), (70, 7, "week"), (365, 30, "month")];
+const MONTHS_PER_YEAR: i64 = 12;
+const DAYS_PER_YEAR: i64 = 365;
+const HALF_YEAR_DAYS: i64 = 183;
+const MAX_AGE_WITH_MONTHS_DAYS: i64 = 5 * DAYS_PER_YEAR;
+
+pub(crate) struct LogText<'a> {
+    repo: &'a Repository,
+    odb: Odb<'a>,
+    oneline: bool,
+    abbreviation: usize,
+    mailmap: Option<Mailmap>,
+    notes_ref: Option<String>,
+    date: DateStyle,
+}
+
+impl<'a> LogText<'a> {
+    pub(crate) fn new(repo: &'a Repository, oneline: bool) -> Result<Self, Error> {
+        let config = repo.config().map_err(log_error)?;
+        let notes_ref = repo.note_default_ref().map_err(log_error)?;
+        let noted =
+            !oneline && optional_config(repo.find_reference(&notes_ref), LOG_OPERATION)?.is_some();
+        let date = optional_config(config.get_string(DATE_KEY), LOG_OPERATION)?;
+        Ok(Self {
+            repo,
+            odb: repo.odb().map_err(log_error)?,
+            oneline,
+            abbreviation: abbreviation_length(repo, &config)?,
+            mailmap: log_mailmap(repo)?,
+            notes_ref: noted.then_some(notes_ref),
+            date: date.as_deref().map_or(Ok(DateStyle::default()), DateStyle::named)?,
+        })
+    }
+
+    pub(crate) fn render(&self, oid: Oid, parents: Option<&[Oid]>) -> Result<String, Error> {
+        let commit = self.repo.find_commit(oid).map_err(log_error)?;
+        let lines = utf8(commit.message_raw_bytes())?
+            .split('\n')
+            .map(|line| line.trim_end_matches(BLANKS))
+            .skip_while(|line| line.is_empty());
+        if self.oneline {
+            let subject = lines.take_while(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+            return Ok(format!("{} {subject}\n", self.abbreviated(oid)?));
+        }
+        let mut text = format!("commit {oid}\n");
+        self.push_merge(&mut text, &commit, parents)?;
+        let author = log_author(&commit, self.mailmap.as_ref())?;
+        text.push_str("Author: ");
+        text.push_str(utf8(author.name_bytes())?);
+        text.push_str(" <");
+        text.push_str(utf8(author.email_bytes())?);
+        text.push_str(">\nDate:   ");
+        text.push_str(&self.date.render(author.when())?);
+        text.push_str("\n\n");
+        for line in lines {
+            text.push_str(BODY_INDENT);
+            push_expanded(&mut text, line);
+            text.push('\n');
+        }
+        text.truncate(text.trim_end_matches(BLANKS).len());
+        text.push('\n');
+        self.push_notes(&mut text, oid)?;
+        Ok(text)
+    }
+
+    fn push_merge(
+        &self,
+        text: &mut String,
+        commit: &Commit<'_>,
+        parents: Option<&[Oid]>,
+    ) -> Result<(), Error> {
+        let parents =
+            parents.map_or_else(|| commit.parent_ids().collect::<Vec<_>>(), <[Oid]>::to_vec);
+        if parents.len() > 1 {
+            text.push_str("Merge:");
+            for parent in parents {
+                text.push(' ');
+                text.push_str(&self.abbreviated(parent)?);
+            }
+            text.push('\n');
+        }
+        Ok(())
+    }
+
+    fn push_notes(&self, text: &mut String, oid: Oid) -> Result<(), Error> {
+        let Some(notes_ref) = self.notes_ref.as_deref() else { return Ok(()) };
+        let note = optional_config(self.repo.find_note(Some(notes_ref), oid), LOG_OPERATION)?;
+        let Some(note) = note else { return Ok(()) };
+        let message = utf8(note.message_bytes())?;
+        if notes_ref == DEFAULT_NOTES_REF {
+            text.push_str("\nNotes:\n");
+        } else {
+            let name = notes_ref.trim_start_matches("refs/").trim_start_matches("notes/");
+            text.push_str("\nNotes (");
+            text.push_str(name);
+            text.push_str("):\n");
+        }
+        for line in message.split_terminator('\n') {
+            text.push_str(BODY_INDENT);
+            text.push_str(line);
+            text.push('\n');
+        }
+        Ok(())
+    }
+
+    fn abbreviated(&self, oid: Oid) -> Result<String, Error> {
+        let mut name = oid.to_string();
+        for length in self.abbreviation..name.len() {
+            let prefix = Oid::from_str_ext(&name[..length], oid.object_format());
+            match prefix.and_then(|prefix| self.odb.exists_prefix(prefix, length)) {
+                Err(error) if error.code() == ErrorCode::Ambiguous => {}
+                Err(error) if error.code() != ErrorCode::NotFound => return Err(log_error(error)),
+                Ok(_) | Err(_) => {
+                    name.truncate(length);
+                    break;
+                }
+            }
+        }
+        Ok(name)
+    }
+}
+
+fn log_error(error: git2::Error) -> Error {
+    git_err(LOG_OPERATION, error)
+}
+
+fn log_failure(error: impl std::fmt::Display) -> Error {
+    Error::Git { operation: LOG_OPERATION, detail: error.to_string() }
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str, Error> {
+    std::str::from_utf8(bytes).map_err(log_failure)
+}
+
+fn push_expanded(text: &mut String, line: &str) {
+    let mut rest = line;
+    while let Some((before, after)) = rest.split_once('\t') {
+        if before.contains(char::is_control) {
+            break;
+        }
+        text.push_str(before);
+        let filled = TAB_COLUMNS - before.width() % TAB_COLUMNS;
+        text.extend(std::iter::repeat_n(' ', filled));
+        rest = after;
+    }
+    text.push_str(rest);
+}
+
+fn abbreviation_length(repo: &Repository, config: &git2::Config) -> Result<usize, Error> {
+    let full = crate::validation::repository_oid_hex_len(repo).map_err(log_error)?;
+    let configured = optional_config(config.get_string(ABBREVIATION_KEY), LOG_OPERATION)?
+        .map(|value| value.to_ascii_lowercase());
+    match configured.as_deref() {
+        None | Some("auto") => {
+            let bits = u64::BITS - packed_objects(repo)?.leading_zeros();
+            Ok((bits.div_ceil(2) as usize).max(DEFAULT_ABBREVIATION))
+        }
+        Some("no" | "false" | "off") => Ok(full),
+        Some(value) => {
+            let length = value.parse::<usize>().map_err(log_failure)?;
+            if length < MIN_ABBREVIATION {
+                return Err(Error::Validation { reason: UNKNOWN_ABBREVIATION.to_owned() });
+            }
+            Ok(length.min(full))
+        }
+    }
+}
+
+fn packed_objects(repo: &Repository) -> Result<u64, Error> {
+    let directory = repo.commondir().join(OBJECTS_DIRECTORY).join(PACK_DIRECTORY);
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if crate::validation::is_absent(&error) => return Ok(0),
+        Err(error) => return Err(log_failure(error)),
+    };
+    let mut objects = 0;
+    for entry in entries {
+        let path = entry.map_err(log_failure)?.path();
+        if path.extension().is_some_and(|extension| extension == PACK_DIRECTORY) {
+            let mut header = [0; PACK_HEADER_BYTES];
+            File::open(path)
+                .and_then(|mut pack| pack.read_exact(&mut header))
+                .map_err(log_failure)?;
+            objects += header[PACK_HEADER_BYTES - PACK_COUNT_BYTES..]
+                .iter()
+                .fold(0, |count, byte| (count << u8::BITS) | u64::from(*byte));
+        }
+    }
+    Ok(objects)
+}
+
+enum DateStyle {
+    Relative,
+    Layout { layout: String, local: bool },
+}
+
+impl Default for DateStyle {
+    fn default() -> Self {
+        Self::Layout { layout: DEFAULT_LAYOUT.to_owned(), local: false }
+    }
+}
+
+impl DateStyle {
+    fn named(value: &str) -> Result<Self, Error> {
+        if let Some(layout) = value.strip_prefix("format:") {
+            return Ok(Self::Layout { layout: layout.to_owned(), local: false });
+        }
+        if let Some(layout) = value.strip_prefix("format-local:") {
+            return Ok(Self::Layout { layout: layout.to_owned(), local: true });
+        }
+        let local = value == "local" || value.ends_with(LOCAL_SUFFIX);
+        let layout = match value.trim_end_matches(LOCAL_SUFFIX) {
+            "relative" => return Ok(Self::Relative),
+            "default" | "local" | "human" if local => LOCAL_LAYOUT,
+            "default" | "human" => DEFAULT_LAYOUT,
+            "iso" | "iso8601" => "%Y-%m-%d %H:%M:%S %z",
+            "iso-strict" | "iso8601-strict" => STRICT_LAYOUT,
+            "rfc" | "rfc2822" => "%a, %-d %b %Y %H:%M:%S %z",
+            "short" => "%Y-%m-%d",
+            "raw" => "%s %z",
+            "unix" => "%s",
+            automatic if automatic.starts_with("auto:") => DEFAULT_LAYOUT,
+            _ => return Err(Error::Validation { reason: UNKNOWN_DATE_STYLE.to_owned() }),
+        };
+        Ok(Self::Layout { layout: layout.to_owned(), local })
+    }
+
+    fn render(&self, time: Time) -> Result<String, Error> {
+        let Self::Layout { layout, local } = self else {
+            return Ok(relative_date(Timestamp::now().as_second() - time.seconds()));
+        };
+        let minutes = time.offset_minutes();
+        let zone = if *local {
+            TimeZone::system()
+        } else if minutes == 0 || minutes.abs() > MAX_OFFSET_MINUTES {
+            TimeZone::UTC
+        } else {
+            let offset = Offset::from_seconds(minutes * SECONDS_PER_MINUTE).map_err(log_failure)?;
+            TimeZone::fixed(offset)
+        };
+        let moment = Timestamp::from_second(time.seconds()).map_err(log_failure)?.to_zoned(zone);
+        let strict_utc = layout == STRICT_LAYOUT && moment.offset() == Offset::UTC;
+        let layout: &str = if strict_utc { STRICT_UTC_LAYOUT } else { layout };
+        strtime::format(layout, &moment).map_err(log_failure)
+    }
+}
+
+fn relative_date(mut age: i64) -> String {
+    if age < 0 {
+        return "in the future".to_owned();
+    }
+    for (limit, next, unit) in CLOCK_AGES {
+        if age < limit {
+            return ago(age, unit);
+        }
+        age = (age + next / 2) / next;
+    }
+    for (limit, size, unit) in CALENDAR_AGES {
+        if age < limit {
+            return ago((age + size / 2) / size, unit);
+        }
+    }
+    if age >= MAX_AGE_WITH_MONTHS_DAYS {
+        return ago((age + HALF_YEAR_DAYS) / DAYS_PER_YEAR, "year");
+    }
+    let months = (age * MONTHS_PER_YEAR * 2 + DAYS_PER_YEAR) / (DAYS_PER_YEAR * 2);
+    let (years, months) = (months / MONTHS_PER_YEAR, months % MONTHS_PER_YEAR);
+    if months == 0 {
+        ago(years, "year")
+    } else {
+        format!("{}, {}", counted(years, "year"), ago(months, "month"))
+    }
+}
+
+fn ago(count: i64, unit: &str) -> String {
+    format!("{} ago", counted(count, unit))
+}
+
+fn counted(count: i64, unit: &str) -> String {
+    if count == 1 { format!("1 {unit}") } else { format!("{count} {unit}s") }
+}

@@ -1,8 +1,117 @@
+use std::cell::Cell;
+use std::ffi::{CStr, CString};
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::ptr;
+use std::sync::OnceLock;
+use std::{ptr, slice};
 
-use crate::util::{Binding, IntoCString};
-use crate::{raw, Blob, Buf, Error, Repository};
+use libc::{c_char, c_int, c_void};
+
+use crate::util::{bytes2path, Binding, IntoCString};
+use crate::{panic, raw, Blob, Buf, Error, Repository};
+
+/// Cleans the content of one path for the named `filter` attribute driver.
+/// `None` leaves the content unchanged.
+pub type CleanFilter<'a> =
+    dyn FnMut(&str, &Path, &[u8]) -> Result<Option<Vec<u8>>, Error> + 'a;
+
+thread_local!(static CLEAN: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) });
+
+struct RestoreClean(*mut c_void);
+
+impl Drop for RestoreClean {
+    fn drop(&mut self) {
+        CLEAN.set(self.0);
+    }
+}
+
+/// Runs `run` with `clean` as the external clean filter of the current thread.
+pub fn with_clean_filter<T>(
+    mut clean: &mut CleanFilter<'_>,
+    run: impl FnOnce() -> T,
+) -> Result<T, Error> {
+    static REGISTERED: OnceLock<c_int> = OnceLock::new();
+    let registered = *REGISTERED.get_or_init(|| {
+        crate::init();
+        let filter = Box::new(raw::git_filter {
+            version: raw::GIT_FILTER_VERSION,
+            attributes: c"filter=*".as_ptr(),
+            initialize: None,
+            shutdown: None,
+            check: Some(check_clean),
+            apply: Some(apply_clean),
+            stream: None,
+            cleanup: Some(free_driver),
+        });
+        unsafe {
+            raw::git_filter_register(
+                c"external".as_ptr(),
+                Box::into_raw(filter),
+                raw::GIT_FILTER_DRIVER_PRIORITY,
+            )
+        }
+    });
+    if registered < 0 {
+        return Err(Error::from_str("failed to register the external filter"));
+    }
+    let _restore = RestoreClean(CLEAN.replace(ptr::from_mut(&mut clean).cast()));
+    Ok(run())
+}
+
+extern "C" fn check_clean(
+    _filter: *mut raw::git_filter,
+    payload: *mut *mut c_void,
+    source: *const raw::git_filter_source,
+    values: *mut *const c_char,
+) -> c_int {
+    unsafe {
+        if CLEAN.get().is_null() || raw::git_filter_source_mode(source) != raw::GIT_FILTER_TO_ODB {
+            return raw::GIT_PASSTHROUGH;
+        }
+        *payload = CStr::from_ptr(*values).to_owned().into_raw().cast();
+    }
+    0
+}
+
+extern "C" fn apply_clean(
+    _filter: *mut raw::git_filter,
+    payload: *mut *mut c_void,
+    to: *mut raw::git_buf,
+    from: *const raw::git_buf,
+    source: *const raw::git_filter_source,
+) -> c_int {
+    let applied = panic::wrap(AssertUnwindSafe(|| unsafe {
+        let clean = CLEAN.get().cast::<&mut CleanFilter<'_>>();
+        if clean.is_null() {
+            return raw::GIT_PASSTHROUGH;
+        }
+        let input = match (*from).size {
+            0 => &[][..],
+            size => slice::from_raw_parts((*from).ptr.cast::<u8>(), size),
+        };
+        let path = bytes2path(CStr::from_ptr(raw::git_filter_source_path(source)).to_bytes());
+        let cleaned = CStr::from_ptr((*payload).cast::<c_char>())
+            .to_str()
+            .map_err(Error::from)
+            .and_then(|driver| (*clean)(driver, path, input));
+        match cleaned {
+            Ok(None) => raw::GIT_PASSTHROUGH,
+            Ok(Some(output)) => {
+                #[expect(deprecated, reason = "remove if libgit2 drops it")]
+                let stored = raw::git_buf_set(to, output.as_ptr().cast(), output.len());
+                stored
+            }
+            Err(error) => error.raw_set_git_error(),
+        }
+    }));
+    applied.unwrap_or(-1)
+}
+
+extern "C" fn free_driver(_filter: *mut raw::git_filter, payload: *mut c_void) {
+    if !payload.is_null() {
+        drop(unsafe { CString::from_raw(payload.cast()) });
+    }
+}
 
 struct FilterList(*mut raw::git_filter_list);
 

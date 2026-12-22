@@ -979,3 +979,68 @@ fn cleanup_removes_a_landed_branch_while_another_worktree_has_a_paused_merge() {
         git2::RepositoryState::Merge
     );
 }
+
+#[test]
+fn worktree_cleanliness_matches_stock_git_status() {
+    const FILTERED_FILE: &str = "text.up";
+    let scenarios = [
+        "true",
+        "printf 'feature\\n' > text.up",
+        "printf 'another\\n' > text.up",
+        "printf 'FEATURE\\n' > feature.txt",
+        "touch -t 200001010000 feature.txt",
+        "chmod +x feature.txt",
+        "rm feature.txt && ln -s base.txt feature.txt",
+        "echo more >> feature.txt && git add feature.txt",
+        "echo new > new.txt && git add -N new.txt",
+        "git init -q nested",
+        "git update-index --assume-unchanged feature.txt && rm feature.txt",
+        "git update-index --skip-worktree feature.txt && rm feature.txt",
+    ];
+    let mut dirty = 0;
+    for (index, scenario) in scenarios.iter().enumerate() {
+        let scratch = init_repo(&format!("hygiene-stock-status-{index}"));
+        let repo = &scratch.repo;
+        repo.config().unwrap().set_str("filter.upper.clean", "tr a-z A-Z").unwrap();
+        let root = root_commit(repo);
+        let base_tip = commit_with_files(repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+        let files = [
+            (".gitattributes", "*.up filter=upper\n"),
+            (FILTERED_FILE, "FEATURE\n"),
+            (FEATURE_FILE, FEATURE_CONTENT),
+        ];
+        let branch_tip = commit_with_files(repo, root, FEATURE_MESSAGE, &files);
+        set_branch(repo, BASE_BRANCH, base_tip);
+        set_branch(repo, LINKED_BRANCH, branch_tip);
+        check_out(&scratch, BASE_BRANCH);
+        let linked = git_engine::add_worktree(
+            scratch.path(),
+            LINKED_WORKTREE_NAME,
+            LINKED_WORKTREE_NAME,
+            LINKED_BRANCH,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+        let run = |program: &str, arguments: &[&str]| {
+            let output = std::process::Command::new(program)
+                .args(arguments)
+                .current_dir(&linked.worktree.path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{scenario}: {output:?}");
+            output.stdout
+        };
+        run("sh", &["-c", scenario]);
+        let report = classify(&scratch);
+        let cleanliness = entry(&report, LINKED_BRANCH).worktree.as_ref().unwrap().cleanliness;
+        let stock = run("git", &["status", "--porcelain", "--untracked-files=all"]);
+        let expected = if stock.is_empty() {
+            BranchWorktreeCleanliness::Clean
+        } else {
+            dirty += 1;
+            BranchWorktreeCleanliness::Dirty
+        };
+        assert_eq!(cleanliness, expected, "{scenario}");
+    }
+    assert!(dirty > 0 && dirty < scenarios.len());
+}

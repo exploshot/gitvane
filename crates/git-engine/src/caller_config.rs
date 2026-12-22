@@ -51,9 +51,22 @@ pub(crate) fn load(
     repo: Option<&Repository>,
     policy: GitEnvironmentPolicy,
 ) -> Result<Config, Error> {
+    load_with(repo, policy, "")
+}
+
+pub(crate) fn load_with(
+    repo: Option<&Repository>,
+    policy: GitEnvironmentPolicy,
+    overrides: &str,
+) -> Result<Config, Error> {
     if let Some(repo) = repo {
-        let config = repo.config().map_err(failure)?;
+        let mut config = repo.config().map_err(failure)?;
         if policy == GitEnvironmentPolicy::ScrubInherited {
+            if !overrides.is_empty() {
+                config
+                    .add_buffer_with_repo(overrides, ConfigLevel::App, Some(repo))
+                    .map_err(failure)?;
+            }
             return Ok(config);
         }
         match config.open_level(ConfigLevel::App) {
@@ -120,6 +133,7 @@ pub(crate) fn load(
             }
         }
     }
+    contents.push_str(overrides);
     config.add_buffer_with_repo(&contents, ConfigLevel::App, repo).map_err(failure)?;
     Ok(config)
 }

@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -117,7 +118,10 @@ impl LiveGuest {
     pub fn start(worktree: &Path, root: &ScratchRoot, session: &str) -> Result<Self> {
         #[cfg(target_os = "macos")]
         agents::microvm::backend::check_macos_virtualization_entitlement()?;
-        let runtime = tempfile::tempdir().expect("runtime directory");
+        let runtime = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("runtime directory");
         let session = MicroVmSessionId::try_from(session.to_owned()).expect("session id");
         let base_path = PathBuf::from(required(BASE_ENVIRONMENT));
         let kernel_path = PathBuf::from(required(KERNEL_ENVIRONMENT));

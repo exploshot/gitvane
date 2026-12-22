@@ -494,3 +494,42 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
     assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }
         if merge_oid == merge.to_string()));
 }
+
+#[test]
+fn parse_rebase_plan_rejects_specific_invalid_plan_variants() {
+    let fixture = linear_fixture("validate-plan");
+    let plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("rebase plan must build");
+    assert_plan_population(&plan);
+
+    let empty = RebasePlan {
+        upstream_oid: fixture.base.to_string(),
+        head_oid: fixture.head.to_string(),
+        steps: Vec::new(),
+    };
+    let empty_error = git_engine::parse_rebase_plan(fixture_path(&fixture), empty)
+        .expect_err("empty plans must be rejected");
+    assert!(matches!(&empty_error, Error::RebasePlanEmpty));
+
+    let mut outside = plan.clone();
+    outside.steps[FIRST_STEP_POSITION].commit_oid = fixture.base.to_string();
+    let outside_error = git_engine::parse_rebase_plan(fixture_path(&fixture), outside)
+        .expect_err("commits outside the range must be rejected");
+    assert!(matches!(&outside_error, Error::RebasePlanCommitOutsideRange { .. }));
+
+    let mut duplicate = plan.clone();
+    duplicate.steps.push(plan.steps[FIRST_STEP_POSITION].clone());
+    let duplicate_error = git_engine::parse_rebase_plan(fixture_path(&fixture), duplicate)
+        .expect_err("duplicate oids must be rejected");
+    assert!(matches!(&duplicate_error, Error::RebasePlanDuplicateCommit { .. }));
+
+    let mut missing = plan;
+    missing.steps.remove(THIRD_STEP_POSITION);
+    let missing_error = git_engine::parse_rebase_plan(fixture_path(&fixture), missing)
+        .expect_err("missing oids must be rejected");
+    assert!(matches!(&missing_error, Error::RebasePlanMissingCommit { .. }));
+}

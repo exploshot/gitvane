@@ -1,4 +1,5 @@
 use crate::common::{GITHUB_HOST, GITHUB_ORIGIN};
+use gitvane_cli::commands::pr::{InboxBucketArg, InboxCommand, PrCommand, PrStateArg, ViewCommand};
 use serde_json::Value;
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::PrInboxFilter;
@@ -754,4 +755,24 @@ fn pr_search_spans_accounts_and_honors_account_and_query() {
     assert_ne!(exit, 0, "{refused}");
     assert_eq!(refused["status"], "failure", "{refused}");
     assert_eq!(refused["code"], "validation", "{refused}");
+}
+
+#[test]
+fn mcp_account_scope_refuses_another_account() {
+    let mut scoped = PrCommand::Inbox {
+        command: InboxCommand::List {
+            bucket: InboxBucketArg::Authored,
+            state: PrStateArg::Open,
+            limit: 1,
+            provider_account_id: None,
+            include_drafts: false,
+            query: None,
+        },
+    };
+    scoped.enforce_mcp_account_scope(ACCOUNT_ONE).expect("grant injected");
+    assert!(scoped.enforce_mcp_account_scope(ACCOUNT_TWO).is_err());
+    let mut foreign = PrCommand::View {
+        command: ViewCommand::List { provider_account_id: ACCOUNT_TWO.to_owned() },
+    };
+    assert!(foreign.enforce_mcp_account_scope(ACCOUNT_ONE).is_err());
 }

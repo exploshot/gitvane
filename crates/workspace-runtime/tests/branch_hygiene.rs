@@ -731,3 +731,39 @@ fn moving_one_of_several_branches_reclassifies_only_that_branch() {
     assert_eq!(warm.entries[0].commits_since_fork, Some(3));
     assert_eq!(warm.entries[1..], cold.entries[1..]);
 }
+
+#[test]
+fn cleanup_plan_gives_an_outcome_to_an_unclassified_branch() {
+    let mut unknown = entry("unknown", false, None);
+    unknown.verdict = BranchHygieneVerdict::Unclassified {
+        reason: shared_types::BranchUnclassifiedReason::ClassificationRefused {
+            message: "unavailable".to_owned(),
+        },
+    };
+    let mut diverged = entry("diverged", false, None);
+    diverged.verdict = BranchHygieneVerdict::Diverged {
+        evidence: shared_types::BranchDivergedEvidence {
+            fork_oid: None,
+            branch_commits_since_fork: Vec::new(),
+            branch_paths_since_fork: vec!["file.txt".to_owned()],
+            unmerged_paths: vec!["file.txt".to_owned()],
+            conflicting_paths: Vec::new(),
+        },
+    };
+    let report = BranchHygieneReport {
+        base_ref: "main".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "base-tip".to_owned(),
+        health: None,
+        entries: vec![unknown, diverged],
+    };
+    assert_eq!(report.entries.len(), 2);
+    let plan = cleanup_plan(&report, false);
+    assert_eq!(plan.len(), 3);
+    for branch_name in ["unknown", "diverged"] {
+        assert!(plan.contains(&BranchCleanupDecision::Skip {
+            branch_name: branch_name.to_owned(),
+            reason: BranchCleanupSkipReason::NotLanded,
+        }));
+    }
+}

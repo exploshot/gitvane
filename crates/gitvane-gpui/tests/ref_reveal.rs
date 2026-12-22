@@ -125,6 +125,18 @@ impl Mounted<'_> {
         })
     }
 
+    fn running(&mut self, label: &str) -> bool {
+        self.jobs
+            .read_with(&*self.cx, |jobs, _| jobs.running().any(|job| job.label.as_ref() == label))
+    }
+
+    fn settled(&mut self) -> bool {
+        let history_settled = self.shell.read_with(&*self.cx, |shell, cx| {
+            shell.repository_view().is_some_and(|view| view.read(cx).history_settled())
+        });
+        history_settled && self.active_jobs() == 0
+    }
+
     fn redraw(&mut self) {
         support::redraw(self.cx);
     }
@@ -377,10 +389,17 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     let session = open_session(&tokio, data.path());
     let mut mounted = mount(&mut cx, &tokio, session, data.path(), &repository);
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    mounted.wait_until(Mounted::settled, "the opened repository never settled");
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
     let first_reveal_job = mounted.started_jobs();
     click_support::click(mounted.cx, ref_row_selector(&id));
+    assert!(
+        mounted.running(copy::JOB_REVEALING_COMMIT)
+            || mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
+        "the ref click started no reveal\n{}",
+        mounted.diagnostic()
+    );
     click_support::click(mounted.cx, commit_row_selector(&local));
     mounted.wait_until(
         |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),

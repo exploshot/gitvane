@@ -24,6 +24,7 @@ const API_ORIGIN: &str = "https://gitlab.test/api/v4";
 const WEB_ORIGIN: &str = "https://gitlab.test";
 const MOVED_LOCATION: &str = "https://gitlab.test/api/v4/projects/42";
 const OWN_ACCOUNT: &str = "7";
+const OTHER_ACCOUNT_ID: u64 = 8;
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -211,4 +212,20 @@ async fn a_moved_project_is_reported_and_the_redirect_is_not_followed() {
         assert_eq!(transport.request_paths().len(), 1);
         transport.assert_exhausted();
     }
+}
+
+#[tokio::test]
+async fn an_account_mismatch_names_the_linked_connection() {
+    let transport =
+        ScriptedTransport::new(vec![ok(json!({"id": OTHER_ACCOUNT_ID, "username": "someone"}))]);
+
+    let error = adapter(transport).verify_account().await.unwrap_err();
+
+    assert!(matches!(error, Error::ProviderAccountMismatch { .. }), "{error:?}");
+    assert!(error.to_string().contains("different account"));
+    assert_eq!(error.class(), shared_errors::ErrorClass::Credential);
+
+    let github = providers::token_scope::account_mismatch(ProviderKind::GitHub);
+    assert!(matches!(github, Error::ProviderAccountMismatch { .. }));
+    assert_eq!(github.class(), shared_errors::ErrorClass::Credential);
 }

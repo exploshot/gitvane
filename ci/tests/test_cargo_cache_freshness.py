@@ -11,6 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
+CI_SOURCES = ROOT / 'ci/src'
 SNAPSHOT_SCRIPT = ROOT / 'tools/ci/cargo_snapshot.py'
 CRATES = ('alpha', 'beta')
 MANIFEST = '.gitvane-cargo-content-v3.json'
@@ -171,6 +172,11 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         builds = [json.loads(line) for line in (self.target / 'builds.jsonl').read_text().splitlines()]
         self.assertGreaterEqual(len(builds), 5)
         self.assertEqual(builds[-2:], [['alpha'], []])
+
+    def test_every_target_cache_mount_uses_shared_builder(self):
+        source = ''.join(path.read_text() for path in sorted(CI_SOURCES.glob('*.ts')))
+        self.assertEqual(source.count('withMountedCache(CARGO_TARGET_PATH'), 1)
+        self.assertIn(".withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])", source)
 
 
 if __name__ == '__main__':

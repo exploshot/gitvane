@@ -94,7 +94,7 @@ pub(crate) fn check_virtualization_entitlement() -> Result<()> {
     let task = unsafe { SecTask::from_self(None) }.ok_or_else(|| {
         refusal(MicroVmStage::Preflight, MicroVmRefusal::SecurityQueryFailed { code: None })
     })?;
-    let mut code = std::ptr::null_mut();
+    let mut code: *mut SecCode = std::ptr::null_mut();
     let status = unsafe { SecCode::copy_self(SecCSFlags::empty(), (&mut code).into()) };
     let code = std::ptr::NonNull::new(code).map(|code| unsafe { CFRetained::from_raw(code) });
     if status != errSecSuccess {

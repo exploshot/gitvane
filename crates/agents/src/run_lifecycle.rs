@@ -123,6 +123,9 @@ impl RunnerOutputStream {
                             reason: AgentRunError::SubscriptionRefreshFailed,
                         });
                     }
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::ModelKeyRefused { reason },
+                    )) => return Err(Error::ModelKeyRefused { reason }),
                     RunnerLiveness::Exited(exit) => {
                         break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
                     }
@@ -193,6 +196,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
             if outcome == GuestExit::SubscriptionRefreshFailed {
                 return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
             }
+            if let GuestExit::ModelKeyRefused { reason } = outcome {
+                return Err(Error::ModelKeyRefused { reason });
+            }
             if outcome == GuestExit::Lost {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Stream,
@@ -236,6 +242,9 @@ impl RunnerExitEvidence {
             }
             Self::MicroVm(GuestExit::SubscriptionRefreshFailed) => {
                 RunFailure::SubscriptionRefreshFailed
+            }
+            Self::MicroVm(GuestExit::ModelKeyRefused { reason }) => {
+                RunFailure::ModelAccountRefused { refusal: *reason }
             }
             Self::MicroVm(GuestExit::Code { code }) => RunFailure::RunnerExitCode { code: *code },
             Self::MicroVm(GuestExit::Failed { stage }) => {

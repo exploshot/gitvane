@@ -578,6 +578,7 @@ fn account(id: &str) -> AccountProfile {
         enabled: true,
         concurrency_cap: 1,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }

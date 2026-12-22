@@ -193,7 +193,6 @@ pub const JOB_LOADING_AGENT_RUN_DETAIL: &str = "Loading run details";
 pub const JOB_LOADING_AGENT_RUN_OUTPUT: &str = "Loading run output";
 pub const JOB_LOADING_AGENT_RUN_ARTIFACT: &str = "Loading artifact";
 pub const JOB_LOADING_TASK_BRANCHES: &str = "Loading branches";
-pub const JOB_LOADING_TASK_AGENTS: &str = "Loading agents";
 pub const JOB_STARTING_AGENT_RUN: &str = "Starting agent";
 pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
 

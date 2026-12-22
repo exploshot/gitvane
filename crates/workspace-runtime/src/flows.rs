@@ -41,7 +41,7 @@ pub const FLOW_AGENT_CLAUDE: &str = "claude";
 pub const FLOW_AGENT_ANTIGRAVITY: &str = "antigravity";
 pub const FLOW_AGENT_CHOICES: [&str; 4] =
     [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE, FLOW_AGENT_ANTIGRAVITY];
-const ANTIGRAVITY_ACCOUNT_PREFIX: &str = "antigravity:";
+const ACCOUNT_PREFIX: &str = "account:";
 const CODEX_MODEL_PREFIX: &str = "gpt-";
 const CLAUDE_MODEL_PREFIX: &str = "claude-";
 
@@ -49,14 +49,18 @@ const CLAUDE_MODEL_PREFIX: &str = "claude-";
 pub enum FlowAgent {
     Automatic,
     Chosen { cli: AgentCli, model: Option<ModelField> },
-    AntigravityAccount(AccountId),
+    Account(AccountId),
 }
 
 impl FlowAgent {
+    pub fn account_value(account: &AccountId) -> String {
+        format!("{ACCOUNT_PREFIX}{account}")
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
-        if let Some(account) = value.strip_prefix(ANTIGRAVITY_ACCOUNT_PREFIX) {
+        if let Some(account) = value.strip_prefix(ACCOUNT_PREFIX) {
             return AccountId::try_from(account.to_owned())
-                .map(Self::AntigravityAccount)
+                .map(Self::Account)
                 .map_err(|_| rejected(FlowRejection::UnknownAgent));
         }
         let (cli, model) = match value {
@@ -72,24 +76,14 @@ impl FlowAgent {
         Ok(Self::Chosen { cli, model })
     }
 
-    pub fn cli(&self) -> Option<AgentCli> {
-        match self {
-            Self::Automatic => None,
-            Self::Chosen { cli, .. } => Some(*cli),
-            Self::AntigravityAccount(_) => Some(AgentCli::Antigravity),
-        }
-    }
-
     pub fn select(&self, input: AgentRunInput) -> AgentRunInput {
         match self {
             Self::Automatic => input,
-            Self::AntigravityAccount(account) => {
-                input.with_selected_cli(AgentCli::Antigravity).with_account_pin(account.clone())
-            }
             Self::Chosen { cli, model: None } => input.with_selected_cli(*cli),
             Self::Chosen { cli, model: Some(model) } => {
                 input.with_selected_cli(*cli).with_provider_model(model.clone())
             }
+            Self::Account(account) => input.with_account_pin(account.clone()),
         }
     }
 }

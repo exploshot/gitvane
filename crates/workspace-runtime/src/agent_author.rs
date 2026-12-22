@@ -14,7 +14,6 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
     WorktreeDisposition,
 };
-use shared_types::durable::AgentCli;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCommits};
@@ -232,7 +231,7 @@ fn instructions_or_refuse(instructions: &str) -> Result<&str> {
 pub struct RunBrief<'a> {
     pub title: &'a str,
     pub instructions: &'a str,
-    pub antigravity_account: Option<&'a AccountId>,
+    pub account: Option<&'a AccountId>,
 }
 
 fn run_request(
@@ -244,12 +243,11 @@ fn run_request(
     brief: RunBrief<'_>,
 ) -> Result<AgentRunRequest> {
     let input = AgentRunInput::new(BoundedText::new(task)?, Vec::new())?;
-    let input = match brief.antigravity_account {
-        Some(account) => {
-            input.with_selected_cli(AgentCli::Antigravity).with_account_pin(account.clone())
-        }
-        None => services.pin_run_cli(kind, input)?,
+    let input = match brief.account {
+        Some(account) => input.with_account_pin(account.clone()),
+        None => input,
     };
+    let input = services.pin_run_cli(kind, input)?;
     let isolation = services.effective_isolation_for(kind, Some(&input))?;
     AgentRunRequest::new(
         AgentRunId::generate()?,

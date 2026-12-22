@@ -214,6 +214,7 @@ pub enum GuestExit {
     Signal { signal: i32 },
     Refused { reason: MicroVmRefusal },
     SubscriptionRefreshFailed,
+    ModelKeyRefused { reason: shared_errors::ModelKeyRefusal },
     Failed { stage: MicroVmStage },
     HostRejected { cause: Box<shared_errors::HostFailureCause> },
     Lost,

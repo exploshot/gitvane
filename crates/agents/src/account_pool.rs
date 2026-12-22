@@ -41,9 +41,9 @@ impl AccountPoolClock for SystemAccountPoolClock {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AccountPreference {
-    #[default]
     Included,
     Metered,
+    #[default]
     PinnedOnly,
 }
 

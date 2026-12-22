@@ -55,6 +55,7 @@ pub enum AccountRegistryMutation {
     SetConcurrency { account: AccountId, concurrency_cap: usize },
     Rename { account: AccountId, label: String },
     SetAutomaticUse { account: AccountId, automatic_use: bool },
+    SetRunLimit { account: AccountId, limit: u64 },
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -214,6 +215,13 @@ fn revision(payload: &[u8]) -> String {
     format!("{:x}", Sha256::digest(payload))
 }
 
+fn registry_revision(record: Option<&Record<Vec<u8>>>) -> String {
+    match record {
+        Some(record) => revision(&record.value),
+        None => revision(&[]),
+    }
+}
+
 fn registry_record(snapshot: &Snapshot) -> Result<Option<Record<Vec<u8>>>> {
     snapshot.get(&DURABLE_ACCOUNT_REGISTRY, &singleton_key())
 }
@@ -316,6 +324,9 @@ fn mutate_registry(
         }
         AccountRegistryMutation::SetAutomaticUse { account, automatic_use } => {
             profile_mut(&mut accounts, &account)?.automatic_use = automatic_use;
+        }
+        AccountRegistryMutation::SetRunLimit { account, limit } => {
+            profile_mut(&mut accounts, &account)?.run_limit = Some(limit);
         }
     }
     AccountRegistry::new(accounts, global_selections, repository_overrides).map_err(refusal)
@@ -599,6 +610,21 @@ impl SqlStore {
         })
     }
 
+    pub fn require_removable_model_account(
+        &self,
+        expected_revision: String,
+        account: AccountId,
+    ) -> Result<()> {
+        let durable = self.durable_handle();
+        self.read_blocking(move || {
+            let snapshot = durable.snapshot()?;
+            if registry_revision(registry_record(&snapshot)?.as_ref()) != expected_revision {
+                return Err(refusal(Rejection::RevisionConflict));
+            }
+            ensure_account_idle(&snapshot, &account)
+        })
+    }
+
     pub fn mutate_configured_account_registry(
         &self,
         expected_revision: String,
@@ -608,11 +634,7 @@ impl SqlStore {
         self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let row = registry_record(snapshot)?;
-                let current_revision = match &row {
-                    Some(record) => revision(&record.value),
-                    None => revision(&[]),
-                };
-                if current_revision != expected_revision {
+                if registry_revision(row.as_ref()) != expected_revision {
                     return Err(refusal(Rejection::RevisionConflict));
                 }
                 if let AccountRegistryMutation::Remove(account) = &mutation {

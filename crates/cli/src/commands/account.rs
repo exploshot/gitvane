@@ -234,12 +234,25 @@ pub enum ModelAccountCommand {
         #[arg(help = "Model account ID to test")]
         account_id: String,
     },
-    #[command(about = "Choose whether automatic runs may use an API key account")]
+    #[command(
+        about = "Choose whether automatic runs may use an API key account; they move to it when the subscriptions are at their limit or fully in use"
+    )]
     Automatic {
         #[arg(help = "Model account ID to change")]
         account_id: String,
         #[arg(long, action = clap::ArgAction::Set, help = "Whether automatic runs may use the account")]
         enabled: bool,
+    },
+    #[command(
+        about = "Set how much one run may spend with an API key account; the run ends at the limit"
+    )]
+    Limit {
+        #[arg(help = "Model account ID to limit")]
+        account_id: String,
+        #[arg(
+            help = "Limit per run: US dollars such as 2.50 where the service reports the cost, else tokens"
+        )]
+        limit: String,
     },
     #[command(about = "Sign in to a saved subscription")]
     Login {
@@ -291,6 +304,22 @@ pub enum ModelAccountCommand {
         #[arg(help = "Model account IDs in priority order")]
         account_ids: Vec<String>,
     },
+}
+
+fn set_run_limit(
+    store: &store::SqlStore,
+    account_id: String,
+    limit: &str,
+) -> Result<store::AccountRegistryMutation, Error> {
+    let account = model_account_id(account_id)?;
+    let registry = store.load_configured_account_registry()?;
+    let refused = |reason| Error::AccountRegistry { reason };
+    let current = match registry.accounts().iter().find(|profile| profile.id == account) {
+        Some(profile) => profile.run_spending_limit().map_err(refused)?,
+        None => None,
+    };
+    let limit = current.ok_or(Error::ModelKeyMissing)?.parse_amount(limit).map_err(refused)?;
+    Ok(store::AccountRegistryMutation::SetRunLimit { account, limit: limit.amount() })
 }
 
 fn model_store() -> Result<Arc<store::SqlStore>, Failure> {
@@ -530,8 +559,12 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         None => String::new(),
                     };
                     let automatic = if account.automatic_use { AUTOMATIC_LABEL } else { "" };
+                    let limit = match account.run_limit {
+                        Some(limit) => format!("  at most {limit} per run"),
+                        None => String::new(),
+                    };
                     format!(
-                        "{}  {}  {:?}{email}{model}{automatic}\n",
+                        "{}  {}  {:?}{email}{model}{automatic}{limit}\n",
                         account.id, account.label, account.availability
                     )
                 })
@@ -601,6 +634,9 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         account: model_account_id(account_id)?,
                         automatic_use: enabled,
                     }
+                }
+                ModelAccountCommand::Limit { account_id, limit } => {
+                    set_run_limit(&store, account_id, &limit)?
                 }
                 ModelAccountCommand::Concurrency { account_id, cap } => {
                     store::AccountRegistryMutation::SetConcurrency {

@@ -26,6 +26,7 @@ fn profile(id: &str, tool: AccountToolKind) -> AccountProfile {
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: CREATED_AT,
         updated_at_unix_seconds: UPDATED_AT,
     }

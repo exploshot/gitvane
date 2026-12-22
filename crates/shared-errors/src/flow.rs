@@ -15,7 +15,7 @@ pub enum FlowRejection {
     #[error("flow node settings are invalid")]
     Settings,
     #[error(
-        "flow step agent is unknown; choose auto, codex, claude, antigravity, or a gpt- or claude- model"
+        "flow step agent is unknown; choose auto, codex, claude, antigravity, a gpt- or claude- model, or account:ID"
     )]
     UnknownAgent,
     #[error("flow requires exactly one package trigger")]

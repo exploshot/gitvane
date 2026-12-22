@@ -6,6 +6,7 @@ use gitvane_gpui::model::{
 use shared_types::IsolationClass;
 use shared_types::flow::{FlowNodeType, FlowRecord, FlowSummary, FlowVersion};
 use workspace_runtime::agent_runs::IsolationPreflight;
+use workspace_runtime::flow_spending::FlowSpending;
 use workspace_runtime::flows;
 
 fn model() -> FlowLibraryModel {
@@ -95,7 +96,8 @@ fn a_run_cannot_start_until_isolation_is_ready() {
     model.set_text(FlowField::Run(RunField::TargetBranch), "main".to_owned());
     assert!(!model.can_start());
     assert!(model.preflight_request().is_some());
-    let refused = IsolationPreflight { backend: None, refusal: None };
+    let spending = FlowSpending::default();
+    let refused = IsolationPreflight { backend: None, refusal: None, spending };
     model.apply_preflight(&path, refused);
     assert!(!model.can_start() && model.needs_guest());
     let backend = Some(IsolationClass::MicroVm);

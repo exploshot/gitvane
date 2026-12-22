@@ -56,12 +56,12 @@ impl AgentsView {
         );
     }
 
-    pub(super) fn load_task_agents(&mut self, cx: &mut Context<Self>) {
-        let work = self.runs_backend.task_agents();
+    pub(super) fn load_accounts(&mut self, cx: &mut Context<Self>) {
+        let work = self.runs_backend.accounts();
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_TASK_AGENTS)),
+            RunsJob::load(None),
             work,
-            |view, agents, _| view.update_task(|draft| draft.set_agents(agents)),
+            |view, accounts, _| view.model.set_accounts(accounts),
             cx,
         );
     }

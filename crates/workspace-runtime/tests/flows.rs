@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 
 use shared_errors::{Error, FlowRejection};
 use shared_types::AgentCli;
+use shared_types::account_registry::AccountId;
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowPackage};
@@ -1265,6 +1266,11 @@ fn each_flow_agent_choice_selects_its_agent() -> Result<(), Error> {
         FlowAgent::parse("claude-opus-4")?,
         chosen(AgentCli::ClaudeCode, Some("claude-opus-4"))?
     );
+    let account = AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned())
+        .map_err(|reason| Error::AccountRegistry { reason })?;
+    let saved = FlowAgent::account_value(&account);
+    assert_eq!(FlowAgent::parse(&saved)?, FlowAgent::Account(account));
+    assert_flow_rejection(FlowAgent::parse("account:mine"), FlowRejection::UnknownAgent);
     Ok(())
 }
 

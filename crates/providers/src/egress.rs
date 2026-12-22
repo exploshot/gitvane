@@ -36,6 +36,7 @@ use crate::contract::auth::{
 };
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
 use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
+use crate::model_spend::{RunSpendMeter, SpendReservation};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
 
@@ -69,7 +70,10 @@ pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
-const MODEL_RESOURCES: [&str; 3] = ["responses", "messages", "models"];
+pub(crate) const MESSAGES_RESOURCE: &str = "messages";
+const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
+const FREE_RESOURCES: [&str; 2] = ["messages/count_tokens", "models"];
+const SUCCESS_STATUSES: std::ops::Range<u16> = 200..300;
 const REDACTED_SECRET: &[u8] = b"[REDACTED]";
 const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
@@ -368,7 +372,9 @@ impl HttpTransport for PinnedHttpsTransport {
             let response = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, builder.send())
                 .await
                 .map_err(|_| refused())?
-                .map_err(|_| refused())?;
+                .map_err(|error| {
+                    if error.is_connect() { not_sent(&destination.session) } else { refused() }
+                })?;
             if let Some(key) = websocket_key
                 && response.status().as_u16() == WEBSOCKET_STATUS
             {
@@ -673,6 +679,10 @@ pub trait CredentialAttachment: Send + Sync {
     fn upstream(&self, _account_id: &str, _url: &Url) -> Result<Option<Url>> {
         Ok(None)
     }
+
+    fn paid(&self, _account_id: &str, _url: &Url) -> bool {
+        false
+    }
 }
 
 pub struct NoCredentials;
@@ -716,6 +726,10 @@ impl CredentialAttachment for HostScopedCredentials {
     fn upstream(&self, account_id: &str, url: &Url) -> Result<Option<Url>> {
         self.credentials.upstream(account_id, url)
     }
+
+    fn paid(&self, account_id: &str, url: &Url) -> bool {
+        self.credentials.paid(account_id, url)
+    }
 }
 
 struct ProfileCredential {
@@ -739,8 +753,8 @@ struct ModelKey {
 
 fn model_resource<'a>(base: &str, url: &'a Url) -> Option<&'a str> {
     let resource = url.as_str().strip_prefix(base)?.strip_prefix('/')?;
-    let name = resource.split(['/', '?']).next()?;
-    MODEL_RESOURCES.contains(&name).then_some(resource)
+    let path = resource.split('?').next()?;
+    PAID_RESOURCES.iter().chain(&FREE_RESOURCES).any(|known| *known == path).then_some(resource)
 }
 
 pub struct ProfileCredentials {
@@ -1015,11 +1029,20 @@ impl CredentialAttachment for ProfileCredentials {
             .map(|key| Url::parse(&format!("{}/{resource}", key.base)).map_err(|_| refused()))
             .transpose()
     }
+
+    fn paid(&self, account_id: &str, url: &Url) -> bool {
+        self.model_entries
+            .iter()
+            .filter(|entry| entry.account_id == account_id)
+            .filter_map(|entry| model_resource(&entry.key.as_ref()?.base, url)?.split('?').next())
+            .any(|resource| PAID_RESOURCES.contains(&resource))
+    }
 }
 
 struct SecretScrubber {
     secret: ModelSecret,
     held: Vec<u8>,
+    spend: Option<SpendReservation>,
 }
 
 impl SecretScrubber {
@@ -1030,10 +1053,13 @@ impl SecretScrubber {
             .next()
             .ok_or_else(refused)?;
         let secret = ModelSecret::new(secret.to_vec()).map_err(|_| refused())?;
-        Ok(Self { secret, held: Vec::new() })
+        Ok(Self { secret, held: Vec::new(), spend: None })
     }
 
     fn scrub(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if let Some(spend) = &mut self.spend {
+            spend.observe(chunk);
+        }
         let secret = self.secret.as_bytes();
         let mut pending = std::mem::take(&mut self.held);
         pending.extend_from_slice(chunk);
@@ -1055,17 +1081,33 @@ impl SecretScrubber {
         clean
     }
 
-    fn body(mut self, body: EgressBody) -> EgressBody {
-        match body {
+    async fn finish(&mut self) -> Result<Vec<u8>> {
+        if let Some(spend) = self.spend.take() {
+            spend.settle().await?;
+        }
+        Ok(std::mem::take(&mut self.held))
+    }
+
+    fn waive(&mut self) {
+        if let Some(spend) = &mut self.spend {
+            spend.waive();
+        }
+    }
+
+    async fn body(mut self, status: u16, body: EgressBody) -> Result<EgressBody> {
+        if !SUCCESS_STATUSES.contains(&status) {
+            self.waive();
+        }
+        Ok(match body {
             EgressBody::Complete(bytes) => {
                 let mut clean = self.scrub(&bytes);
-                clean.append(&mut self.held);
+                clean.append(&mut self.finish().await?);
                 EgressBody::Complete(clean)
             }
             EgressBody::Streaming(input) => EgressBody::Streaming(self.relay(input)),
             EgressBody::Chunked(input) => EgressBody::Chunked(self.relay(input)),
             socket @ EgressBody::WebSocket { .. } => socket,
-        }
+        })
     }
 
     fn relay(
@@ -1083,7 +1125,10 @@ impl SecretScrubber {
                 let Some(item) = item else { return };
                 let (clean, end) = match item {
                     Ok(Some(chunk)) => (self.scrub(&chunk), None),
-                    Ok(None) => (std::mem::take(&mut self.held), Some(Ok(None))),
+                    Ok(None) => match self.finish().await {
+                        Ok(held) => (held, Some(Ok(None))),
+                        Err(error) => (Vec::new(), Some(Err(error))),
+                    },
                     Err(error) => (Vec::new(), Some(Err(error))),
                 };
                 for part in clean.chunks(STREAM_CHUNK_BYTES) {
@@ -1184,6 +1229,7 @@ pub struct EgressService {
 pub struct EgressExchangeContext {
     pub session: MicroVmSessionId,
     pub first_reply_deadline: tokio::time::Instant,
+    pub spend: Option<Arc<RunSpendMeter>>,
 }
 
 impl EgressService {
@@ -1204,6 +1250,7 @@ impl EgressService {
             EgressExchangeContext {
                 session,
                 first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+                spend: None,
             },
             request,
             body,
@@ -1223,7 +1270,7 @@ impl EgressService {
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressExchange> {
-        let EgressExchangeContext { session, first_reply_deadline } = context;
+        let EgressExchangeContext { session, first_reply_deadline, spend } = context;
         let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
         proxy.current_host = event_host(&request.url);
         let result = tokio::time::timeout_at(
@@ -1231,8 +1278,7 @@ impl EgressService {
             Self::execute_checked(
                 &mut proxy,
                 &nonce,
-                request,
-                body,
+                (request, body, spend),
                 resolver,
                 transport,
                 credentials,
@@ -1256,8 +1302,7 @@ impl EgressService {
     async fn execute_checked(
         proxy: &mut EgressProxy,
         nonce: &EgressNonce,
-        mut request: EgressRequest,
-        body: &[u8],
+        (mut request, body, spend): (EgressRequest, &[u8], Option<Arc<RunSpendMeter>>),
         resolver: &(impl Resolver + ?Sized),
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
@@ -1384,7 +1429,7 @@ impl EgressService {
                     }
                 }
             };
-            let scrubber =
+            let mut scrubber =
                 authorization.as_ref().map(|(_, value)| SecretScrubber::new(value)).transpose()?;
             let answers = match resolve_with_deadline(
                 resolver,
@@ -1399,10 +1444,34 @@ impl EgressService {
                     return Err(resolution_error(reason));
                 }
             };
+            let mut counted_body = None;
+            if let Some(scrubber) = &mut scrubber
+                && credentials.paid(&request.account_id, &url)
+            {
+                let meter = spend
+                    .clone()
+                    .filter(|_| request.method == EgressMethod::Post)
+                    .ok_or_else(refused)?;
+                let (reservation, counted) = meter.begin(&url, body).await?;
+                scrubber.spend = Some(reservation);
+                counted_body = Some(counted);
+            }
+            let sent = match &counted_body {
+                Some(counted) => counted.as_slice(),
+                None => body,
+            };
             proxy.connect(&pinned, &ResolvedAnswers(answers), &ApprovedConnector)?;
-            let reply = match transport.exchange(&pinned, &request, body, authorization).await {
+            if let Some(spend) = scrubber.as_mut().and_then(|scrubber| scrubber.spend.as_mut()) {
+                spend.sent();
+            }
+            let reply = match transport.exchange(&pinned, &request, sent, authorization).await {
                 Ok(reply) => reply,
-                Err(_) => {
+                Err(error) => {
+                    if let Some(scrubber) = &mut scrubber
+                        && matches!(error, Error::MicroVmFailed { .. })
+                    {
+                        scrubber.waive();
+                    }
                     proxy.fail_hop(pinned.tls_host());
                     return Err(refused());
                 }
@@ -1437,7 +1506,7 @@ impl EgressService {
                 continue;
             }
             let body = match scrubber {
-                Some(scrubber) => scrubber.body(reply.body),
+                Some(scrubber) => scrubber.body(reply.status, reply.body).await?,
                 None => reply.body,
             };
             return Ok(EgressResponse { status: reply.status, body });
@@ -1815,8 +1884,12 @@ impl Gateway {
     }
 }
 
-fn refused() -> Error {
+pub(crate) fn refused() -> Error {
     Error::MicroVmRefused { stage: MicroVmStage::Egress, reason: MicroVmRefusal::EgressDenied }
+}
+
+fn not_sent(session: &MicroVmSessionId) -> Error {
+    Error::MicroVmFailed { stage: MicroVmStage::Egress, session_id: session.clone(), cause: None }
 }
 
 fn event_host(raw: &str) -> String {

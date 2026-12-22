@@ -30,6 +30,7 @@ fn disabled_account_keeps_existing_lease_until_release() {
             enabled: true,
             concurrency_cap: INITIAL_CAP,
             automatic_use: false,
+            run_limit: None,
             created_at_unix_seconds: ACCOUNT_TIMESTAMP,
             updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
         }),

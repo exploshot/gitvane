@@ -79,7 +79,7 @@ pub fn flow_designer(
 ) -> Div {
     let definition = canvas.definition;
     let scene = props.session.scene();
-    let steps = step_cards(definition);
+    let steps = step_cards(definition, model.accounts());
     let viewport = props.session.viewport();
     let mut states: HashMap<&str, (BadgeTone, &'static str)> = canvas
         .execution

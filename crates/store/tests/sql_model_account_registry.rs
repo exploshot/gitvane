@@ -25,6 +25,7 @@ fn profile(value: &str) -> AccountProfile {
         enabled: true,
         concurrency_cap: CONCURRENCY,
         automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: CREATED_AT,
         updated_at_unix_seconds: CREATED_AT,
     }

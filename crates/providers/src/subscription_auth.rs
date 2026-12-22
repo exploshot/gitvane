@@ -94,8 +94,9 @@ impl CodexCredential {
         response: &Value,
         refresh_token: &str,
     ) -> Result<()> {
-        apply_codex_refresh(&mut self.value, response, &self.account_id, refresh_token)?;
-        let persisted = serde_json::to_vec(&self.value).map_err(|_| refresh_failed())?;
+        apply_codex_refresh(&mut self.value, response, &self.account_id, refresh_token)
+            .map_err(|_| refresh_interrupted())?;
+        let persisted = serde_json::to_vec(&self.value).map_err(|_| refresh_interrupted())?;
         lock.publish_if_unchanged(&self.bytes, &persisted)
             .map_err(publication_error)
             .and_then(require_published)
@@ -120,6 +121,20 @@ fn refresh_failed() -> Error {
     Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
 }
 
+fn refresh_interrupted() -> Error {
+    Error::SubscriptionRefreshInterrupted
+}
+
+fn refresh_reply(status: u16, body: &[u8]) -> Result<Value> {
+    match StatusCode::from_u16(status) {
+        Ok(StatusCode::OK) if body.len() <= MAX_REFRESH_RESPONSE_BYTES => {
+            serde_json::from_slice(body).map_err(|_| refresh_interrupted())
+        }
+        Ok(StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED) => Err(refresh_failed()),
+        Ok(_) | Err(_) => Err(refresh_interrupted()),
+    }
+}
+
 fn unavailable() -> Error {
     Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
 }
@@ -128,14 +143,14 @@ fn require_published(publication: CredentialPublication) -> Result<()> {
     match publication {
         CredentialPublication::Published => Ok(()),
         CredentialPublication::ConcurrentLoginRestored
-        | CredentialPublication::ConcurrentWritesPreserved => Err(refresh_failed()),
+        | CredentialPublication::ConcurrentWritesPreserved => Err(refresh_interrupted()),
     }
 }
 
 fn publication_error(error: Error) -> Error {
     match error {
         Error::CredentialPublicationPreserved { .. } => error,
-        _ => refresh_failed(),
+        _ => refresh_interrupted(),
     }
 }
 
@@ -274,11 +289,8 @@ async fn refresh_codex_token(
         .map_err(|_| refresh_failed())?
         .into(),
     );
-    let response = transport.send(request).await.map_err(|_| refresh_failed())?;
-    if response.status != StatusCode::OK || response.body.len() > MAX_REFRESH_RESPONSE_BYTES {
-        return Err(refresh_failed());
-    }
-    serde_json::from_slice(&response.body).map_err(|_| refresh_failed())
+    let response = transport.send(request).await.map_err(|_| refresh_interrupted())?;
+    refresh_reply(response.status.as_u16(), &response.body)
 }
 
 fn apply_codex_refresh(
@@ -370,10 +382,7 @@ pub fn settle_guest_codex_refresh(
     status: u16,
     response_body: &[u8],
 ) -> Result<Vec<u8>> {
-    if status != StatusCode::OK.as_u16() || response_body.len() > MAX_REFRESH_RESPONSE_BYTES {
-        return Err(refresh_failed());
-    }
-    let response: Value = serde_json::from_slice(response_body).map_err(|_| refresh_failed())?;
+    let response = refresh_reply(status, response_body)?;
     pending.current.settle(&pending.lock, &response, &pending.refresh_token)?;
     guest_token_response(response.as_object().ok_or_else(refresh_failed)?, &pending.guest_handle)
 }
@@ -387,14 +396,14 @@ pub async fn settle_guest_codex_refresh_stream(
     loop {
         match receiver.recv().await {
             Some(Ok(Some(chunk))) => {
-                let length = body.len().checked_add(chunk.len()).ok_or_else(refresh_failed)?;
+                let length = body.len().checked_add(chunk.len()).ok_or_else(refresh_interrupted)?;
                 if length > MAX_REFRESH_RESPONSE_BYTES {
-                    return Err(refresh_failed());
+                    return Err(refresh_interrupted());
                 }
                 body.extend_from_slice(&chunk);
             }
             Some(Ok(None)) => break,
-            Some(Err(_)) | None => return Err(refresh_failed()),
+            Some(Err(_)) | None => return Err(refresh_interrupted()),
         }
     }
     settle_guest_codex_refresh(pending, status, &body)
@@ -415,10 +424,16 @@ pub async fn prepare_guest_subscription_credential(
         let lock = lock_codex_credential(profile_root, directory, HOST_REFRESH_LOCK_WAIT).await?;
         current = CodexCredential::read(profile_root, directory)?;
         if current.near_expiry()? {
-            let refresh = current.refresh_token()?;
-            let client_id = codex_client_id(codex_tokens(&current.value)?)?;
-            let response = refresh_codex_token(transport, &refresh, client_id).await?;
-            current.settle(&lock, &response, &refresh)?;
+            let transport = Arc::clone(transport);
+            current = tokio::spawn(async move {
+                let refresh = current.refresh_token()?;
+                let client_id = codex_client_id(codex_tokens(&current.value)?)?;
+                let response = refresh_codex_token(&transport, &refresh, client_id).await?;
+                current.settle(&lock, &response, &refresh)?;
+                Ok::<_, Error>(current)
+            })
+            .await
+            .map_err(|_| refresh_interrupted())??;
             refreshed = true;
         }
     }

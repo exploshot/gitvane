@@ -18,6 +18,7 @@ use shared_types::provider::{
 };
 use shared_types::{AgentNetworkPolicy, AppSettings};
 use std::net::IpAddr;
+use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use store::AccountRegistryMutation;
@@ -231,6 +232,10 @@ impl HttpTransport for RefreshTransport {
 const TEST_CODEX_ACCESS_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
 const TEST_CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
 const TEST_REFRESH_CHANNEL_CAPACITY: usize = 1;
+const TEST_REFRESH_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const TEST_LOCK_HOLD: std::time::Duration = std::time::Duration::from_millis(300);
+const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
+const PRIVATE_FILE_MODE: u32 = 0o600;
 const TEST_GATEWAY_REPLY_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct CodexRefreshFixture {
@@ -505,10 +510,7 @@ async fn invalid_streamed_refresh_returns_typed_failure_before_exposing_status()
         let outcome = task.await.expect("gateway task").expect("gateway outcome");
         assert_eq!(outcome.decisions.len(), 1);
         assert_eq!(outcome.decisions[0].host.as_str(), "auth.openai.com");
-        assert!(matches!(
-            outcome.response,
-            Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-        ));
+        assert!(matches!(outcome.response, Err(Error::SubscriptionRefreshInterrupted)));
         assert_eq!(
             std::fs::read(fixture.directory.join("auth.json")).expect("base credential"),
             fixture.credential
@@ -527,19 +529,19 @@ async fn stalled_streamed_refresh_times_out_before_status_and_releases_refresh_l
         tokio::task::yield_now().await;
         assert!(!task.is_finished(), "upstream status must wait for settlement");
         tokio::time::pause();
-        tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT).await;
+        tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT + TEST_GATEWAY_REPLY_GRACE).await;
         tokio::time::resume();
         let outcome = task.await.expect("gateway task").expect("gateway outcome");
         assert_eq!(outcome.decisions.len(), 1);
         assert!(matches!(
             outcome.decisions[0].verdict,
-            GatewayEgressVerdict::Allowed { status: TEST_EGRESS_OK_STATUS, .. }
+            GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
         ));
-        assert!(matches!(
-            outcome.response,
-            Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-        ));
-        assert!(sender.is_closed(), "timed-out settlement must release the upstream stream");
+        assert!(matches!(outcome.response, Err(Error::SubscriptionRefreshInterrupted)));
+        assert!(!sender.is_closed(), "settlement must outlive the guest request");
+        tokio::time::pause();
+        tokio::time::advance(TEST_REFRESH_SETTLE_TIMEOUT).await;
+        tokio::time::resume();
         let pending = tokio::time::timeout(
             TEST_EXCHANGE_START_TIMEOUT,
             providers::subscription_auth::begin_guest_codex_refresh(
@@ -552,11 +554,80 @@ async fn stalled_streamed_refresh_times_out_before_status_and_releases_refresh_l
         .expect("refresh lock released")
         .expect("refresh can restart");
         drop(pending);
+        assert!(sender.is_closed(), "timed-out settlement must release the upstream stream");
         assert_eq!(
             std::fs::read(fixture.directory.join("auth.json")).expect("base credential"),
             fixture.credential
         );
     }
+}
+
+#[tokio::test]
+async fn a_guest_refresh_that_times_out_still_stores_the_rotated_token() {
+    let (fixture, sender, entered) = streamed_refresh_fixture(false).await;
+    let task = fixture.start_request();
+    tokio::time::timeout(TEST_EXCHANGE_START_TIMEOUT, entered.notified())
+        .await
+        .expect("exchange started");
+    tokio::time::pause();
+    tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT + TEST_GATEWAY_REPLY_GRACE).await;
+    tokio::time::resume();
+    let outcome = task.await.expect("gateway task").expect("gateway outcome");
+    assert!(matches!(outcome.response, Err(Error::SubscriptionRefreshInterrupted)));
+    sender.send(Ok(Some(rotated_refresh_response()))).await.expect("late refresh body");
+    sender.send(Ok(None)).await.expect("late refresh complete");
+    tokio::time::timeout(TEST_EXCHANGE_START_TIMEOUT, sender.closed())
+        .await
+        .expect("refresh settled");
+    let effective = read_selected_cli_credential(
+        AccountToolKind::Codex,
+        &fixture.profile_root,
+        &fixture.directory,
+    )
+    .expect("host credential");
+    let effective: serde_json::Value = serde_json::from_slice(&effective).expect("host JSON");
+    assert_eq!(effective["tokens"]["refresh_token"], "new-refresh");
+}
+
+#[tokio::test]
+async fn a_token_rotated_while_the_guest_waits_is_returned_without_a_request() {
+    let transport = Arc::new(RefreshTransport {
+        response: rotated_refresh_response(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let fixture = codex_refresh_fixture(transport.clone()).await;
+    let holder = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_FILE_MODE)
+        .open(fixture.directory.join(MANAGED_CREDENTIAL_LOCK_FILE))
+        .expect("lock file");
+    holder.lock().expect("lock held by the other process");
+    let task = fixture.start_request();
+    tokio::time::sleep(TEST_LOCK_HOLD).await;
+    let finished_while_held = task.is_finished();
+    let rotated_access = format!("{TEST_CODEX_ACCESS_TOKEN}cm90YXRlZA");
+    let mut rotated: serde_json::Value =
+        serde_json::from_slice(&fixture.credential).expect("credential");
+    rotated["tokens"]["access_token"] = serde_json::Value::String(rotated_access.clone());
+    rotated["tokens"]["refresh_token"] = serde_json::Value::String("rotated-elsewhere".to_owned());
+    std::fs::write(
+        fixture.directory.join("auth.json"),
+        serde_json::to_vec(&rotated).expect("rotated JSON"),
+    )
+    .expect("credential rotated by the other process");
+    drop(holder);
+    let outcome = task.await.expect("gateway task").expect("gateway outcome");
+    assert_eq!(transport.requests.lock().expect("requests").len(), 0);
+    assert!(!finished_while_held);
+    let response = outcome.response.expect("refresh reply");
+    assert_eq!(response.status, TEST_EGRESS_OK_STATUS);
+    let agents::microvm::session::GatewayEgressBody::Complete(body) = response.body else {
+        panic!("expected complete response");
+    };
+    let guest: serde_json::Value = serde_json::from_slice(&body).expect("guest JSON");
+    assert_eq!(guest["access_token"], rotated_access);
+    assert_eq!(guest["refresh_token"], fixture.guest_handle);
 }
 
 fn package_request(capability: &[u8]) -> GatewayEgressRequest {

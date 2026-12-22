@@ -604,6 +604,7 @@ async fn closing_a_repository_ends_a_phone_watching_one_of_its_runs() {
     let (replies, mut queued) = mpsc::channel(REPLIES);
     let watching = host.answer(phone, CompanionRequest::WatchRun { run_id }, replies);
     let closing = async {
+        assert!(matches!(queued.recv().await, Some(CompanionReply::Step { .. })));
         assert!(matches!(queued.recv().await, Some(CompanionReply::Run { .. })));
         let mut grants = session.repository_grants().await.unwrap().grants;
         assert_eq!(grants.len(), 1);

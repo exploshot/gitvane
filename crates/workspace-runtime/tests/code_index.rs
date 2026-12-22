@@ -100,6 +100,7 @@ async fn secret_ignored_vendored_and_generated_files_are_never_found() {
         ("private/notes.txt", "private walnut\n"),
         ("token.rs", token.as_str()),
         ("key.go", key.as_str()),
+        ("app.properties", "walnut.password=correcthorse\n"),
         ("open.txt", "walnut tree\n"),
         ("private/open.txt", "walnut tree\n"),
         ("vendor/theirs.txt", "vendored walnut\n"),

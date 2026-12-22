@@ -94,7 +94,7 @@ impl CodeIndexReader {
         for name in LINGUIST_ATTRIBUTES {
             let value = self
                 .repository
-                .get_attr_bytes(Path::new(path), name, AttrCheckFlags::FILE_THEN_INDEX)
+                .get_attr_bytes(Path::new(path), name, AttrCheckFlags::INDEX_ONLY)
                 .map_err(|error| git_err("read_code_index_attribute", error))?;
             match AttrValue::from_bytes(value) {
                 AttrValue::True | AttrValue::String(ATTRIBUTE_TRUE) => return Ok(Some(true)),

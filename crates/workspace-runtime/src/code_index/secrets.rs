@@ -71,6 +71,10 @@ const URL_SCHEME_END: &str = "://";
 const PASSWORD_KEYS: [&str; 2] = ["password", "passwd"];
 const PASSWORD_MIN_BYTES: usize = 6;
 const QUOTES: [char; 2] = ['"', '\''];
+const BARE_ASSIGNMENT: char = '=';
+const QUERY_SEPARATOR: char = '&';
+const LIST_SEPARATOR: char = ',';
+const EXPRESSION_MARKS: [char; 4] = ['[', '<', '$', '&'];
 const ASSIGNMENTS: [char; 2] = ['=', ':'];
 
 pub(super) fn is_secret_path(path: &str) -> bool {
@@ -123,10 +127,22 @@ fn holds_url_password(line: &str) -> bool {
 fn holds_assigned_password(line: &str) -> bool {
     let line = line.to_ascii_lowercase();
     PASSWORD_KEYS.iter().flat_map(|key| line.split(*key).skip(1)).any(|rest| {
-        rest.trim_start_matches(QUOTES)
-            .trim_start()
-            .strip_prefix(ASSIGNMENTS)
-            .is_some_and(|value| is_literal_password(value.trim_start()))
+        let rest = rest.trim_start_matches(QUOTES);
+        rest.strip_prefix(BARE_ASSIGNMENT).is_some_and(is_bare_password)
+            || rest
+                .trim_start()
+                .strip_prefix(ASSIGNMENTS)
+                .is_some_and(|value| is_literal_password(value.trim_start()))
+    })
+}
+
+fn is_bare_password(value: &str) -> bool {
+    value.split(|c: char| c.is_whitespace() || c == QUERY_SEPARATOR).next().is_some_and(|word| {
+        word.len() >= PASSWORD_MIN_BYTES
+            && !word.contains(CODE_PUNCTUATION)
+            && !word.contains(EXPRESSION_MARKS)
+            && !word.contains(QUOTES)
+            && !word.ends_with(LIST_SEPARATOR)
     })
 }
 
@@ -139,7 +155,7 @@ fn is_literal_password(value: &str) -> bool {
             word.len() >= PASSWORD_MIN_BYTES
                 && word.contains(|c: char| c.is_ascii_digit())
                 && !word.contains(CODE_PUNCTUATION)
-                && !word.contains(['[', '<', '$', '&'])
+                && !word.contains(EXPRESSION_MARKS)
         }),
     }
 }

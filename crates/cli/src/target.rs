@@ -464,16 +464,14 @@ impl Target {
             return self.read(operation).await;
         };
         if let Some(app) = running_app().await? {
-            let not_open = Error::RepositoryNotInSession { path: None };
             match app.read(local.path.clone(), operation.clone()).await {
                 Ok(result) => {
                     result.validate_indexed_history(&operation)?;
                     return Ok(result);
                 }
-                Err(HostDispatchError::Failure(failure)) if failure.code != not_open.code() => {
-                    return Err(host_failure(failure));
-                }
-                Err(HostDispatchError::Failure(_) | HostDispatchError::Unavailable(_)) => {}
+                Err(error) if error.repository_not_open() => {}
+                Err(HostDispatchError::Unavailable(_)) => {}
+                Err(HostDispatchError::Failure(failure)) => return Err(host_failure(failure)),
             }
         }
         let daemon =
@@ -1091,9 +1089,10 @@ impl Local {
     async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
         let mut leases = Vec::new();
         if let Some(host) = live_agent_lease_host().await? {
-            leases.extend(
-                host.agent_leases(self.path.clone()).await.map_err(agent_lease_host_error)?,
-            );
+            match host.agent_leases(self.path.clone()).await {
+                Err(error) if error.repository_not_open() => {}
+                listed => leases.extend(listed.map_err(agent_lease_host_error)?),
+            }
         }
         let daemon = Remote::discover_for_repository_with_lease_guard(
             &self.path,

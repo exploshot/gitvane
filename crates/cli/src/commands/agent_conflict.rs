@@ -139,31 +139,34 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                 Target::Local(local) => {
                     let root = data_dir::app_data_dir()?;
                     if let Some(host) = HostClient::discover(root.clone()).await? {
-                        let run = host
+                        let dispatched = host
                             .dispatch(
                                 local.path().to_path_buf(),
-                                operation_id,
-                                branch_name,
-                                account_id,
-                                model_id,
+                                operation_id.clone(),
+                                branch_name.clone(),
+                                account_id.clone(),
+                                model_id.clone(),
                             )
-                            .await
-                            .map_err(host_dispatch_error)?;
-                        let store = store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
-                        return wait_for_persisted_run_settlement(
-                            &store,
-                            local,
-                            run.run_id,
-                            async {
-                                loop {
-                                    tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
-                                    if host.ping().await.is_err() {
-                                        return;
+                            .await;
+                        if !dispatched.as_ref().is_err_and(HostDispatchError::repository_not_open) {
+                            let run = dispatched.map_err(host_dispatch_error)?;
+                            let store =
+                                store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
+                            return wait_for_persisted_run_settlement(
+                                &store,
+                                local,
+                                run.run_id,
+                                async {
+                                    loop {
+                                        tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+                                        if host.ping().await.is_err() {
+                                            return;
+                                        }
                                     }
-                                }
-                            },
-                        )
-                        .await;
+                                },
+                            )
+                            .await;
+                        }
                     }
                     let remote = Remote::discover_for_repository(local.path())
                         .await?

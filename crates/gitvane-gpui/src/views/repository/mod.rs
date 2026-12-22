@@ -359,6 +359,7 @@ pub struct RepositoryView {
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
     code_indexing: code_index::CodeIndexing,
+    code_index_cancel: code_index::IndexCancel,
     branch_contains: ContainsFilter,
     branch_contains_debounce: Option<Task<()>>,
     repo_pr_search_debounce: Option<Task<()>>,
@@ -579,6 +580,7 @@ impl RepositoryView {
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
             code_indexing: code_index::CodeIndexing::default(),
+            code_index_cancel: code_index::IndexCancel::default(),
             branch_contains: ContainsFilter::default(),
             branch_contains_debounce: None,
             repo_pr_search_debounce: None,
@@ -737,6 +739,7 @@ impl RepositoryView {
         .detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
+        view.stop_code_index_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
         view.restore_pane_layout(cx);

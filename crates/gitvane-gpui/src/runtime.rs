@@ -702,7 +702,10 @@ async fn discover_lease_host() -> Result<Option<HostClient>> {
 
 async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
     match discover_lease_host().await? {
-        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        Some(host) => match host.agent_leases(path).await {
+            Err(error) if error.repository_not_open() => Ok(Vec::new()),
+            listed => listed.map_err(lease_host_error),
+        },
         None => Ok(Vec::new()),
     }
 }

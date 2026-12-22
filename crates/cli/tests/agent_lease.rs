@@ -126,6 +126,11 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
     let foreign_rows = foreign_reply["result"].as_array().unwrap();
     assert!(foreign_rows.is_empty());
 
+    let unopened = common::repository();
+    let unopened_list = command(&unopened.path, &data_dir, true, &["list"]);
+    assert!(unopened_list.status.success(), "{}", String::from_utf8_lossy(&unopened_list.stdout));
+    assert!(reply(&unopened_list)["result"].as_array().unwrap().is_empty());
+
     let foreign = command(&other.path, &data_dir, true, &["break", &lease_id]);
     assert_eq!(foreign.status.code(), Some(i32::from(EXIT_NOT_FOUND)));
     common::assert_failure(&reply(&foreign), "agent_lease_not_found", "not_found");

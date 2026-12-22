@@ -30,8 +30,8 @@ const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
 const HOST_READ_REFUSED: &str = "the GitVane app does not answer this read";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
-const MAX_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
-const MESSAGE_OVERFLOW_BYTES: u64 = MAX_MESSAGE_BYTES as u64 + 1;
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const DIRECTORY_PERMISSION_MASK: u32 = 0o777;
@@ -391,17 +391,22 @@ async fn serve(
 ) -> Result<()> {
     let store = Arc::clone(&host.store);
     let scope = Arc::clone(&host.scope);
-    let request: HostRequest = read_message(&mut stream).await?;
+    let peer = stream.peer_cred().map_err(|_| unavailable())?;
+    if peer.uid() != unsafe { libc::geteuid() } {
+        return Err(unavailable());
+    }
+    let request: HostRequest = read_message(&mut stream, MAX_REQUEST_BYTES).await?;
     let response = match request {
         HostRequest::Dispatch { repository, operation_id, branch_name, account_id, model_id } => {
             let dispatched = async {
-                let services = (host.runs.start)()?;
-                let admission = scope.admit(&repository).map_err(|_| {
-                    Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable }
+                let admission = scope.admit(&repository).map_err(|error| match error {
+                    Error::RepositoryNotInSession { .. } => error,
+                    _ => Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable },
                 })?;
                 let admission = workspace_runtime::conflict_agent::ConflictAgentAdmission::new(
                     scope, admission,
                 )?;
+                let services = (host.runs.start)()?;
                 conflict_agent::dispatch(
                     store.as_ref(),
                     services.as_ref(),
@@ -469,7 +474,7 @@ async fn serve(
         }
         HostRequest::Ping => HostResponse::Alive,
     };
-    write_message(&mut stream, &response).await
+    write_message(&mut stream, &response, MAX_RESPONSE_BYTES).await
 }
 
 pub struct HostClient {
@@ -520,8 +525,13 @@ impl HostClient {
             }
             Ok(Err(_)) | Err(_) => return Err(unreadable_gui_host()),
         };
-        write_message(&mut stream, &HostRequest::Ping).await.map_err(|_| unreadable_gui_host())?;
-        match read_message(&mut stream).await.map_err(|_| unreadable_gui_host())? {
+        write_message(&mut stream, &HostRequest::Ping, MAX_REQUEST_BYTES)
+            .await
+            .map_err(|_| unreadable_gui_host())?;
+        match read_message(&mut stream, MAX_RESPONSE_BYTES)
+            .await
+            .map_err(|_| unreadable_gui_host())?
+        {
             HostResponse::Alive => Ok(Some(client)),
             _ => Err(unreadable_gui_host()),
         }
@@ -619,8 +629,8 @@ impl HostClient {
                     unavailable()
                 }
             })?;
-        write_message(&mut stream, request).await?;
-        read_message(&mut stream).await
+        write_message(&mut stream, request, MAX_REQUEST_BYTES).await?;
+        read_message(&mut stream, MAX_RESPONSE_BYTES).await
     }
 }
 
@@ -629,21 +639,36 @@ pub enum HostDispatchError {
     Failure(HostFailure),
 }
 
-async fn read_message<T: for<'de> Deserialize<'de>>(stream: &mut UnixStream) -> Result<T> {
+impl HostDispatchError {
+    pub fn repository_not_open(&self) -> bool {
+        let not_open = Error::RepositoryNotInSession { path: None };
+        matches!(self, Self::Failure(failure) if failure.code == not_open.code())
+    }
+}
+
+async fn read_message<T: for<'de> Deserialize<'de>>(
+    stream: &mut UnixStream,
+    maximum: usize,
+) -> Result<T> {
     let mut bytes = Vec::new();
-    tokio::time::timeout(IO_TIMEOUT, stream.take(MESSAGE_OVERFLOW_BYTES).read_to_end(&mut bytes))
+    let limit = u64::try_from(maximum).map_err(|_| unavailable())?.saturating_add(1);
+    tokio::time::timeout(IO_TIMEOUT, stream.take(limit).read_to_end(&mut bytes))
         .await
         .map_err(|_| unavailable())?
         .map_err(|_| unavailable())?;
-    if bytes.len() > MAX_MESSAGE_BYTES {
+    if bytes.len() > maximum {
         return Err(unavailable());
     }
     serde_json::from_slice(&bytes).map_err(|_| unavailable())
 }
 
-async fn write_message<T: Serialize>(stream: &mut UnixStream, message: &T) -> Result<()> {
+async fn write_message<T: Serialize>(
+    stream: &mut UnixStream,
+    message: &T,
+    maximum: usize,
+) -> Result<()> {
     let bytes = serde_json::to_vec(message).map_err(|_| unavailable())?;
-    if bytes.len() > MAX_MESSAGE_BYTES {
+    if bytes.len() > maximum {
         return Err(unavailable());
     }
     tokio::time::timeout(IO_TIMEOUT, async {

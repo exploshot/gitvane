@@ -19,8 +19,14 @@ use crate::runtime::RepositoryRuntime;
 use crate::theme;
 
 const CODE_INDEX_JOB: &str = "code-index-build";
-const LOADING_JOBS: [&str; 3] =
-    [copy::JOB_OPENING_REPOSITORY, copy::JOB_LOADING_REPOSITORY, copy::JOB_LOADING_HISTORY];
+const LOADING_JOBS: [&str; 6] = [
+    copy::JOB_OPENING_REPOSITORY,
+    copy::JOB_LOADING_REPOSITORY,
+    copy::JOB_LOADING_HISTORY,
+    copy::JOB_LOADING_WORKING,
+    copy::JOB_LOADING_WORKING_DIFF,
+    copy::JOB_LOADING_DIFF,
+];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum CodeIndexing {
@@ -33,12 +39,28 @@ pub(super) enum CodeIndexing {
 }
 
 #[derive(Clone, Default)]
-struct IndexCancel {
+pub(super) struct IndexCancel {
     stopped: Rc<Cell<bool>>,
     slice: Rc<RefCell<Option<JobId>>>,
 }
 
+impl IndexCancel {
+    fn stop(&self, runtime: &RepositoryRuntime, messages: &Entity<MessageCentre>, cx: &mut App) {
+        self.stopped.set(true);
+        if let Some(job) = self.slice.take()
+            && let Err(error) = runtime.session.cancel_job(job)
+        {
+            push_failure(messages, copy::CODE_INDEX_FAILED, &error, cx);
+        }
+    }
+}
+
 impl RepositoryView {
+    pub(super) fn stop_code_index_on_release(&self, cx: &mut Context<Self>) {
+        cx.on_release(|view, cx| view.code_index_cancel.stop(&view.runtime, &view.messages, cx))
+            .detach();
+    }
+
     pub(super) fn refresh_code_index(&mut self, cx: &mut Context<Self>) {
         if !self.runtime.indexes_code(&self.path) {
             return;
@@ -52,10 +74,13 @@ impl RepositoryView {
             CodeIndexing::Idle => {}
         }
         self.code_indexing = CodeIndexing::Running { due: false };
+        let cancel = IndexCancel::default();
+        self.code_index_cancel = cancel.clone();
         let (runtime, path) = (self.runtime.clone(), self.path.clone());
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = index_when_quiet(&runtime, path, &jobs, &messages, cx).await;
+            let outcome =
+                index_when_quiet(&this, &runtime, path, cancel, (&jobs, &messages), cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| view.finish_code_index(outcome, cx));
             }
@@ -70,7 +95,8 @@ impl RepositoryView {
             Ok(JobOutcome::Cancelled | JobOutcome::Warning(_)) => {
                 self.code_indexing = CodeIndexing::Stopped
             }
-            Err(error) if is_superseded(&error) => {}
+            Err(error) if is_superseded(&error) && !due => {}
+            Err(error) if is_superseded(&error) => self.refresh_code_index(cx),
             Err(error) if is_cancelled(&error) => self.code_indexing = CodeIndexing::Stopped,
             Err(error) => {
                 if matches!(self.state, RepositoryState::Ready(_)) {
@@ -84,20 +110,24 @@ impl RepositoryView {
 }
 
 async fn index_when_quiet(
+    view: &WeakEntity<RepositoryView>,
     runtime: &RepositoryRuntime,
     path: PathBuf,
-    jobs: &Entity<BackgroundJobs>,
-    messages: &Entity<MessageCentre>,
+    cancel: IndexCancel,
+    (jobs, messages): (&Entity<BackgroundJobs>, &Entity<MessageCentre>),
     cx: &mut AsyncApp,
 ) -> Result<JobOutcome> {
-    wait_for_loads(runtime, jobs, cx).await?;
-    let cancel = IndexCancel::default();
+    wait_for_loads(runtime, jobs, &cancel, cx).await?;
+    if cancel.stopped.get() {
+        return Ok(JobOutcome::Cancelled);
+    }
     let canceller = canceller(runtime.clone(), cancel.clone(), messages.clone());
     let id = jobs.update(cx, |jobs, cx| {
         jobs.start_routine_cancellable(copy::JOB_INDEXING_CODE, canceller, cx)
     });
     let outcome = index_slices(runtime, path, jobs, id, &cancel, cx).await;
     match &outcome {
+        _ if view.upgrade().is_none() => discard(jobs, messages, id, cx),
         Ok(finished) => settle(jobs, messages, id, *finished, cx),
         Err(error) if is_superseded(error) => discard(jobs, messages, id, cx),
         Err(error) => settle(jobs, messages, id, failure_outcome(error), cx),
@@ -133,7 +163,7 @@ async fn index_slices(
         let total = completed.saturating_add(remaining);
         jobs.update(cx, |jobs, cx| jobs.report(id, completed, Some(total), cx))?;
         if loading(jobs, cx) {
-            wait_for_loads(runtime, jobs, cx).await?;
+            wait_for_loads(runtime, jobs, cancel, cx).await?;
         }
     }
 }
@@ -141,11 +171,12 @@ async fn index_slices(
 async fn wait_for_loads(
     runtime: &RepositoryRuntime,
     jobs: &Entity<BackgroundJobs>,
+    cancel: &IndexCancel,
     cx: &mut AsyncApp,
 ) -> Result<()> {
     loop {
         runtime.settle(theme::CODE_INDEX_QUIET_WAIT).await?;
-        if !loading(jobs, cx) {
+        if cancel.stopped.get() || !loading(jobs, cx) {
             return Ok(());
         }
     }
@@ -160,12 +191,5 @@ fn canceller(
     cancel: IndexCancel,
     messages: Entity<MessageCentre>,
 ) -> JobCanceller {
-    Rc::new(move |_, cx: &mut App| {
-        cancel.stopped.set(true);
-        if let Some(job) = cancel.slice.take()
-            && let Err(error) = runtime.session.cancel_job(job)
-        {
-            push_failure(&messages, copy::CODE_INDEX_FAILED, &error, cx);
-        }
-    })
+    Rc::new(move |_, cx: &mut App| cancel.stop(&runtime, &messages, cx))
 }

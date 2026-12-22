@@ -506,8 +506,8 @@ pub use stack_view::read_stack_branch_summaries;
 mod branch_hygiene;
 pub use branch_hygiene::{
     BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
-    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branch,
-    classify_local_branches, linked_worktree_admin_is_fresh,
+    BranchHygieneLimits, LocalBranchScan, branch_divergences, branch_tip_activity,
+    classify_local_branch, linked_worktree_admin_is_fresh, scan_local_branches,
 };
 mod branch_removal;
 pub use branch_removal::{

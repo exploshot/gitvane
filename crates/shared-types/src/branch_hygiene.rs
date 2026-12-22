@@ -111,6 +111,14 @@ pub enum BranchHygieneVerdict {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchClassification {
+    pub branch_name: String,
+    pub verdict: BranchHygieneVerdict,
+    pub commits_since_fork: Option<usize>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchWorktreeCleanliness {

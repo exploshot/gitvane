@@ -1,74 +1,71 @@
+use std::collections::BTreeMap;
+
 use redb::ReadableDatabase;
 use redb::{Database, TableHandle};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use shared_errors::Error;
+use shared_types::BranchClassification;
 
+use crate::cache_retention::{BRANCH_CLASSIFICATION_CACHE_KIND, digest_key};
 use crate::error::store_err;
-use crate::schema::BRANCH_HEALTH_CACHE_TABLE;
+use crate::schema::BRANCH_CLASSIFICATION_CACHE_TABLE;
 
-const MAX_CACHE_BYTES: usize = 1_048_576;
-const MAX_CACHE_ROWS: usize = 5_000;
+const CACHE_SCOPE_PREFIX: &[u8] = b"branch_classification_cache\0";
+const CACHE_FORMAT_VERSION: u32 = 1;
+const MAX_ROW_BYTES: usize = 256 * 1024;
 
-#[derive(Serialize, Deserialize)]
-struct CachedHealth {
-    signature: String,
-    divergences: Vec<(usize, usize)>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedBranch {
+    pub classification: BranchClassification,
+    pub divergence: Option<(usize, usize)>,
 }
 
-fn cache_key(repository_id: &str) -> String {
-    format!("{:x}", Sha256::digest(repository_id.as_bytes()))
+fn cache_key(repository_id: &str, material: &[u8]) -> Vec<u8> {
+    digest_key(CACHE_FORMAT_VERSION, &[repository_id.as_bytes(), material])
 }
 
-pub fn get_branch_health_cache(
+pub fn get_branch_classification_cache(
     database: &Database,
     repository_id: &str,
-    signature: &str,
-) -> Result<Option<Vec<(usize, usize)>>, Error> {
-    let table_name = BRANCH_HEALTH_CACHE_TABLE.name();
+    materials: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, CachedBranch>, Error> {
+    let table_name = BRANCH_CLASSIFICATION_CACHE_TABLE.name();
     let transaction = database.begin_read().map_err(store_err("begin_read", table_name))?;
     let table = transaction
-        .open_table(BRANCH_HEALTH_CACHE_TABLE)
+        .open_table(BRANCH_CLASSIFICATION_CACHE_TABLE)
         .map_err(store_err("open_table", table_name))?;
-    let key = cache_key(repository_id);
-    let value = table.get(key.as_str()).map_err(store_err("get", table_name))?;
-    let Some(value) = value else { return Ok(None) };
-    if value.value().len() > MAX_CACHE_BYTES {
-        return Ok(None);
+    let mut rows = BTreeMap::new();
+    for (branch_name, material) in materials {
+        let value = table
+            .get(cache_key(repository_id, material).as_slice())
+            .map_err(store_err("get", table_name))?;
+        let Some(value) = value else { continue };
+        let Ok(row) = serde_json::from_slice::<CachedBranch>(value.value()) else { continue };
+        rows.insert(branch_name.clone(), row);
     }
-    let Ok(cached) = serde_json::from_slice::<CachedHealth>(value.value()) else { return Ok(None) };
-    if cached.signature != signature || cached.divergences.len() > MAX_CACHE_ROWS {
-        return Ok(None);
-    }
-    Ok(Some(cached.divergences))
+    Ok(rows)
 }
 
-pub fn put_branch_health_cache(
+pub fn put_branch_classification_cache(
     database: &Database,
     repository_id: &str,
-    signature: &str,
-    divergences: &[(usize, usize)],
+    rows: &[(&[u8], CachedBranch)],
 ) -> Result<(), Error> {
-    let table_name = BRANCH_HEALTH_CACHE_TABLE.name();
-    if divergences.len() > MAX_CACHE_ROWS {
-        return Err(store_err("cache_oversized", table_name)(divergences.len()));
-    }
-    let value = serde_json::to_vec(&CachedHealth {
-        signature: signature.to_owned(),
-        divergences: divergences.to_vec(),
-    })
-    .map_err(store_err("encode", table_name))?;
-    if value.len() > MAX_CACHE_BYTES {
-        return Err(store_err("cache_oversized", table_name)(value.len()));
-    }
+    let table_name = BRANCH_CLASSIFICATION_CACHE_TABLE.name();
     let transaction = database.begin_write().map_err(store_err("begin_write", table_name))?;
-    {
-        let mut table = transaction
-            .open_table(BRANCH_HEALTH_CACHE_TABLE)
-            .map_err(store_err("open_table", table_name))?;
-        table
-            .insert(cache_key(repository_id).as_str(), value.as_slice())
-            .map_err(store_err("insert", table_name))?;
+    let scope = [CACHE_SCOPE_PREFIX, repository_id.as_bytes()].concat();
+    for (material, row) in rows {
+        let value = serde_json::to_vec(row).map_err(store_err("encode", table_name))?;
+        if value.len() > MAX_ROW_BYTES {
+            continue;
+        }
+        crate::cache_retention::put(
+            &transaction,
+            BRANCH_CLASSIFICATION_CACHE_KIND,
+            &scope,
+            &cache_key(repository_id, material),
+            &value,
+        )?;
     }
     transaction.commit().map_err(store_err("commit", table_name))
 }

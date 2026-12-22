@@ -1001,3 +1001,102 @@ fn cleanup_preflight_refuses_an_invalid_submodule_admin_directory() {
     assert!(checkout.is_dir());
     assert!(repo.find_branch("topic", git2::BranchType::Local).is_ok());
 }
+
+const CACHED_TOPICS: usize = 3;
+
+struct CachedTopics {
+    root: tempfile::TempDir,
+    repo: git2::Repository,
+    cache: store::StoreHandle,
+    middles: Vec<git2::Oid>,
+}
+
+impl CachedTopics {
+    fn build() -> Self {
+        let root = tempfile::tempdir().expect("tempdir");
+        let repo = git2::Repository::init(root.path()).expect("repo");
+        let cache = store::open_in_memory().expect("cache");
+        let mut topics = Self { root, repo, cache, middles: Vec::new() };
+        let first = topics.commit("root", None);
+        let base = topics.commit("base", Some(first));
+        topics.set_branch("main", base);
+        topics.repo.set_head("refs/heads/main").expect("head");
+        for index in 0..CACHED_TOPICS {
+            let middle = topics.commit(&format!("middle {index}"), Some(first));
+            let tip = topics.commit(&format!("tip {index}"), Some(middle));
+            topics.set_branch(&format!("topic-{index}"), tip);
+            topics.middles.push(middle);
+        }
+        topics
+    }
+
+    fn commit(&self, message: &str, parent: Option<git2::Oid>) -> git2::Oid {
+        let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+        let tree_id = self.repo.treebuilder(None).expect("builder").write().expect("tree");
+        let tree = self.repo.find_tree(tree_id).expect("tree object");
+        let parent = parent.map(|oid| self.repo.find_commit(oid).expect("parent"));
+        let parents: Vec<_> = parent.iter().collect();
+        self.repo.commit(None, &signature, &signature, message, &tree, &parents).expect("commit")
+    }
+
+    fn set_branch(&self, name: &str, tip: git2::Oid) {
+        let commit = self.repo.find_commit(tip).expect("tip");
+        self.repo.branch(name, &commit, true).expect("branch");
+    }
+
+    fn remove_object(&self, oid: git2::Oid) {
+        let hex = oid.to_string();
+        let (directory, file) = hex.split_at(2);
+        std::fs::remove_file(self.repo.path().join("objects").join(directory).join(file))
+            .expect("remove object");
+    }
+
+    fn refresh(&self) -> shared_types::BranchHygieneReport {
+        workspace_runtime::branch_hygiene::classify_with_cache(
+            self.root.path().to_str().expect("path"),
+            "main",
+            workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+            Some(&self.cache),
+            || Ok(None),
+        )
+        .expect("classify")
+    }
+}
+
+#[test]
+fn moving_one_of_several_branches_reclassifies_only_that_branch() {
+    let topics = CachedTopics::build();
+    let cold = topics.refresh();
+    assert_eq!(cold.entries.len(), CACHED_TOPICS);
+    assert!(cold.entries.iter().all(|entry| entry.commits_since_fork == Some(2)));
+
+    let moved_tip = topics.repo.refname_to_id("refs/heads/topic-0").expect("tip");
+    let next = topics.commit("next", Some(moved_tip));
+    topics.set_branch("topic-0", next);
+    for middle in &topics.middles[1..] {
+        topics.remove_object(*middle);
+    }
+
+    let warm = topics.refresh();
+    assert_eq!(warm.entries.len(), CACHED_TOPICS);
+    assert_eq!(warm.entries[0].commits_since_fork, Some(3));
+    assert_eq!(warm.entries[1..], cold.entries[1..]);
+}
+
+#[test]
+fn an_unreadable_tip_does_not_disable_the_cache_for_other_branches() {
+    let topics = CachedTopics::build();
+    let unreadable = topics.repo.refname_to_id("refs/heads/topic-0").expect("tip");
+    topics.remove_object(unreadable);
+    let cold = topics.refresh();
+    assert_eq!(cold.entries.len(), CACHED_TOPICS);
+    assert_eq!(cold.entries[0].commits_since_fork, None);
+
+    for middle in &topics.middles[1..] {
+        topics.remove_object(*middle);
+    }
+
+    let warm = topics.refresh();
+    assert_eq!(warm.entries, cold.entries);
+    assert_eq!(warm.health, cold.health);
+}

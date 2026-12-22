@@ -1,6 +1,5 @@
 use crate::mutations::MutationOperation;
 use git_engine::{BranchCleanupCondition, MergeCleanupCandidate};
-use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_errors::Result as SharedResult;
 use shared_types::{
@@ -190,7 +189,7 @@ pub fn classify_with_threshold(
     base_ref: &str,
     stale_after_days: u32,
 ) -> SharedResult<BranchHygieneReport> {
-    classify_with_cache(repo_path, base_ref, stale_after_days, None, None)
+    classify_with_cache(repo_path, base_ref, stale_after_days, None, || Ok(None))
 }
 
 pub fn classify_with_cache(
@@ -198,51 +197,78 @@ pub fn classify_with_cache(
     base_ref: &str,
     stale_after_days: u32,
     cache: Option<&store::StoreHandle>,
-    indexed_nodes: Option<&[shared_types::CommitNode]>,
+    indexed_nodes: impl FnOnce() -> SharedResult<Option<Vec<shared_types::CommitNode>>>,
 ) -> SharedResult<BranchHygieneReport> {
     validate_stale_after_days(stale_after_days)?;
-    let mut report = git_engine::classify_local_branches(
+    let scan = git_engine::scan_local_branches(
         repo_path,
         base_ref,
         git_engine::BranchHygieneLimits::standard(),
     )?;
+    let cache = match cache {
+        Some(database) => scan.cache_material()?.map(|materials| (database, materials)),
+        None => None,
+    };
+    let rows = match &cache {
+        Some((database, materials)) => {
+            store::get_branch_classification_cache(database, repo_path, materials)?
+        }
+        None => BTreeMap::new(),
+    };
+    let known = rows.iter().map(|(name, row)| (name.clone(), row.classification.clone())).collect();
+    let (mut report, computed) = scan.classify(known)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?
         .as_secs();
-    let tip_oids: Vec<String> =
-        report.entries.iter().filter_map(|entry| entry.tip_oid.clone()).collect();
-    let signature = format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(&report.base_tip_oid, &tip_oids))
-                .map_err(|error| Error::Validation { reason: error.to_string() })?
-        )
-    );
-    let cached = match cache {
-        Some(database) => store::get_branch_health_cache(database, repo_path, &signature)?,
-        None => None,
+    let missing: Vec<String> = report
+        .entries
+        .iter()
+        .filter(|entry| !rows.contains_key(&entry.branch_name))
+        .filter_map(|entry| entry.tip_oid.clone())
+        .collect();
+    let nodes = if !missing.is_empty() && missing.len() <= MAX_INDEXED_HEALTH_BRANCHES {
+        indexed_nodes()?
+    } else {
+        None
     };
-    let divergences = match cached {
-        Some(divergences) if divergences.len() == tip_oids.len() => {
-            divergences.into_iter().map(Some).collect()
-        }
-        _ => {
-            let divergences = match indexed_nodes
-                .filter(|_| tip_oids.len() <= MAX_INDEXED_HEALTH_BRANCHES)
-                .and_then(|nodes| indexed_divergences(nodes, &report.base_tip_oid, &tip_oids))
-            {
-                Some(counts) => counts.into_iter().map(Some).collect(),
-                None => git_engine::branch_divergences(repo_path, &report.base_tip_oid, &tip_oids)?,
-            };
-            if let (Some(database), Some(complete)) =
-                (cache, divergences.iter().copied().collect::<Option<Vec<_>>>())
-            {
-                store::put_branch_health_cache(database, repo_path, &signature, &complete)?;
-            }
-            divergences
-        }
-    };
+    let counted =
+        match nodes.and_then(|nodes| indexed_divergences(&nodes, &report.base_tip_oid, &missing)) {
+            Some(counts) => counts.into_iter().map(Some).collect(),
+            None if missing.is_empty() => Vec::new(),
+            None => git_engine::branch_divergences(repo_path, &report.base_tip_oid, &missing)?,
+        };
+    let mut counted = counted.into_iter();
+    let divergences: Vec<Option<(usize, usize)>> = report
+        .entries
+        .iter()
+        .filter(|entry| entry.tip_oid.is_some())
+        .map(|entry| match rows.get(&entry.branch_name) {
+            Some(row) => row.divergence,
+            None => counted.next().flatten(),
+        })
+        .collect();
+    if let Some((database, materials)) = &cache
+        && !computed.is_empty()
+    {
+        let by_branch: HashMap<&str, Option<(usize, usize)>> = report
+            .entries
+            .iter()
+            .filter(|entry| entry.tip_oid.is_some())
+            .map(|entry| entry.branch_name.as_str())
+            .zip(divergences.iter().copied())
+            .collect();
+        let fresh: Vec<_> = computed
+            .into_iter()
+            .filter_map(|classification| {
+                let name = classification.branch_name.as_str();
+                let material = materials.get(name)?.as_slice();
+                let divergence = by_branch.get(name).copied().flatten();
+                Some((material, store::CachedBranch { classification, divergence }))
+            })
+            .collect();
+        store::put_branch_classification_cache(database, repo_path, &fresh)?;
+    }
     let mut health = health_report(&report, stale_after_days, now, &divergences);
     if let Some(base_branch) = report.base_ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         let activity = git_engine::branch_tip_activity(repo_path, &report.base_tip_oid)?;

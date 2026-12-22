@@ -2014,19 +2014,18 @@ fn dispatch_read(
         )
         .map(ReadResult::PrepareBranchCleanup),
         ReadOperation::BranchHygiene { base_ref, stale_after_days } => {
-            let indexed_nodes = match &services.history_index {
-                Some(index) => index.complete_nodes(
-                    &authority.history_admission(),
-                    crate::branch_hygiene::MAX_INDEXED_HEALTH_NODES,
-                )?,
-                None => None,
-            };
             Ok(ReadResult::BranchHygiene(crate::branch_hygiene::classify_with_cache(
                 path,
                 &base_ref,
                 stale_after_days,
                 services.graph_cache.as_ref().map(|cache| cache.database()),
-                indexed_nodes.as_deref(),
+                || match &services.history_index {
+                    Some(index) => index.complete_nodes(
+                        &authority.history_admission(),
+                        crate::branch_hygiene::MAX_INDEXED_HEALTH_NODES,
+                    ),
+                    None => Ok(None),
+                },
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),

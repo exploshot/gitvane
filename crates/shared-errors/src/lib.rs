@@ -1489,4 +1489,4 @@ pub use code::{
 mod relay_watch;
 pub use relay_watch::RelayWatchError;
 mod relay_space;
-pub use relay_space::{RELAY_SPACE_CODES, RelaySpaceError};
+pub use relay_space::{RelayRefusal, RelaySpaceError};

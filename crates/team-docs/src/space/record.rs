@@ -9,15 +9,16 @@ use zeroize::Zeroizing;
 
 use super::SpaceId;
 use super::secret::{Secret, SpaceIdentity, crypto_failed, expand, rng};
-use super::wire::{Reader, malformed, refuse};
+use super::wire::{Reader, malformed, refuse, unsupported};
 use crate::identity::{DeviceId, KEY_BYTES};
 
 pub const MAX_SPACE_DEVICES: usize = 128;
 pub(crate) const MEMBER_ID_BYTES: usize = 16;
+pub(crate) const NONCE_BYTES: usize = 16;
 pub(crate) const RECORD_HEAD_BYTES: usize = 8 + 1 + KEY_BYTES + 2;
 const WRAPPED_BYTES: usize = KEY_BYTES + 16;
 pub(crate) const SLOT_BYTES: usize =
-    KEY_BYTES + MEMBER_ID_BYTES + KEY_BYTES + 1 + KEY_BYTES + WRAPPED_BYTES;
+    KEY_BYTES + MEMBER_ID_BYTES + KEY_BYTES + 1 + NONCE_BYTES + KEY_BYTES + WRAPPED_BYTES;
 const SUITE: u8 = 1;
 const WRAP_DOMAIN: &[u8] = b"gitvane.space-epoch.v1\0";
 const KEY_DOMAIN: &[u8] = b"gitvane.space-key.v1\0";
@@ -94,82 +95,88 @@ fn role_of(tag: u8) -> Result<SpaceRole> {
         0 => Ok(SpaceRole::Writer),
         1 => Ok(SpaceRole::Admin),
         2 => Ok(SpaceRole::Recovery),
-        _ => Err(malformed()),
+        _ => Err(unsupported()),
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Member {
+    pub(crate) device: DeviceId,
+    pub(crate) member: MemberId,
+    pub(crate) role: SpaceRole,
+    pub(crate) kem: [u8; KEY_BYTES],
+    pub(crate) nonce: [u8; NONCE_BYTES],
+    pub(crate) label: String,
+}
+
+impl Member {
+    pub(crate) fn admitted_as(&self, device: DeviceId, nonce: [u8; NONCE_BYTES]) -> bool {
+        self.device == device && self.nonce == nonce
     }
 }
 
 pub(crate) struct Slot {
-    pub(crate) device: DeviceId,
-    pub(crate) member: MemberId,
-    pub(crate) kem: [u8; KEY_BYTES],
-    pub(crate) role: SpaceRole,
+    pub(crate) member: Member,
     encapped: [u8; KEY_BYTES],
     wrapped: [u8; WRAPPED_BYTES],
 }
 
 impl Slot {
-    pub(crate) fn wrap(
-        place: &Place,
-        key: &Secret,
-        device: DeviceId,
-        member: MemberId,
-        kem: [u8; KEY_BYTES],
-        role: SpaceRole,
-    ) -> Result<Self> {
-        let recipient =
-            <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&kem).map_err(|_| malformed())?;
+    pub(crate) fn wrap(place: &Place, key: &Secret, member: &Member) -> Result<Self> {
+        let recipient = <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(&member.kem)
+            .map_err(|_| malformed())?;
         let (encapped, wrapped) =
             hpke::single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
                 &OpModeS::Base,
                 &recipient,
-                &place.wrap_info(device),
+                &place.wrap_info(member.device),
                 key.as_slice(),
                 &[],
                 &mut rng()?,
             )
             .map_err(|_| crypto_failed())?;
         Ok(Self {
-            device,
-            member,
-            kem,
-            role,
+            member: member.clone(),
             encapped: *encapped.to_bytes().first_chunk().ok_or_else(crypto_failed)?,
             wrapped: *wrapped.first_chunk().ok_or_else(crypto_failed)?,
         })
     }
 
     pub(crate) fn unwrap_key(&self, place: &Place, identity: &SpaceIdentity) -> Result<Secret> {
-        let unauthentic = || refuse(RelaySpaceError::Unauthentic);
+        let unusable = || refuse(RelaySpaceError::SlotRefused);
         let encapped = <X25519HkdfSha256 as Kem>::EncappedKey::from_bytes(&self.encapped)
-            .map_err(|_| unauthentic())?;
+            .map_err(|_| unusable())?;
         let opened = hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
             &OpModeR::Base,
             identity.kem_private(),
             &encapped,
-            &place.wrap_info(self.device),
+            &place.wrap_info(self.member.device),
             &self.wrapped,
             &[],
         )
         .map(Zeroizing::new)
-        .map_err(|_| unauthentic())?;
-        opened.first_chunk().map(|key| Zeroizing::new(*key)).ok_or_else(unauthentic)
+        .map_err(|_| unusable())?;
+        opened.first_chunk().map(|key| Zeroizing::new(*key)).ok_or_else(unusable)
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(self.device.as_bytes());
-        out.extend_from_slice(&self.member);
-        out.extend_from_slice(&self.kem);
-        out.push(role_tag(self.role));
+        out.extend_from_slice(self.member.device.as_bytes());
+        out.extend_from_slice(&self.member.member);
+        out.extend_from_slice(&self.member.kem);
+        out.push(role_tag(self.member.role));
+        out.extend_from_slice(&self.member.nonce);
         out.extend_from_slice(&self.encapped);
         out.extend_from_slice(&self.wrapped);
     }
 
     fn decode(reader: &mut Reader<'_>) -> Result<Self> {
+        let device = DeviceId::from_bytes(reader.array()?);
+        let member = reader.array()?;
+        let kem = reader.array()?;
+        let role = role_of(reader.byte()?)?;
+        let nonce = reader.array()?;
         Ok(Self {
-            device: DeviceId::from_bytes(reader.array()?),
-            member: reader.array()?,
-            kem: reader.array()?,
-            role: role_of(reader.byte()?)?,
+            member: Member { device, member, role, kem, nonce, label: String::new() },
             encapped: reader.array()?,
             wrapped: reader.array()?,
         })
@@ -184,7 +191,11 @@ pub(crate) struct RecordClear {
 
 pub(crate) fn slot_count(clear: &[u8]) -> Result<usize> {
     let mut reader = Reader::new(clear);
-    reader.take(RECORD_HEAD_BYTES - 2)?;
+    reader.u64()?;
+    if reader.byte()? != SUITE {
+        return Err(unsupported());
+    }
+    reader.take(KEY_BYTES)?;
     let count = usize::from(reader.u16()?);
     if count == 0 || count > MAX_SPACE_DEVICES {
         return Err(refuse(RelaySpaceError::DeviceLimit));
@@ -210,15 +221,13 @@ impl RecordClear {
         let count = slot_count(bytes)?;
         let mut reader = Reader::new(bytes);
         let epoch = reader.u64()?;
-        if reader.byte()? != SUITE {
-            return Err(refuse(RelaySpaceError::UnsupportedVersion));
-        }
+        reader.byte()?;
         let commitment = reader.array()?;
         reader.u16()?;
         let mut slots: Vec<Slot> = Vec::with_capacity(count);
         for _ in 0..count {
             let slot = Slot::decode(&mut reader)?;
-            if slots.iter().any(|known| known.device == slot.device) {
+            if slots.iter().any(|known| known.member.device == slot.member.device) {
                 return Err(refuse(RelaySpaceError::DuplicateDevice));
             }
             slots.push(slot);

@@ -8,14 +8,14 @@ mod agent_tooling;
 mod code;
 #[path = "invalid_request_site.rs"]
 mod invalid_request_site;
-#[path = "relay_space.rs"]
-mod relay_space;
 #[path = "lease_settlement.rs"]
 mod lease_settlement;
 #[path = "microvm.rs"]
 mod microvm;
 #[path = "push_refusal.rs"]
 mod push_refusal;
+#[path = "relay_space.rs"]
+mod relay_space;
 #[path = "relay_watch.rs"]
 mod relay_watch;
 #[path = "remote_connect_phase.rs"]

@@ -3,8 +3,8 @@ use crate::vectors;
 use loro::{ExportMode, LoroDoc};
 use shared_errors::RelaySpaceError;
 use team_docs::{
-    Acceptance, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, RecordId, SpaceEntry,
-    SpaceId, SpaceKeys, TeamDocument, TeamDocumentKind, Threads, UpdateForm,
+    Acceptance, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, RecordId, Seat, SpaceEntry,
+    SpaceId, SpaceKeys, TeamDocument, TeamDocumentKind, Threads, UpdateForm, open_document,
 };
 
 fn sealed(keys: &SpaceKeys, author: u8) -> Vec<u8> {
@@ -21,7 +21,9 @@ fn an_entry_round_trips_with_its_document_signer_and_origin() {
     assert_eq!(opened.signer(), device(WRITER).device_id());
     assert_eq!(opened.form(), UpdateForm::Difference);
     assert_eq!(opened.payload(), updates());
-    assert_eq!(opened.replay(3, []).unwrap().record_count(), 0);
+    let replica = open_document(&opened.document().name(), 3).unwrap();
+    replica.merge(opened.payload()).unwrap();
+    assert_eq!(replica.record_count(), 0);
 }
 
 #[test]
@@ -39,7 +41,7 @@ fn the_fixed_envelope_vector_passes_every_check_up_to_its_payload() {
 }
 
 #[test]
-fn every_changed_byte_is_refused() {
+fn changed_truncated_and_extended_entries_are_refused() {
     let keys = keys_of(OWNER);
     let entry = sealed(&keys, OWNER);
     let mut refused = 0;
@@ -47,29 +49,50 @@ fn every_changed_byte_is_refused() {
         let mut altered = entry.clone();
         altered[index] ^= 1;
         assert!(SpaceEntry::open(&altered, &keys).is_err(), "byte {index}");
-        refused += 1;
-    }
-    assert!(refused > SIGNATURE_BYTES);
-}
-
-#[test]
-fn truncated_extended_and_oversized_input_is_refused() {
-    let keys = keys_of(OWNER);
-    let entry = sealed(&keys, OWNER);
-    let mut refused = 0;
-    for length in 0..entry.len() {
-        assert!(SpaceEntry::open(&entry[..length], &keys).is_err(), "length {length}");
+        assert!(SpaceEntry::open(&entry[..index], &keys).is_err(), "length {index}");
         refused += 1;
     }
     assert!(refused > SIGNATURE_BYTES);
     let extended = [entry.as_slice(), &[0]].concat();
     assert_eq!(reason(SpaceEntry::open(&extended, &keys)), RelaySpaceError::Unauthentic);
+}
+
+#[test]
+fn oversized_input_is_refused() {
+    let keys = keys_of(OWNER);
     let oversized = vec![0; MAX_ENTRY_BYTES + 1];
     assert_eq!(reason(SpaceEntry::open(&oversized, &keys)), RelaySpaceError::TooLarge);
     let payload = vec![0; MAX_PAYLOAD_BYTES + 1];
     let refused =
         SpaceEntry::seal(&keys, &identity(OWNER), &document(), UpdateForm::Difference, &payload);
     assert_eq!(reason(refused), RelaySpaceError::TooLarge);
+    let forged = forge(OWNER, &plaintext(0, &payload, &[]));
+    assert_eq!(reason(SpaceEntry::open(&forged, &keys)), RelaySpaceError::TooLarge);
+}
+
+#[test]
+fn newer_entries_are_told_apart_from_garbage_only_when_signed() {
+    let keys = keys_of(OWNER);
+    for (index, value) in [(3, b'2'), (4, 3)] {
+        let mut newer = sealed(&keys, OWNER);
+        newer[index] = value;
+        assert_eq!(reason(SpaceEntry::open(&newer, &keys)), RelaySpaceError::Unauthentic);
+        let newer = resign(&newer, OWNER);
+        assert_eq!(reason(SpaceEntry::open(&newer, &keys)), RelaySpaceError::UnsupportedVersion);
+    }
+    let form = forge(OWNER, &plaintext(2, &updates(), &[]));
+    assert_eq!(reason(SpaceEntry::open(&form, &keys)), RelaySpaceError::UnsupportedVersion);
+    let kind = forge(OWNER, &plaintext_of(9, 0, &updates(), &[]));
+    assert_eq!(reason(SpaceEntry::open(&kind, &keys)), RelaySpaceError::UnsupportedVersion);
+}
+
+#[test]
+fn a_device_admitted_later_may_not_write_under_an_older_record() {
+    let mut keys = keys_of(OWNER);
+    let next = admit(&keys, NEWCOMER, Seat::NewMember);
+    keys.accept(&identity(OWNER), &next).unwrap();
+    let backdated = forge(NEWCOMER, &plaintext(0, &updates(), &[]));
+    assert_eq!(reason(SpaceEntry::open(&backdated, &keys)), RelaySpaceError::UnknownAuthor);
 }
 
 #[test]
@@ -89,7 +112,7 @@ fn an_entry_of_another_space_is_refused_even_with_a_rewritten_space_id() {
 fn an_entry_moved_to_another_epoch_is_refused() {
     let mut keys = keys_of(OWNER);
     let entry = sealed(&keys, OWNER);
-    let next = admit(&keys, NEWCOMER, team_docs::Seat::NewMember);
+    let next = admit(&keys, NEWCOMER, Seat::NewMember);
     assert_eq!(keys.accept(&identity(OWNER), &next).unwrap(), Acceptance::Advanced);
     let mut moved = entry.clone();
     moved[LINK_AT].copy_from_slice(RecordId::of(&next).as_bytes());
@@ -172,7 +195,10 @@ fn a_reused_operation_id_names_the_author() {
     let keys = keys_of(OWNER);
     let entry = forge(WRITER, &plaintext(0, &forged, &[]));
     let opened = SpaceEntry::open(&entry, &keys).unwrap();
-    let refused = opened.replay(3, [alice.as_slice(), bob.as_slice()]);
+    let replica = open_document(&opened.document().name(), 3).unwrap();
+    replica.merge_stored(&alice).unwrap();
+    replica.merge_stored(&bob).unwrap();
+    let refused = replica.merge(opened.payload()).map_err(|error| opened.attribute(error));
     let author = *device(WRITER).device_id().as_bytes();
     assert_eq!(reason(refused), RelaySpaceError::ReusedOperation { author });
 }

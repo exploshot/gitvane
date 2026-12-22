@@ -4,14 +4,15 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use super::SpaceId;
-use super::code::{AdmissionCode, DeviceCode, validate_label};
+use super::code::{DeviceCode, validate_label};
 use super::envelope::{Draft, EntryKind, Envelope};
 use super::record::{
-    KeyUse, MAX_SPACE_DEVICES, MemberId, Place, RecordClear, RecordId, Slot, derived,
+    KeyUse, MAX_SPACE_DEVICES, Member, MemberId, NONCE_BYTES, Place, RecordClear, RecordId, Slot,
+    derived,
 };
 use super::secret::{Secret, SpaceIdentity, random, random_secret};
-use super::wire::{Reader, malformed, push_hex, push_short, refuse};
-use crate::identity::{DeviceId, KEY_BYTES};
+use super::wire::{Reader, malformed, push_text, refuse};
+use crate::identity::{DeviceId, KEY_BYTES, encode_hex};
 
 const NO_PREVIOUS: [u8; KEY_BYTES] = [0; KEY_BYTES];
 
@@ -36,15 +37,6 @@ pub enum SpaceChange<'a> {
     Recovery(Option<&'a DeviceCode>),
 }
 
-#[derive(Clone)]
-struct Member {
-    device: DeviceId,
-    member: MemberId,
-    role: SpaceRole,
-    kem: [u8; KEY_BYTES],
-    label: String,
-}
-
 struct Epoch {
     record: RecordId,
     number: u64,
@@ -62,6 +54,30 @@ impl Epoch {
             .filter(|member| member.role.is_admin())
             .ok_or_else(|| refuse(RelaySpaceError::NotAdmin))
     }
+
+    fn used(&self, nonce: [u8; NONCE_BYTES]) -> bool {
+        self.members.iter().any(|member| member.nonce == nonce)
+    }
+}
+
+fn require_fresh_admissions(before: &[&Epoch], next: &Epoch) -> Result<()> {
+    for (index, member) in next.members.iter().enumerate() {
+        let repeated = next.members.iter().take(index).any(|other| other.nonce == member.nonce);
+        let carried = before.last().is_some_and(|parent| {
+            parent.members.iter().any(|known| known.admitted_as(member.device, member.nonce))
+        });
+        if repeated || (!carried && before.iter().any(|epoch| epoch.used(member.nonce))) {
+            return Err(refuse(RelaySpaceError::AdmissionSpent));
+        }
+    }
+    Ok(())
+}
+
+fn require_fresh_chain(chain: &[&Epoch]) -> Result<()> {
+    for (index, epoch) in chain.iter().enumerate() {
+        require_fresh_admissions(chain.split_at(index).0, epoch)?;
+    }
+    Ok(())
 }
 
 struct Record<'a> {
@@ -76,18 +92,18 @@ impl<'a> Record<'a> {
         if envelope.kind != EntryKind::Epoch {
             return Err(malformed());
         }
-        envelope.verify_signature()?;
         let clear = RecordClear::decode(envelope.clear)?;
         Ok(Self { id: RecordId::of(bytes), envelope, clear })
     }
 
     fn own_key(&self, space: SpaceId, identity: &SpaceIdentity) -> Result<Option<Secret>> {
-        let Some(slot) = self.clear.slots.iter().find(|slot| slot.device == identity.device_id())
+        let Some(slot) =
+            self.clear.slots.iter().find(|slot| slot.member.device == identity.device_id())
         else {
             return Ok(None);
         };
-        if slot.kem != *identity.kem_public() {
-            return Err(refuse(RelaySpaceError::NotAdmitted));
+        if slot.member.kem != *identity.kem_public() {
+            return Err(refuse(RelaySpaceError::SlotRefused));
         }
         let place = Place { space, epoch: self.clear.epoch, previous: self.envelope.link };
         slot.unwrap_key(&place, identity).map(Some)
@@ -97,33 +113,30 @@ impl<'a> Record<'a> {
         let number = self.clear.epoch;
         let commitment = derived(&key, KeyUse::Commit, space, number)?;
         if !bool::from(commitment.as_slice().ct_eq(&self.clear.commitment)) {
-            return Err(refuse(RelaySpaceError::Unauthentic));
+            return Err(refuse(RelaySpaceError::SlotRefused));
         }
         let body = self.envelope.open(&derived(&key, KeyUse::Record, space, number)?)?;
         let mut reader = Reader::new(&body);
         let previous = if number == 0 { None } else { Some(Zeroizing::new(reader.array()?)) };
         let mut members = Vec::with_capacity(self.clear.slots.len());
         for slot in &self.clear.slots {
-            let length = usize::from(reader.byte()?);
-            let label = reader.text(length, usize::from(u8::MAX))?;
+            let label = reader.text(usize::from(u16::MAX))?;
             validate_label(label)?;
-            members.push(Member {
-                device: slot.device,
-                member: slot.member,
-                role: slot.role,
-                kem: slot.kem,
-                label: label.to_owned(),
-            });
+            members.push(Member { label: label.to_owned(), ..slot.member.clone() });
         }
         reader.finish()?;
         Ok((Epoch { record: self.id, number, members, key }, previous))
     }
 
-    fn require_genesis(&self, epoch: &Epoch) -> Result<()> {
-        if self.envelope.link != NO_PREVIOUS || epoch.number != 0 {
+    fn require_genesis(&self) -> Result<()> {
+        if self.envelope.link != NO_PREVIOUS {
             return Err(refuse(RelaySpaceError::BrokenChain));
         }
-        epoch.require_admin(self.envelope.author).map(|_| ())
+        let signed_by_admin =
+            self.clear.slots.iter().any(|slot| {
+                slot.member.device == self.envelope.author && slot.member.role.is_admin()
+            });
+        if signed_by_admin { Ok(()) } else { Err(refuse(RelaySpaceError::NotAdmin)) }
     }
 }
 
@@ -135,19 +148,16 @@ fn seal_record(
 ) -> Result<Vec<u8>> {
     let key = random_secret()?;
     let commitment = *derived(&key, KeyUse::Commit, place.space, place.epoch)?;
-    let slots = members
-        .iter()
-        .map(|member| {
-            Slot::wrap(place, &key, member.device, member.member, member.kem, member.role)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let slots =
+        members.iter().map(|member| Slot::wrap(place, &key, member)).collect::<Result<Vec<_>>>()?;
     let clear = RecordClear { epoch: place.epoch, commitment, slots }.encode()?;
-    let mut body = Zeroizing::new(Vec::new());
+    let labels: usize = members.iter().map(|member| 2 + member.label.len()).sum();
+    let mut body = Zeroizing::new(Vec::with_capacity(KEY_BYTES + labels));
     if let Some(previous) = previous {
         body.extend_from_slice(previous.as_slice());
     }
     for member in members {
-        push_short(&mut body, &member.label)?;
+        push_text(&mut body, &member.label)?;
     }
     Draft {
         kind: EntryKind::Epoch,
@@ -161,6 +171,7 @@ fn seal_record(
 
 pub struct SpaceKeys {
     space: SpaceId,
+    genesis: RecordId,
     earlier: Vec<Epoch>,
     head: Epoch,
 }
@@ -177,20 +188,13 @@ impl SpaceKeys {
             member: random()?,
             role: SpaceRole::Admin,
             kem: *identity.kem_public(),
+            nonce: random()?,
             label: label.to_owned(),
         };
         let place = Place { space, epoch: 0, previous: NO_PREVIOUS };
         let record = seal_record(&place, identity, None, &[owner])?;
         let keys = Self::pinned(space, RecordId::of(&record), identity, [record.as_slice()])?;
         Ok((keys, record))
-    }
-
-    pub fn join<'a>(
-        admission: &AdmissionCode,
-        identity: &SpaceIdentity,
-        records: impl IntoIterator<Item = &'a [u8]>,
-    ) -> Result<Self> {
-        Self::pinned(admission.space(), admission.record(), identity, records)
     }
 
     pub fn pinned<'a>(
@@ -212,24 +216,24 @@ impl SpaceKeys {
             record.own_key(space, identity)?.ok_or_else(|| refuse(RelaySpaceError::NotAdmitted))?;
         let (head, mut previous) = record.open(space, key)?;
         let mut earlier: Vec<Epoch> = Vec::new();
+        let mut child = head.number;
         while let Some(key) = previous {
             let parent_id = RecordId::from_bytes(record.envelope.link);
             let parent = find(parent_id).ok_or_else(|| refuse(RelaySpaceError::BrokenChain))??;
             let (epoch, older) = parent.open(space, key)?;
-            let child = earlier.last().into_iter().chain([&head]).map(|known| known.number).next();
-            if epoch.number.checked_add(1) != child {
+            if epoch.number.checked_add(1) != Some(child) {
                 return Err(refuse(RelaySpaceError::BrokenChain));
             }
             epoch.require_admin(record.envelope.author)?;
+            child = epoch.number;
             earlier.push(epoch);
             record = parent;
             previous = older;
         }
-        for oldest in earlier.last().into_iter().chain([&head]).take(1) {
-            record.require_genesis(oldest)?;
-        }
+        record.require_genesis()?;
         earlier.reverse();
-        Ok(Self { space, earlier, head })
+        require_fresh_chain(&earlier.iter().chain([&head]).collect::<Vec<_>>())?;
+        Ok(Self { space, genesis: record.id, earlier, head })
     }
 
     pub fn accept(&mut self, identity: &SpaceIdentity, bytes: &[u8]) -> Result<Acceptance> {
@@ -257,6 +261,7 @@ impl SpaceKeys {
         if !chained {
             return Err(refuse(RelaySpaceError::Unauthentic));
         }
+        require_fresh_admissions(&self.chain(), &next)?;
         self.earlier.push(std::mem::replace(&mut self.head, next));
         Ok(Acceptance::Advanced)
     }
@@ -268,8 +273,9 @@ impl SpaceKeys {
     ) -> Result<Vec<u8>> {
         let signer = self.head.require_admin(identity.device_id())?.member;
         let mut members = self.head.members.clone();
+        let history = self.chain();
         for change in changes {
-            apply(&mut members, signer, *change)?;
+            apply(&mut members, &history, signer, *change)?;
         }
         if !members.iter().any(|member| member.role == SpaceRole::Admin) {
             return Err(refuse(RelaySpaceError::NoAdminLeft));
@@ -295,29 +301,28 @@ impl SpaceKeys {
         self.head.number
     }
 
-    pub fn devices(&self) -> Vec<SpaceDevice> {
-        self.head
-            .members
-            .iter()
-            .map(|member| {
-                let mut member_id = String::new();
-                push_hex(&mut member_id, &member.member);
-                SpaceDevice {
-                    device_id: member.device.to_hex(),
-                    member_id,
-                    role: member.role,
-                    label: member.label.clone(),
-                }
-            })
-            .collect()
+    pub fn genesis(&self) -> RecordId {
+        self.genesis
     }
 
     pub fn status(&self) -> SpaceStatus {
-        let mut space_id = String::new();
-        push_hex(&mut space_id, self.space.as_bytes());
-        let mut record = String::new();
-        push_hex(&mut record, self.head.record.as_bytes());
-        SpaceStatus { space_id, epoch: self.head.number, record, devices: self.devices() }
+        let devices = self
+            .head
+            .members
+            .iter()
+            .map(|member| SpaceDevice {
+                device_id: member.device.to_hex(),
+                member_id: encode_hex(&member.member),
+                role: member.role,
+                label: member.label.clone(),
+            })
+            .collect();
+        SpaceStatus {
+            space_id: encode_hex(self.space.as_bytes()),
+            epoch: self.head.number,
+            record: encode_hex(self.head.record.as_bytes()),
+            devices,
+        }
     }
 
     pub(crate) fn role_at(&self, record: RecordId, device: DeviceId) -> Result<SpaceRole> {
@@ -333,12 +338,21 @@ impl SpaceKeys {
         derived(&epoch.key, KeyUse::Update, self.space, epoch.number)
     }
 
+    fn chain(&self) -> Vec<&Epoch> {
+        self.earlier.iter().chain([&self.head]).collect()
+    }
+
     fn epoch(&self, record: RecordId) -> Option<&Epoch> {
         std::iter::once(&self.head).chain(&self.earlier).find(|epoch| epoch.record == record)
     }
 }
 
-fn apply(members: &mut Vec<Member>, signer: MemberId, change: SpaceChange<'_>) -> Result<()> {
+fn apply(
+    members: &mut Vec<Member>,
+    history: &[&Epoch],
+    signer: MemberId,
+    change: SpaceChange<'_>,
+) -> Result<()> {
     let unknown = || refuse(RelaySpaceError::UnknownDevice);
     match change {
         SpaceChange::Admit { code, seat } => {
@@ -353,14 +367,23 @@ fn apply(members: &mut Vec<Member>, signer: MemberId, change: SpaceChange<'_>) -
                     (same.member, role)
                 }
             };
-            add(members, code, member, role)
+            add(members, history, code, member, role)
         }
-        SpaceChange::RemoveDevice(device) => remove(members, |known| known.device == device),
-        SpaceChange::RemoveMember(member) => remove(members, |known| known.member == member),
+        SpaceChange::RemoveDevice(device) => {
+            members.retain(|known| known.device != device);
+            Ok(())
+        }
+        SpaceChange::RemoveMember(member) => {
+            members.retain(|known| known.member != member);
+            Ok(())
+        }
         SpaceChange::Recovery(code) => {
-            members.retain(|known| known.role != SpaceRole::Recovery);
+            members.retain(|known| {
+                known.role != SpaceRole::Recovery
+                    || code.is_some_and(|code| known.admitted_as(code.device(), code.nonce()))
+            });
             match code {
-                Some(code) => add(members, code, signer, SpaceRole::Recovery),
+                Some(code) => add(members, history, code, signer, SpaceRole::Recovery),
                 None => Ok(()),
             }
         }
@@ -369,10 +392,17 @@ fn apply(members: &mut Vec<Member>, signer: MemberId, change: SpaceChange<'_>) -
 
 fn add(
     members: &mut Vec<Member>,
+    history: &[&Epoch],
     code: &DeviceCode,
     member: MemberId,
     role: SpaceRole,
 ) -> Result<()> {
+    if members.iter().any(|known| known.admitted_as(code.device(), code.nonce())) {
+        return Ok(());
+    }
+    if history.iter().any(|epoch| epoch.used(code.nonce())) {
+        return Err(refuse(RelaySpaceError::AdmissionSpent));
+    }
     if members.iter().any(|known| known.device == code.device()) {
         return Err(refuse(RelaySpaceError::DuplicateDevice));
     }
@@ -381,16 +411,8 @@ fn add(
         member,
         role,
         kem: *code.kem_public(),
+        nonce: code.nonce(),
         label: code.label().to_owned(),
     });
-    Ok(())
-}
-
-fn remove(members: &mut Vec<Member>, gone: impl Fn(&Member) -> bool) -> Result<()> {
-    let before = members.len();
-    members.retain(|known| !gone(known));
-    if members.len() == before {
-        return Err(refuse(RelaySpaceError::UnknownDevice));
-    }
     Ok(())
 }

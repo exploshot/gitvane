@@ -14,13 +14,13 @@ pub mod agent_lease;
 pub mod agent_run_metrics;
 pub mod agent_runtime;
 pub mod conflict_agent;
-pub mod review_target;
 pub mod relay_space;
-pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
+pub mod review_target;
 pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,
 };
+pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
 pub mod agent_tooling;
 pub mod flow;
 pub mod gitvane_account;

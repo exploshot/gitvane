@@ -51,7 +51,7 @@ fn the_key_agreement_key_is_derived_from_the_seed_under_its_own_label() {
 #[test]
 fn the_fixed_epoch_record_is_opened_by_both_devices() {
     for seed in [OWNER, WRITER] {
-        let devices = keys_of(seed).devices();
+        let devices = keys_of(seed).status().devices;
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].role, SpaceRole::Admin);
         assert_eq!(devices[1].role, SpaceRole::Writer);
@@ -86,6 +86,8 @@ fn a_removed_device_cannot_follow_and_its_late_entry_is_refused() {
     assert_eq!(reason(SpaceEntry::open(&after, &writer)), RelaySpaceError::UnknownEpoch);
     let late = seal_as(&writer, WRITER);
     assert_eq!(reason(SpaceEntry::open(&late, &owner)), RelaySpaceError::UnknownAuthor);
+    assert_eq!(owner.status().devices.len(), 1);
+    assert!(!record.windows(32).any(|part| part == identity(WRITER).kem_public()));
 }
 
 #[test]
@@ -102,14 +104,17 @@ fn a_new_device_reads_old_entries_through_the_chain() {
     assert_eq!(admission.invite(), Some("token"));
     let genesis = genesis();
     let log = [genesis.as_slice(), first.as_slice(), second.as_slice()];
-    let joined = SpaceKeys::join(&admission, &identity(NEWCOMER), log).unwrap();
+    let join = |seed, log: &[&[u8]]| {
+        let records = log.iter().copied();
+        SpaceKeys::pinned(admission.space(), admission.record(), &identity(seed), records)
+    };
+    let joined = join(NEWCOMER, &log).unwrap();
+    assert_eq!(joined.genesis(), RecordId::of(&genesis));
     assert_eq!(joined.epoch_number(), 2);
     assert!(SpaceEntry::open(&old, &joined).is_ok());
     let gap = [genesis.as_slice(), second.as_slice()];
-    let refused = SpaceKeys::join(&admission, &identity(NEWCOMER), gap);
-    assert_eq!(reason(refused), RelaySpaceError::BrokenChain);
-    let refused = SpaceKeys::join(&admission, &identity(0x44), log);
-    assert_eq!(reason(refused), RelaySpaceError::NotAdmitted);
+    assert_eq!(reason(join(NEWCOMER, &gap)), RelaySpaceError::BrokenChain);
+    assert_eq!(reason(join(0x44, &log)), RelaySpaceError::NotAdmitted);
 }
 
 #[test]
@@ -121,7 +126,7 @@ fn an_altered_chain_is_refused() {
     flipped[COMMITMENT_AT] ^= 1;
     assert_eq!(reason(keys.accept(&owner, &flipped)), RelaySpaceError::Unauthentic);
     let wrong_commitment = resign(&flipped, OWNER);
-    assert_eq!(reason(keys.accept(&owner, &wrong_commitment)), RelaySpaceError::Unauthentic);
+    assert_eq!(reason(keys.accept(&owner, &wrong_commitment)), RelaySpaceError::SlotRefused);
     let mut unlinked = record.clone();
     unlinked[LINK_AT].fill(9);
     let unlinked = resign(&unlinked, OWNER);
@@ -161,7 +166,8 @@ fn a_change_that_lost_a_race_is_applied_to_the_winners_list() {
     assert_eq!(reason(keys.accept(&owner, &loser)), RelaySpaceError::ForeignBranch);
     let repeated = keys.propose(&owner, &[change]).unwrap();
     keys.accept(&owner, &repeated).unwrap();
-    let devices: Vec<String> = keys.devices().into_iter().map(|listed| listed.device_id).collect();
+    let devices: Vec<String> =
+        keys.status().devices.into_iter().map(|listed| listed.device_id).collect();
     assert_eq!(devices.len(), 2);
     assert!(devices.contains(&device(NEWCOMER).device_id().to_hex()));
     assert!(!devices.contains(&device(WRITER).device_id().to_hex()));
@@ -192,7 +198,7 @@ fn a_recovery_device_can_admit_a_replacement_and_rotate_itself() {
         )
         .unwrap();
     keys.accept(&owner, &rotated).unwrap();
-    let devices = keys.devices();
+    let devices = keys.status().devices;
     assert_eq!(devices.len(), 4);
     let recoveries: Vec<_> =
         devices.iter().filter(|listed| listed.role == SpaceRole::Recovery).collect();
@@ -209,14 +215,14 @@ fn a_change_may_not_remove_the_last_admin_or_add_a_device_twice() {
     let code = code_of(WRITER);
     let again = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
     assert_eq!(reason(keys.propose(&owner, &[again])), RelaySpaceError::DuplicateDevice);
-    let absent = SpaceChange::RemoveDevice(device(STRANGER).device_id());
-    assert_eq!(reason(keys.propose(&owner, &[absent])), RelaySpaceError::UnknownDevice);
 }
 
 #[test]
 fn an_altered_or_oversized_code_is_refused() {
     let encoded = code_of(NEWCOMER).encode().unwrap();
     assert_eq!(DeviceCode::decode(&encoded).unwrap().label(), "newcomer");
+    let shouted = format!("gvd-{}", encoded[4..].to_ascii_uppercase());
+    assert_eq!(reason(DeviceCode::decode(&shouted)), RelaySpaceError::Malformed);
     let mut altered = encoded.into_bytes();
     let last = altered.len() - 1;
     altered[last] = if altered[last] == b'0' { b'1' } else { b'0' };
@@ -227,4 +233,75 @@ fn an_altered_or_oversized_code_is_refused() {
     let label = "x".repeat(65);
     let refused = DeviceCode::new(&identity(NEWCOMER), &label);
     assert_eq!(reason(refused), RelaySpaceError::TooLarge);
+}
+
+#[test]
+fn an_admission_code_names_only_a_bare_secure_or_loopback_origin() {
+    let admitted = |origin: &str, invite: Option<&str>| {
+        AdmissionCode::new(origin, space(), RecordId::of(b"record"), invite)
+    };
+    let accepted = [
+        "https://relay.example",
+        "https://relay.example:8443/",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "http://[::1]:8080",
+    ];
+    let refused = [
+        "http://relay.example",
+        "ftp://relay.example",
+        "https://relay@evil.example",
+        "https://relay.example/x",
+        "https://relay.example?x=1",
+        "https://relay.example#x",
+        "https://",
+    ];
+    assert_eq!((accepted.len(), refused.len()), (5, 7));
+    for origin in accepted {
+        assert!(admitted(origin, None).is_ok(), "{origin}");
+    }
+    for origin in refused {
+        assert_eq!(reason(admitted(origin, None)), RelaySpaceError::Malformed, "{origin}");
+    }
+    let spaced = admitted("https://relay.example", Some("two words"));
+    assert_eq!(reason(spaced), RelaySpaceError::Malformed);
+}
+
+#[test]
+fn a_used_admission_never_works_again_but_a_new_code_does() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let code = code_of(NEWCOMER);
+    let admit = SpaceChange::Admit { code: &code, seat: Seat::NewMember };
+    let record = keys.propose(&owner, &[admit]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    let again = keys.propose(&owner, &[admit]).unwrap();
+    keys.accept(&owner, &again).unwrap();
+    assert_eq!(keys.status().devices.len(), 3);
+    let gone = SpaceChange::RemoveDevice(device(NEWCOMER).device_id());
+    let record = keys.propose(&owner, &[gone]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    assert_eq!(reason(keys.propose(&owner, &[admit])), RelaySpaceError::AdmissionSpent);
+    let renewed = code_of(NEWCOMER);
+    let readmit = SpaceChange::Admit { code: &renewed, seat: Seat::NewMember };
+    let record = keys.propose(&owner, &[readmit]).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    assert_eq!(keys.status().devices.len(), 3);
+}
+
+#[test]
+fn a_removal_already_done_does_not_drop_the_rest_of_the_change() {
+    let owner = identity(OWNER);
+    let mut keys = keys_of(OWNER);
+    let record = admit(&keys, NEWCOMER, Seat::NewMember);
+    keys.accept(&owner, &record).unwrap();
+    let winner = remove_writer(&keys);
+    keys.accept(&owner, &winner).unwrap();
+    let both = [
+        SpaceChange::RemoveDevice(device(WRITER).device_id()),
+        SpaceChange::RemoveDevice(device(NEWCOMER).device_id()),
+    ];
+    let record = keys.propose(&owner, &both).unwrap();
+    keys.accept(&owner, &record).unwrap();
+    assert_eq!(keys.status().devices.len(), 1);
 }

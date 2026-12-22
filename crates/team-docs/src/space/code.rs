@@ -1,17 +1,22 @@
+use std::net::IpAddr;
+
 use shared_errors::{RelaySpaceError, Result};
+use url::Url;
 use zeroize::Zeroizing;
 
-use super::record::RecordId;
-use super::secret::SpaceIdentity;
-use super::wire::{Reader, from_hex, malformed, push_hex, push_long, push_short, refuse};
+use super::record::{NONCE_BYTES, RecordId};
+use super::secret::{SpaceIdentity, random};
+use super::wire::{Reader, malformed, push_text, refuse, unsupported};
 use super::{SPACE_ID_BYTES, SpaceId};
-use crate::identity::{DeviceId, KEY_BYTES, SIGNATURE_BYTES};
+use crate::identity::{DeviceId, KEY_BYTES, SIGNATURE_BYTES, from_hex, push_hex};
 
 const DEVICE_PREFIX: &str = "gvd-";
 const ADMISSION_PREFIX: &str = "gva-";
 const DEVICE_DOMAIN: &[u8] = b"gitvane.space-device.v1\0";
 const CODE_VERSION: u8 = 1;
-const ORIGIN_SCHEME: &str = "https://";
+const SECURE_SCHEME: &str = "https";
+const LOOPBACK_SCHEME: &str = "http";
+const LOOPBACK_HOST: &str = "localhost";
 const MAX_LABEL_BYTES: usize = 64;
 const MAX_ORIGIN_BYTES: usize = 256;
 const MAX_INVITE_BYTES: usize = 256;
@@ -31,9 +36,13 @@ fn decoded(code: &str, prefix: &str) -> Result<Zeroizing<Vec<u8>>> {
     if code.len() > MAX_CODE_BYTES {
         return Err(refuse(RelaySpaceError::TooLarge));
     }
-    let bytes = from_hex(code.strip_prefix(prefix).ok_or_else(malformed)?)?;
+    if code.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Err(malformed());
+    }
+    let hex = code.strip_prefix(prefix).ok_or_else(malformed)?;
+    let bytes = from_hex(hex).ok_or_else(malformed)?;
     if bytes.first() != Some(&CODE_VERSION) {
-        return Err(refuse(RelaySpaceError::UnsupportedVersion));
+        return Err(unsupported());
     }
     Ok(bytes)
 }
@@ -48,6 +57,7 @@ fn encoded(prefix: &str, bytes: &[u8]) -> Zeroizing<String> {
 pub struct DeviceCode {
     device: DeviceId,
     kem: [u8; KEY_BYTES],
+    nonce: [u8; NONCE_BYTES],
     label: String,
     signature: [u8; SIGNATURE_BYTES],
 }
@@ -58,6 +68,7 @@ impl DeviceCode {
         let mut code = Self {
             device: identity.device_id(),
             kem: *identity.kem_public(),
+            nonce: random()?,
             label: label.to_owned(),
             signature: [0; SIGNATURE_BYTES],
         };
@@ -73,6 +84,10 @@ impl DeviceCode {
         &self.kem
     }
 
+    pub(crate) fn nonce(&self) -> [u8; NONCE_BYTES] {
+        self.nonce
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -81,7 +96,8 @@ impl DeviceCode {
         let mut out = vec![CODE_VERSION];
         out.extend_from_slice(self.device.as_bytes());
         out.extend_from_slice(&self.kem);
-        push_short(&mut out, &self.label)?;
+        out.extend_from_slice(&self.nonce);
+        push_text(&mut out, &self.label)?;
         Ok(out)
     }
 
@@ -97,12 +113,12 @@ impl DeviceCode {
         reader.byte()?;
         let device = DeviceId::from_bytes(reader.array()?);
         let kem = reader.array()?;
-        let length = usize::from(reader.byte()?);
-        let label = reader.text(length, MAX_LABEL_BYTES)?.to_owned();
+        let nonce = reader.array()?;
+        let label = reader.text(MAX_LABEL_BYTES)?.to_owned();
         validate_label(&label)?;
         let signature = reader.array()?;
         reader.finish()?;
-        let code = Self { device, kem, label, signature };
+        let code = Self { device, kem, nonce, label, signature };
         device
             .verify(&[DEVICE_DOMAIN, &code.body()?].concat(), &code.signature)
             .map_err(|_| refuse(RelaySpaceError::Unauthentic))?;
@@ -114,7 +130,7 @@ pub struct AdmissionCode {
     origin: String,
     space: SpaceId,
     record: RecordId,
-    invite: Option<Zeroizing<String>>,
+    invite: Zeroizing<String>,
 }
 
 impl AdmissionCode {
@@ -125,20 +141,17 @@ impl AdmissionCode {
         invite: Option<&str>,
     ) -> Result<Self> {
         let printable = |text: &str| text.bytes().all(|byte| byte.is_ascii_graphic());
-        let origin_allowed = origin.len() <= MAX_ORIGIN_BYTES
-            && origin.strip_prefix(ORIGIN_SCHEME).is_some_and(|host| !host.is_empty())
-            && printable(origin);
         let invite_allowed = invite.is_none_or(|token| {
             !token.is_empty() && token.len() <= MAX_INVITE_BYTES && printable(token)
         });
-        if !origin_allowed || !invite_allowed {
+        if !printable(origin) || !bare_origin(origin) || !invite_allowed {
             return Err(malformed());
         }
         Ok(Self {
             origin: origin.to_owned(),
             space,
             record,
-            invite: invite.map(|token| Zeroizing::new(token.to_owned())),
+            invite: Zeroizing::new(invite.into_iter().collect()),
         })
     }
 
@@ -155,18 +168,18 @@ impl AdmissionCode {
     }
 
     pub fn invite(&self) -> Option<&str> {
-        self.invite.as_ref().map(|token| token.as_str())
+        Some(self.invite.as_str()).filter(|token| !token.is_empty())
     }
 
     pub fn encode(&self) -> Result<Zeroizing<String>> {
-        let mut bytes = Zeroizing::new(vec![CODE_VERSION]);
-        push_long(&mut bytes, &self.origin)?;
+        let capacity =
+            1 + 2 + self.origin.len() + SPACE_ID_BYTES + KEY_BYTES + 2 + self.invite.len();
+        let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
+        bytes.push(CODE_VERSION);
+        push_text(&mut bytes, &self.origin)?;
         bytes.extend_from_slice(self.space.as_bytes());
         bytes.extend_from_slice(self.record.as_bytes());
-        match self.invite() {
-            Some(token) => push_long(&mut bytes, token)?,
-            None => bytes.extend_from_slice(&0_u16.to_be_bytes()),
-        }
+        push_text(&mut bytes, &self.invite)?;
         Ok(encoded(ADMISSION_PREFIX, &bytes))
     }
 
@@ -174,13 +187,31 @@ impl AdmissionCode {
         let bytes = decoded(code, ADMISSION_PREFIX)?;
         let mut reader = Reader::new(&bytes);
         reader.byte()?;
-        let length = usize::from(reader.u16()?);
-        let origin = reader.text(length, MAX_ORIGIN_BYTES)?;
+        let origin = reader.text(MAX_ORIGIN_BYTES)?;
         let space = SpaceId::from_bytes(reader.array::<SPACE_ID_BYTES>()?);
         let record = RecordId::from_bytes(reader.array()?);
-        let length = usize::from(reader.u16()?);
-        let invite = reader.text(length, MAX_INVITE_BYTES)?;
+        let invite = reader.text(MAX_INVITE_BYTES)?;
         reader.finish()?;
         Self::new(origin, space, record, Some(invite).filter(|token| !token.is_empty()))
     }
+}
+
+fn bare_origin(origin: &str) -> bool {
+    if origin.len() > MAX_ORIGIN_BYTES || origin.contains(['?', '#', '@', '\\']) {
+        return false;
+    }
+    let Ok(url) = Url::parse(origin) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let loopback = host == LOOPBACK_HOST
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+    let secure = url.scheme() == SECURE_SCHEME || (url.scheme() == LOOPBACK_SCHEME && loopback);
+    secure && url.path() == "/"
 }

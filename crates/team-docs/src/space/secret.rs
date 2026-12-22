@@ -8,8 +8,8 @@ use shared_errors::{RelaySpaceError, Result};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-use super::wire::{from_hex, malformed, push_hex, refuse};
-use crate::identity::{DeviceId, DeviceKey, KEY_BYTES};
+use super::wire::{malformed, refuse, unsupported};
+use crate::identity::{DeviceId, DeviceKey, KEY_BYTES, from_hex, push_hex};
 
 const KEM_LABEL: &[u8] = b"gitvane.space-kem.v1\0";
 const RECOVERY_SIGN_LABEL: &[u8] = b"gitvane.space-recovery-sign.v1\0";
@@ -117,10 +117,10 @@ impl RecoveryKey {
         if hex.len() != RECOVERY_BYTES * 2 {
             return Err(malformed());
         }
-        let bytes = from_hex(hex)?;
+        let bytes = from_hex(hex).ok_or_else(malformed)?;
         let (version, body) = bytes.split_first().ok_or_else(malformed)?;
         if *version != RECOVERY_VERSION {
-            return Err(refuse(RelaySpaceError::UnsupportedVersion));
+            return Err(unsupported());
         }
         let (secret, check) = body.split_first_chunk::<KEY_BYTES>().ok_or_else(malformed)?;
         if !bool::from(checksum(*version, secret).as_slice().ct_eq(check)) {

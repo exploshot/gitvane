@@ -2,6 +2,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Result, TeamDocumentRejection};
+use zeroize::Zeroizing;
 
 use crate::rejected;
 
@@ -14,21 +15,38 @@ pub trait KeyVault {
     fn write(&self, secret: &[u8]) -> Result<()>;
 }
 
+pub(crate) fn push_hex(out: &mut String, bytes: &[u8]) {
+    for byte in bytes {
+        for nibble in [byte >> 4, byte & 0x0f] {
+            out.extend(char::from_digit(u32::from(nibble), 16));
+        }
+    }
+}
+
+pub(crate) fn from_hex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    let digit = |symbol: u8| char::from(symbol).to_digit(16);
+    let mut out = Zeroizing::new(Vec::with_capacity(text.len() / 2));
+    for pair in text.as_bytes().chunks_exact(2) {
+        let [high, low] = pair else { return None };
+        out.push(u8::try_from((digit(*high)? << 4) | digit(*low)?).ok()?);
+    }
+    Some(out)
+}
+
 pub fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    push_hex(&mut out, bytes);
+    out
 }
 
 fn decode_hex(hex: &str) -> Result<[u8; KEY_BYTES]> {
-    let malformed = || rejected(TeamDocumentRejection::KeyMalformed);
-    if hex.len() != KEY_BYTES * 2 || !hex.is_ascii() {
-        return Err(malformed());
-    }
-    let mut bytes = [0_u8; KEY_BYTES];
-    for (slot, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
-        let pair = std::str::from_utf8(pair).map_err(|_| malformed())?;
-        *slot = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
-    }
-    Ok(bytes)
+    from_hex(hex)
+        .filter(|bytes| bytes.len() == KEY_BYTES)
+        .and_then(|bytes| bytes.first_chunk::<KEY_BYTES>().copied())
+        .ok_or_else(|| rejected(TeamDocumentRejection::KeyMalformed))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

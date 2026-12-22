@@ -5,11 +5,12 @@ use zeroize::Zeroizing;
 
 use super::record::{RECORD_HEAD_BYTES, SLOT_BYTES, slot_count};
 use super::secret::{Secret, crypto_failed, random};
-use super::wire::{Reader, malformed, refuse};
+use super::wire::{Reader, malformed, refuse, unsupported};
 use super::{MAX_ENTRY_BYTES, SPACE_ID_BYTES, SpaceId};
 use crate::identity::{DeviceId, DeviceKey, KEY_BYTES, SIGNATURE_BYTES};
 
 const MAGIC: &[u8; 4] = b"GVS1";
+const FAMILY: &[u8] = b"GVS";
 const SIGNING_DOMAIN: &[u8] = b"gitvane.space-entry.v1\0";
 const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;
@@ -33,7 +34,7 @@ impl EntryKind {
         match tag {
             1 => Ok(Self::Update),
             2 => Ok(Self::Epoch),
-            _ => Err(malformed()),
+            _ => Err(unsupported()),
         }
     }
 }
@@ -82,8 +83,6 @@ pub(crate) struct Envelope<'a> {
     nonce: [u8; NONCE_BYTES],
     associated: &'a [u8],
     sealed: &'a [u8],
-    signed: &'a [u8],
-    signature: [u8; SIGNATURE_BYTES],
 }
 
 impl<'a> Envelope<'a> {
@@ -94,16 +93,24 @@ impl<'a> Envelope<'a> {
         let (signed, signature) =
             bytes.split_last_chunk::<SIGNATURE_BYTES>().ok_or_else(malformed)?;
         let mut reader = Reader::new(signed);
-        if reader.array::<4>()? != *MAGIC {
-            return Err(refuse(RelaySpaceError::UnsupportedVersion));
+        let magic = reader.array::<4>()?;
+        if !magic.starts_with(FAMILY) {
+            return Err(malformed());
         }
-        let kind = EntryKind::from_tag(reader.byte()?)?;
+        let tag = reader.byte()?;
         if reader.array::<SPACE_ID_BYTES>()? != *space.as_bytes() {
             return Err(refuse(RelaySpaceError::WrongSpace));
         }
         let link = reader.array()?;
         let author = DeviceId::from_bytes(reader.array()?);
         let nonce = reader.array()?;
+        author
+            .verify(&prefixed(signed), signature)
+            .map_err(|_| refuse(RelaySpaceError::Unauthentic))?;
+        if magic != *MAGIC {
+            return Err(unsupported());
+        }
+        let kind = EntryKind::from_tag(tag)?;
         let body = reader.rest();
         let clear_bytes = match kind {
             EntryKind::Update => 0,
@@ -115,23 +122,7 @@ impl<'a> Envelope<'a> {
         }
         let associated =
             signed.split_at_checked(HEADER_BYTES + clear_bytes).ok_or_else(malformed)?.0;
-        Ok(Self {
-            kind,
-            link,
-            author,
-            clear,
-            nonce,
-            associated,
-            sealed,
-            signed,
-            signature: *signature,
-        })
-    }
-
-    pub(crate) fn verify_signature(&self) -> Result<()> {
-        self.author
-            .verify(&prefixed(self.signed), &self.signature)
-            .map_err(|_| refuse(RelaySpaceError::Unauthentic))
+        Ok(Self { kind, link, author, clear, nonce, associated, sealed })
     }
 
     pub(crate) fn open(&self, key: &Secret) -> Result<Zeroizing<Vec<u8>>> {

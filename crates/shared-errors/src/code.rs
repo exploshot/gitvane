@@ -1,8 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
     Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind, RebaseCause,
-    RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
-    TransportCause,
+    RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal, SettingsEditRejection,
+    TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -207,7 +207,9 @@ define_error_codes! {
     Error::RelayWatch { reason: RelayWatchError::Unauthorized } => "relay_watch_unauthorized", Credential,
     Error::RelayWatch { reason: RelayWatchError::InvalidConfiguration } => "relay_watch_invalid_configuration", InvalidInput,
     Error::RelayWatch { .. } => "relay_watch", Transport,
-    Error::RelaySpace { reason: RelaySpaceError::Unauthorized } => "relay_space_unauthorized", Credential,
+    Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Unauthorized) } => "relay_space_unauthorized", Credential,
+    Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::NotFound) } => "relay_space_not_found", NotFound,
+    Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::StorageQuotaExceeded) } => "relay_space_quota", Refused,
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,

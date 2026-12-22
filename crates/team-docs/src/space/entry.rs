@@ -6,10 +6,10 @@ use super::envelope::{Draft, EntryKind, Envelope};
 use super::keys::SpaceKeys;
 use super::record::RecordId;
 use super::secret::SpaceIdentity;
-use super::wire::{Reader, malformed, push_long, push_short, refuse};
+use super::wire::{Reader, malformed, push_text, refuse, unsupported};
 use super::{MAX_PAYLOAD_BYTES, SpaceId};
 use crate::identity::DeviceId;
-use crate::{NAME_SEPARATOR, ReplicaDocument, TeamDocumentKind, open_document};
+use crate::{NAME_SEPARATOR, TeamDocumentKind};
 
 const DOCUMENT_NAME_BYTES: usize = 64;
 const MAX_SCOPE_BYTES: usize = 256;
@@ -34,7 +34,7 @@ impl UpdateForm {
         match tag {
             0 => Ok(Self::Difference),
             1 => Ok(Self::FullExport),
-            _ => Err(malformed()),
+            _ => Err(unsupported()),
         }
     }
 }
@@ -53,7 +53,7 @@ fn kind_of(tag: u8) -> Result<TeamDocumentKind> {
     TeamDocumentKind::ALL
         .into_iter()
         .find(|kind| kind_tag(*kind).is_ok_and(|known| known == tag))
-        .ok_or_else(malformed)
+        .ok_or_else(unsupported)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,22 +126,13 @@ impl VerifiedUpdate {
         &self.payload
     }
 
-    pub fn replay<'a>(
-        &self,
-        peer: u64,
-        stored: impl IntoIterator<Item = &'a [u8]>,
-    ) -> Result<Box<dyn ReplicaDocument>> {
-        let document = open_document(&self.document.name(), peer)?;
-        for update in stored {
-            document.merge_stored(update)?;
-        }
-        document.merge(&self.payload).map_err(|error| match error {
+    pub fn attribute(&self, error: Error) -> Error {
+        match error {
             Error::TeamDocument { reason: TeamDocumentRejection::ReusedOperationId } => {
                 refuse(RelaySpaceError::ReusedOperation { author: *self.signer.as_bytes() })
             }
             other => other,
-        })?;
-        Ok(document)
+        }
     }
 }
 
@@ -172,9 +163,9 @@ impl SpaceEntry {
             return Err(refuse(RelaySpaceError::NotAdmin));
         }
         let mut plaintext = Vec::new();
-        push_short(&mut plaintext, &document.root)?;
+        push_text(&mut plaintext, &document.root)?;
         plaintext.push(kind_tag(document.kind)?);
-        push_long(&mut plaintext, &document.scope)?;
+        push_text(&mut plaintext, &document.scope)?;
         plaintext.push(form.tag());
         let length = u32::try_from(payload.len()).map_err(|_| refuse(RelaySpaceError::TooLarge))?;
         plaintext.extend_from_slice(&length.to_be_bytes());
@@ -194,16 +185,13 @@ impl SpaceEntry {
         if envelope.kind != EntryKind::Update {
             return Err(malformed());
         }
-        envelope.verify_signature()?;
         let record = RecordId::from_bytes(envelope.link);
         let role = keys.role_at(record, envelope.author)?;
         let plaintext = envelope.open(&keys.update_key(record)?)?;
         let mut reader = Reader::new(&plaintext);
-        let length = usize::from(reader.byte()?);
-        let root = reader.text(length, SHA256_HEX_BYTES)?;
+        let root = reader.text(SHA256_HEX_BYTES)?;
         let kind = kind_of(reader.byte()?)?;
-        let length = usize::from(reader.u16()?);
-        let scope = reader.text(length, MAX_SCOPE_BYTES)?;
+        let scope = reader.text(MAX_SCOPE_BYTES)?;
         let document = DocumentIdentity::new(root, kind, scope)?;
         let form = UpdateForm::from_tag(reader.byte()?)?;
         if form == UpdateForm::FullExport && !role.is_admin() {

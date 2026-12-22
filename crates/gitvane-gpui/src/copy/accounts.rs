@@ -8,7 +8,8 @@ pub const ACCOUNTS_EMPTY: &str =
 pub const ACCOUNT_MENU: &str = "Account menu";
 pub const ACCOUNT_MANAGE: &str = "Manage accounts";
 pub const ACCOUNT_ADD: &str = "Add account";
-pub const ACCOUNT_CARD_DESCRIPTION: &str = "Git hosts you are signed in to. Sign in or connect a token to browse repositories and pull requests.";
+pub const ACCOUNT_CARD_DESCRIPTION: &str = "Git hosts you are signed in to. \
+    Sign in or connect a token to browse repositories and pull requests.";
 pub const ACCOUNT_TRACKERS_DESCRIPTION: &str =
     "Issue trackers such as YouTrack and Jira used to link issues to commits and branches.";
 pub const ACCOUNT_CLOSE_FORM: &str = "Close connection form";
@@ -194,3 +195,5 @@ pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str
         CredentialStoreUnavailableReason::Unrecognised => ACCOUNT_CREDENTIAL_UNRECOGNISED,
     }
 }
+
+pub const ACCOUNT_GITVANE_WATCH_FAILED: &str = "GitVane account updates stopped";

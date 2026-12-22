@@ -613,6 +613,9 @@ impl SettingsView {
             _ => JobOutcome::Failed,
         };
         self.settle_gitvane(job, outcome, cx);
+        if state == GitVaneConnectionState::Connected {
+            cx.emit(ProviderAccountsChanged);
+        }
         if outcome != JobOutcome::Failed {
             self.messages
                 .update(cx, |messages, cx| messages.dismiss_group(copy::ACCOUNT_GITVANE_GROUP, cx));
@@ -685,7 +688,10 @@ impl SettingsView {
             |view, outcome, cx| {
                 view.accounts.gitvane.calling = false;
                 match outcome {
-                    Ok(()) => view.refresh_gitvane(cx),
+                    Ok(()) => {
+                        view.refresh_gitvane(cx);
+                        cx.emit(ProviderAccountsChanged);
+                    }
                     Err(error) => view.report_account(
                         copy::ACCOUNT_GITVANE_GROUP,
                         None,

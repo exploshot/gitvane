@@ -1,85 +1,75 @@
-use std::future::pending;
-use std::time::Instant;
+use std::{future::pending, time::Instant};
 
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::Context;
 
-use crate::managed::ManagedBackend;
-use crate::model::account_watch::RefreshWindows;
-use shared_types::provider::ProviderRepository;
+use crate::model::account_watch::{RefreshDispatch, dispatch, next_deadline};
+use crate::{copy, managed::ManagedBackend};
 
 use super::AppShell;
 
 impl AppShell {
-    fn watch_account_hints(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
+    pub(super) fn watch_account_hints(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
         if self.account_watch.is_some() {
             return;
         }
-        let Some(runtime) = self.repository_runtime.clone() else { return };
         let starting = backend.gitvane_watch();
-        self.account_watch = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut hints = match starting.await {
-                Ok(hints) => hints,
-                Err(error) => {
-                    runtime.report_watch_failure(error);
-                    return;
-                }
-            };
-            let mut windows = RefreshWindows::default();
-            loop {
-                let executor = cx.background_executor().clone();
-                let deadline = windows.next_deadline();
-                let timer = async move {
-                    match deadline {
-                        Some(deadline) => executor.timer(deadline.saturating_duration_since(Instant::now())).await,
-                        None => pending().await,
-                    }
-                };
-                let targets = tokio::select! {
-                    hint = hints.recv() => {
-                        let hint = match hint {
-                            Ok(hint) => hint,
-                            Err(error) => {
-                                runtime.report_watch_failure(error);
-                                return;
-                            }
-                        };
-                        let Some(shell) = this.upgrade() else { return };
-                        let open = shell.update(cx, |shell, cx| shell.watch_open_repository(cx));
-                        match runtime.watch_repositories(hint, open).await {
-                            Ok(repositories) => {
-                                let now = Instant::now();
-                                repositories.into_iter().filter(|repository| windows.hint(repository.clone(), now)).collect()
-                            }
-                            Err(error) => {
-                                runtime.report_watch_failure(error);
-                                continue;
-                            }
+        let task = cx.spawn(async move |this, cx| {
+            let outcome: shared_errors::Result<()> = async {
+                let (runtime, mut hints) = starting.await?;
+                let started = Instant::now();
+                let mut window = RefreshDispatch::default();
+                loop {
+                    let bg = cx.background_executor().clone();
+                    let timer = async {
+                        match next_deadline(&window) {
+                            Some(until) => bg.timer(until.saturating_sub(started.elapsed())).await,
+                            None => pending().await,
                         }
-                    }
-                    () = timer => windows.due(Instant::now()),
-                };
-                for target in targets {
-                    let Some(shell) = this.upgrade() else { return };
-                    let open = shell.update(cx, |shell, cx| shell.watch_open_repository(cx));
-                    match runtime.refresh_watch_repository(target.clone(), open).await {
-                        Ok(Some(open)) => {
-                            let settled = shell.update(cx, |shell, cx| {
-                                let Some(view) = shell.shown_repository_view().cloned() else { return true };
-                                view.update(cx, |view, cx| view.sync_pull_requests_from_hint(&open, cx))
-                            });
-                            if !settled {
-                                windows.defer(target, Instant::now());
-                            }
+                    };
+                    let hint = tokio::select! {
+                        hint = hints.recv() => Some(hint?),
+                        () = timer => None,
+                    };
+                    let Some(shell) = this.upgrade() else { return Ok(()) };
+                    let open = shell.update(cx, |shell, cx| {
+                        let views = shell.open_repository_views();
+                        views
+                            .into_iter()
+                            .filter_map(|view| {
+                                let repository = view.read(cx).watch_repository()?.clone();
+                                Some((view, repository))
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    let repos = open.iter().map(|(_, repository)| repository.clone()).collect();
+                    let (targets, ids) = runtime.watch_repositories(hint, repos).await?;
+                    shell.update(cx, |_, cx| {
+                        let states = open
+                            .iter()
+                            .zip(ids)
+                            .map(|((view, repo), id)| (id, view.read(cx).watch_sync_busy(repo)))
+                            .collect::<Vec<_>>();
+                        for index in
+                            dispatch(&mut window, targets.as_deref(), &states, started.elapsed())
+                        {
+                            open[index]
+                                .0
+                                .update(cx, |view, cx| view.start_quiet_pull_request_sync(cx));
                         }
-                        Ok(None) => {}
-                        Err(error) => runtime.report_watch_failure(error),
-                    }
+                    });
                 }
             }
-        }));
-    }
-
-    fn watch_open_repository(&self, cx: &gpui::App) -> Option<ProviderRepository> {
-        self.shown_repository_view()?.read(cx).watch_repository().cloned()
+            .await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| {
+                    shell.account_watch = None;
+                    if let Err(error) = outcome {
+                        tracing::warn!(%error);
+                        shell.report(copy::ACCOUNT_GITVANE_WATCH_FAILED, error, cx);
+                    }
+                });
+            }
+        });
+        self.account_watch = Some(task);
     }
 }

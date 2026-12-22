@@ -730,6 +730,9 @@ impl AppShell {
     }
 
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(backend) = self.backend.clone() {
+            self.watch_account_hints(&backend, cx);
+        }
         self.relink_open_repositories(cx);
         if let Some(forge) = self.forge_clone.clone() {
             forge.update(cx, |forge, cx| forge.refresh_accounts(cx));

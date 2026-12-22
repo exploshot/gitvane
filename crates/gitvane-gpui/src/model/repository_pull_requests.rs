@@ -1177,10 +1177,6 @@ impl RepositoryPullRequestsModel {
         Some(repository)
     }
 
-    pub fn hint_sync_pending(&self) -> bool {
-        self.syncing && !self.sync_backoff
-    }
-
     pub fn begin_periodic_sync(&mut self) -> Option<ProviderRepository> {
         if self.sync_backoff {
             return None;

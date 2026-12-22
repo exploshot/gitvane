@@ -808,7 +808,7 @@ fn pull_request_number(number: i32) -> Result<u64> {
         .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })
 }
 
-async fn connected_account(
+pub(crate) async fn connected_account(
     environment: &ProviderEnvironment,
     connection_id: &str,
 ) -> Result<String> {

@@ -743,22 +743,11 @@ impl RepositoryView {
         self.repository_pull_requests.repository()
     }
 
-    pub(crate) fn sync_pull_requests_from_hint(
-        &mut self,
-        repository: &ProviderRepository,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self
+    pub(crate) fn watch_sync_busy(&self, repository: &ProviderRepository) -> bool {
+        !self
             .repository_pull_requests
             .is_linked_to_remote(&repository.connection_id, &repository.remote_id)
-        {
-            return true;
-        }
-        if self.repository_pull_requests.hint_sync_pending() {
-            return false;
-        }
-        self.start_quiet_pull_request_sync(cx);
-        true
+            || self.repository_pull_requests.syncing()
     }
 
     pub(crate) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
@@ -768,7 +757,7 @@ impl RepositoryView {
         self.start_quiet_pull_request_sync(cx);
     }
 
-    fn start_quiet_pull_request_sync(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_quiet_pull_request_sync(&mut self, cx: &mut Context<Self>) {
         if let Some(repository) = self.repository_pull_requests.begin_periodic_sync() {
             self.sync_repository_pull_requests(
                 repository,

@@ -313,12 +313,19 @@ impl PullRequestSyncCoordinator {
         Ok(())
     }
 
-    pub fn refresh_open_reviews(self: &Arc<Self>, repository: &str) -> Result<usize, Error> {
+    pub fn refresh_open_reviews(
+        self: &Arc<Self>,
+        repositories: Option<&[store::RecordId]>,
+    ) -> Result<usize, Error> {
         let mut state = self.locked()?;
         let keys: Vec<_> = state
             .external_watches
             .keys()
-            .filter(|key| key.provider_repository_id == repository)
+            .filter(|key| {
+                repositories.is_none_or(|ids| {
+                    ids.iter().any(|id| id.as_str() == key.provider_repository_id)
+                })
+            })
             .cloned()
             .collect();
         let mut queued = 0;

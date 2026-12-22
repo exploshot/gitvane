@@ -24,6 +24,7 @@ const LEASE_CAPACITY: usize = 4;
 
 #[tokio::test]
 async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestResult {
+    let data = tempfile::tempdir()?;
     let initial = tempfile::tempdir()?;
     git2::Repository::init(initial.path())?;
     let dynamic = tempfile::tempdir()?;
@@ -41,7 +42,7 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::new(agents::LeaseService::new(LEASE_CAPACITY, Arc::new(agents::SystemLeaseClock))?),
-        std::env::temp_dir(),
+        data.path().to_path_buf(),
         vec![(
             ProtocolText::try_from("Initial".to_owned())?,
             Arc::new(scope.admit(initial.path())?),
@@ -108,6 +109,7 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
 
 #[tokio::test]
 async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() -> TestResult {
+    let data = tempfile::tempdir()?;
     let root = tempfile::tempdir()?;
     let repo = git2::Repository::init(root.path())?;
     let scope = Arc::new(RepositoryScope::default());
@@ -122,7 +124,7 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         scheduler.clone(),
         ReadServices::default(),
         Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock))?),
-        std::env::temp_dir(),
+        data.path().to_path_buf(),
         vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(root.path())?))],
     )?;
     let server = RemoteServer::new(

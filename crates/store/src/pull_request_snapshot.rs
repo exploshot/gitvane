@@ -9,7 +9,7 @@ use crate::engine::{
     PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES,
     PULL_REQUEST_SNAPSHOT_MANIFESTS, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
-use crate::pull_request_snapshot_bodies::retain_comments;
+use crate::pull_request_snapshot_bodies::invalidate_checks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotEvictionOutcome {
@@ -100,7 +100,7 @@ impl SqlStore {
                     record.value.clone()
                 }
                 _ => {
-                    retain_comments(snapshot, &mut writes, &key)?;
+                    invalidate_checks(snapshot, &mut writes, &key)?;
                     manifest.clone()
                 }
             };

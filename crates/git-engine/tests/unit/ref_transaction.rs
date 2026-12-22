@@ -228,3 +228,47 @@ fn bare_relative_hook_lookup_shares_execution_access_check() {
         .unwrap()
     );
 }
+
+#[test]
+fn checked_out_refusal_names_the_checkout_and_skips_a_bare_main_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let mut cases = 0;
+    for bare in [false, true] {
+        let main = base.join(if bare { "bare" } else { "main" });
+        let repo =
+            if bare { Repository::init_bare(&main) } else { Repository::init(&main) }.unwrap();
+        repo.set_head("refs/heads/trunk").unwrap();
+        let signature = Signature::now("test", "test@example.test").unwrap();
+        let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+        let oid = repo.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).unwrap();
+        repo.branch("linked", &repo.find_commit(oid).unwrap(), false).unwrap();
+        let checkout = base.join(format!("linked-{bare}"));
+        let reference = repo.find_reference("refs/heads/linked").unwrap();
+        repo.worktree(
+            "linked",
+            &checkout,
+            Some(git2::WorktreeAddOptions::new().reference(Some(&reference))),
+        )
+        .unwrap();
+        let refused = |name: &str| {
+            let branch = repo.find_branch(name, git2::BranchType::Local).unwrap();
+            match super::delete_branch(&repo, &branch, GitEnvironmentPolicy::ScrubInherited) {
+                Ok(()) => None,
+                Err(shared_errors::Error::WorktreeBranchCheckedOut {
+                    branch_name,
+                    worktree_path,
+                }) => {
+                    assert_eq!(branch_name, name);
+                    Some(std::path::PathBuf::from(worktree_path).canonicalize().unwrap())
+                }
+                Err(error) => panic!("{error:?}"),
+            }
+        };
+        assert_eq!(refused("linked"), Some(checkout));
+        assert_eq!(refused("trunk"), (!bare).then_some(main));
+        assert_eq!(repo.find_reference("refs/heads/trunk").is_ok(), !bare);
+        cases += 1;
+    }
+    assert_eq!(cases, 2);
+}

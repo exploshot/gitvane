@@ -89,6 +89,9 @@ fn assert_refused_as(
 fn staged_commit_updates_branch_and_head_tree_without_unstaged_content() {
     let fixture = BareRemoteFixture::new("commit-staged");
     let repo = &fixture.local;
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
     let parent = repo.head().unwrap().target().unwrap();
     stage(repo, LOCAL_CONTENT);
     let expected_tree = repo.index().unwrap().write_tree().unwrap();

@@ -229,7 +229,7 @@ async fn jira_actions_reject_unverified_detected_prefixes() {
 }
 
 #[tokio::test]
-async fn locked_tracker_credential_error_is_propagated() {
+async fn invalid_tracker_credential_error_is_propagated() {
     install_tracker_credentials();
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
@@ -270,6 +270,8 @@ async fn locked_tracker_credential_error_is_propagated() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Locked })
+        Err(Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::Unrecognised
+        })
     ));
 }

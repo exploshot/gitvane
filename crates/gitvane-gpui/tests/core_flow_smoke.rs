@@ -3,6 +3,7 @@ mod record_seed;
 use record_seed::SeedStore;
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,6 +20,8 @@ use gitvane_gpui::element_ids::{
     SCROLLBAR_OVERLAY_SELECTOR, SHORTCUTS_BODY_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
     pull_request_row_selector, review_fixed_row_id, shortcut_row_selector,
 };
+use gitvane_gpui::managed::ManagedBackend;
+use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     LocalPullRequestForm, OfflineMarks, PrDensity, PullRequestCardState, PullRequestFilter,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel,
@@ -26,10 +29,14 @@ use gitvane_gpui::model::{
 use gitvane_gpui::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
-use gitvane_gpui::shortcuts::{OpenShortcuts, Platform, ShortcutRegistry};
+use gitvane_gpui::runtime::RepositoryRuntime;
+use gitvane_gpui::shortcuts::{
+    OPEN_SHORTCUTS_ID, OpenShortcuts, Platform, ShortcutRegistry, capture_component_bindings,
+};
+use gitvane_gpui::views::AppShell;
 use gpui::{
-    Context, IntoElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px, size,
+    Context, IntoElement, KeyContext, Keystroke, Render, ScrollDelta, ScrollEvent, ScrollHandle,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use providers::transport::SpendCaller;
 use shared_types::outbox::{OutboxConflictReason, OutboxEnqueue, OutboxOperation, OutboxState};
@@ -41,6 +48,7 @@ use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxPage, PrInboxRow,
 };
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
+use shared_types::settings_schema::SettingScope;
 use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, MAX_PULL_REQUEST_PAGE_SIZE,
     PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
@@ -49,6 +57,7 @@ use store::{
     ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::runtime::Runtime;
+use workspace_runtime::settings_watch::SettingsEvent;
 
 use crate::idle_support;
 use crate::shell_support;
@@ -56,6 +65,9 @@ use crate::support;
 
 const EMPTY_TEXT: &str = "";
 
+const BACKSPACE_KEYSTROKE: &str = "backspace";
+const BACKSPACE_ACTION_SUFFIX: &str = "Backspace";
+const INPUT_KEY_CONTEXT: &str = "Input";
 const SHORT_WINDOW_WIDTH_PX: f32 = 900.0;
 const SHORT_WINDOW_HEIGHT_PX: f32 = 300.0;
 const WHEEL_STEP_PX: f32 = 400.0;
@@ -103,6 +115,98 @@ const GITLAB_API: &str = "https://gitlab.example.test:8443/gitlab/api/v4";
 const GITLAB_REPOSITORY: &str = "group/subgroup/project";
 const GITLAB_MERGE_REQUEST_URL: &str =
     "https://gitlab.example.test:8443/gitlab/group/subgroup/project/-/merge_requests/7";
+
+fn input_backspace_is_bound(window: &mut VisualTestContext) -> bool {
+    window.update(|_, cx| {
+        let stack = [KeyContext::parse(INPUT_KEY_CONTEXT).expect("input context")];
+        let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(
+            &[Keystroke::parse(BACKSPACE_KEYSTROKE).expect("keystroke")],
+            &stack,
+        );
+        bindings.iter().any(|binding| binding.action().name().ends_with(BACKSPACE_ACTION_SUFFIX))
+    })
+}
+
+fn repository_parts(
+    tokio: &Runtime,
+    store: Arc<SqlStore>,
+    data: &Path,
+) -> shell_support::RepositoryParts {
+    let environment =
+        ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh)
+            .expect("environment");
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        Arc::clone(&store),
+        Arc::clone(environment.provider()),
+        data.to_path_buf(),
+    );
+    let session = crate::support::open_session(tokio, Arc::clone(&store));
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
+    shell_support::RepositoryParts { runtime, store, backend }
+}
+
+fn assert_text_field_bindings_survive(
+    trigger: impl FnOnce(&gpui::Entity<AppShell>, &mut VisualTestContext, &SqlStore),
+) {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let parts = repository_parts(&tokio, Arc::clone(&store), data.path());
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let shell_support::ShellParts { shell, dashboard: _dashboard, messages, cx: window } =
+        shell_support::mount_shell(
+            &mut cx,
+            idle_support::idle_runtime(&tokio),
+            Rc::new(|_| {}),
+            Some(parts),
+        );
+    window.update(|_, cx| capture_component_bindings(cx));
+    assert!(input_backspace_is_bound(window));
+    let settings =
+        workspace_runtime::operational_settings::update_app_settings(&store, |settings| {
+            settings.keyboard.bindings.insert(OPEN_SHORTCUTS_ID.to_owned(), "Mod+KeyR".to_owned());
+            Ok(())
+        })
+        .expect("saved keyboard binding");
+    let expected = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard)
+        .expect("registry")
+        .chord_label(OPEN_SHORTCUTS_ID);
+    let chord = |window: &mut VisualTestContext| {
+        window.update(|_, cx| cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID))
+    };
+    assert_ne!(chord(window), expected);
+    let errors = |window: &mut VisualTestContext| {
+        window.update(|_, cx| {
+            messages
+                .read(cx)
+                .entries()
+                .iter()
+                .filter(|entry| entry.severity == MessageSeverity::Error)
+                .map(|entry| (entry.summary.clone(), entry.detail.clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = errors(window);
+    trigger(&shell, window, &store);
+    support::redraw(window);
+    assert_eq!(errors(window), before);
+    assert_eq!(chord(window), expected);
+    assert!(input_backspace_is_bound(window));
+}
+
+#[test]
+fn applied_settings_through_the_app_shell_keep_the_text_field_key_bindings() {
+    assert_text_field_bindings_survive(|shell, window, _| {
+        let settings = shell
+            .read_with(&*window, |shell, _| shell.settings_view().cloned())
+            .expect("settings view");
+        settings.update(window, |view, cx| {
+            view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
+        });
+    });
+}
 
 fn is_inside(
     window: &mut VisualTestContext,

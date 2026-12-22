@@ -26,7 +26,6 @@ const RELEASE_TTL: Duration = Duration::from_secs(20);
 const RELEASE_HEARTBEAT: Duration = Duration::from_secs(10);
 const OBSERVATION_DEADLINE: Duration = Duration::from_secs(5);
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(20);
-const LOCK_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
 const LOCK_TEST_PATH: &str = "GITVANE_ADVISORY_LOCK_TEST_PATH";
 const LOCK_READY: &str = "GITVANE_ADVISORY_LOCK_READY";
 
@@ -314,15 +313,16 @@ async fn advisory_lock_timeout_bounds_refresh_and_release() {
     let handle = service
         .register_worktree(Arc::new(Authority::new(worktree, common, advisory.clone())))
         .unwrap();
-    let (release, released) = mpsc::channel();
     let worker = start_owned_worker(
         Arc::clone(&service),
         handle,
         OWNER,
         TASK,
-        WorkerTiming { ttl: TTL, heartbeat_interval: HEARTBEAT },
-        move |_| {
-            released.recv().unwrap();
+        WorkerTiming { ttl: RELEASE_TTL, heartbeat_interval: HEARTBEAT },
+        |context| {
+            while context.checkpoint().is_ok() {
+                std::thread::sleep(OBSERVATION_INTERVAL);
+            }
             Ok(())
         },
     )
@@ -345,9 +345,7 @@ async fn advisory_lock_timeout_bounds_refresh_and_release() {
             break;
         }
     }
-    tokio::time::sleep(HEARTBEAT * 3).await;
-    release.send(()).unwrap();
-    let result = tokio::time::timeout(LOCK_OBSERVATION_TIMEOUT, worker.wait()).await.unwrap();
+    let result = worker.wait().await;
     assert!(target.is_file());
     holder.stdin.as_mut().unwrap().write_all(b"x").unwrap();
     assert!(holder.wait().unwrap().success());

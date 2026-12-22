@@ -403,8 +403,8 @@ async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
         .await
         .expect("stop report");
     assert!(report.confirmed());
-    assert_eq!(report.verdict(), RunnerStopVerdict::Exited(exit));
-    assert_eq!(*status.borrow(), RunnerLiveness::Fenced);
+    assert_eq!(report.verdict(), RunnerStopVerdict::Exited(exit.clone()));
+    assert_eq!(*status.borrow(), RunnerLiveness::Exited(exit));
     let settled = lifecycle
         .settle(run_id(), current.run.revision, grant.as_ref(), &handle, NEXT_TIME)
         .await

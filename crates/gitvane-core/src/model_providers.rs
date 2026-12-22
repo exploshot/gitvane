@@ -48,6 +48,7 @@ const LOGIN_BROWSER_MESSAGE_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGIN_BROWSER_URL_MAX_BYTES: usize = 8_192;
 const LOGIN_BROWSER_SOCKET_ENV: &str = "GITVANE_BROWSER_SOCKET";
 const LOGIN_BROWSER_SOCKET_NAME: &str = "s";
+const LOGIN_BROWSER_DIRECTORY_MODE: u32 = 0o700;
 const LOGIN_BROWSER_SOCKET_MAX_BYTES: usize = 103;
 const LOGIN_HOSTS: [&str; 6] = [
     "claude.ai",
@@ -715,7 +716,10 @@ pub struct LoginBrowserHandoff {
 
 impl LoginBrowserHandoff {
     pub async fn new(directory_root: &Path) -> Result<Self> {
-        let directory = tempfile::tempdir_in(directory_root).map_err(|_| login_error())?;
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(LOGIN_BROWSER_DIRECTORY_MODE))
+            .tempdir_in(directory_root)
+            .map_err(|_| login_error())?;
         let socket = directory.path().join(LOGIN_BROWSER_SOCKET_NAME);
         if socket.as_os_str().as_bytes().len() > LOGIN_BROWSER_SOCKET_MAX_BYTES {
             return Err(Error::ModelProviderLoginSocketPathTooLong);

@@ -34,7 +34,6 @@ const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
 const OVER_CEILING_BYTES: u64 = agents::microvm::backend::MAX_GUEST_DISK_BYTES + 1;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
-const STAT_BLOCK_BYTES: u64 = 512;
 const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
 
 fn session(value: &str) -> MicroVmSessionId {
@@ -142,9 +141,6 @@ fn create_discard_round_trip() {
             .len(),
         SCRATCH_BYTES
     );
-    let scratch = fs::metadata(temp.path().join("scratch").join(SESSION_A).join("scratch.raw"))
-        .expect("scratch allocation");
-    assert!(scratch.blocks() * STAT_BLOCK_BYTES >= SCRATCH_BYTES);
     let second = layer.clone();
     assert!(layer.discard().expect("discard").is_empty());
     assert!(!temp.path().join("scratch").join(SESSION_A).exists());

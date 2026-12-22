@@ -56,13 +56,7 @@ pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
             if remote || retry == Some(HistoryIndexRetry::ReferencesChanged) {
                 tokio::time::sleep(INDEX_RETRY_INTERVAL).await;
             } else if let Some(receiver) = progress.as_mut() {
-                loop {
-                    receiver.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)?;
-                    let changed = receiver.borrow_and_update();
-                    if retry.is_some() || changed.as_deref().map(Path::new) == Some(path) {
-                        break;
-                    }
-                }
+                receiver.changed().await.map_err(|_| Error::HistoryIndexServiceStopped)?;
                 tokio::time::sleep_until(next_read).await;
                 receiver.borrow_and_update();
             } else {

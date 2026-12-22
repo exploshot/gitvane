@@ -1662,10 +1662,7 @@ impl HistoryIndexService {
         provider_kind: Option<shared_types::provider::ProviderKind>,
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<shared_types::repository_insights::OwnershipGaps> {
-        let hotspots = match self
-            .start_history_attempt(repo.to_owned(), None, admission.clone(), false)
-            .and_then(|status| self.file_hotspots(admission, &status.snapshot, since, checkpoint))
-        {
+        let hotspots = match self.current_file_hotspots(repo, admission, since, checkpoint) {
             Ok(hotspots) => hotspots,
             Err(error) if error.is_repository_unavailable() => {
                 return Ok(

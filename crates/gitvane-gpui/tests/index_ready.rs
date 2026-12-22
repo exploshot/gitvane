@@ -8,6 +8,7 @@ use gitvane_gpui::runtime::index_ready::{
     INDEX_READ_INTERVAL, INDEX_RETRY_INTERVAL, INDEX_WAIT_LIMIT, read_indexed, subscribed,
 };
 use shared_errors::Error;
+use shared_types::repository_insights::OwnershipGaps;
 use tokio::sync::watch;
 
 const REPOSITORY: &str = "/own";
@@ -33,9 +34,6 @@ async fn progress_wait_delivers_once_and_drops_its_subscription() {
     assert!(work.as_mut().poll(&mut cx).is_pending());
     assert_eq!(reads.get(), 1);
     progress.send_replace(Some(OTHER_REPOSITORY.to_owned()));
-    assert!(work.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(reads.get(), 1);
-    progress.send_replace(Some(REPOSITORY.to_owned()));
     assert!(work.as_mut().poll(&mut cx).is_pending());
     assert_eq!(reads.get(), 1);
     tokio::time::advance(INDEX_READ_INTERVAL).await;
@@ -173,15 +171,16 @@ async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
         Path::new(REMOTE_REPOSITORY),
         || {
             reads.set(reads.get() + 1);
-            ready(Err::<bool, _>(Error::HistoryIndexRetry {
-                reason: shared_errors::HistoryIndexRetry::WorkersBusy,
-            }))
+            ready(Ok(OwnershipGaps::IndexBuilding))
         },
-        |ready| !ready,
+        |gaps| matches!(gaps, OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced),
         |_| Ok(()),
     )
     .await;
-    assert!(matches!(outcome, Err(Error::HistoryIndexTimeout)));
+    assert_eq!(
+        outcome.expect("retain waiting ownership at deadline"),
+        OwnershipGaps::IndexBuilding
+    );
     assert!(reads.get() > 1);
     assert!(reads.get() <= INDEX_WAIT_LIMIT.as_secs() + 1);
     assert_eq!(started.elapsed(), INDEX_WAIT_LIMIT);
@@ -191,22 +190,28 @@ async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
 async fn remote_wait_with_receiver_retries_and_completes_without_events() {
     let (_progress, receiver) = watch::channel(None);
     let reads = Cell::new(0);
-    let mut work = pin!(read_indexed(
+    let started = tokio::time::Instant::now();
+    let outcome = read_indexed(
         Some(receiver),
         Path::new(REMOTE_REPOSITORY),
         || {
             reads.set(reads.get() + 1);
-            ready(Ok(reads.get() > 1))
+            let gaps = match reads.get() {
+                1 => OwnershipGaps::SnapshotReplaced,
+                2 => OwnershipGaps::IndexBuilding,
+                _ => OwnershipGaps::Unavailable { reason: "finished".to_owned() },
+            };
+            let wire = serde_json::to_vec(&gaps).expect("serialize remote ownership");
+            ready(Ok(serde_json::from_slice::<OwnershipGaps>(&wire).expect("remote result")))
         },
-        |complete| !complete,
+        |gaps| matches!(gaps, OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced),
         |_| Ok(()),
-    ));
-    let mut cx = Context::from_waker(Waker::noop());
-    assert!(work.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(reads.get(), 1);
-    tokio::time::advance(INDEX_RETRY_INTERVAL).await;
-    assert!(matches!(work.as_mut().poll(&mut cx), Poll::Ready(Ok(true))));
-    assert_eq!(reads.get(), 2);
+    )
+    .await
+    .expect("remote ownership completes");
+    assert_eq!(outcome, OwnershipGaps::Unavailable { reason: "finished".to_owned() });
+    assert_eq!(reads.get(), 3);
+    assert_eq!(started.elapsed(), INDEX_RETRY_INTERVAL * 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -235,9 +240,11 @@ async fn local_wait_has_no_deadline_or_periodic_reads() {
 
 #[tokio::test(start_paused = true)]
 async fn refused_admission_with_receiver_retries_on_other_repository_progress() {
-    for reason in [
-        shared_errors::HistoryIndexRetry::CapacityFull,
-        shared_errors::HistoryIndexRetry::WorkersBusy,
+    for refused in [
+        Err(Error::HistoryIndexRetry { reason: shared_errors::HistoryIndexRetry::CapacityFull }),
+        Err(Error::HistoryIndexRetry { reason: shared_errors::HistoryIndexRetry::WorkersBusy }),
+        Ok(OwnershipGaps::IndexBuilding),
+        Ok(OwnershipGaps::SnapshotReplaced),
     ] {
         let (progress, receiver) = watch::channel(None);
         let reads = Cell::new(0);
@@ -248,12 +255,12 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
             || {
                 reads.set(reads.get() + 1);
                 ready(if available.get() {
-                    Ok(true)
+                    Ok(OwnershipGaps::Unavailable { reason: "finished".to_owned() })
                 } else {
-                    Err(Error::HistoryIndexRetry { reason })
+                    refused.clone()
                 })
             },
-            |complete| !complete,
+            |gaps| matches!(gaps, OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced),
             |_| Ok(()),
         ));
         let mut cx = Context::from_waker(Waker::noop());
@@ -263,7 +270,10 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
         assert_eq!(reads.get(), 1);
         available.set(true);
         progress.send_replace(Some(OTHER_REPOSITORY.to_owned()));
-        assert!(matches!(work.as_mut().poll(&mut cx), Poll::Ready(Ok(true))));
+        assert!(matches!(
+            work.as_mut().poll(&mut cx),
+            Poll::Ready(Ok(OwnershipGaps::Unavailable { .. }))
+        ));
         assert_eq!(reads.get(), 2);
     }
 }

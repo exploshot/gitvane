@@ -69,7 +69,7 @@ impl Display {
 
 impl Drop for Display {
     fn drop(&mut self) {
-        unsafe { sys::g_object_unref(self.raw as sys::gpointer) };
+        unsafe { sys::g_object_unref(self.raw as sys::GPointer) };
     }
 }
 
@@ -112,7 +112,7 @@ struct RenderedState {
 unsafe extern "C" fn on_buffer_rendered(
     _view: *mut sys::WPEView,
     buffer: *mut sys::WPEBuffer,
-    user_data: sys::gpointer,
+    user_data: sys::GPointer,
 ) {
     if user_data.is_null() {
         return;
@@ -156,7 +156,7 @@ unsafe fn buffer_stride(
     let rows =
         usize::try_from(height).map_err(|_| Error::InvalidArgument("wpe_buffer_get_height"))?;
     let is_shm = unsafe {
-        sys::g_type_check_instance_is_a(buffer as sys::gpointer, sys::wpe_buffer_shm_get_type())
+        sys::g_type_check_instance_is_a(buffer as sys::GPointer, sys::wpe_buffer_shm_get_type())
     };
     let stride = if is_shm == sys::FALSE {
         size.checked_div(rows).ok_or(Error::InvalidArgument("wpe_buffer_get_height"))?
@@ -186,12 +186,12 @@ unsafe fn import_pixels(
     if bytes.is_null() {
         return Err(Error::NullPointer("wpe_buffer_import_to_pixels"));
     }
-    let mut size: sys::gsize = 0;
+    let mut size: sys::GSize = 0;
     let data = unsafe { sys::g_bytes_get_data(bytes, &mut size) };
     if data.is_null() || size == 0 {
         return Err(Error::Rejected("g_bytes_get_data"));
     }
-    if size > (isize::MAX as sys::gsize) {
+    if size > (isize::MAX as sys::GSize) {
         return Err(Error::Rejected("g_bytes_get_data"));
     }
     let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size) }.to_vec();
@@ -201,7 +201,7 @@ unsafe fn import_pixels(
 
 unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Result<Option<DmaBufFrame>, Error> {
     let is_dma_buf = unsafe {
-        sys::g_type_check_instance_is_a(buffer as sys::gpointer, sys::wpe_buffer_dma_buf_get_type())
+        sys::g_type_check_instance_is_a(buffer as sys::GPointer, sys::wpe_buffer_dma_buf_get_type())
     };
     if is_dma_buf == sys::FALSE {
         return Ok(None);
@@ -229,7 +229,7 @@ unsafe fn dma_buf_frame(buffer: *mut sys::WPEBuffer) -> Result<Option<DmaBufFram
 pub struct View {
     web_view: *mut sys::WebKitWebView,
     view: *mut sys::WPEView,
-    handler_id: sys::gulong,
+    handler_id: sys::GUlong,
     state: Box<RenderedState>,
 }
 
@@ -240,7 +240,7 @@ impl View {
             sys::g_object_new(
                 sys::webkit_web_view_get_type(),
                 PROPERTY_DISPLAY.as_ptr() as *const c_char,
-                display.raw as sys::gpointer,
+                display.raw as sys::GPointer,
                 ptr::null::<c_char>(),
             ) as *mut sys::WebKitWebView
         };
@@ -249,19 +249,19 @@ impl View {
         }
         let view = unsafe { sys::webkit_web_view_get_wpe_view(web_view) };
         if view.is_null() {
-            unsafe { sys::g_object_unref(web_view as sys::gpointer) };
+            unsafe { sys::g_object_unref(web_view as sys::GPointer) };
             return Err(Error::NullPointer("webkit_web_view_get_wpe_view"));
         }
         let state = Box::new(RenderedState { outcome: RefCell::new(None) });
-        let user_data = (&*state) as *const RenderedState as sys::gpointer;
-        let callback: unsafe extern "C" fn(*mut sys::WPEView, *mut sys::WPEBuffer, sys::gpointer) =
+        let user_data = (&*state) as *const RenderedState as sys::GPointer;
+        let callback: unsafe extern "C" fn(*mut sys::WPEView, *mut sys::WPEBuffer, sys::GPointer) =
             on_buffer_rendered;
         let handler_id = unsafe {
             sys::g_signal_connect_data(
-                view as sys::gpointer,
+                view as sys::GPointer,
                 SIGNAL_BUFFER_RENDERED.as_ptr() as *const c_char,
                 Some(std::mem::transmute::<
-                    unsafe extern "C" fn(*mut sys::WPEView, *mut sys::WPEBuffer, sys::gpointer),
+                    unsafe extern "C" fn(*mut sys::WPEView, *mut sys::WPEBuffer, sys::GPointer),
                     unsafe extern "C" fn(),
                 >(callback)),
                 user_data,
@@ -270,7 +270,7 @@ impl View {
             )
         };
         if handler_id == 0 {
-            unsafe { sys::g_object_unref(web_view as sys::gpointer) };
+            unsafe { sys::g_object_unref(web_view as sys::GPointer) };
             return Err(Error::NullPointer("g_signal_connect_data"));
         }
         Ok(Self { web_view, view, handler_id, state })
@@ -437,8 +437,8 @@ impl View {
 impl Drop for View {
     fn drop(&mut self) {
         unsafe {
-            sys::g_signal_handler_disconnect(self.view as sys::gpointer, self.handler_id);
-            sys::g_object_unref(self.web_view as sys::gpointer);
+            sys::g_signal_handler_disconnect(self.view as sys::GPointer, self.handler_id);
+            sys::g_object_unref(self.web_view as sys::GPointer);
         }
     }
 }

@@ -6,7 +6,7 @@ use gitvane_gpui::element_ids::{
 use gpui::TestAppContext;
 use tokio::runtime::Runtime;
 
-use crate::{git_fixture, repository_mount, support};
+use crate::{click_support, git_fixture, repository_mount, support};
 
 const ASSET_PATH: &str = "Content/MyMesh.uasset";
 const OBJECT_VERSION: i32 = 522;
@@ -161,7 +161,7 @@ fn a_changed_uasset_shows_its_thumbnail_and_table_in_the_diff() {
     repository_mount::wait_until(window, "the commit row never rendered", |window| {
         support::bounds(window, commit_row_selector(&head)).is_some()
     });
-    view.update(window, |view, cx| view.select(&head, cx));
+    click_support::click(window, commit_row_selector(&head));
     repository_mount::wait_until(window, "uasset diff never loaded", |window| {
         view.read_with(&*window, |view, _| view.diff_paths().iter().any(|path| path == ASSET_PATH))
     });

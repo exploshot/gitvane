@@ -1,24 +1,23 @@
-#![allow(non_camel_case_types, non_snake_case)]
 // Hand-transcribed from the wpewebkit-2.52.6 headers, see NGG-4180.
 
 use std::os::raw::{c_char, c_int, c_ulong, c_void};
 
-pub type gboolean = c_int;
-pub type gint = c_int;
-pub type guint = u32;
-pub type guint32 = u32;
-pub type guint64 = u64;
-pub type gdouble = f64;
-pub type gsize = usize;
-pub type gulong = c_ulong;
-pub type GQuark = guint32;
-pub type GType = gsize;
-pub type gpointer = *mut c_void;
-pub type gconstpointer = *const c_void;
+pub type GBoolean = c_int;
+pub type GInt = c_int;
+pub type GUint = u32;
+pub type GUint32 = u32;
+pub type GUint64 = u64;
+pub type GDouble = f64;
+pub type GSize = usize;
+pub type GUlong = c_ulong;
+pub type GQuark = GUint32;
+pub type GType = GSize;
+pub type GPointer = *mut c_void;
+pub type GConstPointer = *const c_void;
 
 pub const G_CONNECT_DEFAULT: c_int = 0;
-pub const TRUE: gboolean = 1;
-pub const FALSE: gboolean = 0;
+pub const TRUE: GBoolean = 1;
+pub const FALSE: GBoolean = 0;
 
 #[repr(C)]
 pub struct WPEDisplay {
@@ -62,7 +61,7 @@ pub struct GClosure {
 #[repr(C)]
 pub struct GError {
     pub domain: GQuark,
-    pub code: gint,
+    pub code: GInt,
     pub message: *mut c_char,
 }
 
@@ -85,30 +84,30 @@ pub enum WPEInputSource {
     Keyboard = 2,
 }
 
-pub type WPEModifiers = guint32;
+pub type WPEModifiers = GUint32;
 pub const WPE_MODIFIER_NONE: WPEModifiers = 0;
 
 pub type GCallback = Option<unsafe extern "C" fn()>;
-pub type GClosureNotify = Option<unsafe extern "C" fn(data: gpointer, closure: *mut GClosure)>;
+pub type GClosureNotify = Option<unsafe extern "C" fn(data: GPointer, closure: *mut GClosure)>;
 
 unsafe extern "C" {
     // glib-2.0 / gobject-2.0
-    pub fn g_object_unref(object: gpointer);
-    pub fn g_object_new(object_type: GType, first_property_name: *const c_char, ...) -> gpointer;
+    pub fn g_object_unref(object: GPointer);
+    pub fn g_object_new(object_type: GType, first_property_name: *const c_char, ...) -> GPointer;
     pub fn g_signal_connect_data(
-        instance: gpointer,
+        instance: GPointer,
         detailed_signal: *const c_char,
         c_handler: GCallback,
-        data: gpointer,
+        data: GPointer,
         destroy_data: GClosureNotify,
         connect_flags: c_int,
-    ) -> gulong;
-    pub fn g_signal_handler_disconnect(instance: gpointer, handler_id: gulong);
+    ) -> GUlong;
+    pub fn g_signal_handler_disconnect(instance: GPointer, handler_id: GUlong);
     pub fn g_main_context_default() -> *mut GMainContext;
-    pub fn g_main_context_iteration(context: *mut GMainContext, may_block: gboolean) -> gboolean;
-    pub fn g_bytes_get_data(bytes: *mut GBytes, size: *mut gsize) -> gconstpointer;
+    pub fn g_main_context_iteration(context: *mut GMainContext, may_block: GBoolean) -> GBoolean;
+    pub fn g_bytes_get_data(bytes: *mut GBytes, size: *mut GSize) -> GConstPointer;
     pub fn g_error_free(error: *mut GError);
-    pub fn g_type_check_instance_is_a(instance: gpointer, iface_type: GType) -> gboolean;
+    pub fn g_type_check_instance_is_a(instance: GPointer, iface_type: GType) -> GBoolean;
 
     // wpe-platform-headless-2.0: Source/WebKit/WPEPlatform/wpe/headless/WPEDisplayHeadless.h
     pub fn wpe_display_headless_new() -> *mut WPEDisplay;
@@ -119,7 +118,7 @@ unsafe extern "C" {
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEToplevel.h
     pub fn wpe_toplevel_resize(toplevel: *mut WPEToplevel, width: c_int, height: c_int)
-    -> gboolean;
+    -> GBoolean;
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEEvent.h
     pub fn wpe_event_unref(event: *mut WPEEvent);
@@ -127,44 +126,44 @@ unsafe extern "C" {
         event_type: WPEEventType,
         view: *mut WPEView,
         source: WPEInputSource,
-        time: guint32,
+        time: GUint32,
         modifiers: WPEModifiers,
-        x: gdouble,
-        y: gdouble,
-        delta_x: gdouble,
-        delta_y: gdouble,
+        x: GDouble,
+        y: GDouble,
+        delta_x: GDouble,
+        delta_y: GDouble,
     ) -> *mut WPEEvent;
     pub fn wpe_event_pointer_button_new(
         event_type: WPEEventType,
         view: *mut WPEView,
         source: WPEInputSource,
-        time: guint32,
+        time: GUint32,
         modifiers: WPEModifiers,
-        button: guint,
-        x: gdouble,
-        y: gdouble,
-        press_count: guint,
+        button: GUint,
+        x: GDouble,
+        y: GDouble,
+        press_count: GUint,
     ) -> *mut WPEEvent;
     pub fn wpe_event_scroll_new(
         view: *mut WPEView,
         source: WPEInputSource,
-        time: guint32,
+        time: GUint32,
         modifiers: WPEModifiers,
-        delta_x: gdouble,
-        delta_y: gdouble,
-        precise_deltas: gboolean,
-        is_stop: gboolean,
-        x: gdouble,
-        y: gdouble,
+        delta_x: GDouble,
+        delta_y: GDouble,
+        precise_deltas: GBoolean,
+        is_stop: GBoolean,
+        x: GDouble,
+        y: GDouble,
     ) -> *mut WPEEvent;
     pub fn wpe_event_keyboard_new(
         event_type: WPEEventType,
         view: *mut WPEView,
         source: WPEInputSource,
-        time: guint32,
+        time: GUint32,
         modifiers: WPEModifiers,
-        keycode: guint,
-        keyval: guint,
+        keycode: GUint,
+        keyval: GUint,
     ) -> *mut WPEEvent;
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEBuffer.h
@@ -177,16 +176,16 @@ unsafe extern "C" {
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEBufferDMABuf.h
     pub fn wpe_buffer_dma_buf_get_type() -> GType;
-    pub fn wpe_buffer_dma_buf_get_format(buffer: *mut WPEBuffer) -> guint32;
-    pub fn wpe_buffer_dma_buf_get_n_planes(buffer: *mut WPEBuffer) -> guint32;
-    pub fn wpe_buffer_dma_buf_get_fd(buffer: *mut WPEBuffer, plane: guint32) -> c_int;
-    pub fn wpe_buffer_dma_buf_get_offset(buffer: *mut WPEBuffer, plane: guint32) -> guint32;
-    pub fn wpe_buffer_dma_buf_get_stride(buffer: *mut WPEBuffer, plane: guint32) -> guint32;
-    pub fn wpe_buffer_dma_buf_get_modifier(buffer: *mut WPEBuffer) -> guint64;
+    pub fn wpe_buffer_dma_buf_get_format(buffer: *mut WPEBuffer) -> GUint32;
+    pub fn wpe_buffer_dma_buf_get_n_planes(buffer: *mut WPEBuffer) -> GUint32;
+    pub fn wpe_buffer_dma_buf_get_fd(buffer: *mut WPEBuffer, plane: GUint32) -> c_int;
+    pub fn wpe_buffer_dma_buf_get_offset(buffer: *mut WPEBuffer, plane: GUint32) -> GUint32;
+    pub fn wpe_buffer_dma_buf_get_stride(buffer: *mut WPEBuffer, plane: GUint32) -> GUint32;
+    pub fn wpe_buffer_dma_buf_get_modifier(buffer: *mut WPEBuffer) -> GUint64;
 
     // wpe-platform-2.0: Source/WebKit/WPEPlatform/wpe/WPEBufferSHM.h
     pub fn wpe_buffer_shm_get_type() -> GType;
-    pub fn wpe_buffer_shm_get_stride(buffer: *mut WPEBuffer) -> guint;
+    pub fn wpe_buffer_shm_get_stride(buffer: *mut WPEBuffer) -> GUint;
 
     // wpe-webkit-2.0: Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
     pub fn webkit_web_view_get_type() -> GType;

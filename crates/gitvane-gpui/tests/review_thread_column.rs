@@ -12,7 +12,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::organisms::{ReviewSide, review_side_pane};
 use gitvane_gpui::theme;
 use gpui::prelude::*;
-use gpui::{Context, ListAlignment, ListState, TestAppContext, Window, div, px};
+use gpui::{App, Context, ListAlignment, ListState, TestAppContext, Window, div, px};
 use shared_types::DiffSide;
 
 const LONG_REVIEW: usize = 200;
@@ -98,7 +98,7 @@ impl Render for ThreadsHost {
             theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,
             &side,
             div().into_any_element(),
-            &(Rc::new(|_, _| {}) as _),
+            &(Rc::new(|_, _: &mut App| {}) as _),
         ))
     }
 }

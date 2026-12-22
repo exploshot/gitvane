@@ -381,7 +381,9 @@ impl ManagedBackend {
         let root = model_providers::model_provider_profile_root(&self.data_dir);
         let logins = Arc::clone(&self.logins);
         run_on(&self.handle, async move {
-            let status = model_providers::begin_login(store, &root, tool, existing).await?;
+            let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
+            let status =
+                model_providers::begin_login(store, &root, tool, existing, &helper).await?;
             logins.settle(Some(tool), &status)?;
             Ok(status)
         })

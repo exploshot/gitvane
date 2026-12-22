@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
-use std::cell::Cell;
+use rustix::fs::{FileType, fstat};
+use rustix::io::FdFlags;
+use shared_errors::Error;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::fd::{AsRawFd, BorrowedFd};
@@ -8,10 +10,6 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-
-use rustix::fs::{FileType, fstat};
-use rustix::io::FdFlags;
-use shared_errors::Error;
 use store::{OWNED_REMOTE_DATA_DIRECTORY, OWNED_REMOTE_DATA_LOCK_FILE, OwnedRemoteData};
 
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
@@ -127,35 +125,6 @@ fn published_launch_data_survives_the_next_claim() {
 }
 
 #[test]
-fn release_before_publication_removes_the_directory_it_created() {
-    let (_temporary, base) = private_base();
-    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
-    let created = OwnedRemoteData::claim(&base).unwrap();
-    fs::write(data.join(FAILED_SENTINEL), b"residue").unwrap();
-    assert_eq!(names(&data).len(), 2);
-    created.release().unwrap();
-    assert!(!data.exists());
-    assert!(base.is_dir());
-}
-
-#[test]
-fn release_before_publication_keeps_staged_content_in_an_existing_directory() {
-    let (_temporary, base) = private_base();
-    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
-    fs::create_dir(&data).unwrap();
-    fs::set_permissions(&data, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
-    fs::create_dir(data.join(STAGED_GUEST)).unwrap();
-    fs::write(data.join(STAGED_GUEST).join(STAGED_MANIFEST), b"staged").unwrap();
-    let claimed = OwnedRemoteData::claim(&base).unwrap();
-    fs::write(data.join(FAILED_SENTINEL), b"residue").unwrap();
-    assert_eq!(names(&data).len(), 3);
-    claimed.release().unwrap();
-    let remaining = names(&data);
-    assert_eq!(remaining.len(), 1);
-    assert!(remaining.contains(STAGED_GUEST));
-}
-
-#[test]
 fn shared_or_foreign_mode_directory_is_refused() {
     let (_temporary, base) = private_base();
     let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
@@ -202,21 +171,6 @@ fn live_runtime_child_holding_the_inherited_lock_refuses_reclaim_and_deletes_not
 }
 
 #[test]
-fn claim_creates_the_lock_file_on_a_profile_that_predates_it() {
-    let (_temporary, base) = private_base();
-    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
-    fs::create_dir(&data).unwrap();
-    fs::set_permissions(&data, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
-    fs::write(data.join(STAGED_RESOURCE), b"staging").unwrap();
-    assert!(!data.join(OWNED_REMOTE_DATA_LOCK_FILE).exists());
-    let claimed = OwnedRemoteData::claim(&base).unwrap();
-    assert!(fs::symlink_metadata(data.join(OWNED_REMOTE_DATA_LOCK_FILE)).unwrap().is_file());
-    claimed.release().unwrap();
-    assert!(data.join(OWNED_REMOTE_DATA_LOCK_FILE).is_file());
-    assert_eq!(names(&data).len(), 1);
-}
-
-#[test]
 fn a_symlinked_lock_file_is_refused() {
     let (_temporary, base) = private_base();
     let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
@@ -226,42 +180,4 @@ fn a_symlinked_lock_file_is_refused() {
     symlink(base.join(OUTSIDE_FILE), data.join(OWNED_REMOTE_DATA_LOCK_FILE)).unwrap();
     assert!(matches!(OwnedRemoteData::claim(&base), Err(Error::Store { .. })));
     assert_eq!(fs::read(base.join(OUTSIDE_FILE)).unwrap(), b"outside");
-}
-
-#[test]
-fn a_claim_whose_directory_is_removed_between_create_and_open_retries_once() {
-    let (_temporary, base) = private_base();
-    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
-    let windows = Cell::new(0_usize);
-    let removed = Cell::new(0_usize);
-    let claimed = OwnedRemoteData::claim_with_race_window(&base, || {
-        windows.set(windows.get() + 1);
-        if windows.get() == 1 {
-            fs::remove_dir(&data).unwrap();
-            removed.set(removed.get() + 1);
-        }
-    })
-    .unwrap();
-    assert_eq!(removed.get(), 1);
-    assert_eq!(windows.get(), removed.get() + 1);
-    assert!(data.is_dir());
-    claimed.release().unwrap();
-    assert!(!data.exists());
-}
-
-#[test]
-fn a_claim_whose_directory_keeps_vanishing_is_the_retryable_busy_error() {
-    let (_temporary, base) = private_base();
-    let data = base.join(OWNED_REMOTE_DATA_DIRECTORY);
-    let windows = Cell::new(0_usize);
-    let removed = Cell::new(0_usize);
-    let refused = OwnedRemoteData::claim_with_race_window(&base, || {
-        windows.set(windows.get() + 1);
-        fs::remove_dir(&data).unwrap();
-        removed.set(removed.get() + 1);
-    });
-    assert!(matches!(refused, Err(Error::OwnedRemoteDataBusy)));
-    assert!(removed.get() > 0);
-    assert_eq!(windows.get(), removed.get());
-    assert!(!data.exists());
 }

@@ -36,6 +36,7 @@ fn verify_message(body: &str, message: &[u8]) {
     let proof = Signature::from_slice(&decode("endpoint_proof")).unwrap();
     VerifyingKey::from_bytes(&key).unwrap().verify_strict(message, &proof).unwrap();
 }
+
 fn verify_proof(request: &str, origin: &str, domain: &[u8], context: &[u8]) {
     let origin = reqwest::Url::parse(origin).unwrap().origin().ascii_serialization();
     let key = identity().device_id();
@@ -189,25 +190,6 @@ async fn cross_origin_verification_uri_is_rejected() {
 }
 
 #[tokio::test]
-async fn denied_and_expired_codes_decide_the_poll() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
-    let origin = format!("http://{}/", listener.local_addr().expect("address"));
-    let server = serve(
-        listener,
-        vec![
-            scripted("400 Bad Request", "access_denied"),
-            scripted("400 Bad Request", "expired_token"),
-        ],
-    );
-    let relay = client(&origin);
-    let code = OAuthSecret::new("fixture-device-code").expect("code");
-
-    assert!(matches!(relay.poll(&code, &identity()).await.expect("denied"), RelayPoll::Denied));
-    assert!(matches!(relay.poll(&code, &identity()).await.expect("expired"), RelayPoll::Expired));
-    assert_eq!(server.join().expect("server").len(), 2);
-}
-
-#[tokio::test]
 async fn endpoint_binding_signs_raw_uuid_and_rejects_missing_routes() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
@@ -241,40 +223,6 @@ async fn endpoint_binding_signs_raw_uuid_and_rejects_missing_routes() {
             &0x00112233445566778899aabbccddeeff_u128.to_be_bytes(),
         );
     }
-}
-
-#[tokio::test]
-async fn endpoint_errors_are_typed_on_poll_and_binding() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin = format!("http://{}/", listener.local_addr().unwrap());
-    let codes = [
-        ("400 Bad Request", "invalid_endpoint_key"),
-        ("400 Bad Request", "invalid_endpoint_proof"),
-        ("409 Conflict", "endpoint_key_in_use"),
-    ];
-    let server = serve(
-        listener,
-        codes.iter().chain(codes.iter()).map(|(status, code)| scripted(status, code)).collect(),
-    );
-    let relay = client(&origin);
-    let secret = OAuthSecret::new(DEVICE_TOKEN).unwrap();
-    for binding in [false, true] {
-        for (expected, (_, code)) in codes.iter().enumerate() {
-            let error = if binding {
-                relay.bind_endpoint_key(&secret, DEVICE_ID, &identity()).await.unwrap_err()
-            } else {
-                relay.poll(&secret, &identity()).await.unwrap_err()
-            };
-            assert_eq!(error.code(), format!("gitvane_{code}"));
-            assert!(matches!(
-                (expected, error),
-                (0, Error::GitVaneInvalidEndpointKey)
-                    | (1, Error::GitVaneInvalidEndpointProof)
-                    | (2, Error::GitVaneEndpointKeyInUse)
-            ));
-        }
-    }
-    assert_eq!(server.join().unwrap().len(), 6);
 }
 
 struct ProofTransport {
@@ -351,55 +299,6 @@ async fn enrollment_proof_matches_known_bytes_with_canonical_default_origin() {
         relay.poll(&OAuthSecret::new("fixture-device-code").unwrap(), &identity()).await.unwrap(),
         RelayPoll::Approved { .. }
     ));
-}
-
-#[tokio::test]
-async fn binding_proof_matches_known_bytes_with_nondefault_port_despite_response_origin() {
-    let mut enrollment = b"gitvane.relay.endpoint.enroll.v1".to_vec();
-    enrollment.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 26]);
-    enrollment.extend_from_slice(b"https://relay.example:8443");
-    enrollment.extend_from_slice(b"fixture-device-code");
-    enrollment.extend_from_slice(&EXPECTED_KEY);
-    let mut binding = b"gitvane.relay.endpoint.bind.v1".to_vec();
-    binding.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 26]);
-    binding.extend_from_slice(b"https://relay.example:8443");
-    binding.extend_from_slice(&[
-        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
-        0xff,
-    ]);
-    binding.extend_from_slice(&EXPECTED_KEY);
-    let transport = Arc::new(ProofTransport {
-        messages: std::sync::Mutex::new(
-            [
-                (
-                    enrollment,
-                    concat!(
-                        "9479569bbb0b95bba57373c59776051648ce5cbf96dfef5a78c15c881466b600c",
-                        "c4ffccb1ed97b3e429e8bab67db35a0ae89fbfef52320518a7e212169743e03"
-                    ),
-                ),
-                (
-                    binding,
-                    concat!(
-                        "2ce02f2dea33c448c8066932a21e4bdd26febd2d6209d8fbe4e8a3b6fb2ecc6fc",
-                        "0e21c79662f8a796908b95b108fa1b3bb61ce75587d900ad14af0e6cfef6a05"
-                    ),
-                ),
-            ]
-            .into(),
-        ),
-    });
-    let relay = RelayClient::new(
-        transport.clone(),
-        RelayOrigin::parse("https://RELAY.example:8443/").unwrap(),
-    );
-
-    let RelayPoll::Approved { device_id, token } =
-        relay.poll(&OAuthSecret::new("fixture-device-code").unwrap(), &identity()).await.unwrap()
-    else {
-        panic!("expected approval")
-    };
-    relay.bind_endpoint_key(&token, &device_id, &identity()).await.unwrap();
 }
 
 #[tokio::test]

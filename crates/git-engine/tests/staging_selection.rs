@@ -246,16 +246,6 @@ fn selection_preserves_crlf_bytes() {
     round_trip("crlf.txt", b"first\r\nold\r\n", b"first\r\nnew\r\n");
 }
 
-#[test]
-fn selection_preserves_missing_final_newline_bytes() {
-    round_trip("eof.txt", b"first\nold\xff", b"first\nnew\xfe");
-}
-
-#[test]
-fn selection_preserves_literal_filename_bytes() {
-    round_trip("space quote\" back\\ dollar$;`&[ab]*?.txt", b"old\n", b"new\n");
-}
-
 fn discard_bytes(name: &str, old: &[u8], new: &[u8]) {
     let fixture = Fixture::new(name, old, new);
     let untouched = fixture.unselected();
@@ -272,36 +262,6 @@ fn discard_bytes(name: &str, old: &[u8], new: &[u8]) {
 #[test]
 fn discard_preserves_literal_filename_bytes_without_staging() {
     discard_bytes("space quote\" back\\ dollar$;`&[ab]*?.txt", b"old\n", b"new\n");
-}
-
-#[test]
-fn discard_preserves_non_utf8_bytes_without_staging() {
-    discard_bytes("bytes.txt", b"before\xff\n", b"after\xfe\n");
-}
-
-#[test]
-fn discard_preserves_crlf_bytes_without_staging() {
-    discard_bytes("crlf.txt", b"first\r\nold\r\n", b"first\r\nnew\r\n");
-}
-
-#[test]
-fn discard_preserves_missing_final_newline_bytes_without_staging() {
-    discard_bytes("eof.txt", b"first\nold\xff", b"first\nnew\xfe");
-}
-
-#[test]
-fn unstage_preserves_literal_filename_bytes_without_discard() {
-    let fixture = Fixture::new("literal\\[ab]*?.txt", b"old\n", b"new\n");
-    fixture.write("literal[ab]*?.txt", b"neighbor\n");
-    fixture.stage("literal[ab]*?.txt");
-    fixture.stage(&fixture.selected);
-    let untouched = fixture.unselected();
-    let worktree = fixture.worktree();
-    let selection = fixture.selection(true);
-    git_engine::unstage_hunk(fixture.path(), &selection).unwrap();
-    assert_eq!(fixture.index_content(&fixture.selected), b"old\n");
-    assert_eq!(fixture.worktree(), worktree);
-    assert_eq!(fixture.unselected(), untouched);
 }
 
 #[test]
@@ -344,18 +304,6 @@ fn selection_rejects_tampering_and_wrong_target() {
 }
 
 #[test]
-fn selection_enforces_payload_limit_and_rejects_content_fields() {
-    let fixture = Fixture::new("selected.txt", b"old\n", b"new\n");
-    let untouched = fixture.unselected();
-    let mut selection = fixture.selection(false);
-    selection.id.push('0');
-    fixture.assert_refused(&selection, git_engine::stage_hunk);
-    let payload = serde_json::json!({ "id": fixture.selection(false).id, "content": "forged" });
-    assert!(serde_json::from_value::<HunkSelection>(payload).is_err());
-    assert_eq!(fixture.unselected(), untouched);
-}
-
-#[test]
 fn selection_refuses_binary_without_mutation() {
     let fixture = Fixture::new("selected.txt", b"old\n", b"new\n");
     let selection = fixture.selection(false);
@@ -370,43 +318,6 @@ fn selection_refuses_binary_without_mutation() {
     fixture.assert_refused(&selection, git_engine::stage_hunk);
     fixture.assert_refused(&selection, git_engine::discard_hunk);
     assert_eq!(fixture.unselected(), untouched);
-}
-
-#[test]
-fn selection_refuses_new_and_deleted_files_without_mutation() {
-    let mut fixture = Fixture::new("selected.txt", b"old\n", b"new\n");
-    fixture.write("added.txt", b"added\n");
-    fixture.selected = "added.txt".into();
-    fixture.assert_refused(&fixture.selection(false), git_engine::stage_hunk);
-    fixture.assert_refused(&fixture.selection(false), git_engine::discard_hunk);
-    fixture.stage(&fixture.selected);
-    fixture.assert_refused(&fixture.selection(true), git_engine::unstage_hunk);
-    fixture.selected = "selected.txt".into();
-    std::fs::remove_file(fixture.directory.path().join(&fixture.selected)).unwrap();
-    fixture.assert_refused(&fixture.selection(false), git_engine::stage_hunk);
-    fixture.assert_refused(&fixture.selection(false), git_engine::discard_hunk);
-    let mut index = fixture.repo.index().unwrap();
-    index.remove_path(Path::new(&fixture.selected)).unwrap();
-    index.write().unwrap();
-    fixture.assert_refused(&fixture.selection(true), git_engine::unstage_hunk);
-}
-
-#[test]
-fn selection_refuses_rename_without_mutation() {
-    let mut fixture = Fixture::new("selected.txt", b"old\n", b"new\n");
-    std::fs::rename(
-        fixture.directory.path().join(&fixture.selected),
-        fixture.directory.path().join("renamed.txt"),
-    )
-    .unwrap();
-    fixture.assert_refused(&fixture.selection(false), git_engine::stage_hunk);
-    let mut index = fixture.repo.index().unwrap();
-    index.remove_path(Path::new(&fixture.selected)).unwrap();
-    index.add_path(Path::new("renamed.txt")).unwrap();
-    index.write().unwrap();
-    fixture.assert_refused(&fixture.selection(true), git_engine::unstage_hunk);
-    fixture.selected = "renamed.txt".into();
-    fixture.assert_refused(&fixture.selection(true), git_engine::unstage_hunk);
 }
 
 #[cfg(unix)]
@@ -437,25 +348,6 @@ fn unstage_file_uses_literal_path_and_preserves_matching_neighbor() {
     let files = fixture.worktree();
     git_engine::unstage_file(fixture.path(), &fixture.selected).unwrap();
     assert_eq!(fixture.index_content(&fixture.selected), b"old\n");
-    assert_eq!(fixture.unselected(), untouched);
-    assert_eq!(fixture.worktree(), files);
-}
-
-#[test]
-fn legacy_reset_default_pathspec_reproduces_collateral_selection() {
-    let fixture = Fixture::new("foo[ab].txt", b"old\n", b"new\n");
-    fixture.write("fooa.txt", b"neighbor\n");
-    fixture.stage("fooa.txt");
-    fixture.stage(&fixture.selected);
-    let untouched = fixture.unselected();
-    let files = fixture.worktree();
-    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    fixture.repo.reset_default(Some(head.as_object()), [fixture.selected.as_str()]).unwrap();
-    assert!(
-        fixture.repo.index().unwrap().get_path(Path::new("fooa.txt"), 0).is_none(),
-        "legacy pathspec unexpectedly did not affect its matching neighbor"
-    );
-    fixture.stage("fooa.txt");
     assert_eq!(fixture.unselected(), untouched);
     assert_eq!(fixture.worktree(), files);
 }

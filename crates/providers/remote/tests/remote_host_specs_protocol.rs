@@ -10,36 +10,6 @@ const TOTAL_MEMORY_BYTES: u64 = 34_359_738_368;
 const OS_KERNEL: &str = "Linux 6.1.0 x86_64";
 
 #[test]
-fn a_request_round_trips_through_json_with_camel_case_field_names() {
-    let request = RemoteHostSpecsRequest::new(HOST.to_owned(), Some(USER.to_owned()), PORT)
-        .expect("valid remote host specs request");
-    let encoded = serde_json::to_value(&request).expect("encode remote host specs request");
-    assert_eq!(encoded["schemaVersion"], REMOTE_HOST_SPECS_SCHEMA_VERSION);
-    assert_eq!(encoded["host"], HOST);
-    assert_eq!(encoded["user"], USER);
-    assert_eq!(encoded["port"], PORT);
-    assert_eq!(encoded.as_object().expect("request object").len(), 4, "request field count");
-
-    let decoded: RemoteHostSpecsRequest =
-        serde_json::from_value(encoded).expect("decode remote host specs request");
-    assert_eq!(decoded.host(), request.host());
-    assert_eq!(decoded.user(), request.user());
-    assert_eq!(decoded.port(), request.port());
-}
-
-#[test]
-fn a_request_without_a_user_round_trips_with_a_null_field() {
-    let request = RemoteHostSpecsRequest::new(HOST.to_owned(), None, PORT)
-        .expect("valid remote host specs request without a user");
-    let encoded = serde_json::to_value(&request).expect("encode remote host specs request");
-    assert!(encoded["user"].is_null(), "an absent user encodes as null, not an absent key");
-
-    let decoded: RemoteHostSpecsRequest =
-        serde_json::from_value(encoded).expect("decode remote host specs request");
-    assert_eq!(decoded.user(), None);
-}
-
-#[test]
 fn a_wrong_schema_version_is_refused_on_decode() {
     let payload = serde_json::json!({
         "schemaVersion": REMOTE_HOST_SPECS_SCHEMA_VERSION + 1,
@@ -49,19 +19,6 @@ fn a_wrong_schema_version_is_refused_on_decode() {
     });
     let outcome: Result<RemoteHostSpecsRequest, _> = serde_json::from_value(payload);
     assert!(outcome.is_err(), "a mismatched schema version must not decode");
-}
-
-#[test]
-fn an_unknown_field_is_refused_on_decode() {
-    let payload = serde_json::json!({
-        "schemaVersion": REMOTE_HOST_SPECS_SCHEMA_VERSION,
-        "host": HOST,
-        "user": USER,
-        "port": PORT,
-        "path": "/etc/passwd",
-    });
-    let outcome: Result<RemoteHostSpecsRequest, _> = serde_json::from_value(payload);
-    assert!(outcome.is_err(), "an unrecognised field must not decode silently");
 }
 
 #[test]

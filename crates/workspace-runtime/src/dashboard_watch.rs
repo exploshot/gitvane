@@ -133,7 +133,12 @@ impl Inner {
         let service = self.service.clone();
         Ok(Held(tokio::spawn(async move {
             while let Some(event) = subscription.events.recv().await {
-                service.refresh_row(&event.repo_path).await;
+                if event.unavailable_reason.is_some()
+                    || event.error.is_some()
+                    || event.impact.touches_checkout()
+                {
+                    service.refresh_row(&event.repo_path).await;
+                }
             }
         })))
     }

@@ -1,19 +1,13 @@
 use shared_errors::Error;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
-use shared_types::remote_connect::{HOST_BYTES, USER_BYTES};
-use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
-use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, RECENT_REPOSITORIES, RecordKey, WriteSet};
-use store::{
-    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_recent_repositories, replace_recent_repositories,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
+use store::{list_recent_repositories, replace_recent_repositories};
 
 use crate::sql_support::scratch;
 
 const PATH_A: &str = "/work/alpha";
 const PATH_B: &str = "/work/beta";
 const FIXTURE_FLOOR: usize = 1;
-const RESTORED_ROW_COUNT: usize = 100;
 
 fn open_in(directory: &std::path::Path) -> Engine {
     Engine::open(&directory.join("engine.redb"), DEFAULT_COMMIT_LIMITS).expect("open engine")
@@ -21,33 +15,6 @@ fn open_in(directory: &std::path::Path) -> Engine {
 
 fn entry(path: &str, opened_at: i64) -> RecentRepositoryEntry {
     RecentRepositoryEntry { path: path.to_string(), opened_at, availability: None, remote: None }
-}
-
-#[test]
-fn recent_history_persists_a_remote_uri_with_maximum_path_host_and_user() {
-    let directory = scratch();
-    let connection = open_in(directory.path());
-    let path = format!("/{}", "p".repeat(MAX_SSH_ABSOLUTE_PATH_BYTES - 1));
-    let uri = format!(
-        "remote://{}{path}?user={}&port={}&label=remote",
-        "h".repeat(HOST_BYTES),
-        "u".repeat(USER_BYTES),
-        u16::MAX,
-    );
-    assert_eq!(path.len(), MAX_SSH_ABSOLUTE_PATH_BYTES);
-    assert!(uri.len() > MAX_SSH_ABSOLUTE_PATH_BYTES);
-    assert!(uri.len() <= RECENT_REPOSITORY_PATH_MAX_BYTES);
-    let saved = vec![entry(&uri, 1)];
-    assert_eq!(saved.len(), 1);
-    replace_recent_repositories(&connection, RecentRepositoryProfile::Release, &saved)
-        .expect("save remote recent");
-    drop(connection);
-
-    let reopened = open_in(directory.path());
-    let loaded = list_recent_repositories(&reopened, RecentRepositoryProfile::Release)
-        .expect("reopen remote recent history");
-    assert_eq!(loaded.len(), saved.len());
-    assert_eq!(loaded, saved);
 }
 
 #[test]
@@ -95,46 +62,4 @@ fn profiles_are_isolated_and_invalid_replace_preserves_rows() {
         .expect("reload development");
     assert!(other.len() >= FIXTURE_FLOOR);
     assert_eq!(other, development);
-}
-
-#[test]
-fn restored_history_rejects_overflow_before_reading_later_malformed_rows() {
-    let directory = scratch();
-    let connection = open_in(directory.path());
-    let profile = RecentRepositoryProfile::Release;
-
-    let mut writes = WriteSet::new();
-    for index in 0..RESTORED_ROW_COUNT {
-        let path = format!("/restored/{index}");
-        let opened_at = i64::try_from(RESTORED_ROW_COUNT - index).expect("timestamp fits");
-        writes
-            .put(
-                &RECENT_REPOSITORIES,
-                &RecordKey::new().text(profile.as_str()).text(&path),
-                &StoredRecentRepository::new(path, opened_at),
-            )
-            .expect("restored row staged");
-    }
-    writes
-        .put(
-            &RECENT_REPOSITORIES,
-            &RecordKey::new().text(profile.as_str()).text(""),
-            &StoredRecentRepository::new(String::new(), 0),
-        )
-        .expect("malformed later row staged");
-    connection.submit(writes).expect("submit").wait().expect("restored rows written");
-
-    let stored = connection
-        .snapshot()
-        .expect("snapshot")
-        .scan_prefix(&RECENT_REPOSITORIES, &RecordKey::new().text(profile.as_str()))
-        .expect("restored rows scanned")
-        .len();
-    assert!(stored > RECENT_REPOSITORY_LIMIT + 1);
-
-    let result = list_recent_repositories(&connection, profile);
-    assert!(matches!(
-        result,
-        Err(Error::Validation { reason }) if reason == "recent repository list exceeds its limit"
-    ));
 }

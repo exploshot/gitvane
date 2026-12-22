@@ -540,7 +540,7 @@ def ci_target_pins(source):
     if not agent_root_count:
         raise ValueError('agents: empty module population')
     source = replace_assignment(source, 'EXPECTED_AGENT_ROOT_FILES', agent_root_count)
-    account_pool = len(source_tests(agents_tests / 'account_pool.rs'))
+    account_pool = len(source_tests(agents_tests / 'agents/account_pool.rs'))
     if not account_pool:
         raise ValueError('agents/account_pool: empty population')
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)

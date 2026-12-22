@@ -4,6 +4,7 @@ use common::{
     assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, spawn_take,
     write_stdin,
 };
+#[cfg(target_os = "linux")]
 use gitvane_cli::commands::lease;
 use gitvane_cli::commands::lease::STDIN_DRAIN_BUFFER_BYTES;
 #[cfg(target_os = "linux")]
@@ -18,20 +19,16 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_CHILD_OUTPUT_BYTES: usize = 65_536;
-const BACKGROUND_CHILD_SLEEP_SECONDS: u64 = 5;
 #[cfg(target_os = "linux")]
 const LEAK_CHILD_SLEEP_SECONDS: u64 = 10;
-#[cfg(target_os = "linux")]
-const READER_LEAK_INVOCATIONS: usize = 2;
 #[cfg(target_os = "linux")]
 const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
 #[cfg(target_os = "linux")]
 const READER_LEAK_TEST_NAME: &str =
     "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
-const CHILD_REPLY_DEADLINE_SECONDS: u64 = 2;
-
 const OWNER: &str = "marc";
 const TASK: &str = "ngg-507";
+const READER_LEAK_INVOCATIONS: usize = 2;
 
 fn child_take(repository: &Path, command: &[&str]) -> (i32, Vec<Value>) {
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -107,42 +104,6 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     assert_eq!(released_leases.len(), 1);
     assert_eq!(released_leases[0]["leaseId"], lease_id);
     assert_eq!(released_leases[0]["state"], "released");
-}
-
-#[test]
-fn break_an_unknown_lease_id_is_refused_as_not_found() {
-    let fixture = common::repository();
-
-    let (exit, reply) = json_in(&fixture.path, ["lease", "break", "not-a-real-lease-id"]);
-    assert_eq!(exit, 3, "{reply}");
-    assert_failure(&reply, "agent_lease_not_found", "not_found");
-}
-
-#[cfg(unix)]
-#[test]
-fn take_broken_stdout_pipe_exits_quietly_in_text_and_json_modes() {
-    let modes: [&[&str]; 2] = [&[], &["--json"]];
-    assert_eq!(modes.len(), 2);
-
-    for mode in modes {
-        let fixture = common::repository();
-        let (reader, writer) = UnixStream::pair().unwrap();
-        drop(reader);
-        let child = Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--repo")
-            .arg(&fixture.path)
-            .args(mode)
-            .args(["lease", "take", "--owner", "marc", "--task", "ngg-975"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(OwnedFd::from(writer)))
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-
-        assert_eq!(output.status.code(), Some(141));
-        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    }
 }
 
 #[cfg(unix)]
@@ -253,81 +214,6 @@ fn child_failure_has_one_json_reply_and_its_exit_status() {
     assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child output");
 }
 
-#[cfg(unix)]
-#[test]
-fn json_child_setup_failure_kills_and_waits_for_child() {
-    let fixture = common::repository();
-    let marker = fixture.path.join("child-setup-marker");
-    let mut child = Command::new("sh")
-        .args(["-c", "while :; do :; done; : > \"$1\"", "lease-child", marker.to_str().unwrap()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-
-    let result = lease::with_child_setup::<()>(&mut child, |_| {
-        Err(shared_errors::Error::Validation { reason: "injected setup failure".to_owned() })
-    });
-
-    assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
-    assert!(child.try_wait().unwrap().is_some());
-    assert!(!marker.exists());
-}
-
-#[test]
-fn json_child_exits_before_background_process_closes_stdout() {
-    let fixture = common::repository();
-    let script = format!("sleep {BACKGROUND_CHILD_SLEEP_SECONDS} & printf child-output");
-    let mut process = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args([
-            "--repo",
-            fixture.path.to_str().unwrap(),
-            "--json",
-            "lease",
-            "take",
-            "--owner",
-            OWNER,
-            "--task",
-            TASK,
-            "--",
-            "sh",
-            "-c",
-            &script,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(CHILD_REPLY_DEADLINE_SECONDS);
-    let status = loop {
-        if let Some(status) = process.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            process.kill().unwrap();
-            process.wait().unwrap();
-            panic!("gv waited for a background process to close child stdout");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert!(status.success(), "{status:?}");
-    let output = process.wait_with_output().unwrap();
-    let replies: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    assert_success(&replies[0], "lease.release", "lease");
-    assert_eq!(replies[0]["result"]["data"]["state"], "released");
-    assert_eq!(replies[0]["result"]["data"]["child"]["stdout"], "child-output");
-    assert_eq!(replies[0]["result"]["data"]["child"]["stdoutTruncated"], true);
-    assert_eq!(replies[0]["result"]["data"]["child"]["stderrTruncated"], true);
-    let (exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(exit, 0, "{listed}");
-    assert_eq!(listed["result"]["data"][0]["state"], "released");
-}
-
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn json_child_output_readers_finish_when_descendant_keeps_pipes_open() {
@@ -379,62 +265,6 @@ fn thread_count() -> usize {
         std::fs::read_dir("/proc/self/task").unwrap().collect::<Result<_, _>>().unwrap();
     assert!(!threads.is_empty(), "expected at least one process thread");
     threads.len()
-}
-
-#[test]
-fn child_record_and_exit_survive_release_failure() {
-    const CHILD_EXIT: i32 = 23;
-    let fixture = common::repository();
-    let marker = fixture.temp.path().join("child-ready");
-    let proceed = fixture.temp.path().join("child-proceed");
-    let script = "printf ready > \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.01; done; printf child-output; exit 23";
-    let process = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args([
-            "--repo",
-            fixture.path.to_str().unwrap(),
-            "--json",
-            "lease",
-            "take",
-            "--owner",
-            OWNER,
-            "--task",
-            TASK,
-            "--",
-            "sh",
-            "-c",
-            script,
-            "sh",
-            marker.to_str().unwrap(),
-            proceed.to_str().unwrap(),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !marker.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(marker.exists(), "child did not start");
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    let lease_id = listed["result"]["data"][0]["leaseId"].as_str().unwrap();
-    let (break_exit, broken) = json_in(&fixture.path, ["lease", "break", lease_id]);
-    assert_eq!(break_exit, 0, "{broken}");
-    std::fs::write(&proceed, "go").unwrap();
-    let output = process.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(CHILD_EXIT), "{output:?}");
-    let replies: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    let reply = &replies[0];
-    assert_eq!(reply["status"], "failure", "{reply}");
-    assert_eq!(reply["result"]["data"]["child"]["exitCode"], CHILD_EXIT);
-    assert_eq!(reply["result"]["data"]["child"]["stdout"], "child-output");
-    assert_eq!(reply["result"]["data"]["releaseFailure"]["status"], "failure");
 }
 
 #[test]

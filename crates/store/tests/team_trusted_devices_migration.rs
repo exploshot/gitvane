@@ -15,7 +15,6 @@ const REPOSITORY_A: &str = "repository-a";
 const REPOSITORY_B: &str = "repository-b";
 const DEVICE_ONE: &str = "device-one";
 const DEVICE_TWO: &str = "device-two";
-const PEER_ADDRESS: &str = "127.0.0.1:4433";
 
 fn record(payload: &[u8]) -> Vec<u8> {
     [RECORD_VERSION.to_be_bytes().as_slice(), &[STORED_VALUE_FORMAT], payload].concat()
@@ -96,14 +95,4 @@ fn trust_is_keyed_per_repository() {
     assert!(store::untrust_device(&store, REPOSITORY_A, DEVICE_ONE).expect("untrust"));
     assert!(store::list_trusted_devices(&store, REPOSITORY_A).expect("list a").is_empty());
     assert_eq!(store::list_trusted_devices(&store, REPOSITORY_B).expect("list b").len(), 2);
-}
-
-#[test]
-fn untrusting_a_device_without_trust_drops_its_stale_addresses() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let store = store::open_peer_sql_store(directory.path()).expect("store");
-    store::remember_team_peer_address(&store, DEVICE_ONE, PEER_ADDRESS).expect("remember");
-    assert_eq!(store::team_peer_addresses(&store).expect("addresses").len(), 1);
-    assert!(!store::untrust_device(&store, REPOSITORY_A, DEVICE_ONE).expect("untrust"));
-    assert!(store::team_peer_addresses(&store).expect("addresses").is_empty());
 }

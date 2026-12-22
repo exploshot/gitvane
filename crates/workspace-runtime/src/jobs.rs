@@ -223,7 +223,6 @@ struct Inner {
     indexed_read_admission: Arc<Semaphore>,
     admission_changed: Arc<Notify>,
     reads: Arc<Semaphore>,
-    interactive_capacity: usize,
     background_capacity: usize,
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
@@ -486,7 +485,6 @@ impl GitScheduler {
                 indexed_read_admission: Arc::new(Semaphore::new(INDEXED_READ_SLOT_CAPACITY)),
                 admission_changed: Arc::new(Notify::new()),
                 reads: Arc::new(Semaphore::new(interactive)),
-                interactive_capacity: interactive,
                 background_capacity: background,
                 refresh: Arc::new(Semaphore::new(REFRESH_SLOT_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(INDEXED_READ_SLOT_CAPACITY)),
@@ -555,18 +553,6 @@ impl GitScheduler {
         self.inner.submitted_jobs.load(Ordering::Acquire)
     }
 
-    pub fn interactive_read_capacity(&self) -> usize {
-        self.inner.interactive_capacity
-    }
-
-    pub fn background_read_capacity(&self) -> usize {
-        self.inner.background_capacity
-    }
-
-    pub fn indexed_read_capacity(&self) -> usize {
-        INDEXED_READ_SLOT_CAPACITY
-    }
-
     pub fn admitted_count(&self) -> usize {
         self.inner.limits.admitted - self.inner.admission.available_permits()
             + background_admission_capacity(self.inner.limits.admitted)
@@ -575,23 +561,6 @@ impl GitScheduler {
             - self.inner.diff_files_admission.available_permits()
             + INDEXED_READ_SLOT_CAPACITY
             - self.inner.indexed_read_admission.available_permits()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn waiting_for_admission(&self, job: &JobId) -> Result<bool, Error> {
-        let record = self.record(job)?;
-        Ok(lock(&record.state)?.admission_queued)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_next_admission_write(&self) -> Result<(), Error> {
-        let state = lock(&self.inner.state)?;
-        let ledger = state
-            .sequence_ledger
-            .as_ref()
-            .ok_or_else(|| invalid("job sequence ledger is missing"))?;
-        lock(ledger)?.fail_next_accept_write();
-        Ok(())
     }
 
     fn record(&self, job: &JobId) -> Result<Arc<Record>, Error> {
@@ -922,27 +891,6 @@ impl GitScheduler {
             GitOperationKind::Read
         };
         self.run_read_async_kind(job, kind, None, ReadRunPolicy::Bounded, operation).await
-    }
-
-    pub async fn run_read_async_scoped<T, F, Fut>(
-        &self,
-        job: JobId,
-        repository: PathBuf,
-        operation: F,
-    ) -> Result<T, Error>
-    where
-        T: Serialize + Clone + Send + 'static,
-        F: FnOnce(JobContext) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
-    {
-        self.run_read_async_kind(
-            job,
-            GitOperationKind::BackgroundRead,
-            Some(repository),
-            ReadRunPolicy::Unbounded,
-            operation,
-        )
-        .await
     }
 
     pub async fn run_background_async<T, F, Fut>(

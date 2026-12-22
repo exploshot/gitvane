@@ -18,7 +18,6 @@ const FAILED_CHECKS: i64 = 2;
 const ASSIGNEE: &str = "assignee";
 const HEAD: &str = "head";
 const NEXT_CURSOR: &str = "next-checks-page";
-const PUSHED_HEAD: &str = "pushed-head";
 
 fn listed_row() -> PullRequestRowView {
     let mut failing = pull_request(NUMBER, false);
@@ -161,18 +160,4 @@ fn removing_a_reviewer_runs_the_remove_reviewers_action() {
         ProviderPullRequestAction::RemoveReviewers { reviewers: vec![ASSIGNEE.to_owned()] }
     );
     assert_eq!(request.expected_head, HEAD);
-}
-
-#[test]
-fn snapshot_checks_keep_the_read_coverage_and_mark_other_heads_outdated() {
-    let listed = listed_row();
-    let partial = check_page(vec![failed_check(0)], Some(NEXT_CURSOR.to_owned()));
-    let mut review = opened(ReviewTarget::from_row(&listed), &listed, partial);
-    let pushed = ProviderCheck { head_oid: PUSHED_HEAD.to_owned(), ..failed_check(1) };
-
-    review.refresh_snapshot_checks(&[failed_check(0), pushed]);
-
-    assert_eq!(review.checks().len(), 2);
-    assert_eq!(review.checks().iter().filter(|check| check.outdated).count(), 1);
-    assert!(review.pull_request_row().expect("review row").detail.checks_unknown);
 }

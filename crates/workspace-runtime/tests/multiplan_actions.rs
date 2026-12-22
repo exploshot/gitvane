@@ -4,7 +4,7 @@ use store::{
     SqlStore, load_multiplan, open_app_sql_store, refresh_multiplan_content_hashes,
     save_multiplan_at_revision,
 };
-use workspace_runtime::multiplan_actions::{create, list, mark_read, next, window_get, window_set};
+use workspace_runtime::multiplan_actions::{create, list, mark_read, next};
 
 fn fixture() -> (tempfile::TempDir, SqlStore, MultiplanSnapshot) {
     let directory = tempfile::tempdir().expect("directory");
@@ -84,42 +84,4 @@ async fn read_marks_require_exact_revision_and_hash_and_survive_missing_reposito
     assert_eq!(loaded.read_marks.len(), 1);
     assert!(loaded.approvals.is_empty());
     assert_eq!(loaded.multiplan.revision, 3);
-}
-
-#[tokio::test]
-async fn window_validation_and_revision_are_shared_by_clients() {
-    let (_directory, store, snapshot) = fixture();
-    let id = &snapshot.multiplan.id;
-    let window = MultiplanBuildWindow {
-        multiplan_id: id.clone(),
-        zone: "Europe/Berlin".to_owned(),
-        local_start: "23:00".to_owned(),
-        local_end: None,
-        days: vec![0, 1, 2],
-        enabled: true,
-    };
-    assert!(window_get(&store, id).expect("no window").is_none());
-    let saved = window_set(&store, id, window.clone(), 2, 3).await.expect("window");
-    assert_eq!(saved.snapshot.build_window.as_ref(), Some(&window));
-    assert_eq!(window_get(&store, id).expect("read window"), Some(window.clone()));
-    assert!(matches!(
-        window_set(&store, id, window.clone(), 2, 4).await,
-        Err(Error::MultiplanRevisionStale { .. })
-    ));
-    let mut invalid = window;
-    invalid.zone = "not-a-zone".to_owned();
-    assert!(window_set(&store, id, invalid, 3, 4).await.is_err());
-    assert_eq!(load_multiplan(&store, id).expect("load").expect("snapshot").multiplan.revision, 3);
-}
-
-#[tokio::test]
-async fn empty_creation_is_persisted_and_invalid_title_cannot_be_saved() {
-    let directory = tempfile::tempdir().expect("directory");
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let created = create(&store, "Release".to_owned(), 1).expect("create");
-    assert_eq!(list(&store, None).await.expect("list").len(), 1);
-    assert!(created.snapshot.prs.is_empty());
-    assert!(!created.snapshot.multiplan.agent_questions_enabled);
-    assert!(create(&store, String::new(), 2).is_err());
-    assert_eq!(list(&store, None).await.expect("list").len(), 1);
 }

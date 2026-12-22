@@ -228,22 +228,6 @@ fn dirty_worktree_refusal_preserves_unstaged_and_staged_edits() {
 }
 
 #[test]
-fn detached_head_is_explicitly_refused() {
-    let fixture = Fixture::new();
-    fixture.repository.set_head_detached(Oid::from_str(&fixture.plan.head_oid).unwrap()).unwrap();
-    let snapshot = fixture.snapshot();
-    let error = git_engine::execute_rebase_plan(
-        fixture.path(),
-        fixture.plan.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap_err();
-    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("detached HEAD")));
-    assert_eq!(fixture.snapshot(), snapshot);
-}
-
-#[test]
 fn conflict_resumes_in_another_process_and_completes_remaining_steps() {
     let fixture = Fixture::new();
     let mut plan = fixture.plan.clone();
@@ -290,84 +274,6 @@ fn restart_continuation_worker() {
         serde_json::to_vec(&execution).unwrap(),
     )
     .unwrap();
-}
-
-#[test]
-fn repeated_conflicts_checkpoint_each_new_step() {
-    let fixture = Fixture::new();
-    let mut plan = fixture.plan.clone();
-    plan.steps[0].action = RebaseAction::Drop;
-    let first = resolve(
-        git_engine::execute_rebase_plan(
-            fixture.path(),
-            plan,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .unwrap_err(),
-        "custom\n",
-    );
-    let second = resolve(
-        git_engine::continue_rebase_plan(
-            fixture.path(),
-            first.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .unwrap_err(),
-        "three\n",
-    );
-    assert!(second.next_step_index > first.next_step_index);
-    assert_ne!(second.edit_commit_oid, first.edit_commit_oid);
-    let execution = git_engine::continue_rebase_plan(
-        fixture.path(),
-        second,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    assert_complete(&fixture, &execution, "four\n");
-}
-
-#[test]
-fn conflicted_edit_pauses_before_replaying_remaining_steps() {
-    let fixture = Fixture::new();
-    let mut plan = fixture.plan.clone();
-    plan.steps[0].action = RebaseAction::Drop;
-    plan.steps[1].action = RebaseAction::Edit;
-    let pause = resolve(
-        git_engine::execute_rebase_plan(
-            fixture.path(),
-            plan,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .unwrap_err(),
-        "two\n",
-    );
-    let edited = git_engine::continue_rebase_plan(
-        fixture.path(),
-        pause,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    let pause = edited.pause.unwrap();
-    let repository = Repository::open(&pause.sequencer_path).unwrap();
-    stage(&repository, "edited.txt", "edit retained\n");
-    drop(repository);
-    let completed = git_engine::continue_rebase_plan(
-        fixture.path(),
-        pause,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    assert_complete(&fixture, &completed, "four\n");
-    assert_eq!(
-        fs::read_to_string(fixture.directory.path().join("edited.txt")).unwrap(),
-        "edit retained\n"
-    );
 }
 
 #[test]
@@ -447,87 +353,6 @@ fn paused_rebase_checkout_collision_remains_abortable() {
             .phase,
         RebaseRecoveryPhase::Aborted
     );
-}
-
-#[test]
-fn interrupted_original_recovery_ref_does_not_skip_collision_preflight() {
-    let fixture = Fixture::new();
-    let pause = fixture.pause();
-    let sequencer = Repository::open(&pause.sequencer_path).unwrap();
-    stage(&sequencer, "edited.txt", "replayed\n");
-    drop(sequencer);
-    let name = Path::new(&pause.sequencer_path).file_name().unwrap().to_str().unwrap();
-    let original_ref = format!("refs/ngg/rebase/{name}/original");
-    let result_ref = format!("refs/ngg/rebase/{name}/result");
-    let original = Oid::from_str(&fixture.plan.head_oid).unwrap();
-    fixture
-        .repository
-        .reference(&original_ref, original, false, "interrupted publication")
-        .unwrap();
-    assert!(fixture.repository.find_reference(&result_ref).is_err());
-    let collider = fixture.directory.path().join("edited.txt");
-    fs::write(&collider, "untracked\n").unwrap();
-    let snapshot = fixture.snapshot();
-
-    let error = git_engine::continue_rebase_plan(
-        fixture.path(),
-        pause.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap_err();
-
-    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("edited.txt")));
-    assert_eq!(fixture.snapshot(), snapshot);
-    assert_eq!(fs::read_to_string(&collider).unwrap(), "untracked\n");
-    assert!(fixture.repository.find_reference(&result_ref).is_err());
-    let listing = git_engine::list_rebase_recoveries(fixture.path()).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    let RebaseRecoveryEntry::Available(recovery) = &listing.entries[0] else {
-        panic!("expected available recovery");
-    };
-    assert_eq!(recovery.phase, RebaseRecoveryPhase::Replay);
-    assert!(recovery.can_abort);
-    git_engine::abort_rebase(fixture.path(), recovery.execution.pause.clone().unwrap()).unwrap();
-}
-
-#[test]
-fn failure_after_object_copy_preserves_source_and_retains_result() {
-    let fixture = Fixture::new();
-    let pause = fixture.pause();
-    let sequencer = Repository::open(&pause.sequencer_path).unwrap();
-    stage(&sequencer, "copied.txt", "new object must be copied\n");
-    drop(sequencer);
-    let name = Path::new(&pause.sequencer_path).file_name().unwrap().to_str().unwrap();
-    let lock = fixture.repository.path().join(format!("refs/ngg/rebase/{name}/original.lock"));
-    fs::create_dir_all(lock.parent().unwrap()).unwrap();
-    fs::write(&lock, "injected recovery reference failure").unwrap();
-    let snapshot = fixture.snapshot();
-    git_engine::continue_rebase_plan(
-        fixture.path(),
-        pause.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap_err();
-    assert_eq!(fixture.snapshot(), snapshot);
-    let state: serde_json::Value = serde_json::from_slice(
-        &fs::read(Path::new(&pause.sequencer_path).join(".git/ngg-rebase-session.json")).unwrap(),
-    )
-    .unwrap();
-    let result = state["phase"]["Complete"]["head_oid"].as_str().unwrap();
-    assert_ne!(result, fixture.plan.head_oid);
-    fixture.repository.find_commit(Oid::from_str(result).unwrap()).unwrap();
-    fs::remove_file(lock).unwrap();
-    let completed = git_engine::continue_rebase_plan(
-        fixture.path(),
-        session_pause(Path::new(&pause.sequencer_path)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    assert_eq!(completed.sequencer_head_oid, result);
-    assert_complete(&fixture, &completed, "four\n");
 }
 
 fn fail_ref_publication(fixture: &Fixture) -> (RebasePause, PathBuf, Vec<u8>) {

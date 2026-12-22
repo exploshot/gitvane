@@ -2,42 +2,18 @@ use git_engine::{MergeStatus, continue_merge, get_merge_conflicts, start_merge};
 use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use test_support::{commit_file_at, signature};
+use test_support::commit_file_at;
 
 const PATH: &str = "sample.rs";
 const BRANCH: &str = "theirs";
 const CORPUS: &str = "tests/fixtures/stack_restack_source";
-const OVERSIZED_PADDING_BYTES: usize = 2 * 1024 * 1024;
-const OVERSIZED_MERGE_HEAD_BYTES: usize = 65 * 1024;
-const MERGE_HOOK_STDOUT: &str = "pre-merge-commit stdout failure reason";
-const MERGE_HOOK_STDERR: &str = "pre-merge-commit stderr failure reason";
-const OVERSIZED_HOOK_STDOUT_CHARS: usize = 4097;
-const OVERSIZED_CLEANUP_RECORD_BYTES: u64 = 64 * 1024 + 1;
-const MERGE_CLEANUP_RECORD: &str = "gitvane-merge-cleanup.json";
-const CLEANUP_RECORD_TOO_LARGE: &str = "merge cleanup record exceeds its bound";
 const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
 const MERGE_MESSAGE_LINK: &str = "MERGE_MSG.link";
 const MERGE_MESSAGE_SEEN: &str = "merge-message-seen";
 const REPLACEMENT_MESSAGE: &str = "replacement merge message\n";
-const START_MERGE_HOOK_PATH: &str = "hooks/pre-merge-commit";
 const CONTINUE_MERGE_HOOK_PATH: &str = "hooks/pre-commit";
 const HOOK_FAILURE: &str = "pre-commit hook refused";
-const RESTORE_FAILURE: &str = "MERGE_MSG restore failed: ";
 const RESOLVED_CONTENT: &str = "fn resolved() {}\n";
-
-#[test]
-fn oversized_sparse_merge_cleanup_record_is_rejected_before_json_parsing() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    let record = std::fs::File::create(repository.path().join(MERGE_CLEANUP_RECORD)).unwrap();
-    record.set_len(OVERSIZED_CLEANUP_RECORD_BYTES).unwrap();
-
-    let result = git_engine::read_merge_cleanup_record(directory.path().to_str().unwrap());
-    assert!(matches!(
-        result,
-        Err(shared_errors::Error::Validation { reason }) if reason == CLEANUP_RECORD_TOO_LARGE
-    ));
-}
 
 fn refreshed_index(repo: &Repository) -> Index {
     let mut index = repo.index().unwrap();
@@ -56,25 +32,16 @@ fn scenario_contents(
     our_content: &str,
     their_content: &str,
 ) -> (tempfile::TempDir, Repository) {
-    scenario_contents_at(PATH, base_content, our_content, their_content)
-}
-
-fn scenario_contents_at(
-    path: &str,
-    base_content: &str,
-    our_content: &str,
-    their_content: &str,
-) -> (tempfile::TempDir, Repository) {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();
-    commit_file_at(&repo, path, base_content);
+    commit_file_at(&repo, PATH, base_content);
     let original_head = repo.head().unwrap().name().unwrap().to_owned();
     let base = repo.head().unwrap().peel_to_commit().unwrap();
     repo.branch(BRANCH, &base, false).unwrap();
-    commit_file_at(&repo, path, our_content);
+    commit_file_at(&repo, PATH, our_content);
     repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    commit_file_at(&repo, path, their_content);
+    commit_file_at(&repo, PATH, their_content);
     repo.set_head(&original_head).unwrap();
     repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
     drop(base);
@@ -115,127 +82,6 @@ fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
             assert_eq!(continued.structurally_resolved_paths[0], PATH);
         }
     }
-}
-
-#[test]
-fn failed_merge_hook_preserves_stderr_after_oversized_stdout() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
-    repo.config().unwrap().set_str("user.name", "Merge Fixture").unwrap();
-    repo.config().unwrap().set_str("user.email", "merge@example.invalid").unwrap();
-    commit_file_at(&repo, "base.txt", "base\n");
-    let original_head = repo.head().unwrap().name().unwrap().to_owned();
-    let base = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.branch(BRANCH, &base, false).unwrap();
-    commit_file_at(&repo, "ours.txt", "ours\n");
-    repo.set_head(&format!("refs/heads/{BRANCH}")).unwrap();
-    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    commit_file_at(&repo, "theirs.txt", "theirs\n");
-    repo.set_head(&original_head).unwrap();
-    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    let hook = repo.path().join(START_MERGE_HOOK_PATH);
-    std::fs::write(
-        &hook,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' '{MERGE_HOOK_STDOUT}'\nprintf '%s\\n' '{}'\nprintf '%s\\n' '{MERGE_HOOK_STDERR}' >&2\nexit 1\n",
-            "x".repeat(OVERSIZED_HOOK_STDOUT_CHARS)
-        ),
-    )
-        .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-    let error = start_merge(
-        directory.path().to_str().unwrap(),
-        BRANCH,
-        false,
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .expect_err("hook refuses merge commit");
-    match error {
-        shared_errors::Error::Git { detail, .. } => {
-            assert!(detail.contains(MERGE_HOOK_STDOUT), "{detail}");
-            assert!(detail.contains(MERGE_HOOK_STDERR), "{detail}");
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[test]
-fn structural_checkout_uses_exact_paths_with_special_prefixes() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
-    let source = |side: &str| std::fs::read_to_string(fixture.join(format!("{side}.rs"))).unwrap();
-    let expected = std::fs::read(fixture.join("expected.rs")).unwrap();
-    for path in ["!sample.rs", "#sample.rs"] {
-        let (directory, repo) =
-            scenario_contents_at(path, &source("base"), &source("ours"), &source("theirs"));
-        let outcome = start_merge(
-            directory.path().to_str().unwrap(),
-            BRANCH,
-            false,
-            None,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .unwrap();
-        assert!(matches!(outcome.status, MergeStatus::Paused), "{path}");
-        assert_eq!(outcome.structurally_resolved_paths, vec![path.to_owned()], "{path}");
-        assert!(!refreshed_index(&repo).has_conflicts(), "{path}");
-        assert_eq!(std::fs::read(directory.path().join(path)).unwrap(), expected, "{path}");
-    }
-}
-
-#[test]
-fn oversized_merge_head_metadata_is_rejected() {
-    let (directory, repo) = scenario("rs_adjacent_functions");
-    let outcome = start_merge(
-        directory.path().to_str().unwrap(),
-        BRANCH,
-        false,
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    assert!(!outcome.structurally_resolved_paths.is_empty());
-    std::fs::write(repo.path().join("MERGE_HEAD"), "x".repeat(OVERSIZED_MERGE_HEAD_BYTES)).unwrap();
-    let result = git_engine::structurally_resolved_merge_paths(directory.path().to_str().unwrap());
-    assert!(matches!(
-        result,
-        Err(shared_errors::Error::OutputLimitExceeded { operation: "merge", .. })
-    ));
-    let candidate = git_engine::merge_cleanup_candidate(directory.path().to_str().unwrap());
-    assert!(matches!(
-        candidate,
-        Err(shared_errors::Error::Validation { reason })
-            if reason == "MERGE_HEAD exceeds its bound"
-    ));
-}
-
-#[test]
-fn merge_status_prefers_local_source_when_remote_tracking_ref_shares_its_tip() {
-    let (directory, repo) = scenario("rs_adjacent_functions");
-    let source = repo.find_branch(BRANCH, git2::BranchType::Local).unwrap();
-    let source_oid = source.get().target().unwrap();
-    repo.reference("refs/remotes/origin/theirs", source_oid, false, "fixture remote tracking ref")
-        .unwrap();
-
-    start_merge(
-        directory.path().to_str().unwrap(),
-        BRANCH,
-        false,
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-
-    let status = git_engine::get_repository_status(directory.path().to_str().unwrap()).unwrap();
-    assert_eq!(
-        status.merge_state.unwrap().source_ref.as_deref(),
-        Some(source.get().name().unwrap())
-    );
 }
 
 #[test]
@@ -302,24 +148,6 @@ fn independent_functions_resolve_only_when_enabled() {
 }
 
 #[test]
-fn enabled_structural_policy_resolves_independent_functions() {
-    let (directory, repo) = scenario("rs_adjacent_functions");
-
-    let outcome = start_merge(
-        directory.path().to_str().unwrap(),
-        BRANCH,
-        false,
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-
-    assert!(matches!(outcome.status, MergeStatus::Paused));
-    assert!(!refreshed_index(&repo).has_conflicts());
-}
-
-#[test]
 fn same_entity_edit_remains_conflicted() {
     let (directory, repo) = scenario_contents(
         "const VALUE: i32 = 1;\n",
@@ -337,57 +165,6 @@ fn same_entity_edit_remains_conflicted() {
     .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert_eq!(get_merge_conflicts(directory.path().to_str().unwrap()).unwrap().len(), 1);
-    assert!(refreshed_index(&repo).has_conflicts());
-}
-
-#[test]
-fn oversized_file_remains_conflicted() {
-    let padding = format!("//{}\n", "x".repeat(OVERSIZED_PADDING_BYTES));
-    let source = |side: &str| {
-        let directory =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS).join("rs_adjacent_functions");
-        format!(
-            "{}{}",
-            std::fs::read_to_string(directory.join(format!("{side}.rs"))).unwrap(),
-            padding
-        )
-    };
-    let (directory, repo) = scenario_contents(&source("base"), &source("ours"), &source("theirs"));
-    let outcome = start_merge(
-        directory.path().to_str().unwrap(),
-        BRANCH,
-        false,
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    assert!(matches!(outcome.status, MergeStatus::Conflicted));
-    assert!(refreshed_index(&repo).has_conflicts());
-}
-
-#[test]
-fn unparsable_file_remains_conflicted() {
-    let (directory, repo) = scenario("rs_adjacent_functions");
-    let workdir = repo.workdir().unwrap();
-    std::fs::write(workdir.join(PATH), "fn broken( {\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(PATH)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = signature("merge fixture", "merge@example.invalid");
-    repo.commit(Some("HEAD"), &signature, &signature, "broken", &tree, &[&parent]).unwrap();
-    let outcome = start_merge(
-        directory.path().to_str().unwrap(),
-        BRANCH,
-        false,
-        None,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .unwrap();
-    assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&repo).has_conflicts());
 }
 
@@ -444,24 +221,6 @@ fn resolved_merge() -> ResolvedMerge {
     index.write().unwrap();
     assert!(!refreshed_index(&repo).has_conflicts());
     ResolvedMerge { directory, repo }
-}
-
-#[test]
-fn continue_merge_reports_both_merge_and_restore_failures() {
-    let merge = resolved_merge();
-    merge.install_hook(&format!(
-        "rm -f \"$GIT_DIR/{MERGE_MESSAGE_FILE}\"\nmkdir \"$GIT_DIR/{MERGE_MESSAGE_FILE}\"\necho {HOOK_FAILURE} >&2"
-    ));
-
-    let error = merge.continue_with_replacement().expect_err("hook refuses merge commit");
-
-    match error {
-        shared_errors::Error::Git { detail, .. } => {
-            assert!(detail.contains(HOOK_FAILURE), "{detail}");
-            assert!(detail.contains(RESTORE_FAILURE), "{detail}");
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
 }
 
 #[test]

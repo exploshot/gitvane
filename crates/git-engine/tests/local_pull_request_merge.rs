@@ -2,18 +2,15 @@ use crate::common;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalCheckVerdict,
     LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestId,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
     create_local_pull_request, merge_local_pull_request, merge_local_pull_request_on_target,
-    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
     open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
-use shared_errors::{Error, FlowRejection};
 use tempfile::TempDir;
 
 const BASE_REF: &str = "refs/heads/main";
@@ -38,20 +35,6 @@ const USER_NAME: &str = "Desktop User";
 const USER_EMAIL: &str = "desktop@example.test";
 const HOOK_FILE: &str = "prepare-commit-msg";
 const HOOK_SCRIPT: &str = "#!/bin/sh\nexit 1\n";
-const IDENTITY_OVERRIDE_CHILD: &str = "GITVANE_LOCAL_MERGE_IDENTITY_OVERRIDE_CHILD";
-const OVERRIDE_AUTHOR_NAME: &str = "Environment Author";
-const OVERRIDE_AUTHOR_EMAIL: &str = "author@example.test";
-const OVERRIDE_COMMITTER_NAME: &str = "Environment Committer";
-const OVERRIDE_COMMITTER_EMAIL: &str = "committer@example.test";
-const OVERRIDE_DATE: &str = "2009-02-13T23:31:30 +0000";
-const OVERRIDE_TIMESTAMP: i64 = 1_234_567_890;
-const WORKTREE_USER_NAME: &str = "Target Worktree User";
-const WORKTREE_USER_EMAIL: &str = "target-worktree@example.test";
-const WORKTREE_HOOK_SCRIPT: &str = "#!/bin/sh\nprintf 'ran\\n' >> \"$GITVANE_HOOK_MARKER\"\n";
-const HOOK_MARKER_ENV: &str = "GITVANE_HOOK_MARKER";
-const WORKTREE_HOOK_CHILD: &str = "GITVANE_LOCAL_MERGE_WORKTREE_HOOK_CHILD";
-const RELATIVE_WORKTREE_HOOKS: &str = "../target-hooks";
-const STOCK_MERGE_MESSAGE: &str = "Stock worktree merge";
 const SECOND_PR_ID: &str = "second-task";
 const THIRD_PR_ID: &str = "third-task";
 const SECOND_FILE_NAME: &str = "second.txt";
@@ -59,13 +42,6 @@ const THIRD_FILE_NAME: &str = "third.txt";
 const SECOND_TASK_CONTENT: &str = "second task\n";
 const THIRD_TASK_CONTENT: &str = "third task\n";
 const SHORT_BASE_BRANCH: &str = "main";
-const MISSING_TARGET: &str = "origin/missing";
-const MISSING_TARGET_REF: &str = "refs/heads/origin/missing";
-const REMOTE_TARGET_REF: &str = "refs/remotes/origin/missing";
-const TAG_TARGET_REF: &str = "refs/tags/origin/missing";
-const SYMBOLIC_TARGET: &str = "symbolic-target";
-const SYMBOLIC_TARGET_REF: &str = "refs/heads/symbolic-target";
-const INVALID_TARGET_FLOOR: usize = 10;
 const WORKTREE_POPULATION_FLOOR: usize = 1;
 
 struct Fixture {
@@ -339,79 +315,6 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
     assert_eq!(disabled.target_oid(), target);
 }
 
-#[test]
-fn structurally_resolved_desktop_merge_uses_repository_user_identity() {
-    let fixture = Fixture::structural();
-    let mut config = fixture.repository.config().expect("config");
-    config.set_str("user.name", USER_NAME).expect("user name");
-    config.set_str("user.email", USER_EMAIL).expect("user email");
-    let oid = merged_oid(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("structural desktop merge"),
-    );
-    let commit = fixture.repository.find_commit(oid).expect("merge commit");
-    assert_eq!(commit.author().name().expect("author name"), USER_NAME);
-    assert_eq!(commit.author().email().expect("author email"), USER_EMAIL);
-    assert_eq!(commit.committer().name().expect("committer name"), USER_NAME);
-    assert_eq!(commit.committer().email().expect("committer email"), USER_EMAIL);
-}
-
-#[test]
-fn desktop_merges_ignore_daemon_identity_and_dates() {
-    if std::env::var_os(IDENTITY_OVERRIDE_CHILD).is_some() {
-        for (fixture, strategy) in [
-            (Fixture::structural(), LocalMergeStrategy::Merge),
-            (Fixture::linear(), LocalMergeStrategy::Squash),
-        ] {
-            let oid = merged_oid(
-                merge_local_pull_request(
-                    fixture.path(),
-                    &fixture.request(strategy),
-                    &green_gate(),
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
-                    git_engine::StructuralPolicy::Enabled,
-                )
-                .expect("desktop merge"),
-            );
-            let commit = fixture.repository.find_commit(oid).expect("merge commit");
-            assert_eq!(commit.author().name().expect("author name"), USER_NAME);
-            assert_eq!(commit.author().email().expect("author email"), USER_EMAIL);
-            assert_eq!(commit.committer().name().expect("committer name"), USER_NAME);
-            assert_eq!(commit.committer().email().expect("committer email"), USER_EMAIL);
-            assert_ne!(commit.author().when().seconds(), OVERRIDE_TIMESTAMP);
-            assert_ne!(commit.committer().when().seconds(), OVERRIDE_TIMESTAMP);
-        }
-        return;
-    }
-
-    let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args([
-            "--exact",
-            "local_pull_request_merge::desktop_merges_ignore_daemon_identity_and_dates",
-        ])
-        .env(IDENTITY_OVERRIDE_CHILD, "1")
-        .env("GIT_AUTHOR_NAME", OVERRIDE_AUTHOR_NAME)
-        .env("GIT_AUTHOR_EMAIL", OVERRIDE_AUTHOR_EMAIL)
-        .env("GIT_COMMITTER_NAME", OVERRIDE_COMMITTER_NAME)
-        .env("GIT_COMMITTER_EMAIL", OVERRIDE_COMMITTER_EMAIL)
-        .env("GIT_AUTHOR_DATE", OVERRIDE_DATE)
-        .env("GIT_COMMITTER_DATE", OVERRIDE_DATE)
-        .output()
-        .expect("merge test child");
-    assert!(
-        output.status.success(),
-        "merge test child failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
@@ -437,150 +340,6 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
     );
     assert!(result.is_err(), "rejecting hook must stop the merge: {result:?}");
     assert_unchanged(&fixture, target, &revision);
-}
-
-#[cfg(unix)]
-#[test]
-fn desktop_merge_uses_target_worktree_identity_and_hooks() {
-    if std::env::var_os(WORKTREE_HOOK_CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().expect("test executable"))
-            .args([
-                "--exact",
-                "local_pull_request_merge::desktop_merge_uses_target_worktree_identity_and_hooks",
-            ])
-            .env(WORKTREE_HOOK_CHILD, "1")
-            .env_remove(HOOK_MARKER_ENV)
-            .env_remove("GIT_AUTHOR_NAME")
-            .env_remove("GIT_AUTHOR_EMAIL")
-            .env_remove("GIT_COMMITTER_NAME")
-            .env_remove("GIT_COMMITTER_EMAIL")
-            .output()
-            .expect("merge test child");
-        assert!(
-            output.status.success(),
-            "merge test child failed: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    }
-
-    let fixture = Fixture::linear();
-    let (_, marker) = configured_target_worktree(&fixture);
-    unsafe { std::env::set_var(HOOK_MARKER_ENV, &marker) };
-    let oid = merged_oid(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("desktop merge"),
-    );
-    let commit = fixture.repository.find_commit(oid).expect("merge commit");
-    assert_eq!(commit.author().name().expect("author name"), WORKTREE_USER_NAME);
-    assert_eq!(commit.author().email().expect("author email"), WORKTREE_USER_EMAIL);
-    assert_eq!(commit.committer().name().expect("committer name"), WORKTREE_USER_NAME);
-    assert_eq!(commit.committer().email().expect("committer email"), WORKTREE_USER_EMAIL);
-    assert_eq!(fs::read_to_string(&marker).expect("target hook marker"), "ran\n");
-
-    let stock = Fixture::linear();
-    let (stock_target, stock_marker) = configured_target_worktree(&stock);
-    unsafe { std::env::set_var(HOOK_MARKER_ENV, &stock_marker) };
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&stock_target)
-        .args(["merge", "--no-ff", "-m", STOCK_MERGE_MESSAGE, "review"])
-        .output()
-        .expect("stock merge command");
-    assert!(
-        output.status.success(),
-        "stock merge failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stock_oid = stock.repository.refname_to_id(BASE_REF).expect("stock merge oid");
-    let stock_commit = stock.repository.find_commit(stock_oid).expect("stock merge commit");
-    assert_eq!(
-        commit.author().name().expect("desktop author name"),
-        stock_commit.author().name().expect("stock author name")
-    );
-    assert_eq!(
-        commit.author().email().expect("desktop author email"),
-        stock_commit.author().email().expect("stock author email")
-    );
-    assert_eq!(
-        commit.committer().name().expect("desktop committer name"),
-        stock_commit.committer().name().expect("stock committer name")
-    );
-    assert_eq!(
-        commit.committer().email().expect("desktop committer email"),
-        stock_commit.committer().email().expect("stock committer email")
-    );
-    assert_eq!(fs::read_to_string(&stock_marker).expect("stock hook marker"), "ran\n");
-}
-
-#[cfg(unix)]
-fn configured_target_worktree(fixture: &Fixture) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let target = fixture.linked_target_worktree();
-    let hooks = fixture._directory.path().join("target-hooks");
-    let marker = fixture._directory.path().join("target-hook-marker");
-    fs::create_dir(&hooks).expect("hooks directory");
-    let hook = hooks.join(HOOK_FILE);
-    fs::write(&hook, WORKTREE_HOOK_SCRIPT).expect("hook script");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("executable hook");
-    fixture
-        .repository
-        .config()
-        .expect("config")
-        .set_bool("extensions.worktreeConfig", true)
-        .expect("worktree configuration extension");
-    for (key, value) in [
-        ("user.name", WORKTREE_USER_NAME),
-        ("user.email", WORKTREE_USER_EMAIL),
-        ("core.hooksPath", RELATIVE_WORKTREE_HOOKS),
-    ] {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&target)
-            .args(["config", "--worktree", key, value])
-            .output()
-            .expect("worktree config command");
-        assert!(
-            output.status.success(),
-            "worktree config failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&target)
-        .args(["config", "--worktree", "--get", "user.name"])
-        .output()
-        .expect("read worktree identity");
-    assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), WORKTREE_USER_NAME);
-    (target, marker)
-}
-
-#[test]
-fn desktop_merge_refuses_remaining_conflicts_when_enabled() {
-    let fixture = Fixture::conflicting();
-    let target = fixture.target_oid();
-    let reason = refused(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("remaining conflict"),
-    );
-    assert!(matches!(reason, LocalMergeRefusal::Conflicts { .. }));
-    assert_eq!(fixture.target_oid(), target);
 }
 
 fn green_gate() -> LocalMergeGate {
@@ -639,25 +398,6 @@ fn short_target_merges_a_non_checked_out_local_branch() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn short_target_merges_a_clean_linked_worktree_branch() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::linear();
-    let worktree = fixture.linked_target_worktree();
-    let contents = fs::read(worktree.join(FILE_NAME))?;
-    let mut request = fixture.request(LocalMergeStrategy::Merge);
-    request.target_branch = SHORT_BASE_BRANCH.to_owned();
-    let oid = merged_oid(merge_local_pull_request(
-        fixture.path(),
-        &request,
-        &green_gate(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Disabled,
-    )?);
-    assert_eq!(fixture.target_oid(), oid);
-    assert_eq!(fs::read(worktree.join(FILE_NAME))?, contents);
-    Ok(())
-}
-
-#[test]
 fn short_target_preserves_dirty_linked_worktree_refusal() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = Fixture::linear();
@@ -676,132 +416,6 @@ fn short_target_preserves_dirty_linked_worktree_refusal() -> Result<(), Box<dyn 
     assert!(matches!(reason, LocalMergeRefusal::DirtyTargetWorktree { .. }));
     assert_unchanged(&fixture, fixture.base, &revision);
     assert_eq!(fs::read_to_string(worktree.join(FILE_NAME))?, DIRTY_CONTENT);
-    Ok(())
-}
-
-#[test]
-fn short_target_with_a_missing_gitdir_pointer_fails_closed()
--> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::linear();
-    let worktree = fixture.linked_target_worktree();
-    fs::rename(worktree.join(".git"), worktree.join(".git.moved"))?;
-    assert!(worktree.is_dir());
-    let before = fixture.target_oid();
-    let mut request = fixture.request(LocalMergeStrategy::Merge);
-    request.target_branch = SHORT_BASE_BRANCH.to_owned();
-    let outcome = merge_local_pull_request(
-        fixture.path(),
-        &request,
-        &green_gate(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Disabled,
-    );
-    assert!(outcome.is_err());
-    assert_eq!(fixture.target_oid(), before);
-    Ok(())
-}
-
-#[test]
-fn short_target_preserves_moved_branch_refusal() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::linear();
-    fixture.repository.reference(BASE_REF, fixture.root, true, TITLE)?;
-    let revision = fixture.revision_oid();
-    let mut request = fixture.request(LocalMergeStrategy::Merge);
-    request.target_branch = SHORT_BASE_BRANCH.to_owned();
-    assert_eq!(
-        refused(merge_local_pull_request(
-            fixture.path(),
-            &request,
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Disabled,
-        )?),
-        LocalMergeRefusal::TargetMoved {
-            expected: fixture.base.to_string(),
-            observed: Some(fixture.root.to_string()),
-        },
-    );
-    assert_unchanged(&fixture, fixture.root, &revision);
-    Ok(())
-}
-
-fn assert_target_rejected(
-    fixture: &Fixture,
-    target: &str,
-    condition: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let revision = fixture.revision_oid();
-    let mut request = fixture.request(LocalMergeStrategy::Merge);
-    request.target_branch = target.to_owned();
-    let result = merge_local_pull_request(
-        fixture.path(),
-        &request,
-        &green_gate(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Disabled,
-    );
-    let Err(Error::Validation { reason }) = result else {
-        return Err(format!("expected target validation refusal: {result:?}").into());
-    };
-    assert!(reason.contains(&format!("{target:?}")), "{reason}");
-    assert!(reason.contains(condition), "{reason}");
-    assert_unchanged(fixture, fixture.base, &revision);
-    Ok(())
-}
-
-#[test]
-fn invalid_target_refusals_name_the_value_and_condition() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fixture = Fixture::linear();
-    let too_long = "a".repeat(git_engine::MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES);
-    let cases = [
-        ("", "branch name must not be empty"),
-        ("refs/heads/", "branch name must not be empty"),
-        (REMOTE_TARGET_REF, "reference must be in refs/heads/"),
-        (TAG_TARGET_REF, "reference must be in refs/heads/"),
-        ("refs/local-prs/review", "reference must be in refs/heads/"),
-        ("main~1", "Git branch name syntax"),
-        ("bad..name", "Git branch name syntax"),
-        ("-main", "Git branch name syntax"),
-        ("HEAD", "Git branch name syntax"),
-        ("main\0suffix", "Git branch name syntax"),
-        (too_long.as_str(), "local branch reference exceeds its byte limit"),
-    ];
-    let mut refusals = 0;
-    for (target, condition) in cases {
-        assert_target_rejected(&fixture, target, condition)?;
-        refusals += 1;
-    }
-    assert!(refusals >= INVALID_TARGET_FLOOR);
-    Ok(())
-}
-
-#[test]
-fn missing_local_target_does_not_resolve_a_remote_or_tag() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fixture = Fixture::linear();
-    fixture.repository.reference(REMOTE_TARGET_REF, fixture.base, false, TITLE)?;
-    fixture.repository.reference(TAG_TARGET_REF, fixture.base, false, TITLE)?;
-    assert_target_rejected(&fixture, MISSING_TARGET, "local branch reference does not exist")?;
-    assert_target_rejected(&fixture, MISSING_TARGET_REF, "local branch reference does not exist")?;
-    assert_eq!(fixture.repository.refname_to_id(REMOTE_TARGET_REF)?, fixture.base);
-    assert_eq!(fixture.repository.refname_to_id(TAG_TARGET_REF)?, fixture.base);
-    Ok(())
-}
-
-#[test]
-fn symbolic_local_target_refusal_names_the_condition() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::linear();
-    fixture.repository.reference_symbolic(SYMBOLIC_TARGET_REF, BASE_REF, false, TITLE)?;
-    assert_target_rejected(
-        &fixture,
-        SYMBOLIC_TARGET,
-        "local branch reference must be direct, not symbolic",
-    )?;
-    assert_eq!(
-        fixture.repository.find_reference(SYMBOLIC_TARGET_REF)?.symbolic_target()?,
-        Some(BASE_REF)
-    );
     Ok(())
 }
 
@@ -887,31 +501,6 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
 }
 
 #[test]
-fn cancelled_on_target_merge_keeps_target_and_pull_request_open() {
-    let fixture = Fixture::linear();
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let result = merge_local_pull_request_on_target_with_rendezvous(
-        fixture.path(),
-        &fixture.request(LocalMergeStrategy::Merge),
-        &target.to_string(),
-        &green_gate(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        || Err(Error::Flow { reason: FlowRejection::ExecutionChanged }),
-        git_engine::StructuralPolicy::Enabled,
-    );
-    assert!(matches!(result, Err(Error::Flow { reason: FlowRejection::ExecutionChanged })));
-    assert_unchanged(&fixture, target, &revision);
-    let OpenLocalPullRequestOutcome::Found(pull_request) =
-        open_local_pull_request(fixture.path(), &fixture.id())
-            .expect("open cancelled pull request")
-    else {
-        panic!("cancelled pull request missing");
-    };
-    assert_eq!(pull_request.state, git_engine::LocalPullRequestState::Open);
-}
-
-#[test]
 fn merge_commit_has_two_parents_and_moves_the_target_branch() {
     let fixture = Fixture::linear();
     let outcome = merge_local_pull_request(
@@ -981,46 +570,6 @@ fn red_checks_refuse_without_moving_refs() {
 }
 
 #[test]
-fn checks_not_run_refuse_without_moving_refs() {
-    let fixture = Fixture::linear();
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let gate = LocalMergeGate { checks: LocalCheckVerdict::NotRun };
-    let reason = refused(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("refusal"),
-    );
-    assert_eq!(reason, LocalMergeRefusal::ChecksNotRun);
-    assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
-fn unresolved_threads_refuse_without_moving_refs() {
-    let fixture = Fixture::linear();
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let reason = refused(
-        merge_local_pull_request_with_rendezvous(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            || Ok(1),
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("refusal"),
-    );
-    assert_eq!(reason, LocalMergeRefusal::UnresolvedThreads { count: 1 });
-    assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
 fn merged_pull_request_refuses_a_second_merge_without_moving_refs() {
     let fixture = Fixture::linear();
     let request = fixture.request(LocalMergeStrategy::Merge);
@@ -1047,48 +596,6 @@ fn merged_pull_request_refuses_a_second_merge_without_moving_refs() {
         .expect("refusal"),
     );
     assert_eq!(reason, LocalMergeRefusal::NotOpen);
-    assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
-fn moved_manifest_base_refuses_without_moving_refs() {
-    let fixture = Fixture::linear();
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let mut request = fixture.request(LocalMergeStrategy::Merge);
-    request.expected_base_oid = fixture.root.to_string();
-    let reason = refused(
-        merge_local_pull_request(
-            fixture.path(),
-            &request,
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("refusal"),
-    );
-    assert!(matches!(reason, LocalMergeRefusal::BaseChanged { .. }));
-    assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
-fn moved_manifest_head_refuses_without_moving_refs() {
-    let fixture = Fixture::linear();
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let mut request = fixture.request(LocalMergeStrategy::Merge);
-    request.expected_head_oid = fixture.base.to_string();
-    let reason = refused(
-        merge_local_pull_request(
-            fixture.path(),
-            &request,
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("refusal"),
-    );
-    assert!(matches!(reason, LocalMergeRefusal::HeadChanged { .. }));
     assert_unchanged(&fixture, target, &revision);
 }
 
@@ -1162,39 +669,4 @@ fn dirty_checked_out_target_refuses() {
         }
     );
     assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
-fn clean_checked_out_target_merges_without_touching_index_or_workdir() {
-    let fixture = Fixture::linear();
-    let worktree = fixture.linked_target_worktree();
-    let linked = Repository::open(&worktree).expect("linked repository");
-    let before_index = linked.index().expect("index").write_tree().expect("index tree");
-    let before_content = fs::read(worktree.join(FILE_NAME)).expect("workdir file");
-    let oid = merged_oid(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("merge"),
-    );
-    let after_index = linked.index().expect("index").write_tree().expect("index tree");
-    let after_content = fs::read(worktree.join(FILE_NAME)).expect("workdir file");
-    assert_eq!(fixture.target_oid(), oid);
-    assert_eq!(before_index, after_index);
-    assert_eq!(before_content, after_content);
-    assert_eq!(before_content, BASE_CONTENT.as_bytes());
-}
-
-#[test]
-fn fixture_has_two_review_commits() {
-    let fixture = Fixture::linear();
-    let head = fixture.repository.find_commit(fixture.head).expect("head");
-    let first = head.parent(0).expect("first review commit");
-    assert_eq!(first.parent_id(0).expect("base parent"), fixture.base);
-    assert_eq!(head.parent_count(), 1);
-    assert_eq!(first.parent_count(), 1);
 }

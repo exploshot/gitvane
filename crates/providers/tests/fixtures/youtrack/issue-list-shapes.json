@@ -1,8 +1,0 @@
-{
-  "singleEnum": {"name": "Priority", "$type": "SingleEnumIssueCustomField", "value": {"name": "Major"}},
-  "user": {"name": "Assignee", "$type": "SingleUserIssueCustomField", "value": {"login": "alice", "fullName": "Alice"}},
-  "state": {"name": "State", "$type": "StateIssueCustomField", "value": {"name": "Open", "color": {"background": "#aabbcc"}}},
-  "period": {"name": "Estimation", "$type": "PeriodIssueCustomField", "value": {"minutes": 90, "presentation": "1h 30m"}},
-  "multiValue": {"name": "Subsystem", "$type": "MultiEnumIssueCustomField", "value": [{"name": "UI"}, {"name": "API"}]},
-  "null": {"name": "Priority", "$type": "SingleEnumIssueCustomField", "value": null}
-}

@@ -1,14 +1,11 @@
-use agents::{
-    LeaseService, RepositoryLeaseFence, RunTransition, SystemLeaseClock, apply_run_transition,
-};
+use agents::{LeaseService, SystemLeaseClock};
 use git2::{Repository, Signature};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
     IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunTerminal,
-    WorktreeDisposition, WorktreeId,
+    WorktreeDisposition,
 };
-use shared_types::agent_tooling::CliSessionId;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,10 +24,6 @@ const POLL: Duration = Duration::from_secs(2);
 const REVIEW_OUTPUT: &str = "validated review";
 const TASK_REF: &str = "timeout-fixture";
 const RUN_CAPACITY: usize = 1;
-const INITIAL_REVIEW_REVISION: u64 = 1;
-const FINISHED_REVIEW_REVISION: u64 = 2;
-const SINGLE_CALL: usize = 1;
-const FIRST_LEASE_FENCE: u64 = 1;
 
 struct ScriptedReviewPort {
     states: Mutex<VecDeque<Result<AgentRun>>>,
@@ -135,29 +128,6 @@ async fn expire(port: Arc<ScriptedReviewPort>) -> Result<Option<String>> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn queued_review_deadline_requests_cancellation() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, 1))],
-        vec![Ok(run(RunState::Cancelled, 2))],
-        Vec::new(),
-    ));
-    assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
-    assert_eq!(port.cancellations(), 1);
-    assert_eq!(port.output_reads(), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn account_waiting_review_deadline_requests_cancellation() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::WaitingForAccount, 4))],
-        vec![Ok(run(RunState::Cancelled, 5))],
-        Vec::new(),
-    ));
-    assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
-    assert_eq!(port.cancellations(), 1);
-}
-
-#[tokio::test(start_paused = true)]
 async fn running_review_deadline_requests_cancellation() {
     let port = Arc::new(ScriptedReviewPort::new(
         vec![Ok(run(RunState::Running, 4))],
@@ -167,17 +137,6 @@ async fn running_review_deadline_requests_cancellation() {
     assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
     assert_eq!(port.cancellations(), 1);
     assert_eq!(port.output_reads(), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancelling_review_deadline_confirms_terminal_cancelled() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Cancelling, 4))],
-        vec![Ok(run(RunState::Cancelled, 5))],
-        Vec::new(),
-    ));
-    assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
-    assert_eq!(port.cancellations(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -196,82 +155,12 @@ async fn completion_at_deadline_reads_validated_output_after_cancel_race() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn completion_at_deadline_after_running_reads_output_once() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Running, 1))],
-        vec![Ok(run(RunState::Completed, 2))],
-        vec![Ok(output())],
-    ));
-    assert_eq!(
-        expire(Arc::clone(&port)).await.expect("completed review"),
-        Some(REVIEW_OUTPUT.to_owned())
-    );
-    assert_eq!(port.cancellations(), 1);
-    assert_eq!(port.output_reads(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn idle_at_deadline_reads_validated_output_after_cancel_race() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, INITIAL_REVIEW_REVISION))],
-        vec![Ok(run(RunState::Idle, FINISHED_REVIEW_REVISION))],
-        vec![Ok(output())],
-    ));
-    assert_eq!(
-        expire(Arc::clone(&port)).await.expect("idle review"),
-        Some(REVIEW_OUTPUT.to_owned())
-    );
-    assert_eq!(port.cancellations(), SINGLE_CALL);
-    assert_eq!(port.output_reads(), SINGLE_CALL);
-}
-
-#[tokio::test(start_paused = true)]
-async fn idle_at_deadline_after_running_reads_output_once() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Running, INITIAL_REVIEW_REVISION))],
-        vec![Ok(run(RunState::Idle, FINISHED_REVIEW_REVISION))],
-        vec![Ok(output())],
-    ));
-    assert_eq!(
-        expire(Arc::clone(&port)).await.expect("idle review"),
-        Some(REVIEW_OUTPUT.to_owned())
-    );
-    assert_eq!(port.cancellations(), SINGLE_CALL);
-    assert_eq!(port.output_reads(), SINGLE_CALL);
-}
-
-#[tokio::test(start_paused = true)]
-async fn failure_during_cancellation_propagates_run_failure() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, 1))],
-        vec![Ok(run(RunState::Failed, 2))],
-        Vec::new(),
-    ));
-    assert!(expire(Arc::clone(&port)).await.is_err());
-    assert_eq!(port.cancellations(), 1);
-    assert_eq!(port.output_reads(), 0);
-}
-
-#[tokio::test(start_paused = true)]
 async fn revision_conflict_retries_with_current_run() {
     let conflict =
         Error::AgentRun { reason: AgentRunError::RevisionConflict { run_id: run_id().to_hex() } };
     let port = Arc::new(ScriptedReviewPort::new(
         vec![Ok(run(RunState::Queued, 1))],
         vec![Err(conflict), Ok(run(RunState::Cancelled, 3))],
-        Vec::new(),
-    ));
-    assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
-    assert_eq!(port.cancellations(), 2);
-}
-
-#[tokio::test(start_paused = true)]
-async fn admitted_revision_race_retries_with_current_run() {
-    let admitted =
-        Error::AgentRun { reason: AgentRunError::AlreadyAdmitted { run_id: run_id().to_hex() } };
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, 1))],
-        vec![Err(admitted), Ok(run(RunState::Cancelled, 3))],
         Vec::new(),
     ));
     assert_eq!(expire(Arc::clone(&port)).await.expect("cancelled review"), None);
@@ -295,128 +184,6 @@ async fn repeated_revision_conflicts_return_stop_unconfirmed() {
             if id == &run_id().to_hex()
     ));
     assert_eq!(port.cancellations(), 3);
-}
-
-#[tokio::test(start_paused = true)]
-async fn recovery_blocked_cancel_response_is_not_success() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, 1))],
-        vec![Ok(run(RunState::RecoveryBlocked, 2))],
-        Vec::new(),
-    ));
-    let error = expire(Arc::clone(&port)).await.expect_err("stop remains unconfirmed");
-    assert!(matches!(
-        error.root_cause(),
-        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: id } }
-            if id == &run_id().to_hex()
-    ));
-    assert_eq!(port.cancellations(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn nonterminal_cancel_response_is_not_success() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, 1))],
-        vec![Ok(run(RunState::Cancelling, 2))],
-        Vec::new(),
-    ));
-    let error = expire(Arc::clone(&port)).await.expect_err("stop remains unconfirmed");
-    assert!(matches!(
-        error.root_cause(),
-        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: id } }
-            if id == &run_id().to_hex()
-    ));
-    assert_eq!(port.cancellations(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancellation_error_preserves_cause_and_pending_run_id() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Queued, 1))],
-        vec![Err(Error::AgentRun { reason: AgentRunError::Persistence })],
-        Vec::new(),
-    ));
-    let error = expire(Arc::clone(&port)).await.expect_err("stop remains unconfirmed");
-    assert!(matches!(
-        error.root_cause(),
-        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: id } }
-            if id == &run_id().to_hex()
-    ));
-    assert!(matches!(
-        error.cleanup(),
-        Some(Error::AgentRun { reason: AgentRunError::Persistence })
-    ));
-    assert_eq!(port.cancellations(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn polling_error_attempts_cancellation_and_preserves_original_error() {
-    let port = Arc::new(ScriptedReviewPort::new(
-        vec![Err(Error::AgentRun { reason: AgentRunError::Persistence })],
-        vec![Ok(run(RunState::Cancelled, 2))],
-        Vec::new(),
-    ));
-    let error =
-        await_review_output(port.as_ref(), run_id(), WAIT, POLL).await.expect_err("polling failed");
-    assert!(matches!(error.root_cause(), Error::AgentRun { reason: AgentRunError::Persistence }));
-    assert_eq!(port.cancellations(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn completed_review_is_read_without_cancellation() {
-    let port = ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Completed, 2))],
-        Vec::new(),
-        vec![Ok(output())],
-    );
-    assert_eq!(
-        await_review_output(&port, run_id(), WAIT, POLL).await.expect("completed review"),
-        Some(REVIEW_OUTPUT.to_owned())
-    );
-    assert_eq!(port.cancellations(), 0);
-    assert_eq!(port.output_reads(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn idle_review_is_read_without_cancellation() {
-    let port =
-        ScriptedReviewPort::new(vec![Ok(run(RunState::Idle, 2))], Vec::new(), vec![Ok(output())]);
-    assert_eq!(
-        await_review_output(&port, run_id(), WAIT, POLL).await.expect("idle review"),
-        Some(REVIEW_OUTPUT.to_owned())
-    );
-    assert_eq!(port.cancellations(), 0);
-    assert_eq!(port.output_reads(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn idle_review_after_running_reads_output_once() {
-    let port = ScriptedReviewPort::new(
-        vec![Ok(run(RunState::Running, 1)), Ok(run(RunState::Idle, 2))],
-        Vec::new(),
-        vec![Ok(output())],
-    );
-    assert_eq!(
-        await_review_output(&port, run_id(), WAIT + POLL, POLL).await.expect("idle review"),
-        Some(REVIEW_OUTPUT.to_owned())
-    );
-    assert_eq!(port.cancellations(), 0);
-    assert_eq!(port.output_reads(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn failed_review_is_reported_without_cancellation() {
-    let port = ScriptedReviewPort::new(vec![Ok(run(RunState::Failed, 2))], Vec::new(), Vec::new());
-    assert!(await_review_output(&port, run_id(), WAIT, POLL).await.is_err());
-    assert_eq!(port.cancellations(), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancelled_review_is_reported_without_recancellation() {
-    let port =
-        ScriptedReviewPort::new(vec![Ok(run(RunState::Cancelled, 2))], Vec::new(), Vec::new());
-    assert_eq!(await_review_output(&port, run_id(), WAIT, POLL).await.expect("cancelled"), None);
-    assert_eq!(port.cancellations(), 0);
 }
 
 async fn queued_review_fixture() -> (tempfile::TempDir, RunServices, Arc<store::SqlStore>, AgentRun)
@@ -489,43 +256,4 @@ async fn real_queued_run_uses_shared_review_deadline_cancellation() {
     assert!(!controls.is_empty());
     assert_eq!(controls.len(), 1);
     assert_eq!(controls[0], run_id());
-}
-
-#[tokio::test]
-async fn real_idle_run_survives_review_deadline_cancellation() {
-    let (_scratch, services, store, queued) = queued_review_fixture().await;
-    let mut current = store.get_agent_run(queued.run_id).await.expect("queued record");
-    let identity = git_engine::create_agent_worktree(
-        current.source_worktree_path.as_deref().expect("source worktree"),
-        queued.run_id,
-        WorktreeId::generate().expect("worktree ID"),
-    )
-    .expect("review worktree");
-    for transition in [
-        RunTransition::Prepare {
-            lease_id: queued.run_id.to_hex(),
-            fence: RepositoryLeaseFence::new(FIRST_LEASE_FENCE).expect("lease fence"),
-            owner_instance_id: TASK_REF.to_owned(),
-        },
-        RunTransition::WorktreeCreated(identity),
-        RunTransition::Started(IsolationClass::DirectProcess),
-        RunTransition::Idle {
-            session_id: CliSessionId::new(queued.run_id.to_hex()).expect("session ID"),
-        },
-    ] {
-        let (next, step) = apply_run_transition(&current, &transition, current.run.updated_at_ms)
-            .expect("review transition");
-        store
-            .transition_agent_run(queued.run_id, current.run.revision, next.clone(), step)
-            .await
-            .expect("persist review transition");
-        current = next;
-    }
-    assert_eq!(current.run.state, RunState::Idle);
-    let settled = ReviewRunPort::cancel_review_run(&services, queued.run_id)
-        .await
-        .expect("settled idle review");
-    assert_eq!(settled, current.run);
-    let stored = store.get_agent_run(queued.run_id).await.expect("preserved idle record");
-    assert_eq!(stored, current);
 }

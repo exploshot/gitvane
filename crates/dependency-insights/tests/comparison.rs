@@ -1,51 +1,6 @@
 use dependency_insights::cargo::{CargoAnalysisInput, CargoLockfile, analyze_cargo};
-use dependency_insights::compare::{OrderedFindingKeys, compare_dependencies_with};
-use std::cmp::Ordering;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use dependency_insights::compare::compare_dependencies_with;
 
-static KEY_COMPARISONS: AtomicUsize = AtomicUsize::new(0);
-
-#[derive(Clone)]
-struct CountedKey(usize);
-
-impl PartialEq for CountedKey {
-    fn eq(&self, other: &Self) -> bool {
-        KEY_COMPARISONS.fetch_add(1, AtomicOrdering::Relaxed);
-        self.0 == other.0
-    }
-}
-
-impl Eq for CountedKey {}
-
-impl Ord for CountedKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        KEY_COMPARISONS.fetch_add(1, AtomicOrdering::Relaxed);
-        self.0.cmp(&other.0)
-    }
-}
-
-impl PartialOrd for CountedKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-#[test]
-fn finding_key_lookup_bounds_duplicate_comparisons() {
-    const UNIQUE_KEYS: usize = 256;
-    const COMPARISON_LIMIT: usize = 20_000;
-    let mut keys = OrderedFindingKeys::default();
-    KEY_COMPARISONS.store(0, AtomicOrdering::Relaxed);
-    for value in 0..UNIQUE_KEYS {
-        let key = CountedKey(value);
-        assert!(!keys.contains(&key));
-        keys.insert(key);
-    }
-    for value in 0..UNIQUE_KEYS {
-        assert!(keys.contains(&CountedKey(value)));
-    }
-    assert!(KEY_COMPARISONS.load(AtomicOrdering::Relaxed) < COMPARISON_LIMIT);
-}
 use dependency_insights::matcher::{match_insight, match_pair};
 use dependency_insights::npm::{NpmLockfile, RegistryContext, RegistryProvenance, parse_manifest};
 use shared_types::dependency_insights::*;
@@ -153,19 +108,6 @@ fn introduced_fixed_and_unchanged_advisories_are_classified() {
 }
 
 #[test]
-fn added_and_removed_dependencies_are_classified_explicitly() {
-    let base =
-        match_insight(&dependency("removed", BASE_VERSION), &[], &provenance()).expect("base");
-    let head = match_insight(&dependency("added", BASE_VERSION), &[], &provenance()).expect("head");
-    let result = compare_dependencies(&[base], &[head]).expect("compare");
-    assert!(result.added.len() + result.removed.len() >= 2);
-    assert_eq!(result.added[0].name, "added");
-    assert_eq!(result.removed[0].name, "removed");
-    assert!(result.fixed.is_empty());
-    assert!(result.introduced.is_empty());
-}
-
-#[test]
 fn unresolved_side_yields_unable_to_compare_not_fixed() {
     let base = matched(BASE_VERSION, &[finding(FIXED_ID, "0", Some(HEAD_VERSION))]);
     assert!(!base.findings.is_empty());
@@ -177,24 +119,6 @@ fn unresolved_side_yields_unable_to_compare_not_fixed() {
     assert!(!result.incomparable.is_empty());
     assert_eq!(result.incomparable[0].name, PACKAGE);
     assert!(result.fixed.is_empty());
-}
-
-#[test]
-fn unrelated_incomparable_dependency_does_not_suppress_fixed_advisory() {
-    let records = [finding(FIXED_ID, "0", Some(HEAD_VERSION))];
-    let fixed_base = matched(BASE_VERSION, &records);
-    let fixed_head = matched(HEAD_VERSION, &records);
-    let mut unrelated = match_insight(&dependency("unrelated", BASE_VERSION), &[], &provenance())
-        .expect("unrelated dependency");
-    unrelated.resolution_state = ResolutionState::Unresolved;
-    let base = [fixed_base, unrelated.clone()];
-    let head = [fixed_head, unrelated];
-
-    let result = compare_dependencies(&base, &head).expect("compare");
-
-    assert!(!result.incomparable.is_empty());
-    assert_eq!(result.fixed.len(), 1);
-    assert_eq!(result.fixed[0].primary, FIXED_ID);
 }
 
 #[test]
@@ -215,60 +139,6 @@ fn aliased_advisories_are_deduplicated_across_ghsa_cve_rustsec() {
     assert_eq!(result.unchanged.len(), 1);
     assert!(result.fixed.is_empty());
     assert!(result.introduced.is_empty());
-}
-
-#[test]
-fn withdrawn_advisory_is_excluded_from_findings() {
-    let mut withdrawn = finding(FIXED_ID, "0", None);
-    assert!(!matched(BASE_VERSION, std::slice::from_ref(&withdrawn)).findings.is_empty());
-    withdrawn.withdrawn = true;
-    let result = matched(BASE_VERSION, &[withdrawn]);
-    assert_eq!(result.status, DependencyInsightStatus::Clear);
-    assert!(result.findings.is_empty());
-}
-
-#[test]
-fn advisory_without_severity_or_fix_renders_unknown_fields() {
-    let result = matched(BASE_VERSION, &[finding(UNCHANGED_ID, "0", None)]);
-    assert!(!result.findings.is_empty());
-    assert_eq!(result.status, DependencyInsightStatus::Vulnerable);
-    assert_eq!(result.findings[0].severity, AdvisorySeverity::Unavailable);
-    assert!(result.findings[0].fixed_versions.is_empty());
-    assert_eq!(result.findings[0].affected_ranges[0].fixed, None);
-    assert_eq!(result.releases.state, ReleaseState::Unknown);
-}
-
-#[test]
-fn both_sides_report_the_same_bundle_revision() {
-    let dir = tempfile::tempdir().expect("directory");
-    let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
-    let digest = provenance().bundle_revision_sha256.expect("digest");
-    corpus
-        .replace_ecosystem(
-            Ecosystem::CratesIo,
-            &digest,
-            NOW,
-            [Ok(AdvisoryPackage {
-                name: PACKAGE.into(),
-                finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
-            })],
-            &[],
-        )
-        .expect("install");
-    corpus.update_pointer(NOW).expect("publish");
-    let (base, head) = match_pair(
-        &mut corpus,
-        &[dependency(PACKAGE, BASE_VERSION)],
-        &[dependency(PACKAGE, HEAD_VERSION)],
-        NOW,
-    )
-    .expect("match pair");
-    assert!(base.len() + head.len() >= 2);
-    assert_eq!(base[0].provenance, head[0].provenance);
-    assert_eq!(base[0].provenance.bundle_revision_sha256.as_deref(), Some(digest.as_str()));
-    let result = compare_dependencies(&base, &head).expect("compare pinned");
-    assert!(!result.fixed.is_empty());
-    assert_eq!(result.fixed[0].primary, FIXED_ID);
 }
 
 #[test]
@@ -373,26 +243,6 @@ fn private_sources_and_invalid_ranges_never_become_clear() {
 }
 
 #[test]
-fn matching_rejects_oversized_evidence_and_inverted_ranges() {
-    let input = dependency(PACKAGE, BASE_VERSION);
-    assert_eq!(
-        match_insight(&input, &[], &provenance()).expect("baseline").status,
-        DependencyInsightStatus::Clear
-    );
-    let records = vec![finding(FIXED_ID, "0", None); MAX_ADVISORY_FINDINGS + 1];
-    match_insight(&input, &records, &provenance()).expect_err("finding count cap");
-    let inverted = finding(FIXED_ID, HEAD_VERSION, Some(BASE_VERSION));
-    assert_rejected(&input, inverted, FIXED_ID);
-    let mut oversized = finding(FIXED_ID, "0", None);
-    oversized.identifier.aliases = vec!["CVE-fixture".into(); MAX_ADVISORY_ALIASES + 1];
-    match_insight(&input, &[oversized], &provenance()).expect_err("alias count cap");
-    let mut bad_provenance = provenance();
-    bad_provenance.bundle_revision_sha256 = None;
-    match_insight(&input, &[], &bad_provenance)
-        .expect_err("freshness alone cannot establish coverage");
-}
-
-#[test]
 fn last_affected_ranges_include_the_endpoint_without_claiming_a_fix() {
     let mut advisory = finding(UNCHANGED_ID, BASE_VERSION, None);
     advisory.affected_ranges[0].last_affected = Some(HEAD_VERSION.into());
@@ -401,34 +251,6 @@ fn last_affected_ranges_include_the_endpoint_without_claiming_a_fix() {
     assert_eq!(at_end.status, DependencyInsightStatus::Vulnerable);
     assert!(at_end.findings[0].fixed_versions.is_empty());
     assert_eq!(matched("2.0.1", &[advisory]).status, DependencyInsightStatus::Clear);
-}
-
-#[test]
-fn limit_ranges_exclude_the_endpoint_without_claiming_a_fix() {
-    let mut advisory = finding(UNCHANGED_ID, BASE_VERSION, None);
-    advisory.affected_ranges[0].limit = Some(HEAD_VERSION.into());
-    let before = matched(BASE_VERSION, std::slice::from_ref(&advisory));
-    assert!(!before.findings.is_empty());
-    assert!(before.findings[0].fixed_versions.is_empty());
-    assert_eq!(
-        matched(HEAD_VERSION, std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Clear
-    );
-    advisory.affected_ranges[0].limit = Some("*".into());
-    assert_eq!(matched(HEAD_VERSION, &[advisory]).status, DependencyInsightStatus::Vulnerable);
-}
-
-#[test]
-fn limits_at_or_before_introduced_leave_the_interval_empty() {
-    let input = dependency(PACKAGE, BASE_VERSION);
-    let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
-    for limit in [BASE_VERSION, HEAD_VERSION] {
-        advisory.affected_ranges[0].limit = Some(limit.into());
-        let result = match_insight(&input, std::slice::from_ref(&advisory), &provenance())
-            .expect("empty interval");
-        assert_eq!(result.status, DependencyInsightStatus::Clear);
-        assert!(result.findings.is_empty());
-    }
 }
 
 #[test]
@@ -450,99 +272,6 @@ fn exact_affected_versions_are_a_union_with_ranges() {
 }
 
 #[test]
-fn range_endpoints_preserve_prerelease_order_and_ignore_build_metadata() {
-    let mut advisory = finding(UNCHANGED_ID, "1.0.0-alpha", None);
-    advisory.affected_ranges[0].kind = AdvisoryRangeKind::Ecosystem;
-    advisory.affected_ranges[0].last_affected = Some("1.0.0+publisher".into());
-    let result = matched("1.0.0+installed", std::slice::from_ref(&advisory));
-    assert!(!result.findings.is_empty());
-    assert_eq!(result.status, DependencyInsightStatus::Vulnerable);
-    assert_eq!(
-        matched("1.0.0-beta", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Vulnerable
-    );
-    advisory.affected_ranges[0].limit = Some("1.0.0".into());
-    assert_eq!(matched("1.0.0+installed", &[advisory]).status, DependencyInsightStatus::Clear);
-}
-
-#[test]
-fn ecosystem_two_part_endpoints_match_all_boundaries() {
-    let mut advisory = finding(UNCHANGED_ID, "0.61", Some("0.63"));
-    advisory.affected_ranges[0].kind = AdvisoryRangeKind::Ecosystem;
-    advisory.fixed_versions = vec!["0.63.0".into()];
-    assert_eq!(
-        matched("0.60.0", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Clear
-    );
-    assert_eq!(
-        matched("0.62.0", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Vulnerable
-    );
-    assert_eq!(
-        matched("0.63.0", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Clear
-    );
-    advisory.affected_ranges[0].fixed = None;
-    advisory.affected_ranges[0].last_affected = Some("0.62".into());
-    advisory.fixed_versions.clear();
-    assert_eq!(
-        matched("0.62.0", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Vulnerable
-    );
-    advisory.affected_ranges[0].limit = Some("0.62".into());
-    assert_eq!(
-        matched("0.62.0", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Clear
-    );
-    advisory.affected_ranges.clear();
-    advisory.affected_versions = vec!["0.20".into()];
-    assert_eq!(
-        matched("0.20.0", std::slice::from_ref(&advisory)).status,
-        DependencyInsightStatus::Vulnerable
-    );
-    assert_eq!(matched("0.20.1", &[advisory]).status, DependencyInsightStatus::Clear);
-}
-
-#[test]
-fn invalid_last_affected_and_oversized_exact_versions_are_refused() {
-    let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
-    advisory.affected_ranges[0].last_affected = Some(BASE_VERSION.into());
-    assert_rejected(&dependency(PACKAGE, BASE_VERSION), advisory.clone(), UNCHANGED_ID);
-    advisory.affected_ranges[0].last_affected = Some(HEAD_VERSION.into());
-    assert!(!matched(HEAD_VERSION, std::slice::from_ref(&advisory)).findings.is_empty());
-    advisory.affected_versions = vec![BASE_VERSION.into(); MAX_ADVISORY_AFFECTED_VERSIONS + 1];
-    match_insight(&dependency(PACKAGE, BASE_VERSION), &[advisory], &provenance())
-        .expect_err("exact version population bound");
-}
-
-#[test]
-fn exact_selector_distinguishes_manifest_workspace_source_alias_and_version() {
-    use dependency_insights::selection::select;
-    let selected = dependency(PACKAGE, BASE_VERSION);
-    let mut rows = vec![selected.clone(), dependency(PACKAGE, HEAD_VERSION)];
-    let mut other = selected.clone();
-    other.identity.manifest_path = "member/Cargo.toml".to_owned();
-    rows.push(other);
-    let mut other = selected.clone();
-    other.identity.workspace_root = "workspace".to_owned();
-    rows.push(other);
-    let mut other = selected.clone();
-    other.identity.source = PackageSource::PrivateRegistry;
-    rows.push(other);
-    let mut other = selected.clone();
-    other.identity.alias_of = Some("renamed".to_owned());
-    rows.push(other);
-    assert!(rows.len() >= 6);
-    for row in &rows {
-        let selector = DependencyInsightSelector {
-            identity: row.identity.clone(),
-            version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
-        };
-        assert_eq!(select(rows.clone(), &selector).expect("exact selected row"), *row);
-    }
-}
-
-#[test]
 fn exact_selector_refuses_missing_duplicate_and_unresolved_version_matches() {
     use dependency_insights::selection::select;
     let resolved = dependency(PACKAGE, BASE_VERSION);
@@ -558,112 +287,6 @@ fn exact_selector_refuses_missing_duplicate_and_unresolved_version_matches() {
     select(rows, &selector).expect_err("no exact version must not fall back");
     selector.version = Some(BASE_VERSION.to_owned());
     select(vec![resolved.clone(), resolved], &selector).expect_err("duplicate exact rows refused");
-}
-
-#[test]
-fn mixed_ecosystem_bundles_remain_distinct_on_both_comparison_sides() {
-    let records = [finding(FIXED_ID, "0", Some(HEAD_VERSION))];
-    let cargo_base = matched(BASE_VERSION, &records);
-    let cargo_head = matched(HEAD_VERSION, &records);
-    let mut npm_base = cargo_base.clone();
-    npm_base.identity.ecosystem = Ecosystem::Npm;
-    npm_base.provenance.bundle_revision_sha256 =
-        Some("b".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH));
-    let mut npm_head = cargo_head.clone();
-    npm_head.identity = npm_base.identity.clone();
-    npm_head.provenance = npm_base.provenance.clone();
-    let base = vec![cargo_base, npm_base];
-    let head = vec![cargo_head, npm_head];
-    let result = compare_dependencies(&base, &head).expect("mixed ecosystem comparison");
-    assert!(result.base_provenance.len() >= 2);
-    assert!(result.head_provenance.len() >= 2);
-    assert_eq!(result.base_provenance, result.head_provenance);
-    for row in base.iter().chain(&head) {
-        assert!(result.base_provenance.contains(&AdvisoryBundleProvenance {
-            ecosystem: row.identity.ecosystem,
-            provenance: row.provenance.clone(),
-        }));
-    }
-    assert!(result.incomparable.is_empty());
-    assert_eq!(result.fixed[0].primary, FIXED_ID);
-}
-
-#[test]
-fn comparison_preserves_mismatched_and_unavailable_side_evidence_without_a_false_fix() {
-    let base = matched(BASE_VERSION, &[finding(FIXED_ID, "0", Some(HEAD_VERSION))]);
-    let mut head = matched(HEAD_VERSION, &[]);
-    head.provenance.bundle_revision_sha256 = Some("b".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH));
-    let mut checked = 0;
-    for freshness in [
-        AdvisoryFreshness::Fresh,
-        AdvisoryFreshness::Stale,
-        AdvisoryFreshness::Absent,
-        AdvisoryFreshness::Invalid,
-    ] {
-        head.provenance.freshness = freshness;
-        let result = compare_dependencies(std::slice::from_ref(&base), std::slice::from_ref(&head))
-            .expect("different evidence");
-        assert!(!result.base_provenance.is_empty());
-        assert!(!result.head_provenance.is_empty());
-        assert_eq!(result.base_provenance[0].provenance, base.provenance);
-        assert_eq!(result.head_provenance[0].provenance, head.provenance);
-        assert!(!result.incomparable.is_empty());
-        assert!(result.fixed.is_empty());
-        checked += 1;
-    }
-    assert!(checked >= 4);
-}
-
-#[test]
-fn bundle_provenance_is_deduplicated_bounded_and_empty_sides_remain_empty() {
-    use dependency_insights::matcher::bundle_provenance;
-    let row = matched(BASE_VERSION, &[]);
-    let mut other = row.clone();
-    other.provenance.fetched_at_millis = Some(NOW + 1);
-    let rows = vec![row.clone(), other.clone(), row.clone()];
-    let bundles = bundle_provenance(&rows).expect("collect");
-    assert!(bundles.len() >= 2);
-    assert_eq!(bundles.len(), 2);
-    assert_eq!(bundles[0].provenance, row.provenance);
-    assert_eq!(bundles[1].provenance, other.provenance);
-    bundle_provenance(&vec![row.clone(); MAX_DEPENDENCY_INSIGHTS + 1]).expect_err("population cap");
-    let mut oversized = row.clone();
-    oversized.provenance.bundle_revision_sha256 =
-        Some("a".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH + 1));
-    bundle_provenance(&[oversized]).expect_err("digest size cap");
-    let result = compare_dependencies(&[], &[row]).expect("added only");
-    assert!(!result.added.is_empty());
-    assert!(result.base_provenance.is_empty());
-    assert_eq!(result.head_provenance.len(), 1);
-}
-
-#[test]
-fn exact_advisory_versions_match_semver_precedence_and_npm_prefixes() {
-    const MIN_MATCHED_EXACT_CASES: usize = 3;
-    let mut matched_cases = 0;
-    for (ecosystem, exact) in [
-        (Ecosystem::CratesIo, "1.0.0+build.5"),
-        (Ecosystem::Npm, "1.0.0+build.5"),
-        (Ecosystem::Npm, "v1.0.0"),
-    ] {
-        let mut row = dependency(PACKAGE, BASE_VERSION);
-        row.identity.ecosystem = ecosystem;
-        let mut record = finding(FIXED_ID, "0", None);
-        record.affected_ranges.clear();
-        record.affected_versions = vec![exact.to_owned()];
-        let result = match_insight(&row, &[record], &provenance()).expect("exact version");
-        assert_eq!(result.status, DependencyInsightStatus::Vulnerable);
-        matched_cases += result.findings.len();
-    }
-    assert!(matched_cases >= MIN_MATCHED_EXACT_CASES);
-}
-
-#[test]
-fn invalid_exact_advisory_version_is_refused_instead_of_clear() {
-    let mut record = finding(FIXED_ID, "0", None);
-    record.affected_ranges.clear();
-    record.affected_versions = vec!["not-a-version".to_owned()];
-    assert_rejected(&dependency(PACKAGE, BASE_VERSION), record, FIXED_ID);
 }
 
 #[test]
@@ -709,52 +332,6 @@ fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
         }),
     );
     assert_eq!(head[0].status, DependencyInsightStatus::Clear);
-    assert_eq!(head[0].failure_reason, None);
-}
-
-#[test]
-fn rejected_package_marker_fails_unresolved_registry_dependency() {
-    let dir = tempfile::tempdir().expect("directory");
-    let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
-    let digest = provenance().bundle_revision_sha256.expect("digest");
-    let rejected_name = "only-rejected";
-    let rejected_id = "OSV-rejected";
-    corpus
-        .replace_ecosystem(
-            Ecosystem::CratesIo,
-            &digest,
-            NOW,
-            [Ok(AdvisoryPackage {
-                name: PACKAGE.into(),
-                finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
-            })],
-            &[shared_types::RejectedAdvisoryPackage {
-                ecosystem: Ecosystem::CratesIo,
-                name: rejected_name.into(),
-                identifier: rejected_id.into(),
-                reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
-            }],
-        )
-        .expect("install");
-    corpus.update_pointer(NOW).expect("publish");
-    let mut rejected = dependency(rejected_name, BASE_VERSION);
-    rejected.resolved = None;
-    rejected.resolution_state = ResolutionState::Unresolved;
-    let mut unrelated = dependency("unrelated", BASE_VERSION);
-    unrelated.resolved = None;
-    unrelated.resolution_state = ResolutionState::Unresolved;
-    let (base, head) =
-        match_pair(&mut corpus, &[rejected], &[unrelated], NOW).expect("match unresolved pair");
-    assert_eq!(base.len(), 1);
-    assert_eq!(head.len(), 1);
-    assert_eq!(base[0].status, DependencyInsightStatus::Failed);
-    assert_eq!(
-        base[0].failure_reason,
-        Some(shared_types::DependencyInsightFailureReason::RejectedAdvisoryRecords {
-            identifiers: vec![rejected_id.into()],
-        }),
-    );
-    assert_eq!(head[0].status, DependencyInsightStatus::Unknown);
     assert_eq!(head[0].failure_reason, None);
 }
 

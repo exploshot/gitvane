@@ -8,13 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
-    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane,
-    PoolTransitionContext, SqlStore,
+    DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext, SqlStore,
 };
 
 pub const MIN_POOL_BACKOFF_MS: i64 = 1_000;
 pub const MAX_POOL_BACKOFF_MS: i64 = 300_000;
-pub const DEFAULT_MODEL_ACCOUNT_CONCURRENCY_CAP: usize = 1;
 const MAX_POOL_BACKOFF_SHIFT: u32 = 9;
 const MAX_MODEL_FAMILIES_PER_ACCOUNT: usize = 8;
 const POOL_STATE_VERSION: u16 = 1;
@@ -408,14 +406,6 @@ impl AccountPool {
 
     fn change<T>(&self, mut update: impl FnMut(&mut PoolState) -> Result<T>) -> Result<T> {
         self.change_observed(None, None, &mut update)
-    }
-
-    pub fn with_capacity_sample_limit(mut self, limit: u32) -> Result<Self> {
-        if limit == 0 || limit > MAX_POOL_CAPACITY_SAMPLE_LIMIT {
-            return Err(invalid(InvalidRequestSite::PoolCapacitySampleLimitOutOfRange));
-        }
-        self.capacity_sample_limit = limit;
-        Ok(self)
     }
 
     fn change_observed<T>(

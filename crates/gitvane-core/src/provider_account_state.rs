@@ -1,75 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::time::Duration;
 
-use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
-use shared_types::provider::{
-    ProviderAccountUnavailable, ProviderAccountView, ProviderSignInState, ProviderSignInStatus,
-};
+use shared_errors::{Error, Result};
+use shared_types::provider::{ProviderAccountView, ProviderSignInState, ProviderSignInStatus};
 
 pub const SIGN_IN_POLL_DEFAULT_SECONDS: u32 = 5;
 pub const SIGN_IN_POLL_MINIMUM_SECONDS: u32 = 1;
 pub const SIGN_IN_POLL_MAXIMUM_SECONDS: u32 = 60;
 
 const SIGN_IN_ATTEMPT_MISMATCH: &str = "sign-in status belongs to a different attempt";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CredentialCause {
-    Locked,
-    Denied,
-    ServiceMissing,
-    Unrecognised,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AccountAvailability {
-    CredentialPending,
-    CredentialBusy,
-    Credential(CredentialCause),
-    Unavailable { code: String },
-}
-
-impl AccountAvailability {
-    pub fn cause(&self) -> Option<CredentialCause> {
-        match self {
-            Self::Credential(cause) => Some(*cause),
-            Self::CredentialPending | Self::CredentialBusy | Self::Unavailable { .. } => None,
-        }
-    }
-}
-
-pub fn account_availability(account: &ProviderAccountUnavailable) -> AccountAvailability {
-    match account.credential_store_reason {
-        Some(CredentialStoreUnavailableReason::PromptPending) => {
-            AccountAvailability::CredentialPending
-        }
-        Some(CredentialStoreUnavailableReason::Slow) => AccountAvailability::CredentialBusy,
-        Some(CredentialStoreUnavailableReason::Locked) => {
-            AccountAvailability::Credential(CredentialCause::Locked)
-        }
-        Some(CredentialStoreUnavailableReason::Denied) => {
-            AccountAvailability::Credential(CredentialCause::Denied)
-        }
-        Some(CredentialStoreUnavailableReason::ServiceMissing) => {
-            AccountAvailability::Credential(CredentialCause::ServiceMissing)
-        }
-        Some(CredentialStoreUnavailableReason::Unrecognised) => {
-            AccountAvailability::Credential(CredentialCause::Unrecognised)
-        }
-        None => AccountAvailability::Unavailable { code: account.error_code.clone() },
-    }
-}
-
-pub fn credential_cause_groups(
-    accounts: &[ProviderAccountUnavailable],
-) -> BTreeMap<CredentialCause, BTreeSet<String>> {
-    accounts.iter().fold(BTreeMap::new(), |mut groups, account| {
-        if let Some(cause) = account_availability(account).cause() {
-            groups.entry(cause).or_default().insert(account.connection_id.clone());
-        }
-        groups
-    })
-}
 
 pub fn sign_in_poll_delay(status: &ProviderSignInStatus) -> Duration {
     Duration::from_secs(u64::from(

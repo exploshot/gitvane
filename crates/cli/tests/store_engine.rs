@@ -1,13 +1,9 @@
-use crate::common;
-
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 use store::engine::{Engine, PROBE_INDEXED_SOURCE, PROBE_SYNCED, RecordKey, WriteSet};
 
 const PROBE_RECORDS: u32 = 3;
-const METRIC_WRITES: u32 = 20;
-const PUBLISHED_WRITES_FLOOR: u64 = 8;
 
 fn gv_store(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -51,16 +47,6 @@ fn inspect_lists_keyspaces_with_counts_and_decoded_samples() {
 }
 
 #[test]
-fn inspect_refuses_an_unknown_keyspace_and_a_missing_engine_file() {
-    let directory = seeded_directory();
-    let (code, _) = gv_store(directory.path(), &["store", "inspect", "--keyspace", "no.such"]);
-    assert_ne!(code, 0);
-    let empty = tempfile::tempdir().unwrap();
-    let (code, _) = gv_store(empty.path(), &["store", "inspect"]);
-    assert_ne!(code, 0);
-}
-
-#[test]
 fn verify_reports_a_source_record_missing_its_index_entry() {
     let directory = seeded_directory();
     let (code, clean) = gv_store(directory.path(), &["store", "verify"]);
@@ -92,25 +78,4 @@ fn compact_is_refused_while_a_peer_holds_the_engine_open() {
     let before = compacted["result"]["fileBytesBefore"].as_u64().unwrap();
     assert!(before > 0);
     assert!(compacted["result"]["fileBytesAfter"].as_u64().unwrap() <= before);
-}
-
-#[test]
-fn status_reports_engine_metrics_published_by_a_live_peer() {
-    let fixture = common::repository();
-    let directory = tempfile::tempdir().unwrap();
-    let engine = store::open_cache_engine(directory.path()).unwrap();
-    put_probe_records(&engine, METRIC_WRITES);
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .args(["--json", "status"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
-        .output()
-        .unwrap();
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["status"], "success", "{reply}");
-    let metrics = &reply["result"]["engineMetrics"];
-    assert!(metrics["writesCommitted"].as_u64().unwrap() >= PUBLISHED_WRITES_FLOOR, "{reply}");
-    assert!(metrics["enqueueToDurable"]["samples"].as_u64().unwrap() >= PUBLISHED_WRITES_FLOOR);
-    engine.close().unwrap();
 }

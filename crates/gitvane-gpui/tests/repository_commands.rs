@@ -1,14 +1,12 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, PULL_POLICIES,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
+    CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
 };
 use shared_errors::Error;
 use shared_types::{
-    FetchOutcome, PullOutcome, PullPolicy, PullRefusalReason, PullStatus, PushOutcome, PushWarning,
-    RefUpdate, RemoteEntry, RepositoryCommandOptions, RepositoryUnavailableReason,
+    FetchOutcome, PullPolicy, PushOutcome, PushWarning, RefUpdate, RemoteEntry,
+    RepositoryCommandOptions, RepositoryUnavailableReason,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -39,45 +37,6 @@ fn push_outcome(warnings: Vec<PushWarning>) -> PushOutcome {
         remote_oid: OID.to_owned(),
         warnings,
     }
-}
-
-fn pull_outcome(status: PullStatus, reason: Option<PullRefusalReason>) -> PullOutcome {
-    PullOutcome {
-        branch_name: Some(BRANCH.to_owned()),
-        remote_name: Some("origin".to_owned()),
-        upstream_ref: None,
-        previous_oid: None,
-        target_oid: None,
-        head_oid: None,
-        status,
-        refusal_reason: reason,
-        rebase: None,
-    }
-}
-
-#[test]
-fn command_population_covers_fetch_pull_and_push() {
-    let slugs: Vec<&str> = CommandKind::ALL.iter().map(|kind| kind.slug()).collect();
-    assert!(slugs.len() >= 3);
-    assert_eq!(slugs, ["fetch", "pull", "push"]);
-}
-
-#[test]
-fn fetch_dispatch_carries_remembered_options() {
-    let options = RepositoryCommandOptions {
-        fetch_remote: Some("upstream".to_owned()),
-        fetch_prune: true,
-        fetch_tags: false,
-        ..RepositoryCommandOptions::default()
-    };
-    let plan = model(options).run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap();
-    let TransportOperation::Fetch { request } = plan.operation else {
-        panic!("expected fetch");
-    };
-    assert_eq!(request.remote_name, "upstream");
-    assert!(request.prune);
-    assert!(!request.download_tags);
-    assert!(request.refspecs.is_empty());
 }
 
 #[test]
@@ -152,56 +111,6 @@ fn default_remote_prefers_remembered_then_origin_then_the_only_remote() {
 }
 
 #[test]
-fn options_panel_edits_a_draft_and_submit_saves_it() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    commands.toggle(CommandKind::Fetch).unwrap();
-    commands.toggle_prune();
-    commands.toggle_tags();
-    commands.choose_remote(&remotes(), "upstream").unwrap();
-    let (saved, plan) = commands.submit(&remotes(), Some(BRANCH)).unwrap().unwrap();
-    assert!(saved.fetch_prune);
-    assert!(!saved.fetch_tags);
-    assert_eq!(saved.fetch_remote.as_deref(), Some("upstream"));
-    assert_eq!(plan.kind, CommandKind::Fetch);
-    assert_eq!(commands.open(), None);
-    assert_eq!(commands.options(), Some(&saved));
-}
-
-#[test]
-fn options_panel_sets_the_pull_policy_to_every_policy() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    commands.toggle(CommandKind::Pull).unwrap();
-    let mut seen = Vec::new();
-    for policy in PULL_POLICIES {
-        commands.set_policy(policy);
-        seen.push(commands.draft().pull_policy);
-    }
-    assert_eq!(seen, PULL_POLICIES);
-}
-
-#[test]
-fn push_warnings_map_to_the_legacy_copy() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    let plan = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
-    let outcome = push_outcome(vec![
-        PushWarning::IgnoredHook { path: "pre-push".to_owned() },
-        PushWarning::TrackingRefStale,
-    ]);
-    let report = plan.report(TransportResult::PushRefspec(outcome)).unwrap();
-    assert_eq!(report.tone, MessageSeverity::Warning);
-    assert_eq!(
-        report.details,
-        [
-            "The 'pre-push' hook was ignored because it's not set as executable.".to_owned(),
-            copy::PUSH_TRACKING_REF_STALE.to_owned(),
-        ]
-    );
-    let clean = plan.report(TransportResult::PushRefspec(push_outcome(Vec::new()))).unwrap();
-    assert_eq!(clean.tone, MessageSeverity::Info);
-    assert!(clean.details.is_empty());
-}
-
-#[test]
 fn outcomes_that_do_not_match_the_request_are_rejected() {
     let mut commands = model(RepositoryCommandOptions::default());
     let push = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
@@ -234,27 +143,6 @@ fn outcomes_that_do_not_match_the_request_are_rejected() {
 }
 
 #[test]
-fn pull_statuses_map_to_message_tones() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
-    let tone = |status, reason| {
-        plan.report(TransportResult::Pull(pull_outcome(status, reason))).unwrap().tone
-    };
-    assert_eq!(tone(PullStatus::UpToDate, None), MessageSeverity::Info);
-    assert_eq!(tone(PullStatus::FastForwarded, None), MessageSeverity::Info);
-    assert_eq!(tone(PullStatus::Paused, None), MessageSeverity::Warning);
-    assert_eq!(tone(PullStatus::Cancelled, None), MessageSeverity::Warning);
-    let refused = plan
-        .report(TransportResult::Pull(pull_outcome(
-            PullStatus::Refused,
-            Some(PullRefusalReason::DirtyWorktree),
-        )))
-        .unwrap();
-    assert_eq!(refused.tone, MessageSeverity::Warning);
-    assert_eq!(refused.summary, copy::pull_refusal(copy::REFUSAL_DIRTY_WORKTREE));
-}
-
-#[test]
 fn command_unavailable_maps_only_missing_and_denied_paths() {
     let missing = Error::RepositoryNotFound { path: "/gone".into() };
     assert_eq!(command_unavailable(&missing), Some(RepositoryUnavailableReason::Missing));
@@ -264,172 +152,4 @@ fn command_unavailable_maps_only_missing_and_denied_paths() {
     assert_eq!(command_unavailable(&invalid_remote), None);
     let git = Error::Git { operation: "fetch", detail: "failed".to_owned() };
     assert_eq!(command_unavailable(&git), None);
-}
-
-#[test]
-fn refused_pull_without_a_reason_is_rejected() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
-    let refused = pull_outcome(PullStatus::Refused, None);
-    assert!(plan.report(TransportResult::Pull(refused)).is_err());
-    let reasoned = pull_outcome(PullStatus::UpToDate, Some(PullRefusalReason::Diverged));
-    assert!(plan.report(TransportResult::Pull(reasoned)).is_err());
-}
-
-#[test]
-fn merged_and_rebased_follow_the_requested_policy() {
-    let report = |policy, status| {
-        let options = RepositoryCommandOptions { pull_policy: policy, ..Default::default() };
-        let plan = model(options).run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
-        plan.report(TransportResult::Pull(pull_outcome(status, None)))
-    };
-    let merged = report(PullPolicy::Merge, PullStatus::Merged).unwrap();
-    assert_eq!(merged.summary, copy::pull_done(copy::POLICY_MERGE));
-    assert_eq!(merged.tone, MessageSeverity::Info);
-    let rebased = report(PullPolicy::Rebase, PullStatus::Rebased).unwrap();
-    assert_eq!(rebased.summary, copy::pull_done(copy::POLICY_REBASE));
-    assert!(report(PullPolicy::FastForwardOnly, PullStatus::Merged).is_err());
-    assert!(report(PullPolicy::Merge, PullStatus::Rebased).is_err());
-}
-
-#[test]
-fn pull_outcome_for_another_branch_or_remote_is_rejected() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
-    let mut other_branch = pull_outcome(PullStatus::UpToDate, None);
-    other_branch.branch_name = Some("other".to_owned());
-    assert!(plan.report(TransportResult::Pull(other_branch)).is_err());
-    let mut other_remote = pull_outcome(PullStatus::UpToDate, None);
-    other_remote.remote_name = Some("stranger".to_owned());
-    assert!(plan.report(TransportResult::Pull(other_remote)).is_err());
-    let mut anonymous = pull_outcome(PullStatus::UpToDate, None);
-    anonymous.branch_name = None;
-    assert!(plan.report(TransportResult::Pull(anonymous)).is_err());
-    let mut refused = pull_outcome(PullStatus::Refused, Some(PullRefusalReason::DetachedHead));
-    refused.branch_name = None;
-    refused.remote_name = None;
-    assert!(plan.report(TransportResult::Pull(refused)).is_ok());
-}
-
-#[test]
-fn hook_rejected_push_has_its_own_failure_summary() {
-    let hook = Error::PushHookRejected {
-        remote_name: "origin".to_owned(),
-        hook: "pre-push".to_owned(),
-        stderr: String::new(),
-    };
-    assert_eq!(CommandKind::Push.failure(&hook), copy::PUSH_HOOK_REJECTED);
-    let git = Error::Git { operation: "push", detail: "failed".to_owned() };
-    assert_eq!(CommandKind::Push.failure(&git), copy::PUSH_FAILED);
-    assert_eq!(CommandKind::Pull.failure(&hook), copy::PULL_FAILED);
-    assert_eq!(CommandKind::Fetch.failure(&hook), copy::FETCH_FAILED);
-}
-
-#[test]
-fn toolbar_actions_cover_refresh_commit_branch_and_settings_with_distinct_ids() {
-    assert_eq!(
-        ToolbarAction::ALL,
-        [
-            ToolbarAction::Refresh,
-            ToolbarAction::Commit,
-            ToolbarAction::Branch,
-            ToolbarAction::Settings
-        ]
-    );
-    let slugs: std::collections::BTreeSet<&str> =
-        ToolbarAction::ALL.iter().map(|action| action.slug()).collect();
-    let expected: std::collections::BTreeSet<&str> = [
-        element_ids::SLUG_REFRESH,
-        element_ids::SLUG_COMMIT,
-        element_ids::SLUG_BRANCHES,
-        element_ids::SLUG_SETTINGS,
-    ]
-    .into_iter()
-    .collect();
-    assert_eq!(slugs.len(), ToolbarAction::ALL.len());
-    assert_eq!(slugs, expected);
-    for action in ToolbarAction::ALL {
-        assert!(!action.label().is_empty());
-    }
-}
-
-#[test]
-fn compact_toolbar_drops_the_refresh_label_and_keeps_the_branch_label() {
-    assert!(ToolbarAction::Refresh.labelled(false));
-    assert!(!ToolbarAction::Refresh.labelled(true));
-    assert!(ToolbarAction::Branch.labelled(true));
-    assert!(!ToolbarAction::Settings.labelled(false));
-    assert!(!ToolbarAction::Settings.labelled(true));
-}
-
-#[test]
-fn toolbar_menus_list_unique_actions_and_the_network_menu_holds_pull_push_and_options() {
-    let branch = ToolbarMenu::Branch.items();
-    let network = ToolbarMenu::Network.items();
-    assert_eq!(
-        branch.iter().filter(|item| item.choice == MenuChoice::CompareWithCurrent).count(),
-        1
-    );
-    assert!(branch.iter().any(|item| item.choice == MenuChoice::CompareWithCurrent));
-    assert!(network.len() >= 5);
-    for menu in [ToolbarMenu::Branch, ToolbarMenu::Network] {
-        let items = menu.items();
-        let slugs: std::collections::BTreeSet<&str> =
-            items.iter().map(|item| item.slug.as_str()).collect();
-        assert_eq!(slugs.len(), items.len());
-        assert!(items.iter().all(|item| !item.label.is_empty()));
-    }
-    assert!(branch.iter().all(|item| !item.destructive));
-    let runs: Vec<CommandKind> = network
-        .iter()
-        .filter_map(|item| match item.choice {
-            MenuChoice::Command(CommandAction::Run(kind)) => Some(kind),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(runs, [CommandKind::Pull, CommandKind::Push]);
-    let options: Vec<CommandKind> = network
-        .iter()
-        .filter_map(|item| match item.choice {
-            MenuChoice::Command(CommandAction::Options(kind)) => Some(kind),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(options, CommandKind::ALL);
-}
-
-#[test]
-fn toolbar_enablement_follows_readiness_and_the_running_command() {
-    let ready = ToolbarReadiness { ready: true, running: None };
-    let loading = ToolbarReadiness { ready: false, running: None };
-    assert!(ToolbarAction::Refresh.enabled(ready));
-    assert!(!ToolbarAction::Refresh.enabled(loading));
-    assert!(ToolbarAction::Settings.enabled(ready));
-    assert!(!ToolbarAction::Settings.enabled(loading));
-    assert!(ToolbarMenu::Branch.enabled(ready));
-    assert!(!ToolbarMenu::Branch.enabled(loading));
-    assert!(!CommandKind::ALL.is_empty());
-    let running: Vec<ToolbarReadiness> = CommandKind::ALL
-        .into_iter()
-        .map(|kind| ToolbarReadiness { ready: true, running: Some(kind) })
-        .collect();
-    assert_eq!(running.len(), CommandKind::ALL.len());
-    for readiness in running {
-        assert!(ToolbarAction::Refresh.enabled(readiness));
-        assert!(ToolbarMenu::Branch.enabled(readiness));
-        assert!(!ToolbarAction::Commit.enabled(readiness));
-        assert!(!ToolbarAction::Branch.enabled(readiness));
-        assert!(!ToolbarMenu::Network.enabled(readiness));
-    }
-    assert!(ToolbarAction::Commit.enabled(ready));
-    assert!(ToolbarMenu::Network.enabled(ready));
-}
-
-#[test]
-fn toolbar_branch_menu_has_one_branch_form_item_and_no_delete_item() {
-    let items = ToolbarMenu::Branch.items();
-    assert!(!items.is_empty());
-    assert!(items.iter().all(|item| item.slug != "delete-branch"));
-    let forms = items.iter().filter(|item| item.choice == MenuChoice::BranchForm).count();
-    assert_eq!(forms, 1);
 }

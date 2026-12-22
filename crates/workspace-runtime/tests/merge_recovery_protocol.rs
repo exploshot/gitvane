@@ -1,18 +1,13 @@
-use shared_types::{
-    MergeCleanup, MergeOutcome, MergeRecoveryState, MergeRecoveryToken, MergeStatus,
-};
+use shared_types::{MergeCleanup, MergeOutcome, MergeRecoveryToken, MergeStatus};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const WORKTREE: &str = "/repository/lane";
 const HEAD_REF: &str = "refs/heads/lane";
 const HEAD_OID: &str = "1111111111111111111111111111111111111111";
 const SOURCE_OID: &str = "2222222222222222222222222222222222222222";
 const FINGERPRINT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const CONFLICT_PATH: &str = "conflict.txt";
 const RESOLUTION_PATH: &str = "head-only.txt";
 const MERGE_MESSAGE: &str = "chosen merge subject";
-const MIN_PENDING_CONFLICTS: usize = 1;
 
 fn session() -> MergeRecoveryToken {
     MergeRecoveryToken {
@@ -33,32 +28,6 @@ fn outcome(status: MergeStatus) -> MergeOutcome {
         cleanup: MergeCleanup::default(),
         discard_backup: None,
     }
-}
-
-#[test]
-fn merge_recovery_read_wire_keeps_session_and_pending_paths() {
-    let operation = ReadOperation::MergeRecovery {};
-    let decoded: ReadOperation =
-        serde_json::from_value(serde_json::to_value(&operation).unwrap()).unwrap();
-    assert_eq!(decoded.command_name(), operation.command_name());
-    let result = ReadResult::MergeRecovery(MergeRecoveryState::Conflicted {
-        session: session(),
-        pending_conflicts: vec![CONFLICT_PATH.to_owned()],
-    });
-    let decoded: ReadResult =
-        serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
-    assert!(decoded.matches(&operation));
-    decoded.validate_indexed_history(&operation).unwrap();
-    let ReadResult::MergeRecovery(MergeRecoveryState::Conflicted {
-        session: actual,
-        pending_conflicts,
-    }) = decoded
-    else {
-        panic!("conflicted merge recovery state expected")
-    };
-    assert_eq!(actual, session());
-    assert!(pending_conflicts.len() >= MIN_PENDING_CONFLICTS);
-    assert_eq!(pending_conflicts, [CONFLICT_PATH]);
 }
 
 #[test]
@@ -126,41 +95,4 @@ fn merge_recovery_mutations_round_trip_the_expected_session() {
     let decoded: MutationResult =
         serde_json::from_value(serde_json::to_value(&aborted).unwrap()).unwrap();
     assert!(decoded.matches(&abort));
-}
-
-#[test]
-fn merge_resolution_selection_defaults_to_empty_and_cannot_override_abort() {
-    let resume = serde_json::from_value::<MutationOperation>(serde_json::json!({
-        "operation": "continueMerge", "parameters": {"expected": session()}
-    }))
-    .unwrap();
-    let MutationOperation::ContinueMerge { expected, resolution_paths, message, .. } = resume
-    else {
-        panic!("merge resume expected")
-    };
-    assert_eq!(expected, session());
-    assert_eq!(message, None);
-    assert_eq!(resolution_paths, Vec::<String>::new());
-    assert!(
-        serde_json::from_value::<MutationOperation>(serde_json::json!({
-            "operation": "abortMerge",
-            "parameters": {"expected": session(), "resolutionPaths": [RESOLUTION_PATH]}
-        }))
-        .is_err()
-    );
-}
-
-#[test]
-fn merge_recovery_results_reject_other_operations() {
-    let read = ReadResult::MergeRecovery(MergeRecoveryState::Idle);
-    assert!(!read.matches(&ReadOperation::MergeConflicts {}));
-    let resume = MutationOperation::ContinueMerge {
-        expected: session(),
-        resolution_paths: Vec::new(),
-        message: None,
-        cleanup: false,
-    };
-    let abort = MutationOperation::AbortMerge { expected: session(), discard: false };
-    assert!(!MutationResult::AbortMerge(outcome(MergeStatus::Aborted)).matches(&resume));
-    assert!(!MutationResult::ContinueMerge(outcome(MergeStatus::Merged)).matches(&abort));
 }

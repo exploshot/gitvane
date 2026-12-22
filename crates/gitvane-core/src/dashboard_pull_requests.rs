@@ -303,12 +303,6 @@ pub async fn load_dashboard_pull_requests(
     DashboardPullRequests::build(review_requested, authored, hidden_by_filter, &listing)
 }
 
-pub async fn dashboard_pull_request_accounts_exist(
-    environment: &ProviderEnvironment,
-) -> Result<bool, Error> {
-    Ok(accounts_exist(&environment.provider().cached_accounts().await?))
-}
-
 pub async fn restore_dashboard_accounts(
     environment: &ProviderEnvironment,
     emit: FactRefreshEmitter,

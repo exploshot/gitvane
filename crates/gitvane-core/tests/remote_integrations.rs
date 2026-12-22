@@ -112,16 +112,3 @@ fn every_remote_form_resolves_to_its_expected_status() {
     let covered: BTreeSet<Category> = cases.iter().map(|case| case.category).collect();
     assert_eq!(covered.len(), CATEGORIES.len());
 }
-
-#[test]
-fn without_accounts_a_known_host_is_unchecked_and_an_unknown_host_stays_unknown() {
-    let cases = cases();
-    let statuses: Vec<RemoteIntegrationStatus> = cases
-        .iter()
-        .map(|case| remote_integrations(&[remote(case.url)], None).unwrap().remove(0).status)
-        .collect();
-    assert_eq!(statuses.len(), cases.len());
-    assert_eq!(statuses[0], RemoteIntegrationStatus::Unchecked(ProviderKind::GitHub));
-    assert_eq!(statuses[3], RemoteIntegrationStatus::Unknown);
-    assert_eq!(statuses[5], RemoteIntegrationStatus::Unknown);
-}

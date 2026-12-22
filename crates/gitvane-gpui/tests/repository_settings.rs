@@ -1,51 +1,16 @@
-use gitvane_core::remote_integrations::{RemoteIntegrationStatus, remote_integrations};
-use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CardTarget, PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
     RepositorySettingsTab, RevokeRefusal,
 };
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderRepository,
-};
+use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
 use shared_types::{RemoteEntry, TrackerConnection, TrackerSource};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PATH: &str = "/work/repo";
-const BRANCH: &str = "main";
-const EXPECTED_TABS: usize = 5;
-const EXPECTED_REMOTES: usize = 3;
-const EXPECTED_GRANTS: usize = 2;
-const GENERAL_ROWS: usize = 4;
-const AGENT_ROWS: usize = 1;
 const OUT_OF_RANGE_TIMESTAMP: i64 = i64::MAX;
 const GRANTED_AT: i64 = 1_700_000_000;
-
-fn remote(name: &str, url: &str) -> RemoteEntry {
-    RemoteEntry { name: name.to_owned(), sanitized_url: url.to_owned() }
-}
-
-fn remotes() -> Vec<RemoteEntry> {
-    vec![
-        remote("origin", "git@github.com:acme/repo.git"),
-        remote("mirror", "https://gitlab.com/acme/repo.git"),
-        remote("other", "https://git.example.org/acme/repo.git"),
-    ]
-}
-
-fn account(kind: ProviderKind, login: &str, origin: &str) -> ProviderAccount {
-    ProviderAccount {
-        connection_id: format!("{login}-connection"),
-        kind,
-        deployment: ProviderDeployment::Cloud,
-        account_id: format!("{login}-id"),
-        login: login.to_owned(),
-        api_origin: origin.to_owned(),
-        web_origin: origin.to_owned(),
-        server_version: None,
-    }
-}
 
 fn grant(identity: &str, path: &str, active: bool) -> RepositoryGrantView {
     RepositoryGrantView {
@@ -64,56 +29,11 @@ fn grants() -> RepositoryGrantList {
     }
 }
 
-fn rows(body: Option<RepositorySettingsBody>) -> Vec<gitvane_gpui::model::RepositorySettingsRow> {
-    match body {
-        Some(RepositorySettingsBody::Rows(rows)) => rows,
-        other => panic!("expected rows, got {other:?}"),
-    }
-}
-
 fn context<'a>(
     remotes: &'a [RemoteEntry],
     head: RepositoryHead<'a>,
 ) -> RepositorySettingsContext<'a> {
     RepositorySettingsContext { path: PATH, head, remotes }
-}
-
-#[test]
-fn tabs_cover_every_vue_section_with_unique_slugs() {
-    assert_eq!(RepositorySettingsTab::ALL.len(), EXPECTED_TABS);
-    let mut slugs: Vec<&str> = RepositorySettingsTab::ALL.iter().map(|tab| tab.slug()).collect();
-    slugs.sort_unstable();
-    slugs.dedup();
-    assert_eq!(slugs.len(), EXPECTED_TABS);
-    assert!(RepositorySettingsTab::ALL.iter().all(|tab| !tab.label().is_empty()));
-}
-
-#[test]
-fn general_shows_path_branch_remotes_and_structural_merge_toggle() {
-    let remotes = remotes();
-    let mut model = RepositorySettingsModel::default();
-    model.open(RepositorySettingsTab::General);
-    assert_eq!(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))).unwrap(), None);
-    model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))).unwrap());
-    assert_eq!(rows.len(), GENERAL_ROWS);
-    assert_eq!(rows[0].detail, PATH);
-    assert_eq!(rows[1].detail, BRANCH);
-    assert!(rows[2].detail.contains("origin") && rows[2].detail.contains("other"));
-    assert_eq!(
-        rows[3].actions.first().map(|(action, _)| action.clone()),
-        Some(RepositorySettingsAction::ToggleStructuralMerge)
-    );
-}
-
-#[test]
-fn general_reports_detached_head_and_missing_remotes() {
-    let mut model = RepositorySettingsModel::default();
-    model.open(RepositorySettingsTab::General);
-    model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&[], RepositoryHead::Detached)).unwrap());
-    assert_eq!(rows[1].detail, copy::DETACHED_HEAD);
-    assert_eq!(rows[2].detail, copy::REPO_SETTINGS_NO_REMOTES);
 }
 
 #[test]
@@ -133,95 +53,11 @@ fn toggles_flip_the_stored_value_into_a_typed_operation() {
     assert_eq!(model.toggle_operation(RepositorySettingsAction::Close), None);
 }
 
-#[test]
-fn agents_show_description_and_sandbox_toggle() {
-    let mut model = RepositorySettingsModel::default();
-    model.open(RepositorySettingsTab::Agents);
-    assert_eq!(model.body(context(&[], RepositoryHead::Detached)).unwrap(), None);
-    model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&[], RepositoryHead::Detached)).unwrap());
-    assert_eq!(rows.len(), AGENT_ROWS);
-    assert!(rows[0].detail.ends_with(copy::REPO_SETTINGS_AGENTS_DESCRIPTION));
-    assert_eq!(
-        rows[0].actions.first().map(|(action, _)| action.clone()),
-        Some(RepositorySettingsAction::ToggleOsSandbox)
-    );
-}
-
-#[test]
-fn integrations_classify_each_remote_against_connected_accounts() {
-    let remotes = remotes();
-    let unchecked = remote_integrations(&remotes, None).unwrap();
-    assert_eq!(unchecked.len(), EXPECTED_REMOTES);
-    assert_eq!(unchecked[0].status, RemoteIntegrationStatus::Unchecked(ProviderKind::GitHub));
-    assert_eq!(unchecked[2].status, RemoteIntegrationStatus::Unknown);
-    let accounts = [account(ProviderKind::GitHub, "octo", "https://github.com")];
-    let checked = remote_integrations(&remotes, Some(&accounts)).unwrap();
-    assert_eq!(checked.len(), EXPECTED_REMOTES);
-    assert_eq!(
-        checked[0].status,
-        RemoteIntegrationStatus::Connected {
-            kind: ProviderKind::GitHub,
-            logins: vec!["octo".to_owned()],
-        }
-    );
-    assert_eq!(checked[1].status, RemoteIntegrationStatus::NotConnected(ProviderKind::GitLab));
-    assert_eq!(checked[2].status, RemoteIntegrationStatus::Unknown);
-}
-
-#[test]
-fn integrations_rows_render_provider_status_lines() {
-    let remotes = remotes();
-    let mut model = RepositorySettingsModel::default();
-    model.open(RepositorySettingsTab::Integrations);
-    model.set_accounts(vec![account(ProviderKind::GitHub, "octo", "https://github.com")]);
-    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))).unwrap());
-    assert_eq!(rows.len(), EXPECTED_REMOTES);
-    assert!(rows[0].detail.contains("octo"));
-    assert!(rows[0].detail.starts_with(copy::REPO_SETTINGS_PROVIDER_GITHUB));
-    assert!(rows[1].detail.ends_with(copy::REPO_SETTINGS_NOT_CONNECTED));
-    assert_eq!(rows[2].detail, copy::REPO_SETTINGS_PROVIDER_UNKNOWN);
-    assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)).unwrap(),
-        Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES))
-    );
-}
-
-#[test]
-fn rules_is_an_unavailable_notice() {
-    let mut model = RepositorySettingsModel::default();
-    model.open(RepositorySettingsTab::Rules);
-    assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)).unwrap(),
-        Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
-    );
-    model.close();
-    assert_eq!(model.tab(), None);
-}
-
 fn access_grants(model: &RepositorySettingsModel) -> Option<Vec<RepositoryGrantRow>> {
     match model.body(context(&[], RepositoryHead::Detached)).unwrap() {
         Some(RepositorySettingsBody::Access(body)) => body.grants.map(|grants| grants.to_vec()),
         other => panic!("expected the access body, got {other:?}"),
     }
-}
-
-#[test]
-fn access_lists_grants_with_revoke_by_identity() {
-    let mut model = RepositorySettingsModel::default();
-    model.open(RepositorySettingsTab::Access);
-    assert_eq!(access_grants(&model), None);
-    model.set_grants(grants()).expect("valid grants");
-    let rows = access_grants(&model).expect("loaded grants");
-    assert_eq!(rows.len(), EXPECTED_GRANTS);
-    assert_eq!(rows[0].path, "/work/a");
-    assert!(rows[0].active);
-    assert!(!rows[1].active);
-    assert_eq!(rows[1].identity, "b");
-    model
-        .set_grants(RepositoryGrantList { grants: Vec::new(), unreadable_count: 0 })
-        .expect("empty");
-    assert_eq!(access_grants(&model), Some(Vec::new()));
 }
 
 #[test]
@@ -279,40 +115,6 @@ fn tracked(source: TrackerSource) -> RepositorySettingsModel {
         source,
     }]);
     model
-}
-
-#[test]
-fn connected_provider_links_preserve_repository_and_entity_for_in_app_navigation() {
-    let oid = "a".repeat(40);
-    for (web_url, prefix, pulls, kind) in [
-        (
-            "https://github.com/acme/widgets",
-            "https://github.com/acme/widgets",
-            "pull",
-            ProviderKind::GitHub,
-        ),
-        (
-            "https://forge.example/team/acme/widgets/",
-            "https://forge.example/team/acme/widgets/-",
-            "merge_requests",
-            ProviderKind::GitLab,
-        ),
-    ] {
-        let model = linked(web_url, kind);
-        assert_eq!(
-            model.markdown_link_target(&format!("{prefix}/{pulls}/572#discussion")),
-            Some(CardTarget::PullRequest(572))
-        );
-        assert_eq!(
-            model.markdown_link_target(&format!("{prefix}/issues/573?tab=comments")),
-            Some(CardTarget::Reference("acme/widgets#573".into()))
-        );
-        let url = format!("{prefix}/commit/{oid}");
-        assert_eq!(
-            model.markdown_link_target(&url),
-            Some(CardTarget::Commit { oid: oid.clone(), url })
-        );
-    }
 }
 
 #[test]

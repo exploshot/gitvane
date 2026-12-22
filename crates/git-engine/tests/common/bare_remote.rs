@@ -8,7 +8,6 @@ pub const ORIGIN: &str = "origin";
 pub const MAIN_BRANCH: &str = "main";
 pub const MAIN_REF: &str = "refs/heads/main";
 pub const TRACKING_REF: &str = "refs/remotes/origin/main";
-pub const PUSH_REFSPEC: &str = "refs/heads/main:refs/heads/main";
 pub const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 pub const TRACKED_FILE: &str = "fixture.txt";
 pub const INITIAL_CONTENT: &str = "initial fixture\n";

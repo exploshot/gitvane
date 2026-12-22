@@ -1,16 +1,6 @@
 use super::*;
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 
-#[cfg(debug_assertions)]
-thread_local! {
-    static SNAPSHOT_STAT_COUNT: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(debug_assertions)]
-pub(super) fn stat_count() -> usize {
-    SNAPSHOT_STAT_COUNT.with(Cell::get)
-}
-
 #[derive(PartialEq, Eq)]
 struct Stamp {
     device: u64,
@@ -22,9 +12,7 @@ struct Stamp {
 
 impl Stamp {
     fn read(path: &Path, directory: bool) -> Result<Self> {
-        #[cfg(debug_assertions)]
-        SNAPSHOT_STAT_COUNT.with(|count| count.set(count.get() + 1));
-        let info = record_stat(|| std::fs::symlink_metadata(path)).map_err(storage)?;
+        let info = std::fs::symlink_metadata(path).map_err(storage)?;
         if (directory && !info.is_dir()) || (!directory && !info.is_file()) {
             return Err(refused(Rejection::UnsafeDirectory));
         }

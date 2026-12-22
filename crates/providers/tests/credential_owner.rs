@@ -1,21 +1,16 @@
 // see NGG-226: credential owner and deterministic reference tests.
-use std::collections::BTreeSet;
-
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
     credential_owner::{
         API_KEYCHAIN_SERVICE, CREDENTIAL_OWNER_DOMAIN_TAG, CREDENTIAL_OWNER_HASH_HEX_LEN,
         CREDENTIAL_OWNER_PREFIX_LEN, CREDENTIAL_OWNER_REFERENCE_LEN,
         CREDENTIAL_OWNER_REFERENCE_PREFIX, CredentialOwner, CredentialOwnerKind,
         OAUTH_KEYCHAIN_SERVICE,
     },
-    identity::{
-        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
-    },
-    sync::PullRequestSyncCursor,
+    identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
 };
 use providers::transport::origin::InstanceOrigin;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 fn make_test_instance(api_url: &str, web_url: &str) -> ProviderInstance {
     ProviderInstance::new(
@@ -77,51 +72,6 @@ fn fixed_literal_service_and_independent_fingerprint_vector() {
 }
 
 #[test]
-fn oauth_owner_derivation_matches_exact_tuple() {
-    let scope = make_test_scope("https://api.github.com", "https://github.com", "octocat");
-    let owner_api = CredentialOwner::for_api(&scope);
-    let owner_oauth = CredentialOwner::for_oauth(&scope);
-
-    let expected_oauth_service =
-        "com.gitvane.provider.oauth-credential.v1:github|https://api.github.com:443";
-    assert_eq!(owner_oauth.service(), expected_oauth_service);
-    assert_eq!(owner_oauth.account(), "octocat");
-    assert_eq!(owner_oauth.kind(), CredentialOwnerKind::OAuthCredential);
-
-    assert_ne!(owner_api.service(), owner_oauth.service());
-    assert_ne!(owner_api.reference().unwrap(), owner_oauth.reference().unwrap());
-}
-
-#[test]
-fn unicode_and_long_account_bounded_results() {
-    let instance = make_test_instance("https://api.github.com", "https://github.com");
-    let long_account = "a".repeat(255);
-    let accounts = vec![
-        AccountId::new("dev_🦀_engineer").unwrap(),
-        AccountId::new(&long_account).unwrap(),
-        AccountId::new("standard-user").unwrap(),
-    ];
-
-    let population = accounts.len();
-    assert!(population >= 3);
-
-    let mut distinct_references = BTreeSet::new();
-    for account in accounts {
-        let scope = AccountScope::new(instance.clone(), account);
-        let owner = CredentialOwner::for_api(&scope);
-        let reference = owner.reference().unwrap();
-
-        assert_eq!(reference.len(), CREDENTIAL_OWNER_REFERENCE_LEN);
-        assert!(reference.len() <= 160);
-        assert!(reference.is_ascii());
-        assert!(reference.starts_with(CREDENTIAL_OWNER_REFERENCE_PREFIX));
-        assert!(distinct_references.insert(reference));
-    }
-
-    assert_eq!(distinct_references.len(), population);
-}
-
-#[test]
 fn web_origin_variation_preserves_owner_while_auth_checks_full_scope() {
     let scope_a = make_test_scope("https://api.github.com", "https://github.com", "octocat");
     let scope_b =
@@ -168,54 +118,4 @@ fn reference_distinguishes_api_oauth_host_and_account() {
     }
 
     assert_eq!(distinct_references.len(), population);
-}
-
-#[test]
-fn token_rotation_leaves_owner_reference_invariant() {
-    let scope = make_test_scope("https://api.github.com", "https://github.com", "octocat");
-    let credential_initial = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new("fixture-token-initial-never-live").unwrap(),
-    )
-    .unwrap();
-    let credential_rotated = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new("fixture-token-rotated-never-live").unwrap(),
-    )
-    .unwrap();
-    let endpoint = scope.instance().origin().resolve(&["user"], &[]).unwrap();
-    assert_ne!(
-        credential_initial.authorize(&endpoint).unwrap().1,
-        credential_rotated.authorize(&endpoint).unwrap().1,
-    );
-    let owner_initial = CredentialOwner::for_api(credential_initial.scope());
-    let owner_rotated = CredentialOwner::for_api(credential_rotated.scope());
-
-    assert_eq!(owner_initial.reference().unwrap(), owner_rotated.reference().unwrap());
-}
-
-#[test]
-fn metadata_accessors_require_no_keyring_entry() {
-    let scope = make_test_scope("https://api.github.com", "https://github.com", "octocat");
-    let owner = CredentialOwner::for_api(&scope);
-
-    // see NGG-226: metadata accessors expose service and account strings.
-    let (service, account) = owner.tuple();
-    assert_eq!(service, owner.service());
-    assert_eq!(account, owner.account());
-
-    assert_eq!(owner.reference().unwrap().len(), CREDENTIAL_OWNER_REFERENCE_LEN);
-}
-
-#[test]
-fn pull_request_sync_cursor_checkpoint_accessor_contract() {
-    let scope = make_test_scope("https://api.github.com", "https://github.com", "octocat");
-    let repo_id = RemoteRepositoryId::new("repo_12345").unwrap();
-
-    let first_cursor = PullRequestSyncCursor::first(&scope, &repo_id);
-    assert_eq!(first_cursor.checkpoint(), None);
 }

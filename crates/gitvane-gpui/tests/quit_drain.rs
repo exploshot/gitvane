@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::future::pending;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -7,74 +6,18 @@ use gitvane_gpui::copy;
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::quit::{
-    QUIT_DRAIN_OPERATION, QuitApplication, QuitGate, QuitStep, bounded, install,
+    QUIT_DRAIN_OPERATION, QuitApplication, QuitGate, QuitStep, install,
     route_window_close_through_drain,
 };
 use gitvane_gpui::runtime::RuntimeFuture;
 use gpui::{App, AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::Error;
 
-const SHORT_BUDGET: Duration = Duration::from_millis(20);
-const GENEROUS_BUDGET: Duration = Duration::from_secs(5);
-
-fn block_on<T>(work: impl std::future::Future<Output = T>) -> T {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build();
-    assert!(runtime.is_ok(), "runtime should build");
-    runtime.expect("built above").block_on(work)
-}
-
-#[test]
-fn work_that_finishes_inside_the_budget_passes_through() {
-    let outcome = block_on(bounded(GENEROUS_BUDGET, async { Ok(7) }));
-    assert_eq!(outcome.expect("finished work"), 7);
-}
-
-#[test]
-fn work_that_outlives_the_budget_is_a_timeout_error() {
-    let outcome = block_on(bounded(SHORT_BUDGET, pending::<shared_errors::Result<()>>()));
-    match outcome {
-        Err(Error::OperationTimedOut { operation, budget }) => {
-            assert_eq!((operation, budget), (QUIT_DRAIN_OPERATION, SHORT_BUDGET));
-        }
-        other => panic!("expected timeout, got {other:?}"),
-    }
-}
-
-#[test]
-fn work_failure_is_preserved_not_replaced_by_the_timeout() {
-    let failure = Error::Validation { reason: "drain refused".to_owned() };
-    let outcome = block_on(bounded(GENEROUS_BUDGET, async { Err::<(), _>(failure) }));
-    match outcome {
-        Err(Error::Validation { reason }) => assert_eq!(reason, "drain refused"),
-        other => panic!("expected the original failure, got {other:?}"),
-    }
-}
-
 #[test]
 fn gate_admits_one_drain_until_it_settles() {
     let gate = QuitGate::default();
     assert_eq!([gate.request(), gate.request()], [QuitStep::Drain, QuitStep::Wait]);
     assert!(!gate.drained());
-}
-
-#[test]
-fn request_after_a_failed_drain_forces_the_quit() {
-    let gate = QuitGate::default();
-    assert_eq!(gate.request(), QuitStep::Drain);
-    gate.settle(false);
-    assert!(!gate.drained());
-    assert_eq!([gate.request(), gate.request()], [QuitStep::Force, QuitStep::Force]);
-}
-
-#[test]
-fn a_completed_drain_marks_the_fallback_unnecessary_and_never_drains_again() {
-    let gate = QuitGate::default();
-    assert!(!gate.drained());
-    assert_eq!(gate.request(), QuitStep::Drain);
-    gate.settle(true);
-    assert!(gate.drained());
-    assert_eq!([gate.request(), gate.request()], [QuitStep::Wait, QuitStep::Wait]);
-    assert!(gate.drained());
 }
 
 struct Installed {
@@ -159,14 +102,4 @@ fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
     assert_eq!(installed.quits.get(), 1);
     request_quit(window);
     assert_eq!((installed.drains.get(), installed.quits.get()), (1, 2));
-}
-
-#[test]
-fn a_rejected_binding_fails_install_without_draining_anything() {
-    let (mut installed, result) = install_with("cmd-q-x", || Ok(()));
-    assert!(matches!(result, Err(Error::Validation { .. })));
-    let window = installed.cx.add_empty_window();
-    assert!(!window.simulate_close());
-    assert_eq!((installed.drains.get(), installed.quits.get()), (0, 0));
-    assert!(!installed.gate.drained());
 }

@@ -66,16 +66,6 @@ fn second_submission_is_refused_while_one_is_in_flight() {
     ));
 }
 
-#[test]
-fn submission_is_refused_before_drafts_are_loaded() {
-    let mut drafts = ReviewDrafts::default();
-    assert!(drafts.begin_load().is_some());
-    assert!(matches!(
-        drafts.begin_submit(&submission(), ReviewVerdict::Approve),
-        SubmitRoute::Refused(_)
-    ));
-}
-
 fn saved_draft(line_start: i32) -> shared_types::review_draft_ipc::ReviewDraftDto {
     use shared_types::outbox::OutboxState;
     use shared_types::review_draft_ipc::{

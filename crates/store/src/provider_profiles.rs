@@ -316,21 +316,6 @@ pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Resu
     })
 }
 
-#[cfg(feature = "test-fixtures")]
-pub fn put_raw_provider_profile_for_test(
-    store: &SqlStore,
-    connection_id: &str,
-    encoded: &[u8],
-) -> Result<()> {
-    let mut writes = WriteSet::new();
-    let stored = StoredProviderProfile {
-        connection_id: connection_id.to_owned(),
-        encoded: encoded.to_vec(),
-    };
-    writes.put(&PROVIDER_PROFILES, &profile_key(connection_id), &stored)?;
-    store.durable_handle().commit(writes)
-}
-
 pub fn get_provider_profile(store: &SqlStore, id: &str) -> Result<Option<ProviderProfile>> {
     validate_key(id)?;
     store

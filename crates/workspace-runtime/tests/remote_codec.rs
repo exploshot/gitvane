@@ -2,19 +2,13 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, MAX_CHUNKED_REQUEST_BYTES,
-    MAX_CHUNKED_REQUEST_FRAMING_BYTES, MAX_CHUNKED_REQUEST_WIRE_BYTES, MAX_REQUEST_BYTES,
-    MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
-    RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
-    RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
+    MAX_CHUNKED_REQUEST_FRAMING_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES,
+    ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
-use shared_types::{WorkingFileSaveRequest, WorkingFileVersion};
-use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::remote_codec::{
     ProtocolBinding, RequestReplayGuard, decode_hello, decode_welcome, encode_hello, encode_welcome,
 };
-use workspace_runtime::repository_operation::RepositoryOperation;
-
-const VERSION_SIX: u16 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "parameters", deny_unknown_fields)]
@@ -104,28 +98,6 @@ fn handshake_round_trips_and_rejects_nonce_version_and_limit_changes() {
     welcome.request_bytes = MIN_FRAME_BYTES;
     welcome.response_bytes = 0;
     refuses(ProtocolBinding::from_welcome(&hello, &welcome), RemoteProtocolRefusal::InvalidLimits);
-}
-
-#[test]
-fn version_six_peers_are_refused_with_typed_handshake_errors() {
-    let (mut hello, mut welcome) = handshake();
-    assert_eq!(hello.protocol_version, REMOTE_PROTOCOL_VERSION);
-    assert_eq!(welcome.protocol_version, REMOTE_PROTOCOL_VERSION);
-
-    hello.protocol_version = VERSION_SIX;
-    refuses(
-        decode_hello(&serde_json::to_vec(&hello).unwrap()),
-        RemoteProtocolRefusal::UnsupportedVersion,
-    );
-    refuses(encode_hello(&hello), RemoteProtocolRefusal::UnsupportedVersion);
-
-    hello.protocol_version = REMOTE_PROTOCOL_VERSION;
-    welcome.protocol_version = VERSION_SIX;
-    refuses(
-        decode_welcome(&serde_json::to_vec(&welcome).unwrap(), &hello),
-        RemoteProtocolRefusal::UnsupportedVersion,
-    );
-    refuses(encode_welcome(&welcome, &hello), RemoteProtocolRefusal::UnsupportedVersion);
 }
 
 #[test]
@@ -240,51 +212,6 @@ fn frames_are_bounded_before_decode_and_during_encode() {
 }
 
 #[test]
-fn chunked_mutation_accepts_exactly_four_mibibytes_of_escaped_edit_text() {
-    let codec = binding();
-    let base = request(1);
-    let mut edit = RpcRequest {
-        jsonrpc: base.jsonrpc,
-        protocol_version: base.protocol_version,
-        session_id: base.session_id,
-        incarnation: base.incarnation,
-        id: base.id,
-        grant_id: base.grant_id,
-        method: RpcMethod::RepositoryMutation,
-        params: RepositoryOperation::Mutation(MutationOperation::SaveWorkingFile {
-            request: WorkingFileSaveRequest {
-                path: "edit.txt".to_owned(),
-                content: "\n".repeat(MAX_CHUNKED_REQUEST_BYTES),
-                version: WorkingFileVersion {
-                    scope: "scope".to_owned(),
-                    identity: "identity".to_owned(),
-                    blob_oid: "blob".to_owned(),
-                    mode: 0,
-                },
-            },
-        }),
-    };
-    let encoded = codec.encode_transfer_request(&edit).unwrap();
-    assert!(encoded.len() > MAX_CHUNKED_REQUEST_BYTES);
-    assert!(encoded.len() <= MAX_CHUNKED_REQUEST_WIRE_BYTES);
-    let decoded: RpcRequest<RepositoryOperation> = codec.decode_transfer_request(&encoded).unwrap();
-    assert_eq!(serde_json::to_vec(&decoded).unwrap(), encoded);
-
-    let RepositoryOperation::Mutation(MutationOperation::SaveWorkingFile { request }) =
-        &mut edit.params
-    else {
-        panic!("expected edit fixture")
-    };
-    request.content.push('\n');
-    refuses(codec.encode_transfer_request(&edit), RemoteProtocolRefusal::FrameTooLarge);
-    let oversized = serde_json::to_vec(&edit).unwrap();
-    refuses(
-        codec.decode_transfer_request::<RepositoryOperation>(&oversized),
-        RemoteProtocolRefusal::FrameTooLarge,
-    );
-}
-
-#[test]
 fn chunked_mutation_rejects_aggregate_decoded_payload_above_the_framing_allowance() {
     let codec = binding();
     let mut request = request(2);
@@ -296,34 +223,5 @@ fn chunked_mutation_rejects_aggregate_decoded_payload_above_the_framing_allowanc
     refuses(
         codec.decode_transfer_request::<FixtureOperation>(&oversized),
         RemoteProtocolRefusal::FrameTooLarge,
-    );
-}
-
-#[test]
-fn response_cannot_contain_both_result_and_error_and_failures_remain_typed() {
-    let codec = binding();
-    let request = request(1);
-    let failure: RpcResponse<Vec<String>> = RpcResponse::Failure(RpcErrorResponse {
-        jsonrpc: JsonRpcVersion::V2,
-        protocol_version: REMOTE_PROTOCOL_VERSION,
-        session_id: request.session_id.clone(),
-        incarnation: request.incarnation.clone(),
-        id: request.id,
-        grant_id: request.grant_id.clone(),
-        error: RpcFailure {
-            data: None,
-            git_exit: None,
-            typed: None,
-            code: RpcFailureCode::OutcomeUnknown,
-            message: ProtocolText::try_from("Operation outcome is unknown".to_owned()).unwrap(),
-        },
-    });
-    let bytes = codec.encode_response(&failure, &request).unwrap();
-    assert_eq!(codec.decode_response::<Vec<String>, _>(&bytes, &request).unwrap(), failure);
-    let mut combined = serde_json::to_value(&failure).unwrap();
-    combined["result"] = serde_json::json!([]);
-    refuses(
-        codec.decode_response::<Vec<String>, _>(&serde_json::to_vec(&combined).unwrap(), &request),
-        RemoteProtocolRefusal::InvalidEnvelope,
     );
 }

@@ -48,6 +48,10 @@ class GroupingTests(unittest.TestCase):
                          [['test', '-p', 'store', '--test', CONSOLIDATED, '--', 'm::name'],
                           ['test', '-p', 'store', '--test', CONSOLIDATED, '--', 'n::name']])
 
+    def test_missing_source_target_fails_closed(self):
+        with self.assertRaises(ValueError):
+            cargo_test_targets.commands(['test', '-p', 'store', '--test', 'not_a_test'])
+
 
 if __name__ == '__main__':
     unittest.main()

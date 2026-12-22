@@ -1,11 +1,8 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use shared_errors::Error;
 use shared_types::{
-    CreateLocalPullRequestRequest, LocalCommitOid, LocalPullRequestCreateOutcome,
-    LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRevisionOid,
-    LocalPullRequestSource,
+    CreateLocalPullRequestRequest, LocalCommitOid, LocalPullRequestId, LocalPullRequestSource,
 };
 use workspace_runtime::local_review_quality::create_with_publish;
 
@@ -42,35 +39,6 @@ fn request(fixture: &Fixture) -> CreateLocalPullRequestRequest {
         base: LocalPullRequestSource::Commit { oid: LocalCommitOid::new(fixture.base.clone()) },
         head: LocalPullRequestSource::Commit { oid: LocalCommitOid::new(fixture.head.clone()) },
     }
-}
-
-#[tokio::test]
-async fn create_reports_the_projection_returned_by_the_publish_step() {
-    let fixture = fixture();
-    let published = AtomicUsize::new(0);
-    let pending = LocalPullRequestProjection::RebuildPending {
-        authoritative_revision_oid: LocalPullRequestRevisionOid::new("authoritative"),
-    };
-    let outcome = create_with_publish(
-        fixture.root.path(),
-        request(&fixture),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        |record| {
-            published.fetch_add(1, Ordering::SeqCst);
-            assert_eq!(record.base_oid.as_str(), fixture.base);
-            assert_eq!(record.head_oid.as_str(), fixture.head);
-            let projection = pending.clone();
-            async move { Ok(projection) }
-        },
-    )
-    .await
-    .expect("create succeeds");
-    let LocalPullRequestCreateOutcome::Created { record, projection } = outcome else {
-        panic!("pull request was refused");
-    };
-    assert_eq!(published.load(Ordering::SeqCst), 1);
-    assert_eq!(projection, pending);
-    assert_eq!(record.id.as_str(), "review-1");
 }
 
 #[tokio::test]

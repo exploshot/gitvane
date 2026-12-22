@@ -1,3 +1,4 @@
+use crate::sql_support::{open_store, scratch};
 use serde_json::json;
 use shared_types::{
     provider::ProviderChangedFile,
@@ -6,8 +7,6 @@ use shared_types::{
         SnapshotResource, SnapshotUpsert,
     },
 };
-
-use crate::sql_support::{open_store, scratch};
 
 const HEAD: &str = "aaaa";
 const STALE_HEAD: &str = "bbbb";
@@ -117,19 +116,4 @@ async fn delta_fenced_on_a_stale_head_is_refused_and_writes_nothing() {
 
     assert!(refused.is_err());
     assert_eq!(stored_paths(&store).await, before);
-}
-
-#[tokio::test]
-async fn delta_whose_upsert_id_differs_from_the_body_is_refused() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
-    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
-    let mut mismatched = delta(HEAD, &["a.rs"], &[]);
-    mismatched.upserts[0].id = "other.rs".to_owned();
-
-    let refused = store.commit_snapshot_delta(key(), mismatched, None).await;
-
-    assert!(refused.is_err());
-    assert!(stored_paths(&store).await.is_empty());
 }

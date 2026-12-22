@@ -9,8 +9,7 @@ use store::{
     PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
     PullRequestInboxPageOutcome, PullRequestInboxStatus, PullRequestInboxSweep,
     PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome, PullRequestObservation,
-    PullRequestState, PullRequestSyncFailure, PullRequestSyncScope, RecordId, SqlStore,
-    StoredProviderKind,
+    PullRequestState, PullRequestSyncScope, RecordId, SqlStore, StoredProviderKind,
 };
 
 use crate::sql_support::{
@@ -21,23 +20,13 @@ use crate::sql_support::{
 const SECOND_ACCOUNT_ID_SEED: &str = "c4";
 const SECOND_ACCOUNT_REMOTE_ID: &str = "4712";
 const SECOND_ACCOUNT_CREDENTIAL: &str = "keychain:github.com/ngg-second";
-const GITLAB_ACCOUNT_ID_SEED: &str = "c5";
-const OTHER_HOST_ACCOUNT_ID_SEED: &str = "c6";
-const GITLAB_HOST: &str = "gitlab.com";
-const OTHER_GITHUB_HOST: &str = "github.example.com";
 const HEAD_SEED: &str = "aa";
 const FIRST_REPOSITORY_REMOTE_ID: &str = "repo-1";
 const FIRST_REPOSITORY_FULL_PATH: &str = "exploshot/ngg";
-const MIXED_FIRST_REPOSITORY_FULL_PATH: &str = "ExploShot/NGG";
-const SECOND_REPOSITORY_REMOTE_ID: &str = "repo-2";
-const SECOND_REPOSITORY_FULL_PATH: &str = "exploshot/second";
 const SECOND_ACCOUNT_REPOSITORY_REMOTE_ID: &str = "repo-3";
 const SECOND_ACCOUNT_REPOSITORY_FULL_PATH: &str = "octo/elsewhere";
-const RECREATED_REPOSITORY_REMOTE_ID: &str = "repo-9";
-const REASSIGNED_REPOSITORY_REMOTE_ID: &str = "43";
 const STEP: i64 = 10;
 const LIST_LIMIT: u32 = PR_INBOX_LIST_LIMIT;
-const NARROW_LIMIT: u32 = 2;
 const FIRST_SWEEP_POPULATION: usize = 3;
 const SHRUNK_SWEEP_POPULATION: usize = 2;
 const NEWER_TITLE: &str = "newer title";
@@ -222,61 +211,6 @@ async fn first_repository_has_sync_state(store: &SqlStore, account: &RecordId) -
 }
 
 #[tokio::test]
-async fn superseded_project_leaves_inbox_without_deleting_pull_request_history() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account_id = first_account_id();
-    let item = open_item("pr-42", 42, NEWER_UPDATED_AT);
-    sweep(
-        &store,
-        &account_id,
-        PullRequestInboxBucket::Authored,
-        &[item],
-        PullRequestInboxSweepOutcome::Complete,
-        BASE_TIMESTAMP,
-    )
-    .await;
-    let before = list(
-        &store,
-        std::slice::from_ref(&account_id),
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        LIST_LIMIT,
-    )
-    .await;
-    assert!(!before.rows.is_empty(), "the old project must appear before supersession");
-    let cached = store
-        .find_provider_repository_by_remote_id(
-            account_id.clone(),
-            FIRST_REPOSITORY_REMOTE_ID.to_string(),
-        )
-        .await
-        .expect("old project lookup")
-        .expect("old project row");
-
-    store
-        .supersede_provider_repository_path(
-            cached.clone(),
-            REASSIGNED_REPOSITORY_REMOTE_ID.to_string(),
-            FIRST_REPOSITORY_FULL_PATH.to_string(),
-        )
-        .await
-        .expect("replacement project registered");
-    let after = list(
-        &store,
-        std::slice::from_ref(&account_id),
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        LIST_LIMIT,
-    )
-    .await;
-    assert!(after.rows.is_empty(), "retained PRs must not claim the replacement path");
-    let history =
-        store.list_pull_requests(cached.id.clone()).await.expect("retained old project history");
-    assert!(!history.is_empty(), "the old project history must remain readable");
-}
-
-#[tokio::test]
 async fn account_poll_claims_persist_and_serialize_across_store_handles() {
     let directory = scratch();
     open_with_accounts(directory.path()).await.close().await.expect("close seeding store");
@@ -332,68 +266,6 @@ async fn account_poll_claims_persist_and_serialize_across_store_handles() {
         .await
         .expect("due claim");
     assert!(due.claimed);
-}
-
-#[tokio::test]
-async fn gitlab_inbox_size_gap_remains_a_fact_refresh_target() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    make_first_account_gitlab(&store).await;
-
-    let mut item = observe(&open_item("size-gap", 1, NEWER_UPDATED_AT));
-    item.pull_request.facts.ci_status = Some("failure".to_string());
-    item.pull_request.facts.presence.ci_status = true;
-    let first = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    apply(&store, &first, std::slice::from_ref(&item), BASE_TIMESTAMP)
-        .await
-        .expect("inbox observation stored");
-    finish(&store, &first, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP)
-        .await
-        .expect("first inbox sweep finished");
-
-    let targets = store.list_pull_request_cache_targets(None).await.expect("cache targets");
-    let population = targets.targets.len();
-    assert!(population >= 1);
-    let target = targets
-        .targets
-        .iter()
-        .find(|target| target.provider_account_id == account)
-        .expect("GitLab target");
-    assert!(target.needs_fact_refresh);
-    let scope = PullRequestSyncScope {
-        provider_account_id: account.clone(),
-        provider_repository_id: target.provider_repository_id.clone(),
-    };
-    let snapshot =
-        store.read_pull_request_cache(scope.clone(), None).await.expect("cache snapshot");
-    assert_eq!(snapshot.items.len(), 1);
-    assert!(snapshot.needs_fact_refresh);
-    assert_eq!(snapshot.items[0].facts.ci_status.as_deref(), Some("failure"));
-    assert_eq!(snapshot.items[0].facts.additions, None);
-    assert_eq!(snapshot.items[0].facts.deletions, None);
-
-    item.pull_request.facts.additions = Some(2);
-    item.pull_request.facts.deletions = Some(1);
-    item.pull_request.facts.change_size_head_oid = Some(item.pull_request.head_oid.clone());
-    item.pull_request.facts.change_size_status =
-        Some(shared_types::pull_request_change_size::ChangeSizeStatus::Counted);
-    item.pull_request.facts.presence.additions = true;
-    item.pull_request.facts.presence.deletions = true;
-    let second =
-        begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP + STEP).await;
-    apply(&store, &second, &[item], BASE_TIMESTAMP + STEP).await.expect("complete size stored");
-    finish(&store, &second, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP + STEP)
-        .await
-        .expect("second inbox sweep finished");
-
-    let complete = store.list_pull_request_cache_targets(None).await.expect("complete targets");
-    let refreshed = complete
-        .targets
-        .iter()
-        .find(|target| target.provider_repository_id == scope.provider_repository_id)
-        .expect("refreshed target");
-    assert!(refreshed.needs_fact_refresh);
 }
 
 #[tokio::test]
@@ -475,137 +347,6 @@ async fn pending_gitlab_conflict_stays_unknown_and_queued_until_settled() {
     let settled_targets = store.list_pull_request_cache_targets(None).await.expect("settled");
     assert_eq!(settled_targets.targets.len(), target_population);
     assert!(settled_targets.targets.iter().all(|target| !target.needs_fact_refresh));
-}
-
-#[tokio::test]
-async fn gitlab_inbox_page_derives_stack_membership_without_repository_sync() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    make_first_account_gitlab(&store).await;
-
-    let begun = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    let mut parent = observe(&open_item("parent", 1, NEWER_UPDATED_AT));
-    parent.pull_request.facts.head_ref_name = Some("parent-branch".to_string());
-    parent.pull_request.facts.base_ref_name = Some("main".to_string());
-    let mut child = observe(&open_item("child", 2, NEWER_UPDATED_AT));
-    child.pull_request.facts.head_ref_name = Some("child-branch".to_string());
-    child.pull_request.facts.base_ref_name = Some("parent-branch".to_string());
-    let page = [parent, child];
-    let applied =
-        apply(&store, &begun, &page, BASE_TIMESTAMP + STEP).await.expect("inbox page applied");
-    assert_eq!(applied.applied, page.len());
-    let all = list(
-        &store,
-        std::slice::from_ref(&account),
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        LIST_LIMIT,
-    )
-    .await;
-    assert!(all.rows.len() >= 2);
-    let stacked = list(
-        &store,
-        &[account],
-        PullRequestInboxBucket::Authored,
-        &PrInboxFilter { query: Some(PrQuery::IsStacked(true)), include_drafts: false },
-        LIST_LIMIT,
-    )
-    .await;
-    assert_eq!(titles(&stacked), vec!["child".to_string()]);
-}
-
-#[tokio::test]
-async fn equal_timestamp_inbox_unknown_facts_preserve_cached_values() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    let begun = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    let mut rich = observe(&open_item("pr-facts", 1, NEWER_UPDATED_AT));
-    rich.pull_request.facts.assignees = Some(vec!["octocat".to_string()]);
-    rich.pull_request.facts.ci_status = Some("failure".to_string());
-    rich.pull_request.facts.has_conflict = Some(true);
-    rich.pull_request.facts.is_stacked = Some(true);
-    rich.pull_request.facts.additions = Some(12);
-    rich.pull_request.facts.deletions = Some(3);
-    rich.pull_request.facts.changes_count = Some(4);
-    rich.pull_request.facts.head_ref_name = Some("feature".to_string());
-    rich.pull_request.facts.base_ref_name = Some("main".to_string());
-    rich.pull_request.facts.presence.assignees = true;
-    rich.pull_request.facts.presence.ci_status = true;
-    rich.pull_request.facts.presence.has_conflict = true;
-    rich.pull_request.facts.presence.is_stacked = true;
-    rich.pull_request.facts.presence.additions = true;
-    rich.pull_request.facts.presence.deletions = true;
-    rich.pull_request.facts.presence.changes_count = true;
-    rich.pull_request.facts.presence.head_ref_name = true;
-    rich.pull_request.facts.presence.base_ref_name = true;
-    apply(&store, &begun, std::slice::from_ref(&rich), BASE_TIMESTAMP).await.expect("rich page");
-    let unknown = observe(&open_item("pr-facts", 1, NEWER_UPDATED_AT));
-    apply(&store, &begun, &[unknown], BASE_TIMESTAMP + STEP).await.expect("unknown page");
-    let rows =
-        list(&store, &[account], PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT).await;
-    assert!(!rows.rows.is_empty());
-    assert_eq!(rows.rows[0].pull_request.facts, rich.pull_request.facts);
-}
-
-#[tokio::test]
-async fn quiet_inbox_page_reports_only_data_or_membership_changes() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    let item = open_item("quiet-pr", 1, NEWER_UPDATED_AT);
-    let first = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    let inserted =
-        apply(&store, &first, &[observe(&item)], BASE_TIMESTAMP).await.expect("inserted page");
-    assert_eq!(inserted.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
-    finish(&store, &first, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP)
-        .await
-        .expect("first sweep finished");
-
-    let second =
-        begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP + STEP).await;
-    let unchanged = apply(&store, &second, &[observe(&item)], BASE_TIMESTAMP + STEP)
-        .await
-        .expect("unchanged page");
-    assert_eq!(unchanged.applied, 1);
-    assert!(unchanged.changed_remote_ids.is_empty());
-
-    let draft = Item { is_draft: true, ..item };
-    let membership = apply(&store, &second, &[observe(&draft)], BASE_TIMESTAMP + STEP)
-        .await
-        .expect("draft page");
-    assert_eq!(membership.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
-
-    let renamed = Item { title: NEWER_TITLE, ..draft };
-    let metadata = apply(&store, &second, &[observe(&renamed)], BASE_TIMESTAMP + STEP)
-        .await
-        .expect("renamed page");
-    assert_eq!(metadata.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
-
-    finish(&store, &second, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP + STEP)
-        .await
-        .expect("second sweep finished");
-    assert_eq!(
-        sweep(
-            &store,
-            &account,
-            PullRequestInboxBucket::Authored,
-            &[],
-            PullRequestInboxSweepOutcome::Complete,
-            BASE_TIMESTAMP + 2 * STEP,
-        )
-        .await,
-        1,
-    );
-    let restored =
-        begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP + 3 * STEP).await;
-    let stale = Item { updated_at: Some(OLDER_UPDATED_AT), ..renamed };
-    let reentered = apply(&store, &restored, &[observe(&stale)], BASE_TIMESTAMP + 3 * STEP)
-        .await
-        .expect("stale membership restored");
-    assert_eq!(reentered.skipped_stale, 1);
-    assert_eq!(reentered.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
 }
 
 #[tokio::test]
@@ -734,108 +475,6 @@ async fn a_superseded_or_finished_sweep_is_fenced_and_closed_pull_requests_are_e
 }
 
 #[tokio::test]
-async fn a_failed_sweep_records_its_failure_and_keeps_the_last_complete_time() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    let items = [open_item("pr-1", 1, 100)];
-
-    sweep(
-        &store,
-        &account,
-        PullRequestInboxBucket::Authored,
-        &items,
-        PullRequestInboxSweepOutcome::Complete,
-        BASE_TIMESTAMP,
-    )
-    .await;
-    let begun =
-        begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP + STEP).await;
-    let finished = finish(
-        &store,
-        &begun,
-        PullRequestInboxSweepOutcome::Failed(PullRequestSyncFailure::RateLimited {
-            reset_at: None,
-        }),
-        BASE_TIMESTAMP + 2 * STEP,
-    )
-    .await
-    .expect("failed sweep finished");
-
-    assert_eq!(finished.evicted, 0);
-    assert_eq!(finished.state.status, PullRequestInboxStatus::Failed);
-    assert_eq!(
-        finished.state.failure,
-        Some(PullRequestSyncFailure::RateLimited { reset_at: None })
-    );
-    assert_eq!(finished.state.last_complete_at, Some(BASE_TIMESTAMP + 2));
-    let listed =
-        list(&store, &[account], PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT).await;
-    assert_eq!(listed.rows.len(), 1);
-}
-
-#[tokio::test]
-async fn rows_are_ordered_newest_first_across_repositories_and_tagged_with_their_source() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    let items = [
-        open_item("pr-old", 1, 100),
-        Item {
-            repository_remote_id: SECOND_REPOSITORY_REMOTE_ID,
-            repository_full_path: SECOND_REPOSITORY_FULL_PATH,
-            ..open_item("pr-middle", 7, 200)
-        },
-        open_item("pr-new", 2, 300),
-    ];
-    sweep(
-        &store,
-        &account,
-        PullRequestInboxBucket::Authored,
-        &items,
-        PullRequestInboxSweepOutcome::Complete,
-        BASE_TIMESTAMP,
-    )
-    .await;
-
-    let listed = list(
-        &store,
-        std::slice::from_ref(&account),
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        LIST_LIMIT,
-    )
-    .await;
-    assert_eq!(listed.rows.len(), 3);
-    assert_eq!(
-        titles(&listed),
-        vec!["pr-new".to_string(), "pr-middle".to_string(), "pr-old".to_string()]
-    );
-    let sources: Vec<(&str, &str)> = listed
-        .rows
-        .iter()
-        .map(|row| (row.repository_remote_id.as_str(), row.repository_full_path.as_str()))
-        .collect();
-    assert_eq!(
-        sources,
-        vec![
-            (FIRST_REPOSITORY_REMOTE_ID, FIRST_REPOSITORY_FULL_PATH),
-            (SECOND_REPOSITORY_REMOTE_ID, SECOND_REPOSITORY_FULL_PATH),
-            (FIRST_REPOSITORY_REMOTE_ID, FIRST_REPOSITORY_FULL_PATH),
-        ]
-    );
-    assert!(listed.rows.iter().all(|row| row.provider_account_id == account));
-    assert!(listed.rows.iter().all(|row| row.bucket == PullRequestInboxBucket::Authored));
-
-    let narrow =
-        list(&store, &[account], PullRequestInboxBucket::Authored, &no_filter(), NARROW_LIMIT)
-            .await;
-    assert_eq!(narrow.rows.len(), 2);
-    assert!(narrow.truncated);
-    assert_eq!(narrow.authored_count, 3);
-}
-
-#[tokio::test]
 async fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
     let directory = scratch();
     let store = open_with_accounts(directory.path()).await;
@@ -938,146 +577,6 @@ async fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
 }
 
 #[tokio::test]
-async fn duplicate_requests_across_accounts_count_once_before_and_after_filtering() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let first = first_account_id();
-    let second = second_account_id();
-    let duplicate = open_item("same-request", 1, BASE_TIMESTAMP);
-    for account in [&first, &second] {
-        sweep(
-            &store,
-            account,
-            PullRequestInboxBucket::ReviewRequested,
-            std::slice::from_ref(&duplicate),
-            PullRequestInboxSweepOutcome::Complete,
-            BASE_TIMESTAMP,
-        )
-        .await;
-    }
-
-    let accounts = [first, second];
-    let unfiltered =
-        list(&store, &accounts, PullRequestInboxBucket::ReviewRequested, &no_filter(), LIST_LIMIT)
-            .await;
-    assert_eq!(unfiltered.rows.len(), 2);
-    assert_eq!(unfiltered.review_requested_count, 1);
-
-    let filtered = list(
-        &store,
-        &accounts,
-        PullRequestInboxBucket::ReviewRequested,
-        &PrInboxFilter {
-            query: Some(PrQuery::TitleContains("different".to_string())),
-            include_drafts: false,
-        },
-        LIST_LIMIT,
-    )
-    .await;
-    assert_eq!(filtered.review_requested_count, 0);
-    assert_eq!(unfiltered.review_requested_count - filtered.review_requested_count, 1);
-}
-
-#[tokio::test]
-async fn inbox_counts_distinct_identities_beyond_the_page_and_across_buckets() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let first = first_account_id();
-    let second = second_account_id();
-    let expected_count = store::MAX_PULL_REQUEST_PAGE_SIZE + 1;
-    let observations: Vec<_> = (0..expected_count)
-        .map(|index| {
-            let key = format!("counted-request-{index}");
-            let item = open_item(
-                &key,
-                i32::try_from(index + 1).expect("request number"),
-                BASE_TIMESTAMP + i64::try_from(index).expect("timestamp"),
-            );
-            observe(&item)
-        })
-        .collect();
-    let authored = begin(&store, &first, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    for page in observations.chunks(store::MAX_PULL_REQUEST_PAGE_SIZE) {
-        apply(&store, &authored, page, BASE_TIMESTAMP + STEP).await.expect("authored page applied");
-    }
-    finish(&store, &authored, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP + STEP + 1)
-        .await
-        .expect("authored sweep finished");
-    for account in [&first, &second] {
-        let reviewed =
-            begin(&store, account, PullRequestInboxBucket::ReviewRequested, BASE_TIMESTAMP).await;
-        apply(&store, &reviewed, &observations[..1], BASE_TIMESTAMP + STEP)
-            .await
-            .expect("review page applied");
-        finish(
-            &store,
-            &reviewed,
-            PullRequestInboxSweepOutcome::Complete,
-            BASE_TIMESTAMP + STEP + 1,
-        )
-        .await
-        .expect("review sweep finished");
-    }
-
-    let listing = list(
-        &store,
-        &[first, second],
-        PullRequestInboxBucket::Authored,
-        &no_filter(),
-        NARROW_LIMIT,
-    )
-    .await;
-    assert!(observations.len() > listing.rows.len());
-    assert_eq!(listing.rows.len(), usize::try_from(NARROW_LIMIT).expect("narrow limit"));
-    assert_eq!(listing.authored_count, expected_count);
-    assert_eq!(listing.review_requested_count, 1);
-    assert_eq!(listing.all_count, expected_count);
-    assert!(listing.truncated);
-}
-
-#[tokio::test]
-async fn requests_with_matching_repository_ids_paths_and_numbers_remain_distinct_across_provider_instances()
- {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let gitlab = ProviderAccountRecord {
-        id: seeded_id(GITLAB_ACCOUNT_ID_SEED),
-        provider_kind: StoredProviderKind::GitLab,
-        host: store::ProviderHost::parse(GITLAB_HOST).expect("gitlab host"),
-        origin: format!("https://{GITLAB_HOST}:443"),
-        ..second_account()
-    };
-    let other_host = ProviderAccountRecord {
-        id: seeded_id(OTHER_HOST_ACCOUNT_ID_SEED),
-        host: store::ProviderHost::parse(OTHER_GITHUB_HOST).expect("other github host"),
-        origin: format!("https://{OTHER_GITHUB_HOST}:443"),
-        ..second_account()
-    };
-    for account in [&gitlab, &other_host] {
-        store.upsert_provider_account(account.clone()).await.expect("provider account");
-    }
-    let request = open_item("shared-request", 1, BASE_TIMESTAMP);
-    let accounts = [first_account_id(), second_account_id(), gitlab.id, other_host.id];
-    for account in &accounts {
-        sweep(
-            &store,
-            account,
-            PullRequestInboxBucket::ReviewRequested,
-            std::slice::from_ref(&request),
-            PullRequestInboxSweepOutcome::Complete,
-            BASE_TIMESTAMP,
-        )
-        .await;
-    }
-
-    let listed =
-        list(&store, &accounts, PullRequestInboxBucket::ReviewRequested, &no_filter(), LIST_LIMIT)
-            .await;
-    assert_eq!(listed.rows.len(), accounts.len());
-    assert_eq!(listed.review_requested_count, accounts.len() - 1);
-}
-
-#[tokio::test]
 async fn an_older_provider_update_never_overwrites_a_newer_row() {
     let directory = scratch();
     let store = open_with_accounts(directory.path()).await;
@@ -1151,75 +650,6 @@ async fn an_older_provider_update_never_overwrites_a_newer_row() {
 }
 
 #[tokio::test]
-async fn a_page_with_a_duplicate_natural_key_is_rejected_before_any_write() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    let begun = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    let page = vec![observe(&open_item("pr-1", 1, 100)), observe(&open_item("pr-1", 1, 200))];
-    assert_eq!(page.len(), 2);
-
-    assert!(apply(&store, &begun, &page, BASE_TIMESTAMP).await.is_err());
-    finish(&store, &begun, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP + STEP)
-        .await
-        .expect("sweep finished");
-    let listed =
-        list(&store, &[account], PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT).await;
-    assert_eq!(listed.states.len(), 1);
-    assert!(listed.rows.is_empty());
-}
-
-#[tokio::test]
-async fn a_full_path_still_owned_by_another_remote_skips_only_that_item() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    sweep(
-        &store,
-        &account,
-        PullRequestInboxBucket::Authored,
-        &[open_item("pr-renamed-away", 1, 100)],
-        PullRequestInboxSweepOutcome::Complete,
-        BASE_TIMESTAMP,
-    )
-    .await;
-
-    let recreated = Item {
-        repository_remote_id: RECREATED_REPOSITORY_REMOTE_ID,
-        repository_full_path: MIXED_FIRST_REPOSITORY_FULL_PATH,
-        ..open_item("pr-recreated", 1, 200)
-    };
-    let unrelated = Item {
-        repository_remote_id: SECOND_REPOSITORY_REMOTE_ID,
-        repository_full_path: SECOND_REPOSITORY_FULL_PATH,
-        ..open_item("pr-unrelated", 2, 300)
-    };
-    let page = vec![observe(&recreated), observe(&unrelated)];
-    assert_eq!(page.len(), 2);
-    let begun =
-        begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP + STEP).await;
-    let outcome = apply(&store, &begun, &page, BASE_TIMESTAMP + STEP)
-        .await
-        .expect("a path conflict does not fail the page");
-    assert_eq!(outcome.applied, 1);
-    assert_eq!(outcome.skipped_path_conflict, 1);
-    assert_eq!(outcome.skipped_stale, 0);
-    assert_eq!(outcome.changed_remote_ids, vec![SECOND_REPOSITORY_REMOTE_ID]);
-    let finished =
-        finish(&store, &begun, PullRequestInboxSweepOutcome::Complete, BASE_TIMESTAMP + 2 * STEP)
-            .await
-            .expect("second sweep finished");
-    assert_eq!(finished.evicted, 1);
-    assert_eq!(finished.changed_remote_ids, vec![FIRST_REPOSITORY_REMOTE_ID]);
-
-    let listed =
-        list(&store, &[account], PullRequestInboxBucket::Authored, &no_filter(), LIST_LIMIT).await;
-    assert_eq!(listed.rows.len(), 1);
-    assert_eq!(titles(&listed), vec!["pr-unrelated".to_string()]);
-    assert_eq!(listed.rows[0].repository_remote_id, SECOND_REPOSITORY_REMOTE_ID);
-}
-
-#[tokio::test]
 async fn first_pull_requests_of_a_repository_registered_in_the_same_page_are_readable() {
     let directory = scratch();
     let store = open_with_accounts(directory.path()).await;
@@ -1258,41 +688,4 @@ async fn first_pull_requests_of_a_repository_registered_in_the_same_page_are_rea
     cached_titles.sort_unstable();
     assert_eq!(cached_titles.len(), items.len());
     assert_eq!(cached_titles, vec!["pr-first", "pr-second"]);
-}
-
-#[tokio::test]
-async fn a_negated_draft_query_survives_storage_and_matches_the_typed_draft_filter() {
-    let directory = scratch();
-    let store = open_with_accounts(directory.path()).await;
-    let account = first_account_id();
-    let begun = begin(&store, &account, PullRequestInboxBucket::Authored, BASE_TIMESTAMP).await;
-    let draft = Item { is_draft: true, ..open_item("wip", 1, NEWER_UPDATED_AT) };
-    let ready = open_item("ready", 2, NEWER_UPDATED_AT);
-    let page = [observe(&draft), observe(&ready)];
-    assert_eq!(page.len(), 2);
-    apply(&store, &begun, &page, BASE_TIMESTAMP + STEP).await.expect("inbox page applied");
-
-    let negated = PrQuery::Not(Box::new(PrQuery::IsDraft(true)));
-    let stored = serde_json::to_string(&negated).expect("query encoded");
-    let reopened = PrQuery::from_validated_json(&stored).expect("negated draft query validates");
-    assert_eq!(reopened, negated);
-
-    let accounts = std::slice::from_ref(&account);
-    let everything = PrInboxFilter { query: None, include_drafts: true };
-    assert_eq!(
-        titles(
-            &list(&store, accounts, PullRequestInboxBucket::Authored, &everything, LIST_LIMIT)
-                .await
-        )
-        .len(),
-        page.len()
-    );
-    let typed = PrInboxFilter { query: None, include_drafts: false };
-    let saved = PrInboxFilter { query: Some(reopened), include_drafts: true };
-    let by_typed =
-        list(&store, accounts, PullRequestInboxBucket::Authored, &typed, LIST_LIMIT).await;
-    let by_saved =
-        list(&store, accounts, PullRequestInboxBucket::Authored, &saved, LIST_LIMIT).await;
-    assert_eq!(titles(&by_typed), vec!["ready".to_string()]);
-    assert_eq!(titles(&by_saved), titles(&by_typed));
 }

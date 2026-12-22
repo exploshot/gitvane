@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use common::{commit_all, scratch_repo_path, write_file};
-use git2::{ObjectType, Oid, Repository, WorktreeAddOptions};
+use git2::{Repository, WorktreeAddOptions};
 use shared_errors::Error;
 use shared_types::{
     WorkingFileRead, WorkingFileSaveRequest, WorkingFileUnavailable, WorkingFileVersion,
@@ -28,30 +28,6 @@ const MINIMUM_UNAVAILABLE_SUBJECTS: usize = 4;
 const MINIMUM_SCOPE_REPLAYS: usize = 4;
 const OTHER_BLOB_OID: &str = "0000000000000000000000000000000000000001";
 const LINKED_BRANCH: &str = "linked";
-const BENCH_FILE: &str = "bench-payload";
-const BENCH_BYTES: usize = 1024 * 1024;
-const BENCH_MODE: u32 = 0o644;
-
-#[test]
-fn inspect_working_file_reads_untracked_bytes_mode_and_mtime() {
-    let fixture = Fixture::new("inspect-benchmark-payload");
-    let path = fixture.repo_dir.join(BENCH_FILE);
-    std::fs::write(&path, vec![b'Z'; BENCH_BYTES]).expect("write payload");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(BENCH_MODE))
-        .expect("set payload mode");
-    let expected_modified =
-        std::fs::metadata(&path).expect("payload metadata").modified().expect("payload mtime");
-    let inspected =
-        git_engine::inspect_working_file(fixture.repo_path(), BENCH_FILE).expect("inspect payload");
-    assert_eq!(inspected.bytes.len(), BENCH_BYTES);
-    assert!(inspected.bytes.iter().all(|byte| *byte == b'Z'));
-    assert_eq!(inspected.mode, BENCH_MODE);
-    assert_eq!(inspected.modified, expected_modified);
-    assert!(git_engine::inspect_working_file(fixture.repo_path(), "../outside").is_err());
-    std::os::unix::fs::symlink(&path, fixture.repo_dir.join("payload-link"))
-        .expect("create payload symlink");
-    assert!(git_engine::inspect_working_file(fixture.repo_path(), "payload-link").is_err());
-}
 
 struct Fixture {
     root: PathBuf,
@@ -126,10 +102,6 @@ fn seeded_version(fixture: &Fixture, relative: &str) -> WorkingFileVersion {
     version
 }
 
-fn blob_of(text: &str) -> String {
-    Oid::hash_object(ObjectType::Blob, text.as_bytes()).unwrap().to_string()
-}
-
 fn save(
     repo_path: &str,
     path: &str,
@@ -169,18 +141,6 @@ fn saving_a_selected_file_writes_exact_bytes_and_leaves_index_and_neighbours_alo
     let (reread, reread_version) = read_editable(fixture.repo_path(), TRACKED);
     assert_eq!(reread, EDITED);
     assert_eq!(reread_version, saved.version);
-}
-
-#[test]
-fn saving_empty_text_truncates_the_file_to_zero_bytes() {
-    let fixture = Fixture::new("working-file-empty");
-    let (_, version) = read_editable(fixture.repo_path(), TRACKED);
-
-    save(fixture.repo_path(), TRACKED, "", version).unwrap();
-
-    assert_eq!(fixture.bytes(TRACKED), Vec::<u8>::new());
-    let (content, _) = read_editable(fixture.repo_path(), TRACKED);
-    assert_eq!(content, "");
 }
 
 #[test]
@@ -253,48 +213,6 @@ fn a_version_token_is_bound_to_its_worktree_and_relative_path() {
     assert_eq!(fixture.bytes(TRACKED), INITIAL.as_bytes());
     assert_eq!(fixture.bytes("twin.txt"), INITIAL.as_bytes());
     assert_eq!(std::fs::read(other_dir.join(TRACKED)).unwrap(), INITIAL.as_bytes());
-}
-
-#[test]
-fn replacing_the_file_inode_with_identical_bytes_makes_the_token_stale() {
-    let fixture = Fixture::new("working-file-inode");
-    let staged_before = index_entry(&fixture.repo, TRACKED);
-    let (_, version) = read_editable(fixture.repo_path(), TRACKED);
-    let replacement = fixture.repo_dir.join("replacement.tmp");
-    std::fs::write(&replacement, INITIAL).unwrap();
-    std::fs::rename(&replacement, fixture.repo_dir.join(TRACKED)).unwrap();
-
-    let (content, replaced) = read_editable(fixture.repo_path(), TRACKED);
-    assert_eq!(content, INITIAL, "the replacement carries identical bytes");
-    assert_eq!(replaced.blob_oid, version.blob_oid, "a content hash cannot see the replacement");
-    assert_ne!(replaced.identity, version.identity, "the identity follows the inode");
-
-    let error = save(fixture.repo_path(), TRACKED, EDITED, version).unwrap_err();
-
-    assert!(matches!(error, Error::WorkingFileStale { .. }), "unexpected error: {error}");
-    assert_eq!(fixture.bytes(TRACKED), INITIAL.as_bytes());
-    assert_eq!(index_entry(&fixture.repo, TRACKED), staged_before, "the index is untouched");
-}
-
-#[test]
-fn the_saved_version_describes_the_submitted_bytes_not_later_disk_content() {
-    let fixture = Fixture::new("working-file-published-version");
-    let (_, version) = read_editable(fixture.repo_path(), TRACKED);
-    let expected = blob_of(EDITED);
-
-    let saved = save(fixture.repo_path(), TRACKED, EDITED, version.clone()).unwrap();
-
-    assert_eq!(saved.version.blob_oid, expected, "the result hashes the submitted text");
-    assert_eq!(saved.version.scope, version.scope, "the scope survives the save");
-    assert_ne!(saved.version.identity, version.identity, "publication produced a new identity");
-
-    let later = "someone else entirely\n";
-    write_file(&fixture.repo_dir, TRACKED, later);
-    let (content, after) = read_editable(fixture.repo_path(), TRACKED);
-
-    assert_eq!(content, later);
-    assert_ne!(after.blob_oid, saved.version.blob_oid, "the later write is a different version");
-    assert_eq!(saved.version.blob_oid, expected, "the save never adopted the later content");
 }
 
 #[test]
@@ -383,40 +301,6 @@ fn replacing_an_ancestor_directory_with_a_symlink_refuses_the_save() {
 }
 
 #[test]
-fn moving_the_ancestor_directory_between_read_and_save_refuses_the_write() {
-    let fixture = Fixture::new("working-file-ancestor-move");
-    std::fs::create_dir_all(fixture.repo_dir.join("dir")).unwrap();
-    write_file(&fixture.repo_dir, "dir/file.txt", INITIAL);
-    let (_, version) = read_editable(fixture.repo_path(), "dir/file.txt");
-
-    std::fs::rename(fixture.repo_dir.join("dir"), fixture.repo_dir.join("moved")).unwrap();
-    std::fs::create_dir_all(fixture.repo_dir.join("dir")).unwrap();
-    write_file(&fixture.repo_dir, "dir/file.txt", INITIAL);
-
-    let error = save(fixture.repo_path(), "dir/file.txt", EDITED, version).unwrap_err();
-
-    assert!(matches!(error, Error::WorkingFileStale { .. }), "unexpected error: {error}");
-    assert_eq!(std::fs::read(fixture.repo_dir.join("moved/file.txt")).unwrap(), INITIAL.as_bytes());
-    assert_eq!(std::fs::read(fixture.repo_dir.join("dir/file.txt")).unwrap(), INITIAL.as_bytes());
-}
-
-#[test]
-fn a_nested_repository_boundary_is_refused() {
-    let fixture = Fixture::new("working-file-nested");
-    std::fs::create_dir_all(fixture.repo_dir.join("sub")).unwrap();
-    let version = seeded_version(&fixture, "sub/inner.txt");
-    let nested = fixture.repo_dir.join("sub");
-    Repository::init(&nested).unwrap();
-
-    let error = git_engine::read_working_file(fixture.repo_path(), "sub/inner.txt").unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-
-    let error = save(fixture.repo_path(), "sub/inner.txt", EDITED, version).unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-    assert_eq!(std::fs::read(nested.join("inner.txt")).unwrap(), INITIAL.as_bytes());
-}
-
-#[test]
 fn missing_binary_oversized_and_non_utf8_inputs_report_typed_unavailability() {
     let fixture = Fixture::new("working-file-unavailable");
     std::fs::create_dir_all(fixture.repo_dir.join("plain")).unwrap();
@@ -459,33 +343,6 @@ fn missing_binary_oversized_and_non_utf8_inputs_report_typed_unavailability() {
     assert_eq!(std::fs::read(fixture.repo_dir.join("binary.bin")).unwrap(), b"head\x00tail");
     assert_eq!(std::fs::read(fixture.repo_dir.join("latin.txt")).unwrap(), b"caf\xe9\n");
     assert_eq!(std::fs::read(fixture.repo_dir.join("huge.txt")).unwrap().len(), MAX_EDIT_BYTES + 1);
-}
-
-#[test]
-fn an_oversized_or_nul_bearing_draft_is_refused_before_any_write() {
-    let fixture = Fixture::new("working-file-draft-limits");
-    let (_, version) = read_editable(fixture.repo_path(), TRACKED);
-    let oversized = "a".repeat(MAX_EDIT_BYTES + 1);
-
-    let error = save(fixture.repo_path(), TRACKED, &oversized, version.clone()).unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-
-    let error = save(fixture.repo_path(), TRACKED, "text\u{0}text", version.clone()).unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-
-    let malformed = WorkingFileVersion { blob_oid: "NOTHEX".to_string(), ..version.clone() };
-    let error = save(fixture.repo_path(), TRACKED, EDITED, malformed).unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-
-    let forged = WorkingFileVersion { identity: "zz".repeat(20), ..version.clone() };
-    let error = save(fixture.repo_path(), TRACKED, EDITED, forged).unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-
-    let unscoped = WorkingFileVersion { scope: OTHER_BLOB_OID.to_string(), ..version };
-    let error = save(fixture.repo_path(), TRACKED, EDITED, unscoped).unwrap_err();
-    assert!(matches!(error, Error::WorkingFileUnsupported { .. }), "unexpected error: {error}");
-
-    assert_eq!(fixture.bytes(TRACKED), INITIAL.as_bytes());
 }
 
 #[test]

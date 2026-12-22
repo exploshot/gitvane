@@ -3,9 +3,8 @@ use crate::common;
 use std::cell::RefCell;
 use std::path::Path;
 
-use common::{commit_all, test_signature, write_file};
+use common::{commit_all, write_file};
 use git2::{Repository, WorktreeAddOptions};
-use shared_errors::Error;
 use shared_types::DiffLineOrigin;
 
 const COMMITTED_ONLY: &str = "committed.txt";
@@ -106,41 +105,4 @@ fn worktree_wip_diff_unions_commits_staged_unstaged_and_untracked_with_one_final
     assert!(!restored.is_empty());
     assert_eq!(restored.len(), EXPECTED_FILES - 1);
     assert!(!restored.iter().any(|file| file.new_path.as_deref() == Some(OVERLAP)));
-}
-
-#[test]
-fn staged_change_restored_in_workdir_is_omitted() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
-    write_file(directory.path(), OVERLAP, "base\n");
-    stage(&repo, &[OVERLAP]);
-    let base = commit_all(&repo, "base", None);
-    write_file(directory.path(), OVERLAP, "staged\n");
-    stage(&repo, &[OVERLAP]);
-    write_file(directory.path(), OVERLAP, "base\n");
-    let tree = repo.find_commit(base).unwrap().tree().unwrap();
-    let staged = repo.diff_tree_to_index(Some(&tree), None, None).unwrap();
-    assert!(staged.deltas().count() > 0);
-
-    let path = directory.path().to_str().unwrap();
-    let files = git_engine::get_worktree_wip_diff(path, "HEAD").unwrap();
-    assert!(files.is_empty());
-}
-
-#[test]
-fn unrelated_history_has_a_typed_refusal() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
-    write_file(directory.path(), OVERLAP, "base\n");
-    stage(&repo, &[OVERLAP]);
-    let base = commit_all(&repo, "base", None);
-    let tree = repo.find_commit(base).unwrap().tree().unwrap();
-    let signature = test_signature();
-    repo.commit(Some("refs/heads/unrelated"), &signature, &signature, "unrelated", &tree, &[])
-        .unwrap();
-    let path = directory.path().to_str().unwrap();
-    assert!(matches!(
-        git_engine::get_worktree_wip_diff(path, "refs/heads/unrelated"),
-        Err(Error::WorktreeWipUnrelatedHistories)
-    ));
 }

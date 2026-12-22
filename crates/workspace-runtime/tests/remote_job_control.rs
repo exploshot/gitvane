@@ -1,21 +1,10 @@
 use serde_json::json;
-use shared_types::remote_protocol::RemoteSessionId;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase, JobProgress};
-use workspace_runtime::repository_operation::{
-    RepositoryOperation, RepositoryResult, remote_job_id,
-};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 const QUERY_KEY: &str = "remote:job:one";
 const SEQUENCE: u32 = 3;
-
-#[test]
-fn daemon_job_identity_uses_the_origin_session_and_request() {
-    let session = RemoteSessionId::try_from("origin-session-0001".to_owned()).unwrap();
-    let job = remote_job_id(&session, "17");
-    assert_eq!(job.query_key, "remote:origin-session-0001:17");
-    assert_eq!(job.sequence, 1);
-}
 
 #[test]
 fn remote_job_operations_use_distinct_methods_and_match_only_the_requested_job() {

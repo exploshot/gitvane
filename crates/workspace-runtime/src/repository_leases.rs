@@ -18,7 +18,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LOCK: &str = "gitvane-lease.lock";
@@ -35,21 +34,9 @@ const RUN_LOCK: &str = "gitvane-lease-run";
 const WORKTREE_LOCK: &str = "gitvane-lease-worktree";
 const WORKTREE_KEY_BYTES: usize = 16;
 const DROP_UNLOCK_FAILURE: &str = "repository lease drop unlock failed";
-pub const LEASE_REINITIALIZED_EVENT: &str = "repository-lease-reinitialized";
-static REINITIALIZATION_NOTICE: OnceLock<Arc<dyn Fn(PathBuf) + Send + Sync>> = OnceLock::new();
-
-pub fn set_reinitialization_notice(
-    notice: Arc<dyn Fn(PathBuf) + Send + Sync>,
-) -> Result<(), Arc<dyn Fn(PathBuf) + Send + Sync>> {
-    REINITIALIZATION_NOTICE.set(notice)
-}
 
 fn report_reinitialization(backup: PathBuf) {
-    if let Some(notice) = REINITIALIZATION_NOTICE.get() {
-        notice(backup);
-    } else {
-        eprintln!("repository lease control reinitialized; backup: {}", backup.display());
-    }
+    eprintln!("repository lease control reinitialized; backup: {}", backup.display());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -177,33 +164,16 @@ pub enum RepositoryLeaseTestPhase {
     InactiveFrameWrittenBeforeFileSync,
     InactiveFrameWritten,
     BeforeReleaseFrameWrite,
-    BeforeDropReleaseFrameWrite,
     BeforeReleaseUnlock,
     BeforeBreakUnlock,
     RepositoryLockAcquired,
     AfterRunLeaseCheck,
-    BeforeRotationRegularCheck,
-    BeforeRotationFileId,
-    BeforeRotationControlId,
-    BeforeRotationSlotWrite,
-    BeforeRotationFileSync,
-    BeforeRotationRename,
 }
+
 #[cfg(feature = "lease-test-support")]
 pub trait RepositoryLeaseTestHook: Send + Sync {
     fn reached(&self, phase: RepositoryLeaseTestPhase);
-    fn drop_release_failure(&self, _error: &LeaseError) {}
-    fn drop_unlock_failure(&self) -> Option<LeaseError> {
-        None
-    }
-    fn drop_unlock_report(&self, _error: &LeaseError) {}
-    fn rotation_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
-        None
-    }
     fn release_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
-        None
-    }
-    fn publication_unlock_failure(&self) -> Option<LeaseError> {
         None
     }
 }
@@ -488,14 +458,6 @@ impl RepositoryLocalLeaseBackend {
             hook.reached(phase);
         }
     }
-    #[cfg(feature = "lease-test-support")]
-    fn rotation_checkpoint(&self, phase: RepositoryLeaseTestPhase) -> LeaseResult<()> {
-        self.phase(phase);
-        match self.hook.as_ref().and_then(|hook| hook.rotation_failure(phase)) {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
-    }
 }
 pub struct RepositoryLocalLeasePermit {
     backend: RepositoryLocalLeaseBackend,
@@ -542,19 +504,13 @@ impl RepositoryLocalLeasePermit {
         let next = with_status(&old.record, RepositoryLeaseStatus::Released)?;
         #[cfg(feature = "lease-test-support")]
         if notify {
-            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
-        }
-        #[cfg(feature = "lease-test-support")]
-        let release_phase = if notify {
-            RepositoryLeaseTestPhase::BeforeReleaseFrameWrite
-        } else {
-            RepositoryLeaseTestPhase::BeforeDropReleaseFrameWrite
-        };
-        #[cfg(feature = "lease-test-support")]
-        if let Some(error) =
-            self.backend.hook.as_ref().and_then(|hook| hook.release_failure(release_phase))
-        {
-            return Err(error);
+            let phase = RepositoryLeaseTestPhase::BeforeReleaseFrameWrite;
+            self.backend.phase(phase);
+            if let Some(error) =
+                self.backend.hook.as_ref().and_then(|hook| hook.release_failure(phase))
+            {
+                return Err(error);
+            }
         }
         #[cfg(not(feature = "lease-test-support"))]
         let _ = notify;
@@ -563,11 +519,6 @@ impl RepositoryLocalLeasePermit {
         #[cfg(feature = "lease-test-support")]
         if notify {
             self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
-            if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
-                hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseUnlock)
-            }) {
-                return Err(error);
-            }
         }
         flock(&self.control, FlockOperation::Unlock).map_err(io)
     }
@@ -575,10 +526,6 @@ impl RepositoryLocalLeasePermit {
         let handoff = self.in_process_handoff()?;
         rustix::io::fcntl_setfd(&handoff.descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
         Ok(handoff)
-    }
-    #[cfg(feature = "lease-test-support")]
-    pub fn clone_coordination_guard_for_test(&self) -> LeaseResult<Option<File>> {
-        self.coordination_guard.as_ref().map(|file| file.try_clone().map_err(state)).transpose()
     }
     pub fn in_process_handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
         self.backend.validate()?;
@@ -597,40 +544,19 @@ impl Drop for RepositoryLocalLeasePermit {
             && let Err(error) = self.close_record(false)
         {
             eprintln!("repository lease drop release failed: {error}");
-            #[cfg(feature = "lease-test-support")]
-            if let Some(hook) = &self.backend.hook {
-                hook.drop_release_failure(&error);
-            }
         }
-        unlock_during_drop(&self.control, &self.backend);
+        unlock_during_drop(&self.control);
         if !self.inherited {
-            unlock_during_drop(&self.lock, &self.backend);
+            unlock_during_drop(&self.lock);
         }
         if let Some(coordination_guard) = &self.coordination_guard {
-            unlock_during_drop(coordination_guard, &self.backend);
+            unlock_during_drop(coordination_guard);
         }
     }
 }
-fn unlock_during_drop(file: &File, backend: &RepositoryLocalLeaseBackend) {
-    let result = {
-        #[cfg(feature = "lease-test-support")]
-        if let Some(error) = backend.hook.as_ref().and_then(|hook| hook.drop_unlock_failure()) {
-            Err(error)
-        } else {
-            flock(file, FlockOperation::Unlock).map_err(io)
-        }
-        #[cfg(not(feature = "lease-test-support"))]
-        {
-            let _ = backend;
-            flock(file, FlockOperation::Unlock).map_err(io)
-        }
-    };
-    if let Err(error) = result {
+fn unlock_during_drop(file: &File) {
+    if let Err(error) = flock(file, FlockOperation::Unlock).map_err(io) {
         eprintln!("{DROP_UNLOCK_FAILURE}: {error}");
-        #[cfg(feature = "lease-test-support")]
-        if let Some(hook) = &backend.hook {
-            hook.drop_unlock_report(&error);
-        }
     }
 }
 pub struct RepositoryLocalPublicationPermit<'a> {
@@ -640,7 +566,7 @@ pub struct RepositoryLocalPublicationPermit<'a> {
 impl Drop for RepositoryLocalPublicationPermit<'_> {
     fn drop(&mut self) {
         if self.active {
-            unlock_during_drop(&self.permit.control, &self.permit.backend);
+            unlock_during_drop(&self.permit.control);
         }
     }
 }
@@ -664,12 +590,6 @@ impl PublicationPermit for RepositoryLocalPublicationPermit<'_> {
         }
     }
     fn release(mut self) -> LeaseResult<()> {
-        #[cfg(feature = "lease-test-support")]
-        if let Some(error) =
-            self.permit.backend.hook.as_ref().and_then(|hook| hook.publication_unlock_failure())
-        {
-            return Err(error);
-        }
         flock(&self.permit.control, FlockOperation::Unlock).map_err(io)?;
         self.active = false;
         Ok(())
@@ -1407,15 +1327,9 @@ fn rotate_broken_lock(
     .map_err(io)?
     .into();
     let prepared = (|| -> LeaseResult<Id> {
-        #[cfg(feature = "lease-test-support")]
-        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRegularCheck)?;
         regular(&file)?;
         let mut replacement = file;
-        #[cfg(feature = "lease-test-support")]
-        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationFileId)?;
         let replacement_id = id(&replacement)?;
-        #[cfg(feature = "lease-test-support")]
-        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationControlId)?;
         let control_id = id(control)?;
         let next = LockState::new(
             1,
@@ -1423,14 +1337,8 @@ fn rotate_broken_lock(
             replacement_id,
             Stage::Established(control_id),
         );
-        #[cfg(feature = "lease-test-support")]
-        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationSlotWrite)?;
         put(&mut replacement, 0, LOCK_SLOT, &next)?;
-        #[cfg(feature = "lease-test-support")]
-        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationFileSync)?;
         replacement.sync_all().map_err(state)?;
-        #[cfg(feature = "lease-test-support")]
-        backend.rotation_checkpoint(RepositoryLeaseTestPhase::BeforeRotationRename)?;
         backend.install_lock(&temporary)?;
         Ok(replacement_id)
     })();
@@ -1754,13 +1662,7 @@ where
         (None, None) => Err(malformed()),
     }
 }
-#[cfg(feature = "test-support")]
-pub fn select_journal_slots_for_test(
-    a: LeaseResult<serde_json::Value>,
-    b: LeaseResult<serde_json::Value>,
-) -> LeaseResult<serde_json::Value> {
-    select_slots(a, b)
-}
+
 fn put<T: Serialize>(file: &mut File, offset: usize, size: usize, value: &T) -> LeaseResult<()> {
     let payload = serde_json::to_vec(value).map_err(|_| malformed())?;
     if payload.len() > size - 36 {

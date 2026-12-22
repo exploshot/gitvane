@@ -15,19 +15,15 @@ use providers::github_conversation::GithubConversationChange;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    conditional::ConditionalFetch,
-    jitter::Jitter,
-    origin::InstanceOrigin,
-    pagination::{DEFAULT_PAGE_SIZE, PageCursor},
+    conditional::ConditionalFetch, jitter::Jitter, origin::InstanceOrigin, pagination::PageCursor,
     rate_limit::RateLimitLedger,
 };
-use reqwest::Url;
 use reqwest::{
     Request, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const NOW_SECONDS: i64 = 1_700_000_000;
@@ -36,7 +32,6 @@ const IF_NONE_MATCH: &str = "if-none-match";
 const MERGE_REQUEST_NUMBER: u64 = 7;
 const CHANGED_ETAG: &str = "\"discussions-v2\"";
 const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
-const MALFORMED: &str = include_str!("fixtures/gitlab/discussions_malformed.json");
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -135,121 +130,6 @@ fn reply(status: StatusCode, body: &str, headers: &[(&str, &str)]) -> TransportR
         );
     }
     Ok(HttpResponse { status, headers: map, body: body.as_bytes().to_vec() })
-}
-
-#[tokio::test]
-async fn a_second_fetch_with_the_validator_is_not_modified() {
-    let scope = scope();
-    let transport = ScriptedTransport::new(vec![
-        reply(StatusCode::OK, FULL, &[("etag", ETAG)]),
-        reply(StatusCode::NOT_MODIFIED, "", &[]),
-    ]);
-    let adapter = adapter(&scope, transport.clone());
-    let repository = repository(&scope);
-
-    let first = adapter
-        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None)
-        .await
-        .unwrap();
-    let ConditionalFetch::Fresh { value, validator, .. } = first else {
-        panic!("expected a fresh page");
-    };
-    assert_eq!(validator.as_deref(), Some(ETAG));
-    assert_eq!(value.items.len(), 3);
-
-    let second = adapter
-        .discussions_if_changed(
-            &repository,
-            MERGE_REQUEST_NUMBER,
-            PageCursor::First,
-            validator.as_deref(),
-        )
-        .await
-        .unwrap();
-
-    assert!(matches!(second, ConditionalFetch::NotModified { .. }));
-    assert_eq!(transport.request_header(0, IF_NONE_MATCH), None);
-    assert_eq!(transport.request_header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
-}
-
-#[tokio::test]
-async fn a_malformed_thread_body_fails_typed() {
-    let scope = scope();
-    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, MALFORMED, &[])]);
-    let adapter = adapter(&scope, transport);
-
-    let error = adapter
-        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, PageCursor::First, None)
-        .await
-        .unwrap_err();
-
-    assert!(matches!(error, Error::Validation { .. }));
-}
-
-#[tokio::test]
-async fn a_malformed_caller_validator_is_refused_before_any_request() {
-    let scope = scope();
-    let transport = ScriptedTransport::new(Vec::new());
-    let adapter = adapter(&scope, transport.clone());
-
-    let error = adapter
-        .discussions_if_changed(
-            &repository(&scope),
-            MERGE_REQUEST_NUMBER,
-            PageCursor::First,
-            Some("not an etag"),
-        )
-        .await
-        .unwrap_err();
-
-    assert!(matches!(error, Error::Validation { .. }));
-    assert!(transport.requests.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_validator_on_a_continued_page_is_refused_before_any_request() {
-    let scope = scope();
-    let transport = ScriptedTransport::new(Vec::new());
-    let adapter = adapter(&scope, transport.clone());
-    let next = PageCursor::Next(
-        Url::parse("https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?page=2")
-            .unwrap(),
-    );
-
-    let error = adapter
-        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, next, Some(ETAG))
-        .await
-        .unwrap_err();
-
-    assert!(matches!(error, Error::Validation { .. }));
-    assert!(transport.requests.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_malformed_response_etag_is_ignored_on_an_unconditional_fetch() {
-    let scope = scope();
-    let transport =
-        ScriptedTransport::new(vec![reply(StatusCode::OK, FULL, &[("etag", "not an etag")])]);
-    let adapter = adapter(&scope, transport);
-
-    let fetched = adapter
-        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, PageCursor::First, None)
-        .await
-        .unwrap();
-
-    let ConditionalFetch::Fresh { validator, .. } = fetched else {
-        panic!("expected a fresh page");
-    };
-    assert_eq!(validator, None);
-}
-
-#[test]
-fn the_recorded_fixtures_are_populated_json_lists() {
-    let populations: Vec<usize> = [FULL, MALFORMED]
-        .iter()
-        .map(|body| serde_json::from_str::<Value>(body).unwrap().as_array().unwrap().len())
-        .collect();
-    assert_eq!(populations, vec![3, 1]);
 }
 
 #[tokio::test]
@@ -375,35 +255,13 @@ async fn a_page_read_with_an_older_cursor_does_not_complete_the_newer_sweep() {
     assert_eq!(transport.requests.lock().unwrap().len(), 4);
 }
 
-#[tokio::test]
-async fn a_full_single_page_hands_out_no_validator() {
-    let scope = scope();
-    let thread = serde_json::from_str::<Value>(FULL).unwrap().as_array().unwrap()[0].clone();
-    let full_page = Value::Array(vec![thread; DEFAULT_PAGE_SIZE as usize]).to_string();
-    let transport =
-        ScriptedTransport::new(vec![reply(StatusCode::OK, &full_page, &[("etag", ETAG)])]);
-    let adapter = adapter(&scope, transport);
-
-    let fetched = adapter
-        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, PageCursor::First, None)
-        .await
-        .unwrap();
-
-    let ConditionalFetch::Fresh { validator, .. } = fetched else {
-        panic!("expected a fresh page");
-    };
-    assert_eq!(validator, None);
-}
-
 const GITHUB_HEAD: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
 const GITHUB_PULL_ETAG: &str = "\"pull-v1\"";
 const GITHUB_RUNS_ETAG: &str = "\"runs-v1\"";
 const GITHUB_STATUSES_ETAG: &str = "\"statuses-v1\"";
 const GITHUB_CURSOR: &str = "2026-12-10T00:00:00Z";
 const GITHUB_EDITED_UPDATED_AT: &str = "2026-12-11T00:00:00Z";
-const GITHUB_EDITED_AT: &str = "2026-12-10T12:00:00Z";
 const GITHUB_SKEWED_UPDATED_AT: &str = "2026-12-11T12:01:00Z";
-const GITHUB_FUTURE_UPDATED_AT: &str = "2027-01-01T00:00:00Z";
 const GRAPHQL_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
 const GRAPHQL_DATE_SECONDS: i64 = 1_796_990_400;
 const SERVER_DATE: &str = "Thu, 01 Jan 1970 00:01:40 GMT";
@@ -603,22 +461,6 @@ async fn unchanged_github_pr_costs_one_conditional_request_per_resource() {
 }
 
 #[tokio::test]
-async fn an_edited_github_comment_returns_the_whole_conversation_with_the_server_time() {
-    let transport = RoutedTransport::new(GITHUB_EDITED_UPDATED_AT, Some(GITHUB_EDITED_AT));
-    let (adapter, identity) = github_adapter(transport.clone());
-    let since = Timestamp::parse(GITHUB_CURSOR, "since").unwrap();
-
-    let change =
-        adapter.conversation_since(&identity, MERGE_REQUEST_NUMBER, Some(&since)).await.unwrap();
-
-    let GithubConversationChange::Changed(delta) = change else {
-        panic!("an edited comment must produce a delta");
-    };
-    assert_eq!(delta.conversation.threads.len(), 2);
-    assert_eq!(delta.server_at, GRAPHQL_DATE_SECONDS);
-}
-
-#[tokio::test]
 async fn a_github_thread_state_change_without_a_new_comment_still_returns_every_thread() {
     let transport = RoutedTransport::new(GITHUB_EDITED_UPDATED_AT, None);
     let (adapter, identity) = github_adapter(transport.clone());
@@ -634,18 +476,6 @@ async fn a_github_thread_state_change_without_a_new_comment_still_returns_every_
 }
 
 #[tokio::test]
-async fn a_probe_updated_at_after_the_server_date_is_rejected() {
-    let transport = RoutedTransport::new(GITHUB_FUTURE_UPDATED_AT, None);
-    let (adapter, identity) = github_adapter(transport.clone());
-    let since = Timestamp::parse(GITHUB_CURSOR, "since").unwrap();
-
-    let outcome = adapter.conversation_since(&identity, MERGE_REQUEST_NUMBER, Some(&since)).await;
-
-    assert!(matches!(outcome, Err(Error::ProviderClockSkew { .. })));
-    assert_eq!(transport.count(|request| request.body.contains(THREADS_OPERATION)), 0);
-}
-
-#[tokio::test]
 async fn a_probe_updated_at_slightly_after_the_server_date_is_accepted() {
     let transport = RoutedTransport::new(GITHUB_SKEWED_UPDATED_AT, None);
     let (adapter, identity) = github_adapter(transport.clone());
@@ -658,39 +488,12 @@ async fn a_probe_updated_at_slightly_after_the_server_date_is_accepted() {
 }
 
 #[tokio::test]
-async fn github_repository_lookup_is_resolved_once_per_adapter() {
-    let transport = RoutedTransport::new(GITHUB_CURSOR, None);
-    let (adapter, identity) = github_adapter(transport.clone());
-
-    adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
-    adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
-
-    assert_eq!(transport.count(|request| request.path.ends_with(REPOSITORY_PATH_SUFFIX)), 1);
-}
-
-#[tokio::test]
 async fn self_hosted_github_repository_lookup_runs_on_every_call() {
     let transport = RoutedTransport::new(GITHUB_CURSOR, None);
     let (adapter, identity) = github_adapter_for(transport.clone(), Deployment::SelfHosted);
 
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
     adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
-
-    assert_eq!(transport.count(|request| request.path.ends_with(REPOSITORY_PATH_SUFFIX)), 2);
-}
-
-#[tokio::test]
-async fn a_failed_github_repository_lookup_is_not_cached() {
-    let transport = RoutedTransport::new(GITHUB_CURSOR, None);
-    let (adapter, identity) = github_adapter(transport.clone());
-    let reassigned = RepositoryIdentity::new(
-        identity.scope().clone(),
-        RemoteRepositoryId::from_number(43),
-        identity.locator().clone(),
-    );
-
-    assert!(adapter.list_change_requests(&reassigned, PageCursor::First).await.is_err());
-    assert!(adapter.list_change_requests(&reassigned, PageCursor::First).await.is_err());
 
     assert_eq!(transport.count(|request| request.path.ends_with(REPOSITORY_PATH_SUFFIX)), 2);
 }

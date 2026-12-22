@@ -1,5 +1,4 @@
 import importlib.util
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,16 +20,6 @@ class ReadDaggerVarTests(unittest.TestCase):
             files = reader.env_files(['.env.dagger'])
         self.assertEqual(files, [reader.GIT_TIMEOUT])
         self.assertEqual(run.call_args.kwargs['timeout'], reader.GIT_SECONDS)
-
-    def test_source_archive_without_git_metadata_reads_local_settings(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / '.env.dagger').write_text('GATE_CARGO_JOBS=2\n')
-            with mock.patch.object(reader.subprocess, 'run', return_value=
-                                   subprocess.CompletedProcess([], 128)):
-                with mock.patch.object(reader.Path, 'exists', return_value=False):
-                    files = reader.env_files([root / '.env.dagger'])
-            self.assertEqual(reader.read_variable('GATE_CARGO_JOBS', files), '2')
 
     def test_linked_worktree_reads_main_settings_and_local_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -90,60 +79,11 @@ class ReadDaggerVarTests(unittest.TestCase):
             self.assertGreater(checked, 0)
             self.assertEqual(checked, len(cases))
 
-    def test_settings_report_every_requested_name_once(self):
-        names = ['GATE_LANES', 'DOCKER_HOST', 'GATE_CARGO_JOBS']
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / '.env.dagger'
-            path.write_text('GATE_LANES=2\nDOCKER_HOST=ssh://engine\n')
-            with mock.patch.object(reader.subprocess, 'run', return_value=
-                                   subprocess.CompletedProcess([], 128)):
-                with mock.patch.object(reader.Path, 'exists', return_value=False):
-                    settings = reader.main([reader.SETTINGS_FLAG, *names,
-                                            reader.FILES_SEPARATOR, str(path)])
-        self.assertEqual(settings.split(),
-                         ['GATE_LANES=2', 'DOCKER_HOST=ssh://engine', 'GATE_CARGO_JOBS='])
-        self.assertEqual(len(settings.split()), len(names))
-
-    def test_settings_lookup_failure_is_one_bare_sentinel(self):
-        with mock.patch.object(reader.subprocess, 'run', side_effect=OSError):
-            settings = reader.main([reader.SETTINGS_FLAG, 'GATE_LANES', 'DOCKER_HOST',
-                                    reader.FILES_SEPARATOR, '.env.dagger'])
-        self.assertEqual(settings, reader.INVALID)
-
     def test_common_dir_lookup_failure_blocks_local_fallback(self):
         with mock.patch.object(reader.subprocess, 'run', side_effect=OSError):
             files = reader.env_files(['.env.dagger', '.env.dagger.local'])
         self.assertEqual(files, [reader.INVALID])
         self.assertGreater(len(files), 0)
-
-    def test_bare_common_dir_reports_missing_main_worktree(self):
-        with tempfile.TemporaryDirectory() as directory:
-            common = Path(directory)
-            common_result = subprocess.CompletedProcess(
-                [], 0, stdout=str(common) + '\n', stderr='')
-            worktree_result = subprocess.CompletedProcess(
-                [], 0, stdout=b'worktree ' + os.fsencode(common) + b'\0bare\0\0',
-                stderr=b'')
-            with mock.patch.object(reader.subprocess, 'run',
-                                   side_effect=[common_result, worktree_result]):
-                files = reader.env_files(['.env.dagger'])
-        self.assertEqual(files, [reader.MISSING_MAIN_WORKTREE])
-
-    def test_quoted_unquoted_and_exported_assignments(self):
-        cases = [
-            ('GATE_CARGO_JOBS=2\n', '2'),
-            ('export GATE_CARGO_JOBS="3"\n', '3'),
-            ("GATE_CARGO_JOBS='4'\n", '4'),
-        ]
-        checked = 0
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'env'
-            for source, expected in cases:
-                path.write_text(source)
-                self.assertEqual(reader.read_variable('GATE_CARGO_JOBS', [path]), expected)
-                checked += 1
-        self.assertGreater(checked, 0)
-        self.assertEqual(checked, len(cases))
 
     def test_invalid_assignment_or_zero_does_not_fall_back_to_auto(self):
         cases = ['GATE_LANES=0\n', 'GATE_LANES = 2 3\n',

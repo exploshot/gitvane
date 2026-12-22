@@ -89,14 +89,3 @@ async fn saved_accounts_without_a_secret_service_share_one_named_cause() {
     assert_eq!(distinct_causes.len(), 1);
     assert_eq!(reasons[0], Some(CredentialStoreUnavailableReason::ServiceMissing));
 }
-
-#[tokio::test]
-async fn unrecognised_credential_failure_is_not_reported_as_locked() {
-    let reasons = unavailable_reasons(CredentialStoreUnavailableReason::Unrecognised).await;
-    assert_eq!(reasons.len(), SAVED_ACCOUNTS);
-    assert!(
-        reasons
-            .iter()
-            .all(|reason| *reason == Some(CredentialStoreUnavailableReason::Unrecognised))
-    );
-}

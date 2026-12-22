@@ -810,12 +810,6 @@ impl ShortcutRegistry {
         })
     }
 
-    pub fn keystrokes(&self) -> Vec<(&'static str, String)> {
-        self.bound_chords()
-            .map(|(entry, chord)| (entry.id, chord.keystroke(self.platform)))
-            .collect()
-    }
-
     pub fn bindings(&self, cx: &App) -> Result<Vec<KeyBinding>> {
         let mut bindings = self
             .bound_chords()

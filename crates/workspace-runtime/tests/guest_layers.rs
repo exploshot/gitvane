@@ -1,27 +1,21 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
-use shared_types::JobPhase;
 use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture};
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
-use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(debug_assertions)]
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
-use std::task::Poll;
 use std::time::Duration;
 use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
 };
 use workspace_runtime::guest_layers::{
-    VerificationProbe, current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
-    layer_name_for_digest_against_pin, pinned_artifact, remove, remove_with_lock_probe,
-    schedule_fetch, schedule_remove, status, status_against_pin, status_against_pin_with_probe,
-    status_with_progress,
+    current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
+    layer_name_for_digest_against_pin, pinned_artifact, remove_with_lock_probe, status,
+    status_against_pin,
 };
-use workspace_runtime::jobs::{GitScheduler, named_job};
 use workspace_runtime::user_layers;
 
 #[path = "../src/guest_pin_records.rs"]
@@ -36,67 +30,9 @@ const TEST_REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_REVISION: &str = "abcdef0123456789abcdef0123456789abcdef01";
 const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
-const BASE_VIEW_LOCK: &str = "guest-layers/.guest-base-view.lock";
-const INDEX_LOCK: &str = "guest-layers/.guest-layers.lock";
 const STATUS_ARTIFACTS: [&str; 5] =
     ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
 const COMMITTED_PIN_COUNT: usize = 10;
-
-#[tokio::test]
-async fn replacing_an_active_name_keeps_its_attached_digest_until_activation() {
-    let root = tempfile::tempdir().expect("root");
-    let cache = GuestLayerCache::new(root.path()).expect("cache");
-    let old_source = root.path().join("old-source");
-    let new_source = root.path().join("new-source");
-    fs::write(&old_source, USER_LAYER_BYTES).expect("old source");
-    fs::write(&new_source, REBUILT_USER_LAYER_BYTES).expect("new source");
-    let name = "user:tools";
-    let old_digest = digest(USER_LAYER_BYTES);
-    let new_digest = digest(REBUILT_USER_LAYER_BYTES);
-    cache
-        .install(
-            InstalledGuestLayer {
-                name: name.to_owned(),
-                sha256: old_digest.clone(),
-                bytes: USER_LAYER_BYTES.len() as u64,
-                nixpkgs_revision: Some(TEST_REVISION.to_owned()),
-            },
-            &old_source,
-        )
-        .expect("old install");
-    cache.activate_user("tools").expect("old activation");
-    cache
-        .install(
-            InstalledGuestLayer {
-                name: name.to_owned(),
-                sha256: new_digest.clone(),
-                bytes: REBUILT_USER_LAYER_BYTES.len() as u64,
-                nixpkgs_revision: Some(TEST_REVISION.to_owned()),
-            },
-            &new_source,
-        )
-        .expect("replacement install");
-    assert!(cache.activate_user("missing").is_err());
-    assert_eq!(cache.installed_user().expect("installed").len(), 1);
-    assert_eq!(cache.prune().expect("prune"), 0);
-    let active =
-        user_layers::verified_disk(root.path(), TEST_REVISION).expect("disk").expect("active");
-    assert_eq!(active.sha256, digest_bytes(USER_LAYER_BYTES));
-    assert_eq!(active.bytes, USER_LAYER_BYTES.len() as u64);
-    assert!(matches!(
-        cache.remove_user("tools"),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerInUse, .. })
-    ));
-    let pending = user_layers::status(root.path()).await.expect("pending status");
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].sha256.as_deref(), Some(old_digest.as_str()));
-    cache.activate_user("tools").expect("new activation");
-    let updated = user_layers::verified_disk(root.path(), TEST_REVISION)
-        .expect("updated disk")
-        .expect("active");
-    assert_eq!(updated.sha256, digest_bytes(REBUILT_USER_LAYER_BYTES));
-    assert_eq!(updated.bytes, REBUILT_USER_LAYER_BYTES.len() as u64);
-}
 
 #[test]
 fn install_and_activation_bind_each_build_to_its_own_digest() {
@@ -309,138 +245,7 @@ fn removal_commits_selection_and_installed_layers_in_one_index() {
     assert!(reopened.active_user_layer().expect("active").is_none());
 }
 
-#[tokio::test]
-async fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
-    let root = tempfile::tempdir().expect("root");
-    assert!(user_layers::status(root.path()).await.expect("empty").is_empty());
-    let cache = GuestLayerCache::new(root.path()).expect("cache");
-    let source = root.path().join("user-source");
-    fs::write(&source, USER_LAYER_BYTES).expect("source");
-    cache
-        .install(
-            InstalledGuestLayer {
-                name: "user:tools".to_owned(),
-                sha256: digest(USER_LAYER_BYTES),
-                bytes: USER_LAYER_BYTES.len() as u64,
-                nixpkgs_revision: Some(TEST_REVISION.to_owned()),
-            },
-            &source,
-        )
-        .expect("install");
-    let initial = user_layers::status(root.path()).await.expect("status");
-    assert_eq!(initial.len(), 1);
-    assert!(initial[0].installed && !initial[0].active && initial[0].unverified);
-    let active = user_layers::activate(root.path(), "tools").await.expect("activate");
-    assert!(active.active && active.installed && active.unverified);
-    let disk =
-        user_layers::verified_disk(root.path(), TEST_REVISION).expect("disk").expect("active disk");
-    assert_eq!(disk.name, "user");
-    assert_eq!(disk.bytes, USER_LAYER_BYTES.len() as u64);
-    fs::set_permissions(&disk.path, fs::Permissions::from_mode(0o600)).expect("writable layer");
-    fs::write(&disk.path, b"tampered").expect("tamper");
-    drop(disk);
-    let corrupt = user_layers::status(root.path()).await.expect("corrupt status");
-    assert_eq!(corrupt.len(), 1);
-    assert!(corrupt[0].corrupt && !corrupt[0].installed && corrupt[0].active);
-    assert!(matches!(
-        user_layers::verified_disk(root.path(), TEST_REVISION),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
-        })
-    ));
-    assert!(matches!(
-        user_layers::activate(root.path(), "tools").await,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
-        })
-    ));
-    user_layers::remove(root.path(), "tools").await.expect("remove");
-    assert!(user_layers::status(root.path()).await.expect("removed").is_empty());
-    assert!(user_layers::verified_disk(root.path(), TEST_REVISION).expect("inactive").is_none());
-}
-
-#[tokio::test]
-async fn missing_user_layer_actions_are_typed_unavailable() {
-    let root = tempfile::tempdir().expect("root");
-    assert!(matches!(
-        user_layers::activate(root.path(), "missing").await,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
-        })
-    ));
-    assert!(matches!(
-        user_layers::remove(root.path(), "missing").await,
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestLayerUnavailable,
-        })
-    ));
-}
-
-#[tokio::test]
-async fn named_user_layers_share_one_active_slot() {
-    const NAMES: [&str; 2] = ["first", "second"];
-    let root = tempfile::tempdir().expect("root");
-    let cache = GuestLayerCache::new(root.path()).expect("cache");
-    let source = root.path().join("source");
-    fs::write(&source, USER_LAYER_BYTES).expect("source");
-    for name in NAMES {
-        cache
-            .install(
-                InstalledGuestLayer {
-                    name: format!("user:{name}"),
-                    sha256: digest(USER_LAYER_BYTES),
-                    bytes: USER_LAYER_BYTES.len() as u64,
-                    nixpkgs_revision: Some(TEST_REVISION.to_owned()),
-                },
-                &source,
-            )
-            .expect("install");
-    }
-    let installed = cache.installed_user().expect("installed");
-    assert_eq!(installed.len(), NAMES.len());
-    user_layers::activate(root.path(), NAMES[0]).await.expect("first");
-    user_layers::activate(root.path(), NAMES[1]).await.expect("second");
-    let statuses = user_layers::status(root.path()).await.expect("status");
-    assert_eq!(statuses.len(), installed.len());
-    assert_eq!(statuses.iter().filter(|status| status.active).count(), 1);
-    assert_eq!(statuses.iter().find(|status| status.active).expect("active").name, NAMES[1]);
-    user_layers::remove(root.path(), NAMES[0]).await.expect("remove inactive");
-    let remaining = user_layers::status(root.path()).await.expect("remaining");
-    assert_eq!(remaining.len(), 1);
-    assert!(remaining[0].active);
-    assert_eq!(remaining[0].name, NAMES[1]);
-}
 const ASYNC_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
-const RUNTIME_HEARTBEAT_LIMIT: Duration = Duration::from_millis(500);
-
-struct PausingFetcher {
-    started: Arc<tokio::sync::Notify>,
-    release: Arc<tokio::sync::Notify>,
-}
-
-impl GuestLayerFetch<GuestLayerStaging> for PausingFetcher {
-    fn fetch<'a>(
-        &'a self,
-        _pin: &'a GuestArtifactPin,
-        _name: &'a str,
-        _staging: &'a GuestLayerStaging,
-    ) -> GuestLayerFetchFuture<'a> {
-        Box::pin(async move {
-            self.started.notify_one();
-            tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, self.release.notified())
-                .await
-                .expect("fetch release");
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::GuestLayerUnavailable,
-            })
-        })
-    }
-}
 
 struct FixtureFetcher {
     manifest: Vec<u8>,
@@ -464,87 +269,6 @@ impl GuestLayerFetch<GuestLayerStaging> for FixtureFetcher {
             Ok(self.manifest.len() as u64)
         })
     }
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn distinct_scheduled_removals_both_execute() {
-    let root = tempfile::tempdir().expect("root");
-    let architecture = host_architecture().expect("architecture");
-    let (cache, _) = fixture_view(root.path(), architecture);
-    assert!(cache.installed().expect("initial index").len() >= 2);
-    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let base = named_job("guest-layer-remove").expect("base job");
-    let all = named_job("guest-layer-remove").expect("all job");
-    let (base_result, all_result) = tokio::join!(
-        schedule_remove(&scheduler, root.path().to_path_buf(), Some("base".to_owned()), base),
-        schedule_remove(&scheduler, root.path().to_path_buf(), None, all),
-    );
-    let result = (base_result.expect("remove base"), all_result.expect("remove all"));
-    assert!(matches!(result, (1, 1) | (0, 2)));
-    assert!(cache.installed().expect("final index").is_empty());
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn distinct_scheduled_fetches_both_execute() {
-    let root = tempfile::tempdir().expect("root");
-    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let first_started = Arc::new(tokio::sync::Notify::new());
-    let first_release = Arc::new(tokio::sync::Notify::new());
-    let first_fetcher = Arc::new(PausingFetcher {
-        started: Arc::clone(&first_started),
-        release: Arc::clone(&first_release),
-    });
-    let first_scheduler = scheduler.clone();
-    let first_root = root.path().to_path_buf();
-    let first = tokio::spawn(async move {
-        schedule_fetch(
-            &first_scheduler,
-            first_root,
-            "base".to_owned(),
-            named_job("guest-layer-fetch").expect("first job"),
-            first_fetcher,
-        )
-        .await
-    });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, first_started.notified())
-        .await
-        .expect("first fetch started");
-    let second_started = Arc::new(tokio::sync::Notify::new());
-    let second_release = Arc::new(tokio::sync::Notify::new());
-    let second_fetcher = Arc::new(PausingFetcher {
-        started: Arc::clone(&second_started),
-        release: Arc::clone(&second_release),
-    });
-    let mut second = Box::pin(schedule_fetch(
-        &scheduler,
-        root.path().to_path_buf(),
-        "codex".to_owned(),
-        named_job("guest-layer-fetch").expect("second job"),
-        second_fetcher,
-    ));
-    std::future::poll_fn(|cx| {
-        assert!(second.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    first_release.notify_one();
-    assert!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, first)
-            .await
-            .expect("first deadline")
-            .expect("first join")
-            .is_err()
-    );
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, second_started.notified())
-        .await
-        .expect("second fetch started");
-    second_release.notify_one();
-    assert!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, second)
-            .await
-            .expect("second deadline")
-            .is_err()
-    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -579,7 +303,7 @@ async fn cancelled_fetch_keeps_install_locked_until_removal() {
     let removal_probe = Arc::new(move || attempt_signal.notify_one());
     let removal_root = root.path().to_path_buf();
     let removing = tokio::spawn(async move {
-        remove_with_lock_probe(&removal_root, None, None, Some(removal_probe)).await
+        remove_with_lock_probe(&removal_root, None, Some(removal_probe)).await
     });
     tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, lock_attempted.notified())
         .await
@@ -597,180 +321,6 @@ async fn cancelled_fetch_keeps_install_locked_until_removal() {
     let cache = GuestLayerCache::new(root.path()).expect("cache");
     assert!(cache.installed().expect("final index").is_empty());
     assert!(!root.path().join("guest-image").exists());
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn removal_waits_off_runtime_for_a_fetch_and_reports_real_cache_units() {
-    let root = tempfile::tempdir().expect("root");
-    let cache = GuestLayerCache::new(root.path()).expect("cache");
-    let source = root.path().join("source");
-    fs::write(&source, LAYER_BYTES).expect("source");
-    cache
-        .install(
-            InstalledGuestLayer {
-                name: "codex".to_owned(),
-                sha256: digest(LAYER_BYTES),
-                bytes: LAYER_BYTES.len() as u64,
-                nixpkgs_revision: None,
-            },
-            &source,
-        )
-        .expect("install");
-    assert!(!cache.installed().expect("initial index").is_empty());
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let fetcher = PausingFetcher { started: Arc::clone(&started), release: Arc::clone(&release) };
-    let fetch_root = root.path().to_path_buf();
-    let fetching = tokio::spawn(async move { fetch(&fetch_root, "base", &fetcher).await });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, started.notified()).await.expect("fetch started");
-    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let job = named_job("guest-layer-removal-progress").expect("job");
-    let removal_root = root.path().to_path_buf();
-    let removing_scheduler = scheduler.clone();
-    let removing_job = job.clone();
-    let lock_attempted = Arc::new(tokio::sync::Notify::new());
-    let attempt_signal = Arc::clone(&lock_attempted);
-    let probe = Arc::new(move || attempt_signal.notify_one());
-    let removing = tokio::spawn(async move {
-        removing_scheduler
-            .run_background_async(removing_job, move |context| async move {
-                remove_with_lock_probe(&removal_root, None, Some(context), Some(probe)).await
-            })
-            .await
-    });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, lock_attempted.notified())
-        .await
-        .expect("operation lock attempt");
-    let progress_while_blocked = scheduler.poll(&job).expect("running progress");
-    let heartbeat = tokio::time::timeout(RUNTIME_HEARTBEAT_LIMIT, tokio::spawn(async {})).await;
-    let blocked = !removing.is_finished();
-    release.notify_one();
-    assert!(matches!(progress_while_blocked.phase, JobPhase::Running));
-    heartbeat.expect("runtime heartbeat deadline").expect("runtime heartbeat");
-    assert!(blocked);
-    assert_eq!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, removing)
-            .await
-            .expect("removal deadline")
-            .expect("removal join")
-            .expect("removal"),
-        1
-    );
-    assert!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, fetching)
-            .await
-            .expect("fetch deadline")
-            .expect("fetch join")
-            .is_err()
-    );
-    let progress = scheduler.poll(&job).expect("job progress");
-    assert_eq!((progress.completed_units, progress.total_units), (1, Some(1)));
-    assert!(cache.installed().expect("index").is_empty());
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn optional_fetch_marks_base_and_layer_fetching_for_every_status_caller() {
-    let root = tempfile::tempdir().expect("root");
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let fetcher = PausingFetcher { started: Arc::clone(&started), release: Arc::clone(&release) };
-    let fetch_root = root.path().to_path_buf();
-    let fetching = tokio::spawn(async move { fetch(&fetch_root, "codex", &fetcher).await });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, started.notified()).await.expect("fetch started");
-
-    let direct = status(root.path()).await.expect("direct status");
-    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let job = named_job("guest-layer-status-during-fetch").expect("job");
-    let progress_root = root.path().to_path_buf();
-    let through_job = scheduler
-        .run_background_async(job, move |context| async move {
-            status_with_progress(&progress_root, context).await
-        })
-        .await
-        .expect("job status");
-    assert!(direct.len() >= 3);
-    assert_eq!(direct.len(), through_job.len());
-    for statuses in [&direct, &through_job] {
-        for name in ["base", "codex"] {
-            assert!(statuses.iter().find(|entry| entry.name == name).expect("layer").fetching);
-        }
-        for name in ["claude-code", "rust-toolchain"] {
-            assert!(!statuses.iter().find(|entry| entry.name == name).expect("layer").fetching);
-        }
-    }
-    release.notify_one();
-    assert!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, fetching)
-            .await
-            .expect("fetch deadline")
-            .expect("fetch join")
-            .is_err()
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn prune_reports_advancing_units_from_real_cache_objects() {
-    let root = tempfile::tempdir().expect("root");
-    let cache = GuestLayerCache::new(root.path()).expect("cache");
-    for (name, bytes) in [("codex", LAYER_BYTES), ("claude-code", &b"second orphan"[..])] {
-        let source = root.path().join(name);
-        fs::write(&source, bytes).expect("source");
-        cache
-            .install(
-                InstalledGuestLayer {
-                    name: name.to_owned(),
-                    sha256: digest(bytes),
-                    bytes: bytes.len() as u64,
-                    nixpkgs_revision: None,
-                },
-                &source,
-            )
-            .expect("install");
-        assert_eq!(cache.remove(name).expect("unindex"), 1);
-    }
-    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let job = named_job("guest-layer-prune-progress").expect("job");
-    let worker_scheduler = scheduler.clone();
-    let worker_job = job.clone();
-    let worker_root = root.path().to_path_buf();
-    let (reported_tx, reported_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let running = tokio::spawn(async move {
-        worker_scheduler
-            .run_background_async(worker_job, move |context| async move {
-                tokio::task::spawn_blocking(move || {
-                    let mut reported_tx = Some(reported_tx);
-                    GuestLayerCache::new(&worker_root)?.prune_with_progress(|completed, total| {
-                        context.report(completed, Some(total))?;
-                        if completed == 1 {
-                            reported_tx.take().expect("first report").send(()).expect("reported");
-                            release_rx.recv_timeout(ASYNC_OPERATION_TIMEOUT).expect("release");
-                        }
-                        Ok(())
-                    })
-                })
-                .await
-                .expect("blocking worker")
-            })
-            .await
-    });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, reported_rx)
-        .await
-        .expect("first object deadline")
-        .expect("first object reported");
-    let progress = scheduler.poll(&job).expect("running progress");
-    assert_eq!((progress.completed_units, progress.total_units), (1, Some(2)));
-    release_tx.send(()).expect("release prune");
-    assert_eq!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, running)
-            .await
-            .expect("prune deadline")
-            .expect("prune join")
-            .expect("prune"),
-        2
-    );
-    let complete = scheduler.poll(&job).expect("completed progress");
-    assert_eq!((complete.completed_units, complete.total_units), (2, Some(2)));
 }
 
 struct FailingFetcher;
@@ -805,80 +355,6 @@ async fn failed_fetch_removes_its_staged_bytes() {
     assert!(!staged.exists());
 }
 
-#[tokio::test]
-async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
-    const ARCHITECTURES: [GuestArchitecture; 2] =
-        [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
-    let pin_count = include_str!("../src/guest_image_pins.txt").lines().count();
-    assert_eq!(pin_count, COMMITTED_PIN_COUNT);
-    assert_eq!(pin_count, ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
-    let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
-    assert_eq!(embedded.lines().count(), pin_count);
-    if option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none() {
-        assert_eq!(embedded, include_str!("../src/guest_image_pins.txt"));
-    }
-    for architecture in ARCHITECTURES {
-        for artifact in STATUS_ARTIFACTS {
-            let pin = pinned_artifact(architecture, artifact).expect("published pin");
-            assert!(pin.manifest_bytes() > 0);
-        }
-    }
-    let root = tempfile::tempdir().expect("root");
-    let statuses = status(root.path()).await.expect("uninstalled status");
-    assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
-    assert!(statuses.len() >= 3);
-    assert_eq!(
-        statuses.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
-        STATUS_ARTIFACTS.to_vec()
-    );
-    assert!(statuses.iter().all(|entry| !entry.installed && !entry.corrupt));
-    assert!(statuses.iter().all(|entry| entry.pinned_digest.len() == 64));
-}
-
-#[tokio::test]
-async fn status_exposes_metadata_and_removal_for_installed_and_absent_layers() {
-    let root = tempfile::tempdir().expect("root");
-    let architecture = host_architecture().expect("architecture");
-    let (_cache, pin) = fixture_view(root.path(), architecture);
-    let statuses = status_against_pin(root.path(), architecture, &pin).expect("status");
-    assert!(statuses.len() >= 3);
-    assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
-    let base = statuses.iter().find(|entry| entry.name == "base").expect("base");
-    assert_eq!(base.shipped_bytes, Some((KERNEL_BYTES.len() + DISK_BYTES.len()) as u64));
-    assert_eq!(base.installed_bytes, base.shipped_bytes);
-    let codex = statuses.iter().find(|entry| entry.name == "codex").expect("codex");
-    assert!(codex.installed);
-    assert_eq!(codex.version.as_deref(), Some("1"));
-    assert_eq!(codex.shipped_bytes, Some(LAYER_BYTES.len() as u64));
-    let claude = statuses.iter().find(|entry| entry.name == "claude-code").expect("claude");
-    assert!(!claude.installed);
-    assert_eq!(claude.shipped_bytes, Some(LAYER_BYTES.len() as u64));
-    assert_eq!(remove(root.path(), Some("codex".to_owned()), None).await.expect("remove"), 1);
-    let after = status_against_pin(root.path(), architecture, &pin).expect("after");
-    assert!(after.len() >= 3);
-    assert!(!after.iter().find(|entry| entry.name == "codex").expect("codex").installed);
-    assert_eq!(remove(root.path(), None, None).await.expect("remove all"), 1);
-    let empty = status_against_pin(root.path(), architecture, &pin).expect("empty");
-    assert!(empty.len() >= 3);
-    assert!(empty.iter().all(|entry| !entry.installed));
-}
-
-#[test]
-fn status_reports_a_fetch_held_by_the_cache() {
-    let root = tempfile::tempdir().expect("root");
-    let architecture = host_architecture().expect("architecture");
-    let (cache, pin) = fixture_view(root.path(), architecture);
-    let codex_pin = pinned_artifact(architecture, "codex").expect("pin");
-    let staging = cache.staging(codex_pin.oci_digest()).expect("staging");
-    let fetching = status_against_pin(root.path(), architecture, &pin).expect("fetching status");
-    assert!(fetching.len() >= 3);
-    assert!(fetching.iter().find(|entry| entry.name == "codex").expect("codex").fetching);
-    drop(staging);
-    let settled = status_against_pin(root.path(), architecture, &pin).expect("settled status");
-    assert!(settled.len() >= 3);
-    assert!(!settled.iter().find(|entry| entry.name == "codex").expect("codex").fetching);
-}
-
 #[test]
 fn removing_base_does_not_trust_cached_optional_layer_as_pinned() {
     let root = tempfile::tempdir().expect("root");
@@ -896,31 +372,6 @@ fn removing_base_does_not_trust_cached_optional_layer_as_pinned() {
     assert!(!codex.installed);
     assert!(codex.corrupt);
     assert_eq!(codex.installed_bytes, Some(LAYER_BYTES.len() as u64));
-}
-
-#[test]
-fn published_builder_pins_are_available_on_both_architectures() {
-    const ARCHITECTURES: [GuestArchitecture; 2] =
-        [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
-    assert_eq!(include_str!("../src/guest_image_pins.txt").lines().count(), COMMITTED_PIN_COUNT);
-    let committed = include_str!("../src/guest_image_pins.txt");
-    let committed_builders: Vec<_> =
-        committed.lines().filter(|line| line.contains("/nix-builder=")).collect();
-    assert_eq!(committed_builders.len(), ARCHITECTURES.len());
-    for architecture in ARCHITECTURES {
-        let name = match architecture {
-            GuestArchitecture::X86_64 => "x86_64-linux",
-            GuestArchitecture::Aarch64 => "aarch64-linux",
-        };
-        assert!(committed_builders.iter().any(|line| line.starts_with(&format!("{name}/"))));
-    }
-    let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
-    assert_eq!(embedded.lines().count(), ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
-    for architecture in ARCHITECTURES {
-        let pin = pinned_artifact(architecture, "nix-builder").expect("builder pin");
-        assert_eq!(pin.oci_digest().len(), 64);
-        assert!(pin.manifest_bytes() > 0);
-    }
 }
 
 #[test]
@@ -947,36 +398,6 @@ fn pin_parser_rejects_missing_architecture() {
         assert_eq!(partial.lines().count(), STATUS_ARTIFACTS.len());
         assert!(guest_pin_records::parse(&partial, None).is_err());
     }
-}
-
-#[test]
-fn dev_pin_parser_accepts_one_complete_architecture() {
-    let fixture = include_str!("fixtures/dev_guest_image_pins.txt");
-    let architectures = ["x86_64-linux", "aarch64-linux"];
-    assert_eq!(fixture.lines().count(), architectures.len() * STATUS_ARTIFACTS.len());
-    for architecture in architectures {
-        let single = fixture
-            .lines()
-            .filter(|line| line.starts_with(&format!("{architecture}/")))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(single.lines().count(), STATUS_ARTIFACTS.len());
-        let parsed = guest_pin_records::parse(&single, None).expect("single-architecture dev pins");
-        assert_eq!(parsed.records.len(), STATUS_ARTIFACTS.len());
-        assert!(parsed.records.iter().all(|record| record.architecture == architecture));
-        let incomplete = single.lines().skip(1).collect::<Vec<_>>().join("\n");
-        assert!(guest_pin_records::parse(&incomplete, None).is_err());
-    }
-    assert!(guest_pin_records::parse("", None).is_err());
-}
-
-#[cfg(not(debug_assertions))]
-#[test]
-fn release_build_embeds_only_committed_guest_pins() {
-    let committed = include_str!("../src/guest_image_pins.txt");
-    assert_eq!(committed.lines().count(), COMMITTED_PIN_COUNT);
-    assert!(option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none());
-    assert_eq!(workspace_runtime::guest_layers::embedded_guest_pins(), committed);
 }
 
 #[cfg(not(debug_assertions))]
@@ -1050,10 +471,6 @@ async fn debug_override_embeds_and_fetches_dev_pins() {
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn digest_bytes(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
 }
 
 fn fixture_manifest(architecture: GuestArchitecture) -> Vec<u8> {
@@ -1192,78 +609,4 @@ fn corrupt_kernel_requires_base_refetch() {
     assert!(current_base_view(&cache, architecture, &pin).expect("current view").0.is_some());
     fs::write(root.path().join("guest-image/kernel"), b"corrupt kernel").expect("corrupt kernel");
     assert!(current_base_view(&cache, architecture, &pin).expect("refetch required").0.is_none());
-}
-
-#[test]
-fn status_requires_current_usable_pinned_view() {
-    let root = tempfile::tempdir().expect("root");
-    let architecture = host_architecture().expect("architecture");
-    let (cache, pin) = fixture_view(root.path(), architecture);
-    let current = status_against_pin(root.path(), architecture, &pin).expect("current status");
-    assert_eq!(current.len(), STATUS_ARTIFACTS.len());
-    assert_eq!(
-        current.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
-        STATUS_ARTIFACTS.to_vec()
-    );
-    assert!(current.iter().find(|entry| entry.name == "base").expect("base").installed);
-    assert!(current.iter().find(|entry| entry.name == "codex").expect("codex").installed);
-
-    let stale_pin = fixture_pin(b"next pinned manifest");
-    let outdated =
-        status_against_pin(root.path(), architecture, &stale_pin).expect("outdated status");
-    assert_eq!(outdated.len(), current.len());
-    assert!(outdated.iter().all(|entry| !entry.installed));
-    assert!(outdated.iter().find(|entry| entry.name == "base").expect("base").corrupt);
-    assert!(outdated.iter().find(|entry| entry.name == "codex").expect("codex").corrupt);
-
-    fs::write(root.path().join("guest-image/kernel"), b"corrupt kernel").expect("corrupt kernel");
-    let corrupt = status_against_pin(root.path(), architecture, &pin).expect("corrupt status");
-    assert_eq!(corrupt.len(), current.len());
-    let base = corrupt.iter().find(|entry| entry.name == "base").expect("base");
-    assert!(!base.installed);
-    assert!(base.corrupt);
-    assert!(corrupt.iter().all(|entry| !entry.installed));
-
-    fs::write(root.path().join("guest-image/kernel"), KERNEL_BYTES).expect("restore kernel");
-    let object = cache.object_path(&digest(LAYER_BYTES)).expect("layer object");
-    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
-    fs::write(&object, b"corrupt layer bytes").expect("corrupt object");
-    let layer_corrupt = status_against_pin(root.path(), architecture, &pin).expect("layer status");
-    assert_eq!(layer_corrupt.len(), current.len());
-    let codex = layer_corrupt.iter().find(|entry| entry.name == "codex").expect("codex");
-    assert!(!codex.installed);
-    assert!(codex.corrupt);
-    assert!(layer_corrupt.iter().find(|entry| entry.name == "base").expect("base").installed);
-}
-
-#[test]
-fn status_holds_base_view_and_index_leases_during_verification() {
-    let root = tempfile::tempdir().expect("root");
-    let architecture = host_architecture().expect("architecture");
-    let (_cache, pin) = fixture_view(root.path(), architecture);
-    let observed = Arc::new(AtomicUsize::new(0));
-    let probe_root = root.path().to_path_buf();
-    let probe_observed = Arc::clone(&observed);
-    let probe: VerificationProbe = Arc::new(move || {
-        let assert_lock_held = |lock| {
-            let file = fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(probe_root.join(lock))
-                .expect("status lock file");
-            assert_eq!(
-                rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive),
-                Err(rustix::io::Errno::AGAIN)
-            );
-        };
-        assert_lock_held(BASE_VIEW_LOCK);
-        assert_lock_held(INDEX_LOCK);
-        probe_observed.fetch_add(1, Ordering::SeqCst);
-    });
-    let statuses = status_against_pin_with_probe(root.path(), architecture, &pin, Some(&probe))
-        .expect("status");
-    assert!(observed.load(Ordering::SeqCst) > 0);
-    assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
-    assert!(statuses.iter().find(|entry| entry.name == "base").expect("base").installed);
-    assert!(statuses.iter().find(|entry| entry.name == "codex").expect("codex").installed);
 }

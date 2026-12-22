@@ -108,10 +108,6 @@ impl ReopenGuard {
         let inserted = self.paths()?.insert(path.to_owned());
         Ok(inserted.then(|| ReopenClaim { guard: self, path: path.to_owned(), released: false }))
     }
-
-    pub fn is_reopening(&self, path: &str) -> Result<bool> {
-        Ok(self.paths()?.contains(path))
-    }
 }
 
 impl ReopenClaim<'_> {
@@ -175,10 +171,6 @@ impl RemoteReopen {
 
     pub fn new(reopener: Arc<dyn RemoteReopener>, policy: RetryPolicy) -> Self {
         Self { reopener, policy, guard: ReopenGuard::default() }
-    }
-
-    pub fn is_reopening(&self, path: &str) -> Result<bool> {
-        self.guard.is_reopening(path)
     }
 
     async fn connect(&self, path: &str) -> std::result::Result<String, RemoteConnectError> {

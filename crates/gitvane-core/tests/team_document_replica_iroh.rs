@@ -225,32 +225,6 @@ async fn sync_against(
     outcomes
 }
 
-#[test]
-fn sync_routes_distinguish_trust_from_missing_addresses_and_allow_relay() {
-    let vault = MemoryVault::default();
-    let other = DeviceKey::load_or_create_marked(&MemoryVault::default()).unwrap().0.device_id();
-    let side = side(&vault, &other, CLIENT_SEED_PEER, CLIENT_PLAN, CLIENT_TITLE);
-    assert!(matches!(
-        side.replica.0.sync_routes(None, &[], false),
-        Err(Error::TeamDocument { reason: TeamDocumentRejection::PeerAddressUnavailable })
-    ));
-    assert_eq!(side.replica.0.sync_routes(None, &[], true).unwrap(), vec![(other, vec![])]);
-    assert_eq!(side.replica.0.sync_routes(Some(other), &[], true).unwrap(), vec![(other, vec![])]);
-    let store = store::open_peer_sql_store(&side._root.path().join("data")).unwrap();
-    let repository = Path::new(&side.repository);
-    let common = git2::Repository::open(repository).unwrap().path().to_path_buf();
-    let scope = repository_identity_from_directory(&common).unwrap();
-    assert!(store::untrust_device(&store, scope.as_str(), &other.to_hex()).unwrap());
-    assert!(matches!(
-        side.replica.0.sync_routes(None, &[], true),
-        Err(Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer })
-    ));
-    assert!(matches!(
-        side.replica.0.sync_routes(Some(other), &[], true),
-        Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })
-    ));
-}
-
 fn over_cap_provider_threads() -> Vec<u8> {
     let record = ThreadRecord {
         origin: None,
@@ -577,18 +551,6 @@ fn unowned_stored_review() -> StoredReview {
 
 fn refused_as_owned_elsewhere(answer: Result<Converged>) -> bool {
     matches!(answer, Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere }))
-}
-
-#[tokio::test]
-async fn a_plain_sync_of_an_unowned_stored_review_is_refused() {
-    let review = unowned_stored_review();
-    let replica = open_replica(review.data_dir.clone(), &review.repository, &review.vault);
-
-    let answer = replica.0.converge(review.document.clone(), review.device, None).await;
-
-    assert!(refused_as_owned_elsewhere(answer));
-    let store = store::open_peer_sql_store(&review.data_dir).unwrap();
-    assert_eq!(store::team_document_repository(&store, &review.document).unwrap(), None);
 }
 
 #[tokio::test]

@@ -331,16 +331,6 @@ impl RepositoryView {
         self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
     }
 
-    pub fn reload_linked_pull_requests(
-        &mut self,
-        repository: &ProviderRepository,
-        cx: &mut Context<Self>,
-    ) {
-        if self.repository_pull_requests.is_linked_to(repository) {
-            self.reload_repository_pull_requests(cx);
-        }
-    }
-
     pub(super) fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
         let generation = self.repository_pull_requests.begin_reload();
         self.spawn_repository_pull_requests_load(generation, false, cx);

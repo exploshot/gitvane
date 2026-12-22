@@ -56,7 +56,6 @@ pub const SETTINGS_WIZARD_ID: &str = "settings-wizard";
 pub const SORT_ACTIVITY_ID: &str = "sort-activity";
 pub const SORT_NAME_ID: &str = "sort-name";
 pub const REFRESH_ACTION_ID: &str = "refresh-repositories";
-pub const REFRESH_ACTION_SELECTOR: &str = REFRESH_ACTION_ID;
 pub const TOAST_ACTION_ID: &str = "toast-action";
 pub const MESSAGE_ACTION_ID: &str = "message-action";
 const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
@@ -359,9 +358,7 @@ pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
 pub const CONSENT_ARTIFACT_DIGEST_ID: &str = "consent-artifact-digest";
 pub const CONSENT_RESOURCE_DIGEST_ID: &str = "consent-resource-digest";
-pub const CONSENT_APPROVE_SELECTOR: &str = "consent-approve";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";
-pub const CONSENT_DECLINE_SELECTOR: &str = "consent-decline";
 
 pub const MULTIPLAN_TAB_ID: &str = "multiplan-tab";
 pub const MULTIPLAN_NEW_ID: &str = "multiplan-new";
@@ -1685,12 +1682,7 @@ const INSIGHTS_PUNCH_PREFIX: &str = "insights-punch-";
 const INSIGHTS_CALENDAR_COLUMN_PREFIX: &str = "insights-calendar-column-";
 const INSIGHTS_PERIOD_PREFIX: &str = "insights-period-";
 prefixed_id!(insights_range_id, INSIGHTS_RANGE_PREFIX, &str);
-pub fn insights_range_selector(slug: &str) -> String {
-    format!("{INSIGHTS_RANGE_PREFIX}{slug}")
-}
-pub fn insights_group_selector(slug: &str) -> String {
-    format!("{INSIGHTS_GROUP_PREFIX}{slug}")
-}
+
 prefixed_id!(insights_group_id, INSIGHTS_GROUP_PREFIX, &str);
 prefixed_id!(insights_day_id, INSIGHTS_DAY_PREFIX, i64);
 pub fn insights_punch_id(weekday: u8, hour: u8) -> SharedString {

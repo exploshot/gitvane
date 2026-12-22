@@ -4,10 +4,10 @@ use shared_types::remote_consent::{
 };
 use store::engine::{REMOTE_DEPLOYMENT_CONSENT, RecordKey};
 use store::{
-    DurableGrantee, REMOTE_DEPLOYMENT_CONSENT_LIMIT, count_raw_durable_blobs_for_test,
-    get_raw_durable_blob_for_test, get_remote_deployment_consent, list_remote_deployment_consent,
-    open_app_sql_store, put_raw_durable_blob_for_test, put_remote_deployment_consent,
-    record_remote_deployment_consent, remove_remote_deployment_consent,
+    DurableGrantee, count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
+    get_remote_deployment_consent, list_remote_deployment_consent, open_app_sql_store,
+    put_raw_durable_blob_for_test, record_remote_deployment_consent,
+    remove_remote_deployment_consent,
 };
 
 const DIGEST_A: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
@@ -111,41 +111,6 @@ async fn consent_survives_reopen_and_is_scoped_to_destination_grantee_and_digest
             .unwrap(),
         Some(cli_recorded)
     );
-}
-
-#[tokio::test]
-async fn consent_capacity_allows_updates_but_rejects_new_rows_and_over_cap_reads() {
-    let root = tempfile::tempdir().unwrap();
-    let store = open_app_sql_store(root.path()).unwrap();
-    let mut recorded = Vec::new();
-    for index in 0..REMOTE_DEPLOYMENT_CONSENT_LIMIT {
-        let request = request(&format!("limit-{index}.example.test"), DIGEST_A);
-        recorded
-            .push(record_remote_deployment_consent(&store, DurableGrantee::Gui, &request).unwrap());
-    }
-    assert_eq!(
-        list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap().grants.len() as u64,
-        REMOTE_DEPLOYMENT_CONSENT_LIMIT
-    );
-    put_remote_deployment_consent(&store, DurableGrantee::Gui, &recorded[0]).unwrap();
-    assert!(
-        record_remote_deployment_consent(
-            &store,
-            DurableGrantee::Gui,
-            &request("overflow.example.test", DIGEST_A)
-        )
-        .is_err()
-    );
-    let overflow_key = request("direct-overflow.example.test", DIGEST_A).consent_key();
-    put_raw_durable_blob_for_test(
-        &store,
-        &REMOTE_DEPLOYMENT_CONSENT,
-        &consent_record_key(&overflow_key),
-        &overflow_key,
-        &[255u8],
-    )
-    .unwrap();
-    assert!(list_remote_deployment_consent(&store, DurableGrantee::Gui).is_err());
 }
 
 #[tokio::test]

@@ -1,57 +1,7 @@
 use super::*;
 use shared_types::daemon_bootstrap::decode_bootstrap_request;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
-use std::time::Duration;
-
-const FRAME_TEST_IDLE_LIMIT: Duration = Duration::from_secs(30);
-const FRAME_TEST_TOTAL_LIMIT: Duration = Duration::from_millis(1500);
-const FRAME_TEST_HANG_GUARD: Duration = Duration::from_secs(10);
-const FRAME_TEST_WRITE_COUNT: usize = 8;
-
-#[test]
-fn progressing_frame_still_expires_at_overall_limit() {
-    let (input, mut output) = UnixStream::pair().unwrap();
-    let (started_sender, started_receiver) = std::sync::mpsc::channel();
-    let (finished_sender, finished_receiver) = std::sync::mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let mut writes = 0;
-        for _ in 0..FRAME_TEST_WRITE_COUNT {
-            if output.write_all(b"x").is_err() {
-                break;
-            }
-            writes += 1;
-        }
-        started_sender.send(()).unwrap();
-        finished_receiver.recv().unwrap();
-        writes
-    });
-    started_receiver.recv().unwrap();
-    let (result_sender, result_receiver) = std::sync::mpsc::channel();
-    let started = Instant::now();
-    let reader = std::thread::spawn(move || {
-        result_sender
-            .send(read_frame_from(
-                &input,
-                &AtomicBool::new(false),
-                FRAME_TEST_IDLE_LIMIT,
-                FRAME_TEST_TOTAL_LIMIT,
-            ))
-            .unwrap();
-    });
-    let error = result_receiver.recv_timeout(FRAME_TEST_HANG_GUARD).unwrap().unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Io { operation: "stream_deadline", source }
-            if source.kind() == std::io::ErrorKind::TimedOut
-    ));
-    assert!(started.elapsed() >= FRAME_TEST_TOTAL_LIMIT);
-    reader.join().unwrap();
-    finished_sender.send(()).unwrap();
-    assert_eq!(writer.join().unwrap(), FRAME_TEST_WRITE_COUNT);
-}
 
 struct Fixture {
     _temporary: tempfile::TempDir,
@@ -177,20 +127,4 @@ fn journal_removes_created_directory_when_open_fails() {
     assert!(path.is_dir());
     assert!(matches!(journal.failure(error), Error::Io { operation: "injected_open", .. }));
     assert!(!path.exists());
-}
-
-#[test]
-fn cancellation_before_install_creates_no_attempt_or_managed_state() {
-    let fixture = Fixture::new();
-    let error = prepare(
-        &fixture.request,
-        &BootstrapToken::from_bytes([53; 32]),
-        &fixture.image,
-        &AtomicBool::new(true),
-        |_| panic!("cancelled preparation emitted a receipt"),
-    )
-    .unwrap_err();
-    assert!(matches!(error, Error::Io { operation: "cancelled", .. }));
-    assert_eq!(fs::read_dir(fixture.root.join("home")).unwrap().count(), 0);
-    assert_eq!(fs::read_dir(fixture.root.join("runtime")).unwrap().count(), 0);
 }

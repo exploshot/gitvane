@@ -1,7 +1,5 @@
 #[path = "../advisory_sync.rs"]
 mod advisory_sync;
-#[path = "../comment_hygiene.rs"]
-mod comment_hygiene;
 #[path = "../contract_time.rs"]
 mod contract_time;
 #[path = "../credential_owner.rs"]
@@ -34,12 +32,8 @@ mod issue_preview_cache;
 mod issue_tracker;
 #[path = "../issue_tracker_https.rs"]
 mod issue_tracker_https;
-#[path = "../issue_tracker_test_support.rs"]
-mod issue_tracker_test_support;
 #[path = "../jira.rs"]
 mod jira;
-#[path = "../json_bounds.rs"]
-mod json_bounds;
 #[path = "../model_lanes.rs"]
 mod model_lanes;
 #[path = "../model_provider_status.rs"]
@@ -62,10 +56,6 @@ mod preview_route;
 mod provider_connectivity;
 #[path = "../provider_contracts.rs"]
 mod provider_contracts;
-#[path = "../provider_cursor_history.rs"]
-mod provider_cursor_history;
-#[path = "../provider_identity_structure.rs"]
-mod provider_identity_structure;
 #[path = "../provider_inbox_contract.rs"]
 mod provider_inbox_contract;
 #[path = "../provider_issues.rs"]
@@ -124,10 +114,6 @@ mod transport_rate_limit;
 mod transport_redirect;
 #[path = "../transport_refresh.rs"]
 mod transport_refresh;
-#[path = "../unused_public_api.rs"]
-mod unused_public_api;
-#[path = "../write_outcome.rs"]
-mod write_outcome;
 #[path = "../youtrack.rs"]
 mod youtrack;
 #[path = "../youtrack_state_names.rs"]

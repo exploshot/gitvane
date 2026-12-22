@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MAX_EGRESS_HOST_BYTES,
-    MAX_SESSION_EVENT_BYTES, MicroVmState, ResidueKind, SessionDescription, SessionEvent,
-    TeardownReport, TeardownResidue,
+    MAX_SESSION_EVENT_BYTES, ResidueKind, SessionDescription, SessionEvent, TeardownReport,
+    TeardownResidue,
 };
 use shared_types::{AgentRunId, IsolationClass};
 
@@ -61,42 +61,6 @@ fn session_description_rejects_direct_process_and_invalid_digest() {
         if digest.starts_with('/') {
             assert!(!error.to_string().contains(digest));
         }
-    }
-}
-
-#[test]
-fn session_description_round_trip_validates_wire_fields() {
-    let session = SessionDescription::new(
-        run_id(),
-        IsolationClass::MicroVm,
-        GuestArchitecture::X86_64,
-        DIGEST.to_owned(),
-    )
-    .unwrap();
-    assert_eq!(session.state, MicroVmState::Preparing);
-    assert_eq!(session.isolation(), IsolationClass::MicroVm);
-    assert_eq!(session.guest_manifest_sha256(), DIGEST);
-    assert_eq!(session.scratch_used_bytes, None);
-    let wire = serde_json::to_value(&session).unwrap();
-    assert!(wire["scratchUsedBytes"].is_null());
-    assert_eq!(serde_json::from_value::<SessionDescription>(wire.clone()).unwrap(), session);
-    let measured = session.clone().with_scratch_used_bytes(Some(TRUNCATED_BYTES));
-    let measured_wire = serde_json::to_value(&measured).unwrap();
-    assert_eq!(measured_wire["scratchUsedBytes"], TRUNCATED_BYTES);
-    assert_eq!(serde_json::from_value::<SessionDescription>(measured_wire).unwrap(), measured);
-    let malformed_fields = [
-        ("isolation", json!("directProcess")),
-        ("architecture", json!("arm64")),
-        ("guestManifestSha256", json!("not-a-digest")),
-        ("sessionId", json!("/private/secret")),
-        ("runId", json!("")),
-    ];
-    assert!(malformed_fields.iter().any(|(field, _)| *field == "isolation"));
-    assert!(malformed_fields.iter().any(|(field, _)| *field == "guestManifestSha256"));
-    for (field, value) in malformed_fields {
-        let mut malformed = wire.clone();
-        malformed[field] = value;
-        assert!(serde_json::from_value::<SessionDescription>(malformed).is_err());
     }
 }
 

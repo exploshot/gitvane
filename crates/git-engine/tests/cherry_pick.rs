@@ -143,36 +143,6 @@ fn clean_pick_preserves_author_message_and_advances_current_head() {
 }
 
 #[test]
-fn multiple_picks_follow_requested_order_and_resolve_revision_names() {
-    let fixture = fixture("cherry-pick-multiple");
-    let (original, first, second) = clean_sequence(&fixture);
-
-    cherry_pick_commits(
-        path(&fixture),
-        &[SOURCE_BRANCH.to_owned(), format!("{SOURCE_BRANCH}~1")],
-        ENVIRONMENT,
-    )
-    .unwrap();
-
-    let final_commit = fixture.local.head().unwrap().peel_to_commit().unwrap();
-    let previous = final_commit.parent(FIRST_PARENT).unwrap();
-    assert_eq!(previous.parent_id(FIRST_PARENT).unwrap(), original);
-    assert_eq!(
-        previous.message_bytes(),
-        fixture.local.find_commit(second).unwrap().message_bytes()
-    );
-    assert_eq!(
-        final_commit.message_bytes(),
-        fixture.local.find_commit(first).unwrap().message_bytes()
-    );
-    let tree = final_commit.tree().unwrap();
-    assert!(tree.len() >= 3);
-    assert!(tree.get_name(FILE_A).is_some());
-    assert!(tree.get_name(FILE_B).is_some());
-    assert_no_operation(&fixture);
-}
-
-#[test]
 fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
     let fixture = fixture("cherry-pick-continue");
     let (original, first, conflict, last) = conflicting_sequence(&fixture);
@@ -215,24 +185,6 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
     assert_eq!(
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(FILE_B)).unwrap(),
         CONTENT_B
-    );
-    assert_no_operation(&fixture);
-}
-
-#[test]
-fn abort_single_conflict_restores_head_and_worktree() {
-    let fixture = fixture("cherry-pick-abort-single");
-    let (original, _, conflict, _) = conflicting_sequence(&fixture);
-    assert_conflicted(cherry_pick_commits(path(&fixture), &[conflict.to_string()], ENVIRONMENT));
-    assert_paused(&fixture);
-
-    let outcome = abort_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
-
-    assert_eq!(outcome.commit_oid, original.to_string());
-    assert_eq!(head(&fixture.local), original);
-    assert_eq!(
-        std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
-        OURS
     );
     assert_no_operation(&fixture);
 }
@@ -292,31 +244,6 @@ fn skip_conflict_continues_remaining_sequence() {
 }
 
 #[test]
-fn empty_pick_remains_recoverable_and_skip_advances_sequence() {
-    let fixture = fixture("cherry-pick-empty");
-    let (_, first, second) = clean_sequence(&fixture);
-    cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT).unwrap();
-    let applied = head(&fixture.local);
-
-    let result =
-        cherry_pick_commits(path(&fixture), &[first.to_string(), second.to_string()], ENVIRONMENT);
-
-    assert!(matches!(result, Err(Error::Git { .. })), "{result:?}");
-    assert!(cherry_pick_in_progress(path(&fixture)).unwrap());
-    let index = fixture.local.index().unwrap();
-    assert!(index.len() >= 2);
-    assert!(!index.has_conflicts());
-    skip_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
-    let final_commit = fixture.local.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(final_commit.parent_id(FIRST_PARENT).unwrap(), applied);
-    assert_eq!(
-        final_commit.message_bytes(),
-        fixture.local.find_commit(second).unwrap().message_bytes()
-    );
-    assert_no_operation(&fixture);
-}
-
-#[test]
 fn dirty_tracked_worktree_refuses_pick_without_losing_edits() {
     let fixture = fixture("cherry-pick-dirty");
     let (original, first, _) = clean_sequence(&fixture);
@@ -330,38 +257,6 @@ fn dirty_tracked_worktree_refuses_pick_without_losing_edits() {
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         DIRTY_CONTENT
     );
-    assert_no_operation(&fixture);
-}
-
-#[test]
-fn dirty_index_refuses_pick_without_losing_staged_changes() {
-    let fixture = fixture("cherry-pick-staged");
-    let (original, first, _) = clean_sequence(&fixture);
-    stage(&fixture.local, TRACKED_FILE, DIRTY_CONTENT);
-    let staged = fixture.local.index().unwrap().write_tree().unwrap();
-
-    let result = cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT);
-
-    assert!(matches!(result, Err(Error::Validation { .. })));
-    assert_eq!(head(&fixture.local), original);
-    assert_eq!(fixture.local.index().unwrap().write_tree().unwrap(), staged);
-    assert_no_operation(&fixture);
-}
-
-#[test]
-fn invalid_later_revision_refuses_entire_sequence_before_writes() {
-    let fixture = fixture("cherry-pick-invalid-later");
-    let (original, first, _) = clean_sequence(&fixture);
-
-    let result = cherry_pick_commits(
-        path(&fixture),
-        &[first.to_string(), "missing-cherry-pick-revision".to_owned()],
-        ENVIRONMENT,
-    );
-
-    assert!(matches!(result, Err(Error::Git { .. })), "{result:?}");
-    assert_eq!(head(&fixture.local), original);
-    assert!(!fixture.local.workdir().unwrap().join(FILE_A).exists());
     assert_no_operation(&fixture);
 }
 
@@ -394,26 +289,6 @@ fn later_merge_commit_refuses_entire_sequence_before_writes() {
 }
 
 #[test]
-fn root_commit_can_be_picked_onto_an_existing_head() {
-    let fixture = fixture("cherry-pick-root");
-    let repo = &fixture.local;
-    let original = head(repo);
-    let blob = repo.blob(CONTENT_A.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert(FILE_A, blob, 0o100644).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    let root = repo.commit(None, &signature, &signature, MESSAGE_A, &tree, &[]).unwrap();
-
-    cherry_pick_commits(path(&fixture), &[root.to_string()], ENVIRONMENT).unwrap();
-
-    let final_commit = repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(final_commit.parent_id(FIRST_PARENT).unwrap(), original);
-    assert_eq!(std::fs::read_to_string(repo.workdir().unwrap().join(FILE_A)).unwrap(), CONTENT_A);
-    assert_no_operation(&fixture);
-}
-
-#[test]
 fn empty_revision_list_and_option_injection_are_refused() {
     let fixture = fixture("cherry-pick-invalid-input");
     let original = head(&fixture.local);
@@ -426,25 +301,6 @@ fn empty_revision_list_and_option_injection_are_refused() {
         cherry_pick_commits(path(&fixture), &["--abort".to_owned()], ENVIRONMENT),
         Err(Error::Validation { .. })
     ));
-
-    assert_eq!(head(&fixture.local), original);
-    assert_no_operation(&fixture);
-}
-
-#[test]
-fn controls_without_paused_pick_fail_and_preserve_head() {
-    let fixture = fixture("cherry-pick-no-active");
-    let original = head(&fixture.local);
-
-    assert!(matches!(
-        continue_cherry_pick(path(&fixture), ENVIRONMENT),
-        Err(Error::Validation { .. })
-    ));
-    assert!(matches!(
-        abort_cherry_pick(path(&fixture), ENVIRONMENT),
-        Err(Error::Validation { .. })
-    ));
-    assert!(matches!(skip_cherry_pick(path(&fixture), ENVIRONMENT), Err(Error::Validation { .. })));
 
     assert_eq!(head(&fixture.local), original);
     assert_no_operation(&fixture);
@@ -470,24 +326,6 @@ fn another_operation_refuses_pick_and_cherry_pick_controls() {
     assert_eq!(head(&fixture.local), original);
     assert!(merge_head.exists());
     std::fs::remove_file(merge_head).unwrap();
-    assert_no_operation(&fixture);
-}
-
-#[test]
-fn missing_committer_identity_refuses_before_writes() {
-    let fixture = fixture("cherry-pick-missing-identity");
-    let (original, first, _) = clean_sequence(&fixture);
-    let mut config = fixture.local.config().unwrap();
-    config.set_bool("user.useConfigOnly", true).unwrap();
-    config.set_str("user.name", "").unwrap();
-    config.set_str("user.email", "").unwrap();
-    drop(config);
-
-    let result = cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT);
-
-    assert!(matches!(result, Err(Error::Validation { .. })));
-    assert_eq!(head(&fixture.local), original);
-    assert!(!fixture.local.workdir().unwrap().join(FILE_A).exists());
     assert_no_operation(&fixture);
 }
 

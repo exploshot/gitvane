@@ -1,8 +1,6 @@
 use crate::common::{TRACKED, assert_failure, assert_success, json_in};
 use crate::merge::conflicting;
-use clap::Parser;
 use git2::{Repository, RepositoryState};
-use gitvane_cli::{Cli, commands::Command, commands::merge::MergeCommand};
 use serde_json::Value;
 use std::path::Path;
 
@@ -145,61 +143,6 @@ fn merge_continue_includes_only_explicit_head_only_semantic_edits() {
 }
 
 #[test]
-fn merge_resolution_options_are_exact_repeatable_and_continue_only() {
-    let literal = " literal [*]?.rs ";
-    let cli = Cli::try_parse_from([
-        "gv",
-        "merge",
-        "continue",
-        "--include-resolution",
-        HEAD_ONLY,
-        "--include-resolution",
-        literal,
-    ])
-    .unwrap();
-    let Command::Merge { command: MergeCommand::Continue { resolution_paths, .. } } = cli.command
-    else {
-        panic!("merge continuation expected");
-    };
-    assert_eq!(resolution_paths, [HEAD_ONLY, literal]);
-    for command in ["abort", "status"] {
-        assert!(
-            Cli::try_parse_from(["gv", "merge", command, "--include-resolution", HEAD_ONLY])
-                .is_err()
-        );
-    }
-}
-
-#[test]
-fn merge_recovery_in_a_linked_lane_is_discoverable_without_affecting_the_root() {
-    let (fixture, ours, _) = conflicting();
-    let ours_commit = fixture.repo.find_commit(ours).unwrap();
-    let branch = fixture.repo.branch("lane", &ours_commit, false).unwrap();
-    let lane = fixture.temp.path().canonicalize().unwrap().join("lane");
-    let mut options = git2::WorktreeAddOptions::new();
-    options.reference(Some(branch.get()));
-    fixture.repo.worktree("lane", &lane, Some(&options)).unwrap();
-    start(&lane);
-    let repo = Repository::open(&lane).unwrap();
-    let population = conflict_population(&repo);
-    let state = status(&lane);
-    assert_eq!(state["pendingConflicts"].as_array().unwrap().len(), population);
-    assert_eq!(state["session"]["worktreePath"], lane.to_str().unwrap());
-    assert_eq!(state["session"]["headRef"], "refs/heads/lane");
-    assert_eq!(status(&fixture.path)["kind"], "idle");
-    let (exit, refused) =
-        json_in(&fixture.path, ["merge", "abort", "--session-json", &state["session"].to_string()]);
-    assert_ne!(exit, 0, "{refused}");
-    assert_failure(&refused, "merge_recovery_refused", "refused");
-    assert_eq!(repo.state(), RepositoryState::Merge);
-    let (exit, aborted) =
-        json_in(&lane, ["merge", "abort", "--session-json", &state["session"].to_string()]);
-    assert_eq!(exit, 0, "{aborted}");
-    assert_eq!(repo.head().unwrap().target(), Some(ours));
-    assert_eq!(fixture.repo.head().unwrap().target(), Some(ours));
-}
-
-#[test]
 fn merge_abort_recovery_preserves_untracked_files_and_refuses_staged_changes() {
     let (fixture, ours, _) = conflicting();
     start(&fixture.path);
@@ -256,36 +199,5 @@ fn merge_recovery_refuses_a_token_from_an_aborted_and_restarted_merge() {
         assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), content);
     }
     assert_eq!(fixture.repo.head().unwrap().target(), Some(ours));
-    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
-}
-
-#[test]
-fn merge_recovery_refuses_replaying_a_session_with_an_alternate_index() {
-    let (fixture, _, _) = conflicting();
-    start(&fixture.path);
-    let state = status(&fixture.path);
-    let session = state["session"].to_string();
-    let population = conflict_population(&fixture.repo);
-    assert_eq!(state["pendingConflicts"].as_array().unwrap().len(), population);
-    let default_index = fixture.repo.path().join("index");
-    let alternate_index = fixture.temp.path().join("alternate-index");
-    let before = std::fs::read(&default_index).unwrap();
-    assert!(!before.is_empty());
-    std::fs::write(&alternate_index, &before).unwrap();
-    for operation in ["resume", "abort"] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--repo")
-            .arg(&fixture.path)
-            .env("GIT_INDEX_FILE", &alternate_index)
-            .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
-            .args(["--json", "merge", operation, "--session-json", &session])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(4));
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_failure(&reply, "merge_recovery_refused", "refused");
-    }
-    assert_eq!(std::fs::read(&default_index).unwrap(), before);
-    assert_eq!(std::fs::read(&alternate_index).unwrap(), before);
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
 }

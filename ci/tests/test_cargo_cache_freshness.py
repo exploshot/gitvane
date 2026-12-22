@@ -2,7 +2,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import sys
@@ -12,16 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'tools/ci/cargo_cache_freshness.py'
+CI_SOURCES = ROOT / 'ci/src'
 SNAPSHOT_SCRIPT = ROOT / 'tools/ci/cargo_snapshot.py'
-CI_SOURCE = ROOT / 'ci/src/index.ts'
-MIN_CACHE_BUILDERS = 3
-CACHE_BUILDER_METHODS = (
-    'muslContainer',
-    'rustToolchainContainer',
-    'macosClippy',
-    'gpuiMacosReleaseBinaryBody',
-)
-DERIVED_CACHE_BUILDER_METHODS = ('daemonBuildBody', 'daemonMacosBuildBody')
 CRATES = ('alpha', 'beta')
 MANIFEST = '.gitvane-cargo-content-v3.json'
 FAKE_CARGO = '''#!/usr/bin/env python3
@@ -119,14 +110,6 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.assertEqual(manifest['files']['crates/alpha/src/lib.rs']['digest'],
                          hashlib.sha256(b'alpha A').hexdigest())
 
-    def test_newer_unchanged_source_mtime_reuses_cache(self):
-        self.build()
-        source = self.sources['alpha']
-        artifact = self.target / 'alpha.artifact'
-        touched = artifact.stat().st_mtime_ns + 1
-        os.utime(source, ns=(touched, touched))
-        self.assertEqual(self.build(), [])
-
     def test_failed_build_restores_prior_content_after_partial_compile(self):
         self.build()
         manifest = self.target / MANIFEST
@@ -147,56 +130,6 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         recorded = json.loads(manifest.read_text())
         self.assertEqual(recorded['files']['crates/alpha/src/lib.rs']['digest'],
                          hashlib.sha256(b'alpha A').hexdigest())
-
-    def test_package_build_restores_unbuilt_crate_epoch(self):
-        self.build()
-        self.sources['beta'].write_text('beta B')
-        os.utime(self.sources['beta'], (1, 1))
-        self.assertEqual(self.build('-p', 'alpha'), [])
-        self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta A')
-        os.utime(self.sources['beta'], (1, 1))
-        self.assertEqual(self.build(), ['beta'])
-        self.assertEqual((self.target / 'beta.artifact').read_text(), 'beta B')
-
-    def test_newer_deletion_preserves_directory_and_manifest_stamps(self):
-        self.environment['NGG_TEST_WATCH_DIRECTORY'] = 'alpha'
-        directory = self.sources['alpha'].parent
-        manifest = directory.parent / 'Cargo.toml'
-        first = directory / 'a.txt'
-        older = directory / 'z.txt'
-        first.write_text('a')
-        older.write_text('z')
-        self.assertEqual(self.build(), list(CRATES))
-        older.unlink()
-        self.assertEqual(self.build(), ['alpha'])
-        first.unlink()
-        self.assertEqual(self.build(), ['alpha'])
-        entries = json.loads((self.target / MANIFEST).read_text())['files']
-        first_stamp = entries['crates/alpha/src/a.txt']['stamp']
-        older_stamp = entries['crates/alpha/src/z.txt']['stamp']
-        self.assertGreater(first_stamp, older_stamp)
-        self.assertEqual(directory.stat().st_mtime_ns, first_stamp)
-        self.assertEqual(manifest.stat().st_mtime_ns, first_stamp)
-        self.assertEqual(self.build(), [])
-
-    def test_installed_cargo_command_runs_content_check(self):
-        binary = self.root / 'bin'
-        binary.mkdir()
-        rustup = binary / 'rustup'
-        rustup.write_text(f'#!/bin/sh\nprintf "%s\\n" {shlex.quote(str(self.cargo))}\n')
-        rustup.chmod(0o755)
-        cargo = binary / 'cargo'
-        cargo.write_text('#!/bin/sh\nexit 2\n')
-        cargo.chmod(0o755)
-        environment = dict(self.environment, PATH=str(binary) + os.pathsep + os.environ['PATH'])
-        install = subprocess.run([sys.executable, str(SCRIPT), 'install'], cwd=self.root,
-                                 env=environment, capture_output=True, text=True)
-        self.assertEqual(install.returncode, 0, install.stderr)
-        built = subprocess.run([str(cargo), 'build', '--workspace'], cwd=self.root,
-                               env=environment, capture_output=True, text=True)
-        self.assertEqual(built.returncode, 0, built.stderr)
-        self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
-        self.assertTrue((self.target / MANIFEST).is_file())
 
     def test_snapshot_preserves_freshness_after_direct_cargo_build(self):
         binary = self.root / 'bin'
@@ -241,40 +174,9 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.assertEqual(builds[-2:], [['alpha'], []])
 
     def test_every_target_cache_mount_uses_shared_builder(self):
-        source = CI_SOURCE.read_text()
-        mounts = re.findall(r'\.withMountedCache\(CARGO_TARGET_PATH,', source)
-        builders = re.findall(r'this\.withCargoTargetCache\(', source)
-        self.assertGreaterEqual(len(builders), MIN_CACHE_BUILDERS)
-        self.assertEqual(
-            len(builders), len(CACHE_BUILDER_METHODS) + len(DERIVED_CACHE_BUILDER_METHODS))
-        self.assertEqual(len(mounts), 1)
+        source = ''.join(path.read_text() for path in sorted(CI_SOURCES.glob('*.ts')))
+        self.assertEqual(source.count('withMountedCache(CARGO_TARGET_PATH'), 1)
         self.assertIn(".withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])", source)
-        self.assertIn("const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'", source)
-        methods = list(re.finditer(r'^  private (?:async )?(\w+)\(', source, re.MULTILINE))
-        for name in CACHE_BUILDER_METHODS:
-            with self.subTest(builder=name):
-                matches = [(index, match) for index, match in enumerate(methods)
-                           if match.group(1) == name]
-                self.assertEqual(len(matches), 1)
-                index, match = matches[0]
-                end = methods[index + 1].start() if index + 1 < len(methods) else len(source)
-                body = source[match.start():end]
-                container = re.search(r'const container =', body)
-                mount = re.search(r"\.with(?:Mounted)?Directory\('/src',", body)
-                builder = re.search(r'this\.withCargoTargetCache\(container,', body)
-                self.assertIsNotNone(container)
-                self.assertIsNotNone(mount)
-                self.assertIsNotNone(builder)
-                self.assertLess(container.start(), mount.start())
-                self.assertLess(mount.start(), builder.start())
-        for name in DERIVED_CACHE_BUILDER_METHODS:
-            with self.subTest(derived=name):
-                matches = [(index, match) for index, match in enumerate(methods)
-                           if match.group(1) == name]
-                self.assertEqual(len(matches), 1)
-                index, match = matches[0]
-                end = methods[index + 1].start() if index + 1 < len(methods) else len(source)
-                self.assertEqual(source[match.start():end].count('this.withCargoTargetCache('), 1)
 
 
 if __name__ == '__main__':

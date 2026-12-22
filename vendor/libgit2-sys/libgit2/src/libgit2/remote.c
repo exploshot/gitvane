@@ -1082,8 +1082,11 @@ static int lookup_config(char **out, git_config *cfg, const char *name, const ch
 	git_config_entry *ce = NULL;
 	int error;
 
-	if ((error = git_config__lookup_entry(&ce, cfg, name, false)) < 0)
+	if ((error = git_config_get_entry(&ce, cfg, name)) < 0) {
+		if (error == GIT_ENOTFOUND)
+			git_error_clear();
 		return error;
+	}
 
 	if (ce && (ce->value || implicit_value)) {
 		*out = git__strdup(ce->value ? ce->value : implicit_value);

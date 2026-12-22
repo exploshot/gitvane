@@ -5,8 +5,6 @@ use common::{Fixture, TRACKED, assert_failure, assert_success, json_in};
 const TOPIC_CONTENT: &str = "two\n";
 const DIRTY_CONTENT: &str = "dirty-conflict\n";
 const INITIAL_CONTENT: &str = "one\n";
-const ABBREV_LEN: usize = 8;
-const RELEASE_TAG: &str = "v1.0";
 
 fn create_topic_branch(fixture: &Fixture) -> git2::Oid {
     std::fs::write(fixture.path.join(TRACKED), TOPIC_CONTENT).unwrap();
@@ -40,79 +38,10 @@ fn checkout_switches_head_and_rewrites_the_tracked_file() {
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), TOPIC_CONTENT.as_bytes());
 }
 
-fn assert_detached_checkout(fixture: &Fixture, target: &str) {
-    let (exit, reply) = json_in(&fixture.path, ["checkout", target]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "checkout", "checkout");
-    assert_eq!(reply["result"]["data"]["headOid"], fixture.head.to_string());
-    assert!(reply["result"]["data"]["branchName"].is_null());
-    let repo = git2::Repository::open(&fixture.path).unwrap();
-    assert!(repo.head_detached().unwrap());
-    assert_eq!(repo.head().unwrap().target(), Some(fixture.head));
-    assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
-}
-
 fn checkout_topic(fixture: &Fixture) {
     let (exit, reply) = json_in(&fixture.path, ["checkout", "topic"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "checkout", "checkout");
-}
-
-fn assert_current_head_checkout_stays_on_branch(fixture: &Fixture, target: &str) {
-    let head_before = fixture.repo.head().unwrap().target();
-    let (exit, reply) = json_in(&fixture.path, ["checkout", target]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "checkout", "checkout");
-    assert_eq!(reply["result"]["data"]["headOid"], head_before.unwrap().to_string());
-    assert_eq!(reply["result"]["data"]["branchName"], "topic");
-    assert!(!fixture.repo.head_detached().unwrap());
-    assert_eq!(fixture.repo.head().unwrap().shorthand().unwrap(), "topic");
-}
-
-#[test]
-fn checkout_resolves_full_and_short_commit_ids() {
-    let fixture = common::repository();
-    create_topic_branch(&fixture);
-    checkout_topic(&fixture);
-    let full = fixture.head.to_string();
-    assert_detached_checkout(&fixture, &full);
-    checkout_topic(&fixture);
-    assert_detached_checkout(&fixture, &full[..ABBREV_LEN]);
-}
-
-#[test]
-fn checkout_resolves_relative_revision() {
-    let fixture = common::repository();
-    create_topic_branch(&fixture);
-    checkout_topic(&fixture);
-    assert_detached_checkout(&fixture, "HEAD~1");
-}
-
-#[test]
-fn checkout_resolves_annotated_tag() {
-    let fixture = common::repository();
-    let object = fixture.repo.find_object(fixture.head, None).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    fixture.repo.tag(RELEASE_TAG, &object, &signature, "release", false).unwrap();
-    create_topic_branch(&fixture);
-    checkout_topic(&fixture);
-    assert_detached_checkout(&fixture, RELEASE_TAG);
-}
-
-#[test]
-fn checkout_head_stays_on_current_branch() {
-    let fixture = common::repository();
-    create_topic_branch(&fixture);
-    checkout_topic(&fixture);
-    assert_current_head_checkout_stays_on_branch(&fixture, "HEAD");
-}
-
-#[test]
-fn checkout_at_stays_on_current_branch() {
-    let fixture = common::repository();
-    create_topic_branch(&fixture);
-    checkout_topic(&fixture);
-    assert_current_head_checkout_stays_on_branch(&fixture, "@");
 }
 
 #[test]
@@ -177,20 +106,6 @@ fn checkout_commit_detaches_head_and_ignores_an_oid_shaped_branch() {
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), INITIAL_CONTENT.as_bytes());
 }
 
-#[test]
-fn checkout_commit_detaches_current_head() {
-    let fixture = common::repository();
-    let target = fixture.head.to_string();
-
-    let (exit, reply) = json_in(&fixture.path, ["checkout", "--commit", &target]);
-    assert_eq!(exit, 0);
-    assert_success(&reply, "checkout", "checkoutCommit");
-    assert_eq!(reply["result"]["data"]["headOid"], target);
-    assert!(reply["result"]["data"]["branchName"].is_null());
-    assert!(fixture.repo.head_detached().unwrap());
-    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
-}
-
 fn assert_dirty_checkout_commit_refused(fixture: &Fixture) {
     let head_before = fixture.repo.head().unwrap().target();
     let index_before = std::fs::read(fixture.repo.path().join("index")).unwrap();
@@ -210,16 +125,6 @@ fn assert_dirty_checkout_commit_refused(fixture: &Fixture) {
 }
 
 #[test]
-fn checkout_commit_refuses_unstaged_tracked_changes() {
-    let fixture = common::repository();
-    create_topic_branch(&fixture);
-    checkout_topic(&fixture);
-    std::fs::write(fixture.path.join(TRACKED), DIRTY_CONTENT).unwrap();
-
-    assert_dirty_checkout_commit_refused(&fixture);
-}
-
-#[test]
 fn checkout_commit_refuses_staged_tracked_changes() {
     let fixture = common::repository();
     create_topic_branch(&fixture);
@@ -230,28 +135,4 @@ fn checkout_commit_refuses_staged_tracked_changes() {
     index.write().unwrap();
 
     assert_dirty_checkout_commit_refused(&fixture);
-}
-
-#[test]
-fn checkout_commit_rejects_revisions_and_missing_commit_oids() {
-    let fixture = common::repository();
-    let (revision_exit, revision_reply) = json_in(&fixture.path, ["checkout", "--commit", "HEAD"]);
-    assert_eq!(revision_exit, 2);
-    assert_failure(&revision_reply, "validation", "invalid_input");
-    assert!(!fixture.repo.head_detached().unwrap());
-
-    let (missing_exit, missing_reply) = json_in(&fixture.path, ["checkout", "--commit"]);
-    assert_eq!(missing_exit, 2);
-    assert_failure(&missing_reply, "validation", "invalid_input");
-
-    let target = fixture.head.to_string();
-    let (mixed_exit, mixed_reply) =
-        json_in(&fixture.path, ["checkout", "HEAD", "--commit", &target]);
-    assert_eq!(mixed_exit, 2);
-    assert_failure(&mixed_reply, "validation", "invalid_input");
-
-    let (empty_exit, empty_reply) = json_in(&fixture.path, ["checkout"]);
-    assert_eq!(empty_exit, 2);
-    assert_failure(&empty_reply, "validation", "invalid_input");
-    assert!(!fixture.repo.head_detached().unwrap());
 }

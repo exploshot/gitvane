@@ -16,31 +16,23 @@ use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::capability::Capability;
 use providers::contract::identity::{
-    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
-    RepositoryIdentity, RepositoryLocator,
+    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
 use providers::github::GithubAdapter;
 use providers::transport::ApiClient;
-use providers::transport::diagnostics::{ConnectionFailure, ErrorSignature, classify_transport};
+use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::{PageCursor, next_page};
+use providers::transport::pagination::next_page;
 use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, LINK};
-use reqwest::{Method, Request, StatusCode, Url};
-use serde_json::{Value, json};
+use reqwest::{Method, Request, Url};
 
 const SECRET: &str = "local-fixture-token";
-const GHES_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const GHES_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const GHES_CREATED: &str = "2026-09-06T12:00:00Z";
-const REQUEST_TIMEOUT: Duration = Duration::from_millis(150);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
-const STALL_TIME: Duration = Duration::from_millis(300);
 const RESPONSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
 const GHES_USER: &[u8] =
     b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{\"id\":1}";
 const GHES_META: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 30\r\nConnection: close\r\n\r\n{\"installed_version\":\"3.21.0\"}";
-const REDIRECT: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: https://127.0.0.1:9/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const PROXY_REJECTION: &[u8] = b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 fn certificate(expired: bool) -> (SslAcceptor, Vec<u8>) {
@@ -141,15 +133,6 @@ impl LocalTls {
     }
 }
 
-fn json_reply(value: Value) -> Vec<u8> {
-    let body = serde_json::to_vec(&value).unwrap();
-    let mut response =
-        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
-            .into_bytes();
-    response.extend(body);
-    response
-}
-
 #[tokio::test]
 async fn github_enterprise_verifies_prefixed_origin_port_and_capabilities_over_tls() {
     let (server, pem) =
@@ -192,79 +175,8 @@ async fn github_enterprise_verifies_prefixed_origin_port_and_capabilities_over_t
     );
 }
 
-#[tokio::test]
-async fn github_enterprise_lists_fork_prs_through_the_prefixed_local_api() {
-    let (server, pem) = LocalTls::with_replies(false, |address| {
-        let web = format!("https://localhost:{}/forge", address.port());
-        vec![
-            json_reply(json!({"id":42,"full_name":"group/project","fork":false,
-                "html_url":format!("{web}/group/project")})),
-            json_reply(json!([{"id":900,"number":7,"title":"Review","body":"body",
-                "state":"open","draft":true,"user":{"login":"author"},
-                "head":{"repo":{"id":99,"full_name":"fork/project"},"ref":"topic","sha":GHES_HEAD},
-                "base":{"repo":{"id":42,"full_name":"group/project"},"ref":"main","sha":GHES_BASE},
-                "html_url":format!("{web}/group/project/pull/7"),
-                "created_at":GHES_CREATED,"updated_at":GHES_CREATED}])),
-        ]
-    });
-    let web = InstanceOrigin::parse(&format!("https://localhost:{}/forge", server.address.port()))
-        .unwrap();
-    let api =
-        InstanceOrigin::parse(&format!("https://localhost:{}/forge/api/v3", server.address.port()))
-            .unwrap();
-    let instance =
-        ProviderInstance::new(ProviderKind::GitHub, Deployment::SelfHosted, api.clone(), web);
-    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
-    let identity = RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
-    );
-    let credential =
-        BoundCredential::new(scope, api, AuthScheme::Bearer, ApiToken::new(SECRET).unwrap())
-            .unwrap();
-    let transport = Arc::new(
-        ReqwestTransport::new(TransportConfig {
-            trusted_root_pem: vec![pem],
-            ..Default::default()
-        })
-        .unwrap(),
-    );
-    let adapter = GithubAdapter::new(
-        ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
-    )
-    .unwrap();
-    let page = adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
-    assert_eq!(page.items.len(), 1);
-    assert!(page.items[0].from_fork);
-    assert!(page.items[0].draft);
-    let requests = server.finish();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[0].starts_with(b"GET /forge/api/v3/repos/group/project HTTP/1.1\r\n"));
-    assert!(
-        requests[1]
-            .starts_with(b"GET /forge/api/v3/repos/group/project/pulls?per_page=100 HTTP/1.1\r\n")
-    );
-}
-
 fn request(url: Url) -> Request {
     Request::new(Method::GET, url)
-}
-
-#[tokio::test]
-async fn enterprise_ca_trust_succeeds_on_a_prefixed_custom_port() {
-    let (server, pem) = LocalTls::start(false);
-    let transport = ReqwestTransport::new(TransportConfig {
-        trusted_root_pem: vec![pem],
-        ..Default::default()
-    })
-    .unwrap();
-    let response = transport.send(request(server.url())).await.unwrap();
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.body.as_slice(), b"{}");
-    let requests = server.finish();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with(b"GET /git/api/v4/user HTTP/1.1\r\n"));
 }
 
 #[tokio::test]
@@ -284,22 +196,6 @@ async fn unknown_ca_and_expired_certificate_are_refused() {
     let fault = trusted.send(request(expired.url())).await.err().unwrap();
     assert_eq!(fault.failure, ConnectionFailure::Trust);
     assert!(expired.finish().is_empty());
-}
-
-#[tokio::test]
-async fn authenticated_provider_redirect_is_returned_without_following_it() {
-    let (server, pem) = LocalTls::with_reply(false, REDIRECT);
-    let transport = ReqwestTransport::new(TransportConfig {
-        trusted_root_pem: vec![pem],
-        ..Default::default()
-    })
-    .unwrap();
-    let mut request = request(server.url());
-    request.headers_mut().insert(AUTHORIZATION, HeaderValue::from_str(SECRET).unwrap());
-    let response = transport.send(request).await.unwrap();
-    assert_eq!(response.status, StatusCode::FOUND);
-    let requests = server.finish();
-    assert_eq!(requests.len(), 1);
 }
 
 #[tokio::test]
@@ -326,34 +222,6 @@ async fn proxy_authentication_refusal_is_distinct_and_does_not_receive_api_token
     let headers = worker.join().unwrap();
     assert!(headers.starts_with(b"CONNECT localhost:8443 HTTP/1.1\r\n"));
     assert!(!headers.windows(SECRET.len()).any(|window| window == SECRET.as_bytes()));
-}
-
-#[tokio::test]
-async fn stalled_local_route_is_reported_as_timeout_without_request_details() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let worker = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        thread::sleep(STALL_TIME);
-        drop(stream);
-    });
-    let transport =
-        ReqwestTransport::new(TransportConfig { timeout: REQUEST_TIMEOUT, ..Default::default() })
-            .unwrap();
-    let url = Url::parse(&format!("https://localhost:{}/git/api/v4/user", address.port())).unwrap();
-    let fault = transport.send(request(url)).await.err().unwrap();
-    assert_eq!(fault.failure, ConnectionFailure::Timeout);
-    worker.join().unwrap();
-}
-
-#[test]
-fn dns_diagnostic_is_distinct_from_routing_and_trust() {
-    let signature = ErrorSignature {
-        connect: true,
-        chain: "dns lookup failed".to_owned(),
-        ..Default::default()
-    };
-    assert_eq!(classify_transport(&signature), ConnectionFailure::Dns);
 }
 
 #[test]

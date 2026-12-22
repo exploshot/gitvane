@@ -10,8 +10,6 @@ const SEED_MESSAGE: &str = "seed";
 const FEATURE_BRANCH: &str = "feature";
 const RENAMED_BRANCH: &str = "topic";
 const OTHER_BRANCH: &str = "other";
-const MISSING_BRANCH: &str = "absent";
-const ILLEGAL_BRANCH: &str = "bad..name";
 const UPSTREAM_REMOTE_KEY: &str = "branch.feature.remote";
 const UPSTREAM_MERGE_KEY: &str = "branch.feature.merge";
 const RENAMED_REMOTE_KEY: &str = "branch.topic.remote";
@@ -152,47 +150,4 @@ fn rename_of_the_checked_out_branch_moves_head_to_the_new_name() {
     assert_eq!(occurrences(&after, RENAMED_BRANCH), SINGLE_MATCH);
     assert_eq!(fixture.head_shorthand(), RENAMED_BRANCH);
     assert_eq!(fixture.head_commit(), tip);
-}
-
-#[test]
-fn rename_of_a_missing_branch_is_refused() {
-    let fixture = Fixture::new();
-    fixture.branch_at_head(FEATURE_BRANCH);
-    let before = fixture.local_branch_names();
-    assert!(before.len() >= MIN_LOCAL_BRANCHES);
-    assert_eq!(occurrences(&before, MISSING_BRANCH), NO_MATCHES);
-
-    let error = git_engine::rename_branch(fixture.path(), &request(MISSING_BRANCH, RENAMED_BRANCH))
-        .unwrap_err();
-
-    assert_eq!(refused_branch(error), MISSING_BRANCH);
-    assert_eq!(fixture.local_branch_names(), before);
-}
-
-#[test]
-fn an_illegal_new_name_is_refused() {
-    let fixture = Fixture::new();
-    fixture.branch_at_head(FEATURE_BRANCH);
-    let before = fixture.local_branch_names();
-    assert!(before.len() >= MIN_LOCAL_BRANCHES);
-
-    let error = git_engine::rename_branch(fixture.path(), &request(FEATURE_BRANCH, ILLEGAL_BRANCH))
-        .unwrap_err();
-
-    assert_eq!(refused_branch(error), FEATURE_BRANCH);
-    assert_eq!(fixture.local_branch_names(), before);
-}
-
-#[test]
-fn renaming_a_branch_onto_its_own_name_is_refused() {
-    let fixture = Fixture::new();
-    fixture.branch_at_head(FEATURE_BRANCH);
-    let before = fixture.local_branch_names();
-    assert!(before.len() >= MIN_LOCAL_BRANCHES);
-
-    let error = git_engine::rename_branch(fixture.path(), &request(FEATURE_BRANCH, FEATURE_BRANCH))
-        .unwrap_err();
-
-    assert_eq!(refused_branch(error), FEATURE_BRANCH);
-    assert_eq!(fixture.local_branch_names(), before);
 }

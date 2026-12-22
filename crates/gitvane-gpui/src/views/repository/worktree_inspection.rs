@@ -25,6 +25,7 @@ pub(super) enum WatchSignal {
     Unavailable(RepositoryUnavailableReason),
     Failed(String),
     Changed,
+    Elsewhere,
 }
 
 impl WatchSignal {
@@ -32,7 +33,8 @@ impl WatchSignal {
         match (event.unavailable_reason, event.error) {
             (Some(reason), _) => Self::Unavailable(reason),
             (None, Some(detail)) => Self::Failed(detail),
-            (None, None) => Self::Changed,
+            (None, None) if event.impact.touches_checkout() => Self::Changed,
+            (None, None) => Self::Elsewhere,
         }
     }
 }
@@ -125,11 +127,9 @@ impl RepositoryView {
             return true;
         }
         let watching = self.runtime.watch(target.clone());
-        let messages = self.messages.clone();
         let followed = target.clone();
         let following = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            super::follow(&this, &messages, watching, super::WatchTarget::Inspection(followed), cx)
-                .await;
+            super::follow_inspection(&this, watching, &followed, cx).await;
         });
         self.show_worktree(Some(InspectedWorktree { path: target, _following: following }));
         self.graph_selected = None;
@@ -162,6 +162,7 @@ impl RepositoryView {
                 push_note(&self.messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
             }
             WatchSignal::Changed => self.refresh_working(cx),
+            WatchSignal::Elsewhere => {}
         }
     }
 }

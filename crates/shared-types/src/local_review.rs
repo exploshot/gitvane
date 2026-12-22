@@ -103,19 +103,6 @@ pub enum LocalPullRequestCreateOutcome {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
-pub enum LocalPullRequestOpenOutcome {
-    Found { record: LocalPullRequestRecord },
-    Missing,
-    Refused { reason: LocalPullRequestReadRefusal },
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
-pub enum LocalPullRequestListOutcome {
-    Listed { records: Vec<LocalPullRequestRecord> },
-    Refused { reason: LocalPullRequestReadRefusal },
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestAdvanceOutcome {
     Advanced { record: LocalPullRequestRecord, projection: LocalPullRequestProjection },
     Refused { reason: LocalPullRequestAdvanceRefusal },
@@ -141,18 +128,6 @@ pub enum LocalPullRequestAdvanceRefusal {
     },
     Busy,
     Missing,
-    Corrupt {
-        cause: LocalReviewUnreadableCause,
-    },
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
-pub enum LocalPullRequestReadRefusal {
-    NamespaceLimit {
-        #[serde(rename = "observedAtLeast")]
-        observed_at_least: u64,
-        max: u64,
-    },
     Corrupt {
         cause: LocalReviewUnreadableCause,
     },

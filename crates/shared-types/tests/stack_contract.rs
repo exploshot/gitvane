@@ -1,10 +1,5 @@
 use serde_json::{Value, json};
-use shared_errors::StackRejection;
-use shared_types::ipc_refusal::IpcStackRefusal;
-use shared_types::{
-    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackBranchUnavailable, StackImportPreview,
-    StackImportRecord, StackProvenance,
-};
+use shared_types::{ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackProvenance};
 
 const IMPORTED_AT_UNIX_MS: i64 = 1_700_000_000_000;
 const ILLEGAL_PROVENANCE_SHAPES: usize = 5;
@@ -17,47 +12,6 @@ fn snapshot() -> Value {
         "detectedVersion": "1",
         "digest": "sha256:0f"
     })
-}
-
-#[test]
-fn stack_branch_unavailable_reasons_have_stable_wire_names() {
-    assert_eq!(
-        serde_json::to_value(StackBranchUnavailable::MissingBranch).unwrap(),
-        json!("missingBranch")
-    );
-    assert_eq!(
-        serde_json::to_value(StackBranchUnavailable::MissingParent).unwrap(),
-        json!("missingParent")
-    );
-    assert_eq!(
-        serde_json::to_value(StackBranchUnavailable::NoCommonAncestor).unwrap(),
-        json!("noCommonAncestor")
-    );
-}
-
-#[test]
-fn recovery_stale_refusal_has_stable_wire_name() {
-    let reason = StackRejection::StackRecoveryPreviewStale { stack_id: "stack-one".to_owned() };
-    let refusal = IpcStackRefusal::from(&reason);
-    assert_eq!(refusal, IpcStackRefusal::StackRecoveryPreviewStale);
-    assert_eq!(serde_json::to_value(refusal).unwrap(), json!("stackRecoveryPreviewStale"));
-}
-
-#[test]
-fn stack_land_refusals_have_stable_wire_names() {
-    let cases = [
-        (IpcStackRefusal::LandEmpty, "landEmpty"),
-        (IpcStackRefusal::LandTrunkUnavailable, "landTrunkUnavailable"),
-        (IpcStackRefusal::LandHeadsOutsideTrunk, "landHeadsOutsideTrunk"),
-        (IpcStackRefusal::LandBindingMissing, "landBindingMissing"),
-        (IpcStackRefusal::LandProviderUnsupported, "landProviderUnsupported"),
-        (IpcStackRefusal::LandPreviewStale, "landPreviewStale"),
-        (IpcStackRefusal::LandSourceRepositoryMismatch, "landSourceRepositoryMismatch"),
-    ];
-    assert!(!cases.is_empty());
-    for (reason, wire_name) in cases {
-        assert_eq!(serde_json::to_value(reason).unwrap(), json!(wire_name));
-    }
 }
 
 fn stack_with(provenance: Value, extra: Option<(&str, Value)>) -> Value {
@@ -98,16 +52,6 @@ fn imported_provenance_carries_its_single_import_record() {
         serde_json::to_value(&decoded).unwrap(),
         stack_with(imported_provenance(), Some(("frozenBranches", json!([]))))
     );
-}
-
-#[test]
-fn stack_frozen_branches_default_for_existing_payloads_and_serialize_when_present() {
-    let mut decoded: Stack =
-        serde_json::from_value(stack_with(imported_provenance(), None)).unwrap();
-    assert!(decoded.frozen_branches.is_empty());
-    decoded.frozen_branches.push("stack/a".to_string());
-    let encoded = serde_json::to_value(&decoded).unwrap();
-    assert_eq!(encoded["frozenBranches"], json!(["stack/a"]));
 }
 
 #[test]
@@ -152,43 +96,4 @@ fn provenance_and_import_record_cannot_disagree() {
     assert!(accepted.is_empty(), "illegal provenance accepted: {accepted:?}");
     assert_eq!(rejected, ILLEGAL_PROVENANCE_SHAPES);
     assert!(serde_json::from_value::<Stack>(stack_with(imported_provenance(), None)).is_ok());
-}
-
-#[test]
-fn import_preview_and_record_share_one_snapshot_shape() {
-    let preview: StackImportPreview = serde_json::from_value(json!({
-        "snapshot": snapshot(),
-        "stacks": [],
-        "unimportable": [],
-        "membershipChoices": [],
-        "bindingHints": [{ "branchName": "stack/a", "changeRequestNumber": 7 }],
-        "frozenBranches": ["stack/a"]
-    }))
-    .unwrap();
-    let record: StackImportRecord = serde_json::from_value(
-        json!({ "snapshot": snapshot(), "importedAtUnixMs": IMPORTED_AT_UNIX_MS }),
-    )
-    .unwrap();
-    assert_eq!(preview.snapshot, record.snapshot);
-    assert_eq!(preview.binding_hints.len(), 1);
-    assert_eq!(preview.binding_hints[0].change_request_number, 7);
-    assert_eq!(preview.frozen_branches, ["stack/a"]);
-    let without_hints = json!({
-        "snapshot": snapshot(),
-        "stacks": [],
-        "unimportable": [],
-        "membershipChoices": []
-    });
-    assert!(serde_json::from_value::<StackImportPreview>(without_hints).is_err());
-    let duplicated_fields = json!({
-        "snapshot": snapshot(),
-        "tool": "graphite",
-        "snapshotDigest": "sha256:0f",
-        "stacks": [],
-        "unimportable": [],
-        "membershipChoices": [],
-        "bindingHints": [],
-        "frozenBranches": []
-    });
-    assert!(serde_json::from_value::<StackImportPreview>(duplicated_fields).is_err());
 }

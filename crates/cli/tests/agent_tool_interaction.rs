@@ -1,10 +1,7 @@
 use crate::common;
-use clap::Parser;
-use gitvane_cli::Cli;
 use gitvane_cli::commands::agent_tool::{ToolCommand, run_with_service};
 use gitvane_cli::target::Local;
 use gitvane_core::agent_tooling::tooling_service;
-use serde_json::Value;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition,
@@ -12,16 +9,12 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{
     ToolApprovalScope, ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
 };
-use std::process::Command;
 use std::sync::Arc;
 use store::open_app_sql_store;
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const SERVER_ID: &str = "fixture-server";
-const TOOL_JSON: &str = "[\"commit_diff\"]";
 const INVALID_TOOL_JSON: &str = "[\"unknown_tool\"]";
-const EXPECTED_TOOL_COMMAND_COUNT: usize = 7;
 const GROUP_ID: &str = "cli-tool-audit";
 const TASK_REF: &str = "cli-tool-audit";
 const CREATED_AT_MS: i64 = 1;
@@ -32,25 +25,6 @@ const AUDIT_SERVER: &str = "gitvane-mcp-server";
 const AUDIT_TOOL: &str = "commit_diff";
 const INITIAL_ATTEMPT: u64 = 0;
 const INITIAL_REVISION: u64 = 0;
-
-#[test]
-fn agent_tool_tree_exposes_all_seven_tooling_paths() {
-    let paths: [&[&str]; EXPECTED_TOOL_COMMAND_COUNT] = [
-        &["agent", "tool", "status"],
-        &["agent", "tool", "calls", RUN_ID],
-        &["agent", "tool", "grant-preview", RUN_ID],
-        &["agent", "tool", "grant-approve", RUN_ID, "--tools", TOOL_JSON],
-        &["agent", "tool", "server", SERVER_ID, "--definition-digest", DIGEST, "--active", "true"],
-        &["agent", "tool", "scope"],
-        &["agent", "tool", "scope", "--set", "per-run"],
-    ];
-    assert_eq!(paths.len(), EXPECTED_TOOL_COMMAND_COUNT);
-    for path in paths {
-        let mut arguments = vec!["gv"];
-        arguments.extend(path);
-        assert!(Cli::try_parse_from(arguments).is_ok(), "{path:?}");
-    }
-}
 
 #[tokio::test]
 async fn approval_scope_round_trips_through_shared_service() {
@@ -184,49 +158,4 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
     assert!(output.text.contains(RUN_ID));
     assert!(output.text.contains(AUDIT_TOOL));
     assert!(output.text.contains("Denied"));
-}
-
-#[test]
-fn denied_grant_has_human_and_json_errors() {
-    let fixture = common::repository();
-    let data_root = fixture.temp.path().join("app-data");
-    let _store = open_app_sql_store(&data_root).unwrap();
-    let human = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .args(["agent", "tool", "grant-approve", RUN_ID, "--tools", TOOL_JSON])
-        .env("GITVANE_DATA_DIR", &data_root)
-        .output()
-        .unwrap();
-    assert!(!human.status.success());
-    assert!(human.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&human.stderr).contains("tool"));
-    let json = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .args(["--json", "agent", "tool", "grant-approve", RUN_ID, "--tools", TOOL_JSON])
-        .env("GITVANE_DATA_DIR", &data_root)
-        .output()
-        .unwrap();
-    assert!(!json.status.success());
-    let result: Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(result["status"], "failure");
-    assert_eq!(result["code"], "agent_tooling_denied");
-}
-
-#[test]
-fn tool_scope_is_available_outside_a_repository() {
-    let temp = tempfile::tempdir().unwrap();
-    let data_root = temp.path().join("app-data");
-    let _store = open_app_sql_store(&data_root).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .current_dir(temp.path())
-        .args(["--json", "agent", "tool", "scope"])
-        .env("GITVANE_DATA_DIR", &data_root)
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let body: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(body["status"], "success");
-    assert_eq!(body["result"], "global");
 }

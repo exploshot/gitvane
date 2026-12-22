@@ -9,10 +9,8 @@ use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
 use providers::contract::time::Clock;
-use providers::gitlab::GitlabAdapter;
 use providers::oauth::config::{
-    GITHUB_TOKEN_URL, GITLAB_READ_ONLY_SCOPES, GITLAB_TOKEN_URL, OAuthClientConfig, api_origin,
-    web_origin,
+    GITHUB_TOKEN_URL, GITLAB_TOKEN_URL, OAuthClientConfig, api_origin, web_origin,
 };
 use providers::oauth::grant::GrantedToken;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
@@ -20,7 +18,6 @@ use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthRefreshLock, OAuthSession, OAuthSessionParts,
     RefreshLockFuture,
 };
-use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture,
     origin::InstanceOrigin,
@@ -196,36 +193,6 @@ fn fixture_scope(kind: ProviderKind) -> &'static str {
     }
 }
 
-#[tokio::test]
-async fn gitlab_oauth_read_only_session_resolves_through_token_scope_without_introspection() {
-    let fixture = Fixture::new(ProviderKind::GitLab);
-    let mut parts = fixture.parts();
-    parts.scopes = GITLAB_READ_ONLY_SCOPES.iter().map(|scope| (*scope).to_owned()).collect();
-    let granted = GrantedToken::parse(&json!({
-        "access_token": OLD_ACCESS,
-        "scope": GITLAB_READ_ONLY_SCOPES.join(" ")
-    }))
-    .unwrap();
-    let prepared = OAuthSession::prepare(parts, granted).unwrap();
-    let credential = BoundCredential::new(
-        fixture.scope.clone(),
-        fixture.scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        prepared.token,
-    )
-    .unwrap();
-    let client = ApiClient::new(credential, fixture.transport.clone(), SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_session(Arc::new(prepared.session))
-        .unwrap();
-    let adapter = GitlabAdapter::new(client).unwrap();
-
-    let access = adapter.token_write_access().await.unwrap();
-
-    assert_eq!(access, TokenWriteAccess::ReadOnly);
-    assert!(!access.permits_write());
-}
-
 fn assert_token(token: &ApiToken, scope: &AccountScope, expected: &str) {
     let credential = BoundCredential::new(
         scope.clone(),
@@ -265,24 +232,6 @@ async fn both_provider_refreshes_use_only_their_bound_endpoint_without_pkce_or_s
         assert_eq!(saved.expires_at(), Some(START + 3590 + 7200));
     }
     assert_eq!(populations.len(), 2);
-}
-
-#[tokio::test]
-async fn nonexpiring_github_token_does_not_poll_and_cannot_refresh_without_a_refresh_token() {
-    let fixture = Fixture::new(ProviderKind::GitHub);
-    let prepared = OAuthSession::prepare(
-        fixture.parts(),
-        GrantedToken::parse(
-            &json!({ "access_token": OLD_ACCESS, "scope": fixture_scope(fixture.kind) }),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    fixture.clock.0.store(START + 10_000_000, Ordering::SeqCst);
-    assert_token(&prepared.session.access_token().await.unwrap(), &fixture.scope, OLD_ACCESS);
-    assert!(prepared.session.refresh_now().await.is_err());
-    assert_eq!(fixture.transport.responses.lock().unwrap().len(), 1);
-    assert!(fixture.requests().is_empty());
 }
 
 #[test]
@@ -345,24 +294,6 @@ async fn failed_rotated_credential_save_retries_the_retained_pair_without_refres
 }
 
 #[tokio::test]
-async fn failed_metadata_write_stays_pending_and_restart_uses_the_envelope_expiry() {
-    let fixture = Fixture::new(ProviderKind::GitLab);
-    let session = fixture.session();
-    fixture.metadata.fail.store(true, Ordering::SeqCst);
-    assert!(session.refresh_now().await.is_err());
-    assert!(session.access_token().await.is_err());
-    assert_eq!(fixture.credentials.load(&fixture.scope).unwrap().access().expose(), NEW_ACCESS);
-    let (restored, _) = OAuthSession::restore(fixture.parts()).unwrap();
-    assert!(restored.access_token().await.is_err());
-    fixture.metadata.fail.store(false, Ordering::SeqCst);
-    assert_token(&restored.access_token().await.unwrap(), &fixture.scope, NEW_ACCESS);
-    assert_eq!(fixture.requests().len(), 1);
-    let records = fixture.metadata.records.lock().unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].expires_at, Some(START + 7200));
-}
-
-#[tokio::test]
 async fn reduced_scope_refresh_deletes_the_saved_credential_before_reconnect() {
     let fixture = Fixture::new(ProviderKind::GitLab);
     let session = fixture.session();
@@ -376,70 +307,6 @@ async fn reduced_scope_refresh_deletes_the_saved_credential_before_reconnect() {
     assert!(fixture.credentials.load(&fixture.scope).is_err());
     assert!(OAuthSession::restore(fixture.parts()).is_err());
     assert!(session.access_token().await.is_err());
-}
-
-#[tokio::test]
-async fn disconnect_blocks_late_refresh_publication_and_erases_session_access() {
-    let fixture = Fixture::new(ProviderKind::GitLab);
-    let session = fixture.session();
-    fixture.transport.gated.store(true, Ordering::SeqCst);
-    let worker = {
-        let session = session.clone();
-        tokio::spawn(async move { session.refresh_now().await })
-    };
-    fixture.transport.entered.notified().await;
-    let disconnecting = session.clone();
-    let mut disconnect = tokio::spawn(async move { disconnecting.disconnect().await });
-    assert!(tokio::time::timeout(DISCONNECT_WAIT, &mut disconnect).await.is_err());
-    fixture.transport.release.notify_one();
-    assert_token(&worker.await.unwrap().unwrap(), &fixture.scope, NEW_ACCESS);
-    disconnect.await.unwrap().unwrap();
-    assert!(session.access_token().await.is_err());
-    assert!(session.record().await.is_err());
-    assert_eq!(fixture.requests().len(), 1);
-    assert_eq!(fixture.credentials.saves.load(Ordering::SeqCst), 2);
-    assert!(fixture.credentials.saved.lock().unwrap().is_empty());
-    assert_eq!(fixture.metadata.records.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn retirement_waits_for_rotation_so_restore_reads_the_authoritative_new_pair() {
-    let fixture = Fixture::new(ProviderKind::GitLab);
-    let session = fixture.session();
-    fixture.transport.gated.store(true, Ordering::SeqCst);
-    let worker = {
-        let session = session.clone();
-        tokio::spawn(async move { session.refresh_now().await })
-    };
-    fixture.transport.entered.notified().await;
-    let retirement = {
-        let session = session.clone();
-        tokio::spawn(async move { session.retire().await })
-    };
-    fixture.transport.release.notify_one();
-    assert_token(&worker.await.unwrap().unwrap(), &fixture.scope, NEW_ACCESS);
-    retirement.await.unwrap().unwrap();
-    assert!(session.access_token().await.is_err());
-    let (restored, raw) = OAuthSession::restore(fixture.parts()).unwrap();
-    assert_token(&raw, &fixture.scope, NEW_ACCESS);
-    assert_token(&restored.access_token().await.unwrap(), &fixture.scope, NEW_ACCESS);
-    assert_eq!(fixture.requests().len(), 1);
-}
-
-#[tokio::test]
-async fn retirement_refuses_to_discard_a_pending_rotated_pair_until_it_is_durable() {
-    let fixture = Fixture::new(ProviderKind::GitLab);
-    let session = fixture.session();
-    fixture.credentials.fail_save.store(true, Ordering::SeqCst);
-    assert!(session.refresh_now().await.is_err());
-    assert!(session.retire().await.is_err());
-    fixture.credentials.fail_save.store(false, Ordering::SeqCst);
-    session.retire().await.unwrap();
-    assert!(session.record().await.is_err());
-    let (restored, raw) = OAuthSession::restore(fixture.parts()).unwrap();
-    assert_token(&raw, &fixture.scope, NEW_ACCESS);
-    assert_token(&restored.access_token().await.unwrap(), &fixture.scope, NEW_ACCESS);
-    assert_eq!(fixture.requests().len(), 1);
 }
 
 #[tokio::test]

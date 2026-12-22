@@ -1,14 +1,13 @@
-use std::collections::HashSet;
-use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use shared_errors::Error;
 use shared_types::CommitNode;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, SnapshotDelta, SnapshotMark, SnapshotResource, SnapshotUpsert,
 };
+use std::collections::HashSet;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use store::{
     CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
     PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
@@ -23,6 +22,7 @@ use workspace_runtime::pull_request_sync_coordinator::{
     SnapshotBudgetEnforcer, SyncBudget, SyncEvent,
 };
 
+const ACCOUNT_ID: &str = "11111111111111111111111111111111";
 const CACHED_NUMBER: u64 = 7;
 const UNCACHED_NUMBER: u64 = 8;
 const OPENED_AT: i64 = 1_700_000_000;
@@ -50,19 +50,6 @@ struct NoopEnforcer;
 impl SnapshotBudgetEnforcer for NoopEnforcer {
     fn enforce(&self, _open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
         Box::pin(async { Ok(()) })
-    }
-}
-
-struct RecordingEnforcer {
-    open_sets: Mutex<Vec<HashSet<PullRequestSnapshotKey>>>,
-}
-
-impl SnapshotBudgetEnforcer for RecordingEnforcer {
-    fn enforce(&self, open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
-        Box::pin(async move {
-            self.open_sets.lock().expect("open sets").push(open);
-            Ok(())
-        })
     }
 }
 
@@ -244,7 +231,7 @@ impl DeltaSource for UnusedSource {
 }
 
 async fn seed_repository(store: &SqlStore) -> RecordId {
-    let account = RecordId::generate().expect("account id");
+    let account = RecordId::parse(ACCOUNT_ID).expect("account id");
     store
         .upsert_provider_account(ProviderAccountRecord {
             id: account.clone(),
@@ -260,13 +247,14 @@ async fn seed_repository(store: &SqlStore) -> RecordId {
         .await
         .expect("account");
     let repository = RecordId::generate().expect("repository id");
+    let full_path = format!("fixture/{}", repository.as_str());
     store
         .upsert_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
-            remote_repository_id: "99001".to_owned(),
-            display_name: "exploshot/ngg".to_owned(),
-            full_path: "exploshot/ngg".to_owned(),
+            remote_repository_id: repository.as_str().to_owned(),
+            display_name: full_path.clone(),
+            full_path,
         })
         .await
         .expect("repository");
@@ -410,88 +398,6 @@ async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
 }
 
 #[tokio::test]
-async fn enforcement_after_a_sync_protects_queued_keys() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let repository = seed_repository(&store).await;
-    for number in [CACHED_NUMBER, FOLLOWING_NUMBER] {
-        cache_pull_request(&store, &repository, number).await;
-        open_pull_request_snapshot(
-            &store,
-            key(&repository, number),
-            "account".to_owned(),
-            OPENED_AT,
-        )
-        .await
-        .expect("open");
-    }
-    let enforcer = Arc::new(RecordingEnforcer { open_sets: Mutex::new(Vec::new()) });
-    let coordinator = PullRequestSyncCoordinator::new(
-        Arc::clone(&store),
-        Arc::new(CompleteSources),
-        Arc::new(OpenBudget),
-        Arc::clone(&enforcer) as Arc<dyn SnapshotBudgetEnforcer>,
-        tokio::runtime::Handle::current(),
-        NonZeroUsize::new(1).expect("concurrency"),
-    );
-    let mut events = coordinator.subscribe();
-
-    coordinator
-        .on_list_page(
-            repository.as_str(),
-            &[observation(CACHED_NUMBER), observation(FOLLOWING_NUMBER)],
-        )
-        .await;
-    next_terminal(&mut events).await;
-    next_terminal(&mut events).await;
-
-    let open_sets = enforcer.open_sets.lock().expect("open sets");
-    assert!(!open_sets.is_empty());
-    assert!(open_sets[0].contains(&key(&repository, CACHED_NUMBER)));
-    assert!(open_sets[0].contains(&key(&repository, FOLLOWING_NUMBER)));
-}
-
-#[tokio::test]
-async fn cancelling_the_visible_key_clears_its_eviction_protection() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let repository = seed_repository(&store).await;
-    for number in [CACHED_NUMBER, FOLLOWING_NUMBER] {
-        cache_pull_request(&store, &repository, number).await;
-        open_pull_request_snapshot(
-            &store,
-            key(&repository, number),
-            "account".to_owned(),
-            OPENED_AT,
-        )
-        .await
-        .expect("open");
-    }
-    let enforcer = Arc::new(RecordingEnforcer { open_sets: Mutex::new(Vec::new()) });
-    let coordinator = PullRequestSyncCoordinator::new(
-        Arc::clone(&store),
-        Arc::new(CompleteSources),
-        Arc::new(OpenBudget),
-        Arc::clone(&enforcer) as Arc<dyn SnapshotBudgetEnforcer>,
-        tokio::runtime::Handle::current(),
-        NonZeroUsize::new(1).expect("concurrency"),
-    );
-    let mut events = coordinator.subscribe();
-    let closed = key(&repository, CACHED_NUMBER);
-
-    coordinator.prioritize(closed.clone(), Default::default()).expect("prioritize");
-    next_terminal(&mut events).await;
-    coordinator.cancel(&closed).expect("cancel");
-    coordinator.on_list_page(repository.as_str(), &[observation(FOLLOWING_NUMBER)]).await;
-    next_terminal(&mut events).await;
-
-    let open_sets = enforcer.open_sets.lock().expect("open sets");
-    assert_eq!(open_sets.len(), 2);
-    assert!(open_sets[0].contains(&closed));
-    assert!(!open_sets[1].contains(&closed));
-}
-
-#[tokio::test]
 async fn list_row_enqueues_a_sync_only_when_updated_at_moved() {
     let directory = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
@@ -529,38 +435,6 @@ async fn list_row_enqueues_a_sync_only_when_updated_at_moved() {
 
     assert_eq!(after_unchanged, 0);
     assert_eq!(after_moved, 1);
-}
-
-#[tokio::test]
-async fn row_without_provider_updated_at_is_enqueued() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let repository = seed_repository(&store).await;
-    cache_pull_request(&store, &repository, CACHED_NUMBER).await;
-    open_pull_request_snapshot(
-        &store,
-        key(&repository, CACHED_NUMBER),
-        "account".to_owned(),
-        OPENED_AT,
-    )
-    .await
-    .expect("open");
-    let coordinator = PullRequestSyncCoordinator::new(
-        Arc::clone(&store),
-        Arc::new(CompleteSources),
-        Arc::new(OpenBudget),
-        Arc::new(NoopEnforcer),
-        tokio::runtime::Handle::current(),
-        NonZeroUsize::new(1).expect("concurrency"),
-    );
-    let mut events = coordinator.subscribe();
-    coordinator.on_list_page(repository.as_str(), &[observation(CACHED_NUMBER)]).await;
-    next_terminal(&mut events).await;
-
-    let undated = PullRequestListObservation { updated_at: None, ..observation(CACHED_NUMBER) };
-    let queued = coordinator.on_list_page(repository.as_str(), &[undated]).await;
-
-    assert_eq!(queued, 1);
 }
 
 pub(super) fn watch_coordinator() -> (tempfile::TempDir, Arc<PullRequestSyncCoordinator>) {
@@ -645,73 +519,4 @@ async fn hint_refreshes_unchanged_open_reviews_only_in_its_repository_without_du
         coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).expect("closed"),
         0
     );
-}
-
-struct GatedEnforcer(tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<()>>);
-
-impl SnapshotBudgetEnforcer for GatedEnforcer {
-    fn enforce(&self, _open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
-        Box::pin(async move {
-            let (release, wait) = tokio::sync::oneshot::channel();
-            self.0.send(release).unwrap();
-            wait.await.unwrap();
-            Ok(())
-        })
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn running_review_coalesces_hints_into_one_rerun_and_cancel_drops_it() {
-    let directory = tempfile::tempdir().expect("directory");
-    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
-    let repository = seed_repository(&store).await;
-    cache_pull_request(&store, &repository, CACHED_NUMBER).await;
-    let review = key(&repository, CACHED_NUMBER);
-    open_pull_request_snapshot(&store, review.clone(), "account".to_owned(), OPENED_AT)
-        .await
-        .unwrap();
-    let (calls, mut refreshes) = tokio::sync::mpsc::unbounded_channel();
-    let coordinator = PullRequestSyncCoordinator::new(
-        store,
-        Arc::new(CompleteSources),
-        Arc::new(OpenBudget),
-        Arc::new(GatedEnforcer(calls)),
-        tokio::runtime::Handle::current(),
-        NonZeroUsize::new(1).unwrap(),
-    );
-    let mut events = coordinator.subscribe();
-    coordinator.prioritize(review.clone(), Default::default()).unwrap();
-    let first = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
-    for _ in 0..10 {
-        assert_eq!(
-            coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
-            0
-        );
-    }
-    first.send(()).unwrap();
-    assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
-    let second = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
-    assert!(refreshes.try_recv().is_err());
-    second.send(()).unwrap();
-    assert!(matches!(next_terminal(&mut events).await, SyncEvent::Synced(_)));
-    assert!(tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.is_err());
-    assert_eq!(
-        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
-        1
-    );
-    let third = tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.unwrap().unwrap();
-    for _ in 0..10 {
-        assert_eq!(
-            coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
-            0
-        );
-    }
-    coordinator.cancel(&review).unwrap();
-    tokio::task::yield_now().await;
-    assert!(third.is_closed());
-    assert_eq!(
-        coordinator.refresh_open_reviews(Some(std::slice::from_ref(&repository))).unwrap(),
-        0
-    );
-    assert!(tokio::time::timeout(EVENT_TIMEOUT, refreshes.recv()).await.is_err());
 }

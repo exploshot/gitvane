@@ -1,4 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use git2::{Error, ErrorCode, Oid, Reflog, Repository, Signature, Transaction};
 
@@ -15,7 +19,11 @@ const COMMITTED: &str = "committed";
 const ABORTED: &str = "aborted";
 const CHANGED: &str = "reference changed while preparing transaction";
 const SYMBOLIC_UPDATE: &str = "expected a direct reference or an absent reference";
-const NON_UTF8_PATH: &str = "repository path is not UTF-8";
+const WORKTREES: &str = "worktrees";
+const HEAD_FILE: &str = "HEAD";
+const GITDIR_FILE: &str = "gitdir";
+const CHECKED_OUT: &str = "find checked out branches";
+const SYMBOLIC_PREFIX: &str = "ref: ";
 const UNLOCKED: &str = "reference must be locked before staging an update";
 
 pub(crate) struct RefTransaction<'repo> {
@@ -234,20 +242,70 @@ pub(crate) fn discard_local_check_reference(
     }
 }
 
+fn refuse_checked_out_branch(repo: &Repository, name: &str) -> Result<(), SharedError> {
+    let Some(branch) = name.strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX) else {
+        return Ok(());
+    };
+    let common = repo.commondir();
+    let main = crate::repository::open_repository_directory(common, CHECKED_OUT)?;
+    if let Some(checkout) = main.workdir() {
+        refuse_checkout_of(common, branch, || Ok(checkout.to_path_buf()))?;
+    }
+    let worktrees = common.join(WORKTREES);
+    let entries = match std::fs::read_dir(&worktrees) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(head_error(&worktrees, error)),
+    };
+    for entry in entries {
+        let admin = entry.map_err(|error| head_error(&worktrees, error))?.path();
+        refuse_checkout_of(&admin, branch, || linked_checkout(&admin))?;
+    }
+    Ok(())
+}
+
+fn refuse_checkout_of(
+    admin: &Path,
+    branch: &str,
+    checkout: impl FnOnce() -> Result<PathBuf, SharedError>,
+) -> Result<(), SharedError> {
+    let head = admin.join(HEAD_FILE);
+    let checked_out =
+        format!("{SYMBOLIC_PREFIX}{}{branch}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
+    match std::fs::read(&head) {
+        Ok(content) if content.trim_ascii_end() == checked_out.as_bytes() => {
+            Err(SharedError::WorktreeBranchCheckedOut {
+                branch_name: branch.to_owned(),
+                worktree_path: checkout()?.display().to_string(),
+            })
+        }
+        Ok(_) => Ok(()),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(())
+        }
+        Err(error) => Err(head_error(&head, error)),
+    }
+}
+
+fn linked_checkout(admin: &Path) -> Result<PathBuf, SharedError> {
+    let link = admin.join(GITDIR_FILE);
+    let content = std::fs::read_to_string(&link).map_err(|error| head_error(&link, error))?;
+    let mut checkout = admin.join(content.trim_end_matches(['\r', '\n']));
+    checkout.pop();
+    Ok(checkout)
+}
+
+fn head_error(path: &Path, error: std::io::Error) -> SharedError {
+    SharedError::Git { operation: CHECKED_OUT, detail: format!("{}: {error}", path.display()) }
+}
+
 pub(crate) fn delete_branch(
     repo: &Repository,
     branch: &git2::Branch<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), SharedError> {
     let name = branch.get().name().map_err(|error| git_err(HOOK, error))?;
-    let directory = match repo.workdir() {
-        Some(path) => path,
-        None => repo.path(),
-    };
-    let path = directory
-        .to_str()
-        .ok_or_else(|| SharedError::Validation { reason: NON_UTF8_PATH.to_owned() })?;
-    crate::ref_write::refuse_checked_out_branch(path, name)?;
+    refuse_checked_out_branch(repo, name)?;
     delete_reference(repo, branch.get(), environment)?;
     crate::checkout::remove_branch_config(
         repo,

@@ -134,10 +134,6 @@ impl StatusFooter {
         &self.messages_popover.trigger_focus
     }
 
-    pub fn jobs_trigger_focus(&self) -> &FocusHandle {
-        &self.jobs_popover.trigger_focus
-    }
-
     pub fn shortcuts_focus(&self) -> &FocusHandle {
         &self.shortcuts_focus
     }

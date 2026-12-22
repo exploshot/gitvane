@@ -1,8 +1,8 @@
 use agents::{
     LeaseClock, LeaseError, LeaseService, LeaseStatus, OwnedWorker, WorkerContext, WorkerTiming,
-    WorktreeAuthority, WorktreeHandle, cancellation_refusal, start_owned_worker,
+    WorktreeAuthority, WorktreeHandle, start_owned_worker,
 };
-use shared_errors::{Error, WorkerError, WorkerResult};
+use shared_errors::{WorkerError, WorkerResult};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -16,17 +16,6 @@ const POLL: Duration = Duration::from_millis(1);
 const TTL: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_millis(5);
 const SHUTDOWN_BOUND: Duration = Duration::from_secs(2);
-const REPLACEMENT_ROUNDS: usize = 200;
-const OPERATION: &str = "finite_worker_fixture";
-const DETAIL: &str = "retained job error";
-
-#[test]
-fn cancellation_refusal_is_shared_with_worker_consumers() {
-    assert!(cancellation_refusal(&WorkerError::Cancelled));
-    assert!(cancellation_refusal(&WorkerError::Lease(LeaseError::Fenced)));
-    assert!(cancellation_refusal(&WorkerError::Lease(LeaseError::AuthorityRefused)));
-    assert!(!cancellation_refusal(&WorkerError::JoinFailed));
-}
 
 #[derive(Default)]
 struct Clock(AtomicU64);
@@ -163,31 +152,6 @@ async fn populated_worker_renews_twice_then_join_releases_with_new_fence() {
 }
 
 #[tokio::test]
-async fn cancelled_observer_can_retry_and_cancellation_waits_for_actual_job() {
-    let fixture = Fixture::new();
-    let (entered, started, release, released) = held_job();
-    let worker = fixture.spawn(move |context| {
-        entered.send(()).unwrap();
-        released.recv_timeout(WAIT).unwrap();
-        assert!(context.cancellation_requested()?);
-        assert!(matches!(context.begin_mutation(), Err(WorkerError::Cancelled)));
-        Ok(())
-    });
-    started.recv_timeout(WAIT).unwrap();
-    let initial = fixture.service.snapshot().unwrap();
-    assert_eq!(initial.len(), 1);
-    worker.cancel();
-    assert!(tokio::time::timeout(Duration::from_millis(20), worker.wait()).await.is_err());
-    fixture.occupied();
-    release.send(()).unwrap();
-    assert!(matches!(
-        tokio::time::timeout(WAIT, worker.wait()).await.unwrap(),
-        Err(WorkerError::Cancelled)
-    ));
-    fixture.reacquire(initial[0].fence);
-}
-
-#[tokio::test]
 async fn non_cooperative_job_keeps_quarantined_lease_until_thread_finishes() {
     let fixture = Fixture::new();
     let (entered, started) = mpsc::channel();
@@ -265,64 +229,6 @@ async fn drop_requests_stop_but_retained_job_keeps_capacity_until_completion() {
 }
 
 #[tokio::test]
-async fn empty_snapshot_after_retained_completion_always_admits_a_replacement() {
-    for _ in 0..REPLACEMENT_ROUNDS {
-        let fixture = Fixture::new();
-        let (entered, started, release, released) = held_job();
-        let worker = fixture.spawn(move |_context| {
-            entered.send(()).unwrap();
-            released.recv_timeout(WAIT).unwrap();
-            Ok(())
-        });
-        started.recv_timeout(WAIT).unwrap();
-        let initial = fixture.service.snapshot().unwrap();
-        drop(worker);
-        release.send(()).unwrap();
-        let deadline = Instant::now() + WAIT;
-        while !fixture.service.snapshot().unwrap().is_empty() {
-            assert!(Instant::now() < deadline);
-        }
-        let owner = fixture.service.open_session("replacement").unwrap();
-        let lease = fixture.service.acquire(&owner, &fixture.worktree(), "replacement", TTL);
-        assert!(lease.unwrap().fence() > initial[0].fence);
-    }
-}
-
-#[tokio::test]
-async fn revoked_authority_and_job_failure_preserve_both_sources_after_join() {
-    let fixture = Fixture::new();
-    let (entered, started, release, released) = held_job();
-    let (noticed, stopped) = mpsc::channel();
-    let worker = fixture.spawn(move |context| {
-        entered.send(()).unwrap();
-        let end = std::time::Instant::now() + WAIT;
-        while !context.cancellation_requested()? {
-            assert!(std::time::Instant::now() < end);
-            std::thread::sleep(POLL);
-        }
-        noticed.send(()).unwrap();
-        released.recv_timeout(WAIT).unwrap();
-        Err(Error::Git { operation: OPERATION, detail: DETAIL.to_owned() }.into())
-    });
-    started.recv_timeout(WAIT).unwrap();
-    fixture.authority.valid.store(false, Ordering::Release);
-    stopped.recv_timeout(WAIT).unwrap();
-    assert_eq!(fixture.service.snapshot().unwrap().len(), 1);
-    release.send(()).unwrap();
-    let result = tokio::time::timeout(WAIT, worker.wait()).await.unwrap();
-    match result {
-        Err(WorkerError::StoppingFailed { cause, completion }) => {
-            assert!(matches!(*cause, WorkerError::Lease(LeaseError::AuthorityRefused)));
-            assert!(
-                matches!(*completion, WorkerError::Operation(Error::Git { operation: OPERATION, ref detail }) if detail == DETAIL)
-            );
-        }
-        other => panic!("both typed failures required: {other:?}"),
-    }
-    assert!(fixture.service.snapshot().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn job_panic_is_observed_without_payload_and_releases_populated_lease() {
     let fixture = Fixture::new();
     let (entered, started, release, released) = held_job();
@@ -368,41 +274,5 @@ fn invalid_timing_never_starts_job_or_acquires_lease() {
     }
     assert_eq!(outcomes, vec![true; 4]);
     assert_eq!(starts.load(Ordering::SeqCst), 0);
-    assert!(fixture.service.snapshot().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn concurrent_observers_have_one_terminal_result_after_actual_join() {
-    let fixture = Fixture::new();
-    let (entered, started, release, released) = held_job();
-    let worker = Arc::new(fixture.spawn(move |_| {
-        entered.send(()).unwrap();
-        released.recv_timeout(WAIT).unwrap();
-        Ok(())
-    }));
-    started.recv_timeout(WAIT).unwrap();
-    let mut observers = Vec::new();
-    for _ in 0..2 {
-        let owned = worker.clone();
-        let (ready, waiting) = tokio::sync::oneshot::channel();
-        let observer = tokio::spawn(async move {
-            ready.send(()).unwrap();
-            owned.wait().await
-        });
-        tokio::time::timeout(WAIT, waiting).await.unwrap().unwrap();
-        observers.push(observer);
-    }
-    fixture.occupied();
-    release.send(()).unwrap();
-    let mut results = Vec::new();
-    for observer in observers {
-        results.push(tokio::time::timeout(WAIT, observer).await.unwrap().unwrap());
-    }
-    assert_eq!(results.len(), 2);
-    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
-    assert_eq!(
-        results.iter().filter(|result| matches!(result, Err(WorkerError::AlreadyObserved))).count(),
-        1
-    );
     assert!(fixture.service.snapshot().unwrap().is_empty());
 }

@@ -213,17 +213,6 @@ pub fn put_raw_durable_blob_for_test(
 }
 
 #[cfg(feature = "test-fixtures")]
-pub fn delete_raw_durable_blob_for_test(
-    store: &crate::SqlStore,
-    keyspace: &BlobKeyspace,
-    record_key: &RecordKey,
-) -> Result<()> {
-    let mut writes = WriteSet::new();
-    writes.delete(keyspace, record_key)?;
-    store.durable_handle().commit(writes)
-}
-
-#[cfg(feature = "test-fixtures")]
 pub fn get_raw_durable_blob_for_test(
     store: &crate::SqlStore,
     keyspace: &BlobKeyspace,

@@ -187,54 +187,16 @@ impl RunServices {
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
             dispatch_backoff: Arc::new(AsyncMutex::new(DispatchBackoff::default())),
             history_root: None,
-            #[cfg(feature = "test-support")]
-            environment_plan_override: None,
             granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             #[cfg(feature = "test-support")]
-            resume_before_transition: None,
-            #[cfg(feature = "test-support")]
-            resume_after_transition: None,
-            #[cfg(feature = "test-support")]
-            submit_after_admission: None,
-            #[cfg(feature = "test-support")]
-            terminal_before_session: None,
-            #[cfg(feature = "test-support")]
-            read_after_selection: None,
-            #[cfg(feature = "test-support")]
             output_before_finish: None,
             #[cfg(feature = "test-support")]
-            output_after_diagnostic: None,
-            #[cfg(feature = "test-support")]
-            idle_wake_after_resume: None,
-            #[cfg(feature = "test-support")]
-            idle_wake_before_resume: None,
-            #[cfg(feature = "test-support")]
-            idle_wake_duplicate: None,
-            #[cfg(feature = "test-support")]
-            terminal_transition_failures: Arc::new(AtomicUsize::new(0)),
-            #[cfg(feature = "test-support")]
-            terminal_settlement_failures: Arc::new(AtomicUsize::new(0)),
-            #[cfg(feature = "test-support")]
-            account_completion_failure: Arc::new(AtomicBool::new(false)),
-            #[cfg(feature = "test-support")]
-            account_completion_failure_run: None,
-            #[cfg(feature = "test-support")]
-            before_limit_pool: None,
-            #[cfg(feature = "test-support")]
-            fallback_after_account_acquire: None,
-            #[cfg(feature = "test-support")]
             before_store_admission: None,
-            #[cfg(feature = "test-support")]
-            before_launch: None,
-            #[cfg(feature = "test-support")]
-            fail_before_launch: false,
             #[cfg(feature = "test-support")]
             before_inbox_observe: None,
             #[cfg(feature = "test-support")]
             before_inbox_stop: None,
-            #[cfg(feature = "test-support")]
-            before_queued_cancel_transition: None,
             #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
             #[cfg(feature = "test-support")]
@@ -264,73 +226,8 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn with_launch_for_test(mut self, launch: RunLaunchConfig) -> Self {
-        self.launch = Arc::new(Mutex::new(launch));
-        self.reload_launch_from_store = false;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_terminal_transition_failures_for_test(
-        mut self,
-        failures: Arc<AtomicUsize>,
-    ) -> Self {
-        self.terminal_transition_failures = failures;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_terminal_settlement_failures_for_test(
-        mut self,
-        failures: Arc<AtomicUsize>,
-    ) -> Self {
-        self.terminal_settlement_failures = failures;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_account_completion_failure_for_test(mut self, failure: Arc<AtomicBool>) -> Self {
-        self.account_completion_failure = failure;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_account_completion_failure_for_run_test(
-        mut self,
-        run_id: AgentRunId,
-        enabled: Arc<AtomicBool>,
-    ) -> Self {
-        self.account_completion_failure_run = Some((run_id, enabled));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_before_limit_pool_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_limit_pool = Some(gate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_fallback_after_account_acquire_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.fallback_after_account_acquire = Some(gate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
     pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_store_admission = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_before_launch_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_launch = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_fail_before_launch_for_test(mut self) -> Self {
-        self.fail_before_launch = true;
         self
     }
 
@@ -343,12 +240,6 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_inbox_stop_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_inbox_stop = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_before_queued_cancel_transition_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_queued_cancel_transition = Some(gate);
         self
     }
 
@@ -380,18 +271,8 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn reset_reconciliation_for_test(&self) {
-        self.reconciled.store(false, Ordering::Release);
-    }
-
-    #[cfg(feature = "test-support")]
     pub async fn terminal_recovery_pending_for_test(&self, run_id: AgentRunId) -> bool {
         self.terminal_recovery.lock().await.contains_key(&run_id)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn forget_output_slot_for_test(&self, run_id: AgentRunId) {
-        self.outputs.lock().await.remove(&run_id);
     }
 
     #[cfg(feature = "test-support")]
@@ -414,64 +295,8 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn with_resume_gates_for_test(
-        mut self,
-        before: Option<Arc<RunGate>>,
-        after: Option<Arc<RunGate>>,
-    ) -> Self {
-        self.resume_before_transition = before;
-        self.resume_after_transition = after;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_submit_gate_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.submit_after_admission = Some(gate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_output_gates_for_test(
-        mut self,
-        terminal: Option<Arc<RunGate>>,
-        read: Option<Arc<RunGate>>,
-    ) -> Self {
-        self.terminal_before_session = terminal;
-        self.read_after_selection = read;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
     pub fn with_output_before_finish_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.output_before_finish = Some(gate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_output_after_diagnostic_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.output_after_diagnostic = Some(gate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_idle_wake_gates_for_test(
-        mut self,
-        after_resume: Arc<RunGate>,
-        duplicate: Arc<Notify>,
-    ) -> Self {
-        self.idle_wake_after_resume = Some(after_resume);
-        self.idle_wake_duplicate = Some(duplicate);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_idle_wake_before_resume_for_test(
-        mut self,
-        gate: Arc<RunGate>,
-        duplicate: Arc<Notify>,
-    ) -> Self {
-        self.idle_wake_before_resume = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self.idle_wake_duplicate = Some(duplicate);
         self
     }
 
@@ -495,16 +320,6 @@ impl RunServices {
         )?);
         self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
         Ok(self)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_environment_plan_for_test(
-        mut self,
-        plan: AgentEnvironmentPlan,
-        data_dir: PathBuf,
-    ) -> Self {
-        self.environment_plan_override = Some((plan, data_dir));
-        self
     }
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
@@ -592,16 +407,6 @@ impl RunServices {
         self.durable_account_pool = true;
         self.require_account_pool = true;
         self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn lane_dispatcher_for_test(&self) -> Option<&LaneDispatcher> {
-        self.lane_dispatcher.as_deref()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn lane_profile_root_for_test(&self) -> Option<&Path> {
-        self.lane_profile_root.as_deref()
     }
 
     pub fn with_no_accounts(mut self) -> Self {

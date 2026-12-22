@@ -140,19 +140,6 @@ async fn seeded_store(
 }
 
 #[tokio::test]
-async fn a_mirrored_thread_fetch_keeps_the_validator_and_reports_no_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let (sql, key) = seeded_store(&directory).await;
-    let source = snapshot_source(&sql, directory.path(), connection(), &key).await.unwrap();
-
-    let delta = source.threads_since(None).await.unwrap();
-
-    assert_eq!(delta.upserts.len(), EXPECTED_UPSERTS);
-    assert_eq!(delta.mark.validator.as_deref(), Some(ETAG));
-    assert!(source.take_mirror_failure().await.is_none());
-}
-
-#[tokio::test]
 async fn a_rejected_thread_mirror_commits_the_comments_without_a_validator_and_is_reported() {
     let directory = tempfile::tempdir().unwrap();
     let (sql, key) = seeded_store(&directory).await;

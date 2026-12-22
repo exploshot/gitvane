@@ -126,18 +126,6 @@ pub enum CacheCleanupResidue {
     Invalid { location: String },
 }
 
-pub const CACHE_RETENTION_POLICY: &str = "drop-inactive";
-pub const CACHE_FILE_LOGICAL_BUDGET_BYTES: u64 = crate::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
-    + crate::GLOBAL_CACHE_BUDGET_BYTES as u64
-    + crate::GRAPH_INSIGHTS_CACHE_BUDGET_BYTES
-    + crate::CODE_INDEX_AGGREGATE_BUDGET_BYTES;
-
-pub fn cache_aggregate_logical_budget_bytes(active_instances: u64) -> Result<u64> {
-    CACHE_FILE_LOGICAL_BUDGET_BYTES.checked_mul(active_instances).ok_or_else(|| {
-        store_failure("aggregate_budget", CACHE_OPERATION, "active cache budget overflows u64")
-    })
-}
-
 pub fn open_cache_store(
     app_data_dir: &Path,
     instance: &CacheInstance,

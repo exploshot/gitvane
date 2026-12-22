@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use git_engine::RepositoryWatchImpact;
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
@@ -584,7 +585,9 @@ impl AppShell {
                     .filter(|open| open.path().and_then(Path::to_str) == Some(event.endpoint()))
                     .filter_map(OpenRepository::view);
                 for view in views {
-                    view.update(cx, |view, cx| view.schedule_watch_refresh(cx));
+                    view.update(cx, |view, cx| {
+                        view.schedule_watch_refresh(RepositoryWatchImpact::everything(), cx)
+                    });
                 }
             }
             InvalidationKind::WatchStopped if newly_stopped => {
@@ -2427,7 +2430,7 @@ impl AppShell {
             self.tabs.activate(index);
             if already_open && let Some(view) = self.tabs.get(index).and_then(OpenRepository::view)
             {
-                view.update(cx, |view, cx| view.refresh(cx));
+                view.update(cx, |view, cx| view.reload(cx));
             }
         }
         self.foreign_active = None;
@@ -2593,10 +2596,6 @@ impl AppShell {
             },
             self.palette.query(),
         )
-    }
-
-    pub fn palette_active(&self, cx: &App) -> Option<usize> {
-        self.palette.active(self.palette_entries(cx).len())
     }
 
     fn run_target(&mut self, target: PaletteTarget, window: &mut Window, cx: &mut Context<Self>) {

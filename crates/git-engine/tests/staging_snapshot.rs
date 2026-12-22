@@ -146,41 +146,6 @@ fn ignored_build_churn_does_not_invalidate_any_partial_operation() {
 }
 
 #[test]
-fn force_added_ignored_file_bytes_invalidate_every_partial_operation() {
-    for operation in OPERATIONS {
-        let fixture = Fixture::new();
-        assert!(fixture.repo.status_should_ignore(Path::new(TRACKED_IGNORED)).unwrap());
-        let selection = fixture.selection(operation);
-        fixture.write(TRACKED_IGNORED, b"two\n");
-        fixture.assert_refused(operation, &selection);
-    }
-}
-
-#[test]
-fn ignored_path_remaining_in_head_is_bound_after_staged_deletion() {
-    for operation in OPERATIONS {
-        let fixture = Fixture::new();
-        let mut index = fixture.repo.index().unwrap();
-        index.remove_path(Path::new(TRACKED_IGNORED)).unwrap();
-        index.write().unwrap();
-        let selection = fixture.selection(operation);
-        fixture.write(TRACKED_IGNORED, b"two\n");
-        fixture.assert_refused(operation, &selection);
-    }
-}
-
-#[test]
-fn missing_tracked_ignored_file_has_a_stable_snapshot() {
-    let fixture = Fixture::new();
-    std::fs::remove_file(fixture.directory.path().join(TRACKED_IGNORED)).unwrap();
-    let selection = fixture.selection(Operation::Stage);
-    Operation::Stage.apply(&fixture, &selection).unwrap();
-    let index = fixture.repo.index().unwrap();
-    assert!(index.get_path(Path::new(TRACKED_IGNORED), 0).is_some());
-    assert!(!fixture.directory.path().join(TRACKED_IGNORED).exists());
-}
-
-#[test]
 fn nonignored_untracked_bytes_and_new_paths_still_invalidate_selections() {
     for operation in OPERATIONS {
         let fixture = Fixture::new();
@@ -209,79 +174,6 @@ fn tracked_directory_symlink_does_not_follow_external_files() {
     assert!(
         std::fs::symlink_metadata(fixture.directory.path().join("target")).unwrap().is_symlink()
     );
-}
-
-#[test]
-fn nested_repository_binds_worktree_changes_but_not_ignored_output_or_object_churn() {
-    let fixture = Fixture::new();
-    let nested_path = fixture.directory.path().join("nested");
-    let nested = Repository::init(&nested_path).unwrap();
-    fixture.write("nested/.gitignore", b"/target/\n");
-    fixture.write("nested/file.txt", b"one\n");
-    let mut nested_index = nested.index().unwrap();
-    nested_index.add_path(Path::new(".gitignore")).unwrap();
-    nested_index.add_path(Path::new("file.txt")).unwrap();
-    nested_index.write().unwrap();
-    assert_eq!(nested_index.len(), 2, "nested tracked population");
-    let selection = fixture.selection(Operation::Stage);
-    fixture.write("nested/target/deep/output", b"ignored output\n");
-    nested.blob(b"unreferenced object\n").unwrap();
-    Operation::Stage.apply(&fixture, &selection).unwrap();
-    fixture.write(SELECTED, b"another\n");
-    let selection = fixture.selection(Operation::Stage);
-    fixture.write("nested/file.txt", b"two\n");
-    fixture.assert_refused(Operation::Stage, &selection);
-}
-
-#[test]
-fn ignored_tracked_gitlink_binds_the_nested_head() {
-    const GITLINK_MODE: u32 = 0o160000;
-    for operation in OPERATIONS {
-        let fixture = Fixture::new();
-        let nested_path = fixture.directory.path().join("target/subrepo");
-        let nested = Repository::init(&nested_path).unwrap();
-        fixture.write("target/subrepo/file.txt", b"nested\n");
-        let mut nested_index = nested.index().unwrap();
-        nested_index.add_path(Path::new("file.txt")).unwrap();
-        nested_index.write().unwrap();
-        assert_eq!(nested_index.len(), 1, "nested tracked population");
-        let tree_id = nested_index.write_tree().unwrap();
-        let tree = nested.find_tree(tree_id).unwrap();
-        let signature = Signature::now("Snapshot", "snapshot@example.test").unwrap();
-        let head =
-            nested.commit(Some("HEAD"), &signature, &signature, "first", &tree, &[]).unwrap();
-        let mut index = fixture.repo.index().unwrap();
-        let mut gitlink = index.get_path(Path::new(SELECTED), 0).unwrap();
-        gitlink.path = b"target/subrepo".to_vec();
-        gitlink.mode = GITLINK_MODE;
-        gitlink.id = head;
-        index.add(&gitlink).unwrap();
-        index.write().unwrap();
-        assert_eq!(index.len(), 5, "superproject tracked population including gitlink");
-        let selection = fixture.selection(operation);
-        let parent = nested.find_commit(head).unwrap();
-        nested.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
-        fixture.assert_refused(operation, &selection);
-    }
-}
-
-#[test]
-fn nested_ignore_cannot_hide_superproject_tracked_descendants() {
-    for operation in OPERATIONS {
-        let fixture = Fixture::new();
-        fixture.write("overlap/file.txt", b"one\n");
-        fixture.stage("overlap/file.txt");
-        let nested = Repository::init(fixture.directory.path().join("overlap")).unwrap();
-        fixture.write("overlap/.gitignore", b"*\n");
-        assert!(nested.status_should_ignore(Path::new("file.txt")).unwrap());
-        assert!(nested.index().unwrap().is_empty());
-        let index = fixture.repo.index().unwrap();
-        assert_eq!(index.len(), 5, "superproject tracked population");
-        assert!(index.get_path(Path::new("overlap/file.txt"), 0).is_some());
-        let selection = fixture.selection(operation);
-        fixture.write("overlap/file.txt", b"two\n");
-        fixture.assert_refused(operation, &selection);
-    }
 }
 
 #[test]

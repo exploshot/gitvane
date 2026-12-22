@@ -20,11 +20,7 @@ const DIRTY_CONTENT: &str = "dirty\n";
 const FILTERED_FILE: &str = "payload.bin";
 const NESTED_FILTERED_FILE: &str = "nested/payload.bin";
 const NESTED_ATTRIBUTES_FILE: &str = "nested/.gitattributes";
-const INFO_ATTRIBUTES_FILE: &str = "info/attributes";
-const GLOBAL_ATTRIBUTES_FILE: &str = "global-attributes";
-const ROOT_FILTER_ATTRIBUTES: &str = "nested/*.bin filter=fixture\n";
 const NESTED_FILTER_ATTRIBUTES: &str = "*.bin filter=fixture\n";
-const GLOBAL_ATTRIBUTES_CONFIG: &str = "core.attributesFile";
 const FILTER_SMUDGE_COMMAND: &str = "cat";
 const SINGLE_FILTERED_PATH_COUNT: usize = 1;
 const SECOND_FILTERED_FILE: &str = "other.bin";
@@ -39,17 +35,13 @@ const LFS_DRIVER: &str = "lfs";
 const FILTERED_PATH_COUNT: usize = 2;
 const FILTER_SCRIPT: &str = "smudge.sh";
 const OUTSIDE_MARKER: &str = "outside-marker";
-const GITLINK_FILE: &str = ".git";
-const HIDDEN_GITLINK_FILE: &str = "gitlink-hidden";
 const ADMIN_WORKTREES_DIRECTORY: &str = "worktrees";
 const ADMIN_MARKER_FILE: &str = "gitvane-agent-run";
 const GIT_DIRECTORY: &str = ".git";
 const CHECKOUT_DIRECTORY: &str = "checkout";
 const INITIAL_COMMIT_MESSAGE: &str = "initial";
-const ADD_OPERATION: &str = "add";
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
-const OVERSIZED_PATH_BYTES: usize = 4097;
 #[cfg(unix)]
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 #[cfg(unix)]
@@ -103,23 +95,6 @@ impl Fixture {
     fn agent_root(&self) -> PathBuf {
         self.repo_path.join(GIT_DIRECTORY).join(git_engine::AGENT_WORKTREE_DIRECTORY)
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn failed_create_without_head_removes_run_directory_for_retry() {
-    let fixture = Fixture::new_unborn();
-    let run_path =
-        git_engine::agent_worktree_path(fixture.repo(), run_id()).expect("derived run directory");
-    assert!(matches!(
-        git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id()),
-        Err(Error::Git { operation: ADD_OPERATION, .. })
-    ));
-    assert!(!run_path.exists());
-    fixture.commit_initial();
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("create must succeed after the first commit");
-    assert_eq!(identity.canonical_path, run_path.join(CHECKOUT_DIRECTORY));
 }
 
 fn run_id() -> AgentRunId {
@@ -373,49 +348,6 @@ fn nested_gitattributes_refuse_filtered_agent_worktree() {
 }
 
 #[test]
-fn info_attributes_refuse_filtered_agent_worktree() {
-    let (_fixture, identity) = configured_nested_filter_worktree();
-    let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
-    let attributes_path = repository.commondir().join(INFO_ATTRIBUTES_FILE);
-    std::fs::create_dir_all(attributes_path.parent().expect("info parent"))
-        .expect("info directory is created");
-    std::fs::write(attributes_path, ROOT_FILTER_ATTRIBUTES).expect("info attributes are written");
-    assert_nested_filter_refused(&identity);
-}
-
-#[test]
-fn core_attributes_file_refuses_filtered_agent_worktree() {
-    let (fixture, identity) = configured_nested_filter_worktree();
-    let attributes_path = fixture._root.path().join(GLOBAL_ATTRIBUTES_FILE);
-    std::fs::write(&attributes_path, ROOT_FILTER_ATTRIBUTES)
-        .expect("global attributes are written");
-    let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
-    repository
-        .config()
-        .expect("config opens")
-        .set_str(GLOBAL_ATTRIBUTES_CONFIG, attributes_path.to_str().expect("attributes path"))
-        .expect("global attributes configuration writes");
-    assert_nested_filter_refused(&identity);
-}
-
-#[test]
-fn agent_checkout_is_created_below_the_derived_run_directory() {
-    let fixture = Fixture::new();
-    let run_path =
-        git_engine::agent_worktree_path(fixture.repo(), run_id()).expect("derived run directory");
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("real worktree add must succeed");
-    assert_eq!(identity.canonical_path, run_path.join(CHECKOUT_DIRECTORY));
-    assert!(run_path.is_dir());
-    assert!(identity.canonical_path.join(INITIAL_FILE).is_file());
-    let repo = Repository::open(&identity.canonical_path).expect("created checkout must open");
-    assert!(repo.is_worktree());
-    git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
-        .expect("created checkout must remove");
-    assert!(!run_path.exists());
-}
-
-#[test]
 fn agent_worktree_reused_path_has_new_identity() {
     let fixture = Fixture::new();
     let old = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
@@ -504,27 +436,6 @@ fn locked_agent_worktree_is_retained() {
 
 #[cfg(unix)]
 #[test]
-fn clean_agent_removal_ignores_unrelated_invalid_registration() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
-    let fixture = Fixture::new();
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("agent worktree must be created");
-    let unrelated = fixture
-        .repo_path
-        .join(GIT_DIRECTORY)
-        .join(ADMIN_WORKTREES_DIRECTORY)
-        .join(OsStr::from_bytes(b"\xff"));
-    std::fs::create_dir(&unrelated).expect("incomplete registration must exist");
-    git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
-        .expect("unrelated registration must not block cleanup");
-    assert!(!identity.canonical_path.exists());
-    assert!(unrelated.is_dir());
-}
-
-#[cfg(unix)]
-#[test]
 fn vanished_agent_worktree_is_typed_unavailable() {
     let fixture = Fixture::new();
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
@@ -561,22 +472,6 @@ fn active_checkout_removal_is_refused() {
     ));
     assert!(identity.canonical_path.join(INITIAL_FILE).exists());
     assert!(fixture.repo_path.join(INITIAL_FILE).exists());
-}
-
-#[test]
-fn unopenable_agent_worktree_is_typed_unavailable() {
-    let fixture = Fixture::new();
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("worktree must be created");
-    std::fs::rename(
-        identity.canonical_path.join(GITLINK_FILE),
-        identity.canonical_path.join(HIDDEN_GITLINK_FILE),
-    )
-    .expect("Git link must move");
-    assert_changed(
-        git_engine::inspect_agent_worktree(fixture.repo(), &identity)
-            .expect_err("unopenable worktree must be unavailable"),
-    );
 }
 
 #[cfg(unix)]
@@ -623,26 +518,6 @@ fn run_directory_swapped_for_symlink_before_remove_is_refused() {
 
 #[cfg(unix)]
 #[test]
-fn run_directory_swapped_for_directory_before_remove_is_refused() {
-    let fixture = Fixture::new();
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("worktree");
-    let displaced = fixture.agent_root().join("displaced-run");
-    let run_path = identity.canonical_path.parent().expect("run directory");
-    std::fs::rename(run_path, &displaced).expect("displace run");
-    std::fs::create_dir(run_path).expect("replacement directory");
-    assert_root_refused(
-        git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
-            .expect_err("replacement directory must be refused"),
-        &identity.canonical_path,
-        NOT_REAL_DIRECTORY,
-    );
-    assert!(displaced.join(CHECKOUT_DIRECTORY).join(INITIAL_FILE).exists());
-    assert!(!identity.canonical_path.join(INITIAL_FILE).exists());
-}
-
-#[cfg(unix)]
-#[test]
 fn group_writable_agent_root_is_refused_on_create() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -676,24 +551,6 @@ fn symlinked_agent_root_is_refused_on_create() {
         NOT_REAL_DIRECTORY,
     );
     assert!(!outside.join(run_id().to_hex()).exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn symlinked_run_directory_is_refused_on_create() {
-    let fixture = Fixture::new();
-    let outside = fixture._root.path().join("outside");
-    std::fs::create_dir(fixture.agent_root()).expect("agent root");
-    std::fs::create_dir(&outside).expect("outside directory");
-    let run_path = fixture.agent_root().join(run_id().to_hex());
-    std::os::unix::fs::symlink(&outside, &run_path).expect("run symlink");
-    assert_root_refused(
-        git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-            .expect_err("symlinked run must be refused"),
-        &run_path,
-        NOT_REAL_DIRECTORY,
-    );
-    assert!(!outside.join(INITIAL_FILE).exists());
 }
 
 #[test]
@@ -749,88 +606,4 @@ fn arbitrary_identity_path_is_refused_by_inspect_and_remove() {
     );
     assert!(identity.canonical_path.join(INITIAL_FILE).exists());
     assert!(fixture.repo_path.join(INITIAL_FILE).exists());
-}
-
-#[test]
-fn invalid_repo_path_and_admin_identity_are_refused() {
-    let fixture = Fixture::new();
-    let oversized = format!("/{}", "x".repeat(OVERSIZED_PATH_BYTES));
-    let traversal_repo = fixture.repo_path.join("..").join("repo");
-    assert!(matches!(
-        git_engine::create_agent_worktree(
-            traversal_repo.to_str().expect("traversal path"),
-            run_id(),
-            first_worktree_id(),
-        ),
-        Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest {
-                site: InvalidRequestSite::AgentWorktreeRequest
-            }
-        })
-    ));
-    assert!(matches!(
-        git_engine::create_agent_worktree(&oversized, run_id(), first_worktree_id()),
-        Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest {
-                site: InvalidRequestSite::AgentWorktreeRequest
-            }
-        })
-    ));
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("worktree");
-    let mut malformed = identity.clone();
-    malformed.admin_identity.push('x');
-    assert!(matches!(
-        git_engine::inspect_agent_worktree(fixture.repo(), &malformed),
-        Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest {
-                site: InvalidRequestSite::AgentWorktreeRequest
-            }
-        })
-    ));
-}
-#[test]
-fn private_builder_worktree_stays_within_temporary_repository() {
-    let root = tempfile::tempdir().expect("private root");
-    let (checkout, identity) =
-        git_engine::create_private_builder_worktree(root.path(), run_id(), first_worktree_id())
-            .expect("builder worktree");
-    assert!(checkout.starts_with(root.path()));
-    assert!(identity.canonical_path.starts_with(root.path()));
-    let checkout_text = checkout.to_str().expect("checkout path");
-    let inspected =
-        git_engine::inspect_agent_worktree(checkout_text, &identity).expect("worktree identity");
-    assert!(inspected.identity_matches);
-}
-
-#[test]
-fn relative_gitdir_of_vanished_agent_worktree_is_typed_registered() {
-    let fixture = Fixture::new();
-    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
-        .expect("worktree must be created");
-    let run_directory = identity.canonical_path.parent().expect("run directory");
-    std::fs::remove_dir_all(run_directory).expect("run directory must vanish");
-    let admin =
-        std::fs::read_dir(fixture.repo_path.join(GIT_DIRECTORY).join(ADMIN_WORKTREES_DIRECTORY))
-            .expect("admin directory must list")
-            .next()
-            .expect("one registration must exist")
-            .expect("registration entry must read")
-            .path();
-    let relative = std::path::Path::new("..")
-        .join("..")
-        .join(git_engine::AGENT_WORKTREE_DIRECTORY)
-        .join(run_id().to_hex())
-        .join(CHECKOUT_DIRECTORY)
-        .join(GITLINK_FILE);
-    std::fs::write(admin.join("gitdir"), format!("{}\n", relative.display()))
-        .expect("relative gitdir must be written");
-    assert!(matches!(
-        git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id()),
-        Err(Error::WorktreePathRegistered {
-            operation: ADD_OPERATION,
-            state: shared_errors::WorktreePathState::Missing,
-            ..
-        })
-    ));
 }

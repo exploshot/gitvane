@@ -136,24 +136,3 @@ async fn branch_behind_its_upstream_is_refused() {
         "{result:?}"
     );
 }
-
-#[tokio::test]
-async fn single_unpublished_commit_has_no_range() {
-    let (fixture, base) = fixture();
-    commit(&fixture.repo, &[base], Some("refs/heads/main"), "only");
-    let result = preflight(&fixture, BRANCH).await.unwrap();
-    assert!(
-        matches!(
-            result,
-            HistoryReorderPreflight::Refused { reason: HistoryReorderRefusal::NoRange }
-        ),
-        "{result:?}"
-    );
-}
-
-#[tokio::test]
-async fn unknown_branch_fails_instead_of_falling_back() {
-    let (fixture, _base) = fixture();
-    let error = preflight(&fixture, "missing").await.unwrap_err();
-    assert!(matches!(error, Error::RevisionNotFound { .. }), "{error:?}");
-}

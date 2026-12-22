@@ -938,7 +938,6 @@ pub struct DaemonReadBinding {
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
-    conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
@@ -1122,7 +1121,6 @@ impl DaemonReadBinding {
             workers: None,
             transport_credentials: None,
             agent_runs: None,
-            conflict_host: None,
             agent_run_host: None,
             preview_mapping_store: None,
             data_dir,
@@ -1145,11 +1143,6 @@ impl DaemonReadBinding {
 
     pub fn with_agent_runs(mut self, services: Arc<RunServices>) -> Self {
         self.agent_runs = Some(services);
-        self
-    }
-
-    pub fn with_conflict_host(mut self, services: Arc<RunServices>, store: Arc<SqlStore>) -> Self {
-        self.conflict_host = Some((services, store));
         self
     }
 
@@ -1433,22 +1426,6 @@ impl DaemonReadBinding {
             .ok_or_else(|| refusal(SESSION_REFUSED))?;
         let workers = lock(&session.workers)?;
         Ok(workers.pending.len())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn cancelled_pending_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
-        let session = lock(&self.sessions)?
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| refusal(SESSION_REFUSED))?;
-        let workers = lock(&session.workers)?;
-        let mut cancelled = 0;
-        for entry in workers.pending.values() {
-            if matches!(&lock(&entry.abort.state)?.phase, LaunchPhase::Cancelled(_)) {
-                cancelled += 1;
-            }
-        }
-        Ok(cancelled)
     }
 
     pub async fn grant_repository(
@@ -3363,14 +3340,12 @@ impl ReadHandler for DaemonReadBinding {
                 let (services, store) = match &self.agent_run_host {
                     Some(host) => host.current()?,
                     None => {
-                        let (services, store) =
-                            self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {
-                                reason: AgentRunError::IsolationUnavailable {
-                                    required: PERSISTENT_CONFLICT_HOST.to_owned(),
-                                    micro_vm_refusal: None,
-                                },
-                            })?;
-                        (Arc::clone(services), Arc::clone(store))
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::IsolationUnavailable {
+                                required: PERSISTENT_CONFLICT_HOST.to_owned(),
+                                micro_vm_refusal: None,
+                            },
+                        });
                     }
                 };
                 let admission = self.scope.admit(grant.admission.local())?;

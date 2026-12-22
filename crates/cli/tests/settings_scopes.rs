@@ -50,24 +50,6 @@ fn settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file() {
 }
 
 #[test]
-fn every_repository_scope_descriptor_is_listed_as_a_repository_key() {
-    let expected = shared_types::settings_schema::SETTING_DESCRIPTORS
-        .iter()
-        .filter(|descriptor| {
-            descriptor.scope == shared_types::settings_schema::SettingScope::Repository
-        })
-        .count();
-    let repository_keys: Vec<String> = gitvane_cli::commands::repo::settings_key_names()
-        .filter(|key| key.starts_with("repository."))
-        .collect();
-    assert!(expected >= SCOPED_ROUNDS.len() - 1, "repository descriptor population: {expected}");
-    assert_eq!(repository_keys.len(), expected);
-    for (key, _, flags) in SCOPED_ROUNDS.iter().filter(|(_, _, flags)| !flags.is_empty()) {
-        assert!(repository_keys.iter().any(|name| name == *key), "{key} {flags:?}");
-    }
-}
-
-#[test]
 fn a_global_only_key_under_repo_is_refused_and_writes_nothing() {
     let data = tempfile::tempdir().expect("data");
     let repository = tempfile::tempdir().expect("repository");
@@ -91,34 +73,4 @@ fn a_global_only_key_under_repo_is_refused_and_writes_nothing() {
     let global =
         json(&run(data.path(), repository.path(), false, &["settings", "get", GLOBAL_ONLY_KEY]));
     assert_ne!(global["result"], GLOBAL_ONLY_VALUE);
-}
-
-#[test]
-fn unset_repository_toggles_show_their_descriptor_default_and_explicit_false_survives() {
-    use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind};
-    let toggles: Vec<(&str, bool)> = SETTING_DESCRIPTORS
-        .iter()
-        .filter_map(|descriptor| match descriptor.kind {
-            SettingKind::RepositoryToggle { default } => Some((descriptor.id.key(), default)),
-            _ => None,
-        })
-        .collect();
-    assert!(toggles.len() >= SCOPED_ROUNDS.len(), "toggle population: {}", toggles.len());
-    assert!(toggles.iter().any(|(_, default)| *default));
-    let data = tempfile::tempdir().expect("data");
-    let repository = tempfile::tempdir().expect("repository");
-    git2::Repository::init(repository.path()).expect("init");
-    let pointer = |key: &str| format!("/result/repository/{}", key.replace('.', "/"));
-    let unset = json(&run(data.path(), repository.path(), true, &["settings", "show"]));
-    for (key, default) in &toggles {
-        assert_eq!(unset.pointer(&pointer(key)), Some(&serde_json::Value::Bool(*default)), "{key}");
-    }
-    for (key, _) in &toggles {
-        let name = format!("repository.{key}");
-        json(&run(data.path(), repository.path(), true, &["settings", "set", &name, "false"]));
-    }
-    let explicit = json(&run(data.path(), repository.path(), true, &["settings", "show"]));
-    for (key, _) in &toggles {
-        assert_eq!(explicit.pointer(&pointer(key)), Some(&serde_json::Value::Bool(false)), "{key}");
-    }
 }

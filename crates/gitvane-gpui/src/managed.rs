@@ -14,7 +14,6 @@ use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
-use providers::transport::HttpTransport;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::gitvane_account::GitVaneAccountStatus;
@@ -56,9 +55,6 @@ pub type AgentStatusLoader =
 
 pub type SnapshotUsageLoader =
     Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<PullRequestSnapshotUsage> + Send + Sync>;
-
-pub type ConnectTransportLoader =
-    Arc<dyn Fn(&ProviderConnectRequest) -> Result<Arc<dyn HttpTransport>> + Send + Sync>;
 
 fn core_agent_status(
     store: Arc<SqlStore>,
@@ -178,7 +174,6 @@ pub struct ManagedBackend {
     cache: Option<Arc<StoreHandle>>,
     agent_status_loader: AgentStatusLoader,
     snapshot_usage_loader: SnapshotUsageLoader,
-    connect_transport: ConnectTransportLoader,
     sign_in: Option<Arc<SignInRegistry>>,
     gitvane_account: std::result::Result<Arc<GitVaneAccountService>, String>,
     logins: Arc<LoginBook>,
@@ -250,7 +245,6 @@ impl ManagedBackend {
             logins: Arc::default(),
             agent_status_loader: Arc::new(core_agent_status),
             snapshot_usage_loader: Arc::new(core_snapshot_usage),
-            connect_transport: Arc::new(provider_accounts::connect_transport),
         }
     }
 
@@ -279,11 +273,6 @@ impl ManagedBackend {
 
     pub fn with_snapshot_usage_loader(mut self, loader: SnapshotUsageLoader) -> Self {
         self.snapshot_usage_loader = loader;
-        self
-    }
-
-    pub fn with_connect_transport(mut self, loader: ConnectTransportLoader) -> Self {
-        self.connect_transport = loader;
         self
     }
 
@@ -433,9 +422,8 @@ impl ManagedBackend {
 
     pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
         let provider = Arc::clone(&self.provider);
-        let loader = Arc::clone(&self.connect_transport);
         run_on(&self.handle, async move {
-            let transport = loader(&request)?;
+            let transport = provider_accounts::connect_transport(&request)?;
             provider.connect_with_transport(request, transport).await.map(|_| ())
         })
     }
@@ -815,13 +803,13 @@ impl ManagedBackend {
                     crate::preview_host::fetch_guest_layer(&data_dir, &name).await.map(|()| None)
                 }
                 ManagedCommand::RemoveGuestLayer(name) => {
-                    guest_layers::remove(&data_dir, Some(name), None).await.map(|_| None)
+                    guest_layers::remove(&data_dir, Some(name)).await.map(|_| None)
                 }
                 ManagedCommand::RemoveAllGuestLayers => {
-                    guest_layers::remove(&data_dir, None, None).await.map(|_| None)
+                    guest_layers::remove(&data_dir, None).await.map(|_| None)
                 }
                 ManagedCommand::PruneGuestLayers => {
-                    guest_layers::prune(&data_dir, None).await.map(|_| None)
+                    guest_layers::prune(&data_dir).await.map(|_| None)
                 }
                 ManagedCommand::RefreshGuestLayers => {
                     guest_layers::status(&data_dir).await.map(|_| None)

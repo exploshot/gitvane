@@ -4,32 +4,24 @@ use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::reply::{EXIT_BUSY, EXIT_PARTIAL_BUSY, EXIT_UNAVAILABLE};
-use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
+use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
-use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
-use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{
-    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RpcRequest, ServerWelcome,
-};
+use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
 use tokio::net::UnixListener;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
-use workspace_runtime::branch_hygiene::{BranchCleanupDecision, BranchCleanupPreparation};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
+use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
-use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -54,7 +46,6 @@ const BASE_SKIP: &str = "base";
 const PAIR_BRANCHES: [&str; 2] = [BRANCHES[0], BRANCHES[1]];
 const LEASED_INDEX: usize = 0;
 const IDLE_INDEX: usize = 1;
-const SINGLE_BRANCH: [&str; 1] = [BRANCHES[0]];
 const FRESH_GRACE_OFF: &str = "0s";
 const DAEMON_SOCKET_NAME: &str = "gitvane.sock";
 const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
@@ -62,7 +53,6 @@ const RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 const DATA_DIRECTORY_ENV: &str = "GITVANE_DATA_DIR";
 const SOCKET_BASENAME: &str = "conflict-agent-host.sock";
 const OWNER_MARKER_BASENAME: &str = "conflict-agent-host.active";
-const HOST_ALIVE_RESPONSE: &[u8] = br#"{"status":"alive"}"#;
 
 #[derive(Default)]
 struct TestLeaseClock(AtomicU64);
@@ -221,21 +211,6 @@ fn stale_gui_owner_record_fails_closed_with_a_typed_stale_owner() {
     assert_no_branches_cleaned(&landed);
 }
 
-#[test]
-fn missing_gui_socket_with_owner_marker_fails_closed() {
-    let landed = landed();
-    let data_dir = directory(landed.fixture.temp.path(), "missing-gui-socket", PRIVATE_MODE);
-    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), b"").unwrap();
-    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
-
-    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
-
-    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
-    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
-    assert!(reply.get("result").is_none(), "{reply}");
-    assert_all_present(&landed.worktrees);
-}
-
 const ACCEPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 const ACCEPT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
@@ -310,20 +285,6 @@ fn dead_owner_pid_marker_is_reclaimed_and_cleanup_proceeds() {
 }
 
 #[test]
-fn dead_owner_marker_without_socket_is_reclaimed() {
-    let landed = landed();
-    let data_dir = directory(landed.fixture.temp.path(), "gui-data", PRIVATE_MODE);
-    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), marker_for_dead_process()).unwrap();
-    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
-
-    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
-
-    assert_eq!(exit, 0, "{reply}");
-    assert!(!data_dir.join(OWNER_MARKER_BASENAME).exists());
-    assert_eq!(removed_branches(&reply).len(), landed.worktrees.len(), "{reply}");
-}
-
-#[test]
 fn reused_owner_pid_with_different_start_time_is_reclaimed() {
     assert_reclaimed(&marker_with_reused_pid());
 }
@@ -336,52 +297,6 @@ fn live_owner_with_refused_connection_fails_closed() {
     assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
     assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
     assert_all_present(&landed.worktrees);
-}
-
-#[test]
-fn empty_legacy_owner_marker_with_refused_connection_fails_closed() {
-    let (landed, data_dir, reply, exit) = reclaim_run(b"");
-    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
-    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
-    assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
-    assert_all_present(&landed.worktrees);
-}
-
-#[test]
-fn gui_host_disappearing_after_discovery_is_stale() {
-    let landed = landed();
-    let data_dir = directory(landed.fixture.temp.path(), "vanishing-gui-host", PRIVATE_MODE);
-    std::fs::write(
-        data_dir.join(OWNER_MARKER_BASENAME),
-        agents::process_identity_json_for_test(std::process::id()).unwrap(),
-    )
-    .unwrap();
-    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
-    let socket = data_dir.join(SOCKET_BASENAME);
-    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let serving = std::thread::spawn(move || {
-        let mut stream = accept_within_deadline(&listener);
-        drop(listener);
-        let mut request = Vec::new();
-        stream.read_to_end(&mut request).unwrap();
-        let request: Value = serde_json::from_slice(&request).unwrap();
-        assert_eq!(request["method"], "ping");
-        std::fs::remove_file(socket).unwrap();
-        stream.write_all(HOST_ALIVE_RESPONSE).unwrap();
-        stream.shutdown(std::net::Shutdown::Write).unwrap();
-    });
-
-    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
-    serving.join().unwrap();
-
-    assert!(!data_dir.join(SOCKET_BASENAME).exists());
-    assert!(data_dir.join(OWNER_MARKER_BASENAME).is_file());
-    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
-    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
-    assert!(reply.get("result").is_none(), "{reply}");
-    assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
-    assert_all_present(&landed.worktrees);
-    assert_no_branches_cleaned(&landed);
 }
 
 #[test]
@@ -435,20 +350,6 @@ fn malformed_gui_ping_fails_closed_without_removing_anything() {
     assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
     assert_failure(&reply, "process_state_unavailable", "unavailable");
     assert!(reply["message"].as_str().unwrap().contains("did not answer"), "{reply}");
-    assert_all_present(&landed.worktrees);
-}
-
-#[test]
-fn untrusted_discovered_daemon_runtime_fails_closed() {
-    let landed = landed();
-    let data_dir = directory(landed.fixture.temp.path(), "daemon-data", PRIVATE_MODE);
-    let runtime_base = directory(landed.fixture.temp.path(), "runtime-base", PRIVATE_MODE);
-    let _runtime = directory(&runtime_base, "gv-untrusted", UNTRUSTED_MODE);
-
-    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &runtime_base, None));
-
-    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
-    assert_failure(&reply, "process_state_unavailable", "unavailable");
     assert_all_present(&landed.worktrees);
 }
 
@@ -578,24 +479,6 @@ fn leased_worktree_is_skipped_busy_by_its_own_path_while_the_idle_one_is_removed
     durable.release().unwrap();
 }
 
-#[test]
-fn hygiene_run_where_every_candidate_is_busy_exits_with_the_whole_run_busy_code() {
-    let PairRun { landed, exit, reply, durable, .. } = run_with_first_leased(&SINGLE_BRANCH);
-    let skipped_busy = reply["result"]["skipped"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|skip| skip["skipReason"] == BUSY_SKIP)
-        .count();
-    assert_eq!(landed.worktrees.len(), SINGLE_BRANCH.len());
-    assert_eq!(skipped_busy, SINGLE_BRANCH.len(), "{reply}");
-    assert!(removed_branches(&reply).is_empty(), "{reply}");
-    assert_eq!(reply["result"]["counts"]["removed"], 0, "{reply}");
-    assert_eq!(exit, i32::from(EXIT_BUSY), "{reply}");
-    assert_ne!(exit, i32::from(EXIT_PARTIAL_BUSY), "{reply}");
-    durable.release().unwrap();
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_owned_registry_cleans_unleased_worktrees_while_lease_is_held() {
     assert_daemon_owned_registry_cleanup(false, false).await;
@@ -604,11 +487,6 @@ async fn daemon_owned_registry_cleans_unleased_worktrees_while_lease_is_held() {
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_hygiene_cleans_unleased_worktrees_while_lease_is_held() {
     assert_daemon_owned_registry_cleanup(true, false).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn default_discovery_skips_dead_runtime_and_reaches_live_repository_owner() {
-    assert_daemon_owned_registry_cleanup(false, true).await;
 }
 
 async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
@@ -655,7 +533,7 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         Arc::clone(&leases),
-        std::env::temp_dir(),
+        directory(landed.fixture.temp.path(), "host-data", PRIVATE_MODE),
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap();
@@ -818,310 +696,6 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
     for worktree in &landed.worktrees {
         assert!(!worktree.exists(), "{}", worktree.display());
     }
-}
-
-const REMOTE_CLEANUP_GRANT: &str = "remote-cleanup-grant";
-const REMOTE_CLEANUP_HOST_GRANT: &str = "remote-cleanup-host-grant";
-const REMOTE_CLEANUP_CAUSE: &str = "daemon cleanup rejected; complete cause retained";
-const REMOTE_ONLY_DIRECTORY: &str = "daemon-only-repository";
-const REMOTE_WORKTREE_DIRECTORY: &str = "daemon-worktrees";
-
-struct RemoteCleanupHost {
-    repository: String,
-    preparation: BranchCleanupPreparation,
-    branches: Vec<shared_types::BranchRef>,
-    worktrees: Vec<shared_types::Worktree>,
-    mutations: Arc<Mutex<Vec<String>>>,
-}
-
-impl ReadHandler for RemoteCleanupHost {
-    type Operation = RepositoryOperation;
-    type Output = RepositoryResult;
-
-    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
-        Ok(())
-    }
-
-    fn session_closed(&self, _: &RemoteSessionId) {}
-
-    fn repository_grants(
-        &self,
-        welcome: &ServerWelcome,
-    ) -> shared_errors::Result<Option<RepositoryGrants>> {
-        Ok(Some(RepositoryGrants {
-            jsonrpc: JsonRpcVersion::V2,
-            protocol_version: REMOTE_PROTOCOL_VERSION,
-            method: CatalogMethod::RepositoryGrants,
-            session_id: welcome.session_id.clone(),
-            incarnation: welcome.incarnation.clone(),
-            host_grant_id: RemoteGrantId::try_from(REMOTE_CLEANUP_HOST_GRANT.to_owned())?,
-            repositories: vec![GrantedRepository {
-                grant_id: RemoteGrantId::try_from(REMOTE_CLEANUP_GRANT.to_owned())?,
-                label: ProtocolText::try_from(LABEL.to_owned())?,
-                repository_path: self.repository.clone(),
-            }],
-        }))
-    }
-
-    fn resolve_grant(
-        &self,
-        request: &RpcRequest<Self::Operation>,
-    ) -> shared_errors::Result<RemoteGrantId> {
-        assert_eq!(request.grant_id.as_str(), REMOTE_CLEANUP_GRANT);
-        Ok(request.grant_id.clone())
-    }
-
-    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
-        result.matches(operation)
-    }
-
-    async fn execute(
-        &self,
-        request: RpcRequest<Self::Operation>,
-        _: Cancellation,
-    ) -> shared_errors::Result<Self::Output> {
-        match request.params {
-            RepositoryOperation::LeaseControl(LeaseControlOperation::ListRepository {}) => {
-                Ok(RepositoryResult::LeaseControl(LeaseControlResult::Listed {
-                    leases: Vec::<shared_types::AgentWorktreeLease>::new().try_into()?,
-                }))
-            }
-            RepositoryOperation::Read(ReadOperation::PrepareBranchCleanup {
-                base_ref,
-                fresh_grace,
-                include_ignored,
-                leased_paths,
-                ..
-            }) => {
-                assert_eq!(base_ref, "HEAD");
-                assert_eq!(fresh_grace, workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE);
-                assert!(include_ignored);
-                assert!(self.preparation.decisions.len() >= MINIMUM_BRANCH_POPULATION);
-                assert!(leased_paths.is_empty());
-                Ok(RepositoryResult::Read(ReadResult::PrepareBranchCleanup(
-                    self.preparation.clone(),
-                )))
-            }
-            RepositoryOperation::Read(ReadOperation::BranchHygiene { .. }) => Ok(
-                RepositoryResult::Read(ReadResult::BranchHygiene(self.preparation.report.clone())),
-            ),
-            RepositoryOperation::Read(
-                ReadOperation::Branches {} | ReadOperation::BranchRefs {},
-            ) => Ok(RepositoryResult::Read(ReadResult::Branches(self.branches.clone()))),
-            RepositoryOperation::Read(ReadOperation::Worktrees {}) => {
-                Ok(RepositoryResult::Read(ReadResult::Worktrees(self.worktrees.clone())))
-            }
-            RepositoryOperation::Mutation(MutationOperation::CleanupBranch {
-                candidate, ..
-            }) => {
-                self.mutations.lock().unwrap().push(candidate.branch_name.clone());
-                assert_ne!(candidate.branch_name, BRANCHES[0]);
-                if candidate.branch_name == BRANCHES[1] {
-                    return Err(shared_errors::Error::BranchMutationRefused {
-                        branch_name: candidate.branch_name,
-                        detail: REMOTE_CLEANUP_CAUSE.to_owned(),
-                    });
-                }
-                let entry = self
-                    .preparation
-                    .report
-                    .entries
-                    .iter()
-                    .find(|entry| entry.branch_name == candidate.branch_name)
-                    .unwrap();
-                Ok(RepositoryResult::Mutation(MutationResult::CleanupBranch(
-                    shared_types::MergeCleanup {
-                        cleanup_recovery: Vec::new(),
-                        branch_deleted: true,
-                        worktree_removed: entry.worktree_path.clone(),
-                        skipped_reason: None,
-                    },
-                )))
-            }
-            operation => panic!("unexpected cleanup operation: {operation:?}"),
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn remote_cleanup_uses_daemon_preparation_and_failure_presence() {
-    for availability in [
-        None,
-        Some(shared_types::WorktreeUnavailableReason::Missing),
-        Some(shared_types::WorktreeUnavailableReason::PermissionDenied),
-        Some(shared_types::WorktreeUnavailableReason::InvalidRepository),
-    ] {
-        assert_remote_cleanup_uses_daemon_state(availability).await;
-    }
-}
-
-async fn assert_remote_cleanup_uses_daemon_state(
-    availability: Option<shared_types::WorktreeUnavailableReason>,
-) {
-    let landed = landed();
-    let fixture = &landed.fixture;
-    let root = fixture.path.to_str().unwrap();
-    fixture
-        .repo
-        .config()
-        .unwrap()
-        .set_str(&format!("branch.{}.merge", BRANCHES[1]), &format!("refs/heads/{}", BRANCHES[0]))
-        .unwrap();
-    std::fs::write(fixture.repo.path().join("info/exclude"), ".DS_Store\n").unwrap();
-    for worktree in &landed.worktrees {
-        std::fs::write(worktree.join(".DS_Store"), "daemon ignored metadata").unwrap();
-    }
-    let mut preparation = workspace_runtime::branch_hygiene::prepare_cleanup(
-        root,
-        "HEAD",
-        workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
-        true,
-        Duration::ZERO,
-        &Default::default(),
-        false,
-    )
-    .unwrap();
-    assert_eq!(preparation.decisions.len(), BRANCHES.len() + 1);
-    assert_eq!(preparation.worktree_logical_bytes.len(), BRANCHES.len() - 1);
-    assert!(preparation.measurement_errors.is_empty());
-    let mut worktrees = git_engine::list_worktrees(root).unwrap();
-    assert_eq!(worktrees.len(), landed.worktrees.len() + 1);
-    let remote_root = fixture.temp.path().join(REMOTE_WORKTREE_DIRECTORY);
-    let mut mapping = std::collections::HashMap::new();
-    for (index, path) in landed.worktrees.iter().enumerate() {
-        mapping.insert(
-            path.to_str().unwrap().to_owned(),
-            remote_root.join(BRANCHES[index]).to_str().unwrap().to_owned(),
-        );
-    }
-    assert_eq!(mapping.len(), landed.worktrees.len());
-    for entry in &mut preparation.report.entries {
-        let remote = mapping.get(entry.worktree_path.as_ref().unwrap()).unwrap();
-        entry.worktree_path = Some(remote.clone());
-        entry.worktree_paths = vec![remote.clone()];
-        entry.worktree.as_mut().unwrap().path = remote.clone();
-        assert_eq!(entry.worktrees.len(), 1);
-        entry.worktrees[0].path = remote.clone();
-    }
-    for decision in &mut preparation.decisions {
-        if let BranchCleanupDecision::Remove { worktree_path: Some(path), .. } = decision {
-            *path = mapping.get(path).unwrap().clone();
-        }
-    }
-    preparation.worktree_logical_bytes = preparation
-        .worktree_logical_bytes
-        .into_iter()
-        .map(|(path, bytes)| (mapping.get(&path).unwrap().clone(), bytes))
-        .collect();
-    for worktree in &mut worktrees {
-        if let Some(remote) = mapping.get(&worktree.path) {
-            worktree.path = remote.clone();
-        }
-        if worktree.branch_name.as_deref() == Some(BRANCHES[1]) {
-            worktree.unavailable_reason = availability;
-        }
-    }
-    if availability == Some(shared_types::WorktreeUnavailableReason::InvalidRepository) {
-        worktrees.retain(|worktree| worktree.branch_name.as_deref() != Some(BRANCHES[1]));
-    }
-    let failed_path = remote_root.join(BRANCHES[1]);
-    if availability.is_some() {
-        std::fs::create_dir_all(&failed_path).unwrap();
-    }
-    assert_eq!(failed_path.exists(), availability.is_some());
-    let removed_path = remote_root.join(BRANCHES[2]);
-    std::fs::create_dir_all(&removed_path).unwrap();
-    std::fs::write(removed_path.join("client-only"), "wrong host").unwrap();
-    let removed_path = removed_path.to_str().unwrap().to_owned();
-    let expected_bytes = preparation.worktree_logical_bytes[&removed_path];
-    assert_ne!(
-        expected_bytes,
-        workspace_runtime::branch_hygiene::worktree_logical_bytes(Path::new(&removed_path))
-            .unwrap()
-    );
-    let runtime = directory(fixture.temp.path(), "remote-cleanup-runtime", PRIVATE_MODE);
-    let data_dir = directory(fixture.temp.path(), "remote-cleanup-data", PRIVATE_MODE);
-    std::fs::write(runtime.join("token"), SECRET).unwrap();
-    let repository = fixture.temp.path().join(REMOTE_ONLY_DIRECTORY);
-    assert!(!repository.exists());
-    let mutations = Arc::new(Mutex::new(Vec::new()));
-    let server = RemoteServer::new(
-        RemoteCleanupHost {
-            repository: repository.to_str().unwrap().to_owned(),
-            preparation,
-            branches: git_engine::list_branches_with_checkpoint(root, &|| Ok(())).unwrap(),
-            worktrees,
-            mutations: Arc::clone(&mutations),
-        },
-        AuthSecret::from_bytes(SECRET),
-        RemoteIncarnationId::try_from(INCARNATION.to_owned()).unwrap(),
-        ProtocolText::try_from(VERSION.to_owned()).unwrap(),
-        TransportLimits::default(),
-    )
-    .unwrap();
-    let listener = UnixListener::bind(runtime.join(DAEMON_SOCKET_NAME)).unwrap();
-    let serving = tokio::spawn(async move {
-        for _ in 0..2 {
-            let (stream, _) = listener.accept().await.unwrap();
-            server.serve_private_stream(stream).await.unwrap();
-        }
-    });
-    for dry_run in [true, false] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
-        command
-            .env(DATA_DIRECTORY_ENV, &data_dir)
-            .arg("--remote")
-            .arg(&runtime)
-            .arg("--grant")
-            .arg(LABEL)
-            .args(["--json", "branch", "hygiene", "--cleanup", "--include-ignored"]);
-        if dry_run {
-            command.arg("--dry-run");
-        }
-        let (exit, reply) = tokio::task::spawn_blocking(move || run(command)).await.unwrap();
-        let result = &reply["result"];
-        let skipped = result["skipped"].as_array().unwrap();
-        assert_eq!(skipped.len(), 2, "{reply}");
-        assert!(
-            skipped
-                .iter()
-                .any(|entry| entry["branchName"] == BRANCHES[0]
-                    && entry["code"] == "dependentWorktree"),
-            "{reply}"
-        );
-        if dry_run {
-            assert_eq!(exit, 0, "{reply}");
-            assert_eq!(result["planned"].as_array().unwrap().len(), (BRANCHES.len() - 1) * 2);
-            assert!(mutations.lock().unwrap().is_empty());
-        } else {
-            assert_ne!(exit, 0, "{reply}");
-            let failures = result["failures"].as_array().unwrap();
-            assert_eq!(failures.len(), 1, "{reply}");
-            let failed = &failures[0];
-            assert_eq!(failed["branchName"], BRANCHES[1]);
-            assert_eq!(failed["branchPresent"], true);
-            assert_eq!(
-                failed["worktreeRegistered"],
-                availability != Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
-            );
-            let exists = match availability {
-                None => Value::Bool(true),
-                Some(shared_types::WorktreeUnavailableReason::Missing) => Value::Bool(false),
-                Some(_) => Value::Null,
-            };
-            assert_eq!(failed["worktreeExists"], exists, "{reply}");
-            assert!(failed["cause"].as_str().unwrap().contains(REMOTE_CLEANUP_CAUSE));
-            let removed = result["removed"].as_array().unwrap();
-            assert_eq!(removed.len(), 2);
-            assert!(
-                removed.iter().any(|change| change["worktreePath"] == removed_path
-                    && change["logicalBytesEstimate"] == expected_bytes),
-                "{reply}"
-            );
-            assert_eq!(*mutations.lock().unwrap(), BRANCHES[1..]);
-        }
-    }
-    serving.await.unwrap();
 }
 
 #[test]

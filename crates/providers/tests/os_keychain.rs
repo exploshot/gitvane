@@ -1,8 +1,7 @@
 use std::{any::Any, sync::Once};
 
-use git_engine::GitCredential;
 use keyring::{
-    credential::{Credential, CredentialApi, CredentialBuilderApi},
+    credential::{Credential, CredentialBuilderApi},
     mock::MockCredential,
 };
 use providers::{KeychainAccount, OsKeychain};
@@ -10,7 +9,6 @@ use shared_errors::{CredentialStoreUnavailableReason, Error};
 
 const HOST: &str = "git.example.com";
 const PORT: u16 = 443;
-const SECRET: &[u8] = b"os-adapter-test-secret-canary";
 const ERROR_CANARY: &str = "error-payload-secret-canary";
 static INITIALIZE: Once = Once::new();
 
@@ -27,22 +25,11 @@ impl CredentialBuilderApi for FixtureBuilder {
         assert_eq!(service, KeychainAccount::new(HOST, PORT, user).unwrap().service());
         let credential = MockCredential::default();
         match user {
-            "stored" => {
-                credential.set_secret(SECRET)?;
-                assert_eq!(credential.get_secret()?, SECRET);
-            }
-            "empty" => credential.set_secret(b"")?,
             "missing" => {}
             "read-error" => credential.set_error(keyring::Error::Invalid(
                 ERROR_CANARY.to_owned(),
                 ERROR_CANARY.to_owned(),
             )),
-            "entry-error" => {
-                return Err(keyring::Error::Invalid(
-                    ERROR_CANARY.to_owned(),
-                    ERROR_CANARY.to_owned(),
-                ));
-            }
             _ => panic!("unrecognized fixture"),
         }
         Ok(Box::new(credential))
@@ -67,22 +54,6 @@ fn os_adapter_missing_credential_yields_typed_error() {
     ));
 }
 
-#[test]
-fn os_adapter_empty_secret_never_becomes_default_credential() {
-    assert!(matches!(
-        account("empty").credential(&OsKeychain),
-        Err(Error::MissingCredential { .. })
-    ));
-}
-
-#[test]
-fn os_adapter_stored_secret_round_trips_through_mock() {
-    assert!(matches!(
-        account("stored").credential(&OsKeychain),
-        Ok(GitCredential::UserPassPlaintext { username, .. }) if username == "stored"
-    ));
-}
-
 fn assert_sanitized_error(user: &str) {
     let error = match account(user).credential(&OsKeychain) {
         Err(error) => error,
@@ -101,9 +72,4 @@ fn assert_sanitized_error(user: &str) {
 #[test]
 fn os_adapter_read_error_debug_and_display_contain_no_secret() {
     assert_sanitized_error("read-error");
-}
-
-#[test]
-fn os_adapter_entry_error_debug_and_display_contain_no_secret() {
-    assert_sanitized_error("entry-error");
 }

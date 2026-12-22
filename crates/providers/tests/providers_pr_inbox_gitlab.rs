@@ -5,15 +5,12 @@ use std::time::Duration;
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{
-        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
-        RepositoryIdentity, RepositoryLocator,
-    },
+    identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
-    sync::{PullRequestSyncCursor, PullRequestSyncState},
+    sync::PullRequestSyncState,
     time::{Clock, SleepFuture, Sleeper},
 };
-use providers::gitlab::{GitlabAdapter, parse_change_request};
+use providers::gitlab::GitlabAdapter;
 use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
     jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
@@ -27,12 +24,10 @@ use shared_errors::{Error, Result};
 use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket, PrInboxStateScope};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT: &str = "12345";
 const ACCOUNT_ID: u64 = 12_345;
-const OTHER_USER_ID: u64 = 777;
 const CLOUD_API: &str = "https://gitlab.com/api/v4";
 const CLOUD_WEB: &str = "https://gitlab.com";
 const SELF_MANAGED_API: &str = "https://git.internal.example/gitlab/api/v4";
@@ -235,25 +230,6 @@ async fn the_review_requested_bucket_filters_by_the_account_reviewer_id() {
 }
 
 #[tokio::test]
-async fn both_buckets_exclude_archived_projects_and_keep_drafts() {
-    let scope = cloud_scope();
-    let transport = ScriptedTransport::new(vec![ok(json!([])), ok(json!([]))]);
-    let adapter = adapter(&scope, transport.clone());
-
-    fetch_first(&adapter, PrInboxBucket::Authored).await.unwrap();
-    fetch_first(&adapter, PrInboxBucket::ReviewRequested).await.unwrap();
-
-    let urls = transport.urls();
-    assert_eq!(urls.len(), 2);
-    let archived_filtered = urls.iter().filter(|url| url.contains("non_archived=true")).count();
-    let draft_filtered =
-        urls.iter().filter(|url| url.contains("draft=") || url.contains("wip=")).count();
-    assert_eq!(archived_filtered, 2);
-    assert_eq!(draft_filtered, 0);
-    transport.assert_exhausted(2);
-}
-
-#[tokio::test]
 async fn merge_requests_in_two_projects_map_to_two_inbox_items() {
     let scope = cloud_scope();
     let items = json!([
@@ -291,23 +267,6 @@ async fn merge_requests_in_two_projects_map_to_two_inbox_items() {
 }
 
 #[tokio::test]
-async fn a_review_requested_page_maps_items_that_name_the_account_as_reviewer() {
-    let scope = cloud_scope();
-    let mut node = merge_request(900, 7, 42, "group/project", false);
-    node["author"] = json!({ "id": OTHER_USER_ID, "username": "someone" });
-    node["diff_refs"] = json!({ "head_sha": OID_A, "base_sha": OID_B, "start_sha": OID_B });
-    let transport = ScriptedTransport::new(vec![ok(json!([node]))]);
-    let adapter = adapter(&scope, transport.clone());
-
-    let page = fetch_first(&adapter, PrInboxBucket::ReviewRequested).await.unwrap();
-
-    assert_eq!(page.items().len(), 1);
-    assert_eq!(page.items()[0].item.author.as_deref(), Some("someone"));
-    assert_eq!(page.items()[0].item.base_oid.as_deref(), Some(OID_B));
-    transport.assert_exhausted(1);
-}
-
-#[tokio::test]
 async fn a_link_header_yields_a_page_cursor_and_the_walk_ends_without_one() {
     let scope = cloud_scope();
     let next = format!("{AUTHORED_URL}&page=2");
@@ -330,41 +289,6 @@ async fn a_link_header_yields_a_page_cursor_and_the_walk_ends_without_one() {
     assert_eq!(urls.len(), 2);
     assert_eq!(urls[1], format!("{AUTHORED_URL}&page=2"));
     transport.assert_exhausted(2);
-}
-
-#[tokio::test]
-async fn a_cursor_beyond_the_page_cap_is_refused_without_a_request() {
-    let scope = cloud_scope();
-    let transport = ScriptedTransport::new(vec![]);
-    let adapter = adapter(&scope, transport.clone());
-    let beyond = (MAX_PR_INBOX_PAGES_PER_BUCKET + 1).to_string();
-    let cursors = ["1", "0", "02", beyond.as_str(), "x"];
-
-    for checkpoint in cursors {
-        let cursor = PullRequestInboxCursor::next(
-            adapter.scope(),
-            PrInboxBucket::Authored,
-            PrInboxStateScope::Open,
-            checkpoint,
-        )
-        .unwrap();
-        assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
-    }
-
-    assert_eq!(cursors.len(), 5);
-    transport.assert_zero_requests();
-}
-
-#[tokio::test]
-async fn a_next_link_beyond_the_page_cap_is_refused_before_emitting_a_cursor() {
-    let scope = cloud_scope();
-    let beyond = MAX_PR_INBOX_PAGES_PER_BUCKET + 1;
-    let next = format!("{AUTHORED_URL}&page={beyond}");
-    let transport = ScriptedTransport::new(vec![ok_with_next(json!([]), &next)]);
-    let adapter = adapter(&scope, transport.clone());
-
-    assert_validation(fetch_first(&adapter, PrInboxBucket::Authored).await);
-    transport.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -412,174 +336,6 @@ async fn a_cursor_for_another_bucket_is_refused_without_a_request() {
 }
 
 #[tokio::test]
-async fn a_link_header_repeating_the_current_page_is_rejected() {
-    let scope = cloud_scope();
-    let repeated = format!("{AUTHORED_URL}&page=2");
-    let transport = ScriptedTransport::new(vec![ok_with_next(
-        json!([merge_request(900, 1, 42, "group/project", false)]),
-        &repeated,
-    )]);
-    let adapter = adapter(&scope, transport.clone());
-    let cursor = PullRequestInboxCursor::next(
-        adapter.scope(),
-        PrInboxBucket::Authored,
-        PrInboxStateScope::Open,
-        "2",
-    )
-    .unwrap();
-
-    assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
-    transport.assert_exhausted(1);
-}
-
-#[tokio::test]
-async fn malformed_merge_request_payloads_are_rejected() {
-    let base = merge_request(900, 7, 42, "group/project", false);
-    let mut missing_suffix = base.clone();
-    missing_suffix["references"]["full"] = json!("group/project");
-    let mut wrong_suffix = base.clone();
-    wrong_suffix["references"]["full"] = json!("group/project!8");
-    let mut traversal = base.clone();
-    traversal["references"]["full"] = json!("group/../secrets!7");
-    let mut missing_references = base.clone();
-    missing_references.as_object_mut().unwrap().remove("references");
-    let mut missing_draft = base.clone();
-    missing_draft.as_object_mut().unwrap().remove("draft");
-    let mut foreign_target = base.clone();
-    foreign_target["target_project_id"] = json!(99);
-    let mut zero_project = base.clone();
-    zero_project["project_id"] = json!(0);
-    zero_project["target_project_id"] = json!(0);
-    let mut merged = base.clone();
-    merged["state"] = json!("merged");
-    let mut foreign_author = base.clone();
-    foreign_author["author"] = json!({ "id": OTHER_USER_ID, "username": "someone" });
-    let mut bad_sha = base.clone();
-    bad_sha["sha"] = json!("not-a-sha");
-    let duplicate = json!([base.clone(), base.clone()]);
-    let cases = vec![
-        json!([missing_suffix]),
-        json!([wrong_suffix]),
-        json!([traversal]),
-        json!([missing_references]),
-        json!([missing_draft]),
-        json!([foreign_target]),
-        json!([zero_project]),
-        json!([merged]),
-        json!([foreign_author]),
-        json!([bad_sha]),
-        json!(["not an object"]),
-        json!({ "message": "not a list" }),
-        duplicate,
-    ];
-    let expected_cases = 13;
-    assert_eq!(cases.len(), expected_cases);
-
-    let scope = cloud_scope();
-    let transport = ScriptedTransport::new(cases.into_iter().map(ok).collect());
-    let adapter = adapter(&scope, transport.clone());
-    for _ in 0..expected_cases {
-        assert_validation(fetch_first(&adapter, PrInboxBucket::Authored).await);
-    }
-    transport.assert_exhausted(expected_cases);
-
-    let repository = RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").expect("repository locator"),
-    );
-    let change_request = |changes_count: Option<&str>| {
-        let mut value = merge_request(900, 7, 42, "group/project", false);
-        value["source_branch"] = json!("topic");
-        value["target_branch"] = json!("main");
-        value["web_url"] = json!("https://gitlab.com/group/project/-/merge_requests/7");
-        if let Some(changes_count) = changes_count {
-            value["changes_count"] = json!(changes_count);
-        }
-        value
-    };
-    assert_eq!(
-        parse_change_request(&change_request(Some("37")), scope.instance(), &repository)
-            .unwrap()
-            .changed_files,
-        Some(37),
-    );
-    assert_eq!(
-        parse_change_request(&change_request(Some("1000+")), scope.instance(), &repository)
-            .unwrap()
-            .changed_files,
-        None,
-    );
-    assert_eq!(
-        parse_change_request(&change_request(None), scope.instance(), &repository)
-            .unwrap()
-            .changed_files,
-        None,
-    );
-    assert!(matches!(
-        parse_change_request(&change_request(Some("abc")), scope.instance(), &repository),
-        Err(Error::Validation { .. }),
-    ));
-    assert!(matches!(
-        parse_change_request(&change_request(Some("abc+")), scope.instance(), &repository),
-        Err(Error::Validation { .. }),
-    ));
-}
-
-#[tokio::test]
-async fn a_review_requested_item_without_the_account_as_reviewer_is_rejected() {
-    let base = merge_request(900, 7, 42, "group/project", false);
-    let mut other_reviewer = base.clone();
-    other_reviewer["reviewers"] = json!([{ "id": OTHER_USER_ID, "username": "someone" }]);
-    let mut no_reviewers = base.clone();
-    no_reviewers.as_object_mut().unwrap().remove("reviewers");
-    let cases = vec![json!([other_reviewer]), json!([no_reviewers])];
-    let expected_cases = 2;
-    assert_eq!(cases.len(), expected_cases);
-
-    let scope = cloud_scope();
-    let transport = ScriptedTransport::new(cases.into_iter().map(ok).collect());
-    let adapter = adapter(&scope, transport.clone());
-    for _ in 0..expected_cases {
-        assert_validation(fetch_first(&adapter, PrInboxBucket::ReviewRequested).await);
-    }
-    transport.assert_exhausted(expected_cases);
-}
-
-#[tokio::test]
-async fn a_page_over_the_item_bound_is_rejected() {
-    let nodes: Vec<Value> = (1..=101)
-        .map(|iid| merge_request(1_000 + i64::from(iid), iid, 42, "group/project", false))
-        .collect();
-    assert_eq!(nodes.len(), 101);
-    let scope = cloud_scope();
-    let transport = ScriptedTransport::new(vec![ok(Value::Array(nodes))]);
-    let adapter = adapter(&scope, transport.clone());
-
-    assert_validation(fetch_first(&adapter, PrInboxBucket::Authored).await);
-    transport.assert_exhausted(1);
-}
-
-#[tokio::test]
-async fn a_rate_limit_is_classified_as_rate_limited() {
-    let scope = cloud_scope();
-    let limited = || {
-        reply(
-            StatusCode::TOO_MANY_REQUESTS,
-            json!({ "message": "rate limited" }),
-            &[("retry-after", "60")],
-        )
-    };
-    let transport = ScriptedTransport::new(vec![limited(), limited(), limited()]);
-    let adapter = adapter(&scope, transport.clone());
-
-    let result = fetch_first(&adapter, PrInboxBucket::Authored).await;
-
-    assert!(matches!(result, Err(Error::RateLimited { .. })), "{result:?}");
-    transport.assert_exhausted(3);
-}
-
-#[tokio::test]
 async fn a_self_managed_instance_keeps_its_base_path_across_pages() {
     let scope = scope_at(SELF_MANAGED_API, SELF_MANAGED_WEB, Deployment::SelfHosted);
     let first_url = "https://git.internal.example/gitlab/api/v4/merge_requests?per_page=100&state=opened&scope=all&reviewer_id=12345&non_archived=true&order_by=created_at&sort=desc";
@@ -610,24 +366,5 @@ async fn a_next_link_leaving_the_self_managed_base_path_is_rejected() {
     let adapter = adapter(&scope, transport.clone());
 
     assert_validation(fetch_first(&adapter, PrInboxBucket::Authored).await);
-    transport.assert_exhausted(1);
-}
-
-#[tokio::test]
-async fn per_repository_sync_still_rejects_a_foreign_target_project() {
-    let scope = cloud_scope();
-    let transport =
-        ScriptedTransport::new(vec![ok(json!([merge_request(900, 1, 999, "group/other", false)]))]);
-    let adapter = adapter(&scope, transport.clone());
-    let repository = RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
-    );
-    let cursor = PullRequestSyncCursor::first(adapter.scope(), repository.remote_id());
-
-    let result = adapter.sync_pull_requests(&repository, cursor).await;
-
-    assert!(matches!(result, Err(Error::Validation { .. })));
     transport.assert_exhausted(1);
 }

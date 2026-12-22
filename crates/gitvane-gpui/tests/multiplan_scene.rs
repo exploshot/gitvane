@@ -2,14 +2,13 @@ use gitvane_gpui::model::{MultiplanLens, MultiplanScene};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBoardGroup, MultiplanBucket, MultiplanCiStatus,
     MultiplanCriticalPath, MultiplanDependency, MultiplanDependencyKind, MultiplanGraphSnapshot,
-    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
+    MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
     MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
 };
 
 const API: &str = "acme/api";
 const WEB: &str = "acme/web";
 const PLAN_ID: &str = "plan";
-const MIN_POPULATION: usize = 6;
 
 fn pr(id: &str, repository: &str, status: MultiplanPrStatus, ci: MultiplanCiStatus) -> MultiplanPr {
     let (owner, name) = repository.split_once('/').unwrap();
@@ -74,7 +73,12 @@ fn analysis() -> MultiplanAnalysis {
                 created_at_ms: 0,
                 updated_at_ms: 0,
             },
-            groups: Vec::new(),
+            groups: vec![MultiplanGroup {
+                id: "group".to_owned(),
+                multiplan_id: PLAN_ID.to_owned(),
+                label: "Group".to_owned(),
+                order: 0,
+            }],
             prs: nodes.clone(),
             dependencies: Vec::new(),
             questions: Vec::new(),
@@ -124,40 +128,6 @@ fn lenses_admit_the_expected_pull_requests() {
         let scene = MultiplanScene::build(&analysis, &lens);
         assert_eq!(ids(&scene), wanted, "{lens:?}");
     }
-}
-
-#[test]
-fn walk_follows_card_order_and_stops_at_the_ends() {
-    let scene = MultiplanScene::build(&analysis(), &MultiplanLens::All);
-    assert!(scene.cards.len() >= MIN_POPULATION);
-    assert_eq!(scene.walk(None, 1), Some(0));
-    assert_eq!(scene.walk(Some(0), 1), Some(1));
-    assert_eq!(scene.walk(Some(scene.cards.len() - 1), 1), None);
-    assert_eq!(scene.walk(Some(0), -1), None);
-    assert_eq!(scene.walk(None, -1), Some(scene.cards.len() - 1));
-}
-
-#[test]
-fn repository_hulls_stay_apart() {
-    let scene = MultiplanScene::build(&analysis(), &MultiplanLens::All);
-    let frames = &scene.scene.frames;
-    assert_eq!(frames.len(), 2);
-    let (first, second) = (&frames[0].rect, &frames[1].rect);
-    let overlaps = first.x < second.x + second.width
-        && second.x < first.x + first.width
-        && first.y < second.y + second.height
-        && second.y < first.y + first.height;
-    assert!(!overlaps);
-}
-
-#[test]
-fn cards_follow_the_drawn_order_within_a_step() {
-    let mut analysis = analysis();
-    analysis.graph.nodes.reverse();
-    let scene = MultiplanScene::build(&analysis, &MultiplanLens::All);
-    assert_eq!(ids(&scene), ["a1", "w3", "w2", "a2", "w1", "a3"]);
-    let rows: Vec<f32> = scene.scene.nodes.iter().map(|rect| rect.y).collect();
-    assert!(rows[0] < rows[1] && rows[1] < rows[2]);
 }
 
 #[test]

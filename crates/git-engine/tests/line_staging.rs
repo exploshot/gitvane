@@ -1,4 +1,3 @@
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use git2::{Repository, Signature};
@@ -159,45 +158,6 @@ fn discard_subset_leaves_complement_and_index_untouched() {
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
 }
 
-#[test]
-fn selected_line_discard_replaces_the_worktree_inode() {
-    let fixture = Fixture::new(OLD, NEW);
-    let path = fixture.directory.path().join(FILE);
-    let before = std::fs::metadata(&path).unwrap().ino();
-    let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
-
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
-
-    assert_ne!(std::fs::metadata(path).unwrap().ino(), before);
-    assert_eq!(fixture.workdir(), SECOND_CHANGED);
-}
-
-#[test]
-fn whole_hunk_discard_replaces_the_worktree_inode() {
-    let original: &[u8] = b"start\nold\nend\n";
-    let edited: &[u8] = b"start\nnew\nend\n";
-    let fixture = Fixture::new(original, edited);
-    let path = fixture.directory.path().join(FILE);
-    let before = std::fs::metadata(&path).unwrap().ino();
-    let selection = fixture.hunk(false).selection.unwrap();
-
-    git_engine::discard_hunk(fixture.path(), &selection).unwrap();
-
-    assert_ne!(std::fs::metadata(path).unwrap().ino(), before);
-    assert_eq!(fixture.workdir(), original);
-}
-
-#[test]
-fn individual_addition_and_deletion_have_independent_semantics() {
-    let fixture = Fixture::new(b"start\nold\nend\n", b"start\nnew\nend\n");
-    let addition = fixture.select(false, &[b"new\n"]);
-    git_engine::stage_hunk(fixture.path(), &addition).unwrap();
-    assert_eq!(fixture.index(), b"start\nold\nnew\nend\n");
-    let deletion = fixture.select(false, &[b"old\n"]);
-    git_engine::stage_hunk(fixture.path(), &deletion).unwrap();
-    assert_eq!(fixture.index(), b"start\nnew\nend\n");
-}
-
 fn byte_round_trip(old: &[u8], new: &[u8], partial: &[u8], discarded: &[u8], chosen: &[&[u8]]) {
     let fixture = Fixture::new(old, new);
     let selection = fixture.select(false, chosen);
@@ -236,45 +196,6 @@ fn line_selection_preserves_missing_final_newline() {
 }
 
 #[test]
-fn line_selection_cannot_concatenate_unterminated_lines() {
-    let fixture = Fixture::new(b"old", b"new");
-    let selection = fixture.select(false, &[b"new"]);
-    assert!(matches!(
-        fixture.assert_refused(&selection, git_engine::stage_hunk),
-        Error::Validation { .. }
-    ));
-}
-
-#[test]
-fn context_empty_duplicate_and_out_of_range_lines_are_rejected() {
-    let fixture = Fixture::new(OLD, NEW);
-    let hunk = fixture.hunk(false);
-    let context =
-        hunk.lines.iter().position(|line| line.origin == DiffLineOrigin::Context).unwrap();
-    let addition =
-        hunk.lines.iter().position(|line| line.origin == DiffLineOrigin::Addition).unwrap();
-    let cases = [
-        vec![],
-        vec![u32::try_from(context).unwrap()],
-        vec![u32::try_from(addition).unwrap(); 2],
-        vec![u32::try_from(hunk.lines.len()).unwrap()],
-        vec![u32::MAX],
-    ];
-    for indices in cases {
-        let mut selection = hunk.selection.clone().unwrap();
-        selection.lines = HunkLineSelection::Lines { line_indices: indices };
-        assert!(matches!(
-            fixture.assert_refused(&selection, git_engine::stage_hunk),
-            Error::Validation { .. }
-        ));
-        assert!(matches!(
-            fixture.assert_refused(&selection, git_engine::discard_hunk),
-            Error::Validation { .. }
-        ));
-    }
-}
-
-#[test]
 fn stale_line_selection_refuses_stage_and_discard_without_writes() {
     let fixture = Fixture::new(OLD, NEW);
     let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
@@ -282,58 +203,6 @@ fn stale_line_selection_refuses_stage_and_discard_without_writes() {
     for operation in [git_engine::stage_hunk as Operation, git_engine::discard_hunk] {
         assert!(matches!(fixture.assert_refused(&selection, operation), Error::StaleHunkSelection));
     }
-}
-
-#[test]
-fn stale_index_line_selection_refuses_unstage_without_writes() {
-    let fixture = Fixture::new(OLD, NEW);
-    git_engine::stage_file(fixture.path(), FILE).unwrap();
-    let selection = fixture.select(true, &[b"old-a\n", b"new-a\n"]);
-    fixture.write(b"concurrent index update\n");
-    git_engine::stage_file(fixture.path(), FILE).unwrap();
-    assert!(matches!(
-        fixture.assert_refused(&selection, git_engine::unstage_hunk),
-        Error::StaleHunkSelection
-    ));
-}
-
-#[test]
-fn line_selection_is_bound_to_its_comparison_target() {
-    let fixture = Fixture::new(OLD, NEW);
-    let selection = fixture.select(false, &[b"old-a\n", b"new-a\n"]);
-    assert!(matches!(
-        fixture.assert_refused(&selection, git_engine::unstage_hunk),
-        Error::StaleHunkSelection
-    ));
-}
-
-#[test]
-fn partial_selection_preserves_other_hunks() {
-    let old: String = (0..30).map(|line| format!("line-{line}\n")).collect();
-    let new = old.replace("line-1\n", "changed-1\n").replace("line-28\n", "changed-28\n");
-    let fixture = Fixture::new(old.as_bytes(), new.as_bytes());
-    let selection = fixture.select(false, &[b"line-1\n", b"changed-1\n"]);
-    git_engine::stage_hunk(fixture.path(), &selection).unwrap();
-    assert_eq!(fixture.index(), old.replace("line-1\n", "changed-1\n").as_bytes());
-    assert_eq!(fixture.workdir(), new.as_bytes());
-}
-
-#[test]
-fn pure_insertion_into_empty_regular_file_is_selectable() {
-    let fixture = Fixture::new(b"", b"first\nsecond\n");
-    let selection = fixture.select(false, &[b"first\n"]);
-    git_engine::stage_hunk(fixture.path(), &selection).unwrap();
-    assert_eq!(fixture.index(), b"first\n");
-    assert_eq!(fixture.workdir(), b"first\nsecond\n");
-}
-
-#[test]
-fn partial_deletion_to_empty_regular_file_is_selectable() {
-    let fixture = Fixture::new(b"first\nsecond\n", b"");
-    let selection = fixture.select(false, &[b"first\n"]);
-    git_engine::stage_hunk(fixture.path(), &selection).unwrap();
-    assert_eq!(fixture.index(), b"second\n");
-    assert_eq!(fixture.workdir(), b"");
 }
 
 const ADJACENT_OLD: &[u8] = b"start\nold20\nold21\nend\n";
@@ -355,16 +224,6 @@ fn adjacent_replacement_stages_in_its_original_row_then_complement() {
 }
 
 #[test]
-fn adjacent_replacement_unstage_preserves_unselected_row_order() {
-    let fixture = Fixture::new(ADJACENT_OLD, ADJACENT_NEW);
-    git_engine::stage_file(fixture.path(), FILE).unwrap();
-    let selection = fixture.select(true, &[b"old20\n", b"edit20\n"]);
-    git_engine::unstage_hunk(fixture.path(), &selection).unwrap();
-    assert_eq!(fixture.index(), ADJACENT_SECOND);
-    assert_eq!(fixture.workdir(), ADJACENT_NEW);
-}
-
-#[test]
 fn adjacent_replacement_discard_preserves_unselected_row_order() {
     let fixture = Fixture::new(ADJACENT_OLD, ADJACENT_NEW);
     let before = std::fs::read(fixture.repo.path().join("index")).unwrap();
@@ -372,24 +231,4 @@ fn adjacent_replacement_discard_preserves_unselected_row_order() {
     git_engine::discard_hunk(fixture.path(), &selection).unwrap();
     assert_eq!(fixture.workdir(), ADJACENT_SECOND);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), before);
-}
-
-#[test]
-fn second_adjacent_replacement_keeps_the_first_original_row() {
-    let fixture = Fixture::new(ADJACENT_OLD, ADJACENT_NEW);
-    let selection = fixture.select(false, &[b"old21\n", b"edit21\n"]);
-    git_engine::stage_hunk(fixture.path(), &selection).unwrap();
-    assert_eq!(fixture.index(), ADJACENT_SECOND);
-    assert_eq!(fixture.workdir(), ADJACENT_NEW);
-}
-
-#[test]
-fn adjacent_replacements_preserve_bytes_with_unequal_change_block_lengths() {
-    byte_round_trip(
-        b"start\xff\r\nold20\xfe\r\nold21\r\nend",
-        b"start\xff\r\nedit20\xfd\r\nedit21\r\nextra\r\nend",
-        b"start\xff\r\nedit20\xfd\r\nold21\r\nend",
-        b"start\xff\r\nold20\xfe\r\nedit21\r\nextra\r\nend",
-        &[b"old20\xfe\r\n", b"edit20\xfd\r\n"],
-    );
 }

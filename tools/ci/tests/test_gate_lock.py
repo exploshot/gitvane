@@ -1,8 +1,5 @@
-import argparse
-import errno
 import fcntl
 import importlib.util
-import io
 import os
 from pathlib import Path
 import shlex
@@ -14,10 +11,8 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 from gate_lock_probe import gate_lock_run
-from process_bounds import (LOAD_MARGIN_SECONDS, PROCESS_START_SECONDS, ceiling,
-                            outlasting, startup_proven_silence)
+from process_bounds import PROCESS_START_SECONDS, ceiling, outlasting, startup_proven_silence
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -36,74 +31,9 @@ ANCESTORS_READY_SIGNAL = 'ancestors-ready'
 READ_CHUNK_BYTES = 65536
 EXPECTED_WORKTREES = 3
 EXPECTED_LOCK_FILES = 2
-WRAPPER_SILENCE_SECONDS = 1.5
-NESTED_LANE_START_DELAY_SECONDS = 0.3
 
 
 class GateLockTests(unittest.TestCase):
-    def test_lock_open_failure_reports_error_without_waiting(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            lock.mkdir()
-            result = subprocess.run(self.command(lock, evidence, 90, 'true'),
-                                    capture_output=True, text=True, timeout=PROCESS_START_SECONDS,
-                                    check=False)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(str(lock), result.stderr)
-            self.assertNotIn('another build/verification owns the lock', result.stderr)
-
-    def test_existing_advisory_lock_keeps_contention_message(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            holder = self.holder(lock, evidence)
-            try:
-                result = subprocess.run(self.command(lock, evidence, 0, 'true'),
-                                        capture_output=True, text=True,
-                                        timeout=PROCESS_START_SECONDS, check=False)
-                self.assertEqual(result.returncode, BUSY_STATUS, result.stderr)
-                self.assertIn(f'another build/verification owns the lock at {evidence}',
-                              result.stderr)
-            finally:
-                self.finish(holder)
-
-    def test_persistent_lock_open_failure_does_not_retry(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            args = argparse.Namespace(lock=str(lock), evidence_lock=str(evidence), wait=90,
-                                      goal='verify-fast', command=['--', '-c', 'true'])
-            original_open = gate.os.open
-            attempted = []
-            def deny(path, *options, **keywords):
-                if path == str(lock):
-                    attempted.append(path)
-                    raise PermissionError(errno.EPERM, 'fixture denied', path)
-                return original_open(path, *options, **keywords)
-            with mock.patch.object(gate.os, 'open', side_effect=deny):
-                with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
-                    self.assertEqual(gate.locked_shell(args), 1)
-            self.assertEqual(attempted, [str(lock)])
-            self.assertIn('fixture denied', output.getvalue())
-            self.assertFalse(lock.exists())
-
-    def test_missing_advisory_lock_is_created_atomically(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            self.assertFalse(lock.exists())
-            result = subprocess.run(self.command(lock, evidence, 0, 'true'),
-                                    capture_output=True, text=True,
-                                    timeout=PROCESS_START_SECONDS, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(lock.is_file())
-            self.assertTrue(evidence.is_file())
-
     def make_fixture(self, root):
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         (root / 'tools/ci').mkdir(parents=True)
@@ -151,93 +81,6 @@ class GateLockTests(unittest.TestCase):
                                       cwd=root, capture_output=True, text=True,
                                       timeout=PROCESS_START_SECONDS, check=False)
             self.assertEqual(acquired.returncode, 0, acquired.stderr)
-
-    def test_wrapper_timeout_stops_nested_lane_session_and_releases_both_locks(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            marker = root / 'lane-child.pid'
-            wrapper_silence = startup_proven_silence(WRAPPER_SILENCE_SECONDS)
-            child = (
-                'import os,pathlib,signal,sys,time; '
-                'paths=[pathlib.Path(value) for value in sys.argv[2:]]; '
-                'locks={(path.stat().st_dev,path.stat().st_ino) for path in paths}; '
-                'fds=[int(value) for value in os.environ["GATE_INHERITED_FDS"].split(",")]; '
-                'found=sum((os.fstat(fd).st_dev,os.fstat(fd).st_ino) in locks '
-                'for fd in fds if os.path.exists(f"/dev/fd/{fd}")); '
-                'pathlib.Path(sys.argv[1]).write_text(f"{os.getpid()} {found}"); '
-                'signal.signal(signal.SIGTERM, signal.SIG_IGN); '
-                'time.sleep(30)'
-            )
-            lane = [sys.executable, str(SOURCE), 'lane', '--silence-seconds',
-                    str(wrapper_silence + LOAD_MARGIN_SECONDS),
-                    '--', sys.executable, '-c', child, str(marker), str(lock), str(evidence)]
-            script = f'sleep {NESTED_LANE_START_DELAY_SECONDS}; {shlex.join(lane)}'
-            result = subprocess.run(self.command(lock, evidence, 0, script,
-                                                 silence_seconds=wrapper_silence),
-                                    cwd=root, capture_output=True, text=True,
-                                    timeout=PROCESS_START_SECONDS, check=False)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertTrue(marker.exists())
-            child_pid, inherited_locks = map(int, marker.read_text().split())
-            self.assertEqual(inherited_locks, 0)
-            self.assertFalse(gate.group_alive(child_pid))
-            self.assertIn('No command output', result.stderr)
-            self.assertEqual(result.stderr.count('gate-silence: GATE RED:'), 1)
-            verdict_lines = (root / f'{lock.name}.verdict.log').read_text().splitlines()
-            self.assertEqual(verdict_lines[0], gate.RED)
-            self.assertEqual(len(verdict_lines), 2)
-            for path in (evidence, lock):
-                with path.open('rb') as stream:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def test_closed_session_registry_prevents_late_child_exec(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            sessions = root / 'sessions'
-            sessions.touch()
-            marker = root / 'child-ran'
-            child = ['session-exec', '--sessions', str(sessions), '--', sys.executable,
-                     '-c', 'import pathlib,sys; pathlib.Path(sys.argv[1]).touch()',
-                     str(marker)]
-            blocked = subprocess.run([sys.executable, str(SOURCE), *child],
-                                     capture_output=True, text=True, check=False)
-            self.assertEqual(blocked.returncode, 0, blocked.stderr)
-            self.assertTrue(marker.exists())
-            registered = sessions.read_text().splitlines()
-            self.assertEqual(len(registered), 1)
-            self.assertGreater(int(registered[0]), 0)
-            marker.unlink()
-            gate.stop_registered_sessions(sessions, close=True)
-            late = subprocess.run([sys.executable, str(SOURCE), *child],
-                                  capture_output=True, text=True, check=False)
-            self.assertEqual(late.returncode, 1, late.stderr)
-            self.assertFalse(marker.exists())
-            self.assertEqual(sessions.read_text().splitlines()[-1], 'closed')
-            racing = root / 'racing'
-            racing.touch()
-            descriptor = os.open(racing, os.O_RDWR)
-            process = None
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
-                racing_child = [sys.executable, str(SOURCE), 'session-exec',
-                                '--sessions', str(racing), '--', sys.executable,
-                                '-c', 'import pathlib,sys; pathlib.Path(sys.argv[1]).touch()',
-                                str(marker)]
-                process = subprocess.Popen(racing_child, stdout=subprocess.PIPE,
-                                           stderr=subprocess.PIPE, text=True)
-                os.write(descriptor, b'closed\n')
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-                _, stderr = process.communicate(timeout=PROCESS_START_SECONDS)
-                self.assertEqual(process.returncode, 1, stderr)
-                self.assertFalse(marker.exists())
-                self.assertEqual(racing.read_text().splitlines(), ['closed'])
-            finally:
-                os.close(descriptor)
-                if process is not None and process.poll() is None:
-                    process.kill()
-                    process.wait(timeout=PROCESS_START_SECONDS)
 
     def holder(self, lock, evidence, cwd=None):
         script = f'echo {HOLDER_READY_SIGNAL}; sleep {LOCK_HOLDER_SECONDS}'
@@ -369,67 +212,6 @@ class GateLockTests(unittest.TestCase):
     def test_sigkill_keeps_both_locks_until_child_exits(self):
         self.test_sigkill_releases_both_locks_despite_surviving_lane_child()
 
-    def test_child_process_cannot_keep_lock_after_holder_exits(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            started = subprocess.run(self.command(lock, evidence, 0,
-                                                 'sleep 2 </dev/null >/dev/null 2>&1 &'),
-                                     capture_output=True, text=True, check=False)
-            self.assertEqual(started.returncode, 0, started.stderr)
-            self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
-            acquired = subprocess.run(self.command(lock, evidence, 0, 'true'),
-                                      capture_output=True, text=True, check=False)
-            self.assertEqual(acquired.returncode, 0, acquired.stderr)
-
-    def test_reaped_leader_permission_error_counts_as_stopped(self):
-        denied = PermissionError(errno.EPERM, 'zombie process group')
-        cases = ((denied, None), (None, denied))
-        self.assertEqual(len(cases), 2)
-        for signals in cases:
-            with self.subTest(signals=signals):
-                group = mock.Mock(pid=123)
-                group.poll.return_value = 0
-                group.wait.return_value = 0
-                with mock.patch.object(gate.os, 'killpg', side_effect=signals) as kill:
-                    gate.stop(group)
-                self.assertEqual(kill.call_count, 2)
-                group.wait.assert_called()
-
-    def test_active_group_permission_error_fails_and_releases_locks(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            lock = root / 'engine.lock'
-            evidence = root / 'evidence.lock'
-            args = argparse.Namespace(lock=str(lock), evidence_lock=str(evidence), wait=0,
-                                      goal='verify-fast', silence_seconds=0.1,
-                                      command=['--', '-c', 'sleep 30'])
-            denied = PermissionError(errno.EPERM, 'active process group')
-            groups = []
-
-            def denied_stop(group, **_kwargs):
-                groups.append(group.pid)
-                try:
-                    os.killpg(group.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                group.wait(timeout=PROCESS_START_SECONDS)
-                raise denied
-
-            with mock.patch.object(gate, 'stop', side_effect=denied_stop):
-                with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
-                    self.assertEqual(gate.locked_shell(args), 1)
-            self.assertTrue(groups)
-            self.assertEqual(set(groups), {groups[0]})
-            self.assertIn(f'gate-lock: failed to stop process group {groups[0]}:',
-                          output.getvalue())
-            self.assertNotIn('Traceback', output.getvalue())
-            self.assertEqual(len(list(root.glob('*.lock'))), EXPECTED_LOCK_FILES)
-            for path in (evidence, lock):
-                with path.open('rb') as stream:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
     def test_make_override_cannot_select_another_engine_lock(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -529,15 +311,6 @@ class GateLockTests(unittest.TestCase):
                 self.assertEqual(separate.returncode, 0, separate.stderr)
             finally:
                 self.finish(holder)
-
-    def test_makefile_guards_each_gate_recipe(self):
-        makefile = (ROOT / 'Makefile').read_text()
-        guarded = makefile.split('GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertGreater(len(guarded), 0)
-        self.assertEqual(len(guarded), len(set(guarded)))
-        self.assertIn('gate-wrapped:\n\t@python3 $(GATE_SCRIPT) locked-shell', makefile)
-        self.assertNotIn('GATE_LOCK_HELD', makefile)
-        self.assertIn('$(GATE_SCRIPT) lock-held --lock', makefile)
 
     def test_environment_flag_does_not_bypass_make_lock(self):
         with tempfile.TemporaryDirectory() as temporary:

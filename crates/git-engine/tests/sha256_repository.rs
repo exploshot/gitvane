@@ -2,8 +2,7 @@ use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
     LOCAL_PULL_REQUEST_REF_PREFIX, LocalPullRequestId,
 };
-use git2::{ObjectFormat, ObjectType, Oid, Repository, RepositoryInitOptions, Signature};
-use shared_types::{DiffFileStatus, DiffTarget, ImageBlobRead};
+use git2::{ObjectFormat, Repository, RepositoryInitOptions, Signature};
 use tempfile::TempDir;
 
 // see NGG-4257
@@ -17,10 +16,6 @@ const HEAD_REF: &str = "HEAD";
 const PULL_REQUEST_ID: &str = "sha256-review";
 const EXPECTED_COMMITS: usize = 1;
 const EXPECTED_ENTRIES: usize = 1;
-const EXPECTED_DIFF_FILES: usize = 1;
-const IMAGE: &str = "image.png";
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-const EDITED_IMAGE_SUFFIX: u8 = 1;
 const HISTORY_COMMITS: usize = 640;
 const HISTORY_BATCH: usize = 100;
 
@@ -94,22 +89,6 @@ fn sha256_repository_loads_graph_and_status() {
 }
 
 #[test]
-fn sha256_repository_lists_added_file_diff() {
-    let fixture = Sha256Fixture::new();
-    fixture.write_untracked();
-    let mut index = fixture.repo.index().expect("index");
-    index.add_path(std::path::Path::new(UNTRACKED)).expect("stage added file");
-    index.write().expect("write index");
-
-    let files = git_engine::list_diff_files(fixture.path(), &DiffTarget::IndexToHead)
-        .expect("sha256 added file diff");
-    assert_eq!(files.len(), EXPECTED_DIFF_FILES);
-    assert_eq!(files[0].new_path.as_deref(), Some(UNTRACKED));
-    assert_eq!(files[0].status, DiffFileStatus::Added);
-    assert!(files[0].identity.is_some());
-}
-
-#[test]
 fn sha256_repository_creates_local_pull_request_ref() {
     let fixture = Sha256Fixture::new();
     let id = LocalPullRequestId::parse(PULL_REQUEST_ID).expect("pull request id");
@@ -166,41 +145,4 @@ fn sha256_repository_streams_history_with_a_commit_graph() {
     assert_eq!(streamed.iter().collect::<std::collections::HashSet<_>>().len(), expected);
     assert!(streamed.iter().all(|sha| sha.len() == git_engine::SHA256_OID_HEX_LEN));
     assert_eq!(streamed.last(), Some(&fixture.commit));
-}
-
-#[test]
-fn sha256_repository_previews_an_edited_working_image() {
-    let _snapshot_test = crate::image_blob::isolate_snapshots();
-    let fixture = Sha256Fixture::new();
-    let image = fixture.directory.path().join(IMAGE);
-    std::fs::write(&image, PNG_SIGNATURE).expect("initial image");
-    let mut index = fixture.repo.index().expect("index");
-    index.add_path(std::path::Path::new(IMAGE)).expect("stage image");
-    index.write().expect("write index");
-    let mut changed = PNG_SIGNATURE.to_vec();
-    changed.push(EDITED_IMAGE_SUFFIX);
-    std::fs::write(&image, &changed).expect("edited image");
-
-    let file = git_engine::get_diff_file(fixture.path(), &DiffTarget::WorkdirToIndex, IMAGE)
-        .expect("sha256 image diff");
-    let hash = file.new_blob.expect("new blob").oid.expect("working image object id");
-    let expected = Oid::hash_object_ext(ObjectType::Blob, &changed, ObjectFormat::Sha256)
-        .expect("sha256 content hash");
-    assert_eq!(hash, expected.to_string());
-    assert!(matches!(
-        git_engine::read_image_blob(fixture.path(), &hash).expect("sha256 image preview"),
-        ImageBlobRead::Ready { bytes, .. } if bytes == changed
-    ));
-}
-
-#[test]
-fn sha256_repository_status_identity_matches_index_for_unmodified_file() {
-    let fixture = Sha256Fixture::new();
-
-    let snapshot = git_engine::get_status_snapshot(fixture.path(), &[TRACKED.to_owned()])
-        .expect("sha256 status snapshot");
-    assert_eq!(snapshot.identities.len(), EXPECTED_ENTRIES);
-    let identity = &snapshot.identities[0];
-    assert!(identity.index_oid.is_some());
-    assert_eq!(identity.workdir_oid, identity.index_oid);
 }

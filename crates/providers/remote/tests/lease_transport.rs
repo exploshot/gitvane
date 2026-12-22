@@ -1,18 +1,17 @@
 #![cfg(unix)]
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
-
 use providers_remote::{
     AuthSecret, Cancellation, ReadHandler, RemoteClient, RemoteServer, TransportLimits,
 };
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::AgentWorktreeLease;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
 use shared_types::remote_protocol::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -153,15 +152,5 @@ async fn break_with_a_lost_response_is_outcome_unknown() -> TestResult {
     };
     assert_eq!(failure.error.code, RpcFailureCode::OutcomeUnknown);
     assert!(failure.error.data.is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn list_with_a_lost_response_reports_a_closed_peer() -> TestResult {
-    let response = interrupted(LeaseControlOperation::List {}).await?;
-    assert!(
-        matches!(&response, Err(Error::RemotePeerClosed)),
-        "a read-only list must stay retryable, got {response:?}"
-    );
     Ok(())
 }

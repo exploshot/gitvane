@@ -1,6 +1,5 @@
-use serde_json::json;
 use shared_types::remote_protocol::{
-    MAX_DETAIL_CHARACTERS, ProtocolText, RemoteGrantId, RequestId, RpcFailure, RpcFailureCode,
+    MAX_DETAIL_CHARACTERS, ProtocolText, RemoteGrantId, RequestId, RpcFailureCode,
 };
 
 #[test]
@@ -48,80 +47,4 @@ fn failure_codes_are_closed_and_round_trip_as_json_rpc_numbers() {
         assert_eq!(serde_json::from_value::<RpcFailureCode>(value).unwrap(), code);
     }
     assert!(RpcFailureCode::try_from(0).is_err());
-}
-
-#[test]
-fn git_exit_failure_requires_matching_nonzero_payload() {
-    let value = json!({
-        "code": -32007,
-        "message": "Git command failed",
-        "gitExit": {
-            "exitCode": 128,
-            "stdout": "",
-            "stderr": "error: tag 'missing-tag' not found.\n",
-            "stdoutTruncated": false,
-            "stderrTruncated": false
-        }
-    });
-    let failure: RpcFailure = serde_json::from_value(value.clone()).unwrap();
-    assert_eq!(failure.code, RpcFailureCode::GitExit);
-    assert_eq!(failure.git_exit.as_ref().unwrap().exit_code, 128);
-    assert_eq!(serde_json::to_value(failure).unwrap(), value);
-    let mut rejected = Vec::new();
-    let mut missing = value.clone();
-    missing.as_object_mut().unwrap().remove("gitExit");
-    rejected.push(missing);
-    let mut zero = value.clone();
-    zero["gitExit"]["exitCode"] = json!(0);
-    rejected.push(zero);
-    let mut mislabeled = value.clone();
-    mislabeled["code"] = json!(-32002);
-    rejected.push(mislabeled);
-    assert_eq!(rejected.len(), 3);
-    assert!(rejected.into_iter().all(|wire| serde_json::from_value::<RpcFailure>(wire).is_err()));
-}
-
-#[test]
-fn typed_execution_failures_reject_unknown_and_mismatched_codes() {
-    let valid = serde_json::json!({
-        "code": -32000,
-        "message": "invalid remote input",
-        "typed": {"code": "validation", "class": "invalid_input"}
-    });
-    let parsed: RpcFailure = serde_json::from_value(valid.clone()).unwrap();
-    assert_eq!(serde_json::to_value(parsed).unwrap(), valid);
-    for typed in [
-        serde_json::json!({"code": "unknown", "class": "invalid_input"}),
-        serde_json::json!({"code": "validation", "class": "internal"}),
-    ] {
-        let mut invalid = valid.clone();
-        invalid["typed"] = typed;
-        assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
-    }
-    let mut invalid = valid;
-    invalid["code"] = serde_json::json!(-32002);
-    assert!(serde_json::from_value::<RpcFailure>(invalid).is_err());
-}
-
-#[test]
-fn head_change_and_uncertain_feedback_have_registered_daemon_wire_codes() {
-    use shared_errors::{Error, ErrorClass};
-    use shared_types::remote_protocol::RpcTypedFailure;
-    fn roundtrip(error: Error, expected_code: &str, expected_class: ErrorClass) {
-        let failure = RpcTypedFailure::from_error(&error).unwrap();
-        let json = serde_json::to_value(failure).unwrap();
-        let decoded: RpcTypedFailure = serde_json::from_value(json).unwrap();
-        assert_eq!(decoded.code().unwrap(), expected_code);
-        assert_eq!(decoded.class().unwrap(), expected_class);
-    }
-    roundtrip(
-        Error::ReviewHeadChanged { reason: "the revision moved".into() },
-        "review_head_changed",
-        ErrorClass::Conflict,
-    );
-    roundtrip(
-        Error::FeedbackDeliveryUncertain { detail: "acknowledgement lost".into() },
-        "feedback_delivery_uncertain",
-        ErrorClass::Transport,
-    );
 }

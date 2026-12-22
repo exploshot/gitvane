@@ -8,7 +8,7 @@ use gpui::{
 
 use crate::atoms::{
     ClickHandler, IconName, IconSize, TooltipExt, control_chrome, icon_sized, named, press,
-    press_if, pressable,
+    pressable,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -137,16 +137,6 @@ pub fn control_button(
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
     control_surface(id, glyph, label, on_click).hint(tooltip)
-}
-
-pub fn control_button_bare(
-    id: impl Into<ElementId>,
-    glyph: IconName,
-    label: Option<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    control_surface(id, glyph, label, press_if(enabled, on_click))
 }
 
 fn control_surface(

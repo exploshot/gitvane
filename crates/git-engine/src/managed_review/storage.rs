@@ -59,7 +59,7 @@ fn activity_file(directory: &OwnedFd) -> Result<OwnedFd> {
 }
 
 fn require_owned_empty_single_link_file(fd: &OwnedFd) -> Result<()> {
-    let info = record_stat(|| fstat(fd)).map_err(storage)?;
+    let info = fstat(fd).map_err(storage)?;
     if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
         || info.st_nlink != 1
         || info.st_size != 0
@@ -96,7 +96,7 @@ fn last_analysis(directory: &OwnedFd) -> Result<Option<SystemTime>> {
         Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
     };
     let file = File::from(fd);
-    let metadata = record_stat(|| file.metadata()).map_err(storage)?;
+    let metadata = file.metadata().map_err(storage)?;
     if !metadata.is_file() || metadata.len() != 0 {
         return Err(refused(Rejection::UnsafeDirectory));
     }

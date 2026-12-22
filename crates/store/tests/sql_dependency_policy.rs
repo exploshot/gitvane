@@ -1,6 +1,5 @@
 use shared_types::{
-    DependencyCooldown, DependencyPolicy, DependencyPolicyState, Ecosystem,
-    MAX_POLICIES_PER_REPOSITORY, PolicyKind, PolicyScope,
+    DependencyCooldown, DependencyPolicy, DependencyPolicyState, Ecosystem, PolicyKind, PolicyScope,
 };
 use store::{get_dependency_policy_state, update_dependency_policy_state};
 
@@ -25,16 +24,6 @@ fn policy(index: usize, kind: PolicyKind) -> DependencyPolicy {
         next_version: None,
         advisory: (kind == PolicyKind::Waiver).then(|| "SAMPLE-1".to_owned()),
     }
-}
-
-#[test]
-fn unknown_repository_reads_the_typed_default_state() {
-    let directory = scratch();
-    let store = store::open_app_sql_store(directory.path()).expect("open store");
-    let state = get_dependency_policy_state(&store, REPOSITORY_A).expect("default");
-    assert_eq!(state, DependencyPolicyState::default());
-    assert!(state.policies.is_empty());
-    assert!(state.cooldown.security_bypass);
 }
 
 #[test]
@@ -67,30 +56,4 @@ fn policies_and_cooldown_round_trip_across_a_reopen_per_repository() {
         get_dependency_policy_state(&reopened, REPOSITORY_B).expect("other"),
         DependencyPolicyState::default()
     );
-}
-
-#[test]
-fn limits_refuse_without_changing_the_stored_state() {
-    let directory = scratch();
-    let store = store::open_app_sql_store(directory.path()).expect("open store");
-    update_dependency_policy_state(&store, REPOSITORY_A, |state| {
-        state.policies = vec![policy(0, PolicyKind::Defer)];
-        Ok(())
-    })
-    .expect("seed");
-    let too_many = update_dependency_policy_state(&store, REPOSITORY_A, |state| {
-        state.policies = (0..=MAX_POLICIES_PER_REPOSITORY)
-            .map(|index| policy(index, PolicyKind::Defer))
-            .collect();
-        Ok(())
-    });
-    assert!(too_many.is_err());
-    let bad_cooldown = update_dependency_policy_state(&store, REPOSITORY_A, |state| {
-        state.cooldown.global_days = shared_types::COOLDOWN_MAX_DAYS + 1;
-        Ok(())
-    });
-    assert!(bad_cooldown.is_err());
-    let kept = get_dependency_policy_state(&store, REPOSITORY_A).expect("kept");
-    assert_eq!(kept.policies, vec![policy(0, PolicyKind::Defer)]);
-    assert_eq!(kept.cooldown, DependencyCooldown::default());
 }

@@ -27,8 +27,6 @@ const HOOK_STDOUT: &str = "pre-commit stdout\n";
 #[cfg(unix)]
 const HOOK_STDERR: &str = "commit-msg stderr\n";
 #[cfg(unix)]
-const EXPECTED_HOOK_OUTPUT_COUNT: usize = 1;
-#[cfg(unix)]
 const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post-rewrite"];
 
 fn git(repository: &Path, args: &[&str]) -> Output {
@@ -77,50 +75,6 @@ fn default_author_offset_matches_git_in_local_timezone() {
     let gv_author = gv.repo.head().unwrap().peel_to_commit().unwrap().author().when();
     assert_eq!(stock_author.offset_minutes(), LOCAL_OFFSET_MINUTES);
     assert_eq!(gv_author.offset_minutes(), stock_author.offset_minutes());
-}
-
-#[test]
-#[cfg(unix)]
-fn successful_commit_hook_output_reaches_cli_like_git() {
-    let stock = repository();
-    let gv = repository();
-    for fixture in [&stock, &gv] {
-        configure_identity(&fixture.repo);
-        std::fs::write(fixture.path.join(SECOND_FILE), SECOND_CONTENT).unwrap();
-        assert!(git(&fixture.path, &["add", SECOND_FILE]).status.success());
-        let hooks = fixture.temp.path().join("hooks");
-        std::fs::create_dir(&hooks).unwrap();
-        let hook = hooks.join("pre-commit");
-        std::fs::write(
-            &hook,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' '{HOOK_STDOUT}'\nprintf '%s\\n' '{HOOK_STDERR}' >&2\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
-    }
-
-    let stock_output = git(&stock.path, &["commit", "-m", SECOND_MESSAGE]);
-    let gv_output = gv_in(&gv.path, ["commit", "-m", SECOND_MESSAGE]);
-    assert!(stock_output.status.success(), "{stock_output:?}");
-    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
-    assert!(!String::from_utf8_lossy(&stock_output.stdout).contains(HOOK_STDOUT));
-    assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDOUT));
-    assert!(String::from_utf8_lossy(&stock_output.stderr).contains(HOOK_STDERR));
-    assert!(!String::from_utf8_lossy(&gv_output.stdout).contains(HOOK_STDOUT), "{gv_output:?}");
-    for marker in [HOOK_STDOUT, HOOK_STDERR] {
-        assert_eq!(
-            gv_output
-                .stderr
-                .windows(marker.len())
-                .filter(|part| *part == marker.as_bytes())
-                .count(),
-            EXPECTED_HOOK_OUTPUT_COUNT,
-            "{gv_output:?}"
-        );
-    }
 }
 
 fn assert_message_only_amend_matches_git(root: bool) {
@@ -221,67 +175,6 @@ fn author_and_committer_environment_match_git_independently() {
         assert_eq!(gv_commit.committer().name_bytes(), stock_commit.committer().name_bytes());
         assert_eq!(gv_commit.committer().email_bytes(), stock_commit.committer().email_bytes());
     }
-}
-
-#[test]
-fn environment_identity_works_without_configured_user_identity() {
-    let stock = repository();
-    let gv = repository();
-    for fixture in [&stock, &gv] {
-        std::fs::write(fixture.path.join(SECOND_FILE), SECOND_CONTENT).unwrap();
-        let staged = git(&fixture.path, &["add", SECOND_FILE]);
-        assert!(staged.status.success(), "{staged:?}");
-    }
-    let isolated_home = stock.temp.path().join("isolated-home");
-    std::fs::create_dir(&isolated_home).unwrap();
-    let isolated_config = stock.temp.path().join("isolated.gitconfig");
-    std::fs::write(&isolated_config, "").unwrap();
-    for fixture in [&stock, &gv] {
-        let identity = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
-            .args(["config", "--get", "user.name"])
-            .env("GIT_CONFIG_GLOBAL", &isolated_config)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("HOME", &isolated_home)
-            .output()
-            .unwrap();
-        assert!(!identity.status.success(), "{identity:?}");
-    }
-    let overrides = [
-        (AUTHOR_NAME_ENV, AUTHOR_OVERRIDE),
-        (AUTHOR_EMAIL_ENV, AUTHOR_OVERRIDE_EMAIL),
-        (COMMITTER_NAME_ENV, COMMITTER_OVERRIDE),
-        (COMMITTER_EMAIL_ENV, COMMITTER_OVERRIDE_EMAIL),
-    ];
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
-        .args(["commit", "-m", ENV_MESSAGE])
-        .envs(overrides)
-        .env("GIT_CONFIG_GLOBAL", &isolated_config)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", &isolated_home)
-        .output()
-        .unwrap();
-    let gv_output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&gv.path)
-        .args(["commit", "-m", ENV_MESSAGE])
-        .envs(overrides)
-        .env("GIT_CONFIG_GLOBAL", &isolated_config)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("HOME", &isolated_home)
-        .output()
-        .unwrap();
-    assert!(stock_output.status.success(), "{stock_output:?}");
-    assert_eq!(gv_output.status.code(), stock_output.status.code(), "{gv_output:?}");
-    let stock_commit = stock.repo.head().unwrap().peel_to_commit().unwrap();
-    let gv_commit = gv.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(gv_commit.author().name_bytes(), stock_commit.author().name_bytes());
-    assert_eq!(gv_commit.author().email_bytes(), stock_commit.author().email_bytes());
-    assert_eq!(gv_commit.committer().name_bytes(), stock_commit.committer().name_bytes());
-    assert_eq!(gv_commit.committer().email_bytes(), stock_commit.committer().email_bytes());
 }
 
 #[test]

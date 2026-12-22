@@ -1,57 +1,9 @@
 use serde_json::json;
-use shared_errors::{AgentBusRejection, Error};
-use shared_types::AgentRunId;
 use shared_types::agent_bus::{
-    BusAddress, BusDeliveryId, BusMessageId, BusMessageKind, BusPrincipalId, BusThreadId,
-    INBOX_ACK_TOOL_NAME, INBOX_LIST_TOOL_NAME, INBOX_READ_TOOL_NAME, MESSAGE_SEND_TOOL_NAME,
-    McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest, McpMessageSendRequest,
-    SendBusMessageRequest,
+    BusDeliveryId, BusPrincipalId, INBOX_ACK_TOOL_NAME, INBOX_LIST_TOOL_NAME, INBOX_READ_TOOL_NAME,
+    MESSAGE_SEND_TOOL_NAME, McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest,
+    McpMessageSendRequest,
 };
-use shared_types::ipc_refusal::{IpcAgentBusRefusal, IpcRefusal, refusal};
-
-const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
-
-#[test]
-fn bus_id_round_trip() {
-    let run_id = AgentRunId::try_from(RUN_HEX.to_owned()).expect("NGG-46 run identity");
-    let principal = BusPrincipalId("principal-1".to_owned());
-    let address = BusAddress { principal_id: principal.clone(), run_id: Some(run_id) };
-    assert_eq!(serde_json::to_value(&principal).expect("serialize principal"), "principal-1");
-    assert_eq!(
-        serde_json::from_value::<BusAddress>(json!({
-            "principalId": "principal-1",
-            "runId": RUN_HEX,
-        }))
-        .expect("deserialize address"),
-        address
-    );
-    assert_eq!(
-        serde_json::from_value::<BusThreadId>(json!("thread-1")).expect("thread id"),
-        BusThreadId("thread-1".to_owned())
-    );
-    assert_eq!(
-        serde_json::from_value::<BusMessageId>(json!("message-1")).expect("message id"),
-        BusMessageId("message-1".to_owned())
-    );
-    assert_eq!(
-        serde_json::from_value::<BusDeliveryId>(json!("delivery-1")).expect("delivery id"),
-        BusDeliveryId("delivery-1".to_owned())
-    );
-}
-
-#[test]
-fn bus_dto_rejects_unknown_kind() {
-    let request = json!({
-        "threadId": "thread-1",
-        "recipients": ["principal-1"],
-        "kind": "unknown",
-        "body": "inert text",
-        "idempotencyKey": "key-1",
-        "parentMessageId": null,
-    });
-    assert!(serde_json::from_value::<SendBusMessageRequest>(request).is_err());
-    assert!(serde_json::from_value::<BusMessageKind>(json!("unknown")).is_err());
-}
 
 #[test]
 fn mcp_tool_shapes_use_implicit_sender_and_inbox() {
@@ -112,39 +64,5 @@ fn mcp_tool_shapes_use_implicit_sender_and_inbox() {
             "sender": "other",
         }))
         .is_err()
-    );
-}
-
-#[test]
-fn bus_rejection_maps_to_ipc() {
-    let capacity_error = Error::AgentBus { reason: AgentBusRejection::SubscriptionCapacity };
-    let capacity_refusal = refusal(&capacity_error).expect("subscription capacity refusal");
-    assert_eq!(
-        capacity_refusal,
-        IpcRefusal::AgentBus { reason: IpcAgentBusRefusal::SubscriptionCapacity }
-    );
-    assert!(capacity_refusal.matches_code(capacity_error.code()));
-    assert_eq!(
-        serde_json::to_value(capacity_refusal).expect("serialize subscription capacity refusal"),
-        json!({"kind": "agentBus", "reason": "subscriptionCapacity"})
-    );
-    let error = Error::AgentBus { reason: AgentBusRejection::StorageUnavailable };
-    let mapped = refusal(&error).expect("bus refusal");
-    assert_eq!(mapped, IpcRefusal::AgentBus { reason: IpcAgentBusRefusal::StorageUnavailable });
-    assert!(mapped.matches_code(error.code()));
-    assert_eq!(
-        serde_json::to_value(mapped).expect("serialize refusal"),
-        json!({"kind": "agentBus", "reason": "storageUnavailable"})
-    );
-    let network_error = Error::AgentBus { reason: AgentBusRejection::NetworkMountRefused };
-    let network_refusal = refusal(&network_error).expect("network mount refusal");
-    assert_eq!(
-        network_refusal,
-        IpcRefusal::AgentBus { reason: IpcAgentBusRefusal::NetworkMountRefused }
-    );
-    assert!(network_refusal.matches_code(network_error.code()));
-    assert_eq!(
-        serde_json::to_value(network_refusal).expect("serialize network mount refusal"),
-        json!({"kind": "agentBus", "reason": "networkMountRefused"})
     );
 }

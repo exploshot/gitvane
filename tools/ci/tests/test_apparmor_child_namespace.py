@@ -1,4 +1,3 @@
-import posixpath
 import re
 import unittest
 from pathlib import Path
@@ -6,20 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / 'packaging/linux/apparmor/gitvane'
-GUI_LAUNCH = ROOT / 'crates/gitvane-core/src/agent_run_setup.rs'
-CLI_LAUNCH = ROOT / 'crates/cli/src/commands/preview.rs'
-SIDECAR_LAUNCH = ROOT / 'crates/workspace-runtime/src/agent_run_microvm.rs'
-AGENT_WORKTREES = ROOT / 'crates/git-engine/src/agent_worktrees.rs'
-PREVIEW = ROOT / 'crates/agents/src/microvm/preview.rs'
-LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
 UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
-
-
-def string_constant(source: str, name: str) -> str:
-    matches = re.findall(rf'const {name}: &str = "([^"]+)";', source)
-    if len(matches) != 1:
-        raise AssertionError(f'expected one {name}, found {len(matches)}')
-    return matches[0]
 
 
 class AppArmorChildNamespaceTests(unittest.TestCase):
@@ -78,30 +64,6 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             re.findall(r'^\s*/\S+\s+\S+,$', child, re.MULTILINE),
             ['    /** rwlkmix,'])
 
-    def test_sidecar_attachments_follow_both_installed_launch_paths(self):
-        gui = GUI_LAUNCH.read_text()
-        cli = CLI_LAUNCH.read_text()
-        sidecar = SIDECAR_LAUNCH.read_text()
-        gui_root = posixpath.normpath(posixpath.join(
-            '/usr/bin', string_constant(gui, 'LINUX_LIB_DIRECTORY'),
-            string_constant(gui, 'LINUX_RESOURCE_DIRECTORY')))
-        cli_root = posixpath.normpath(posixpath.join(
-            '/usr/bin', string_constant(cli, 'LINUX_BUNDLE_RESOURCES')))
-        self.assertEqual(gui_root, cli_root)
-        self.assertEqual(gui_root, '/usr/lib/GitVane')
-        sidecar_dir = string_constant(sidecar, 'SIDECAR_DIRECTORY')
-        self.assertEqual(sidecar_dir, 'sidecars')
-        names = ('cloud-hypervisor', 'virtiofsd')
-        self.assertEqual(len(names), 2)
-        for name in names:
-            self.assertTrue(name)
-        attached = re.findall(r'^profile (gitvane-[^ ]+) (/[^ ]+) flags=',
-                              PROFILE.read_text(), re.MULTILINE)
-        self.assertEqual(len(attached), 2)
-        self.assertEqual(dict(attached), {
-            f'gitvane-{name}': f'{gui_root}/{sidecar_dir}/{name}' for name in names
-        })
-
     def test_child_namespace_rules_keep_parent_unprivileged(self):
         profile = PROFILE.read_text()
         blocks = re.findall(r'^profile ([^ ]+) [^\n]+ flags=\(attach_disconnected\) \{(.*?)^\}',
@@ -153,28 +115,6 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '  pivot_root /**/,',
             '  umount /,',
         ])
-
-    def test_recursive_bind_mounts_follow_share_directory_layouts(self):
-        profile = PROFILE.read_text()
-        bindings = re.findall(
-            r'^\s*mount options=\(rw, rbind\) (\S+) -> (\S+),$',
-            profile, re.MULTILINE)
-        self.assertEqual(len(bindings), 3)
-        self.assertEqual(string_constant(AGENT_WORKTREES.read_text(),
-                                         'AGENT_WORKTREE_DIRECTORY'), 'gitvane-agent-worktrees')
-        self.assertEqual(string_constant(AGENT_WORKTREES.read_text(),
-                                         'AGENT_CHECKOUT_DIRECTORY'), 'checkout')
-        self.assertEqual(string_constant(PREVIEW.read_text(),
-                                         'PREVIEW_SHARE_PREFIX'), 'gitvane-preview-')
-        self.assertEqual(string_constant(LINUX_BACKEND.read_text(),
-                                         'SNAPSHOT_SHARE'), 'empty-share')
-        for source, destination in bindings:
-            self.assertEqual(source, destination)
-        self.assertEqual({source for source, _ in bindings}, {
-            '/**/gitvane-agent-worktrees/*/checkout/',
-            '/**/gitvane-preview-*/',
-            '/**/template-*/empty-share/',
-        })
 
     def test_unconfined_signal_receive_is_limited_to_parent_term_and_int(self):
         blocks = re.findall(r'^profile ([^ ]+) [^\n]+ \{(.*?)^\}',

@@ -60,7 +60,6 @@ const PROJECT_TOTAL_CAP: usize = 10_000;
 const COMMENT_PAGE_SIZE: usize = 100;
 const COMMENT_TOTAL_CAP: usize = 500;
 pub const JIRA_PAGE_SIZE: u32 = 20;
-pub const JIRA_FIELD_VALUE_LIMIT: usize = wire::MAX_LIST_ITEMS;
 const TIMEOUT_SECONDS: u64 = 15;
 const ISSUE_FIELDS: &str = "summary,description,status,priority,issuetype,assignee,reporter,labels,project,comment,issuelinks,subtasks,created,updated,resolutiondate,duedate";
 const SEARCH_ENDPOINT: &str = "rest/api/3/search/jql";

@@ -14,8 +14,6 @@ use crate::sql::subjects::STORE_SUBJECT;
 const PROFILE_CHANGE_THREAD_NAME: &str = "ngg-profile-changes";
 const PROFILE_CHANGE_OPERATION: &str = "sql_profile_change_watch";
 const PROFILE_CHANGE_SPAWN_OPERATION: &str = "sql_profile_change_spawn";
-#[cfg(feature = "test-support")]
-const SOURCE_POISONED: &str = "profile change watcher test source lock is poisoned";
 const WORKER_POISONED: &str = "profile change watcher worker lock is poisoned";
 const ACTIVATION_EXHAUSTED: &str = "profile change watcher activations exhausted";
 const ACTIVATION_UNDERFLOW: &str = "profile change watcher deactivated without an activation";
@@ -36,8 +34,6 @@ struct Control {
 #[derive(Clone)]
 struct Probe {
     faults: Arc<AtomicU32>,
-    attempts: watch::Sender<u64>,
-    source: Arc<Mutex<Option<watch::Receiver<RecordVersion>>>>,
 }
 
 #[derive(Clone)]
@@ -64,11 +60,7 @@ impl ProfileChangeWatcher {
                 changes: watch::channel(INITIAL_REVISION).0,
                 status: watch::channel(Ok(())).0,
                 #[cfg(feature = "test-support")]
-                probe: Probe {
-                    faults: Arc::new(AtomicU32::new(0)),
-                    attempts: watch::channel(INITIAL_REVISION).0,
-                    source: Arc::new(Mutex::new(None)),
-                },
+                probe: Probe { faults: Arc::new(AtomicU32::new(0)) },
             },
             worker: Mutex::new(None),
         }
@@ -135,20 +127,6 @@ impl ProfileChangeWatcher {
         self.observer.probe.faults.store(count, Ordering::Release);
     }
 
-    #[cfg(feature = "test-support")]
-    pub(crate) fn attempts_for_test(&self) -> watch::Receiver<u64> {
-        self.observer.probe.attempts.subscribe()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn override_source_for_test(
-        &self,
-        receiver: watch::Receiver<RecordVersion>,
-    ) -> Result<()> {
-        *self.observer.probe.source.lock().map_err(|_| failure(SOURCE_POISONED))? = Some(receiver);
-        Ok(())
-    }
-
     fn start_when_needed(&self) -> Result<()> {
         let mut worker = self.worker.lock().map_err(|_| failure(WORKER_POISONED))?;
         {
@@ -201,7 +179,6 @@ impl Observer {
                     Ok(()) => continue,
                     Err(error) => {
                         self.report(error);
-                        self.count_attempt()?;
                     }
                 }
             }
@@ -217,7 +194,6 @@ impl Observer {
             source.mark_unchanged();
             self.recover();
             bump(&self.changes)?;
-            self.count_attempt()?;
             tokio::select! {
                 biased;
                 changed = wake.changed() => {
@@ -231,11 +207,6 @@ impl Observer {
     }
 
     fn subscribe(&self) -> Result<watch::Receiver<RecordVersion>> {
-        #[cfg(feature = "test-support")]
-        if let Some(source) = self.probe.source.lock().map_err(|_| failure(SOURCE_POISONED))?.take()
-        {
-            return Ok(source);
-        }
         self.durable
             .with_engine(|engine| Ok(engine.subscribe()))
             .map_err(|error| failure(&error.to_string()))
@@ -256,16 +227,6 @@ impl Observer {
 
     #[cfg(not(feature = "test-support"))]
     fn injected_fault(&self) -> Result<()> {
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    fn count_attempt(&self) -> Result<()> {
-        bump(&self.probe.attempts)
-    }
-
-    #[cfg(not(feature = "test-support"))]
-    fn count_attempt(&self) -> Result<()> {
         Ok(())
     }
 

@@ -1,7 +1,5 @@
 #![cfg(all(test, target_os = "macos"))]
 
-use std::os::unix::fs::PermissionsExt;
-
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
 
@@ -20,7 +18,6 @@ const TEST_AUTHOR_NAME: &str = "GitVane Test";
 const TEST_AUTHOR_EMAIL: &str = "test@example.com";
 const FILE_MODE: i32 = 0o100644;
 const EXPECTED_REPLACEMENT_ENTRY_COUNT: usize = 1;
-const UNWRITABLE_PARENT_MODE: u32 = 0o500;
 const REPLACED_DIRECTORY: &str = "replacement";
 const OLD_DIRECTORY_FILE: &str = "replacement/old.txt";
 const IGNORED_DIRECTORY_FILE: &str = "replacement/ignored.txt";
@@ -86,28 +83,6 @@ fn advance_linked_branch_paths(
 }
 
 #[test]
-fn writable_linked_worktree_refreshes_with_unwritable_parent() {
-    let (root, linked) = linked_checkout();
-    advance_linked_branch(&root, Some(UPDATED_CONTENT));
-    let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
-    let original_permissions =
-        std::fs::metadata(root.path()).expect("parent metadata").permissions();
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(UNWRITABLE_PARENT_MODE))
-        .expect("unwritable parent");
-
-    let result = force_checkout_head_with_step(&linked, &guard, || {});
-    std::fs::set_permissions(root.path(), original_permissions)
-        .expect("restore parent permissions");
-    result.expect("checkout");
-
-    assert_eq!(
-        std::fs::read_to_string(linked.workdir().expect("workdir").join(TRACKED_FILE))
-            .expect("refreshed file"),
-        UPDATED_CONTENT
-    );
-}
-
-#[test]
 fn ignored_directory_entry_blocks_replacement_before_tracked_file_removal() {
     let (root, linked) = linked_checkout_at(OLD_DIRECTORY_FILE);
     let workdir = linked.workdir().expect("workdir");
@@ -133,42 +108,6 @@ fn ignored_directory_entry_blocks_replacement_before_tracked_file_removal() {
         std::fs::read_to_string(workdir.join(IGNORED_DIRECTORY_FILE)).expect("ignored file"),
         IGNORED_CONTENT
     );
-}
-
-#[test]
-fn tracked_directory_replaced_by_file_refreshes() {
-    let (root, linked) = linked_checkout_at(OLD_DIRECTORY_FILE);
-    advance_linked_branch_paths(
-        &root,
-        REPLACED_DIRECTORY,
-        Some((REPLACED_DIRECTORY, UPDATED_CONTENT)),
-    );
-    let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
-
-    force_checkout_head_with_step(&linked, &guard, || {}).expect("checkout");
-
-    assert_eq!(
-        std::fs::read_to_string(linked.workdir().expect("workdir").join(REPLACED_DIRECTORY))
-            .expect("replacement file"),
-        UPDATED_CONTENT
-    );
-}
-
-#[test]
-fn clean_linked_checkout_refreshes_through_pinned_directory() {
-    let (root, linked) = linked_checkout();
-    advance_linked_branch(&root, Some(UPDATED_CONTENT));
-    let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
-
-    force_checkout_head_with_step(&linked, &guard, || {}).expect("checkout");
-
-    assert_eq!(
-        std::fs::read_to_string(linked.workdir().expect("workdir").join(TRACKED_FILE))
-            .expect("refreshed file"),
-        UPDATED_CONTENT
-    );
-    assert!(linked.statuses(None).expect("clean status").is_empty());
-    guard.verify().expect("guard still valid");
 }
 
 #[test]

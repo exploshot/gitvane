@@ -13,7 +13,6 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::future::Future;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -537,41 +536,28 @@ pub async fn agent_settings_status(
     data_dir: &Path,
 ) -> Result<AgentSettingsStatus> {
     let preference = operational_settings::app_settings(store)?.sandboxing.isolation_backend;
-    agent_settings_status_with_guest_status(preference, data_dir, |directory| async move {
-        guest_layer_status(&directory).await
-    })
-    .await
-}
-
-pub async fn agent_settings_status_with_guest_status<F, Fut>(
-    preference: IsolationBackendPreference,
-    data_dir: &Path,
-    guest_status: F,
-) -> Result<AgentSettingsStatus>
-where
-    F: FnOnce(PathBuf) -> Fut,
-    Fut: Future<Output = Result<Vec<GuestLayerStatus>>>,
-{
     let preferred = match preference {
         IsolationBackendPreference::MicroVm => IsolationClass::MicroVm,
     };
-    let (effective_backend, fallback_reason, layers) =
-        match guest_status(data_dir.to_path_buf()).await {
-            Ok(layers) => match scratch_root_refusal(data_dir).await? {
-                Some(reason) => (host_isolation_fallback(), Some(reason), Vec::new()),
-                None => (Some(preferred), None, layers),
-            },
-            Err(error) => {
-                (host_isolation_fallback(), Some(recoverable_guest_refusal(error)?), Vec::new())
-            }
-        };
-    let (codex_installed, claude_code_installed) =
-        tool_availabilities_for_backend_with_guest_status(
-            effective_backend,
-            Some(data_dir),
-            |_| async move { Ok(layers) },
-        )
-        .await?;
+    let (effective_backend, fallback_reason, layers) = match guest_layer_status(data_dir).await {
+        Ok(layers) => match scratch_root_refusal(data_dir).await? {
+            Some(reason) => (host_isolation_fallback(), Some(reason), Vec::new()),
+            None => (Some(preferred), None, layers),
+        },
+        Err(error) => {
+            (host_isolation_fallback(), Some(recoverable_guest_refusal(error)?), Vec::new())
+        }
+    };
+    let (codex_installed, claude_code_installed) = match effective_backend {
+        Some(IsolationClass::MicroVm) => (
+            Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
+            Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
+        ),
+        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => (
+            tool_availability_for_settings(AccountToolKind::Codex)?,
+            tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
+        ),
+    };
     Ok(AgentSettingsStatus {
         codex_installed,
         claude_code_installed,
@@ -639,77 +625,13 @@ fn host_isolation_fallback() -> Option<IsolationClass> {
     cfg!(any(target_os = "macos", target_os = "linux")).then_some(IsolationClass::OsSandbox)
 }
 
-pub async fn tool_availabilities_for_backend(
-    backend: Option<IsolationClass>,
-    guest_layer_root: Option<&Path>,
-) -> Result<(Option<bool>, Option<bool>)> {
-    tool_availabilities_for_backend_with_guest_status(
-        backend,
-        guest_layer_root,
-        |data_dir| async move { guest_layer_status(&data_dir).await },
-    )
-    .await
-}
-
-pub async fn tool_availabilities_for_backend_with_guest_status<F, Fut>(
-    backend: Option<IsolationClass>,
-    guest_layer_root: Option<&Path>,
-    guest_status: F,
-) -> Result<(Option<bool>, Option<bool>)>
-where
-    F: FnOnce(PathBuf) -> Fut,
-    Fut: Future<Output = Result<Vec<GuestLayerStatus>>>,
-{
-    match backend {
-        Some(IsolationClass::MicroVm) => {
-            let Some(data_dir) = guest_layer_root else {
-                return Ok((None, None));
-            };
-            let statuses = match guest_status(data_dir.to_path_buf()).await {
-                Ok(statuses) => statuses,
-                Err(Error::MicroVmRefused {
-                    reason:
-                        MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::WrongArchitecture,
-                    ..
-                }) => return Ok((None, None)),
-                Err(error) => return Err(error),
-            };
-            guest_cli_availabilities(&statuses)
-        }
-        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => Ok((
-            tool_availability_for_settings(AccountToolKind::Codex)?,
-            tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
-        )),
-    }
-}
-
-pub fn guest_cli_availabilities(
-    statuses: &[GuestLayerStatus],
-) -> Result<(Option<bool>, Option<bool>)> {
-    Ok((
-        guest_cli_layer_availability(AccountToolKind::Codex, statuses)?,
-        guest_cli_layer_availability(AccountToolKind::ClaudeCode, statuses)?,
-    ))
-}
-
-pub fn guest_cli_layer_availability(
-    tool: AccountToolKind,
-    statuses: &[GuestLayerStatus],
-) -> Result<Option<bool>> {
-    let name = guest_cli_layer_name(tool);
+fn guest_cli_layer_available(name: &str, statuses: &[GuestLayerStatus]) -> Result<bool> {
     let layer =
         statuses.iter().find(|status| status.name == name).ok_or(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::GuestLayerUnavailable,
         })?;
-    Ok(Some(layer.installed && !layer.corrupt))
-}
-
-fn guest_cli_layer_name(tool: AccountToolKind) -> &'static str {
-    match tool {
-        AccountToolKind::Codex => CODEX_LAYER_NAME,
-        AccountToolKind::ClaudeCode => CLAUDE_CODE_LAYER_NAME,
-    }
+    Ok(layer.installed && !layer.corrupt)
 }
 
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {

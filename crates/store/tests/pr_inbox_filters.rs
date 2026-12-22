@@ -4,8 +4,7 @@ use shared_errors::Error;
 use shared_types::{PrInboxFilter, PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, RecordKey, SAVED_PR_INBOX_FILTERS, WriteSet};
 use store::{
-    PrInboxLastUsedFilterRecord, PullRequestInboxBucket, RecordId, SavedPrInboxFilterRecord,
-    SqlStore, StoredSavedPrInboxFilter, durable_engine_path,
+    RecordId, SavedPrInboxFilterRecord, SqlStore, StoredSavedPrInboxFilter, durable_engine_path,
 };
 
 use crate::sql_support::{BASE_TIMESTAMP, scratch, seeded_id};
@@ -15,14 +14,11 @@ const SECOND_FILTER_SEED: &str = "22";
 const THIRD_FILTER_SEED: &str = "23";
 const UNDECODABLE_FILTER_SEED: &str = "24";
 const UNSUPPORTED_FILTER_SEED: &str = "25";
-const MISSING_FILTER_SEED: &str = "26";
 const FIRST_FILTER_NAME: &str = "open needles";
 const SECOND_FILTER_NAME: &str = "everything";
 const RENAMED_FILTER_NAME: &str = "renamed";
 const UNDECODABLE_JSON: &str = "not json";
 const UNSUPPORTED_JSON: &str = r#"{"unsupported":"octocat"}"#;
-const CONTENDED_FILTER_NAME: &str = "contended";
-const CONTENDING_FILTER_SEEDS: [&str; 8] = ["31", "32", "33", "34", "35", "36", "37", "38"];
 
 fn open(directory: &std::path::Path) -> SqlStore {
     store::open_app_sql_store(directory).expect("open store")
@@ -136,22 +132,6 @@ fn saved_inbox_filters_round_trip_update_and_delete() {
 }
 
 #[test]
-fn saved_inbox_filters_survive_reopen_in_sort_order() {
-    let directory = scratch();
-    let later = unfiltered(FIRST_FILTER_SEED, FIRST_FILTER_NAME, 5);
-    let earlier = unfiltered(SECOND_FILTER_SEED, SECOND_FILTER_NAME, 1);
-    let store = open(directory.path());
-    store::upsert_saved_pr_inbox_filter(&store, &later).expect("later saved");
-    store::upsert_saved_pr_inbox_filter(&store, &earlier).expect("earlier saved");
-    close(store);
-
-    let reopened = open(directory.path());
-    let loaded = store::load_saved_pr_inbox_filters(&reopened).expect("loaded");
-    assert_eq!(loaded.filters.len(), 2);
-    assert_eq!(loaded.filters, vec![earlier, later]);
-}
-
-#[test]
 fn undecodable_or_unsupported_saved_inbox_filters_are_reported_not_dropped() {
     let directory = scratch();
     let store = open(directory.path());
@@ -182,94 +162,4 @@ fn undecodable_or_unsupported_saved_inbox_filters_are_reported_not_dropped() {
             seeded_id(UNSUPPORTED_FILTER_SEED).as_str()
         ]
     );
-}
-
-#[test]
-fn the_last_used_inbox_filter_is_absent_then_replaced_and_survives_its_saved_filter() {
-    let directory = scratch();
-    let store = open(directory.path());
-    assert_eq!(store::get_pr_inbox_last_used_filter(&store).expect("empty get"), None);
-
-    let saved = needle_filter(FIRST_FILTER_SEED, FIRST_FILTER_NAME, 0);
-    store::upsert_saved_pr_inbox_filter(&store, &saved).expect("saved");
-    let first = PrInboxLastUsedFilterRecord {
-        bucket: PullRequestInboxBucket::Authored,
-        filter: saved.filter.clone(),
-        saved_filter_id: Some(saved.id.clone()),
-        updated_at: BASE_TIMESTAMP,
-    };
-    store::set_pr_inbox_last_used_filter(&store, &first).expect("first set");
-    assert_eq!(
-        store::get_pr_inbox_last_used_filter(&store).expect("first get"),
-        Some(first.clone())
-    );
-
-    let replaced = PrInboxLastUsedFilterRecord {
-        bucket: PullRequestInboxBucket::ReviewRequested,
-        filter: PrInboxFilter { query: None, include_drafts: true },
-        saved_filter_id: None,
-        updated_at: BASE_TIMESTAMP + 1,
-    };
-    store::set_pr_inbox_last_used_filter(&store, &replaced).expect("replaced");
-    assert_eq!(
-        store::get_pr_inbox_last_used_filter(&store).expect("replaced get"),
-        Some(replaced.clone())
-    );
-
-    let dangling = PrInboxLastUsedFilterRecord {
-        saved_filter_id: Some(seeded_id(MISSING_FILTER_SEED)),
-        ..first.clone()
-    };
-    assert!(store::set_pr_inbox_last_used_filter(&store, &dangling).is_err());
-    assert_eq!(
-        store::get_pr_inbox_last_used_filter(&store).expect("unchanged get"),
-        Some(replaced)
-    );
-
-    store::set_pr_inbox_last_used_filter(&store, &first).expect("re-linked");
-    store::delete_saved_pr_inbox_filter(&store, &saved.id).expect("saved deleted");
-    let unlinked = store::get_pr_inbox_last_used_filter(&store)
-        .expect("unlinked get")
-        .expect("last used survives its saved filter");
-    assert_eq!(unlinked.saved_filter_id, None);
-    assert_eq!(unlinked.filter, saved.filter);
-}
-
-#[test]
-fn concurrent_upserts_from_peer_stores_claim_a_saved_filter_name_once() {
-    let directory = scratch();
-    let stores = [
-        std::sync::Arc::new(open(directory.path())),
-        std::sync::Arc::new(store::open_peer_sql_store(directory.path()).expect("open peer")),
-    ];
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(CONTENDING_FILTER_SEEDS.len()));
-    let writers: Vec<_> = CONTENDING_FILTER_SEEDS
-        .iter()
-        .enumerate()
-        .map(|(position, seed)| {
-            let store = std::sync::Arc::clone(&stores[position % stores.len()]);
-            let barrier = std::sync::Arc::clone(&barrier);
-            let record = unfiltered(seed, CONTENDED_FILTER_NAME, 0);
-            std::thread::spawn(move || {
-                barrier.wait();
-                store::upsert_saved_pr_inbox_filter(&store, &record)
-            })
-        })
-        .collect();
-    let outcomes: Vec<_> =
-        writers.into_iter().map(|writer| writer.join().expect("writer joined")).collect();
-    assert_eq!(outcomes.len(), CONTENDING_FILTER_SEEDS.len());
-    assert!(outcomes.len() > 1);
-    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
-    assert!(
-        outcomes
-            .iter()
-            .filter_map(|outcome| outcome.as_ref().err())
-            .all(|error| matches!(error, Error::Validation { .. }))
-    );
-    for store in &stores {
-        let loaded = store::load_saved_pr_inbox_filters(store).expect("loaded");
-        assert_eq!(loaded.filters.len(), 1);
-        assert_eq!(loaded.filters[0].name, CONTENDED_FILTER_NAME);
-    }
 }

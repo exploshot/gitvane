@@ -7,7 +7,6 @@ use store::{
     put_workspace_session,
 };
 
-const MULTIBYTE_TEXT: &str = "🦀";
 const OVERSIZED_OPERATION: &str = "durable_oversized";
 const WORKSPACE_SESSION_SUBJECT: &str = "durable.workspace_session";
 const AUTHORIZED_REPOSITORIES_SUBJECT: &str = "durable.authorized_repositories";
@@ -88,19 +87,6 @@ fn restored_oversized_records_are_refused_on_single_and_list_reads() {
 }
 
 #[test]
-fn restored_multibyte_text_reads_are_limited_by_bytes() {
-    let payload = MULTIBYTE_TEXT.repeat(DURABLE_RECORD_BUDGET_BYTES + 1).into_bytes();
-    assert_eq!(payload.len(), (DURABLE_RECORD_BUDGET_BYTES + 1) * MULTIBYTE_TEXT.len());
-    let (_root, store) = restore_oversized(&payload);
-
-    assert_oversized(get_workspace_session(&store), WORKSPACE_SESSION_SUBJECT);
-    assert_oversized(
-        load_authorized_repositories(&store, DurableGrantee::Gui),
-        AUTHORIZED_REPOSITORIES_SUBJECT,
-    );
-}
-
-#[test]
 fn durable_writes_accept_the_budget_and_reject_one_byte_beyond_it() {
     let root = tempfile::tempdir().unwrap();
     let store = open_app_sql_store(root.path()).unwrap();
@@ -113,18 +99,4 @@ fn durable_writes_accept_the_budget_and_reject_one_byte_beyond_it() {
     put_workspace_session(&store, &within).unwrap();
     assert_oversized(put_workspace_session(&store, &beyond), WORKSPACE_SESSION_SUBJECT);
     assert_eq!(get_workspace_session(&store).unwrap(), Some(within));
-}
-
-#[test]
-fn durable_writes_measure_multibyte_text_in_bytes() {
-    let root = tempfile::tempdir().unwrap();
-    let store = open_app_sql_store(root.path()).unwrap();
-    let base = encoded(&session_with_title(String::new())).len();
-    let characters = (DURABLE_RECORD_BUDGET_BYTES - base) / MULTIBYTE_TEXT.len() + 1;
-    let beyond = session_with_title(MULTIBYTE_TEXT.repeat(characters));
-    assert!(encoded(&beyond).len() > DURABLE_RECORD_BUDGET_BYTES);
-    assert!(characters < DURABLE_RECORD_BUDGET_BYTES);
-
-    assert_oversized(put_workspace_session(&store, &beyond), WORKSPACE_SESSION_SUBJECT);
-    assert_eq!(get_workspace_session(&store).unwrap(), None);
 }

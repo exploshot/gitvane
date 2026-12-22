@@ -17,9 +17,7 @@ figures do not establish the Tailscale budget.
 ## MicroVM lifecycle measurement (NGG-76)
 
 The dev-only harness is `tools/benchmarks/microvm/harness.rs`. The KVM-free
-contract tests run under `measurement::` in `agents_integration`;
-`session::measured_cycle_uses_public_session_with_fake_services`
-checks the real `MicroVmSession` API with fake backend, records, gateway and transport.
+contract tests run under `measurement::` in `agents_integration`.
 Run the KVM-free tests with `agents_integration measurement::`. The live
 runner executes the five ignored native session tests in the `agents_integration`
 binary. On x86_64 Linux, the orchestrator exports it with

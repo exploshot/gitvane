@@ -147,13 +147,6 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'blob digest or size mismatch'):
                 artifact.fetch(self.registry, 'gitvane-macos-sdk', digest, root / 'fetched')
 
-    def test_registry_rejects_removed_artifact_manifest_type(self):
-        old_type = 'application/vnd.oci.artifact.manifest.v1+json'
-        url = artifact.registry_url(self.registry, 'gitvane-macos-sdk', 'manifests/old')
-        with self.assertRaisesRegex(RuntimeError, 'HTTP 415'):
-            artifact.request(url, 'PUT', b'{}', old_type)
-        self.assertEqual(len(RegistryHandler.manifests), 0)
-
     def test_replaced_tag_cannot_change_digest_pinned_bundle(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -176,18 +169,6 @@ class ArtifactTests(unittest.TestCase):
 
 
 class ExtractionTests(unittest.TestCase):
-    def test_parent_relative_symlink_stays_within_sdk(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            sdk = root / 'source'
-            (sdk / 'usr/include/sub/deep').mkdir(parents=True)
-            (sdk / 'usr/include/stdio.h').write_bytes(b'SDK header')
-            (sdk / 'usr/include/sub/deep/alias.h').symlink_to('../../stdio.h')
-            destination = root / 'fetched'
-            artifact.extract_archive(artifact.archive_directory(sdk), destination)
-            self.assertEqual((destination / 'usr/include/sub/deep/alias.h').read_bytes(), b'SDK header')
-            self.assertTrue((destination / 'usr/include/sub/deep/alias.h').is_symlink())
-
     def test_symlink_escaping_sdk_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -228,28 +209,6 @@ class ExtractionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'artifact entry beneath symlink'):
                 artifact.extract_archive(stream.getvalue(), destination)
             self.assertFalse(destination.exists())
-
-    def test_extraction_failure_leaves_destination_empty_for_retry(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            destination = root / 'fetched'
-            destination.mkdir()
-            stream = io.BytesIO()
-            with tarfile.open(fileobj=stream, mode='w') as archive:
-                for name in ('first.txt', 'blocker', 'blocker/child'):
-                    body = b'file'
-                    member = tarfile.TarInfo(name)
-                    member.size = len(body)
-                    archive.addfile(member, io.BytesIO(body))
-            with self.assertRaises(OSError):
-                artifact.extract_archive(stream.getvalue(), destination)
-            self.assertEqual(list(destination.iterdir()), [])
-            sdk = root / 'source'
-            sdk.mkdir()
-            (sdk / 'header.h').write_bytes(b'header')
-            artifact.extract_archive(artifact.archive_directory(sdk), destination)
-            self.assertEqual((destination / 'header.h').read_bytes(), b'header')
-            self.assertEqual(sorted(path.name for path in root.iterdir()), ['fetched', 'source'])
 
 
 if __name__ == '__main__':

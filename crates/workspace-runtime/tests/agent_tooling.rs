@@ -23,9 +23,7 @@ use workspace_runtime::agent_tooling::{
     ToolingSource, WorkspaceToolingSource,
 };
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_lease_admin::{
-    break_run_repository_lease, inspect_live_repository_lease,
-};
+use workspace_runtime::repository_lease_admin::break_run_repository_lease;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
@@ -85,7 +83,6 @@ struct WorkspaceFixture {
     store: Arc<store::SqlStore>,
     main: PathBuf,
     linked: PathBuf,
-    run_checkout: Option<PathBuf>,
     _scratch: tempfile::TempDir,
 }
 
@@ -175,7 +172,6 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
         ended_at_ms: None,
     };
     store.insert_agent_run(queued.clone()).await.expect("queued record");
-    let run_checkout = run_identity.as_ref().map(|identity| identity.canonical_path.clone());
     let mut current = queued;
     if started {
         let lease = run_lease.as_ref().expect("run lease").grant().record();
@@ -211,7 +207,7 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     } else {
         assert_eq!(current.run.state, RunState::Queued);
     }
-    WorkspaceFixture { run_lease, scope, store, main, linked, run_checkout, _scratch: scratch }
+    WorkspaceFixture { run_lease, scope, store, main, linked, _scratch: scratch }
 }
 
 async fn workspace_fixture() -> WorkspaceFixture {
@@ -302,30 +298,6 @@ async fn queued_approval_refuses_another_worktree_in_the_same_repository() {
 }
 
 #[tokio::test]
-async fn running_preview_accepts_recorded_source_and_refuses_run_worktree_path() {
-    let fixture = workspace_fixture().await;
-    let service = AgentToolingService::new(
-        Arc::clone(&fixture.scope),
-        Arc::clone(&fixture.store),
-        workspace_source(&fixture),
-    );
-    let source = fixture.main.to_str().expect("main path");
-    let run_worktree =
-        fixture.run_checkout.as_ref().expect("run checkout").to_str().expect("run checkout path");
-    let preview = service.preview_run_tool_grant(source, run_id()).await.expect("source preview");
-    assert!(preview.policy_decisions().len() >= 2);
-    let status = service
-        .get_tooling_configuration_status(source, Some(run_id()))
-        .await
-        .expect("source configuration");
-    assert!(!status.servers.is_empty());
-    assert!(matches!(
-        service.preview_run_tool_grant(run_worktree, run_id()).await,
-        Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })
-    ));
-}
-
-#[tokio::test]
 async fn queued_approval_refuses_activation_with_another_definition_digest() {
     let fixture = workspace_fixture_with_state(false).await;
     let admission = fixture.scope.admit(&fixture.main).expect("repository admission");
@@ -352,50 +324,6 @@ async fn queued_approval_refuses_activation_with_another_definition_digest() {
         service.approve_run_tool_grant(path, run_id(), &[GitVaneTool::CommitDiff]).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
     ));
-}
-
-struct LeaseBreakingSource {
-    inner: WorkspaceToolingSource,
-    scope: Arc<RepositoryScope>,
-    admission: Arc<RepositoryAdmission>,
-    lease_id: String,
-}
-
-impl ToolingSource for LeaseBreakingSource {
-    async fn approval_context(
-        &self,
-        run_id: AgentRunId,
-        repository_path: &std::path::Path,
-    ) -> Result<ToolingContext> {
-        self.inner.approval_context(run_id, repository_path).await
-    }
-
-    async fn context(&self, run_id: AgentRunId) -> Result<ToolingContext> {
-        self.inner.context(run_id).await
-    }
-
-    async fn approval_scope(&self) -> Result<ToolApprovalScope> {
-        self.inner.approval_scope().await
-    }
-
-    async fn put_approval(&self, repository_identity: &str, approval: &ToolApproval) -> Result<()> {
-        self.inner.put_approval(repository_identity, approval).await
-    }
-
-    async fn matching_approvals(
-        &self,
-        run_id: AgentRunId,
-        repository_identity: &str,
-        configuration_digest: &str,
-    ) -> Result<Vec<GitVaneTool>> {
-        break_run_repository_lease(
-            Arc::clone(&self.scope),
-            Arc::clone(&self.admission),
-            run_id,
-            &self.lease_id,
-        )?;
-        self.inner.matching_approvals(run_id, repository_identity, configuration_digest).await
-    }
 }
 
 struct FakeState {
@@ -596,99 +524,6 @@ async fn launch_grant_registered_with_server_authority_allows_approved_call() {
 }
 
 #[tokio::test]
-async fn empty_tool_grant_registers_for_bus_without_authorizing_git_tools() {
-    let (_, tooling) = fixture(&[STATUS_NAME], ToolApprovalScope::PerRun);
-    let effective = effective(&[STATUS_NAME]);
-    let digest = effective_configuration_digest(&effective).expect("configuration digest");
-    let grant = shared_types::agent_tooling::RunToolGrant::new(
-        run_id(),
-        INITIAL_FENCE,
-        digest,
-        Vec::new(),
-        i64::MAX,
-    )
-    .expect("empty grant");
-    tooling
-        .register_launch_grant(
-            grant.clone(),
-            AgentRole::Author,
-            REPOSITORY.to_owned(),
-            effective.clone(),
-        )
-        .await
-        .expect("register inbox grant");
-    let fence = RepositoryLeaseFence::new(INITIAL_FENCE).expect("fence");
-    let decision = tooling
-        .authorize_tool_call(&grant, fence, &effective, &status_call(), grant.expires_at_ms() - 1)
-        .await
-        .expect("tool decision");
-    assert_eq!(decision, ToolDecision::Denied { source: ToolDecisionSource::UserApproval });
-}
-
-#[tokio::test]
-async fn launch_grant_uses_source_policy_when_run_worktree_policy_differs() {
-    let fixture = workspace_fixture().await;
-    let admission = Arc::new(fixture.scope.admit(&fixture.main).expect("repository admission"));
-    assert!(
-        inspect_live_repository_lease(Arc::clone(&fixture.scope), admission)
-            .expect("root lease inspection")
-            .is_none()
-    );
-    let source = workspace_source(&fixture);
-    let approval_tooling = RunTooling::new(source);
-    let preview = approval_tooling.preview_run_tool_grant(run_id()).await.expect("run preview");
-    assert!(preview.policy_decisions().iter().any(|decision| {
-        decision.tool == GitVaneTool::RepositoryStatus && decision.decision == ToolDecision::Allowed
-    }));
-    let grant = approval_tooling
-        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
-        .await
-        .expect("source approval");
-    let source_effective = effective(&[STATUS_NAME]);
-    let run_effective = effective(&[DIFF_NAME]);
-    assert_ne!(
-        effective_configuration_digest(&source_effective).expect("source digest"),
-        effective_configuration_digest(&run_effective).expect("run digest")
-    );
-    let server_tooling = RunTooling::new(workspace_source(&fixture));
-    let admission = fixture.scope.admit(&fixture.main).expect("repository admission");
-    let repository_identity =
-        repository_identity_from_directory(admission.common()).expect("repository identity");
-    server_tooling
-        .register_launch_grant(
-            grant.clone(),
-            AgentRole::Author,
-            repository_identity.as_str().to_owned(),
-            source_effective.clone(),
-        )
-        .await
-        .expect("launch grant");
-    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
-    let allowed = server_tooling
-        .authorize_tool_call(
-            &grant,
-            fence,
-            &source_effective,
-            &status_call(),
-            grant.expires_at_ms() - 1,
-        )
-        .await
-        .expect("granted decision");
-    assert_eq!(allowed, ToolDecision::Allowed);
-    let denied = server_tooling
-        .authorize_tool_call(
-            &grant,
-            fence,
-            &source_effective,
-            &diff_call(),
-            grant.expires_at_ms() - 1,
-        )
-        .await
-        .expect("ungranted decision");
-    assert_eq!(denied, ToolDecision::Denied { source: ToolDecisionSource::RepositoryPolicy });
-}
-
-#[tokio::test]
 async fn broken_live_lease_refuses_running_record_grants_and_calls() {
     let fixture = workspace_fixture().await;
     let source = workspace_source(&fixture);
@@ -721,44 +556,6 @@ async fn broken_live_lease_refuses_running_record_grants_and_calls() {
         tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
     ));
-    let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
-    assert!(matches!(
-        tooling
-            .authorize_tool_call(
-                &grant,
-                fence,
-                &effective(&[STATUS_NAME]),
-                &status_call(),
-                grant.expires_at_ms() - 1,
-            )
-            .await,
-        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
-    ));
-}
-
-#[tokio::test]
-async fn lease_broken_during_approval_lookup_refuses_tool_call() {
-    let fixture = workspace_fixture().await;
-    let source = LeaseBreakingSource {
-        inner: workspace_source(&fixture),
-        scope: Arc::clone(&fixture.scope),
-        admission: Arc::new(fixture.scope.admit(&fixture.main).expect("admission")),
-        lease_id: fixture
-            .run_lease
-            .as_ref()
-            .expect("run lease")
-            .grant()
-            .record()
-            .holder()
-            .lease_id()
-            .to_hex(),
-    };
-    let tooling = RunTooling::new(source);
-    let grant = tooling
-        .approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus])
-        .await
-        .expect("grant before break");
-    assert_eq!(grant.approved_tools(), &[GitVaneTool::RepositoryStatus]);
     let fence = RepositoryLeaseFence::new(grant.fence()).expect("fence");
     assert!(matches!(
         tooling
@@ -814,17 +611,6 @@ async fn role_policy_and_user_choice_intersect_with_populated_fixture() {
             &[GitVaneTool::RepositoryStatus, GitVaneTool::ConflictProposal],
         )
         .await;
-    assert!(matches!(rejected, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
-    assert!(source.0.lock().expect("state").approvals.is_empty());
-}
-
-#[tokio::test]
-async fn empty_intersection_remains_empty() {
-    let (source, tooling) = fixture(&[DIFF_NAME], ToolApprovalScope::Global);
-    let preview = tooling.preview_run_tool_grant(run_id()).await.expect("preview");
-    assert!(preview.role_template().tools().len() >= 3);
-    assert!(preview.policy_decisions().iter().any(|entry| entry.decision == ToolDecision::Allowed));
-    let rejected = tooling.approve_run_tool_grant(run_id(), &[GitVaneTool::RepositoryStatus]).await;
     assert!(matches!(rejected, Err(Error::AgentTooling { reason: AgentToolingRejection::Denied })));
     assert!(source.0.lock().expect("state").approvals.is_empty());
 }

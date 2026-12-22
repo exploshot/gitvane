@@ -19,7 +19,6 @@ use shared_types::{
 };
 use workspace_runtime::pull_request_inbox_sweep::PR_INBOX_BUCKETS;
 use workspace_runtime::repository_scope::{RepositoryAdmission, RepositoryScope};
-use workspace_runtime::review_precompute::ReviewPrecomputeQueue;
 
 use crate::provider_service::ProviderService;
 use crate::pull_request_inbox::{account_statuses, every_bucket_filter, provider_account_ids};
@@ -594,17 +593,6 @@ pub async fn get_review_analysis_page(
 ) -> Result<ReviewAnalysisPage, Error> {
     let scope = current_review_analysis_scope(review, store, provider).await?;
     store.get_review_analysis_page(scope, ordinal).await?.ok_or_else(missing)
-}
-
-pub async fn get_review_precompute_progress(
-    review: &WorkspaceReview,
-    head_oid: &str,
-    store: &store::SqlStore,
-    provider: &ProviderService,
-    queue: &ReviewPrecomputeQueue,
-) -> Result<Option<ReviewRepositoryProgress>, Error> {
-    let (_, _, pull_request) = resolve_review_record(review, store, provider).await?;
-    queue.progress(pull_request.id.as_str(), head_oid)
 }
 
 pub async fn get_review_precompute_progress_from_source(

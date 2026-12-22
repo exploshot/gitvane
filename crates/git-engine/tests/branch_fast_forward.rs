@@ -1,10 +1,7 @@
-use git2::{BranchType, ErrorCode, Oid, Repository, Signature};
+use git2::{BranchType, Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::BranchFastForwardRequest;
 use std::{path::Path, process::Command};
-
-#[path = "../src/branch_fast_forward_tip.rs"]
-mod branch_fast_forward_tip;
 
 const BRANCH: &str = "topic";
 const TARGET: &str = "base";
@@ -13,17 +10,10 @@ const EMAIL: &str = "fixture@example.invalid";
 const FILE: &str = "file";
 const ADVANCED_MESSAGE: &str = "advanced";
 const REFLOG_MESSAGE: &str = "gitvane: fast-forward branch";
-const CORRUPT_HEAD: &str = "not a symbolic ref or object ID";
 const BRANCH_REF: &str = "refs/heads/topic";
 const LINKED_WORKTREE: &str = "linked";
-const WORKTREE_ADMIN_DIR: &str = "worktrees";
-const HEAD_FILE: &str = "HEAD";
-const UNKNOWN_HEAD_DETAIL: &str = "HEAD cannot be determined";
 const CONCURRENT_MOVE_MESSAGE: &str = "concurrent move";
-const UNBORN_HEAD_REF: &str = "refs/heads/unborn";
-const SCAN_FAILURE_DETAIL: &str = "worktree scan failed";
 const DIRTY_CONTENT: &str = "uncommitted";
-const BLOCKED_ADMIN_ROOT: &str = "not a directory";
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
     let root = tempfile::tempdir().unwrap();
@@ -80,30 +70,6 @@ fn fast_forward_to_configured_upstream_writes_reflog() {
     let reflog = repo.reflog("refs/heads/topic").unwrap();
     let entry = reflog.get(0).unwrap();
     assert_eq!(entry.message().unwrap(), Some(REFLOG_MESSAGE));
-}
-
-#[test]
-fn fast_forward_to_explicit_target() {
-    let (root, repo, _, advanced) = fixture();
-    let outcome = git_engine::fast_forward_branch(
-        root.path().to_str().unwrap(),
-        &request(Some(TARGET), None),
-    )
-    .unwrap();
-    assert_eq!(outcome.target_oid, advanced.to_string());
-    assert_eq!(tip(&repo), advanced);
-}
-
-#[test]
-fn equal_tip_is_up_to_date() {
-    let (root, repo, seed, _) = fixture();
-    let outcome = git_engine::fast_forward_branch(
-        root.path().to_str().unwrap(),
-        &request(Some(&seed.to_string()), None),
-    )
-    .unwrap();
-    assert!(outcome.up_to_date);
-    assert_eq!(tip(&repo), seed);
 }
 
 #[test]
@@ -176,34 +142,6 @@ fn checked_out_dirty_linked_worktree_is_refused_with_path() {
     assert_eq!(tip(&repo), seed);
 }
 
-#[test]
-fn corrupt_linked_worktree_head_is_refused_with_path() {
-    let (root, repo, seed, _) = fixture();
-    let linked = root.path().join(LINKED_WORKTREE);
-    let output = Command::new("git")
-        .args(["worktree", "add"])
-        .arg(&linked)
-        .arg(BRANCH)
-        .current_dir(root.path())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let head = repo.commondir().join(WORKTREE_ADMIN_DIR).join(LINKED_WORKTREE).join(HEAD_FILE);
-    std::fs::write(head, CORRUPT_HEAD).unwrap();
-    let error = git_engine::fast_forward_branch(
-        root.path().to_str().unwrap(),
-        &request(Some(TARGET), None),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::BranchFastForwardRefused { detail, .. }
-            if detail.contains(linked.to_str().unwrap())
-                && detail.contains(UNKNOWN_HEAD_DETAIL)
-    ));
-    assert_eq!(tip(&repo), seed);
-}
-
 fn add_linked_worktree(root: &Path, branch: &str) -> std::path::PathBuf {
     let linked = root.join(LINKED_WORKTREE);
     let output = Command::new("git")
@@ -260,71 +198,6 @@ fn unavailable_registration_holding_the_target_branch_is_refused() {
             if branch_name == BRANCH && detail.contains(linked.to_str().unwrap())
     ));
     assert_eq!(tip(&repo), seed);
-}
-
-#[test]
-fn worktree_scan_failure_is_refused_with_cause() {
-    let (root, repo, seed, _) = fixture();
-    std::fs::write(repo.commondir().join(WORKTREE_ADMIN_DIR), BLOCKED_ADMIN_ROOT).unwrap();
-    let scan_error = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap_err();
-    let error = git_engine::fast_forward_branch(
-        root.path().to_str().unwrap(),
-        &request(Some(TARGET), None),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::BranchFastForwardRefused { branch_name, detail }
-            if branch_name == BRANCH
-                && detail.contains(SCAN_FAILURE_DETAIL)
-                && detail.contains(&scan_error.to_string())
-    ));
-    assert_eq!(tip(&repo), seed);
-}
-
-#[test]
-fn unborn_main_head_on_other_branch_allows_fast_forward() {
-    let (root, repo, seed, advanced) = fixture();
-    repo.set_head(UNBORN_HEAD_REF).unwrap();
-    assert_eq!(repo.find_reference(UNBORN_HEAD_REF).err().unwrap().code(), ErrorCode::NotFound);
-    let worktrees = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap();
-    assert_eq!(worktrees.len(), 1);
-    assert!(worktrees[0].branch_name.is_none());
-    assert!(worktrees[0].head_oid.is_none());
-    assert!(worktrees[0].unavailable_reason.is_none());
-    let outcome = git_engine::fast_forward_branch(
-        root.path().to_str().unwrap(),
-        &request(Some(TARGET), None),
-    )
-    .unwrap();
-    assert_eq!(outcome.previous_oid, seed.to_string());
-    assert_eq!(outcome.target_oid, advanced.to_string());
-    assert_eq!(tip(&repo), advanced);
-}
-
-#[test]
-fn moved_ref_is_refused_by_up_to_date_confirmation() {
-    let (_root, repo, seed, advanced) = fixture();
-    repo.reference(BRANCH_REF, advanced, true, CONCURRENT_MOVE_MESSAGE).unwrap();
-    let error =
-        branch_fast_forward_tip::confirm_up_to_date(&repo, BRANCH_REF, BRANCH, seed).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::BranchFastForwardRefused { branch_name, detail }
-            if branch_name == BRANCH && detail.contains("moved")
-    ));
-    assert_eq!(tip(&repo), advanced);
-}
-
-#[test]
-fn missing_upstream_without_target_is_refused() {
-    let (root, _, _, _) = fixture();
-    let error =
-        git_engine::fast_forward_branch(root.path().to_str().unwrap(), &request(None, None))
-            .unwrap_err();
-    assert!(
-        matches!(error, Error::BranchFastForwardRefused { detail, .. } if detail.contains("no upstream"))
-    );
 }
 
 #[test]

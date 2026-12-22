@@ -276,8 +276,11 @@ fn oversize_provider_thread_is_refused_and_document_unchanged() -> Result<()> {
         .get_map("provider_threads")
         .insert("github:t1", encoded)
         .map_err(|_| Error::Validation { reason: "insert".to_owned() })?;
-    refused_with(local.merge(&update_of(&remote)?), TeamDocumentRejection::ThreadTooLarge);
-    assert_eq!(local.snapshot()?, before);
+    let update = update_of(&remote)?;
+    for _ in 0..2 {
+        refused_with(local.merge(&update), TeamDocumentRejection::ThreadTooLarge);
+        assert_eq!(local.snapshot()?, before);
+    }
     Ok(())
 }
 

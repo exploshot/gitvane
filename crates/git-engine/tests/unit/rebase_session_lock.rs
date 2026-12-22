@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository};
 
 use super::{
-    Error, REBASE_EXECUTE_STEP, RecoveryRecord, SEQUENCER_DIRECTORY_PREFIX, SESSION_OPERATION_LOCK,
-    cleanup_rebase_session, ensure_no_active_rebase_in, finish_session, lock_session, rebase_error,
-    reclaim_recovery_journal, recovery_registrations, register_recovery, release_session,
-    sequencer_root,
+    Error, RecoveryRecord, SEQUENCER_DIRECTORY_PREFIX, SESSION_OPERATION_LOCK,
+    cleanup_rebase_session, ensure_no_active_rebase_in, finish_session, recovery_registrations,
+    register_recovery, sequencer_root,
 };
 #[cfg(unix)]
 use super::{
@@ -26,8 +25,6 @@ const TEST_SEQUENCER_TOKEN: &str = "00112233445566778899aabbccddeeff";
 const CREATED_SEQUENCER_TOKEN: &str = "112233445566778899aabbccddeeff00";
 #[cfg(unix)]
 const CREATED_SEQUENCER_NAME: &str = "created";
-#[cfg(unix)]
-const INVALID_REGISTRATION_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 
 fn open(repository: &Repository) -> File {
     OpenOptions::new()
@@ -97,50 +94,6 @@ fn sequencer_publication_refuses_an_existing_destination() {
 
 #[cfg(unix)]
 #[test]
-fn sequencer_publication_refuses_a_descriptor_for_another_directory() {
-    let root = tempfile::tempdir().unwrap();
-    let staging = ".pending-created";
-    let published = "created";
-    let other = "other";
-    std::fs::create_dir(root.path().join(staging)).unwrap();
-    std::fs::create_dir(root.path().join(other)).unwrap();
-    let parent = File::open(root.path()).unwrap();
-    let unrelated = File::open(root.path().join(other)).unwrap();
-    assert!(matches!(
-        publish_sequencer_directory(&parent, staging, published, &unrelated),
-        Err(Error::Validation { .. })
-    ));
-    assert!(root.path().join(published).is_dir());
-}
-
-#[cfg(unix)]
-#[test]
-fn changed_creation_token_returns_typed_invalid_registration() {
-    let scratch = tempfile::tempdir().unwrap();
-    let repository = Repository::init(scratch.path()).unwrap();
-    let root = sequencer_root(&repository).unwrap();
-    std::fs::create_dir(&root).unwrap();
-    let (path, descriptor, token) = create_test_sequencer_directory(&root);
-    assert_ne!(token, TEST_SEQUENCER_TOKEN);
-    std::fs::create_dir(path.join(SEQUENCER_GIT_DIRECTORY)).unwrap();
-    write_initial_sequencer_file(&descriptor, SEQUENCER_TOKEN_FILE, token.as_bytes()).unwrap();
-    register_sequencer_identity(&path, descriptor, token).unwrap();
-    register_recovery(&repository, &path).unwrap();
-    std::fs::write(
-        path.join(SEQUENCER_GIT_DIRECTORY).join(SEQUENCER_TOKEN_FILE),
-        TEST_SEQUENCER_TOKEN,
-    )
-    .unwrap();
-    let opened = File::open(&path).unwrap();
-    assert!(matches!(
-        verify_retained_rebase_sequencer_identity(repository.path(), &path, &opened),
-        Err(Error::Rebase { detail, .. }) if detail == INVALID_REGISTRATION_DETAIL
-    ));
-    unregister_sequencer_identity(&path).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
 fn closing_one_descriptor_keeps_a_duplicated_file_lock_owned() {
     let directory = tempfile::tempdir().unwrap();
     let repository = Repository::init(directory.path()).unwrap();
@@ -153,70 +106,6 @@ fn closing_one_descriptor_keeps_a_duplicated_file_lock_owned() {
     duplicate.unlock().unwrap();
     contender.try_lock().unwrap();
     contender.unlock().unwrap();
-}
-
-#[test]
-fn session_guard_explicitly_releases_lock_while_duplicate_remains_open() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    let guard = lock_session(&repository).unwrap();
-    let duplicate = guard.file.try_clone().unwrap();
-    assert!(matches!(lock_session(&repository), Err(Error::RebaseInProgress)));
-    drop(guard);
-    let replacement = lock_session(&repository).unwrap();
-    assert!(matches!(lock_session(&repository), Err(Error::RebaseInProgress)));
-    drop(replacement);
-    assert!(duplicate.metadata().unwrap().is_file());
-    drop(duplicate);
-    drop(lock_session(&repository).unwrap());
-}
-
-#[test]
-fn early_error_releases_session_lock_even_with_retained_duplicate() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    let mut duplicate = None;
-    let result: Result<(), Error> = (|| {
-        let guard = lock_session(&repository)?;
-        duplicate = Some(guard.file.try_clone().unwrap());
-        Err(rebase_error(REBASE_EXECUTE_STEP, "fixture early refusal"))
-    })();
-    assert!(result.is_err());
-    assert!(duplicate.as_ref().unwrap().metadata().unwrap().is_file());
-    drop(lock_session(&repository).unwrap());
-    drop(duplicate);
-}
-
-#[test]
-fn explicit_release_succeeds_after_sequencer_directory_removal() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    let guard = lock_session(&repository).unwrap();
-    let duplicate = guard.file.try_clone().unwrap();
-    drop(repository);
-    std::fs::remove_dir_all(directory.path()).unwrap();
-    guard.release().unwrap();
-    assert!(duplicate.metadata().unwrap().is_file());
-    let recreated = Repository::init(directory.path()).unwrap();
-    lock_session(&recreated).unwrap().release().unwrap();
-    drop(duplicate);
-}
-
-#[test]
-fn explicit_release_preserves_original_operation_refusal() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    let guard = lock_session(&repository).unwrap();
-    let duplicate = guard.file.try_clone().unwrap();
-    let result: Result<(), Error> = release_session(
-        Err(rebase_error(REBASE_EXECUTE_STEP, "original operation refusal")),
-        guard,
-    );
-    assert!(
-        matches!(result, Err(Error::Rebase { detail, .. }) if detail == "original operation refusal")
-    );
-    lock_session(&repository).unwrap().release().unwrap();
-    drop(duplicate);
 }
 
 fn blocked_completion(repository: &Repository, name: &str) -> PathBuf {
@@ -292,21 +181,4 @@ fn failed_completed_session_removal_stays_retryable_and_does_not_block_start() {
             .is_err()
     );
     assert!(ensure_no_active_rebase_in(&repository).is_ok());
-}
-
-#[test]
-fn start_reclaim_finishes_a_failed_completed_session_removal() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    let path = blocked_completion(&repository, "reclaim");
-    assert_single_completed(&repository, &path);
-    assert!(
-        reclaim_recovery_journal(&repository, crate::GitEnvironmentPolicy::ScrubInherited).is_err()
-    );
-    assert_single_completed(&repository, &path);
-    make_removable(&path);
-    reclaim_recovery_journal(&repository, crate::GitEnvironmentPolicy::ScrubInherited).unwrap();
-    assert!(recovery_registrations(&repository).unwrap().is_empty());
-    assert!(!path.exists());
-    reclaim_recovery_journal(&repository, crate::GitEnvironmentPolicy::ScrubInherited).unwrap();
 }

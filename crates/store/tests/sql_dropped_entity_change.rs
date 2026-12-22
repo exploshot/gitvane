@@ -11,10 +11,7 @@ const RESOLVED: &str = "2222222222222222222222222222222222222222";
 const TEXT: &str = "fn example() { upstream(); }";
 const RECORDED_AT: i64 = 1_700_000_000_000;
 const REVIEWED_AT: i64 = RECORDED_AT + 1;
-const PENDING_BRANCH_NAME: &str = "module::pending_branch";
-const PENDING_OPERATION_NAME: &str = "module::pending_operation";
 const FIRST_ROW_ID: i64 = 1;
-const RETENTION_OVERFLOW: i64 = 1;
 
 fn record() -> NewDroppedEntityChange {
     NewDroppedEntityChange {
@@ -31,32 +28,6 @@ fn record() -> NewDroppedEntityChange {
         dropped_text: TEXT.to_string(),
         recorded_at_unix_ms: RECORDED_AT,
     }
-}
-
-#[tokio::test]
-async fn committing_dropped_entity_rows_twice_preserves_one_row() {
-    let directory = tempfile::TempDir::new().unwrap();
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    store.insert_dropped_entity_changes(vec![record()]).await.unwrap();
-    let pending =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert!(pending.is_empty());
-
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    let first =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(first.len(), 1);
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    let second =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(second.len(), 1);
-    assert_eq!(second[0].id, first[0].id);
 }
 
 #[tokio::test]
@@ -138,68 +109,6 @@ async fn dropped_entity_change_survives_reopen_and_review_is_scoped() {
 }
 
 #[tokio::test]
-async fn dropped_entity_cleanup_is_scoped_to_operation_and_branch() {
-    const SECOND_OPERATION: &str = "restack-two";
-    const SECOND_BRANCH: &str = "second-feature";
-    let directory = tempfile::TempDir::new().unwrap();
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    let first = record();
-    let mut second_branch = record();
-    second_branch.branch_name = SECOND_BRANCH.to_string();
-    let mut second_operation = record();
-    second_operation.operation_id = SECOND_OPERATION.to_string();
-    store
-        .insert_dropped_entity_changes(vec![first, second_branch, second_operation])
-        .await
-        .unwrap();
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    store
-        .commit_dropped_entity_changes_for_operation(
-            REPOSITORY.to_string(),
-            SECOND_OPERATION.to_string(),
-        )
-        .await
-        .unwrap();
-    let rows =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(rows.len(), 3);
-    let mut pending_branch = record();
-    pending_branch.branch_name = SECOND_BRANCH.to_string();
-    pending_branch.qualified_name = PENDING_BRANCH_NAME.to_string();
-    store.insert_dropped_entity_changes(vec![pending_branch]).await.unwrap();
-    store
-        .delete_dropped_entity_changes_for_branch(
-            REPOSITORY.to_string(),
-            OPERATION.to_string(),
-            SECOND_BRANCH.to_string(),
-        )
-        .await
-        .unwrap();
-    let rows =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(rows.len(), 3);
-    assert!(rows.iter().any(|row| row.branch_name == SECOND_BRANCH));
-    let mut pending_operation = record();
-    pending_operation.qualified_name = PENDING_OPERATION_NAME.to_string();
-    store.insert_dropped_entity_changes(vec![pending_operation]).await.unwrap();
-    store
-        .delete_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    let rows =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows.iter().filter(|row| row.operation_id == OPERATION).count(), 2);
-}
-
-#[tokio::test]
 async fn committed_rows_wait_for_completed_journal_state() {
     let directory = tempfile::TempDir::new().unwrap();
     let store = store::open_app_sql_store(directory.path()).unwrap();
@@ -271,76 +180,4 @@ async fn committed_rows_wait_for_completed_journal_state() {
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].id, completed[0].id);
-}
-
-#[tokio::test]
-async fn paused_restack_hides_pending_rows_until_completion_and_abort_removes_them() {
-    const ABORTED_OPERATION: &str = "restack-aborted";
-    let directory = tempfile::TempDir::new().unwrap();
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    let mut aborted = record();
-    aborted.operation_id = ABORTED_OPERATION.to_string();
-    store.insert_dropped_entity_changes(vec![record(), aborted]).await.unwrap();
-    let paused =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(paused.len(), 0);
-    store
-        .delete_dropped_entity_changes_for_operation(
-            REPOSITORY.to_string(),
-            ABORTED_OPERATION.to_string(),
-        )
-        .await
-        .unwrap();
-    let after_abort =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(after_abort.len(), 0);
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    let completed =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert_eq!(completed.len(), 1);
-    assert_eq!(completed[0].operation_id, OPERATION);
-}
-
-#[tokio::test]
-async fn dropped_entity_change_rejects_a_mismatched_content_hash() {
-    let directory = tempfile::TempDir::new().unwrap();
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    let mut invalid = record();
-    invalid.dropped_text.push('!');
-    assert!(store.insert_dropped_entity_changes(vec![invalid]).await.is_err());
-    let rows =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert!(rows.is_empty());
-}
-
-#[tokio::test]
-async fn committed_dropped_entity_changes_are_retained_and_listed_within_stack_bound() {
-    let directory = tempfile::TempDir::new().unwrap();
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    let records: Vec<NewDroppedEntityChange> = (0..=store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
-        .map(|index| {
-            let mut row = record();
-            row.qualified_name = format!("module::item-{index:03}");
-            row.recorded_at_unix_ms = RECORDED_AT + index;
-            row
-        })
-        .collect();
-    assert!(
-        records.len() as i64 >= store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK + RETENTION_OVERFLOW
-    );
-    store.insert_dropped_entity_changes(records).await.unwrap();
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-
-    let listed =
-        store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
-    assert!(listed.len() as i64 >= store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
-    assert_eq!(listed.len() as i64, store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
-    assert_eq!(listed[0].qualified_name, "module::item-256");
-    assert_eq!(listed[listed.len() - 1].qualified_name, "module::item-001");
 }

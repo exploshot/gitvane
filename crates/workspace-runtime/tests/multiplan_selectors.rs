@@ -1,3 +1,4 @@
+use crate::multiplan_imports::cached_provider_fixture;
 use shared_types::multiplan::MultiplanAnswerRequest;
 use shared_types::multiplan::{
     MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
@@ -10,8 +11,6 @@ use store::{
 use workspace_runtime::multiplan_actions::create;
 use workspace_runtime::multiplan_questions::{LOCAL_DECISION_ACTOR, answer_question};
 use workspace_runtime::multiplan_selectors::refresh;
-
-use crate::multiplan_imports::cached_provider_fixture;
 
 const TITLE_TOKEN: &str = "parent";
 
@@ -177,19 +176,6 @@ fn revision(store: &SqlStore, multiplan_id: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn single_match_attaches_and_unchanged_refresh_writes_no_revision() {
-    let (_directory, store, _repository, _provider) = cached_provider_fixture(None, true).await;
-    let snapshot = selector_snapshot(&store);
-    let id = snapshot.multiplan.id.clone();
-    let refreshed = refresh(&store, &id, 5).await.expect("refresh");
-    assert!(matches!(refreshed.snapshot.prs[0].source, MultiplanPrSource::Provider { .. }));
-    let attached_revision = revision(&store, &id);
-    assert_eq!(attached_revision, snapshot.multiplan.revision + 1);
-    refresh(&store, &id, 6).await.expect("second refresh");
-    assert_eq!(revision(&store, &id), attached_revision);
-}
-
-#[tokio::test]
 async fn two_matches_create_one_proposal_and_no_attachment() {
     let (_directory, store, _repository, provider) = cached_provider_fixture(None, true).await;
     ingest_second_match(&store, &provider).await;
@@ -209,43 +195,6 @@ async fn two_matches_create_one_proposal_and_no_attachment() {
     let proposed_revision = stored.multiplan.revision;
     refresh(&store, &id, 6).await.expect("repeat refresh");
     assert_eq!(revision(&store, &id), proposed_revision);
-}
-
-#[tokio::test]
-async fn answered_proposal_attaches_and_later_refresh_saves() {
-    let (_directory, store, _repository, provider) = cached_provider_fixture(None, true).await;
-    ingest_second_match(&store, &provider).await;
-    let snapshot = selector_snapshot(&store);
-    let id = snapshot.multiplan.id.clone();
-    refresh(&store, &id, 5).await.expect("refresh");
-    let proposed = load_multiplan(&store, &id).expect("load").expect("multiplan");
-    let question = proposed
-        .questions
-        .iter()
-        .find(|question| question.state == MultiplanQuestionState::Open)
-        .expect("proposal");
-    answer_question(
-        &store,
-        MultiplanAnswerRequest {
-            multiplan_id: id.clone(),
-            pr_id: question.pr_id.clone(),
-            question_id: question.id.clone(),
-            option_id: question.options[0].id.clone(),
-            note: None,
-            expected_revision: proposed.multiplan.revision,
-            expected_question_hash: question.content_hash.clone(),
-        },
-        LOCAL_DECISION_ACTOR,
-        6,
-    )
-    .expect("answer");
-    refresh(&store, &id, 7).await.expect("refresh after answer");
-    let attached = load_multiplan(&store, &id).expect("load").expect("multiplan");
-    assert!(matches!(attached.prs[0].source, MultiplanPrSource::Provider { .. }));
-    assert!(attached.decisions.is_empty());
-    assert!(
-        attached.questions.iter().all(|question| question.state != MultiplanQuestionState::Open)
-    );
 }
 
 #[tokio::test]

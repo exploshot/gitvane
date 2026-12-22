@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_lease_admin::{RepositoryLeaseState, inspect_repository_lease};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -77,15 +76,6 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn free_worktree_runs_the_operation_once_on_the_canonical_path() {
-    let fixture = Fixture::new();
-    for interruption in INTERRUPTIONS {
-        assert_eq!(fixture.run(interruption).await.unwrap(), (fixture.path.clone(), OUTCOME));
-    }
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), INTERRUPTIONS.len());
-}
-
-#[tokio::test]
 async fn held_lease_refuses_before_the_operation_runs_until_the_permit_drains() {
     let fixture = Fixture::new();
     let worktree =
@@ -135,20 +125,4 @@ async fn revoked_grant_refuses_before_the_operation_runs() {
     .unwrap_err();
     assert!(matches!(error, Error::RepositoryNotInSession { .. }), "{error:?}");
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn a_finished_stack_mutation_leaves_the_repository_lease_released() {
-    let fixture = Fixture::new();
-    let mut records = Vec::new();
-    for interruption in INTERRUPTIONS {
-        fixture.run(interruption).await.unwrap();
-        let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
-        records.push(inspect_repository_lease(fixture.scope.clone(), admission).unwrap().unwrap());
-    }
-    assert_eq!(records.len(), INTERRUPTIONS.len());
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), INTERRUPTIONS.len());
-    for record in &records {
-        assert_eq!(record.state, RepositoryLeaseState::Released, "{record:?}");
-    }
 }

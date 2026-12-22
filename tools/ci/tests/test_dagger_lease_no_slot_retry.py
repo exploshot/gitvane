@@ -1,6 +1,7 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -67,6 +68,20 @@ class NoSlotRetry(unittest.TestCase):
         self.assertIsNone(lease)
         self.assertEqual(reason, 'HTTP 503 (no slot)')
         self.assertEqual(waits, [TINY_WAIT, TINY_WAIT - RETRY_AFTER, TINY_WAIT - 2 * RETRY_AFTER])
+
+    def test_release_always_deletes_the_lease_and_reports_only_a_known_state(self):
+        for content, header in ((b'warm', {lease_client.CACHE_STATE_HEADER: 'warm'}), (b'', None), (b'\xff\xfe', None), (None, None)):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                broker = mock.Mock()
+                broker.call.return_value = (200, {}, {})
+                lease = lease_client.Lease(broker, dict(LEASE))
+                state = Path(directory) / 'state'
+                lease.state_file = str(state)
+                if content is not None:
+                    state.write_bytes(content)
+                lease.release()
+                broker.call.assert_any_call('DELETE', '/lease/l1', headers=header)
+                self.assertFalse(state.exists())
 
 
 if __name__ == '__main__':

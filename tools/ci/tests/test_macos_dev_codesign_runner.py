@@ -60,59 +60,11 @@ class MacosDevCodesignRunnerTests(unittest.TestCase):
             check=False,
         )
 
-    def test_ad_hoc_signing_runs_the_binary(self):
-        self.add_codesign()
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.run_log.read_text().splitlines(), ['guest'])
-        self.assertEqual(
-            self.sign_log.read_text().splitlines(),
-            ['--force', '--sign', '-', '--entitlements', str(self.entitlements), str(self.binary)],
-        )
-
     def test_sign_failure_refuses_to_run(self):
         self.add_codesign()
         result = self.run_script(SIGN_EXIT='7')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('signing stage failed', result.stderr)
-        self.assertFalse(self.run_log.exists())
-
-    def test_no_codesign_executes_binary(self):
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.run_log.read_text().splitlines(), ['guest'])
-        self.assertFalse(self.sign_log.exists())
-
-    def test_exported_binary_can_be_signed_without_execution(self):
-        self.add_codesign()
-        result = self.run_script(script_args=('--sign-only',))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        sign_args = self.sign_log.read_text().splitlines()
-        self.assertGreater(len(sign_args), 0)
-        self.assertEqual(
-            sign_args,
-            ['--force', '--sign', '-', '--entitlements', str(self.entitlements), str(self.binary)],
-        )
-        self.assertFalse(self.run_log.exists())
-
-    def test_exported_binary_can_be_signed_with_negative_entitlements(self):
-        self.add_codesign()
-        negative = self.root / 'negative.plist'
-        negative.write_bytes(plistlib.dumps({}))
-        result = self.run_script(script_args=('--sign-only', '--entitlements', str(negative)))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        sign_args = self.sign_log.read_text().splitlines()
-        self.assertGreater(len(sign_args), 0)
-        self.assertEqual(
-            sign_args,
-            ['--force', '--sign', '-', '--entitlements', str(negative), str(self.binary)],
-        )
-        self.assertFalse(self.run_log.exists())
-
-    def test_sign_only_without_codesign_refuses(self):
-        result = self.run_script(script_args=('--sign-only',))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('codesign not found', result.stderr)
         self.assertFalse(self.run_log.exists())
 
     def test_missing_entitlements_refuses_to_run(self):

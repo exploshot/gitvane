@@ -1042,6 +1042,18 @@ pub enum ReleaseSource {
     Registry,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct WatchBaseline {
+    refs: git_engine::RepositoryWatchSnapshot,
+    token: String,
+}
+
+impl WatchBaseline {
+    pub fn holds(&self, current: &Self) -> bool {
+        !self.refs.truncated && self == current
+    }
+}
+
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
     pub seed_filter: Option<GraphSeedFilter>,
@@ -4537,6 +4549,20 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             tokio::time::sleep(wait).await;
             Ok(())
+        })
+    }
+
+    pub fn watch_baseline(&self, path: PathBuf) -> RuntimeFuture<WatchBaseline> {
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            run_blocking(WATCH_OPERATION, move || {
+                let repo_path = path_text(&path)?;
+                Ok(WatchBaseline {
+                    refs: git_engine::repository_watch_snapshot(repo_path)?,
+                    token: git_engine::get_checkout_change_token(repo_path)?,
+                })
+            })
+            .await
         })
     }
 

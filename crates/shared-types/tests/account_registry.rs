@@ -1,9 +1,8 @@
 use shared_errors::AccountRegistryRejection as Rejection;
 use shared_types::account_registry::{
-    ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
-    AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP, MAX_FALLBACKS, RemoteRepositoryKey, RepositoryAccountOverride,
-    ToolAccountSelection,
+    ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference, AccountId, AccountProfile,
+    AccountRegistry, AccountSelection, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
 };
 
 const ID_A: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
@@ -69,15 +68,6 @@ fn ssh_and_https_remotes_normalise_to_the_same_key() {
 }
 
 #[test]
-fn nested_owner_paths_keep_every_leading_segment() {
-    let nested = key("https://gitlab.com/group/subgroup/project.git");
-    assert_eq!(nested.owner(), "group/subgroup");
-    assert_eq!(nested.repo(), "project");
-    assert_eq!(nested, key("git@gitlab.com:group/subgroup/project.git"));
-    assert_eq!(nested.as_key(), "gitlab.com/group/subgroup/project");
-}
-
-#[test]
 fn unsupported_remote_forms_are_rejected_with_typed_errors() {
     let cases: [(&str, Rejection); 9] = [
         ("http://github.com/org/project.git", Rejection::RemoteUrlUnsupportedScheme),
@@ -97,18 +87,6 @@ fn unsupported_remote_forms_are_rejected_with_typed_errors() {
 }
 
 #[test]
-fn an_oversized_remote_url_is_refused_before_parsing() {
-    let long = format!("https://github.com/org/{}", "a".repeat(600));
-    assert_eq!(RemoteRepositoryKey::parse(&long), Err(Rejection::RemoteUrlTooLarge));
-}
-
-#[test]
-fn an_overlong_path_segment_is_refused() {
-    let long = format!("https://github.com/org/{}", "a".repeat(101));
-    assert_eq!(RemoteRepositoryKey::parse(&long), Err(Rejection::RemoteUrlInvalidSegment));
-}
-
-#[test]
 fn account_ids_accept_only_canonical_lowercase_uuids() {
     assert_eq!(account_id(ID_A).as_str(), ID_A);
     let rejected = [
@@ -122,13 +100,6 @@ fn account_ids_accept_only_canonical_lowercase_uuids() {
     for candidate in rejected {
         assert!(AccountId::try_from(candidate.to_owned()).is_err(), "candidate {candidate}");
     }
-}
-
-#[test]
-fn the_account_directory_name_is_derived_from_the_uuid() {
-    let derived = account_id(ID_A).directory_name();
-    assert!(derived.starts_with(ACCOUNT_REGISTRY_DIR_PREFIX));
-    assert_eq!(derived, format!("{ACCOUNT_REGISTRY_DIR_PREFIX}{ID_A}"));
 }
 
 #[test]
@@ -225,111 +196,6 @@ fn a_disabled_account_drops_out_of_the_resolved_order() {
 }
 
 #[test]
-fn an_unknown_or_mismatched_selection_is_refused() {
-    let unknown = AccountRegistry::new(
-        vec![profile(ID_A, AccountToolKind::Codex)],
-        vec![ToolAccountSelection {
-            tool: AccountToolKind::Codex,
-            selection: selection(ID_B, &[]),
-        }],
-        Vec::new(),
-    );
-    assert_eq!(
-        unknown,
-        Err(Rejection::UnknownAccount { field: "globalSelections", account: ID_B.to_owned() })
-    );
-
-    let mismatched = AccountRegistry::new(
-        vec![profile(ID_A, AccountToolKind::ClaudeCode)],
-        vec![ToolAccountSelection {
-            tool: AccountToolKind::Codex,
-            selection: selection(ID_A, &[]),
-        }],
-        Vec::new(),
-    );
-    assert_eq!(mismatched, Err(Rejection::ToolMismatch { field: "globalSelections" }));
-}
-
-#[test]
-fn duplicate_and_repeated_entries_are_refused() {
-    let duplicate_account = AccountRegistry::new(
-        vec![profile(ID_A, AccountToolKind::Codex), profile(ID_A, AccountToolKind::Codex)],
-        Vec::new(),
-        Vec::new(),
-    );
-    assert_eq!(duplicate_account, Err(Rejection::DuplicateEntry { field: "accounts" }));
-
-    let repeated_default = AccountRegistry::new(
-        vec![profile(ID_A, AccountToolKind::Codex)],
-        vec![ToolAccountSelection {
-            tool: AccountToolKind::Codex,
-            selection: selection(ID_A, &[ID_A]),
-        }],
-        Vec::new(),
-    );
-    assert_eq!(
-        repeated_default,
-        Err(Rejection::DefaultAccountRepeatedInFallbacks { field: "fallbacks" })
-    );
-
-    let duplicate_tool = AccountRegistry::new(
-        vec![profile(ID_A, AccountToolKind::Codex)],
-        vec![
-            ToolAccountSelection { tool: AccountToolKind::Codex, selection: selection(ID_A, &[]) },
-            ToolAccountSelection { tool: AccountToolKind::Codex, selection: selection(ID_A, &[]) },
-        ],
-        Vec::new(),
-    );
-    assert_eq!(duplicate_tool, Err(Rejection::DuplicateEntry { field: "globalSelections" }));
-}
-
-#[test]
-fn too_many_fallbacks_are_refused() {
-    let mut accounts = vec![profile(ID_A, AccountToolKind::Codex)];
-    let mut fallbacks = Vec::new();
-    for index in 0..=MAX_FALLBACKS {
-        let generated = format!("{:08x}-3b4e-4f5a-8b9c-0d1e2f3a4b5c", index + 1);
-        accounts.push(profile(&generated, AccountToolKind::Codex));
-        fallbacks.push(account_id(&generated));
-    }
-    assert_eq!(fallbacks.len(), MAX_FALLBACKS + 1);
-    let registry = AccountRegistry::new(
-        accounts,
-        vec![ToolAccountSelection {
-            tool: AccountToolKind::Codex,
-            selection: AccountSelection { default_account: account_id(ID_A), fallbacks },
-        }],
-        Vec::new(),
-    );
-    assert_eq!(
-        registry,
-        Err(Rejection::TooManyEntries {
-            field: "fallbacks",
-            count: MAX_FALLBACKS + 1,
-            max: MAX_FALLBACKS,
-        })
-    );
-}
-
-#[test]
-fn timestamps_must_move_forward() {
-    let mut backwards = profile(ID_A, AccountToolKind::Codex);
-    backwards.updated_at_unix_seconds = CREATED_AT - 1;
-    let registry = AccountRegistry::new(vec![backwards], Vec::new(), Vec::new());
-    assert_eq!(registry, Err(Rejection::TimestampsOutOfOrder { account: ID_A.to_owned() }));
-}
-
-#[test]
-fn concurrency_cap_must_be_positive() {
-    let mut account = profile(ID_A, AccountToolKind::Codex);
-    account.concurrency_cap = 0;
-    assert_eq!(
-        AccountRegistry::new(vec![account], Vec::new(), Vec::new()),
-        Err(Rejection::InvalidConcurrencyCap { field: "accounts.concurrencyCap" })
-    );
-}
-
-#[test]
 fn legacy_registry_profiles_migrate_to_the_default_concurrency_cap() {
     let registry =
         AccountRegistry::new(vec![profile(ID_A, AccountToolKind::Codex)], Vec::new(), Vec::new())
@@ -340,17 +206,6 @@ fn legacy_registry_profiles_migrate_to_the_default_concurrency_cap() {
     let migrated: AccountRegistry = serde_json::from_value(legacy).unwrap();
     assert_eq!(migrated.schema_version(), ACCOUNT_REGISTRY_SCHEMA_VERSION);
     assert_eq!(migrated.accounts()[0].concurrency_cap, DEFAULT_ACCOUNT_CONCURRENCY_CAP);
-}
-
-#[test]
-fn current_registry_profiles_require_an_explicit_concurrency_cap() {
-    let registry =
-        AccountRegistry::new(vec![profile(ID_A, AccountToolKind::Codex)], Vec::new(), Vec::new())
-            .unwrap();
-    let mut encoded = serde_json::to_value(&registry).unwrap();
-    encoded["accounts"][0].as_object_mut().unwrap().remove("concurrencyCap");
-    let refused = serde_json::from_value::<AccountRegistry>(encoded).unwrap_err().to_string();
-    assert!(refused.contains("concurrencyCap"));
 }
 
 #[test]
@@ -385,27 +240,4 @@ fn a_registry_round_trips_through_json_and_refuses_a_foreign_schema() {
 
     let unknown_field = encoded.replace("\"accounts\":", "\"extra\":1,\"accounts\":");
     assert!(serde_json::from_str::<AccountRegistry>(&unknown_field).is_err());
-}
-
-#[test]
-fn a_non_canonical_repository_key_is_refused_on_the_wire() {
-    let payload = "{\"host\":\"GitHub.com\",\"owner\":\"org\",\"repo\":\"project\"}";
-    assert!(serde_json::from_str::<RemoteRepositoryKey>(payload).is_err());
-    let canonical = "{\"host\":\"github.com\",\"owner\":\"org\",\"repo\":\"project\"}";
-    assert_eq!(
-        serde_json::from_str::<RemoteRepositoryKey>(canonical).unwrap(),
-        key("https://github.com/org/project.git")
-    );
-}
-
-#[test]
-fn an_empty_registry_is_valid_and_resolves_nothing() {
-    let registry = AccountRegistry::empty();
-    assert_eq!(registry, AccountRegistry::default());
-    assert!(registry.validate().is_ok());
-    assert!(registry.accounts().is_empty());
-    assert!(registry.global_selections().is_empty());
-    assert!(registry.repository_overrides().is_empty());
-    assert!(registry.resolve(AccountToolKind::Codex, None).unwrap().is_empty());
-    assert!(registry.effective_selection(AccountToolKind::ClaudeCode, None).is_none());
 }

@@ -129,10 +129,6 @@ impl<T> ReconnectQueue<T> {
         }
     }
 
-    pub fn pending_len(&self) -> usize {
-        recover(&self.pending).len()
-    }
-
     pub fn reserve(&self, key: &SessionKey) -> Reservation {
         let mut pending = recover(&self.pending);
         if pending.contains(key) {

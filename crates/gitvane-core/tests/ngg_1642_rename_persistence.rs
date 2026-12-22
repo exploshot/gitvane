@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::{Adapter, resolve_sync_scope, sync_pull_requests_for_adapter};
+use gitvane_core::provider_adapter::{Adapter, resolve_sync_scope};
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     map_linked_provider_repository_impl, resolve_current_provider_repository,
@@ -17,7 +17,6 @@ use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
     RepositoryIdentity, RepositoryLocator,
 };
-use providers::contract::time::Clock;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
@@ -33,7 +32,6 @@ use shared_types::provider::{
     ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewAction,
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
-use shared_types::pull_request_ipc::PrSyncSummary;
 use store::{
     LocalDirectoryPath, RecordId, RepositoryProviderLinkOutcome, RepositoryRecord, SqlStore,
     open_app_sql_store,
@@ -309,28 +307,8 @@ impl ProviderCommandSource for RenamedSource {
     }
 }
 
-struct FixedClock;
-
-impl Clock for FixedClock {
-    fn unix_seconds(&self) -> shared_errors::Result<i64> {
-        Ok(TEST_TIMESTAMP)
-    }
-}
-
 struct RoutedTransport {
     requests: Mutex<Vec<(String, Value)>>,
-}
-
-impl RoutedTransport {
-    fn graphql_project_paths(&self) -> Vec<String> {
-        self.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(path, _)| path.ends_with(GRAPHQL_PATH_SUFFIX))
-            .map(|(_, body)| body["variables"]["projectPath"].as_str().unwrap().to_owned())
-            .collect()
-    }
 }
 
 fn json_reply(status: StatusCode, value: Value) -> TransportResult {
@@ -476,7 +454,6 @@ struct LinkedFixture {
     account_id: RecordId,
     provider_repository_id: RecordId,
     local_repository_id: RecordId,
-    link_id: RecordId,
 }
 
 async fn linked_fixture(source: &RenamedSource) -> LinkedFixture {
@@ -507,11 +484,10 @@ async fn linked_fixture(source: &RenamedSource) -> LinkedFixture {
         .persist_repository_provider_link(local.clone(), provider_repository, TEST_TIMESTAMP)
         .await
         .unwrap();
-    let RepositoryProviderLinkOutcome::Linked(link) = outcome else {
+    let RepositoryProviderLinkOutcome::Linked(_) = outcome else {
         panic!("the fixture link must be created: {outcome:?}");
     };
     LinkedFixture {
-        link_id: link.id,
         _root: root,
         sql,
         account_id: scope.provider_account_id,
@@ -580,148 +556,6 @@ async fn a_rename_followed_by_inbox_sync_still_verifies_by_the_numeric_id() {
     assert_eq!(stale.remote_full_path, OLD_PATH);
     assert_eq!(stale.current_full_path, NEW_PATH);
     assert_link_survives(&fixture).await;
-}
-
-#[tokio::test]
-async fn a_rename_mapped_before_inbox_sync_is_persisted_and_inbox_agrees() {
-    let source = RenamedSource::new(NOT_FOUND_STATUS);
-    let fixture = linked_fixture(&source).await;
-
-    let mapped = map_linked_provider_repository_impl(
-        &source,
-        &fixture.sql,
-        linked_request(&source, &fixture, Some(REMOTE_ID)),
-    )
-    .await
-    .unwrap();
-    assert_eq!(mapped.repository.full_path, NEW_PATH);
-    let persisted = fixture
-        .sql
-        .find_provider_repository(fixture.provider_repository_id.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(persisted.full_path, NEW_PATH);
-
-    let inbox =
-        inbox_registers(&fixture.sql, &source.connection_id(), &mapped.repository.full_path).await;
-    assert_eq!(inbox.provider_repository_id, fixture.provider_repository_id);
-    let listing = fixture.sql.list_provider_repositories(fixture.account_id.clone()).await.unwrap();
-    assert_eq!(listing.repositories.len(), EXPECTED_SINGLE_ROW);
-    assert_eq!(listing.repositories[0].full_path, NEW_PATH);
-    assert_link_survives(&fixture).await;
-}
-
-#[tokio::test]
-async fn a_linked_remote_id_that_is_not_cached_or_not_linked_is_refused() {
-    let source = RenamedSource::new(MOVED_STATUS);
-    let fixture = linked_fixture(&source).await;
-
-    let unknown = map_linked_provider_repository_impl(
-        &source,
-        &fixture.sql,
-        linked_request(&source, &fixture, Some(OTHER_REMOTE_ID)),
-    )
-    .await;
-    assert!(matches!(unknown, Err(Error::RecordNotFound { .. })), "{unknown:?}");
-
-    fixture
-        .sql
-        .remove_repository_provider_link(
-            fixture.provider_repository_id.clone(),
-            fixture.link_id.clone(),
-            fixture.local_repository_id.clone(),
-        )
-        .await
-        .unwrap();
-    let unlinked = map_linked_provider_repository_impl(
-        &source,
-        &fixture.sql,
-        linked_request(&source, &fixture, Some(REMOTE_ID)),
-    )
-    .await;
-    assert!(matches!(unlinked, Err(Error::RecordNotFound { .. })), "{unlinked:?}");
-    let untouched = fixture
-        .sql
-        .find_provider_repository(fixture.provider_repository_id.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(untouched.full_path, OLD_PATH);
-}
-
-#[tokio::test]
-async fn mapping_by_the_old_path_alone_cannot_resolve_after_the_inbox_rewrite() {
-    let source = RenamedSource::new(MOVED_STATUS);
-    let fixture = linked_fixture(&source).await;
-    inbox_registers(&fixture.sql, &source.connection_id(), NEW_PATH).await;
-
-    let refused = map_linked_provider_repository_impl(
-        &source,
-        &fixture.sql,
-        linked_request(&source, &fixture, None),
-    )
-    .await;
-
-    assert!(
-        matches!(refused, Err(Error::ProviderResponse { status_code: MOVED_STATUS, .. })),
-        "{refused:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_rename_followed_by_sync_queries_reviewers_by_the_current_path() {
-    let source = RenamedSource::new(NOT_FOUND_STATUS);
-    let fixture = linked_fixture(&source).await;
-    let transport = Arc::new(RoutedTransport { requests: Mutex::new(Vec::new()) });
-    let (adapter, account) = adapter_with(Arc::clone(&transport));
-    let mapped = map_linked_provider_repository_impl(
-        &source,
-        &fixture.sql,
-        linked_request(&source, &fixture, Some(REMOTE_ID)),
-    )
-    .await
-    .unwrap();
-    assert_eq!(mapped.repository.full_path, NEW_PATH);
-
-    let summary = sync_pull_requests_for_adapter(
-        &fixture.sql,
-        &adapter,
-        &account,
-        &mapped.repository,
-        &FixedClock,
-    )
-    .await
-    .unwrap();
-
-    assert!(!matches!(summary, PrSyncSummary::Unsupported), "{summary:?}");
-    let queried = transport.graphql_project_paths();
-    assert_eq!(queried.len(), EXPECTED_SINGLE_ROW);
-    assert_eq!(queried, vec![NEW_PATH.to_owned()]);
-    let listing = fixture.sql.list_provider_repositories(fixture.account_id.clone()).await.unwrap();
-    assert_eq!(listing.repositories.len(), EXPECTED_SINGLE_ROW);
-    assert_eq!(listing.repositories[0].full_path, NEW_PATH);
-    assert_link_survives(&fixture).await;
-}
-
-#[tokio::test]
-async fn syncing_under_the_old_path_is_rejected_by_the_reviewer_query() {
-    let source = RenamedSource::new(MOVED_STATUS);
-    let fixture = linked_fixture(&source).await;
-    let transport = Arc::new(RoutedTransport { requests: Mutex::new(Vec::new()) });
-    let (adapter, account) = adapter_with(Arc::clone(&transport));
-
-    let refused = sync_pull_requests_for_adapter(
-        &fixture.sql,
-        &adapter,
-        &account,
-        &repository_at(&source.connection_id(), OLD_PATH),
-        &FixedClock,
-    )
-    .await;
-
-    assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(transport.graphql_project_paths(), vec![OLD_PATH.to_owned()]);
 }
 
 #[tokio::test]

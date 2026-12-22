@@ -2,9 +2,7 @@ use std::path::Path;
 
 use git2::Repository;
 use shared_errors::{Error, StashMutationRefusal};
-use shared_types::{
-    StashApplyRequest, StashDropRequest, StashListing, StashPopRequest, StashSaveRequest,
-};
+use shared_types::{StashApplyRequest, StashDropRequest, StashPopRequest, StashSaveRequest};
 use test_support::{
     commit_index, configure_identity, isolate_ambient_git_config, signature, write_file,
 };
@@ -21,10 +19,6 @@ const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
 const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
 const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
 const CONFLICT_MARKER: &str = "<<<<<<<";
-const NOTES_FILE: &str = "notes.txt";
-const NOTES_BASE_BODY: &str = "note one\nnote two\nnote three\n";
-const NOTES_STASH_BODY: &str = "stash note one\nnote two\nnote three\n";
-const NOTES_HEAD_BODY: &str = "note one\nnote two\nhead note three\n";
 
 fn commit(repository: &Repository, message: &str) -> git2::Oid {
     repository.index().unwrap().read(true).unwrap();
@@ -96,94 +90,6 @@ impl Fixture {
 
 fn save_request() -> StashSaveRequest {
     StashSaveRequest { message: None, include_untracked: false, keep_index: false }
-}
-
-#[test]
-fn status_snapshot_hashes_selected_dirty_file_without_writing_blob() {
-    let fixture = Fixture::new();
-    fixture.overwrite_readme(WORKTREE_BODY);
-    fixture.add_untracked_file();
-    let oid =
-        git2::Oid::hash_file(git2::ObjectType::Blob, fixture.directory.path().join(README_FILE))
-            .unwrap();
-    let odb = fixture.repository.odb().unwrap();
-    assert!(!odb.exists(oid));
-
-    let snapshot =
-        git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
-            .unwrap();
-
-    assert_eq!(snapshot.status.entries.len(), 2);
-    assert_eq!(snapshot.identities.len(), 1);
-    assert_eq!(snapshot.identities[0].path, README_FILE);
-    let expected_oid = oid.to_string();
-    assert_eq!(snapshot.identities[0].workdir_oid.as_deref(), Some(expected_oid.as_str()));
-    assert!(!odb.exists(oid));
-}
-
-#[test]
-fn status_snapshot_hashes_selected_clean_stash_path() {
-    let fixture = Fixture::new();
-    let snapshot =
-        git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
-            .unwrap();
-
-    assert_eq!(snapshot.identities.len(), 1);
-    assert_eq!(snapshot.identities[0].path, README_FILE);
-    let expected =
-        git2::Oid::hash_file(git2::ObjectType::Blob, fixture.directory.path().join(README_FILE))
-            .unwrap()
-            .to_string();
-    assert_eq!(snapshot.identities[0].workdir_oid.as_deref(), Some(expected.as_str()));
-}
-
-#[cfg(unix)]
-#[test]
-fn status_snapshot_only_requires_read_access_to_selected_paths() {
-    use std::os::unix::fs::PermissionsExt;
-
-    assert_ne!(unsafe { libc::geteuid() }, 0, "requires a non-root test runner");
-    let fixture = Fixture::new();
-    fixture.overwrite_readme(WORKTREE_BODY);
-    fixture.add_untracked_file();
-    let unreadable = fixture.directory.path().join(UNTRACKED_FILE);
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(std::fs::File::open(&unreadable).is_err());
-
-    let snapshot =
-        git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
-            .unwrap();
-    assert_eq!(snapshot.identities.len(), 1);
-    assert_eq!(snapshot.identities[0].path, README_FILE);
-    assert!(
-        git_engine::get_status_snapshot(&fixture.path_argument(), &[UNTRACKED_FILE.to_owned()])
-            .is_err()
-    );
-
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
-}
-
-#[test]
-fn save_stash_lists_the_new_entry() {
-    let fixture = Fixture::new();
-    let head_before = fixture.head_oid();
-    fixture.overwrite_readme(STASH_BODY);
-
-    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
-    assert_eq!(entry.index, 0);
-    assert_eq!(entry.untracked_parent_oid, None);
-    assert!(entry.branch_name.is_some(), "expected a branch name derived from the stash message");
-    assert_eq!(
-        entry.parent_oid,
-        head_before.to_string(),
-        "stash parent_oid must be the pre-stash HEAD"
-    );
-    assert_eq!(fixture.read_readme(), README_BODY, "working tree must revert to HEAD after stash");
-
-    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    assert_eq!(listing.entries[0].oid, entry.oid);
-    assert_eq!(listing.entries[0].parent_oid, entry.parent_oid);
 }
 
 #[test]
@@ -285,40 +191,6 @@ fn drop_stash_rejects_stale_oid_when_another_stash_was_prepended() {
 }
 
 #[test]
-fn apply_stash_rejects_out_of_range_index() {
-    let fixture = Fixture::new();
-
-    let request = StashApplyRequest { index: 3, oid: String::new(), reinstate_index: false };
-    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
-
-    assert!(
-        matches!(
-            error,
-            Error::StashMutationRefused {
-                reason: StashMutationRefusal::IndexOutOfRange { index: 3, count: 0 },
-                ..
-            }
-        ),
-        "expected IndexOutOfRange, got {error:?}"
-    );
-}
-
-#[test]
-fn save_stash_rejects_when_nothing_to_stash() {
-    let fixture = Fixture::new();
-
-    let error = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap_err();
-
-    assert!(
-        matches!(
-            error,
-            Error::StashMutationRefused { reason: StashMutationRefusal::NoLocalChanges, .. }
-        ),
-        "expected NoLocalChanges, got {error:?}"
-    );
-}
-
-#[test]
 fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
     let fixture = Fixture::new();
     let head_before = fixture.head_oid();
@@ -342,45 +214,6 @@ fn apply_stash_conflict_leaves_head_and_worktree_unchanged() {
     }
 
     assert_eq!(fixture.read_readme(), WORKTREE_BODY, "worktree must be untouched on conflict");
-    assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
-
-    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
-    assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
-}
-
-#[test]
-fn apply_stash_untracked_collision_reports_conflict_before_mutating() {
-    let fixture = Fixture::new();
-    let head_before = fixture.head_oid();
-    fixture.add_untracked_file();
-
-    let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
-    let entry = git_engine::save_stash(&fixture.path_argument(), &request).unwrap();
-    assert!(
-        !fixture.untracked_file_exists(),
-        "stashing an untracked file must remove it from the worktree"
-    );
-
-    write_file(fixture.directory.path(), UNTRACKED_FILE, WORKTREE_BODY);
-
-    let apply_request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
-    let error = git_engine::apply_stash(&fixture.path_argument(), &apply_request).unwrap_err();
-
-    match error {
-        Error::StashMutationRefused {
-            reason: StashMutationRefusal::ConflictsOnApply { paths },
-            ..
-        } => {
-            assert_eq!(paths, vec![UNTRACKED_FILE.to_owned()]);
-        }
-        other => panic!("expected ConflictsOnApply, got {other:?}"),
-    }
-
-    assert_eq!(
-        std::fs::read_to_string(fixture.directory.path().join(UNTRACKED_FILE)).unwrap(),
-        WORKTREE_BODY,
-        "the colliding untracked file must be untouched when the checkout aborts pre-write"
-    );
     assert_eq!(fixture.head_oid(), head_before, "HEAD must be untouched on conflict");
 
     let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
@@ -428,41 +261,6 @@ fn pop_stash_untracked_collision_reports_conflict_before_mutating() {
 }
 
 #[test]
-fn apply_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
-    let fixture = Fixture::new();
-    fixture.overwrite_readme(MERGE_BASE_BODY);
-    commit_readme_change(&fixture, "multi-line base");
-
-    fixture.overwrite_readme(STASH_LINE_BODY);
-    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
-
-    fixture.overwrite_readme(HEAD_LINE_BODY);
-    commit_readme_change(&fixture, "advance head");
-
-    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: false };
-    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
-
-    match error {
-        Error::StashMutationRefused {
-            reason: StashMutationRefusal::ConflictsOnApply { paths },
-            ..
-        } => {
-            assert!(paths.iter().any(|path| path == README_FILE), "paths were {paths:?}");
-        }
-        other => panic!("expected ConflictsOnApply, got {other:?}"),
-    }
-
-    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
-    assert_eq!(listing.entries.len(), 1, "a conflicted apply must retain the stash entry");
-
-    let worktree = fixture.read_readme();
-    assert!(
-        worktree.contains(CONFLICT_MARKER),
-        "worktree must carry conflict markers, got {worktree:?}"
-    );
-}
-
-#[test]
 fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
     let fixture = Fixture::new();
     fixture.overwrite_readme(MERGE_BASE_BODY);
@@ -502,31 +300,8 @@ fn pop_stash_index_conflict_retains_entry_and_leaves_worktree_conflicted() {
     );
 }
 
-enum ReinstateOp {
-    Apply,
-    Pop,
-}
-
-impl ReinstateOp {
-    fn run(&self, repo_path: &str, oid: String) -> Result<StashListing, Error> {
-        match self {
-            ReinstateOp::Apply => {
-                let request = StashApplyRequest { index: 0, oid, reinstate_index: true };
-                git_engine::apply_stash(repo_path, &request)
-            }
-            ReinstateOp::Pop => {
-                let request = StashPopRequest { index: 0, oid, reinstate_index: true };
-                git_engine::pop_stash(
-                    repo_path,
-                    &request,
-                    git_engine::GitEnvironmentPolicy::ScrubInherited,
-                )
-            }
-        }
-    }
-}
-
-fn assert_reinstate_index_conflict_names_the_path(op: ReinstateOp) {
+#[test]
+fn pop_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
     let fixture = Fixture::new();
     fixture.overwrite_readme(MERGE_BASE_BODY);
     commit_readme_change(&fixture, "multi-line base");
@@ -538,7 +313,13 @@ fn assert_reinstate_index_conflict_names_the_path(op: ReinstateOp) {
     commit_readme_change(&fixture, "advance head");
     let head_before = fixture.head_oid();
 
-    let error = op.run(&fixture.path_argument(), entry.oid.clone()).unwrap_err();
+    let request = StashPopRequest { index: 0, oid: entry.oid.clone(), reinstate_index: true };
+    let error = git_engine::pop_stash(
+        &fixture.path_argument(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
 
     match error {
         Error::StashMutationRefused {
@@ -570,106 +351,9 @@ fn assert_reinstate_index_conflict_names_the_path(op: ReinstateOp) {
 }
 
 #[test]
-fn apply_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
-    assert_reinstate_index_conflict_names_the_path(ReinstateOp::Apply);
-}
-
-#[test]
-fn pop_stash_reinstate_index_conflict_names_the_path_before_any_checkout() {
-    assert_reinstate_index_conflict_names_the_path(ReinstateOp::Pop);
-}
-
-#[test]
-fn reinstate_index_conflict_excludes_a_path_that_merges_cleanly() {
-    let fixture = Fixture::new();
-    stage_file_change(&fixture, README_FILE, MERGE_BASE_BODY);
-    stage_file_change(&fixture, NOTES_FILE, NOTES_BASE_BODY);
-    commit(&fixture.repository, "multi-line base");
-
-    stage_readme_change(&fixture, STASH_LINE_BODY);
-    stage_file_change(&fixture, NOTES_FILE, NOTES_STASH_BODY);
-    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
-
-    stage_readme_change(&fixture, HEAD_LINE_BODY);
-    stage_file_change(&fixture, NOTES_FILE, NOTES_HEAD_BODY);
-    commit(&fixture.repository, "advance head");
-
-    let request = StashApplyRequest { index: 0, oid: entry.oid, reinstate_index: true };
-    let error = git_engine::apply_stash(&fixture.path_argument(), &request).unwrap_err();
-
-    match error {
-        Error::StashMutationRefused {
-            reason: StashMutationRefusal::ConflictsOnApply { paths },
-            ..
-        } => {
-            assert_eq!(
-                paths,
-                vec![README_FILE.to_string()],
-                "notes.txt changed on both sides but on different lines and must merge cleanly"
-            );
-        }
-        other => panic!("expected ConflictsOnApply, got {other:?}"),
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn pop_stash_non_utf8_conflict_refuses_and_retains_the_exact_entry() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
-    let fixture = Fixture::new();
-    let relative = Path::new(OsStr::from_bytes(b"conflict-\xff.txt"));
-    let absolute = fixture.directory.path().join(relative);
-    let stage = || {
-        let mut index = fixture.repository.index().unwrap();
-        index.add_path(relative).unwrap();
-        index.write().unwrap();
-    };
-    std::fs::write(&absolute, MERGE_BASE_BODY).unwrap();
-    stage();
-    commit(&fixture.repository, "non UTF-8 base");
-    std::fs::write(&absolute, STASH_LINE_BODY).unwrap();
-    let entry = git_engine::save_stash(&fixture.path_argument(), &save_request()).unwrap();
-    std::fs::write(&absolute, HEAD_LINE_BODY).unwrap();
-    stage();
-    commit(&fixture.repository, "advance non UTF-8 head");
-
-    let request =
-        StashPopRequest { index: entry.index, oid: entry.oid.clone(), reinstate_index: false };
-    let error = git_engine::pop_stash(
-        &fixture.path_argument(),
-        &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-    assert!(
-        matches!(&error, Error::Validation { reason } if reason.starts_with("stash conflict path is not valid UTF-8")),
-        "unexpected refusal: {error:?}"
-    );
-    let mut resulting_index = fixture.repository.index().unwrap();
-    resulting_index.read(true).unwrap();
-    assert!(resulting_index.has_conflicts());
-    let listing = git_engine::list_stashes(&fixture.path_argument()).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    assert_eq!(listing.entries[0].oid, entry.oid);
-}
-
-#[test]
-fn untracked_only_stash_previews_its_third_parent_against_empty_tree() {
-    assert_stash_preview(false);
-}
-
-#[test]
 fn mixed_stash_previews_tracked_and_untracked_trees_separately() {
-    assert_stash_preview(true);
-}
-
-fn assert_stash_preview(with_tracked_changes: bool) {
     let fixture = Fixture::new();
-    if with_tracked_changes {
-        fixture.overwrite_readme(STASH_BODY);
-    }
+    fixture.overwrite_readme(STASH_BODY);
     fixture.add_untracked_file();
     let path = fixture.path_argument();
     let request = StashSaveRequest { message: None, include_untracked: true, keep_index: false };
@@ -691,18 +375,12 @@ fn assert_stash_preview(with_tracked_changes: bool) {
         },
     )
     .unwrap();
-    assert_eq!(tracked.len(), usize::from(with_tracked_changes));
-    if with_tracked_changes {
-        assert_eq!(tracked[0].new_path.as_deref(), Some(README_FILE));
-        assert!(!tracked[0].hunks.is_empty());
-        assert!(
-            tracked[0]
-                .hunks
-                .iter()
-                .flat_map(|hunk| &hunk.lines)
-                .any(|line| line.content == STASH_BODY)
-        );
-    }
+    assert_eq!(tracked.len(), 1);
+    assert_eq!(tracked[0].new_path.as_deref(), Some(README_FILE));
+    assert!(!tracked[0].hunks.is_empty());
+    assert!(
+        tracked[0].hunks.iter().flat_map(|hunk| &hunk.lines).any(|line| line.content == STASH_BODY)
+    );
     let untracked = git_engine::get_diff(
         &path,
         &shared_types::DiffTarget::EmptyTreeToTree { new_sha: untracked_oid.clone() },

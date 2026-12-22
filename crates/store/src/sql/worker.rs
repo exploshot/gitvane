@@ -4,12 +4,6 @@ use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::sync::Condvar;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicU64;
-#[cfg(all(unix, feature = "test-support"))]
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,9 +25,7 @@ use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
 use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
 use crate::local_pull_request_projection;
-use crate::pr_inbox_filters::{
-    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
-};
+use crate::pr_inbox_filters::{self, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord};
 use crate::secure_fs::create_private_directory;
 use crate::settings_file::{self, SettingsMigrationReport};
 use crate::sql::bus::{
@@ -45,7 +37,7 @@ use crate::sql::bus::{
 use crate::sql::conditional_validators;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
-use crate::sql::job_budget::{JobBudgetLog, JobKind};
+use crate::sql::job_budget::{JobKind, measure_job};
 use crate::sql::lane_queue::{LaneQueue, LaneRefusal};
 use crate::sql::local_checks;
 use crate::sql::open::{
@@ -152,17 +144,11 @@ mod writer_batch;
 
 struct PoolLifecycle {
     closed: AtomicBool,
-    #[cfg(feature = "test-support")]
-    completion_sequence: AtomicU64,
 }
 
 impl PoolLifecycle {
     fn new() -> Self {
-        Self {
-            closed: AtomicBool::new(false),
-            #[cfg(feature = "test-support")]
-            completion_sequence: AtomicU64::new(0),
-        }
+        Self { closed: AtomicBool::new(false) }
     }
 
     fn ensure_open(&self) -> Result<()> {
@@ -214,9 +200,6 @@ pub struct SqlStore {
     read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     worker: Option<std::thread::JoinHandle<()>>,
     readers: Vec<std::thread::JoinHandle<()>>,
-    #[cfg(feature = "test-support")]
-    lifecycle: Arc<PoolLifecycle>,
-    job_budget_log: Arc<JobBudgetLog>,
     recovery_watcher: Option<RecoveryWatcher>,
     bus_enabled: bool,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
@@ -225,10 +208,6 @@ pub struct SqlStore {
     multiplan_changes: Arc<tokio::sync::Notify>,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
-    #[cfg(feature = "test-support")]
-    dispatched_round_trips: AtomicU64,
-    #[cfg(feature = "test-support")]
-    review_analysis_loads: AtomicU64,
     #[cfg(feature = "test-support")]
     recent_repository_writes_refused: AtomicBool,
 }
@@ -269,12 +248,9 @@ const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decisio
 const FLOW_EXECUTION_WAIT_THREAD_NAME: &str = "ngg-flow-lock-wait";
 #[cfg(unix)]
 static FLOW_EXECUTION_LOCK_COORDINATOR: OnceLock<FlowExecutionLockCoordinator> = OnceLock::new();
-#[cfg(all(unix, feature = "test-support"))]
-static FLOW_EXECUTION_WAIT_THREADS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(unix)]
 struct FlowExecutionLockCoordinator {
     state: Mutex<FlowExecutionLockCoordinatorState>,
-    changed: Condvar,
 }
 #[cfg(unix)]
 struct FlowExecutionLockCoordinatorState {
@@ -343,7 +319,6 @@ fn flow_execution_lock_path(path: &Path, id: AgentRunId, suffix: &str) -> PathBu
 fn flow_execution_lock_coordinator() -> &'static FlowExecutionLockCoordinator {
     FLOW_EXECUTION_LOCK_COORDINATOR.get_or_init(|| FlowExecutionLockCoordinator {
         state: Mutex::new(FlowExecutionLockCoordinatorState { waits: HashMap::new() }),
-        changed: Condvar::new(),
     })
 }
 
@@ -505,10 +480,7 @@ fn run_flow_execution_lock_wait(
                 }
             }
         }
-        #[cfg(feature = "test-support")]
-        FLOW_EXECUTION_WAIT_THREADS.fetch_sub(1, Ordering::SeqCst);
         state.waits.remove(&lock_path);
-        coordinator.changed.notify_all();
         return;
     }
 }
@@ -536,8 +508,6 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
         wait.waiters.retain(|waiter| !waiter.is_closed());
         wait.waiters.push_back(sender);
         if !wait.running {
-            #[cfg(feature = "test-support")]
-            FLOW_EXECUTION_WAIT_THREADS.fetch_add(1, Ordering::SeqCst);
             let thread_path = lock_path.clone();
             let started = std::thread::Builder::new()
                 .name(FLOW_EXECUTION_WAIT_THREAD_NAME.to_owned())
@@ -545,8 +515,6 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
             match started {
                 Ok(_worker) => wait.running = true,
                 Err(error) => {
-                    #[cfg(feature = "test-support")]
-                    FLOW_EXECUTION_WAIT_THREADS.fetch_sub(1, Ordering::SeqCst);
                     wait.waiters.pop_back();
                     if wait.waiters.is_empty() {
                         state.waits.remove(&lock_path);
@@ -604,59 +572,6 @@ impl SqlStore {
 
     pub(crate) fn durable_handle(&self) -> Arc<DurableEngine> {
         Arc::clone(&self.durable)
-    }
-
-    #[cfg(all(unix, feature = "test-support"))]
-    pub fn active_flow_execution_wait_threads_for_test(&self) -> usize {
-        FLOW_EXECUTION_WAIT_THREADS.load(Ordering::SeqCst)
-    }
-
-    #[cfg(all(unix, feature = "test-support"))]
-    fn decision_wait_paths_for_test(&self, ids: &[String]) -> Result<Vec<PathBuf>> {
-        ids.iter()
-            .map(|id| {
-                let id = AgentRunId::try_from(id.clone())
-                    .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
-                Ok(flow_execution_lock_path(&self.path, id, FLOW_EXECUTION_DECISION_LOCK_SUFFIX))
-            })
-            .collect()
-    }
-
-    #[cfg(all(unix, feature = "test-support"))]
-    pub fn pending_flow_execution_decision_wait_paths_for_test(
-        &self,
-        ids: &[String],
-    ) -> Result<usize> {
-        let paths = self.decision_wait_paths_for_test(ids)?;
-        let coordinator = flow_execution_lock_coordinator();
-        let state = coordinator
-            .state
-            .lock()
-            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
-        Ok(paths
-            .iter()
-            .filter(|path| state.waits.get(*path).is_some_and(|wait| wait.running))
-            .count())
-    }
-
-    #[cfg(all(unix, feature = "test-support"))]
-    pub fn wait_for_flow_execution_decision_wait_paths_idle_for_test(
-        &self,
-        ids: &[String],
-    ) -> Result<()> {
-        let paths = self.decision_wait_paths_for_test(ids)?;
-        let coordinator = flow_execution_lock_coordinator();
-        let mut state = coordinator
-            .state
-            .lock()
-            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
-        while paths.iter().any(|path| state.waits.contains_key(path)) {
-            state = coordinator
-                .changed
-                .wait(state)
-                .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
-        }
-        Ok(())
     }
 
     pub fn try_lock_flow_execution_decision(
@@ -918,9 +833,6 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         read_lane,
         worker: Some(worker),
         readers,
-        #[cfg(feature = "test-support")]
-        lifecycle,
-        job_budget_log: Arc::new(JobBudgetLog::default()),
         recovery_watcher: None,
         bus_enabled,
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
@@ -929,10 +841,6 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         multiplan_changes: Arc::default(),
         run_state_observers: Mutex::new(Vec::new()),
         issue_cache: OnceLock::new(),
-        #[cfg(feature = "test-support")]
-        dispatched_round_trips: AtomicU64::new(0),
-        #[cfg(feature = "test-support")]
-        review_analysis_loads: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
         recent_repository_writes_refused: AtomicBool::new(false),
         settings_migration: SettingsMigrationReport::default(),
@@ -1486,19 +1394,6 @@ impl SqlStore {
         self.profile_changes.fail_next_attempts_for_test(count);
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn profile_change_attempts_for_test(&self) -> watch::Receiver<u64> {
-        self.profile_changes.attempts_for_test()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn override_profile_change_source_for_test(
-        &self,
-        receiver: watch::Receiver<crate::engine::RecordVersion>,
-    ) -> Result<()> {
-        self.profile_changes.override_source_for_test(receiver)
-    }
-
     pub fn observe_run_states(
         &self,
         observer: impl Fn(AgentRunId, RunState) -> Result<()> + Send + Sync + 'static,
@@ -1653,36 +1548,6 @@ impl SqlStore {
                     reviewed_at_unix_ms,
                 )
             })
-        })
-        .await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn dispatched_round_trips(&self) -> u64 {
-        self.dispatched_round_trips.load(Ordering::SeqCst)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn over_budget_jobs(&self) -> Vec<crate::sql::job_budget::OverBudgetJob> {
-        self.job_budget_log.snapshot()
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn hold_interactive_lane(&self, hold: Duration) -> Result<u64> {
-        let lifecycle = Arc::clone(&self.lifecycle);
-        self.write(payload_bytes_of(&hold)?, move || {
-            std::thread::sleep(hold);
-            Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
-        })
-        .await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn hold_maintenance_lane(&self, hold: Duration) -> Result<u64> {
-        let lifecycle = Arc::clone(&self.lifecycle);
-        self.maintenance(payload_bytes_of(&hold)?, move || {
-            std::thread::sleep(hold);
-            Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
         })
         .await
     }
@@ -1927,11 +1792,6 @@ impl SqlStore {
         .await
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn review_analysis_load_count(&self) -> u64 {
-        self.review_analysis_loads.load(Ordering::SeqCst)
-    }
-
     pub async fn get_review_analysis_manifest(
         &self,
         scope: ReviewAnalysisScope,
@@ -1994,33 +1854,6 @@ impl SqlStore {
     pub async fn has_review_analysis(&self, scope: ReviewAnalysisScope) -> Result<bool> {
         let durable = self.durable_handle();
         self.read(move || review_analysis::has_review_analysis(&durable.snapshot()?, &scope)).await
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub fn review_analysis_page_decode_count(&self) -> Result<usize> {
-        self.review_page_cache.lock().map(|cache| cache.decode_count()).map_err(|_| {
-            sql_failure(
-                REVIEW_ANALYSIS_DECODE_OPERATION,
-                STORE_SUBJECT,
-                "review analysis page cache lock is poisoned".to_owned(),
-            )
-        })
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub fn review_analysis_page_cache_bytes(&self) -> Result<usize> {
-        self.review_page_cache.lock().map(|cache| cache.resident_bytes()).map_err(|_| {
-            sql_failure(
-                REVIEW_ANALYSIS_DECODE_OPERATION,
-                STORE_SUBJECT,
-                "review analysis page cache lock is poisoned".to_owned(),
-            )
-        })
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub fn review_analysis_page_cache_budget_bytes(&self) -> usize {
-        review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
     }
 
     pub async fn current_review_analysis_scope(
@@ -2471,18 +2304,6 @@ impl SqlStore {
                 )
             },
         )
-        .await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn test_delete_repository_provider_link(
-        &self,
-        local_repository_id: RecordId,
-    ) -> Result<usize> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&local_repository_id)?, move || {
-            store::test_delete_repository_provider_link(&durable, &local_repository_id)
-        })
         .await
     }
 
@@ -3361,19 +3182,6 @@ impl SqlStore {
         pr_inbox_filters::delete_saved_pr_inbox_filter(self, &id)
     }
 
-    pub async fn get_pr_inbox_last_used_filter(
-        &self,
-    ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
-        pr_inbox_filters::get_pr_inbox_last_used_filter(self)
-    }
-
-    pub async fn set_pr_inbox_last_used_filter(
-        &self,
-        record: PrInboxLastUsedFilterRecord,
-    ) -> Result<()> {
-        pr_inbox_filters::set_pr_inbox_last_used_filter(self, &record)
-    }
-
     pub async fn replace_provider_account_teams(
         &self,
         provider_account_id: RecordId,
@@ -3922,9 +3730,8 @@ impl SqlStore {
         F: FnOnce() -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
-        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_read(Box::new(move |state| {
-            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+            let outcome = measure_job(JobKind::Read, std::any::type_name::<F>(), || {
                 contain_job_panic(|| {
                     state.ensure_open()?;
                     work()
@@ -3970,9 +3777,8 @@ impl SqlStore {
     {
         forbid_worker_reentry()?;
         let (responder, response) = std::sync::mpsc::sync_channel(1);
-        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_read(Box::new(move |state| {
-            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+            let outcome = measure_job(JobKind::Read, std::any::type_name::<F>(), || {
                 contain_job_panic(|| {
                     state.ensure_open()?;
                     work()
@@ -3998,18 +3804,16 @@ impl SqlStore {
     {
         forbid_worker_reentry()?;
         let (responder, response) = std::sync::mpsc::sync_channel(1);
-        let budget_log = Arc::clone(&self.job_budget_log);
         let lane = WriterLane::Interactive;
         self.dispatch_write(
             lane,
             WriterJob::exclusive(Box::new(move |state| {
-                let outcome =
-                    budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
-                        contain_job_panic(|| {
-                            state.ensure_open()?;
-                            work()
-                        })
-                    });
+                let outcome = measure_job(lane.job_kind(), std::any::type_name::<F>(), || {
+                    contain_job_panic(|| {
+                        state.ensure_open()?;
+                        work()
+                    })
+                });
                 drop(responder.send(outcome));
             })),
         )?;
@@ -4042,7 +3846,6 @@ impl SqlStore {
                 lane.job_kind(),
                 std::any::type_name::<F>(),
                 payload_bytes,
-                Arc::clone(&self.job_budget_log),
                 work,
                 move |outcome| drop(responder.send(outcome)),
             ),
@@ -4078,14 +3881,9 @@ impl SqlStore {
         let (responder, response) = oneshot::channel::<Result<T>>();
         self.dispatch_write(
             lane,
-            batched_job(
-                lane.job_kind(),
-                operation,
-                payload_bytes,
-                Arc::clone(&self.job_budget_log),
-                work,
-                move |outcome| drop(responder.send(outcome)),
-            ),
+            batched_job(lane.job_kind(), operation, payload_bytes, work, move |outcome| {
+                drop(responder.send(outcome))
+            }),
         )?;
         Self::await_response(response).await
     }
@@ -4101,12 +3899,11 @@ impl SqlStore {
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
-        let budget_log = Arc::clone(&self.job_budget_log);
         self.dispatch_write(
             lane,
             WriterJob::exclusive(Box::new(move |state| {
-                let outcome = budget_log
-                    .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
+                let outcome =
+                    measure_job(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
                 drop(responder.send(outcome));
             })),
         )?;
@@ -4123,30 +3920,21 @@ impl SqlStore {
     }
 
     fn dispatch_write(&self, lane: WriterLane, job: WriterJob) -> Result<()> {
-        self.count_round_trip();
-        self.writer_lanes.push(lane as usize, job).map_err(|refusal| self.refused(refusal))
+        self.writer_lanes.push(lane as usize, job).map_err(refused)
     }
 
     fn dispatch_read(&self, job: ReadJob) -> Result<()> {
-        self.count_round_trip();
-        self.read_lane.push(READER_LANE, job).map_err(|refusal| self.refused(refusal))
+        self.read_lane.push(READER_LANE, job).map_err(refused)
     }
+}
 
-    fn count_round_trip(&self) {
-        #[cfg(feature = "test-support")]
-        self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
-    }
-
-    fn refused(&self, refusal: LaneRefusal) -> Error {
-        #[cfg(feature = "test-support")]
-        self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
-        match refusal {
-            LaneRefusal::Saturated { queued, capacity } => {
-                Error::SchedulerSaturated { queued, capacity }
-            }
-            LaneRefusal::Closed => {
-                sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, WORKER_STOPPED.to_string())
-            }
+fn refused(refusal: LaneRefusal) -> Error {
+    match refusal {
+        LaneRefusal::Saturated { queued, capacity } => {
+            Error::SchedulerSaturated { queued, capacity }
+        }
+        LaneRefusal::Closed => {
+            sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, WORKER_STOPPED.to_string())
         }
     }
 }

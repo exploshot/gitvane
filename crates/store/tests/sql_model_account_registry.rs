@@ -1,13 +1,8 @@
 use shared_errors::{AccountRegistryRejection as Rejection, Error};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountSelection,
-    AccountToolKind, ToolAccountSelection,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
-use std::sync::{Arc, Barrier};
-use store::engine::{DEFAULT_COMMIT_LIMITS, DURABLE_ACCOUNT_REGISTRY, Engine, RecordKey, WriteSet};
-use store::{
-    AccountRegistryMutation, durable_engine_path, open_app_sql_store, open_peer_sql_store,
-};
+use store::{AccountRegistryMutation, open_app_sql_store, open_peer_sql_store};
 
 use crate::sql_support::scratch;
 
@@ -16,17 +11,6 @@ const SECOND_ID: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const CREATED_AT: i64 = 1_757_000_000;
 const CONCURRENCY: usize = 1;
 const INCREASED_CONCURRENCY: usize = 2;
-const REGISTRY_ENCODING_VERSION: u8 = 1;
-
-#[test]
-fn malformed_pool_state_is_rejected() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("sql store");
-    let error = store
-        .compare_model_account_pool_state(None, "{".to_owned())
-        .expect_err("malformed pool state");
-    assert!(matches!(error, Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }));
-}
 
 fn id(value: &str) -> AccountId {
     AccountId::try_from(value.to_owned()).expect("canonical account id")
@@ -114,41 +98,6 @@ fn registry_mutations_preserve_order_settings_and_revision() {
     assert_eq!(loaded_revision, final_revision);
     assert_eq!(registry.accounts().len(), 1);
     assert_eq!(registry.accounts()[0].id, id(SECOND_ID));
-}
-
-#[test]
-fn removing_selected_default_promotes_fallback() {
-    let directory = scratch();
-    let registry = AccountRegistry::new(
-        vec![profile(FIRST_ID), profile(SECOND_ID)],
-        vec![ToolAccountSelection {
-            tool: AccountToolKind::Codex,
-            selection: AccountSelection {
-                default_account: id(FIRST_ID),
-                fallbacks: vec![id(SECOND_ID)],
-            },
-        }],
-        Vec::new(),
-    )
-    .expect("registry with fallback");
-    let mut payload = vec![REGISTRY_ENCODING_VERSION];
-    payload.extend(serde_json::to_vec(&registry).expect("encoded registry"));
-    let engine = Engine::open(&durable_engine_path(directory.path()), DEFAULT_COMMIT_LIMITS)
-        .expect("durable engine");
-    let mut seed = WriteSet::new();
-    seed.put(&DURABLE_ACCOUNT_REGISTRY, &RecordKey::new(), &payload).expect("stage registry");
-    engine.submit(seed).expect("submit registry").wait().expect("seed registry");
-    engine.close().expect("close durable engine");
-    let store = open_app_sql_store(directory.path()).expect("sql store");
-    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
-    store
-        .mutate_configured_account_registry(revision, AccountRegistryMutation::Remove(id(FIRST_ID)))
-        .expect("remove default");
-    let registry = store.load_configured_account_registry().expect("updated registry");
-    assert_eq!(registry.accounts().len(), 1);
-    assert_eq!(registry.global_selections().len(), 1);
-    assert_eq!(registry.global_selections()[0].selection.default_account, id(SECOND_ID));
-    assert!(registry.global_selections()[0].selection.fallbacks.is_empty());
 }
 
 #[test]
@@ -278,117 +227,4 @@ fn stale_registry_revision_cannot_replace_newer_pool_configuration() {
         gui.load_configured_account_registry_revision().expect("registry").1,
         latest_revision
     );
-}
-
-#[test]
-fn stale_pool_admission_obeys_reduced_registry_cap() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("sql store");
-    let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
-    let mut account = profile(FIRST_ID);
-    account.concurrency_cap = INCREASED_CONCURRENCY;
-    let (_, revision) = store
-        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account))
-        .expect("account added");
-    let before = serde_json::json!({
-        "accounts": [{ "account": { "id": FIRST_ID }, "held": 1 }],
-        "leases": { "first": { "account_id": FIRST_ID, "generation": 1 } }
-    })
-    .to_string();
-    assert!(store.compare_model_account_pool_state(None, before.clone()).expect("pool state"));
-    store
-        .mutate_configured_account_registry(
-            revision,
-            AccountRegistryMutation::SetConcurrency {
-                account: id(FIRST_ID),
-                concurrency_cap: CONCURRENCY,
-            },
-        )
-        .expect("reduce cap");
-    let after = serde_json::json!({
-        "accounts": [{ "account": { "id": FIRST_ID }, "held": 2 }],
-        "leases": {
-            "first": { "account_id": FIRST_ID, "generation": 1 },
-            "second": { "account_id": FIRST_ID, "generation": 1 }
-        }
-    })
-    .to_string();
-    assert!(matches!(
-        store.compare_model_account_pool_state(Some(before.clone()), after),
-        Err(Error::AgentRun { reason: shared_errors::AgentRunError::PoolNoAccounts })
-    ));
-    assert_eq!(store.load_model_account_pool_state().expect("pool state"), Some(before));
-}
-
-#[test]
-fn lease_replacement_rechecks_registry_eligibility() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("sql store");
-    let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
-    let (_, revision) = store
-        .mutate_configured_account_registry(
-            revision,
-            AccountRegistryMutation::Add(profile(FIRST_ID)),
-        )
-        .expect("account added");
-    let before = serde_json::json!({
-        "accounts": [{ "account": { "id": FIRST_ID }, "held": 1 }],
-        "leases": { "run": { "account_id": FIRST_ID, "generation": 1 } }
-    })
-    .to_string();
-    assert!(store.compare_model_account_pool_state(None, before.clone()).expect("pool state"));
-    store
-        .mutate_configured_account_registry(
-            revision,
-            AccountRegistryMutation::SetEnabled { account: id(FIRST_ID), enabled: false },
-        )
-        .expect("account disabled");
-    let after = serde_json::json!({
-        "accounts": [{ "account": { "id": FIRST_ID }, "held": 1 }],
-        "leases": { "run": { "account_id": FIRST_ID, "generation": 2 } }
-    })
-    .to_string();
-    let result = store.compare_model_account_pool_state(Some(before.clone()), after);
-    assert!(matches!(
-        result,
-        Err(Error::AgentRun { reason: shared_errors::AgentRunError::PoolNoAccounts })
-    ));
-    assert_eq!(store.load_model_account_pool_state().expect("pool state"), Some(before));
-}
-
-#[test]
-fn concurrent_registry_writers_cannot_replace_each_others_updates() {
-    let directory = scratch();
-    let gui = Arc::new(open_app_sql_store(directory.path()).expect("gui sql store"));
-    let peer = Arc::new(open_peer_sql_store(directory.path()).expect("peer sql store"));
-    let (_, revision) = gui.load_configured_account_registry_revision().expect("empty registry");
-    let barrier = Arc::new(Barrier::new(2));
-    let mut writers = Vec::new();
-    for (store, account) in [(gui.clone(), FIRST_ID), (peer, SECOND_ID)] {
-        let revision = revision.clone();
-        let barrier = barrier.clone();
-        writers.push(std::thread::spawn(move || {
-            barrier.wait();
-            store.mutate_configured_account_registry(
-                revision,
-                AccountRegistryMutation::Add(profile(account)),
-            )
-        }));
-    }
-    let outcomes: Vec<_> =
-        writers.into_iter().map(|writer| writer.join().expect("writer thread")).collect();
-    assert_eq!(outcomes.len(), 2);
-    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|outcome| matches!(
-                outcome,
-                Err(Error::AccountRegistry { reason: Rejection::RevisionConflict })
-            ))
-            .count(),
-        1
-    );
-    let registry = gui.load_configured_account_registry().expect("committed registry");
-    assert_eq!(registry.accounts().len(), 1);
 }

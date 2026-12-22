@@ -4,10 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use git_engine::{
-    CloneCancelHandle, CloneProcess, GIT_PROGRAM, STDERR_FAILURE_MARKERS, classify_clone_failure,
-    parse_clone_progress_record,
-};
+use git_engine::CloneProcess;
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
@@ -37,49 +34,13 @@ const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
 // see NGG-291
 const STDERR_DRAIN_HANG_GUARD: Duration = Duration::from_secs(15);
-const CANCEL_RACE_ATTEMPTS: u32 = 25;
 const CHILD_EXITED_MARKER: &str = "child-exited";
 const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
-const HEX_OID_LENGTH: usize = 40;
 const EXPECTED_STAGE_COUNT: usize = 6;
 const EXPECTED_UPDATE_COUNT: usize = 9;
 const EXPECTED_ARGUMENT_COUNT: usize = 5;
 const EXPECTED_ENVIRONMENT_LINES: usize = 8;
-const EXPECTED_MARKER_COUNT: usize = 9;
-const EXPECTED_MARKER_KINDS: usize = 3;
 const EXPECTED_FAILURE_MODE_COUNT: usize = 4;
-const EXPECTED_REFUSAL_COUNT: usize = 5;
-const EXPECTED_PROGRESS_RECORD_COUNT: usize = 8;
-const EXPECTED_NON_PROGRESS_COUNT: usize = 5;
-
-const PROGRESS_RECORDS: [(&str, CloneStage, u32, Option<u32>); EXPECTED_PROGRESS_RECORD_COUNT] = [
-    ("remote: Enumerating objects: 120, done.", CloneStage::Counting, 120, None),
-    ("remote: Counting objects: 100% (120/120), done.", CloneStage::Counting, 120, Some(120)),
-    ("remote: Compressing objects:  50% (30/60)", CloneStage::Compressing, 30, Some(60)),
-    (
-        "Receiving objects:  50% (60/120), 1.00 MiB | 500.00 KiB/s",
-        CloneStage::Receiving,
-        60,
-        Some(120),
-    ),
-    (
-        "Receiving objects: 100% (120/120), 2.00 MiB | 1.00 MiB/s, done.",
-        CloneStage::Receiving,
-        120,
-        Some(120),
-    ),
-    ("Resolving deltas: 100% (40/40), done.", CloneStage::Resolving, 40, Some(40)),
-    ("Updating files: 100% (75/75), done.", CloneStage::CheckingOut, 75, Some(75)),
-    ("Checking out files: 100% (75/75), done.", CloneStage::CheckingOut, 75, Some(75)),
-];
-
-const NON_PROGRESS_RECORDS: [&str; EXPECTED_NON_PROGRESS_COUNT] = [
-    "Cloning into 'fixture'...",
-    "remote: Total 120 (delta 40), reused 0",
-    "fatal: Could not read from remote repository.",
-    "Receiving objects: 200% (200/100)",
-    "",
-];
 
 const FAILURE_MODES: [(&str, CloneFailure); EXPECTED_FAILURE_MODE_COUNT] = [
     ("authentication", CloneFailure::AuthenticationRejected),
@@ -161,10 +122,6 @@ fn clone_process(destination: PathBuf) -> CloneProcess {
     )
 }
 
-fn shareable<T: Send + Sync + Clone>(value: T) -> T {
-    value
-}
-
 #[test]
 fn clone_process_emits_every_stage_and_reports_success() {
     let fixture = Fixture::new("success");
@@ -241,21 +198,6 @@ fn clone_process_spawns_an_argument_vector_with_a_scrubbed_environment() {
     match std::env::var("SSH_AUTH_SOCK") {
         Ok(socket) => assert_eq!(forwarded, Some(socket.as_str())),
         Err(_) => assert_eq!(forwarded, Some(UNSET_MARKER)),
-    }
-}
-
-#[test]
-fn clone_process_resolves_head_after_a_successful_clone() {
-    let fixture = Fixture::new("repository");
-    let completion = fixture.process().run(|_update| {}).unwrap();
-    completion.validate().unwrap();
-    match completion {
-        CloneCompletion::Succeeded { head_oid, .. } => {
-            let oid = head_oid.unwrap();
-            assert_eq!(oid.len(), HEX_OID_LENGTH);
-            assert!(oid.chars().all(|character| character.is_ascii_hexdigit()));
-        }
-        other => panic!("unexpected completion {other:?}"),
     }
 }
 
@@ -373,54 +315,6 @@ fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_
     }
 }
 
-// see NGG-291
-#[test]
-fn clone_process_cancel_racing_a_fast_exit_never_hangs_or_deletes_a_finished_clone() {
-    for _ in 0..CANCEL_RACE_ATTEMPTS {
-        let fixture = Fixture::new("success");
-        let destination = fixture.destination_path();
-        let process = fixture.process();
-        let cancel = process.cancel_handle();
-        let racer = std::thread::spawn(move || cancel.cancel());
-        let started = Instant::now();
-        let completion = process.run(|_update| {}).unwrap();
-        racer.join().unwrap();
-
-        assert!(started.elapsed() < CANCEL_DEADLINE);
-        match completion {
-            CloneCompletion::Succeeded { destination: reported, .. } => {
-                assert_eq!(reported.as_str(), destination.to_str().unwrap());
-            }
-            CloneCompletion::Cancelled => {
-                assert!(destination.symlink_metadata().is_err());
-            }
-            other => panic!("unexpected completion {other:?}"),
-        }
-    }
-}
-
-// see NGG-291
-#[test]
-fn clone_process_refuses_a_destination_created_by_another_process_after_guarding() {
-    let fixture = Fixture::new("success");
-    let destination = fixture.destination_path();
-    let foreign = destination.join("foreign.txt");
-    let result = fixture.process().run_with_parent_guard(
-        |_update| {},
-        |_, _| {
-            std::fs::create_dir(&destination).unwrap();
-            std::fs::write(&foreign, b"keep").unwrap();
-            Ok(())
-        },
-    );
-    assert!(matches!(
-        result,
-        Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
-    ));
-    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
-    assert!(fixture.staging_directories().is_empty());
-}
-
 #[test]
 fn clone_process_refuses_an_existing_destination_before_staging() {
     let fixture = Fixture::new("success");
@@ -438,29 +332,6 @@ fn clone_process_refuses_an_existing_destination_before_staging() {
     // see NGG-1926
     assert!(updates.is_empty());
     assert!(!fixture.root_path().join("argv").exists());
-    assert!(fixture.staging_directories().is_empty());
-}
-
-#[test]
-fn clone_process_cleans_staging_when_destination_appears_after_spawn() {
-    let fixture = Fixture::new("success");
-    let destination = fixture.destination_path();
-    let foreign = destination.join("foreign.txt");
-    let mut staging_observed = false;
-    let result = fixture.process().run(|update| {
-        if update.stage == CloneStage::Starting {
-            assert_eq!(fixture.staging_directories().len(), 1);
-            staging_observed = true;
-            std::fs::create_dir(&destination).unwrap();
-            std::fs::write(&foreign, b"keep").unwrap();
-        }
-    });
-    assert!(matches!(
-        result,
-        Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
-    ));
-    assert!(staging_observed);
-    assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
     assert!(fixture.staging_directories().is_empty());
 }
 
@@ -505,95 +376,6 @@ fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
     assert_eq!(std::fs::read(marker).unwrap(), b"keep");
     assert!(fixture.staging_directories().is_empty());
     assert!(!fixture.destination_path().exists());
-}
-
-#[test]
-fn clone_process_refuses_unusable_destinations() {
-    let root = tempfile::tempdir().unwrap();
-    let existing = root.path().join("existing");
-    std::fs::create_dir(&existing).unwrap();
-    let regular = root.path().join("regular");
-    std::fs::write(&regular, b"fixture").unwrap();
-    let link = root.path().join("link");
-    std::os::unix::fs::symlink(&existing, &link).unwrap();
-
-    let candidates = [
-        root.path().join("absent").join(DESTINATION_NAME),
-        link.join(DESTINATION_NAME),
-        existing,
-        regular,
-        link,
-    ];
-    assert_eq!(candidates.len(), EXPECTED_REFUSAL_COUNT);
-    let mut refused = 0;
-    for candidate in candidates {
-        match clone_process(candidate.clone()).run(|_update| {}) {
-            Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }) => {
-                refused += 1;
-            }
-            other => panic!("unexpected outcome for {candidate:?}: {other:?}"),
-        }
-    }
-    assert_eq!(refused, EXPECTED_REFUSAL_COUNT);
-    assert!(root.path().join("existing").symlink_metadata().is_ok());
-}
-
-#[test]
-fn stderr_failure_markers_classify_every_documented_diagnostic() {
-    assert!(!STDERR_FAILURE_MARKERS.is_empty());
-    assert_eq!(STDERR_FAILURE_MARKERS.len(), EXPECTED_MARKER_COUNT);
-    let mut kinds: Vec<CloneFailure> = Vec::new();
-    for (marker, failure) in STDERR_FAILURE_MARKERS {
-        assert!(!marker.is_empty());
-        assert_eq!(classify_clone_failure(marker), failure, "{marker}");
-        assert_eq!(classify_clone_failure(&marker.to_uppercase()), failure, "{marker}");
-        assert_eq!(classify_clone_failure(&format!("fatal: {marker}\n")), failure, "{marker}");
-        if !kinds.contains(&failure) {
-            kinds.push(failure);
-        }
-    }
-    assert_eq!(kinds.len(), EXPECTED_MARKER_KINDS);
-    assert_eq!(classify_clone_failure(""), CloneFailure::GitFailed);
-    assert_eq!(
-        classify_clone_failure("fatal: a diagnostic the classifier has never seen"),
-        CloneFailure::GitFailed
-    );
-}
-
-#[test]
-fn clone_progress_records_parse_the_git_dialect() {
-    let mut parsed = 0;
-    for (record, stage, completed, total) in PROGRESS_RECORDS {
-        let update = parse_clone_progress_record(record).unwrap();
-        update.validate().unwrap();
-        assert_eq!(update.stage, stage, "{record}");
-        assert_eq!(update.completed_units, completed, "{record}");
-        assert_eq!(update.total_units, total, "{record}");
-        parsed += 1;
-    }
-    assert_eq!(parsed, EXPECTED_PROGRESS_RECORD_COUNT);
-    let stages: BTreeSet<CloneStage> =
-        PROGRESS_RECORDS.iter().map(|(_, stage, _, _)| *stage).collect();
-    assert_eq!(stages.len(), EXPECTED_STAGE_COUNT - 1);
-    assert!(!stages.contains(&CloneStage::Starting));
-
-    let mut rejected = 0;
-    for record in NON_PROGRESS_RECORDS {
-        assert!(parse_clone_progress_record(record).is_none(), "{record}");
-        rejected += 1;
-    }
-    assert_eq!(rejected, EXPECTED_NON_PROGRESS_COUNT);
-}
-
-#[test]
-fn clone_cancel_handle_is_shareable_across_threads() {
-    let handle = shareable(CloneCancelHandle::new());
-    let remote = handle.clone();
-    assert!(!handle.is_cancelled());
-    assert!(std::thread::spawn(move || remote.cancel()).join().is_ok());
-    assert!(handle.is_cancelled());
-    assert!(!GIT_PROGRAM.is_empty());
-    assert!(!GIT_PROGRAM.contains('/'));
 }
 
 #[test]

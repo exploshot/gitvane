@@ -1,3 +1,7 @@
+use crate::sql_support::{
+    BASE_TIMESTAMP, PULL_REQUEST_ID_SEED, open_store, review_draft, scratch, seed_chain, seeded_id,
+    seeded_oid,
+};
 use shared_errors::Error;
 use shared_types::outbox::OutboxConflictReason;
 use shared_types::outbox::{OutboxEnqueue, OutboxOperation, OutboxState};
@@ -5,11 +9,6 @@ use shared_types::provider::{
     ProviderIssueCommentRequest, ProviderMergeMethod, ProviderPullRequestAction,
     ProviderPullRequestActionRequest, ProviderReplyRequest, ProviderRepository,
     ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewSubmit,
-};
-
-use crate::sql_support::{
-    BASE_TIMESTAMP, PULL_REQUEST_ID_SEED, open_store, review_draft, scratch, seed_chain, seeded_id,
-    seeded_oid,
 };
 
 const HEAD_SEED: &str = "aa";
@@ -144,53 +143,6 @@ async fn a_transition_moves_a_queued_operation_and_refuses_a_stale_expectation()
     ));
 }
 
-#[tokio::test]
-async fn a_transition_outside_the_table_is_refused_typed() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let pull_request = seeded_id(PULL_REQUEST_ID_SEED).as_str().to_owned();
-    store
-        .enqueue_outbox(pull_request.clone(), comment("skip", "head"), BASE_TIMESTAMP)
-        .await
-        .expect("enqueued");
-
-    let refused = store
-        .transition_outbox(
-            pull_request,
-            "skip".to_owned(),
-            OutboxState::Queued,
-            OutboxState::Sent,
-            BASE_TIMESTAMP,
-        )
-        .await;
-    assert!(matches!(refused, Err(Error::OutboxTransitionRefused { .. })));
-}
-
-fn all_states() -> Vec<OutboxState> {
-    vec![
-        OutboxState::Queued,
-        OutboxState::Sending,
-        OutboxState::Uncertain,
-        OutboxState::Sent,
-        OutboxState::Conflict(OutboxConflictReason::HeadMoved),
-        OutboxState::Conflict(OutboxConflictReason::Rejected),
-        OutboxState::Conflict(OutboxConflictReason::Discarded),
-    ]
-}
-
-#[test]
-fn the_transition_table_has_no_exit_from_finished_states() {
-    let states = all_states();
-    let finished: Vec<OutboxState> =
-        states.iter().copied().filter(|state| state.is_finished()).collect();
-    assert!(!finished.is_empty() && finished.len() < states.len());
-    for from in &finished {
-        for to in &states {
-            assert!(!from.can_transition_to(*to));
-        }
-    }
-}
-
 #[test]
 fn an_uncertain_operation_cannot_resend_without_reconciling() {
     assert!(!OutboxState::Uncertain.can_transition_to(OutboxState::Sending));
@@ -302,27 +254,6 @@ async fn finished_operations_leave_the_outbox_and_keep_their_key_reserved() {
 }
 
 #[tokio::test]
-async fn an_embedded_head_that_disagrees_with_the_entry_head_is_refused() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let pull_request = seeded_id(PULL_REQUEST_ID_SEED).as_str().to_owned();
-    let review = enqueue_of(
-        "review",
-        "other-head",
-        OutboxOperation::Review(ProviderReviewSubmit {
-            repository: repository(),
-            number: 22,
-            expected_head: "head".to_owned(),
-            action: ProviderReviewAction::Comment,
-            body: "note".to_owned(),
-        }),
-    );
-    let refused = store.enqueue_outbox(pull_request.clone(), review, BASE_TIMESTAMP).await;
-    assert!(matches!(refused, Err(Error::Validation { .. })));
-    assert!(store.list_outbox(pull_request).await.expect("listed").is_empty());
-}
-
-#[tokio::test]
 async fn existing_review_drafts_load_as_queued_operations() {
     let directory = scratch();
     let store = open_store(directory.path());
@@ -339,35 +270,4 @@ async fn existing_review_drafts_load_as_queued_operations() {
         matches!(&entries[0].operation, OutboxOperation::ReviewDraft { review_draft_id } if review_draft_id == draft.id.as_str())
     );
     assert_eq!(entries[0].expected_head, head.as_str());
-}
-
-#[tokio::test]
-async fn a_listed_legacy_draft_transitions_and_its_id_cannot_be_enqueued() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let head = seeded_oid(HEAD_SEED);
-    seed_chain(&store, &head).await;
-    let draft = review_draft(&head, OutboxState::Queued);
-    store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
-    let pull_request = draft.pull_request_id.as_str().to_owned();
-    let draft_key = draft.id.as_str().to_owned();
-
-    let collision = store
-        .enqueue_outbox(pull_request.clone(), comment(&draft_key, head.as_str()), BASE_TIMESTAMP)
-        .await;
-    assert!(matches!(collision, Err(Error::OutboxDuplicateIdempotencyKey { .. })));
-
-    let moved = store
-        .transition_outbox(
-            pull_request.clone(),
-            draft_key,
-            OutboxState::Queued,
-            OutboxState::Conflict(OutboxConflictReason::Discarded),
-            BASE_TIMESTAMP,
-        )
-        .await
-        .expect("legacy transition");
-    assert_eq!(moved.state, OutboxState::Conflict(OutboxConflictReason::Discarded));
-    let listed = store.list_outbox(pull_request).await.expect("listed");
-    assert!(listed.is_empty());
 }

@@ -178,10 +178,6 @@ impl IssueListCache {
         Ok(generation)
     }
 
-    pub async fn tracked_generation_count(&self) -> usize {
-        self.state.lock().await.generations.len()
-    }
-
     pub fn next_request_version(&self) -> Result<u64, Error> {
         self.request_version
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |version| version.checked_add(1))

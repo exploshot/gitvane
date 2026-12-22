@@ -189,13 +189,13 @@ struct LogWalk<'a> {
     environment: crate::GitEnvironmentPolicy,
 }
 
-pub struct PinLaneWindow<'a> {
-    pub page_limit: usize,
-    pub node_limit: usize,
-    pub page_oids: &'a [Oid],
+struct PinLaneWindow<'a> {
+    page_limit: usize,
+    node_limit: usize,
+    page_oids: &'a [Oid],
 }
 
-pub fn pin_requires_reserved_lane<F>(
+fn pin_requires_reserved_lane<F>(
     repo: &Repository,
     tips: &[Oid],
     first: Oid,
@@ -401,28 +401,6 @@ pub struct GraphPageSession {
 }
 
 impl GraphPageSession {
-    pub fn capture_for_page<F>(
-        repo_path: &str,
-        limits: GraphPageLimits,
-        page_limit: u32,
-        seed_filter: Option<&GraphSeedFilter>,
-        environment: crate::GitEnvironmentPolicy,
-        checkpoint: F,
-    ) -> Result<Self, Error>
-    where
-        F: FnMut() -> Result<(), Error>,
-    {
-        Self::capture_for_page_pinned(
-            repo_path,
-            limits,
-            page_limit,
-            seed_filter,
-            None,
-            environment,
-            checkpoint,
-        )
-    }
-
     pub fn capture_for_page_pinned<F>(
         repo_path: &str,
         limits: GraphPageLimits,

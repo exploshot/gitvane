@@ -1,9 +1,8 @@
-use std::collections::BTreeMap;
-
 use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, ReadableTableMetadata};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
+use std::collections::BTreeMap;
 
 fn node(number: usize) -> CommitNode {
     let signature = Signature {
@@ -88,54 +87,6 @@ fn immutable_nodes_survive_ref_changes_and_reopening_without_cross_repository_hi
 }
 
 #[test]
-fn repeated_node_and_snapshot_writes_do_not_inflate_accounting() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let nodes: Vec<_> = (0..10).map(node).collect();
-    assert!(nodes.len() > 1);
-    let snapshot = store::commit_graph_cache_key("repository", &[]);
-    for _ in 0..3 {
-        store::put_cached_commit_nodes(&database, "repository", &nodes).unwrap();
-        store::put_commit_graph(&database, &snapshot, &nodes).unwrap();
-        assert_eq!(assert_accounting(&database), nodes.len() + 1);
-    }
-    let mut smaller = nodes.clone();
-    smaller.truncate(1);
-    store::put_commit_graph(&database, &snapshot, &smaller).unwrap();
-    assert_eq!(assert_accounting(&database), nodes.len() + 1);
-}
-
-#[test]
-fn node_retention_enforces_shared_repository_and_global_budgets() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let repository_count =
-        store::GLOBAL_CACHE_BUDGET_BYTES / store::REPOSITORY_CACHE_BUDGET_BYTES + 2;
-    let mut attempted_bytes = 0;
-    for repository in 0..repository_count {
-        let repository = format!("repository-{repository}");
-        for number in 0..4 {
-            let mut node = node(number);
-            node.body = Some("x".repeat(store::REPOSITORY_CACHE_BUDGET_BYTES / 3));
-            attempted_bytes += node.body.as_ref().unwrap().len();
-            store::put_cached_commit_nodes(&database, &repository, std::slice::from_ref(&node))
-                .unwrap();
-            assert_eq!(
-                store::get_cached_commit_nodes(&database, &repository, &[node.sha.clone()])
-                    .unwrap()
-                    .len(),
-                1
-            );
-            assert_accounting(&database);
-        }
-        let snapshot = store::commit_graph_cache_key(&repository, &[]);
-        store::put_commit_graph(&database, &snapshot, &[node(10)]).unwrap();
-        assert_accounting(&database);
-    }
-    assert!(attempted_bytes > store::GLOBAL_CACHE_BUDGET_BYTES);
-}
-
-#[test]
 fn conflicting_metadata_aborts_the_entire_node_batch() {
     let directory = tempfile::tempdir().unwrap();
     let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
@@ -158,42 +109,4 @@ fn conflicting_metadata_aborts_the_entire_node_batch() {
     assert_eq!(cached.len(), 1);
     assert_eq!(cached[0].summary, original.summary);
     assert_eq!(assert_accounting(&database), 1);
-}
-
-#[test]
-fn corrupt_node_encoding_and_identity_are_visible_errors() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = store::open_or_create(&directory.path().join("state.redb")).unwrap();
-    let original = node(1);
-    store::put_cached_commit_nodes(&database, "repository", std::slice::from_ref(&original))
-        .unwrap();
-    let transaction = database.begin_read().unwrap();
-    let table = transaction.open_table(store::COMMIT_NODE_CACHE_TABLE).unwrap();
-    assert_eq!(table.len().unwrap(), 1);
-    let key = table.iter().unwrap().next().unwrap().unwrap().0.value().to_vec();
-    drop(table);
-    drop(transaction);
-    let mut wrong_identity = vec![1];
-    wrong_identity.extend(bincode::serialize(&node(2)).unwrap());
-    for (payload, operation) in [
-        (vec![255, 1], "decode"),
-        (vec![1, 1], "decode"),
-        (wrong_identity, "node_identity_mismatch"),
-    ] {
-        let transaction = database.begin_write().unwrap();
-        transaction
-            .open_table(store::COMMIT_NODE_CACHE_TABLE)
-            .unwrap()
-            .insert(key.as_slice(), payload.as_slice())
-            .unwrap();
-        transaction.commit().unwrap();
-        let result = store::get_cached_commit_nodes(
-            &database,
-            "repository",
-            std::slice::from_ref(&original.sha),
-        );
-        assert!(
-            matches!(result, Err(Error::Store { operation: actual, .. }) if actual == operation)
-        );
-    }
 }

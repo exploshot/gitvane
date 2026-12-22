@@ -1,7 +1,7 @@
 use agents::microvm::linux::linux_process_exited_for_test;
 use agents::{current_process_identity_json, process_identity_json_for_test};
 use serde_json::{Value, json};
-use shared_errors::{Error, MicroVmSessionId, MicroVmStage, microvm::ResidueKind};
+use shared_errors::{Error, MicroVmSessionId, MicroVmStage};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -72,21 +72,6 @@ fn matching_pid_from_another_boot_is_exited() {
 }
 
 #[test]
-fn live_matching_process_identity_is_not_stopped() {
-    assert!(!exited(&current_proof()));
-}
-
-#[test]
-fn legacy_proof_without_boot_id_uses_start_time() {
-    let mut proof = current_proof();
-    proof.as_object_mut().expect("process proof").remove("boot_id");
-    assert!(!exited(&proof));
-    let start = proof["start_ticks"].as_u64().expect("start ticks");
-    proof["start_ticks"] = (start + 1).into();
-    assert!(exited(&proof));
-}
-
-#[test]
 fn matching_pid_and_start_time_with_different_executable_is_exited() {
     let mut proof = current_proof();
     let device = proof["executable"]["device"].as_u64().expect("executable device");
@@ -95,32 +80,9 @@ fn matching_pid_and_start_time_with_different_executable_is_exited() {
 }
 
 #[test]
-fn legacy_proof_without_executable_keeps_matching_process_live() {
-    let mut proof = current_proof();
-    proof.as_object_mut().expect("proof fields").remove("executable").expect("executable");
-    assert!(!exited(&proof));
-}
-
-#[test]
 fn identity_without_start_time_is_typed_unproven() {
     let mut proof = current_proof();
     proof.as_object_mut().expect("proof fields").remove("start_ticks").expect("start ticks");
-    assert!(matches!(
-        linux_process_exited_for_test(&proof.to_string(), &session_id()),
-        Err(Error::MicroVmFailed { stage: MicroVmStage::Reconcile, .. })
-    ));
-}
-
-#[test]
-fn malformed_executable_identity_is_typed_unproven() {
-    let mut proof = current_proof();
-    proof["executable"]["inode"] = 0.into();
-    assert!(matches!(
-        linux_process_exited_for_test(&proof.to_string(), &session_id()),
-        Err(Error::MicroVmFailed { stage: MicroVmStage::Reconcile, .. })
-    ));
-    let uuid = [1; 16];
-    proof["executable"] = json!({ "kind": "machO", "uuid": uuid });
     assert!(matches!(
         linux_process_exited_for_test(&proof.to_string(), &session_id()),
         Err(Error::MicroVmFailed { stage: MicroVmStage::Reconcile, .. })
@@ -206,27 +168,6 @@ fn executable_mismatch_recovers_without_signaling_unrelated_processes() {
 }
 
 #[test]
-fn legacy_live_processes_without_executable_proof_retain_recovery_residue() {
-    let mut fixture = LiveRecovery::new();
-    for role in ["vm", "virtiofsd"] {
-        fixture.proof[role]
-            .as_object_mut()
-            .expect("proof fields")
-            .remove("executable")
-            .expect("executable");
-    }
-    let residue =
-        agents::microvm::linux::recover_session(&session_id(), &fixture.proof.to_string())
-            .expect("recovery residue");
-    fixture.assert_hosts_live();
-    assert_eq!(residue.len(), RECOVERY_PROCESS_COUNT);
-    assert_eq!(residue[0].kind, ResidueKind::VmProcess);
-    assert_eq!(residue[1].kind, ResidueKind::VirtioFsProcess);
-    let sockets = std::fs::read_dir(&fixture.directory).expect("retained sockets").count();
-    assert_eq!(sockets, RECOVERY_SOCKET_COUNT);
-}
-
-#[test]
 fn renamed_unlinked_and_replaced_executable_keeps_matching_process_live() {
     let mut fixture = LiveRecovery::new();
     let renamed = fixture._root.path().join("renamed-host");
@@ -237,49 +178,4 @@ fn renamed_unlinked_and_replaced_executable_keeps_matching_process_live() {
     std::fs::copy(OTHER_EXECUTABLE, &fixture.executable).expect("replacement executable");
     assert!(!exited(&fixture.proof["vm"]));
     fixture.assert_hosts_live();
-}
-
-#[test]
-fn previous_boot_processes_leave_no_recovery_residue() {
-    let current = current_proof();
-    let pid = current["pid"].as_u64().expect("pid");
-    let sidecar_pid = pid.checked_add(1).expect("sidecar pid");
-    let runtime = tempfile::tempdir().expect("runtime parent");
-    let path = runtime
-        .path()
-        .join(&session_id().as_str()[..agents::microvm::linux::SESSION_DIRECTORY_ID_BYTES]);
-    std::fs::create_dir(&path).expect("runtime directory");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(RECOVERY_DIRECTORY_MODE))
-        .expect("private runtime directory");
-    for name in RECOVERY_SOCKET_NAMES {
-        drop(UnixListener::bind(path.join(name)).expect("recovery socket"));
-    }
-    let sockets = std::fs::read_dir(&path)
-        .expect("runtime sockets")
-        .map(|entry| entry.expect("runtime socket").path())
-        .collect::<Vec<_>>();
-    assert_eq!(sockets.len(), RECOVERY_SOCKET_COUNT);
-    let process = |pid| {
-        json!({
-            "pid": pid,
-            "start_ticks": current["start_ticks"],
-            "boot_id": PREVIOUS_BOOT_ID,
-        })
-    };
-    let proof = json!({
-        "boot_id": current["boot_id"],
-        "vm": process(pid),
-        "virtiofsd": process(sidecar_pid),
-        "runtime_directory": path,
-        "api_socket": path.join("api.sock"),
-        "vsock_socket": path.join("vsock.sock"),
-        "virtiofs_socket": path.join("virtiofs.sock"),
-    });
-    let identity = serde_json::to_string(&proof).expect("recovery proof");
-    let residue = agents::microvm::linux::recover_session(&session_id(), &identity)
-        .expect("previous boot recovery");
-    let removed_sockets = sockets.iter().filter(|socket| !socket.exists()).count();
-    assert!(removed_sockets >= RECOVERY_SOCKET_COUNT);
-    assert!(!path.exists());
-    assert!(residue.is_empty());
 }

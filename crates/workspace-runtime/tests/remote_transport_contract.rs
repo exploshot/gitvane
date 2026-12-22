@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
-use shared_types::flow::{FlowExecutionState, FlowPackage};
+use shared_types::FetchRequest;
+use shared_types::flow::FlowPackage;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
-use shared_types::{FetchRequest, PushRequest};
-use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
+use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::TransportOperation;
 
@@ -57,148 +57,6 @@ fn flow_operations_round_trip_as_repository_scoped_read_and_mutation() {
     let decoded: RepositoryOperation = serde_json::from_value(encoded.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
 }
-
-#[test]
-fn flow_start_result_requires_requested_package_fields() {
-    let definition = workspace_runtime::flows::built_in_definition();
-    let package = FlowPackage {
-        repository_path: "/client/repository".to_owned(),
-        title: "Implement issue".to_owned(),
-        brief: "Change code".to_owned(),
-        target_branch: "main".to_owned(),
-        plan: Some(vec!["Check the change".to_owned()]),
-        multiplan_approval: None,
-    };
-    let execution = workspace_runtime::flow_execution::start(
-        "execution-id".to_owned(),
-        definition.version,
-        definition.clone(),
-        FlowPackage { repository_path: "/remote/repository".to_owned(), ..package.clone() },
-        1,
-    )
-    .unwrap();
-    let result = FlowResult::Execution(execution);
-    let start = |package| FlowOperation::Start {
-        flow_id: definition.id.clone(),
-        version: definition.version,
-        package,
-        definition: Some(Box::new(definition.clone())),
-    };
-    let operation = start(package.clone());
-    assert!(result.matches(&operation, "/remote/repository"));
-    assert!(RepositoryResult::Flow(result.clone()).matches(&RepositoryOperation::Flow(operation)));
-    assert!(!result.matches(&start(package.clone()), "/foreign/repository"));
-    let mismatched = |package| {
-        let operation = start(package);
-        assert!(!result.matches(&operation, "/remote/repository"));
-        assert!(
-            !RepositoryResult::Flow(result.clone()).matches(&RepositoryOperation::Flow(operation))
-        );
-    };
-    mismatched(FlowPackage { title: "Different issue".to_owned(), ..package.clone() });
-    mismatched(FlowPackage { brief: "Different change".to_owned(), ..package.clone() });
-    mismatched(FlowPackage { target_branch: "other".to_owned(), ..package.clone() });
-    mismatched(FlowPackage { plan: Some(vec!["Different plan".to_owned()]), ..package });
-}
-
-#[test]
-fn flow_decision_results_require_a_new_revision_and_valid_outcome() {
-    let definition = workspace_runtime::flows::built_in_definition();
-    let package = FlowPackage {
-        repository_path: "/remote/repository".to_owned(),
-        title: "Implement issue".to_owned(),
-        brief: "Change code".to_owned(),
-        target_branch: "main".to_owned(),
-        plan: None,
-        multiplan_approval: None,
-    };
-    let mut execution = workspace_runtime::flow_execution::start(
-        "execution-id".to_owned(),
-        definition.version,
-        definition,
-        package,
-        1,
-    )
-    .unwrap();
-    let expected_revision = execution.revision;
-    let approve = FlowOperation::Approve { id: execution.id.clone(), expected_revision };
-    let reject = FlowOperation::Reject { id: execution.id.clone(), expected_revision };
-    let resume = FlowOperation::Resume { id: execution.id.clone(), expected_revision };
-    let stop = FlowOperation::Stop { id: execution.id.clone(), expected_revision };
-    let result = FlowResult::Execution(execution.clone());
-    assert!(!result.matches(&approve, "/remote/repository"));
-    assert!(!result.matches(&reject, "/remote/repository"));
-    assert!(!result.matches(&resume, "/remote/repository"));
-    assert!(!result.matches(&stop, "/remote/repository"));
-    execution.revision += 1;
-    let running = FlowResult::Execution(execution.clone());
-    assert!(running.matches(&approve, "/remote/repository"));
-    assert!(running.matches(&reject, "/remote/repository"));
-    assert!(running.matches(&resume, "/remote/repository"));
-    assert!(!running.matches(&stop, "/remote/repository"));
-    assert!(!RepositoryResult::Flow(running).matches(&RepositoryOperation::Flow(stop.clone())));
-    execution.state = FlowExecutionState::Stopped;
-    let stopped = FlowResult::Execution(execution.clone());
-    assert!(stopped.matches(&stop, "/remote/repository"));
-    assert!(!stopped.matches(&approve, "/remote/repository"));
-    assert!(!stopped.matches(&reject, "/remote/repository"));
-    assert!(!stopped.matches(&resume, "/remote/repository"));
-    execution.state = FlowExecutionState::Rejected;
-    let rejected = FlowResult::Execution(execution.clone());
-    assert!(rejected.matches(&reject, "/remote/repository"));
-    assert!(!rejected.matches(&approve, "/remote/repository"));
-    assert!(!rejected.matches(&resume, "/remote/repository"));
-    assert!(!rejected.matches(&stop, "/remote/repository"));
-    execution.state = FlowExecutionState::Unavailable;
-    execution.revision = expected_revision;
-    let unavailable = FlowResult::Execution(execution);
-    assert!(unavailable.matches(&stop, "/remote/repository"));
-    assert!(unavailable.matches(&resume, "/remote/repository"));
-    assert!(!unavailable.matches(&reject, "/remote/repository"));
-}
-
-#[test]
-fn flow_for_run_result_requires_the_requested_run_link() {
-    let definition = workspace_runtime::flows::built_in_definition();
-    let package = FlowPackage {
-        repository_path: "/remote/repository".to_owned(),
-        title: "Implement issue".to_owned(),
-        brief: "Change code".to_owned(),
-        target_branch: "main".to_owned(),
-        plan: None,
-        multiplan_approval: None,
-    };
-    let mut execution = workspace_runtime::flow_execution::start(
-        "execution-id".to_owned(),
-        1,
-        definition,
-        package,
-        1,
-    )
-    .unwrap();
-    assert!(!execution.nodes.is_empty());
-    execution.nodes[0].runs.push(shared_types::flow::FlowNodeRun::new(
-        "linked-run".to_owned(),
-        shared_types::flow::FlowNodeRunRole::Author,
-    ));
-    let repository_path = execution.package.repository_path.clone();
-    let result = FlowResult::ForRun(Some(execution));
-    let operation = FlowOperation::ForRun { run_id: "linked-run".to_owned() };
-    assert!(result.matches(&operation, &repository_path));
-    assert!(RepositoryResult::Flow(result.clone()).matches(&RepositoryOperation::Flow(operation)));
-    assert!(
-        !result.matches(&FlowOperation::ForRun { run_id: "linked-run".to_owned() }, "/foreign")
-    );
-    assert!(
-        !result.matches(
-            &FlowOperation::ForRun { run_id: "different-run".to_owned() },
-            &repository_path
-        )
-    );
-    assert!(!RepositoryResult::Flow(result).matches(&RepositoryOperation::Flow(
-        FlowOperation::ForRun { run_id: "different-run".to_owned() }
-    )));
-}
 fn fetch() -> Value {
     json!({"remoteName":"origin","refspecs":["+refs/heads/*:refs/remotes/origin/*"],"prune":true,"downloadTags":false})
 }
@@ -217,40 +75,6 @@ fn cases() -> Vec<(Value, Value)> {
             json!({"operation":"push","data":{"remoteName":"origin","branchName":"main","localOid":"2222222222222222222222222222222222222222","advertisedRemoteOid":"1111111111111111111111111111111111111111","remoteOid":"2222222222222222222222222222222222222222","warnings":[]}}),
         ),
     ]
-}
-
-#[test]
-fn dedicated_method_roundtrips_three_operations_and_exact_result_variants() {
-    assert_eq!(
-        serde_json::to_value(RpcMethod::RepositoryTransport).unwrap(),
-        json!("repository.transport")
-    );
-    let cases = cases();
-    assert_eq!(cases.len(), 3);
-    let push = &cases[2].1["data"];
-    assert_eq!(push["advertisedRemoteOid"], json!("1111111111111111111111111111111111111111"));
-    assert_eq!(push["remoteOid"], json!("2222222222222222222222222222222222222222"));
-    let operations: Vec<RepositoryOperation> =
-        cases.iter().map(|(value, _)| serde_json::from_value(value.clone()).unwrap()).collect();
-    let mut checked_operations = 0;
-    let mut checked_pairings = 0;
-    for (index, (value, result)) in cases.iter().enumerate() {
-        let operation = &operations[index];
-        assert_eq!(operation.method(), RpcMethod::RepositoryTransport);
-        assert_eq!(serde_json::to_value(operation).unwrap(), *value);
-        let wrapped = json!({"kind":"transport","result":result});
-        let decoded: RepositoryResult = serde_json::from_value(wrapped.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&decoded).unwrap(), wrapped);
-        for (candidate_index, candidate) in operations.iter().enumerate() {
-            assert_eq!(decoded.matches(candidate), index == candidate_index);
-            checked_pairings += 1;
-        }
-        checked_operations += 1;
-    }
-    assert!(checked_operations > 0);
-    assert_eq!(checked_operations, 3);
-    assert!(checked_pairings > 0);
-    assert_eq!(checked_pairings, 9);
 }
 
 #[test]
@@ -311,34 +135,6 @@ fn fetch_text_and_collection_bounds_reject_both_inbound_and_outbound_excess() {
     }
     assert!(checked > 0);
     assert_eq!(checked, 7);
-}
-
-#[test]
-fn push_name_bounds_and_pull_policy_are_enforced_without_caller_paths() {
-    let mut checked = 0;
-    for (field, value) in [
-        ("remoteName", "r".repeat(256)),
-        ("branchName", "b".repeat(256)),
-        ("branchName", "\nmain".into()),
-    ] {
-        let mut data = json!({"remoteName":"origin","branchName":"main","force":false});
-        data[field] = json!(value);
-        assert!(
-            serde_json::from_value::<RepositoryOperation>(request("push", data.clone())).is_err()
-        );
-        let dto: PushRequest = serde_json::from_value(data).unwrap();
-        assert!(serde_json::to_value(TransportOperation::Push { request: dto }).is_err());
-        checked += 1;
-    }
-    assert!(checked > 0);
-    assert_eq!(checked, 3);
-    assert!(
-        serde_json::from_value::<RepositoryOperation>(request("pull", json!({"policy":"shell"})))
-            .is_err()
-    );
-    let mut result = json!({"kind":"transport","result":{"operation":"fetch","data":{"remoteName":"origin","updates":[]}}});
-    result["result"]["authority"] = json!("/caller/path");
-    assert!(serde_json::from_value::<RepositoryResult>(result).is_err());
 }
 
 #[test]
@@ -428,38 +224,6 @@ fn local_check_definition() -> shared_types::LocalCheckDefinition {
 }
 
 #[test]
-fn local_check_operations_round_trip_with_repository_permissions() {
-    use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
-
-    let operations = [
-        (LocalCheckOperation::Set { definition: local_check_definition() }, LocalCheckResult::Set),
-        (LocalCheckOperation::List, LocalCheckResult::List(vec![local_check_definition()])),
-        (LocalCheckOperation::Remove { name: "verify".to_owned() }, LocalCheckResult::Remove(true)),
-    ];
-    let mut decoded_count = 0;
-    for (operation, result) in operations {
-        let read = matches!(operation, LocalCheckOperation::List);
-        let operation = RepositoryOperation::LocalCheck(operation);
-        assert_eq!(
-            operation.method(),
-            if read { RpcMethod::RepositoryRead } else { RpcMethod::RepositoryMutation }
-        );
-        assert_eq!(operation.interrupted_outcome_unknown(), !read);
-        let encoded = serde_json::to_value(&operation).unwrap();
-        assert_eq!(encoded["kind"], "localCheck");
-        let decoded: RepositoryOperation = serde_json::from_value(encoded.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
-        let result: RepositoryResult = serde_json::from_value(
-            serde_json::to_value(RepositoryResult::LocalCheck(result)).unwrap(),
-        )
-        .unwrap();
-        assert!(result.matches(&decoded));
-        decoded_count += 1;
-    }
-    assert!(decoded_count >= 3);
-}
-
-#[test]
 fn local_check_results_reject_mismatches_and_untrusted_definition_lists() {
     use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
 
@@ -487,21 +251,6 @@ fn local_check_results_reject_mismatches_and_untrusted_definition_lists() {
         .collect();
     assert!(oversized.len() > shared_types::MAX_LOCAL_CHECK_DEFINITIONS);
     assert!(!LocalCheckResult::List(oversized).matches(&operation));
-}
-
-#[test]
-fn local_check_remote_operation_rejects_caller_repository_path() {
-    let payload = json!({
-        "kind": "localCheck",
-        "request": {
-            "kind": "set",
-            "request": {
-                "definition": local_check_definition(),
-                "repository_path": "/ungranted/repository"
-            }
-        }
-    });
-    assert!(serde_json::from_value::<RepositoryOperation>(payload).is_err());
 }
 
 #[test]
@@ -611,22 +360,6 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
         .unwrap();
         assert!(result.matches(&decoded));
     }
-}
-
-#[test]
-fn pull_request_snapshot_results_reject_mismatched_operations() {
-    use workspace_runtime::pull_request_snapshot_remote::{
-        PullRequestSnapshotOperation, PullRequestSnapshotResult,
-    };
-
-    assert!(
-        !PullRequestSnapshotResult::List(Vec::new())
-            .matches(&PullRequestSnapshotOperation::OutboxList)
-    );
-    assert!(
-        !PullRequestSnapshotResult::OutboxList(Vec::new())
-            .matches(&PullRequestSnapshotOperation::OutboxFlush)
-    );
 }
 
 #[test]

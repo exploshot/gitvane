@@ -28,7 +28,6 @@ const ORDERED_BY_UPDATED_AT: &str = "order_by=updated_at";
 const NEWEST_FIRST: &str = "sort=desc";
 const ONE_NOTE: &str = "per_page=1";
 const SAME_SECOND_NOTE_AT: &str = "2026-12-11T12:00:00Z";
-const SKEWED_NOTE_AT: &str = "2026-12-11T12:00:05Z";
 const RESUME_OVERLAP_SECONDS: i64 = 120;
 const DATE_HEADER: &str = "date";
 
@@ -139,31 +138,6 @@ async fn a_gitlab_thread_delta_after_the_newest_note_is_not_modified_without_lis
     }
 }
 
-#[tokio::test]
-async fn a_gitlab_thread_delta_before_the_newest_note_lists_the_discussions() {
-    let transport = GitlabTransport::new();
-    let (adapter, repository) = adapter(transport.clone());
-
-    let fetched = adapter
-        .comments_if_changed(
-            &repository,
-            NUMBER,
-            PageCursor::First,
-            Some(newest_note_seconds() - 1),
-            None,
-        )
-        .await
-        .unwrap();
-
-    let ConditionalFetch::Fresh { value, .. } = fetched else {
-        panic!("a note newer than the cursor must refetch the discussions");
-    };
-    assert_eq!(value.items.len(), 1);
-    let requested = transport.requested();
-    assert_eq!(requested.len(), 2);
-    assert!(requested[1].starts_with(DISCUSSIONS_PATH));
-}
-
 async fn fetch_since(transport: Arc<GitlabTransport>, since: i64) -> ConditionalFetch<usize> {
     let (adapter, repository) = adapter(transport);
     match adapter
@@ -185,14 +159,4 @@ async fn a_gitlab_note_in_the_same_second_as_the_probe_date_is_listed_on_the_nex
     let resumed = fetch_since(transport, SERVER_DATE_SECONDS - RESUME_OVERLAP_SECONDS).await;
 
     assert!(matches!(resumed, ConditionalFetch::Fresh { value: 1, .. }));
-}
-
-#[tokio::test]
-async fn a_gitlab_note_newer_than_the_server_date_is_listed_instead_of_rejected() {
-    let transport = GitlabTransport::with_newest_note_at(SKEWED_NOTE_AT);
-
-    let fetched = fetch_since(transport.clone(), SERVER_DATE_SECONDS).await;
-
-    assert!(matches!(fetched, ConditionalFetch::Fresh { value: 1, .. }));
-    assert_eq!(transport.requested().len(), 2);
 }

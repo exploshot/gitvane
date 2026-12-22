@@ -492,10 +492,6 @@ impl SqlStore {
         })
     }
 
-    pub fn revoke_preview_authorization(&self, identity: PreviewIdentity) -> Result<()> {
-        self.replace_authorization(&identity, invalid_input, |_| Ok(None))
-    }
-
     pub fn approve_preview_proposal(
         &self,
         identity: PreviewIdentity,

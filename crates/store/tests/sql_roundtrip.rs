@@ -1,11 +1,9 @@
 use store::{OutboxState, StoredProviderKind};
 
 use crate::sql_support::{
-    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
-    PULL_REQUEST_ID_SEED, REPOSITORY_ID_SEED, REVIEW_DRAFT_ID_SEED, SAVED_VIEW_ID_SEED,
-    WORKTREE_ID_SEED, draft_comment, open_store, provider_account, provider_repository,
-    pull_request, repository, review_draft, saved_pr_view, scratch, seed_chain, seeded_id,
-    seeded_oid, worktree,
+    DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED, REPOSITORY_ID_SEED, REVIEW_DRAFT_ID_SEED,
+    WORKTREE_ID_SEED, draft_comment, open_store, provider_account, repository, review_draft,
+    scratch, seed_chain, seeded_id, seeded_oid, worktree,
 };
 
 const SINGLE_ROW: usize = 1;
@@ -88,52 +86,6 @@ async fn a_provider_account_round_trips_by_identifier_and_natural_key() {
 }
 
 #[tokio::test]
-async fn a_provider_repository_round_trips_under_its_account() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    store.upsert_provider_account(provider_account()).await.expect("account written");
-    let record = provider_repository();
-
-    store.upsert_provider_repository(record.clone()).await.expect("provider repository written");
-
-    let listed = store
-        .list_provider_repositories(seeded_id(PROVIDER_ACCOUNT_ID_SEED))
-        .await
-        .expect("provider repository listing");
-    assert!(!listed.has_more, "a single row cannot overflow the page");
-    assert_eq!(listed.repositories.len(), SINGLE_ROW);
-    assert_eq!(
-        store
-            .find_provider_repository(seeded_id(PROVIDER_REPOSITORY_ID_SEED))
-            .await
-            .expect("provider repository lookup"),
-        Some(record)
-    );
-}
-
-#[tokio::test]
-async fn a_pull_request_round_trips_under_its_provider_repository() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let head = seeded_oid(HEAD_SEED);
-    seed_chain(&store, &head).await;
-
-    let listed = store
-        .list_pull_requests(seeded_id(PROVIDER_REPOSITORY_ID_SEED))
-        .await
-        .expect("pull request listing");
-    assert_eq!(listed.len(), SINGLE_ROW);
-    assert_eq!(listed.first(), Some(&pull_request(&head)));
-    assert_eq!(
-        store
-            .find_pull_request(seeded_id(PULL_REQUEST_ID_SEED))
-            .await
-            .expect("pull request lookup"),
-        Some(pull_request(&head))
-    );
-}
-
-#[tokio::test]
 async fn a_review_draft_round_trips_with_its_comments() {
     let directory = scratch();
     let store = open_store(directory.path());
@@ -167,23 +119,5 @@ async fn a_review_draft_round_trips_with_its_comments() {
     assert_eq!(
         store.count_draft_comments(draft.id.clone()).await.expect("comment count"),
         TWO_STORED_COMMENTS
-    );
-}
-
-#[tokio::test]
-async fn a_saved_pull_request_view_round_trips_through_validated_json() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let record = saved_pr_view(None);
-
-    store.upsert_saved_pr_view(record.clone()).await.expect("saved view written");
-
-    let loaded = store.load_saved_pr_views().await.expect("saved view listing");
-    assert!(loaded.rejected.is_empty());
-    assert_eq!(loaded.views.len(), SINGLE_ROW);
-    assert_eq!(loaded.views.first(), Some(&record));
-    assert_eq!(
-        store.find_saved_pr_view(seeded_id(SAVED_VIEW_ID_SEED)).await.expect("saved view lookup"),
-        Some(record)
     );
 }

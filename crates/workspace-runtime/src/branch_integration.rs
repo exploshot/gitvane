@@ -4,13 +4,6 @@ use shared_types::{
     BranchIntegrationSession, ConflictResolution, MergeConflict, RebasePause,
 };
 
-pub fn preview_branch_integration_impl(
-    repo_path: &str,
-    source_ref: &str,
-) -> Result<BranchIntegrationPreview, Error> {
-    git_engine::preview_branch_integration(repo_path, source_ref)
-}
-
 pub fn preview_branch_integration_scoped_impl(
     repo_path: &str,
     source_ref: &str,

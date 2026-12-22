@@ -8,17 +8,6 @@ fn scratch_path(name: &str) -> PathBuf {
 }
 
 #[test]
-fn open_or_create_initializes_and_reopens_schema_version() {
-    let path = scratch_path("init");
-    let _ = std::fs::remove_file(&path);
-
-    drop(store::open_or_create(&path).unwrap());
-    drop(store::open_or_create(&path).unwrap());
-
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
 fn open_or_create_rejects_newer_schema_version() {
     let path = scratch_path("newer");
     let _ = std::fs::remove_file(&path);

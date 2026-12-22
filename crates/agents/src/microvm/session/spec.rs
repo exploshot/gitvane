@@ -128,15 +128,6 @@ impl SessionSpec {
         }
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn prepare_device_plan_for_test(
-        &mut self,
-        share: &WorktreeShare,
-        scratch: &ScratchLayer,
-    ) -> Result<DevicePlan> {
-        self.prepare_device_plan(share, scratch)
-    }
-
     pub fn with_egress_account_id(
         mut self,
         account_id: Option<shared_types::account_registry::AccountId>,

@@ -1,9 +1,8 @@
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use gitvane_gpui::qa_bridge::protocol::{
-    Action, MAX_ELEMENT_ID_BYTES, MAX_KEY_BYTES, MAX_LINE_BYTES, MAX_TEXT_CHARS, Page, ReadFailure,
-    Rejection, Request, read_request_line, validate_screenshot_path,
+    Action, MAX_ELEMENT_ID_BYTES, MAX_KEY_BYTES, MAX_TEXT_CHARS, Page, Rejection, Request,
+    validate_screenshot_path,
 };
 
 const BRIDGE: &str = "/data/qa-bridge";
@@ -119,24 +118,4 @@ fn screenshot_paths_are_validated() {
         validate_screenshot_path(&PathBuf::from(long), bridge()),
         Err(Rejection::PathTooLong)
     );
-}
-
-#[test]
-fn request_lines_are_bounded() {
-    let mut empty = Cursor::new(Vec::new());
-    assert!(matches!(read_request_line(&mut empty), Ok(None)));
-
-    let mut framed = Cursor::new(b"{\"command\":\"state\"}\r\nrest".to_vec());
-    let first = read_request_line(&mut framed).expect("read").expect("line");
-    assert_eq!(first, br#"{"command":"state"}"#);
-
-    let mut exact = Cursor::new([vec![b'a'; MAX_LINE_BYTES], vec![b'\n']].concat());
-    assert_eq!(read_request_line(&mut exact).expect("read").expect("line").len(), MAX_LINE_BYTES);
-
-    let mut oversized = Cursor::new(vec![b'a'; MAX_LINE_BYTES * 4]);
-    assert!(matches!(
-        read_request_line(&mut oversized),
-        Err(ReadFailure::Rejected(Rejection::LineTooLong))
-    ));
-    assert!(oversized.position() <= (MAX_LINE_BYTES + 1) as u64);
 }

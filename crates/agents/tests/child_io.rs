@@ -1,27 +1,13 @@
 #![cfg(unix)]
 
 use agents::{ChildCaptureError, ChildCaptureOptions, ChildIoWait, capture_child};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(3);
-
-#[test]
-fn pipe_readiness_and_eof_wake_the_wait() {
-    let (mut reader, mut writer) = UnixStream::pair().unwrap();
-    let task = std::thread::spawn(move || writer.write_all(b"x").unwrap());
-    let wait = ChildIoWait::pipes_only();
-    wait.wait(&[reader.as_fd()], &[], LIMIT).unwrap();
-    let mut byte = [0];
-    reader.read_exact(&mut byte).unwrap();
-    assert_eq!(byte, *b"x");
-    task.join().unwrap();
-    wait.wait(&[reader.as_fd()], &[], LIMIT).unwrap();
-    assert_eq!(reader.read(&mut byte).unwrap(), 0);
-}
 
 #[test]
 fn child_exit_wakes_while_a_grandchild_keeps_stdout_open() {

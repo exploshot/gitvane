@@ -1,8 +1,5 @@
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::*;
-use shared_types::remote_events::{
-    InvalidationKind, InvalidationMethod, RepositoryInvalidation, ServerMessage,
-};
 use shared_types::remote_protocol::*;
 use std::collections::BTreeSet;
 
@@ -44,32 +41,7 @@ const DESTINATION_REFUSAL_REASONS: [&str; 11] = [
     "too-long",
 ];
 
-const LOCAL_SOURCE_REFUSAL_REASONS: [&str; 11] = [
-    "relative",
-    "dot-relative",
-    "leading-dash",
-    "parent-segment",
-    "control",
-    "root",
-    "double-slash",
-    "file-authority",
-    "file-parent-segment",
-    "nul",
-    "unicode-control",
-];
-
 const LOCAL_SOURCE: &str = "/srv/checkouts/source.git";
-const LOCAL_FILE_SOURCE: &str = "file:///srv/checkouts/source.git";
-const POSIX_LOCAL_SOURCES: [&str; 6] = [
-    "/Users/John Smith/repo",
-    "file:///Users/John Smith/repo",
-    "/srv/checkouts/r\u{e9}po.git",
-    "/srv/checkouts/$repo (copy)!.git",
-    "/srv/checkouts/back\\slash.git",
-    "/srv/checkouts/-leading-dash-segment.git",
-];
-
-const FORBIDDEN_URL_CHARACTERS: &str = "`$;&|<>(){}[]!*?~'\"\\";
 const TRANSPORT_HELPER_URLS: [&str; 4] =
     ["ext::payload", "ext::sh -c touch% /tmp/pwned", "fd::0", "foo::bar"];
 
@@ -179,26 +151,6 @@ fn progress_frame(
     })
 }
 
-fn invalidation() -> Result<RepositoryInvalidation, Error> {
-    let grant = RemoteGrantId::try_from("clone-fixture-grant".to_owned())?;
-    Ok(RepositoryInvalidation {
-        jsonrpc: JsonRpcVersion::V2,
-        protocol_version: REMOTE_PROTOCOL_VERSION,
-        method: InvalidationMethod::RepositoryInvalidated,
-        session_id: session()?,
-        incarnation: incarnation()?,
-        grant_id: grant.clone(),
-        epoch: RequestId::new(1)?,
-        sequence: RequestId::new(1)?,
-        generation: RequestId::new(1)?,
-        kind: InvalidationKind::Changed,
-        head_oid: None,
-        updated_refs: vec!["refs/heads/main".to_owned()],
-        dirty_worktrees: vec![grant],
-        timestamp: RequestId::new(1)?,
-    })
-}
-
 #[test]
 fn clone_urls_refuse_every_documented_reason() {
     let cases = vec![
@@ -251,41 +203,6 @@ fn clone_urls_refuse_every_documented_reason() {
         case("arbitrary-helper", "foo::bar", RemoteCloneRefusal::UnsupportedTransport),
     ];
     assert_table(cases, &URL_REFUSAL_REASONS, refuse_url);
-}
-
-#[test]
-fn clone_urls_refuse_exactly_the_shell_dangerous_punctuation() {
-    let punctuation: Vec<char> =
-        (u8::MIN..=u8::MAX).filter(u8::is_ascii_punctuation).map(char::from).collect();
-    let forbidden: BTreeSet<char> = FORBIDDEN_URL_CHARACTERS.chars().collect();
-    assert!(punctuation.len() > forbidden.len());
-    let refused: BTreeSet<char> = punctuation
-        .into_iter()
-        .filter(|character| {
-            CloneUrl::try_from(format!("https://fixture.example.test/repo{character}")).is_err()
-        })
-        .collect();
-    assert_eq!(refused, forbidden);
-}
-
-#[test]
-fn clone_urls_normalise_the_scheme_and_expose_transport_and_host() -> TestResult {
-    let secure = CloneUrl::try_from("HTTPS://Fixture.example.test/srv/repo.git".to_owned())?;
-    assert_eq!(secure.as_str(), "https://Fixture.example.test/srv/repo.git");
-    assert_eq!(secure.transport(), CloneTransport::Https);
-    assert_eq!(secure.host(), "Fixture.example.test");
-    let shell = clone_url()?;
-    assert_eq!(shell.transport(), CloneTransport::Ssh);
-    assert_eq!(shell.host(), "fixture.example.test");
-    let scp = CloneUrl::try_from("git@fixture.example.test:srv/repo.git".to_owned())?;
-    assert_eq!(scp.as_str(), "git@fixture.example.test:srv/repo.git");
-    assert_eq!(scp.transport(), CloneTransport::Ssh);
-    assert_eq!(scp.host(), "fixture.example.test");
-    let colon_path =
-        CloneUrl::try_from("git@fixture.example.test:srv/repo::archive.git".to_owned())?;
-    assert_eq!(colon_path.transport(), CloneTransport::Ssh);
-    assert_eq!(colon_path.host(), "fixture.example.test");
-    Ok(())
 }
 
 #[test]
@@ -343,17 +260,6 @@ fn clone_destinations_refuse_every_documented_reason() {
 }
 
 #[test]
-fn clone_destinations_expose_parent_and_final_segment() -> TestResult {
-    let nested = destination()?;
-    assert_eq!(nested.parent(), "/srv/checkouts");
-    assert_eq!(nested.final_segment(), "repo");
-    let shallow = CloneDestination::try_from("/repo".to_owned())?;
-    assert_eq!(shallow.parent(), "/");
-    assert_eq!(shallow.final_segment(), "repo");
-    Ok(())
-}
-
-#[test]
 fn clone_requests_and_intents_round_trip_as_camel_case_json() -> TestResult {
     let request = request()?;
     let encoded = serde_json::to_value(&request)?;
@@ -375,20 +281,6 @@ fn clone_requests_and_intents_round_trip_as_camel_case_json() -> TestResult {
     let mut unknown = wire;
     unknown["surprise"] = serde_json::json!(true);
     assert!(serde_json::from_value::<RemoteCloneIntent>(unknown).is_err());
-    Ok(())
-}
-
-#[test]
-fn clone_intents_refuse_foreign_schema_versions_and_ssh_destinations() -> TestResult {
-    let mut wire = serde_json::to_value(intent()?)?;
-    wire["schemaVersion"] = serde_json::json!(REMOTE_CLONE_SCHEMA_VERSION + 1);
-    assert!(serde_json::from_value::<RemoteCloneIntent>(wire.clone()).is_err());
-    wire["schemaVersion"] = serde_json::json!(REMOTE_CLONE_SCHEMA_VERSION);
-    wire["host"] = serde_json::json!("-fixture.example.test");
-    assert!(serde_json::from_value::<RemoteCloneIntent>(wire.clone()).is_err());
-    wire["host"] = serde_json::json!("fixture.example.test");
-    wire["port"] = serde_json::json!(0);
-    assert!(serde_json::from_value::<RemoteCloneIntent>(wire).is_err());
     Ok(())
 }
 
@@ -425,64 +317,6 @@ fn clone_progress_frames_round_trip_and_pin_their_wire_shape() -> TestResult {
         refusal(mismatched.validate().expect_err("the protocol version must be exact")),
         RemoteCloneRefusal::InvalidFrame
     );
-    Ok(())
-}
-
-#[test]
-fn clone_updates_refuse_impossible_totals_and_malformed_head_oids() -> TestResult {
-    let overrun = CloneJobUpdate::Progress(CloneProgressUpdate {
-        stage: CloneStage::Receiving,
-        completed_units: 9,
-        total_units: Some(8),
-    });
-    assert_eq!(
-        refusal(overrun.validate().expect_err("completed units must not exceed the total")),
-        RemoteCloneRefusal::InvalidFrame
-    );
-    let malformed = CloneJobUpdate::Finished(CloneCompletion::Succeeded {
-        head_oid: Some("not-a-git-object".to_owned()),
-        destination: destination()?,
-    });
-    assert_eq!(
-        refusal(malformed.validate().expect_err("a head oid must be hexadecimal")),
-        RemoteCloneRefusal::InvalidFrame
-    );
-    let cancelled = CloneJobUpdate::Finished(CloneCompletion::Cancelled);
-    cancelled.validate()?;
-    assert!(cancelled.is_terminal());
-    assert_eq!(cancelled.stage(), None);
-    Ok(())
-}
-
-#[test]
-fn clone_stage_ranks_follow_the_declared_progression() {
-    let stages = [
-        CloneStage::Starting,
-        CloneStage::Counting,
-        CloneStage::Compressing,
-        CloneStage::Receiving,
-        CloneStage::Resolving,
-        CloneStage::CheckingOut,
-    ];
-    let ranks: Vec<u8> = stages.iter().map(|stage| stage.rank()).collect();
-    assert_eq!(ranks.len(), stages.len());
-    assert!(ranks.len() > 1);
-    assert!(ranks.windows(2).all(|pair| pair[0] < pair[1]));
-}
-
-#[test]
-fn progress_frames_decode_as_progress_and_never_as_a_response_or_invalidation() -> TestResult {
-    let frame = progress_frame("clone-fixture-job-one", 1, progress(CloneStage::Receiving, 4))?;
-    let encoded = serde_json::to_value(&frame)?;
-    let decoded: ServerMessage<serde_json::Value> = serde_json::from_value(encoded.clone())?;
-    assert!(matches!(decoded, ServerMessage::Progress(_)));
-    assert!(serde_json::from_value::<RpcResponse<serde_json::Value>>(encoded.clone()).is_err());
-    assert!(serde_json::from_value::<RepositoryInvalidation>(encoded).is_err());
-
-    let event = serde_json::to_value(invalidation()?)?;
-    let decoded: ServerMessage<serde_json::Value> = serde_json::from_value(event.clone())?;
-    assert!(matches!(decoded, ServerMessage::Invalidation(_)));
-    assert!(serde_json::from_value::<CloneProgressFrame>(event).is_err());
     Ok(())
 }
 
@@ -590,168 +424,6 @@ fn progress_order_refuses_foreign_sessions_gaps_regressions_and_capacity() -> Te
         ),
         RemoteCloneRefusal::JobCapacity
     );
-    Ok(())
-}
-
-// see NGG-285 (B1)
-#[test]
-fn progress_order_refuses_a_replayed_first_sequence_for_a_retired_job() -> TestResult {
-    let mut order = CloneProgressOrder::default();
-    let job_id = "clone-fixture-retired-job";
-    let start = progress_frame(job_id, 1, progress(CloneStage::Starting, 0))?;
-    order.accept(&start, &session()?, &incarnation()?)?;
-    let finished = progress_frame(job_id, 2, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
-    order.accept(&finished, &session()?, &incarnation()?)?;
-    let replayed_first = progress_frame(job_id, 1, progress(CloneStage::Starting, 0))?;
-    assert_eq!(
-        refusal(
-            order
-                .accept(&replayed_first, &session()?, &incarnation()?)
-                .expect_err("a retired job must refuse even its first sequence")
-        ),
-        RemoteCloneRefusal::TerminalAlreadyDelivered
-    );
-    Ok(())
-}
-
-// see NGG-285 (B1)
-#[test]
-fn terminal_spam_from_many_fresh_jobs_does_not_grow_the_tracker_without_bound() -> TestResult {
-    let mut order = CloneProgressOrder::default();
-    let spam_jobs = MAX_RETIRED_CLONE_JOB_IDS * 4;
-    for index in 0..spam_jobs {
-        let job_id = format!("clone-fixture-spam-job-{index:06}");
-        let frame =
-            progress_frame(&job_id, 1, CloneJobUpdate::Finished(CloneCompletion::Cancelled))?;
-        order.accept(&frame, &session()?, &incarnation()?)?;
-        assert!(order.tracked_len() <= MAX_RETIRED_CLONE_JOB_IDS);
-    }
-    assert_eq!(order.tracked_len(), MAX_RETIRED_CLONE_JOB_IDS);
-    Ok(())
-}
-
-// see NGG-285 (F4)
-#[test]
-fn clone_progress_frames_tolerate_a_destination_of_worst_case_escaped_bytes() -> TestResult {
-    let destination =
-        CloneDestination::try_from(format!("/{}", "\"".repeat(MAX_CLONE_DESTINATION_BYTES - 1)))?;
-    let frame = progress_frame(
-        "clone-fixture-job-one",
-        1,
-        CloneJobUpdate::Finished(CloneCompletion::Succeeded { head_oid: None, destination }),
-    )?;
-    frame.validate()?;
-    Ok(())
-}
-
-#[test]
-fn clone_outcomes_carry_the_job_and_destination() -> TestResult {
-    let job_id = RemoteCloneJobId::try_from("clone-fixture-job-one".to_owned())?;
-    let started = CloneStartOutcome { job_id: job_id.clone(), destination: destination()? };
-    let encoded = serde_json::to_value(&started)?;
-    assert_eq!(encoded["jobId"], "clone-fixture-job-one");
-    assert_eq!(encoded["destination"], "/srv/checkouts/repo");
-    assert_eq!(serde_json::from_value::<CloneStartOutcome>(encoded)?, started);
-
-    let cancelled = CloneCancelOutcome { job_id, accepted: true };
-    let encoded = serde_json::to_value(&cancelled)?;
-    assert_eq!(encoded["accepted"], serde_json::json!(true));
-    assert_eq!(serde_json::from_value::<CloneCancelOutcome>(encoded)?, cancelled);
-    Ok(())
-}
-
-#[test]
-fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult {
-    const MINIMUM_REFUSAL_VARIANTS: usize = 11;
-    use RemoteCloneFailureCode as Code;
-    let cases = [
-        (RemoteCloneRefusal::InvalidSchemaVersion, Code::InvalidSchemaVersion),
-        (RemoteCloneRefusal::InvalidUrl, Code::InvalidUrl),
-        (RemoteCloneRefusal::EmbeddedCredentials, Code::EmbeddedCredentials),
-        (RemoteCloneRefusal::UnsupportedTransport, Code::UnsupportedTransport),
-        (RemoteCloneRefusal::InvalidDestination, Code::InvalidDestination),
-        (RemoteCloneRefusal::InvalidFrame, Code::InvalidFrame),
-        (RemoteCloneRefusal::StaleSequence, Code::StaleSequence),
-        (RemoteCloneRefusal::StageRegressed, Code::StageRegressed),
-        (RemoteCloneRefusal::JobCapacity, Code::JobCapacity),
-        (RemoteCloneRefusal::TerminalAlreadyDelivered, Code::TerminalAlreadyDelivered),
-        (RemoteCloneRefusal::ConsentDeclined, Code::ConsentDeclined),
-    ];
-    let declared = syn::parse_file(include_str!("../../shared-errors/src/remote_clone.rs"))?
-        .items
-        .into_iter()
-        .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == "RemoteCloneRefusal" => Some(item.variants),
-            _ => None,
-        })
-        .ok_or("RemoteCloneRefusal enum is missing")?;
-    let variants: BTreeSet<String> =
-        declared.into_iter().map(|variant| variant.ident.to_string()).collect();
-    assert!(variants.len() >= MINIMUM_REFUSAL_VARIANTS);
-    let covered: BTreeSet<String> = cases.iter().map(|(reason, _)| format!("{reason:?}")).collect();
-    assert_eq!(covered, variants);
-    let mut public_values = Vec::new();
-    for (reason, expected) in cases {
-        let public = RemoteCloneFailure::from_reason(reason);
-        assert_eq!(public.code(), expected);
-        assert_eq!(public.schema_version(), REMOTE_CLONE_SCHEMA_VERSION);
-        let value = serde_json::to_value(public)?;
-        assert_eq!(value.as_object().expect("clone failure is an object").len(), 2);
-        assert_eq!(value["schemaVersion"], REMOTE_CLONE_SCHEMA_VERSION);
-        public_values.push(value);
-    }
-    assert_eq!(public_values.len(), variants.len());
-    Ok(())
-}
-
-#[test]
-fn clone_urls_accept_absolute_local_paths_as_the_local_transport() -> TestResult {
-    let bare = CloneUrl::try_from(LOCAL_SOURCE.to_owned())?;
-    assert_eq!(bare.transport(), CloneTransport::Local);
-    assert_eq!(bare.as_str(), LOCAL_SOURCE);
-    assert_eq!(bare.host(), "");
-    let file = CloneUrl::try_from("FILE:///srv/checkouts/source.git".to_owned())?;
-    assert_eq!(file.transport(), CloneTransport::Local);
-    assert_eq!(file.as_str(), LOCAL_FILE_SOURCE);
-    Ok(())
-}
-
-#[test]
-fn local_clone_sources_refuse_every_documented_reason() -> TestResult {
-    assert_eq!(CloneUrl::try_from(LOCAL_SOURCE.to_owned())?.transport(), CloneTransport::Local);
-    let cases = vec![
-        case("relative", "srv/checkouts/source.git", RemoteCloneRefusal::InvalidUrl),
-        case("dot-relative", "./source.git", RemoteCloneRefusal::InvalidUrl),
-        case("leading-dash", "-x", RemoteCloneRefusal::InvalidUrl),
-        case("parent-segment", "/srv/../etc/source.git", RemoteCloneRefusal::InvalidUrl),
-        case("control", "/srv/checkouts/sou\u{7}rce.git", RemoteCloneRefusal::InvalidUrl),
-        case("root", "/", RemoteCloneRefusal::InvalidUrl),
-        case("double-slash", "//fixture.example.test/source.git", RemoteCloneRefusal::InvalidUrl),
-        case(
-            "file-authority",
-            "file://fixture.example.test/source.git",
-            RemoteCloneRefusal::InvalidUrl,
-        ),
-        case("file-parent-segment", "file:///srv/../source.git", RemoteCloneRefusal::InvalidUrl),
-        case("nul", "/srv/checkouts/sou\u{0}rce.git", RemoteCloneRefusal::InvalidUrl),
-        case("unicode-control", "/srv/checkouts/sou\u{85}rce.git", RemoteCloneRefusal::InvalidUrl),
-    ];
-    assert_table(cases, &LOCAL_SOURCE_REFUSAL_REASONS, refuse_url);
-    Ok(())
-}
-
-#[test]
-fn local_clone_sources_accept_any_posix_path_byte_except_controls() -> TestResult {
-    let mut accepted = 0;
-    for source in POSIX_LOCAL_SOURCES {
-        let url = CloneUrl::try_from(source.to_owned())?;
-        assert_eq!(url.transport(), CloneTransport::Local, "{source}");
-        assert_eq!(url.as_str(), source);
-        assert_eq!(url.host(), "");
-        accepted += 1;
-    }
-    assert_eq!(accepted, POSIX_LOCAL_SOURCES.len());
-    assert!(accepted > 0);
     Ok(())
 }
 

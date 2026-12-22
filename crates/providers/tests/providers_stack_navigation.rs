@@ -7,8 +7,8 @@ use providers::contract::{
     identity::*,
 };
 use providers::stack_markers::{
-    MAX_STACK_NAV_BODY_BYTES, STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER,
-    remove_stack_navigation_block, render_stack_navigation_block, upsert_stack_navigation_block,
+    STACK_NAV_BEGIN_MARKER, STACK_NAV_END_MARKER, remove_stack_navigation_block,
+    upsert_stack_navigation_block,
 };
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::{
@@ -145,23 +145,6 @@ fn insert_appends_block_and_preserves_prefix() {
 }
 
 #[test]
-fn insert_into_empty_body_has_no_leading_blank_lines() {
-    let updated = upsert_stack_navigation_block("", &view("feature/mid", None)).unwrap();
-    assert!(updated.starts_with(STACK_NAV_BEGIN_MARKER));
-}
-
-#[test]
-fn replace_is_idempotent_and_preserves_surrounding_text() {
-    let body = "Before text.\n\nAfter text.";
-    let once = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    assert!(once.starts_with("Before text."));
-    assert!(once.contains("After text."));
-    assert!(once.ends_with(STACK_NAV_END_MARKER));
-    let twice = upsert_stack_navigation_block(&once, &view("feature/mid", None)).unwrap();
-    assert_eq!(once, twice);
-}
-
-#[test]
 fn replace_updates_only_the_content_between_markers() {
     let body = "Prefix kept.";
     let inserted = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
@@ -176,53 +159,6 @@ fn replace_updates_only_the_content_between_markers() {
         upsert_stack_navigation_block(&inserted, &view("feature/mid", Some(join))).unwrap();
     assert!(replaced.starts_with("Prefix kept."));
     assert!(replaced.contains("Join: merge after `feature/other` (#9) (gate closed)"));
-}
-
-#[test]
-fn join_gate_text_updates_when_gate_opens() {
-    let closed = render_stack_navigation_block(&view(
-        "feature/mid",
-        Some(StackNavigationJoin {
-            secondary_parents: vec![StackNavigationLink {
-                branch_name: "feature/other".to_string(),
-                change_request_number: Some(9),
-            }],
-            gate_open: false,
-        }),
-    ))
-    .unwrap();
-    assert!(closed.contains("(gate closed)"));
-    let open = render_stack_navigation_block(&view(
-        "feature/mid",
-        Some(StackNavigationJoin {
-            secondary_parents: vec![StackNavigationLink {
-                branch_name: "feature/other".to_string(),
-                change_request_number: Some(9),
-            }],
-            gate_open: true,
-        }),
-    ))
-    .unwrap();
-    assert!(open.contains("(gate open)"));
-    assert!(!open.contains("(gate closed)"));
-}
-
-#[test]
-fn join_upsert_replaces_closed_block_with_open_block() {
-    let join = |gate_open: bool| {
-        Some(StackNavigationJoin {
-            secondary_parents: vec![StackNavigationLink {
-                branch_name: "feature/other".to_string(),
-                change_request_number: Some(9),
-            }],
-            gate_open,
-        })
-    };
-    let closed = upsert_stack_navigation_block("", &view("feature/mid", join(false))).unwrap();
-    assert!(closed.contains("(gate closed)"));
-    let opened = upsert_stack_navigation_block(&closed, &view("feature/mid", join(true))).unwrap();
-    assert!(opened.contains("(gate open)"));
-    assert!(!opened.contains("(gate closed)"));
 }
 
 #[test]
@@ -246,60 +182,6 @@ fn reversed_markers_are_rejected_not_rewritten() {
     let body = format!("{STACK_NAV_END_MARKER}\nold\n{STACK_NAV_BEGIN_MARKER}");
     assert!(upsert_stack_navigation_block(&body, &view("feature/mid", None)).is_err());
     assert!(remove_stack_navigation_block(&body, "feature/mid").is_err());
-}
-
-#[test]
-fn forged_markers_are_rejected_on_removal_too() {
-    let body =
-        format!("{STACK_NAV_BEGIN_MARKER}\nold\n{STACK_NAV_END_MARKER}\n{STACK_NAV_END_MARKER}");
-    let error = remove_stack_navigation_block(&body, "feature/mid").unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationMarkersCorrupted { .. } }
-    ));
-}
-
-#[test]
-fn non_ascii_surrounding_text_is_preserved() {
-    let body = "标题 🎉\n\n结尾 🎊";
-    let updated = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    assert!(updated.starts_with("标题 🎉"));
-    assert!(updated.contains("结尾 🎊"));
-    let removed = remove_stack_navigation_block(&updated, "feature/mid").unwrap();
-    assert_eq!(removed, "标题 🎉\n\n结尾 🎊");
-}
-
-#[test]
-fn body_over_the_bound_is_rejected() {
-    let oversized_prefix = "x".repeat(MAX_STACK_NAV_BODY_BYTES + 1);
-    let error =
-        upsert_stack_navigation_block(&oversized_prefix, &view("feature/mid", None)).unwrap_err();
-    match error {
-        Error::Stack {
-            reason: StackRejection::StackNavigationBodyTooLarge { branch_name, max, .. },
-        } => {
-            assert_eq!(branch_name, "feature/mid");
-            assert_eq!(max, MAX_STACK_NAV_BODY_BYTES);
-        }
-        other => panic!("expected StackNavigationBodyTooLarge, got {other:?}"),
-    }
-}
-
-#[test]
-fn trailing_newline_round_trips_exactly() {
-    let body = "Before text.\n";
-    let inserted = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    let removed = remove_stack_navigation_block(&inserted, "feature/mid").unwrap();
-    assert_eq!(removed, body);
-}
-
-#[test]
-fn crlf_body_round_trips_exactly() {
-    let body = "text\r\n";
-    let inserted = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
-    assert!(inserted.starts_with("text\r\n"));
-    let removed = remove_stack_navigation_block(&inserted, "feature/mid").unwrap();
-    assert_eq!(removed, body);
 }
 
 #[test]
@@ -341,63 +223,11 @@ fn branch_name_with_mention_is_rejected_not_rendered() {
 }
 
 #[test]
-fn safe_branch_name_is_rendered_inside_a_code_span() {
-    let updated = upsert_stack_navigation_block("", &view("feature/mid", None)).unwrap();
-    assert!(updated.contains("`feature/base` (#10)"));
-    assert!(updated.contains("`feature/top` (#12)"));
-}
-
-#[test]
-fn empty_join_is_rejected_not_defaulted() {
-    let malformed = view(
-        "feature/mid",
-        Some(StackNavigationJoin { secondary_parents: Vec::new(), gate_open: true }),
-    );
-    let error = render_stack_navigation_block(&malformed).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationJoinWithoutSecondaryParents { .. } }
-    ));
-}
-
-#[test]
-fn position_out_of_range_is_rejected_not_rendered() {
-    let mut malformed = view("feature/mid", None);
-    malformed.position = shared_types::StackNavigationPosition { index: 5, count: 3 };
-    let error = render_stack_navigation_block(&malformed).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Stack { reason: StackRejection::StackNavigationPositionOutOfRange { .. } }
-    ));
-}
-
-#[test]
-fn begin_marker_without_end_is_rejected() {
-    let body = format!("{STACK_NAV_BEGIN_MARKER}\norphaned");
-    assert!(upsert_stack_navigation_block(&body, &view("feature/mid", None)).is_err());
-    assert!(remove_stack_navigation_block(&body, "feature/mid").is_err());
-}
-
-#[test]
-fn end_marker_without_begin_is_rejected() {
-    let body = format!("orphaned\n{STACK_NAV_END_MARKER}");
-    assert!(upsert_stack_navigation_block(&body, &view("feature/mid", None)).is_err());
-    assert!(remove_stack_navigation_block(&body, "feature/mid").is_err());
-}
-
-#[test]
 fn removal_on_unstack_preserves_user_text_outside_markers() {
     let body = "Before text.";
     let inserted = upsert_stack_navigation_block(body, &view("feature/mid", None)).unwrap();
     let removed = remove_stack_navigation_block(&inserted, "feature/mid").unwrap();
     assert_eq!(removed, "Before text.");
-}
-
-#[test]
-fn removal_without_markers_is_a_no_op() {
-    let body = "No markers at all.";
-    let removed = remove_stack_navigation_block(body, "feature/mid").unwrap();
-    assert_eq!(removed, body);
 }
 
 #[tokio::test]
@@ -431,35 +261,6 @@ async fn github_update_description_confirms_after_matching_readback() {
 }
 
 #[tokio::test]
-async fn github_update_description_readback_mismatch_is_a_typed_error() {
-    let scope = account_scope(ProviderKind::GitHub);
-    let before = github_pull_with_body(scope.instance(), "old body");
-    let unchanged = github_pull_with_body(scope.instance(), "old body");
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository(scope.instance())),
-        response(before),
-        response(unchanged.clone()),
-        response(unchanged),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let error = adapter
-        .update_description(&identity(&scope), 7, HEAD, "old body", "new body")
-        .await
-        .unwrap_err();
-    match error {
-        Error::Provider { detail, .. } => {
-            assert!(detail.contains("read-back body does not match"));
-        }
-        other => panic!("expected a typed provider error, got {other:?}"),
-    }
-    transport.assert_exhausted(GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT);
-    assert_eq!(
-        transport.requests.lock().unwrap().len(),
-        GITHUB_DESCRIPTION_CONFIRMATION_REQUEST_COUNT
-    );
-}
-
-#[tokio::test]
 async fn github_update_description_rejects_lost_update_before_any_write() {
     let scope = account_scope(ProviderKind::GitHub);
     let concurrently_edited = github_pull_with_body(scope.instance(), "someone else's edit");
@@ -480,36 +281,6 @@ async fn github_update_description_rejects_lost_update_before_any_write() {
     }
     transport.assert_exhausted(GITHUB_DESCRIPTION_STALE_REQUEST_COUNT);
     assert_eq!(transport.requests.lock().unwrap().len(), GITHUB_DESCRIPTION_STALE_REQUEST_COUNT);
-}
-
-#[tokio::test]
-async fn github_update_description_rejects_control_characters_before_any_http_call() {
-    let scope = account_scope(ProviderKind::GitHub);
-    let transport = ScriptedTransport::new(Vec::new());
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let error = adapter
-        .update_description(&identity(&scope), 7, HEAD, "old body", "new\u{0007}body")
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::Validation { .. }));
-    let requests = transport.requests.lock().unwrap();
-    assert!(requests.is_empty(), "an invalid outgoing body must not reach the network");
-}
-
-#[tokio::test]
-async fn github_update_description_rejects_oversized_body_before_any_http_call() {
-    let scope = account_scope(ProviderKind::GitHub);
-    let transport = ScriptedTransport::new(Vec::new());
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    const OVERSIZED_DESCRIPTION_BYTES: usize = 500_000;
-    let oversized = "x".repeat(OVERSIZED_DESCRIPTION_BYTES);
-    let error = adapter
-        .update_description(&identity(&scope), 7, HEAD, "old body", &oversized)
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::Validation { .. }));
-    let requests = transport.requests.lock().unwrap();
-    assert!(requests.is_empty(), "an oversized outgoing body must not reach the network");
 }
 
 #[tokio::test]

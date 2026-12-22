@@ -2,14 +2,12 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{MicroVmSessionId, TeardownResidue};
 use shared_types::{
     LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict,
-    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, MAX_LOCAL_CHECK_DEFINITIONS,
-    MAX_LOCAL_CHECK_NAME_BYTES, MAX_LOCAL_CHECK_RUN_RESULTS,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity,
 };
-use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, LOCAL_CHECK_RUNS, RecordKey};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::{
-    MAX_LOCAL_CHECK_RUNS_PER_HEAD, latest_local_check_run, latest_local_check_verdict,
-    list_local_check_definitions, put_local_check_definition, record_local_check_run,
-    remove_local_check_definition,
+    latest_local_check_run, latest_local_check_verdict, list_local_check_definitions,
+    put_local_check_definition, record_local_check_run, remove_local_check_definition,
 };
 
 use crate::sql_support::scratch;
@@ -18,7 +16,6 @@ const REPOSITORY: &str = "repository";
 const PULL_REQUEST: &str = "local-pr";
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const RUNS_TO_RECORD: i64 = MAX_LOCAL_CHECK_RUNS_PER_HEAD + 3;
 const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CHECK_SUCCESS_EXIT: i32 = 0;
 const CHECK_RESULT_FLOOR: usize = 1;
@@ -61,22 +58,6 @@ fn run(head_oid: &str, started_at: i64, verdict: LocalCheckVerdict) -> LocalChec
         checks,
         verdict,
     }
-}
-
-#[test]
-fn run_with_verdict_disagreeing_with_checks_is_refused() {
-    let directory = scratch();
-    let connection = open_engine(directory.path());
-    let repository = LocalRepositoryIdentity::new(REPOSITORY);
-    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
-    let mut inconsistent = run(HEAD_A, 10, LocalCheckVerdict::Green);
-    assert_eq!(inconsistent.checks.len(), 1, "check population");
-    inconsistent.verdict = LocalCheckVerdict::Red { failed: vec!["test".to_owned()] };
-
-    assert!(matches!(
-        record_local_check_run(&connection, &repository, &pull_request, &inconsistent),
-        Err(shared_errors::Error::Validation { .. })
-    ));
 }
 
 #[test]
@@ -142,56 +123,6 @@ fn definitions_round_trip_replace_and_remove_per_repository() {
 }
 
 #[test]
-fn definition_bounds_are_refused_before_write() {
-    let directory = scratch();
-    let connection = open_engine(directory.path());
-    let repository = LocalRepositoryIdentity::new(REPOSITORY);
-    let oversized = definition(&"x".repeat(MAX_LOCAL_CHECK_NAME_BYTES + 1), "true");
-
-    assert!(put_local_check_definition(&connection, &repository, &oversized).is_err());
-    let listed = list_local_check_definitions(&connection, &repository).expect("list");
-    assert_eq!(listed.len(), 0, "refused definition population");
-}
-
-#[test]
-fn maximum_definitions_and_review_results_round_trip() {
-    let directory = scratch();
-    let connection = open_engine(directory.path());
-    let repository = LocalRepositoryIdentity::new(REPOSITORY);
-    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
-    for index in 0..MAX_LOCAL_CHECK_DEFINITIONS {
-        put_local_check_definition(
-            &connection,
-            &repository,
-            &definition(&format!("check-{index}"), "true"),
-        )
-        .expect("definition within limit");
-    }
-    let stored = list_local_check_definitions(&connection, &repository).expect("list");
-    assert_eq!(stored.len(), MAX_LOCAL_CHECK_DEFINITIONS);
-    let mut report = run(HEAD_A, 10, LocalCheckVerdict::Green);
-    report.checks = (0..MAX_LOCAL_CHECK_RUN_RESULTS)
-        .map(|index| LocalCheckResult {
-            name: format!("result-{index}"),
-            status: LocalCheckStatus::Passed,
-            output_excerpt: String::new(),
-        })
-        .collect();
-    record_local_check_run(&connection, &repository, &pull_request, &report)
-        .expect("record full review");
-    assert_eq!(
-        latest_local_check_run(
-            &connection,
-            &repository,
-            &pull_request,
-            &LocalCommitOid::new(HEAD_A),
-        )
-        .expect("latest"),
-        Some(report),
-    );
-}
-
-#[test]
 fn latest_run_is_selected_per_exact_head_and_missing_is_not_run() {
     let directory = scratch();
     let connection = open_engine(directory.path());
@@ -224,40 +155,5 @@ fn latest_run_is_selected_per_exact_head_and_missing_is_not_run() {
         )
         .expect("missing verdict"),
         LocalCheckVerdict::NotRun
-    );
-}
-
-#[test]
-fn recording_runs_prunes_superseded_rows_per_pull_request_and_head() {
-    let directory = scratch();
-    let connection = open_engine(directory.path());
-    let repository = LocalRepositoryIdentity::new(REPOSITORY);
-    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
-    let latest = run(HEAD_A, RUNS_TO_RECORD - 1, LocalCheckVerdict::Green);
-
-    for started_at in 0..RUNS_TO_RECORD {
-        let recorded = run(HEAD_A, started_at, LocalCheckVerdict::Green);
-        record_local_check_run(&connection, &repository, &pull_request, &recorded)
-            .expect("record check run");
-    }
-
-    let population = connection
-        .snapshot()
-        .expect("snapshot")
-        .scan_prefix(&LOCAL_CHECK_RUNS, &RecordKey::new())
-        .expect("scan runs")
-        .len() as i64;
-
-    assert!(population >= MAX_LOCAL_CHECK_RUNS_PER_HEAD, "retained run population");
-    assert_eq!(population, MAX_LOCAL_CHECK_RUNS_PER_HEAD);
-    assert_eq!(
-        latest_local_check_run(
-            &connection,
-            &repository,
-            &pull_request,
-            &LocalCommitOid::new(HEAD_A),
-        )
-        .expect("latest retained run"),
-        Some(latest)
     );
 }

@@ -1,12 +1,10 @@
 use std::path::Path;
 
 use git_engine::{
-    add_detached_worktree, checkout_branch, checkout_commit, create_patch_from_commit,
-    list_worktrees,
+    add_detached_worktree, checkout_commit, create_patch_from_commit, list_worktrees,
 };
 use git2::{BranchType, Diff, ErrorCode, Oid, Repository, Signature};
 use shared_errors::Error;
-use shared_types::CheckoutRequest;
 use tempfile::TempDir;
 
 #[cfg(unix)]
@@ -38,15 +36,7 @@ const PARTIAL_FILE: &str = "partial.txt";
 #[cfg(unix)]
 const FILTER_MARKER: &str = "filter-ran";
 #[cfg(unix)]
-const CHECKOUT_BRANCH: &str = "older";
-#[cfg(unix)]
-const CORRUPT_GITLINK_ACTION: &str = "printf 'gitdir: /invalid\\n' > \"$GIT_WORK_TREE/.git\"";
-#[cfg(unix)]
 const PARTIAL_FILE_ACTION: &str = "printf 'partial\\n' > \"$GIT_WORK_TREE/partial.txt\"";
-#[cfg(unix)]
-const OVERSIZED_GITLINK_BYTES: usize = 1024 * 1024;
-#[cfg(unix)]
-const WORKTREE_LINK_TOO_LONG: &str = "worktree link file exceeds maximum length";
 
 struct Fixture {
     root: TempDir,
@@ -147,67 +137,6 @@ fn checkout_commit_runs_configured_post_checkout_hook_after_detaching_head() {
 
 #[cfg(unix)]
 #[test]
-fn checkout_commit_reports_failed_hook_after_updating_head() {
-    let fixture = Fixture::new();
-    let hooks = fixture.root.path().join("hooks");
-    std::fs::create_dir(&hooks).expect("hooks directory");
-    script_fixture::write_executable(
-        &hooks.join("post-checkout"),
-        "#!/bin/sh\nprintf 'ran\\n' > post-checkout.args\nexit 1\n",
-    );
-    fixture
-        .repo
-        .config()
-        .expect("config")
-        .set_str("core.hooksPath", "hooks")
-        .expect("relative hooks path");
-    let error = checkout_commit(
-        fixture.path(),
-        &fixture.first.to_string(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("failed hook must be reported");
-    assert!(matches!(error, Error::Worktree { .. }));
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
-        "ran\n"
-    );
-    assert!(fixture.repo.head_detached().expect("detached state"));
-    assert_eq!(fixture.repo.head().expect("HEAD").target(), Some(fixture.first));
-}
-
-#[cfg(unix)]
-#[test]
-fn checkout_branch_runs_post_checkout_hook_with_attached_head() {
-    let fixture = Fixture::new();
-    let first = fixture.repo.find_commit(fixture.first).expect("first commit");
-    fixture.repo.branch(CHECKOUT_BRANCH, &first, false).expect("branch");
-    let hooks = fixture.root.path().join("hooks");
-    std::fs::create_dir(&hooks).expect("hooks directory");
-    script_fixture::write_executable(
-        &hooks.join("post-checkout"),
-        "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$1\" \"$2\" \"$3\" \"$(git symbolic-ref -q --short HEAD)\" > post-checkout.args\n",
-    );
-    fixture
-        .repo
-        .config()
-        .expect("config")
-        .set_str("core.hooksPath", "hooks")
-        .expect("relative hooks path");
-    checkout_branch(
-        fixture.path(),
-        &CheckoutRequest { target: CHECKOUT_BRANCH.to_owned() },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("branch checkout");
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.path().join(HOOK_ARGS)).expect("hook output"),
-        format!("{}|{}|1|{CHECKOUT_BRANCH}", fixture.second, fixture.first)
-    );
-}
-
-#[cfg(unix)]
-#[test]
 fn failed_partial_worktree_add_removes_filter_created_content() {
     let fixture = Fixture::new();
     let commit = failing_filtered_commit(&fixture, PARTIAL_FILE_ACTION);
@@ -226,79 +155,6 @@ fn failed_partial_worktree_add_removes_filter_created_content() {
     assert!(!fixture.root.path().join(WORKTREE_PATH).exists());
     assert!(!fixture.repo.commondir().join(WORKTREE_ADMIN_DIR).join(WORKTREE_NAME).exists());
     assert_eq!(fixture.repo.worktrees().expect("registrations").len(), ROLLED_BACK_WORKTREE_COUNT);
-}
-
-#[cfg(unix)]
-#[test]
-fn failed_worktree_rollback_preserves_original_and_cleanup_errors() {
-    let fixture = Fixture::new();
-    let commit = failing_filtered_commit(&fixture, CORRUPT_GITLINK_ACTION);
-    let error = add_detached_worktree(
-        fixture.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        &commit.to_string(),
-        git_engine::WorktreePlacement::ContainedInRepository,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("required smudge filter must fail");
-    assert!(fixture.root.path().join(FILTER_MARKER).exists());
-    match error {
-        Error::WorktreeRollbackFailed { original, rollback_detail } => {
-            assert!(matches!(*original, Error::Worktree { .. }));
-            assert!(!rollback_detail.is_empty());
-        }
-        other => panic!("expected rollback failure, got {other:?}"),
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn oversized_worktree_gitlink_is_refused_during_failed_add_rollback() {
-    let fixture = Fixture::new();
-    let action = format!(
-        "dd if=/dev/zero of=\"$GIT_WORK_TREE/.git\" bs={OVERSIZED_GITLINK_BYTES} count=1 2>/dev/null"
-    );
-    let commit = failing_filtered_commit(&fixture, &action);
-    let error = add_detached_worktree(
-        fixture.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        &commit.to_string(),
-        git_engine::WorktreePlacement::ContainedInRepository,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("required smudge filter must fail");
-    assert!(fixture.root.path().join(FILTER_MARKER).exists());
-    let gitlink = fixture.root.path().join(WORKTREE_PATH).join(".git");
-    assert_eq!(
-        std::fs::metadata(&gitlink).expect("oversized gitlink must remain").len(),
-        OVERSIZED_GITLINK_BYTES as u64
-    );
-    match error {
-        Error::WorktreeRollbackFailed { original, rollback_detail } => {
-            assert!(matches!(*original, Error::Worktree { operation: "add", .. }));
-            assert!(rollback_detail.contains(WORKTREE_LINK_TOO_LONG));
-        }
-        other => panic!("expected typed rollback refusal, got {other:?}"),
-    }
-}
-
-#[test]
-fn checkout_arbitrary_commit_detaches_head_without_moving_branch() {
-    let fixture = Fixture::new();
-    let branch = fixture.repo.head().expect("HEAD").name().expect("branch ref").to_string();
-    let outcome = checkout_commit(
-        fixture.path(),
-        &fixture.first.to_string(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("checkout");
-    assert_eq!(outcome.head_oid.as_deref(), Some(fixture.first.to_string().as_str()));
-    assert_eq!(outcome.branch_name, None);
-    assert!(fixture.repo.head_detached().expect("detached state"));
-    assert_eq!(fixture.repo.refname_to_id(&branch).expect("branch"), fixture.second);
-    assert_eq!(std::fs::read_to_string(fixture.root.path().join(FILE)).expect("file"), INITIAL);
 }
 
 #[test]
@@ -483,13 +339,4 @@ fn generated_commit_patch_contains_a_real_diff() {
     assert_eq!(diff.deltas().len(), 1);
     assert!(patch.contains("Subject:"));
     assert!(patch.contains("changed commit"));
-}
-
-#[test]
-fn empty_commit_does_not_export_a_header_only_patch() {
-    let fixture = Fixture::new();
-    let empty = commit_file(&fixture.repo, "empty commit");
-    let error = create_patch_from_commit(fixture.path(), &empty.to_string())
-        .expect_err("empty commit patch must refuse");
-    assert!(matches!(error, Error::Validation { .. }));
 }

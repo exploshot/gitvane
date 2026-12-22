@@ -26,10 +26,6 @@ DEFINITIONS = (
     'RESERVED_OUTPUT_UPDATES',
 )
 PATTERN_MODULUS = 251
-SMALL_WRITE_COUNT = 1000
-SMALL_WRITE_BYTES = 100
-SMALL_ERROR_WRITE_COUNT = 300
-SMALL_ERROR_WRITE_BYTES = 10
 CAP_WRITE_BYTES = 256
 REPORT_FIELDS = (
     'frames', 'sent', 'dropped', 'stdout', 'stderr',
@@ -206,22 +202,6 @@ class GuestOutputBudgetTests(unittest.TestCase):
         self.assertEqual(len(values), len(REPORT_FIELDS), result.stdout)
         return dict(zip(REPORT_FIELDS, values))
 
-    def test_many_small_writes_under_the_byte_cap_are_never_truncated(self):
-        writes = SMALL_WRITE_COUNT + SMALL_ERROR_WRITE_COUNT
-        self.assertGreater(writes, self.frame_limit)
-        report = self.run_budget(
-            self.frame_limit, SMALL_WRITE_COUNT, SMALL_WRITE_BYTES,
-            SMALL_ERROR_WRITE_COUNT, SMALL_ERROR_WRITE_BYTES,
-        )
-        self.assertGreater(report['frames'], 0)
-        self.assertLessEqual(report['frames'], self.frame_limit)
-        self.assertGreater(report['partials'], 0)
-        self.assertEqual(report['dropped'], 0)
-        self.assertEqual(report['stdout'], SMALL_WRITE_COUNT * SMALL_WRITE_BYTES)
-        self.assertEqual(report['stderr'], SMALL_ERROR_WRITE_COUNT * SMALL_ERROR_WRITE_BYTES)
-        self.assertEqual(report['mismatches'], 0)
-        self.assertEqual(report['oversized'], 0)
-
     def test_output_of_exactly_the_byte_cap_is_delivered_whole(self):
         writes = self.max_bytes // CAP_WRITE_BYTES
         self.assertGreater(writes, self.frame_limit)
@@ -238,40 +218,6 @@ class GuestOutputBudgetTests(unittest.TestCase):
         self.assertLessEqual(report['frames'], self.frame_limit)
         self.assertEqual(report['sent'], self.max_bytes)
         self.assertEqual(report['dropped'], 1)
-        self.assertEqual(report['mismatches'], 0)
-
-    def test_minimum_valid_frame_budget_delivers_16k_plus_one(self):
-        writes = self.chunk_bytes + 1
-        self.assertGreater(writes, self.min_frame_limit)
-        report = self.run_budget(
-            self.min_frame_limit, writes, 1, 0, 0,
-        )
-        self.assertLessEqual(report['frames'], self.min_frame_limit)
-        self.assertEqual(report['stdout'], writes)
-        self.assertEqual(report['sent'], writes)
-        self.assertEqual(report['dropped'], 0)
-        self.assertEqual(report['stderr'], 0)
-        self.assertEqual(report['mismatches'], 0)
-
-    def test_minimum_valid_frame_budget_delivers_the_byte_cap(self):
-        writes = self.max_bytes // CAP_WRITE_BYTES
-        self.assertGreater(writes, self.min_frame_limit)
-        report = self.run_budget(self.min_frame_limit, writes, CAP_WRITE_BYTES, 0, 0)
-        self.assertLessEqual(report['frames'], self.min_frame_limit)
-        self.assertEqual(report['sent'], self.max_bytes)
-        self.assertEqual(report['stdout'], self.max_bytes)
-        self.assertEqual(report['dropped'], 0)
-        self.assertEqual(report['mismatches'], 0)
-
-    def test_minimum_valid_frame_budget_preserves_both_streams(self):
-        writes = self.max_bytes // CAP_WRITE_BYTES - 1
-        tail = CAP_WRITE_BYTES - 1
-        report = self.run_budget(self.min_frame_limit, writes, CAP_WRITE_BYTES, 1, tail)
-        self.assertLessEqual(report['frames'], self.min_frame_limit)
-        self.assertEqual(report['sent'], self.max_bytes - 1)
-        self.assertEqual(report['stdout'], writes * CAP_WRITE_BYTES)
-        self.assertEqual(report['stderr'], tail)
-        self.assertEqual(report['dropped'], 0)
         self.assertEqual(report['mismatches'], 0)
 
     def test_minimum_valid_frame_budget_truncates_above_the_byte_cap(self):

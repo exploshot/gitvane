@@ -58,7 +58,6 @@ dbus = { workspace = true }
 ed25519-dalek = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }
-syn = { workspace = true }
 tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time", "test-util"] }
 tempfile = { workspace = true }
 

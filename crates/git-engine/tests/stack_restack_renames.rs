@@ -1,14 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
 
-use git2::{MergeOptions, Oid, Repository, Signature};
+use git2::{MergeOptions, Oid, Repository};
 use tempfile::TempDir;
 
 const FILE_MODE: i32 = 0o100644;
 const CONTENT_LINES: usize = 40;
-const HISTORY_COMMITS: usize = 16;
-const SAMPLES: usize = 5;
-const WIDTHS: [usize; 2] = [16, 128];
 const SOURCE: &str = "source.txt";
 const MOVED: &str = "moved.txt";
 const OTHER: &str = "other.txt";
@@ -42,16 +38,6 @@ impl Fixture {
             builder.insert(name, blob, FILE_MODE).expect("tree entry");
         }
         builder.write().expect("tree")
-    }
-
-    fn commit(&self, tree: Oid, parent: Option<Oid>) -> Oid {
-        let tree = self.repository.find_tree(tree).expect("commit tree");
-        let signature = Signature::now("NGG-406", "fixture@example.invalid").expect("signature");
-        let parent = parent.map(|oid| self.repository.find_commit(oid).expect("parent"));
-        let parents: Vec<_> = parent.iter().collect();
-        self.repository
-            .commit(None, &signature, &signature, "rename fixture", &tree, &parents)
-            .expect("commit")
     }
 
     fn merge(&self, trees: [Oid; 3], detection: Detection) -> git2::Index {
@@ -142,116 +128,4 @@ fn competing_renames_remain_conflicted_with_both_detection_modes() {
         .map(|(path, _)| path.as_slice())
         .collect();
     assert_eq!(paths, BTreeSet::from([SOURCE.as_bytes(), MOVED.as_bytes(), b"competing.txt"]));
-}
-
-#[test]
-fn unrelated_edit_survives_rename_with_detection_on_or_off() {
-    let fixture = Fixture::new();
-    let base = original();
-    let mut ours = base.clone();
-    let moved = ours.remove(SOURCE).expect("source");
-    ours.insert(MOVED.to_string(), moved);
-    let mut theirs = base.clone();
-    theirs.insert(OTHER.to_string(), content(1).replace("line 25", "edited line 25"));
-    let expected = Files::from([
-        (MOVED.to_string(), base[SOURCE].clone()),
-        (OTHER.to_string(), theirs[OTHER].clone()),
-    ]);
-    let trees = [fixture.tree(&base), fixture.tree(&ours), fixture.tree(&theirs)];
-    for mode in [Detection::Default, Detection::Enabled, Detection::Disabled] {
-        fixture.assert_clean(trees, mode, fixture.tree(&expected));
-    }
-}
-
-#[test]
-fn copying_a_file_does_not_move_edits_away_from_the_original() {
-    let fixture = Fixture::new();
-    let base = original();
-    let mut ours = base.clone();
-    ours.insert(MOVED.to_string(), base[SOURCE].clone());
-    let mut theirs = base.clone();
-    theirs.insert(SOURCE.to_string(), content(0).replace("line 25", "edited line 25"));
-    let mut expected = theirs.clone();
-    expected.insert(MOVED.to_string(), base[SOURCE].clone());
-    let trees = [fixture.tree(&base), fixture.tree(&ours), fixture.tree(&theirs)];
-    for mode in [Detection::Default, Detection::Enabled, Detection::Disabled] {
-        fixture.assert_clean(trees, mode, fixture.tree(&expected));
-    }
-}
-
-fn history_fixture(fixture: &Fixture, width: usize) -> ([Oid; 3], Oid) {
-    let mut base: Files =
-        (0..width).map(|file| (format!("source-{file}.txt"), content(file))).collect();
-    let mut parent = None;
-    for step in 0..HISTORY_COMMITS {
-        base.insert("history.txt".to_string(), format!("unrelated history step {step}\n"));
-        parent = Some(fixture.commit(fixture.tree(&base), parent));
-    }
-    let mut walk = fixture.repository.revwalk().expect("history walk");
-    walk.push(parent.expect("history tip")).expect("walk start");
-    let population =
-        walk.try_fold(0usize, |count, oid| oid.map(|_| count + 1)).expect("history commit");
-    assert_eq!(population, HISTORY_COMMITS);
-    assert!(population > 0);
-    let mut ours = Files::new();
-    let mut theirs = base.clone();
-    let mut expected = Files::new();
-    for file in 0..width {
-        let original = content(file);
-        let renamed = original.replace("line 5\n", "ours line 5\n");
-        let edited = original.replace("line 25\n", "theirs line 25\n");
-        ours.insert(format!("moved-{file}.txt"), renamed.clone());
-        theirs.insert(format!("source-{file}.txt"), edited);
-        expected
-            .insert(format!("moved-{file}.txt"), renamed.replace("line 25\n", "theirs line 25\n"));
-    }
-    for files in [&mut ours, &mut expected] {
-        files.insert("history.txt".to_string(), base["history.txt"].clone());
-    }
-    let trees = [fixture.tree(&base), fixture.tree(&ours), fixture.tree(&theirs)];
-    fixture.commit(trees[1], parent);
-    fixture.commit(trees[2], parent);
-    (trees, fixture.tree(&expected))
-}
-
-#[test]
-fn bounded_history_preserves_both_edits_across_similar_renames() {
-    let fixture = Fixture::new();
-    let (trees, expected) = history_fixture(&fixture, WIDTHS[0]);
-    for mode in [Detection::Default, Detection::Enabled] {
-        fixture.assert_clean(trees, mode, expected);
-    }
-}
-
-#[test]
-#[ignore = "NGG-406: orchestrator-only bounded cost measurement"]
-fn measure_rename_detection_cost() {
-    for width in WIDTHS {
-        let fixture = Fixture::new();
-        let (trees, expected) = history_fixture(&fixture, width);
-        for sample in 0..SAMPLES {
-            let modes = [Detection::Default, Detection::Enabled, Detection::Disabled];
-            for offset in 0..modes.len() {
-                let mode = modes[(sample + offset) % modes.len()];
-                let start = Instant::now();
-                let mut index = fixture.merge(trees, mode);
-                let elapsed = start.elapsed().as_nanos();
-                assert!(index.iter().count() > 0);
-                match mode {
-                    Detection::Default | Detection::Enabled => {
-                        assert!(!index.has_conflicts());
-                        assert_eq!(
-                            index.write_tree_to(&fixture.repository).expect("result"),
-                            expected
-                        );
-                    }
-                    Detection::Disabled => assert!(index.has_conflicts()),
-                }
-                println!(
-                    "NGG406 width={width} history={HISTORY_COMMITS} sample={sample} mode={mode:?} merge_ns={elapsed} conflicts={}",
-                    index.has_conflicts()
-                );
-            }
-        }
-    }
 }

@@ -28,16 +28,8 @@ mod daemon_probe;
 mod dependency_actions;
 #[path = "../dependency_insights.rs"]
 mod dependency_insights;
-#[path = "../diff_layout_settings.rs"]
-mod diff_layout_settings;
-#[path = "../diff_target_wire.rs"]
-mod diff_target_wire;
-#[path = "../enum_field_wire.rs"]
-mod enum_field_wire;
 #[path = "../forge_repository.rs"]
 mod forge_repository;
-#[path = "../unit/guest_architecture.rs"]
-mod guest_architecture;
 #[path = "../guest_manifest.rs"]
 mod guest_manifest;
 #[path = "../ipc_refusal.rs"]
@@ -46,20 +38,14 @@ mod ipc_refusal;
 mod issue_tracker_contract;
 #[path = "../issue_tracker_validation.rs"]
 mod issue_tracker_validation;
-#[path = "../local_agent_review.rs"]
-mod local_agent_review;
 #[path = "../local_review.rs"]
 mod local_review;
-#[path = "../local_review_threads.rs"]
-mod local_review_threads;
 #[path = "../microvm.rs"]
 mod microvm;
 #[path = "../microvm_bounded_sha256.rs"]
 mod microvm_bounded_sha256;
 #[path = "../ngg_109_contract.rs"]
 mod ngg_109_contract;
-#[path = "../performance_settings.rs"]
-mod performance_settings;
 #[path = "../phase_two_contract.rs"]
 mod phase_two_contract;
 #[path = "../pr_query.rs"]
@@ -84,18 +70,12 @@ mod remote_consent_artifacts;
 mod remote_events;
 #[path = "../remote_host_credential.rs"]
 mod remote_host_credential;
-#[path = "../remote_host_specs_request.rs"]
-mod remote_host_specs_request;
 #[path = "../remote_leases.rs"]
 mod remote_leases;
 #[path = "../remote_path.rs"]
 mod remote_path;
 #[path = "../remote_protocol.rs"]
 mod remote_protocol;
-#[path = "../remote_protocol_version.rs"]
-mod remote_protocol_version;
-#[path = "../remote_validated_string_structure.rs"]
-mod remote_validated_string_structure;
 #[path = "../remote_workers.rs"]
 mod remote_workers;
 #[path = "../repository_configuration.rs"]
@@ -104,8 +84,6 @@ mod repository_configuration;
 mod repository_endpoint;
 #[path = "../repository_identity.rs"]
 mod repository_identity;
-#[path = "../repository_insights.rs"]
-mod repository_insights;
 #[path = "../repository_provider_link.rs"]
 mod repository_provider_link;
 #[cfg(unix)]
@@ -117,8 +95,6 @@ mod review_analysis;
 mod review_marks;
 #[path = "../review_order_settings.rs"]
 mod review_order_settings;
-#[path = "../review_repository.rs"]
-mod review_repository;
 #[path = "../review_validation_helpers.rs"]
 mod review_validation_helpers;
 #[path = "../settings_numbers.rs"]
@@ -135,8 +111,6 @@ mod stack_resolution_tier_contract;
 mod stack_submission_contract;
 #[path = "../team_membership.rs"]
 mod team_membership;
-#[path = "../unused_validation_helpers.rs"]
-mod unused_validation_helpers;
 #[path = "../user_guest_layer.rs"]
 mod user_guest_layer;
 

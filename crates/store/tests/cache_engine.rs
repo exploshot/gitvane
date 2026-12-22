@@ -76,16 +76,3 @@ fn a_corrupt_cache_file_is_rebuilt_without_touching_durable_state() {
     assert_eq!(get_app_settings(&durable).unwrap(), Some(AppSettings::default()));
     close_durable(&durable);
 }
-
-#[test]
-fn the_cache_engine_lives_in_its_own_file() {
-    let root = tempfile::tempdir().unwrap();
-    let durable = open_app_sql_store(root.path()).unwrap();
-    let engine = open_cache_engine(root.path()).unwrap();
-    let cache_file = cache_engine_path(root.path());
-    assert!(cache_file.is_file());
-    assert_ne!(cache_file, store::durable_engine_path(root.path()));
-    assert!(store::durable_engine_path(root.path()).is_file());
-    engine.close().unwrap();
-    close_durable(&durable);
-}

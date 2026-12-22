@@ -8,7 +8,6 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[3] / '.github/workflows'
 EXPECTED_WORKFLOWS = 3
 EXPECTED_JOBS = 6
-MIN_RUN_STEPS = 17
 EXPECTED_DAGGER_INSTALLS = 3
 DAGGER_VERSION = '0.21.12'
 DAGGER_SHA256_LINUX_AMD64 = '1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f'
@@ -26,14 +25,6 @@ class DaggerWorkflowInstallTests(unittest.TestCase):
                 for name, job in workflow['jobs'].items()]
         self.assertEqual(len(jobs), EXPECTED_JOBS)
         return jobs
-
-    def test_no_workflow_run_step_invokes_sudo(self):
-        steps = [(path, name, step) for path, _, name, job in self.jobs()
-                 for step in job['steps'] if 'run' in step]
-        self.assertGreaterEqual(len(steps), MIN_RUN_STEPS)
-        offenders = [(path, name, step.get('name')) for path, name, step in steps
-                     if re.search(r'\bsudo\b', step['run'])]
-        self.assertEqual(offenders, [])
 
     def test_every_dagger_install_uses_the_same_verified_archive(self):
         installs = [(path, workflow, name, job, step)

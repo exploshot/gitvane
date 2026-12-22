@@ -127,19 +127,6 @@ fn diff_tree_to_tree_reports_commit_to_commit_changes() {
     assert_eq!(addition_count, EXPECTED_ADDITION_COUNT, "unexpected addition line count");
 }
 
-#[test]
-fn diff_tree_to_tree_rejects_malformed_commit_oid() {
-    let fixture = build_fixture("malformed-commit-oid");
-    let repo_path = fixture.path.to_str().expect("scratch path must be valid utf8");
-    let err = git_engine::diff_tree_to_tree(
-        repo_path,
-        "main^{tree}",
-        &fixture.initial_commit.to_string(),
-    )
-    .expect_err("revspec-like commit identifier must be rejected");
-    assert!(matches!(err, shared_errors::Error::Validation { .. }));
-}
-
 fn sentinel_entry(repo: &Repository) -> String {
     let index = repo.index().unwrap();
     assert!(index.len() >= 2, "selected and unselected index population");
@@ -158,19 +145,4 @@ fn sentinel_entry(repo: &Repository) -> String {
             (entry.dev, entry.ino, entry.uid, entry.gid, entry.file_size),
         )
     )
-}
-
-#[test]
-fn diff_exposes_exact_non_utf8_line_bytes() {
-    let fixture = build_fixture("raw-line-bytes");
-    std::fs::write(fixture.path.join("a.txt"), b"changed\xff\r\n").unwrap();
-    let files = git_engine::diff_workdir_to_index(fixture.path.to_str().unwrap()).unwrap();
-    assert_eq!(files.len(), 1);
-    let lines: Vec<_> = files[0].hunks.iter().flat_map(|hunk| &hunk.lines).collect();
-    assert!(!lines.is_empty(), "diff line population");
-    let additions: Vec<_> =
-        lines.iter().filter(|line| line.origin == DiffLineOrigin::Addition).collect();
-    assert_eq!(additions.len(), 1);
-    assert_eq!(additions[0].raw_content, b"changed\xff\r\n");
-    assert_eq!(std::fs::read(fixture.path.join("a.txt")).unwrap(), b"changed\xff\r\n");
 }

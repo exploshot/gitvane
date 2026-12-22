@@ -4,8 +4,6 @@ use crate::agent_author::{
     publish_author_run,
 };
 use crate::agent_bus::BusService;
-#[cfg(feature = "test-support")]
-use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{model_family, tool_for_cli, tool_for_cli_id};
@@ -114,8 +112,6 @@ mod terminal;
 pub use artifacts::*;
 pub use egress::*;
 use inbox::*;
-#[cfg(feature = "test-support")]
-pub use inbox::{inbox_relay_attach_window_for_test, inbox_relay_bind_window_for_test};
 pub use isolation::IsolationPreflight;
 pub use output::*;
 
@@ -508,54 +504,16 @@ pub struct RunServices {
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     dispatch_backoff: Arc<AsyncMutex<DispatchBackoff>>,
     history_root: Option<PathBuf>,
-    #[cfg(feature = "test-support")]
-    environment_plan_override: Option<(AgentEnvironmentPlan, PathBuf)>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     #[cfg(feature = "test-support")]
-    resume_before_transition: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    resume_after_transition: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    submit_after_admission: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    terminal_before_session: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    read_after_selection: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
     output_before_finish: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
-    output_after_diagnostic: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    idle_wake_after_resume: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    idle_wake_before_resume: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    idle_wake_duplicate: Option<Arc<Notify>>,
-    #[cfg(feature = "test-support")]
-    terminal_transition_failures: Arc<AtomicUsize>,
-    #[cfg(feature = "test-support")]
-    terminal_settlement_failures: Arc<AtomicUsize>,
-    #[cfg(feature = "test-support")]
-    account_completion_failure: Arc<AtomicBool>,
-    #[cfg(feature = "test-support")]
-    account_completion_failure_run: Option<(AgentRunId, Arc<AtomicBool>)>,
-    #[cfg(feature = "test-support")]
-    before_limit_pool: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
-    fallback_after_account_acquire: Option<Arc<RunGate>>,
-    #[cfg(feature = "test-support")]
     before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    before_launch: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    fail_before_launch: bool,
     #[cfg(feature = "test-support")]
     before_inbox_observe: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
-    #[cfg(feature = "test-support")]
-    before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
     #[cfg(feature = "test-support")]

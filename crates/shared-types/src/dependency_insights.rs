@@ -5,7 +5,6 @@ use crate::WorkspaceReview;
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 3;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
-pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
@@ -362,21 +361,7 @@ pub enum DependencyInsightStatus {
     Failed,
 }
 
-pub const DEPENDENCY_INSIGHT_STATUSES: [DependencyInsightStatus; DEPENDENCY_INSIGHT_STATUS_COUNT] = [
-    DependencyInsightStatus::Clear,
-    DependencyInsightStatus::Vulnerable,
-    DependencyInsightStatus::Unknown,
-    DependencyInsightStatus::Unsupported,
-    DependencyInsightStatus::Stale,
-    DependencyInsightStatus::Offline,
-    DependencyInsightStatus::Failed,
-];
-
 impl DependencyInsightStatus {
-    pub fn is_clear(self) -> bool {
-        matches!(self, Self::Clear)
-    }
-
     pub fn headline(self) -> &'static str {
         match self {
             Self::Clear => DEPENDENCY_CLEAR_STATUS_COPY,

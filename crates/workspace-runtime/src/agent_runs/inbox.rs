@@ -473,16 +473,6 @@ pub(super) async fn guest_exit_failure(
     }))
 }
 
-#[cfg(feature = "test-support")]
-pub fn inbox_relay_attach_window_for_test() -> std::time::Duration {
-    INBOX_RELAY_ATTACH_WINDOW
-}
-
-#[cfg(feature = "test-support")]
-pub fn inbox_relay_bind_window_for_test() -> std::time::Duration {
-    INBOX_RELAY_BIND_WINDOW
-}
-
 pub(super) fn finish_inbox_subscription(
     bus: &crate::agent_bus::BusService,
     subscription_id: u64,

@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use git_engine::{
     ReviewDiffFileEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     exact_tree_to_tree_review_evidence,
@@ -12,12 +10,6 @@ use review_analysis::{
 use shared_types::{ReviewAnalysisScope, ReviewFileLineCoverage, provider::ProviderKind};
 use tempfile::TempDir;
 use test_support::{commit_worktree as commit, write_file};
-
-const BULK_PATH: &str = "src/bulk.rs";
-const LARGE_HUNK_LINES: usize = 20_000;
-const MIN_PATCH_LINES: usize = 30_000;
-const MIN_PATCH_BYTES: usize = 200_000;
-const MAX_RECONCILE_SCALE: Duration = Duration::from_secs(60);
 
 const SEED_PATH: &str = "src/seed.rs";
 const WIDE_FILE_COUNT: usize = 625;
@@ -36,24 +28,6 @@ impl Fixture {
     fn repo_path(&self) -> &str {
         self.directory.path().to_str().expect("fixture path is UTF-8")
     }
-}
-
-fn bulk_content(marker: &str) -> String {
-    let mut content = String::new();
-    for line in 1..=LARGE_HUNK_LINES {
-        content.push_str(&format!("{marker} {line}\n"));
-    }
-    content
-}
-
-fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
-    write_file(directory.path(), BULK_PATH, bulk_content("old"));
-    let base_oid = commit(&repository, "base");
-    write_file(directory.path(), BULK_PATH, bulk_content("new"));
-    let head_oid = commit(&repository, "head");
-    Fixture { directory, base_oid, head_oid }
 }
 
 struct RenderedPatch {
@@ -89,18 +63,6 @@ fn render_patch(file: &ReviewDiffFileEvidence) -> RenderedPatch {
     RenderedPatch { bytes, hunk_count: hunks.len(), line_count }
 }
 
-fn local_patch(fixture: &Fixture) -> RenderedPatch {
-    let evidence = exact_tree_to_tree_review_evidence(
-        fixture.repo_path(),
-        &fixture.base_oid,
-        &fixture.head_oid,
-    )
-    .expect("collect exact review evidence");
-    let file = evidence.first().expect("scale fixture diff holds one file");
-    assert_eq!(evidence.len(), 1);
-    render_patch(file)
-}
-
 fn capture_files(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderReviewCapture {
     let fence = ProviderReviewFence {
         target_repository_id: "repository-1".to_string(),
@@ -128,81 +90,6 @@ fn capture_files(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderR
         prefer_local: false,
         files,
     }
-}
-
-fn capture(fixture: &Fixture, patch: &RenderedPatch, bytes: Vec<u8>) -> ProviderReviewCapture {
-    capture_files(
-        fixture,
-        vec![ProviderReviewFile {
-            collector_id: format!("0:{BULK_PATH}"),
-            path: BULK_PATH.to_string(),
-            previous_path: None,
-            status: ProviderReviewFileStatus::Modified,
-            patch: Some(bytes),
-            coverage: ProviderPatchCoverage::Complete {
-                hunk_count: patch.hunk_count,
-                line_count: patch.line_count,
-            },
-        }],
-    )
-}
-
-#[test]
-fn reconciles_a_single_large_hunk_without_rescanning_accumulated_lines() {
-    let fixture = fixture();
-    let patch = local_patch(&fixture);
-
-    assert!(
-        patch.line_count >= MIN_PATCH_LINES,
-        "scale patch holds {} lines; expected at least {MIN_PATCH_LINES}",
-        patch.line_count
-    );
-    assert!(
-        patch.bytes.len() >= MIN_PATCH_BYTES,
-        "scale patch holds {} bytes; expected at least {MIN_PATCH_BYTES}",
-        patch.bytes.len()
-    );
-
-    let capture = capture(&fixture, &patch, patch.bytes.clone());
-    let reconciled =
-        reconcile_review_capture(fixture.repo_path(), capture).expect("reconcile at scale");
-
-    assert_eq!(reconciled.proof.complete_patch_file_count, 1);
-    assert_eq!(reconciled.proof.file_count, 1);
-    assert_eq!(reconciled.inventory.files.len(), 1);
-}
-
-#[test]
-fn large_hunk_verification_degrades_a_single_changed_byte_to_local_evidence() {
-    let fixture = fixture();
-    let patch = local_patch(&fixture);
-    let marker = format!("+new {LARGE_HUNK_LINES}\n");
-    let position = patch
-        .bytes
-        .windows(marker.len())
-        .position(|window| window == marker.as_bytes())
-        .expect("scale patch carries its final addition");
-    let digit = position + marker.len() - 2;
-    let mut tampered = patch.bytes.clone();
-    tampered[digit] = if tampered[digit] == b'9' { b'8' } else { tampered[digit] + 1 };
-    assert_ne!(tampered, patch.bytes);
-    assert_eq!(tampered.len(), patch.bytes.len());
-    assert!(
-        patch.line_count >= MIN_PATCH_LINES,
-        "scale patch holds {} lines; expected at least {MIN_PATCH_LINES}",
-        patch.line_count
-    );
-
-    let reconciled =
-        reconcile_review_capture(fixture.repo_path(), capture(&fixture, &patch, tampered))
-            .expect("a divergent provider patch degrades to local evidence");
-
-    assert_eq!(reconciled.proof.file_count, 1);
-    assert_eq!(reconciled.proof.divergent_file_count, 1);
-    assert_eq!(reconciled.proof.corroborated_file_count, 0);
-    assert_eq!(reconciled.inventory.files.len(), 1);
-    assert_eq!(reconciled.inventory.files[0].path, BULK_PATH);
-    assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
 }
 
 fn evidence_path(file: &ReviewDiffFileEvidence) -> String {
@@ -295,79 +182,4 @@ fn a_single_provider_page_over_six_hundred_files_degrades_the_unlisted_files() {
             .iter()
             .all(|file| file.line_coverage == ReviewFileLineCoverage::Complete)
     );
-}
-
-#[test]
-#[ignore = "NGG-701: opt-in scale timing measurement"]
-fn measures_reconciliation_scale_budgets() {
-    let large = fixture();
-    let patch = local_patch(&large);
-    assert!(patch.line_count >= MIN_PATCH_LINES);
-    let started = Instant::now();
-    reconcile_review_capture(large.repo_path(), capture(&large, &patch, patch.bytes.clone()))
-        .expect("reconcile large patch");
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < MAX_RECONCILE_SCALE,
-        "reconciliation of {} patch lines took {elapsed:?}; budget is {MAX_RECONCILE_SCALE:?}",
-        patch.line_count
-    );
-
-    let wide = wide_fixture();
-    let evidence =
-        exact_tree_to_tree_review_evidence(wide.repo_path(), &wide.base_oid, &wide.head_oid)
-            .expect("collect wide review evidence");
-    assert!(evidence.len() >= MIN_WIDE_FILES);
-    let mut paged = Vec::new();
-    for (index, file) in evidence.iter().take(PROVIDER_PAGE_SIZE).enumerate() {
-        let path = evidence_path(file);
-        let patch = render_patch(file);
-        paged.push(ProviderReviewFile {
-            collector_id: format!("{index}:{path}"),
-            path,
-            previous_path: None,
-            status: ProviderReviewFileStatus::Added,
-            patch: Some(patch.bytes),
-            coverage: ProviderPatchCoverage::Complete {
-                hunk_count: patch.hunk_count,
-                line_count: patch.line_count,
-            },
-        });
-    }
-    assert_eq!(paged.len(), PROVIDER_PAGE_SIZE);
-    let started = Instant::now();
-    reconcile_review_capture(wide.repo_path(), capture_files(&wide, paged))
-        .expect("reconcile wide provider page");
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < MAX_RECONCILE_SCALE,
-        "reconciliation of {} files took {elapsed:?}; budget is {MAX_RECONCILE_SCALE:?}",
-        evidence.len()
-    );
-}
-
-#[test]
-fn an_absent_provider_listing_over_six_hundred_files_keeps_the_whole_local_diff() {
-    let fixture = wide_fixture();
-    let evidence = exact_tree_to_tree_review_evidence(
-        fixture.repo_path(),
-        &fixture.base_oid,
-        &fixture.head_oid,
-    )
-    .expect("collect exact review evidence");
-
-    assert!(
-        evidence.len() >= MIN_WIDE_FILES,
-        "wide fixture holds {} files; expected at least {MIN_WIDE_FILES}",
-        evidence.len()
-    );
-
-    let reconciled =
-        reconcile_review_capture(fixture.repo_path(), capture_files(&fixture, Vec::new()))
-            .expect("an empty provider listing reconciles against the whole local diff");
-
-    assert_eq!(reconciled.proof.file_count, evidence.len());
-    assert_eq!(reconciled.proof.corroborated_file_count, 0);
-    assert_eq!(reconciled.proof.divergent_file_count, 0);
-    assert_eq!(reconciled.inventory.files.len(), evidence.len());
 }

@@ -125,7 +125,7 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             install_layers(&root, name, all, &source, IMPORT_COMMAND).await
         }
         LayerCommand::Prune => {
-            let removed = guest_layers::prune(&root, None).await?;
+            let removed = guest_layers::prune(&root).await?;
             Output::new(PRUNE_COMMAND, &removed, format!("{removed}\n"))
         }
         LayerCommand::Build { name, packages, flake_ref } => {
@@ -162,7 +162,7 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             if let Some(user) = name.as_deref().filter(|name| !GUEST_LAYER_NAMES.contains(name)) {
                 return remove_user_local(&root, user, REMOVE_COMMAND).await;
             }
-            let removed = guest_layers::remove(&root, name, None).await?;
+            let removed = guest_layers::remove(&root, name).await?;
             Output::new(REMOVE_COMMAND, &removed, format!("{removed}\n"))
         }
     }

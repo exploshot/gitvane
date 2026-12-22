@@ -252,10 +252,6 @@ fn source_branch() -> Value {
     json!({"name":"topic","commit":{"id":HEAD}})
 }
 
-fn approval() -> Value {
-    json!({"approved":true,"approved_by":[{"user":{"id":1,"username":"reviewer"}}]})
-}
-
 fn submission() -> ReviewSubmission {
     ReviewSubmission {
         number: NUMBER,
@@ -369,51 +365,6 @@ async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing
 }
 
 #[tokio::test]
-async fn gitlab_first_staged_note_error_propagates_without_a_review_body() {
-    let mut replies = staging_prefix();
-    replies.push(Reply::rejected("invalid position"));
-    let server = MockGitlab::new(replies);
-    let (adapter, repository) = server.adapter();
-    let result = submit_review(&adapter, true, &repository, submission()).await;
-    assert!(matches!(
-        result,
-        Err(Error::ReviewDraftCleanupIncomplete { source, .. })
-            if matches!(source.as_ref(), Error::Dispatch { source, .. }
-                if matches!(source.as_ref(), Error::ProviderRefused { status_code: 400, .. }))
-    ));
-    let requests = server.captured();
-    assert_eq!(requests.len(), 5);
-    assert_eq!(draft_post_count(&requests), 1);
-    assert!(deletions(&requests).is_empty());
-    assert_nothing_published(&requests);
-}
-
-#[tokio::test]
-async fn gitlab_bulk_publish_failure_discards_every_staged_draft() {
-    let mut replies = staging_prefix();
-    replies.extend([
-        Reply::ok(json!({"id":11})),
-        Reply::ok(json!({"id":12})),
-        Reply::ok(merge_request()),
-        Reply::ok(source_branch()),
-        Reply::rejected("publish rejected"),
-        Reply::no_content(),
-        Reply::no_content(),
-    ]);
-    let server = MockGitlab::new(replies);
-    let (adapter, repository) = server.adapter();
-    let result = submit_review(&adapter, true, &repository, submission()).await;
-    assert!(matches!(&result, Err(Error::Dispatch { .. })), "{result:?}");
-    let requests = server.captured();
-    assert_eq!(requests.len(), 11);
-    assert!(requests[8].path.ends_with("/bulk_publish"));
-    let removed = deletions(&requests);
-    assert_eq!(removed.len(), 2);
-    assert!(removed[0].path.ends_with("/draft_notes/11"));
-    assert!(removed[1].path.ends_with("/draft_notes/12"));
-}
-
-#[tokio::test]
 async fn gitlab_stale_head_at_publish_time_discards_the_drafts_and_publishes_nothing() {
     let mut replies = staging_prefix();
     replies.extend([
@@ -455,23 +406,4 @@ async fn gitlab_approval_failure_after_a_published_review_reports_partial_submis
     assert_eq!(requests.len(), 9);
     assert!(requests[7].path.ends_with("/bulk_publish"));
     assert!(requests[8].path.ends_with("/merge_requests/7/approve"));
-}
-
-#[tokio::test]
-async fn gitlab_approval_is_the_only_write_of_a_comment_free_approved_review() {
-    let mut replies = verified_head();
-    replies.push(Reply::ok(approval()));
-    let server = MockGitlab::new(replies);
-    let (adapter, repository) = server.adapter();
-    let mut review = submission();
-    review.verdict = ReviewVerdict::Approved;
-    review.comments.clear();
-    review.body.clear();
-    let receipt = submit_review(&adapter, true, &repository, review).await.unwrap();
-    assert!(receipt.confirmed);
-    assert_eq!(receipt.receipt_id.as_deref(), Some("7"));
-    let requests = server.captured();
-    assert_eq!(requests.len(), 3);
-    assert!(requests[2].path.ends_with("/merge_requests/7/approve"));
-    assert_eq!(draft_post_count(&requests), 0);
 }

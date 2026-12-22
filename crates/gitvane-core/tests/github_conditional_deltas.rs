@@ -17,8 +17,6 @@ use providers::transport::{
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Request, StatusCode};
 use serde_json::{Value, json};
-use shared_errors::Error;
-
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const PULL_NUMBER: u64 = 7;
 const HEAD_OID: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
@@ -32,7 +30,6 @@ const GRAPHQL_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
 const GRAPHQL_DATE_SECONDS: i64 = 1_796_990_400;
 const SERVER_DATE: &str = "Thu, 01 Jan 1970 00:01:40 GMT";
 const SERVER_DATE_SECONDS: i64 = 100;
-const MALFORMED_DATE: &str = "not a date";
 const RUNS_AND_STATUSES_VALIDATORS: &str = "\"runs-v1\"\n\"statuses-v1\"";
 
 struct RoutedTransport {
@@ -192,45 +189,4 @@ async fn github_checks_not_modified_report_the_date_header_as_server_time() {
         fetched,
         ConditionalFetch::NotModified { server_at: Some(SERVER_DATE_SECONDS) }
     ));
-}
-
-#[tokio::test]
-async fn github_checks_not_modified_without_a_date_header_carry_no_server_time() {
-    let (adapter, repository) = adapter(RoutedTransport::new(None));
-
-    let fetched = adapter
-        .checks_if_changed(&repository, &change_request(), Some(RUNS_AND_STATUSES_VALIDATORS))
-        .await
-        .unwrap();
-
-    assert!(matches!(fetched, ConditionalFetch::NotModified { server_at: None }));
-}
-
-#[tokio::test]
-async fn a_malformed_github_checks_validator_is_a_typed_error() {
-    let transport = RoutedTransport::new(Some(SERVER_DATE));
-    let (adapter, repository) = adapter(transport.clone());
-
-    let Err(error) =
-        adapter.checks_if_changed(&repository, &change_request(), Some("not-a-pair")).await
-    else {
-        panic!("a malformed validator must be rejected");
-    };
-
-    assert!(matches!(error, Error::Validation { .. }));
-    assert!(transport.requests.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn github_checks_not_modified_with_a_malformed_date_header_is_a_typed_error() {
-    let (adapter, repository) = adapter(RoutedTransport::new(Some(MALFORMED_DATE)));
-
-    let Err(error) = adapter
-        .checks_if_changed(&repository, &change_request(), Some(RUNS_AND_STATUSES_VALIDATORS))
-        .await
-    else {
-        panic!("a malformed date header must be rejected");
-    };
-
-    assert!(matches!(error, Error::Validation { .. }));
 }

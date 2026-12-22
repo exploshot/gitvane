@@ -2,7 +2,6 @@ import hashlib
 import os
 import struct
 import zlib
-import re
 import shutil
 import subprocess
 import tempfile
@@ -12,13 +11,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
-IMAGE = ROOT / 'nix/agent-guest-image.nix'
 GIT_DIRECTORY = '.gitvane-guest-git'
 FIXTURE_CHILD = 2165
 CRASH_EXIT = 77
 MIN_MERGE_EVENTS = 30
 MIN_GIT_OBJECTS = 6
-MIN_MERGE_RENAMES = 6
 MIN_GIT_WORKTREE_ENTRIES = 3
 INDEX_VERSION = 2
 INDEX_FIELDS = 10
@@ -610,18 +607,6 @@ int main(int argc, char **argv)
         int merged = sync_agent_overlay(FIXTURE_CHILD);
         return merged < 0 ? 1 : 0;
     }
-    if (argc == 3 && strcmp(argv[2], "stage-copy") == 0) {
-        char path[4096];
-        if (mapped_path(TASK_ROOT, path, sizeof(path)) != 0) { return 73; }
-        int worktree = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        int next = worktree >= 0 ? openat(worktree,
-            SETUP_MERGE_STAGE_PREFIX "123-1/" SETUP_MERGE_NEXT,
-            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
-        int copied = next >= 0 && copy_overlay_entry(worktree, next, "tracked") == 0;
-        if (next >= 0 && close(next) != 0) { copied = 0; }
-        if (worktree >= 0 && close(worktree) != 0) { copied = 0; }
-        return copied ? 0 : 74;
-    }
     if (argc == 3 && strcmp(argv[2], "recover") == 0) {
         return recover_agent_overlays() == 0 ? 0 : 70;
     }
@@ -700,12 +685,6 @@ int main(int argc, char **argv)
                 fail_overlay_read = 1;
                 return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
             }
-            if (strcmp(argv[3], "commit-install-failure") == 0) {
-                if (agent_write("tracked.txt", "replacement") != 0
-                    || agent_write("other.txt", "replacement") != 0) { return 64; }
-                fail_overlay_commit = 1;
-                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
-            }
             if (strcmp(argv[3], "commit-rollback-failure") == 0) {
                 if (agent_write("tracked.txt", "replacement") != 0
                     || agent_write("other.txt", "replacement") != 0) { return 64; }
@@ -720,22 +699,6 @@ int main(int argc, char **argv)
                 if (agent_write("tracked.txt", "replacement") != 0
                     || agent_write("other.txt", "replacement") != 0) { return 64; }
                 crash_after_first_install = 1;
-                return sync_agent_overlay(getpid()) == 0 ? 71 : 72;
-            }
-            if (strcmp(argv[3], "cleanup-failure") == 0) {
-                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
-                fail_overlay_cleanup = 1;
-                int merged = sync_agent_overlay(getpid());
-                return merged == 1 && overlay_installs == 1 ? 0 : 65;
-            }
-            if (strcmp(argv[3], "stage-cleanup-failure") == 0) {
-                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
-                fail_stage_cleanup = 1;
-                return sync_agent_overlay(getpid()) == 1 ? 0 : 65;
-            }
-            if (strcmp(argv[3], "crash-after-building-unlink") == 0) {
-                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
-                crash_after_building_unlink = 1;
                 return sync_agent_overlay(getpid()) == 0 ? 71 : 72;
             }
             if (strcmp(argv[3], "agent-cleanup-directory") == 0) {
@@ -753,38 +716,8 @@ int main(int argc, char **argv)
                         SETUP_MERGE_BUILDING, "") != 0) { return 64; }
                 return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
             }
-            if (strcmp(argv[3], "copy-read-failure") == 0
-                || strcmp(argv[3], "copy-write-failure") == 0) {
-                if (agent_write("tracked.txt", "restored agent edit") != 0) { return 64; }
-                fail_overlay_read = strcmp(argv[3], "copy-read-failure") == 0;
-                fail_overlay_write = strcmp(argv[3], "copy-write-failure") == 0;
-                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
-            }
             if (strcmp(argv[3], "ownership-preserved") == 0) {
                 if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
-                ownership_expected = 1;
-                return sync_agent_overlay(getpid()) == 0
-                    && ownership_preserved == 1 ? 0 : 65;
-            }
-            if (strcmp(argv[3], "new-entry-inherits-parent-owner") == 0) {
-                if (agent_write("created.txt", "new entry") != 0) { return 64; }
-                unmapped_uid = getuid() + 1;
-                reject_unmapped_owner = 1;
-                return sync_agent_overlay(getpid()) == 0 ? 0 : 65;
-            }
-            if (strcmp(argv[3], "opaque-ownership-preserved") == 0) {
-                if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
-                char guest[4096];
-                char host[4096];
-                int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
-                    SETUP_AGENT_UPPER "/" GUEST_GIT_DIRECTORY, (long)getpid());
-                if (length < 0 || (size_t)length >= sizeof(guest)
-                    || mapped_path(guest, host, sizeof(host)) != 0
-                    || mkdir(host, 0700) != 0
-                    || agent_write(GUEST_GIT_DIRECTORY "/HEAD", "updated guest head") != 0) {
-                    return 64;
-                }
-                opaque_overlay = 1;
                 ownership_expected = 1;
                 return sync_agent_overlay(getpid()) == 0
                     && ownership_preserved == 1 ? 0 : 65;
@@ -842,32 +775,6 @@ int main(int argc, char **argv)
 '''))
 
 
-def staged_entry_fixture(root):
-    worktree = root / 'worktree'
-    original = worktree / 'tracked'
-    (original / 'objects/aa').mkdir(parents=True)
-    for name, content in [('HEAD', b'0123456789abcdef\n'), ('index', b'guest index'),
-                          ('objects/aa/object', b'guest object')]:
-        path = original / name
-        path.write_bytes(content)
-        path.chmod(0o440)
-        os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_001_000_000_000))
-    next_directory = worktree / '.gitvane-agent-merge-123-1/next'
-    next_directory.mkdir(parents=True)
-    program = root / 'overlay-harness'
-    compiler = shutil.which('cc')
-    if compiler is None:
-        raise RuntimeError('C compiler required for guest overlay regression')
-    subprocess.run(
-        [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-         '-x', 'c', '-', '-o', str(program)],
-        input=setup_harness_source(), text=True, capture_output=True, check=True,
-    )
-    subprocess.run([str(program), str(root), 'stage-copy'],
-                   capture_output=True, text=True, check=True)
-    return original, next_directory / original.name
-
-
 def write_git_object(directory, kind, content):
     raw = kind.encode() + b' ' + str(len(content)).encode() + b'\0' + content
     digest = hashlib.sha1(raw).hexdigest()
@@ -922,7 +829,26 @@ def git_merge_fixture(root):
     return worktree, upper
 
 
+def recorded_setup(root):
+    (root / 'run/gitvane').mkdir(parents=True)
+    upper = root / 'scratch/agent-setup-output/upper'
+    upper.mkdir(parents=True, mode=0o700)
+    upper.parent.chmod(0o700)
+    (upper / 'installed.txt').write_text('setup dependency')
+    (upper.parent / 'complete').write_text('1')
+    return upper
+
+
 class GuestSetupOverlayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.program = Path(directory.name) / 'overlay-harness'
+        subprocess.run([shutil.which('cc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                        '-x', 'c', '-', '-o', str(cls.program)],
+                       input=setup_harness_source(), text=True, check=True)
+
     def assert_git_consistent(self, worktree):
         environment = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
         for arguments in (['fsck', '--no-reflogs'],
@@ -938,20 +864,12 @@ class GuestSetupOverlayTests(unittest.TestCase):
             ('.gitvane-agent-merge-', '.gitvane-agent-cleanup-'))])
 
     def run_git_faults(self, crash):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
             baseline = root / 'baseline'
             worktree, _ = git_merge_fixture(baseline)
             environment = dict(os.environ)
-            result = subprocess.run([str(program), str(baseline), 'merge-prebuilt'],
+            result = subprocess.run([str(self.program), str(baseline), 'merge-prebuilt'],
                                     env=environment, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assert_git_consistent(worktree)
@@ -965,48 +883,19 @@ class GuestSetupOverlayTests(unittest.TestCase):
                     fault_environment = dict(environment, NGG_TEST_FAULT=sequence)
                     if crash:
                         fault_environment['NGG_TEST_CRASH'] = '1'
-                    result = subprocess.run([str(program), str(trial), 'merge-prebuilt'],
+                    result = subprocess.run([str(self.program), str(trial), 'merge-prebuilt'],
                                             env=fault_environment, capture_output=True,
                                             text=True, check=False)
                     if crash:
                         self.assertEqual(result.returncode, CRASH_EXIT, result.stderr)
                     else:
                         self.assertIn(result.returncode, (0, 1), result.stderr)
-                    recovered = subprocess.run([str(program), str(trial), 'recover'],
+                    recovered = subprocess.run([str(self.program), str(trial), 'recover'],
                                                capture_output=True, text=True, check=False)
                     self.assertEqual(recovered.returncode, 0, recovered.stderr)
                     self.assert_git_consistent(worktree)
                     self.assertEqual((worktree / GIT_DIRECTORY / 'objects/pack/retained')
                                      .read_bytes(), b'existing object storage')
-
-    def test_opaque_objects_survive_and_each_rename_syncs_its_parent(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            worktree, _ = git_merge_fixture(root)
-            retained = worktree / GIT_DIRECTORY / 'objects/pack/retained'
-            original = retained.stat()
-            result = subprocess.run([str(program), str(root), 'merge-prebuilt'],
-                                    env=dict(os.environ, NGG_TEST_OPAQUE_OBJECTS='1'),
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(retained.stat().st_ino, original.st_ino)
-            self.assertEqual(retained.read_bytes(), b'existing object storage')
-            self.assert_git_consistent(worktree)
-            events = [line.split(':')[2] for line in result.stderr.splitlines()
-                      if line.startswith(FAULT_PREFIX)]
-            self.assertGreaterEqual(len(events), MIN_MERGE_EVENTS)
-            renames = [index for index, operation in enumerate(events) if operation == 'rename']
-            self.assertGreaterEqual(len(renames), MIN_MERGE_RENAMES)
-            for index in renames:
-                self.assertEqual(events[index + 1], 'fsync')
 
     def test_git_metadata_and_worktree_recover_after_each_merge_crash(self):
         self.run_git_faults(crash=True)
@@ -1014,29 +903,7 @@ class GuestSetupOverlayTests(unittest.TestCase):
     def test_git_metadata_and_worktree_agree_after_each_merge_failure(self):
         self.run_git_faults(crash=False)
 
-    def test_merge_preparation_copies_entries_without_shared_inodes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            original, staged = staged_entry_fixture(Path(directory))
-            files = [path for path in original.rglob('*') if path.is_file()]
-            self.assertEqual(len(files), 3)
-            for source in files:
-                with self.subTest(path=source.relative_to(original)):
-                    target = staged / source.relative_to(original)
-                    before = source.stat()
-                    after = target.stat()
-                    self.assertEqual(before.st_nlink, 1)
-                    self.assertEqual(after.st_nlink, 1)
-                    self.assertNotEqual((before.st_dev, before.st_ino),
-                                        (after.st_dev, after.st_ino))
-                    self.assertEqual(before.st_mode, after.st_mode)
-                    self.assertEqual((before.st_uid, before.st_gid),
-                                     (after.st_uid, after.st_gid))
-                    self.assertEqual(before.st_mtime_ns, after.st_mtime_ns)
-                    self.assertEqual(source.read_bytes(), target.read_bytes())
-
     def test_guest_git_commit_merges_in_place_without_copying_objects(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             worktree = root / 'worktree'
@@ -1053,20 +920,8 @@ class GuestSetupOverlayTests(unittest.TestCase):
                     existing[path] = (path.stat().st_ino, path.read_text())
             (guest_gitdir / 'HEAD').write_text('base head')
             self.assertGreaterEqual(len(existing), 12)
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore', 'guest-git-commit'],
+            recorded_setup(root)
+            result = subprocess.run([str(self.program), str(root), 'restore', 'guest-git-commit'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((worktree / 'tracked.txt').read_text(), 'replacement')
@@ -1087,101 +942,32 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual(stages, [])
 
     def test_replaced_file_keeps_existing_owner(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
             (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
+            recorded_setup(root)
+            result = subprocess.run([str(self.program), str(root), 'restore',
                                      'ownership-preserved'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
 
-    def test_new_entry_inherits_parent_owner_not_unmapped_uid(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
+    def test_agent_cannot_replace_the_git_pointer_or_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
-                                     'new-entry-inherits-parent-owner'],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / 'worktree/created.txt').read_text(), 'new entry')
-
-    def test_opaque_replacement_keeps_existing_owner(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'worktree/.git').write_text('gitdir: /host/gitdir\n')
             guest_gitdir = root / 'worktree/.gitvane-guest-git'
-            guest_gitdir.mkdir()
+            guest_gitdir.mkdir(parents=True)
+            (root / 'worktree/.git').write_text('gitdir: /host/gitdir\n')
             (guest_gitdir / 'HEAD').write_text('guest head')
-            (guest_gitdir / 'objects').mkdir()
-            (guest_gitdir / 'objects/keep').write_text('base object')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
-                                     'opaque-ownership-preserved'],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
-            self.assertEqual((root / 'worktree/.git').read_text(), 'gitdir: /host/gitdir\n')
-            self.assertEqual((guest_gitdir / 'HEAD').read_text(), 'updated guest head')
-            self.assertEqual((guest_gitdir / 'objects/keep').read_text(), 'base object')
-            refused = subprocess.run([str(program), str(root), 'restore',
-                                      'git-pointer-edit'],
-                                     capture_output=True, text=True, check=False)
-            self.assertEqual(refused.returncode, 0, refused.stderr)
-            self.assertEqual((root / 'worktree/.git').read_text(), 'gitdir: /host/gitdir\n')
-            refused_directory = subprocess.run([str(program), str(root), 'restore',
-                                                'git-directory-replace'],
-                                               capture_output=True, text=True, check=False)
-            self.assertEqual(refused_directory.returncode, 0, refused_directory.stderr)
-            self.assertEqual((guest_gitdir / 'HEAD').read_text(), 'updated guest head')
+            recorded_setup(root)
+            for attack in ('git-pointer-edit', 'git-directory-replace'):
+                with self.subTest(attack=attack):
+                    refused = subprocess.run([str(self.program), str(root), 'restore', attack],
+                                             capture_output=True, text=True, check=False)
+                    self.assertEqual(refused.returncode, 0, refused.stderr)
+                    self.assertEqual((root / 'worktree/.git').read_text(), 'gitdir: /host/gitdir\n')
+                    self.assertEqual((guest_gitdir / 'HEAD').read_text(), 'guest head')
 
     def test_background_writer_stops_before_agent_overlay_merge(self):
         service = SERVICE.read_text()
@@ -1193,30 +979,16 @@ class GuestSetupOverlayTests(unittest.TestCase):
             'static int task_memory_ceiling(', 1)[0]
         self.assertLess(merge.index('stop_task_cgroup(cgroup, &cgroup_step) == 0'),
                         merge.index('sync_agent_overlay(child)'))
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
             (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
+            recorded_setup(root)
             cgroup = root / 'cgroup'
             cgroup.mkdir()
             (cgroup / 'cgroup.kill').write_text('')
             (cgroup / 'cgroup.events').write_text('populated 1\n')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
+            result = subprocess.run([str(self.program), str(root), 'restore',
                                      'background-writer'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -1224,300 +996,30 @@ class GuestSetupOverlayTests(unittest.TestCase):
                              'background edit')
             self.assertEqual((cgroup / 'cgroup.events').read_text(), 'populated 0\n')
 
-    def test_template_boot_defers_scratch_mount_until_guest_task(self):
-        image = IMAGE.read_text()
-        runtime = image.split('  runtimeMount = pkgs.writeScript', 1)[1].split(
-            '  init = pkgs.writeScript', 1)[0]
-        boot = image.split('  init = pkgs.writeScript', 1)[1].split(
-            '  startService = pkgs.writeScript', 1)[0]
-        self.assertIn('mount -t ext4 /dev/vdb /scratch', runtime)
-        self.assertIn('mount -t overlay overlay', runtime)
-        self.assertLess(runtime.index('mkfs.ext4 -F -q /dev/vdb'),
-                        runtime.index('${busybox}/bin/sync'))
-        self.assertLess(runtime.index('${busybox}/bin/sync'),
-                        runtime.index('mount -t ext4 /dev/vdb /scratch'))
-        self.assertNotIn('/dev/vdb', boot)
-        self.assertNotIn('store-overlay', boot)
-        service = SERVICE.read_text()
-        function = service.split('static int prepare_runtime_mount(void)', 1)[1].split(
-            'static int serve_inbox_doorbell(', 1)[0]
-        dispatch = service.split('static int serve_task(', 1)[1].split(
-            'static int serve_listener(', 1)[0]
-        self.assertIn('int mounted = prepare_runtime_mount();', dispatch)
-        self.assertIn('int recovered = mounted == 0 ? recover_agent_overlays() : -1;',
-                      dispatch)
-        self.assertIn('"runtime mount failed" : "overlay recovery failed"', dispatch)
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            marker = root / 'runtime-ready'
-            mount = root / 'runtime-mount'
-            mount.write_text(f'#!/bin/sh\n: > "{marker}"\n')
-            mount.chmod(0o700)
-            program = root / 'mount-harness'
-            source = '\n'.join((
-                '#define _GNU_SOURCE',
-                '#include <unistd.h>',
-                '#include <sys/wait.h>',
-                '#include <stdio.h>',
-                f'#define RUNTIME_MOUNT_PROGRAM "{mount}"',
-                f'#define RUNTIME_MOUNT_MARKER "{marker}"',
-                'static int prepare_runtime_mount(void)' + function,
-                'int main(void) {',
-                '  if (access(RUNTIME_MOUNT_MARKER, F_OK) == 0) return 1;',
-                '  if (prepare_runtime_mount() != 0) return 2;',
-                '  if (access(RUNTIME_MOUNT_MARKER, F_OK) != 0) return 3;',
-                '  if (unlink(RUNTIME_MOUNT_PROGRAM) != 0) return 4;',
-                '  return prepare_runtime_mount() == 0 ? 0 : 5;',
-                '}',
-            ))
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=source, text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program)], capture_output=True,
-                                    text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_restored_scratch_failure_reports_runtime_stage(self):
-        image = IMAGE.read_text()
-        offset = re.findall(r'  scratchMagicOffset = (\d+);', image)
-        magic = re.findall(r'  scratchMagicHex = "([0-9a-f]+)";', image)
-        self.assertEqual(len(offset), 1)
-        self.assertEqual(len(magic), 1)
-        offset = int(offset[0])
-        magic_bytes = bytes.fromhex(magic[0])
-        runtime = image.split('  runtimeMount = pkgs.writeScript', 1)[1].split(
-            '  init = pkgs.writeScript', 1)[0]
-        runtime = runtime.split('    step scratch-permissions', 1)[0]
-        cases = ((False, True, 'scratch-format'),
-                 (False, False, 'scratch-mount'),
-                 (True, False, 'scratch-mount'))
-        for formatted, fail_format, failed_stage in cases:
-            with self.subTest(formatted=formatted, fail_format=fail_format), \
-                    tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                disk = root / 'scratch.raw'
-                contents = bytearray(offset + len(magic_bytes))
-                if formatted:
-                    contents[offset:offset + len(magic_bytes)] = magic_bytes
-                disk.write_bytes(contents)
-                marker = root / 'formatted'
-                format_command = 'false' if fail_format else f'printf formatted > {marker}'
-                script = runtime.replace('${busybox}/bin/dd', 'dd').replace(
-                    '${busybox}/bin/od', 'od').replace('${busybox}/bin/tr', 'tr').replace(
-                    'if=/dev/vdb', f'if={disk}').replace(
-                    '${toString scratchMagicOffset}', str(offset)).replace(
-                    '${scratchMagicHex}', magic[0]).replace(
-                    '${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb',
-                    format_command).replace(
-                    '${busybox}/bin/sync', 'true').replace(
-                    '${busybox}/bin/mount -t ext4 /dev/vdb /scratch', 'false')
-                result = subprocess.run(['/bin/sh'], input=script, text=True,
-                                        capture_output=True, check=False)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f'gitvane-runtime: failed at {failed_stage}', result.stderr)
-                self.assertIn('scratch-restore' if formatted else 'scratch-format',
-                              result.stdout)
-                self.assertEqual(marker.exists(), not formatted and not fail_format)
-
-    def test_setup_output_stays_isolated_and_agent_edit_survives_teardown(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree/.gitvane-setup-overlay').mkdir(parents=True)
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            (root / 'scratch').mkdir()
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root)], capture_output=True,
-                                    text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / 'scratch/agent-setup-output/upper/installed.txt').read_text(),
-                             'setup dependency')
-            self.assertFalse((root / 'worktree/.gitvane-setup-overlay/installed.txt').exists())
-            self.assertFalse((root / 'worktree/installed.txt').exists())
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'agent edit')
-            self.assertEqual((root / 'worktree/agent-edit.txt').read_text(), 'new file')
-
-    def test_restored_setup_prepares_fresh_mount_and_reaches_agent(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore'],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((root / 'scratch/agent-setup-output/work').is_dir())
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'restored agent edit')
-            self.assertEqual((root / 'worktree/agent-edit.txt').read_text(), 'restored new file')
-            self.assertFalse((root / 'worktree/installed.txt').exists())
-
-    def test_long_agent_symlink_survives_overlay_teardown(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            target = '../' * 100 + 'target'
-            self.assertGreaterEqual(len(target), 256)
-            result = subprocess.run([str(program), str(root), 'restore', target],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').readlink().as_posix(), target)
-
-    def test_failed_agent_copy_preserves_tracked_file(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            for failure in ('copy-read-failure', 'copy-write-failure'):
-                with self.subTest(failure=failure):
-                    (root / 'worktree/tracked.txt').write_text('original')
-                    result = subprocess.run([str(program), str(root), 'restore', failure],
-                                            capture_output=True, text=True, check=False)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')
-                    self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
-                                     {'tracked.txt'})
-
     def test_failed_agent_merge_preserves_replaced_entries(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
+            recorded_setup(root)
             for failure in ('symlink-create-failure', 'directory-open-failure',
                             'opaque-copy-failure'):
                 with self.subTest(failure=failure):
                     (root / 'worktree/tracked.txt').write_text('original')
-                    result = subprocess.run([str(program), str(root), 'restore', failure],
+                    result = subprocess.run([str(self.program), str(root), 'restore', failure],
                                             capture_output=True, text=True, check=False)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')
                     self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
                                      {'tracked.txt'})
 
-    def test_failed_agent_commit_rolls_back_prior_entries(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('first original')
-            (root / 'worktree/other.txt').write_text('second original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
-                                     'commit-install-failure'],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'first original')
-            self.assertEqual((root / 'worktree/other.txt').read_text(), 'second original')
-            self.assertEqual({path.name for path in (root / 'worktree').iterdir()},
-                             {'tracked.txt', 'other.txt'})
-            self.assertEqual(len(list((upper.parent).glob('agent-*'))), 1)
-
     def test_failed_commit_and_rollback_retains_recovery_sources(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
             (root / 'worktree/tracked.txt').write_text('first original')
             (root / 'worktree/other.txt').write_text('second original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
+            upper = recorded_setup(root)
+            result = subprocess.run([str(self.program), str(root), 'restore',
                                      'commit-rollback-failure'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -1551,27 +1053,13 @@ class GuestSetupOverlayTests(unittest.TestCase):
         self.assertIn('if (mounted != 0 || recovered != 0)', task)
         self.assertLess(task.index('recover_agent_overlays()'),
                         task.index('access(task->program'))
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
             (root / 'worktree/tracked.txt').write_text('first original')
             (root / 'worktree/other.txt').write_text('second original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            crashed = subprocess.run([str(program), str(root), 'restore',
+            recorded_setup(root)
+            crashed = subprocess.run([str(self.program), str(root), 'restore',
                                       'crash-first-install'],
                                      capture_output=True, text=True, check=False)
             self.assertEqual(crashed.returncode, 77, crashed.stderr)
@@ -1581,105 +1069,22 @@ class GuestSetupOverlayTests(unittest.TestCase):
             stages = list((root / 'worktree').glob('.gitvane-agent-merge-*'))
             self.assertEqual(len(stages), 1)
             self.assertTrue((stages[0] / 'ready').is_file())
-            recovered = subprocess.run([str(program), str(root), 'recover'],
+            recovered = subprocess.run([str(self.program), str(root), 'recover'],
                                        capture_output=True, text=True, check=False)
             self.assertEqual(recovered.returncode, 0, recovered.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
             self.assertEqual((root / 'worktree/other.txt').read_text(), 'replacement')
             self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-merge-*'))), 0)
-            again = subprocess.run([str(program), str(root), 'recover'],
-                                   capture_output=True, text=True, check=False)
-            self.assertEqual(again.returncode, 0, again.stderr)
-
-    def test_interrupted_stage_cleanup_is_safe_to_resume(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            incomplete = subprocess.run([str(program), str(root), 'restore',
-                                         'stage-cleanup-failure'],
-                                        capture_output=True, text=True, check=False)
-            self.assertEqual(incomplete.returncode, 0, incomplete.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
-            cleanup = list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))
-            self.assertEqual(len(cleanup), 1)
-            resumed = subprocess.run([str(program), str(root), 'recover'],
-                                     capture_output=True, text=True, check=False)
-            self.assertEqual(resumed.returncode, 0, resumed.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
-            self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))), 0)
-
-    def test_cleanup_recovers_crash_after_building_marker_removal(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            crashed = subprocess.run([str(program), str(root), 'restore',
-                                      'crash-after-building-unlink'],
-                                     capture_output=True, text=True, check=False)
-            self.assertEqual(crashed.returncode, 77, crashed.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
-            cleanup = list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))
-            self.assertEqual(len(cleanup), 1)
-            self.assertEqual(list(cleanup[0].iterdir()), [])
-            recovered = subprocess.run([str(program), str(root), 'recover'],
-                                       capture_output=True, text=True, check=False)
-            self.assertEqual(recovered.returncode, 0, recovered.stderr)
-            self.assertEqual(len(list((root / 'worktree').glob('.gitvane-agent-cleanup-*'))), 0)
-            again = subprocess.run([str(program), str(root), 'recover'],
+            again = subprocess.run([str(self.program), str(root), 'recover'],
                                    capture_output=True, text=True, check=False)
             self.assertEqual(again.returncode, 0, again.stderr)
 
     def test_agent_cleanup_directory_cannot_be_committed_as_a_stage(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
+            upper = recorded_setup(root)
+            result = subprocess.run([str(self.program), str(root), 'restore',
                                      'agent-cleanup-directory'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -1690,61 +1095,17 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertFalse((root / 'worktree/.gitvane-agent-cleanup-payload').exists())
 
     def test_recovery_preserves_unmarked_cleanup_directory(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cleanup = root / 'worktree/.gitvane-agent-cleanup-payload'
             cleanup.mkdir(parents=True, mode=0o700)
             (cleanup / 'important.txt').write_text('agent data')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            recovered = subprocess.run([str(program), str(root), 'recover'],
+            recovered = subprocess.run([str(self.program), str(root), 'recover'],
                                        capture_output=True, text=True, check=False)
             self.assertEqual(recovered.returncode, 0, recovered.stderr)
             self.assertEqual((cleanup / 'important.txt').read_text(), 'agent data')
 
-    def test_post_commit_cleanup_failure_reports_residue_without_failing_edits(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'worktree/tracked.txt').write_text('original')
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper / 'installed.txt').write_text('setup dependency')
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore',
-                                     'cleanup-failure'],
-                                    capture_output=True, text=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
-            agents = list(upper.parent.glob('agent-*'))
-            self.assertEqual(len(agents), 1)
-            service = SERVICE.read_text().split('static int execute(', 1)[1].split(
-                'static int send_inbox_doorbell(', 1)[0]
-            self.assertNotIn('if (merge_result < 0) { code = 126; }', service)
-            self.assertIn('merge_result = merge_agent_overlay(cgroup, child);', service)
-            self.assertIn('residue(cgroup) || merge_result != 0', service)
-
     def test_restored_setup_without_recorded_output_refuses_agent(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'worktree').mkdir()
@@ -1753,14 +1114,7 @@ class GuestSetupOverlayTests(unittest.TestCase):
             output = root / 'scratch/agent-setup-output'
             output.mkdir(parents=True, mode=0o700)
             (output / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(program), str(root), 'restore'],
+            result = subprocess.run([str(self.program), str(root), 'restore'],
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 61, result.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'original')

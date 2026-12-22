@@ -164,17 +164,6 @@ impl PullRequestSyncFailure {
         }
     }
 
-    pub fn provider_cause(&self) -> Option<&PullRequestProviderFailure> {
-        match self {
-            Self::Provider(cause) => Some(cause),
-            Self::Offline
-            | Self::Authentication
-            | Self::RateLimited { .. }
-            | Self::InvalidPage
-            | Self::PageCap => None,
-        }
-    }
-
     pub fn is_resumable(&self) -> bool {
         match self {
             Self::Offline => true,

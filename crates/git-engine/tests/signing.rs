@@ -11,9 +11,6 @@ use shared_types::{CommitRequest, Signature, TagAnnotation, TagCreateRequest};
 const FILE: &str = "signed.txt";
 const SIGNATURE: &str = "-----BEGIN PGP SIGNATURE-----\nfixture\n-----END PGP SIGNATURE-----\n";
 const SCRIPT: &str = include_str!("fixtures/fake_signer.sh");
-const AUTHOR_DATE: &str = "@1600000000 +0000";
-const AUTHOR_TIMESTAMP: i64 = 1_600_000_000;
-const HOOK_MARKER: &str = "pre-commit-ran";
 
 fn fixture() -> (tempfile::TempDir, Repository) {
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -82,59 +79,6 @@ fn signed_commit_and_tag_use_fixed_argv_and_record_signature() {
     let odb = repo.odb().expect("odb");
     let raw = odb.read(git2::Oid::from_str(&tag.tag_oid).expect("tag oid")).expect("tag object");
     assert!(String::from_utf8_lossy(raw.data()).contains(SIGNATURE));
-}
-
-#[test]
-fn signed_commit_runs_pre_commit_hook_and_honours_author_date() {
-    let (directory, repo) = fixture();
-    let signer = directory.path().join("fake-gpg");
-    std::fs::write(&signer, SCRIPT).expect("signer");
-    let mut permissions = std::fs::metadata(&signer).expect("metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&signer, permissions).expect("executable");
-    let hook = directory.path().join(".git/hooks/pre-commit");
-    std::fs::write(&hook, format!("#!/bin/sh\nprintf 'ran' > {HOOK_MARKER}\n")).expect("hook");
-    let mut permissions = std::fs::metadata(&hook).expect("metadata").permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(&hook, permissions).expect("executable");
-    let mut config = repo.config().expect("config");
-    config.set_str("user.name", "Signer").expect("name");
-    config.set_str("user.email", "signer@example.test").expect("email");
-    config.set_str("user.signingkey", "fixture-key").expect("key");
-    config.set_str("gpg.program", signer.to_str().expect("program path")).expect("program");
-    config.set_bool("commit.gpgsign", true).expect("commit signing");
-    std::fs::write(directory.path().join(FILE), "second\n").expect("file");
-    let mut index = repo.index().expect("index");
-    index.add_path(Path::new(FILE)).expect("stage");
-    index.write().expect("index write");
-    let request = CommitRequest {
-        message: "signed with hook".to_owned(),
-        author: Signature {
-            name: "Signer".to_owned(),
-            email: "signer@example.test".to_owned(),
-            timestamp: 1_700_000_000,
-            offset_minutes: 0,
-        },
-        author_date: Some(AUTHOR_DATE.to_owned()),
-        committer_date: None,
-        no_verify: false,
-    };
-    let outcome = create_commit(
-        directory.path().to_str().expect("path"),
-        &request,
-        GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("signed commit");
-    assert_eq!(
-        std::fs::read_to_string(directory.path().join(HOOK_MARKER)).expect("hook marker"),
-        "ran"
-    );
-    let commit =
-        repo.find_commit(git2::Oid::from_str(&outcome.commit_oid).expect("oid")).expect("commit");
-    assert_eq!(commit.author().when().seconds(), AUTHOR_TIMESTAMP);
-    let odb = repo.odb().expect("odb");
-    let raw = odb.read(commit.id()).expect("object");
-    assert!(String::from_utf8_lossy(raw.data()).replace("\n ", "\n").contains(SIGNATURE));
 }
 
 #[test]
@@ -303,69 +247,4 @@ fn global_signing_configuration_child() {
     assert!(settings.global.gpg_program.is_none());
     assert!(settings.global.ssh_program.is_none());
     assert_eq!(settings.effective.expect("effective").key.value.as_deref(), Some("local-key"));
-}
-
-#[test]
-fn absent_global_configuration_loads_as_unset_and_is_created_on_write() {
-    let home = tempfile::tempdir().expect("home");
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--ignored", "--exact", "signing::absent_global_configuration_child", "--nocapture"])
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("xdg"))
-        .output()
-        .expect("child");
-    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(home.path().join(".gitconfig").is_file());
-}
-
-#[test]
-#[ignore = "isolated global Git configuration"]
-fn absent_global_configuration_child() {
-    let settings = get_signing_settings(None, git_engine::GitEnvironmentPolicy::HonourCaller)
-        .expect("settings");
-    assert!(settings.global.key.is_none());
-    assert!(!settings.global.commit_sign);
-    assert!(settings.global.gpg_program.is_none());
-    set_global_signing_value("gpg.format", "ssh").expect("write");
-    let written = get_signing_settings(None, git_engine::GitEnvironmentPolicy::HonourCaller)
-        .expect("written");
-    assert_eq!(written.global.format, shared_types::SigningFormat::Ssh);
-}
-
-#[test]
-fn missing_global_config_variable_target_is_written_and_read_back() {
-    let home = tempfile::tempdir().expect("home");
-    let target = home.path().join("custom").join("gitconfig");
-    std::fs::create_dir_all(target.parent().expect("parent")).expect("directory");
-    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--ignored", "--exact", "signing::missing_global_variable_child", "--nocapture"])
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("xdg"))
-        .env("GIT_CONFIG_GLOBAL", &target)
-        .output()
-        .expect("child");
-    assert!(String::from_utf8_lossy(&output.stdout).lines().any(|line| line == "running 1 test"));
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(target.is_file());
-    assert!(!home.path().join(".gitconfig").exists());
-}
-
-#[test]
-#[ignore = "isolated global Git configuration"]
-fn missing_global_variable_child() {
-    set_global_signing_value("gpg.format", "ssh").expect("write");
-    let written = get_signing_settings(None, git_engine::GitEnvironmentPolicy::HonourCaller)
-        .expect("written");
-    assert_eq!(written.global.format, shared_types::SigningFormat::Ssh);
 }

@@ -5,9 +5,7 @@ use shared_errors::Result;
 use super::{AGENT_RUN_KIND, AGENT_SESSION_KIND, HUMAN_KIND, RUN_RUNNING, accepting_mailbox};
 use super::{
     AGENT_RUNS, BUS_DELIVERIES, BUS_GRANTS, BUS_MAILBOXES, BUS_MESSAGES, BUS_PRINCIPALS,
-    BUS_RETENTION_CURSOR, BUS_THREADS, RecordKey, Tx, WriteSet, load_clock, load_cursor,
-    message_record_by_id, principal_key, run_key, stage_message, stage_message_delete,
-    stage_new_principal, stage_run,
+    BUS_THREADS, Tx, WriteSet, principal_key, stage_message, stage_new_principal, stage_run,
 };
 
 const FIXTURE_CHUNK: usize = 40;
@@ -21,17 +19,12 @@ const FIXTURE_ISOLATION: &str = "microVm";
 const FIXTURE_DISPOSITION: &str = "active";
 const FIXTURE_LEASE: &str = "lease";
 pub use crate::agent_records::{
-    StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
-    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
+    StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding, StoredModelPoolCapacitySample,
     StoredPoolHistoryRetention,
 };
 use crate::durable_engine::DurableEngine;
-use crate::engine::{
-    AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES,
-    RecordVersion,
-};
-use crate::sql::microvm::stage_session_insert;
+use crate::engine::{MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES};
 use crate::sql::model_account_pool::{capacity_sample_key, stage_binding_put};
 use crate::sql::open::durable_engine_path;
 use crate::sql::pool_history_retention::load_record;
@@ -111,16 +104,6 @@ impl BusFixture {
         Ok(sequences)
     }
 
-    pub fn delete_message(&self, id: &str) -> Result<()> {
-        self.durable.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            if let Some(record) = message_record_by_id(snapshot, id)? {
-                stage_message_delete(&mut writes, &record)?;
-            }
-            Ok((writes, ()))
-        })
-    }
-
     pub fn put_delivery(&self, row: StoredBusDeliveryRow) -> Result<()> {
         self.put_deliveries(vec![row])
     }
@@ -136,10 +119,6 @@ impl BusFixture {
             })?;
         }
         Ok(())
-    }
-
-    pub fn clock_floor(&self) -> Result<i64> {
-        Ok(load_clock(&self.durable.snapshot()?)?.1.last_seen_ms)
     }
 
     pub fn principals(&self) -> Result<Vec<StoredBusPrincipal>> {
@@ -204,58 +183,8 @@ impl BusFixture {
             .collect())
     }
 
-    pub fn put_artifacts(&self, artifacts: &[StoredAgentArtifact]) -> Result<()> {
-        self.durable.commit_optimistic(|_| {
-            let mut writes = WriteSet::new();
-            for artifact in artifacts {
-                writes.put_if(
-                    &AGENT_ARTIFACTS,
-                    &RecordKey::new().text(&artifact.id),
-                    RecordVersion::ABSENT,
-                    artifact,
-                )?;
-                writes.put_if(
-                    &AGENT_ARTIFACTS_BY_RUN,
-                    &run_key(&artifact.run_id).text(&artifact.id),
-                    RecordVersion::ABSENT,
-                    &artifact.id,
-                )?;
-            }
-            Ok((writes, ()))
-        })
-    }
-
-    pub fn clear_capacity_samples(&self) -> Result<()> {
-        self.durable.commit_optimistic(|_| {
-            let mut writes = WriteSet::new();
-            writes.delete_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new())?;
-            Ok((writes, ()))
-        })
-    }
-
     pub fn pool_history_retention(&self) -> Result<Option<StoredPoolHistoryRetention>> {
         Ok(load_record(&self.durable.snapshot()?)?.map(|record| record.value))
-    }
-
-    pub fn put_microvm_session(&self, session: &StoredMicroVmSession) -> Result<()> {
-        self.durable.commit_optimistic(|_| {
-            let mut writes = WriteSet::new();
-            stage_session_insert(&mut writes, session)?;
-            Ok((writes, ()))
-        })
-    }
-
-    pub fn retention_cursor(&self) -> Result<StoredBusRetentionCursor> {
-        Ok(load_cursor(&self.durable.snapshot()?)?.1)
-    }
-
-    pub fn put_retention_cursor(&self, cursor: &StoredBusRetentionCursor) -> Result<()> {
-        self.durable.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            let (version, _) = load_cursor(snapshot)?;
-            writes.put_if(&BUS_RETENTION_CURSOR, &RecordKey::new(), version, cursor)?;
-            Ok((writes, ()))
-        })
     }
 }
 

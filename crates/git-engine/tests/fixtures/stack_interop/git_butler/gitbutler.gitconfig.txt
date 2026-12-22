@@ -1,4 +1,0 @@
-gitbutler.project.targetref refs/remotes/origin/main
-gitbutler.project.targetcommitid cbd6781b1b1a5b9623d0986ce73f0649b4f018ac
-gitbutler.project.pushremote origin
-gitbutler.project.portedmeta true

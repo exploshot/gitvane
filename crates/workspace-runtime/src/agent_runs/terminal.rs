@@ -15,14 +15,6 @@ impl RunServices {
         transition: RunTransition,
         artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
     ) -> Result<AgentRun> {
-        #[cfg(feature = "test-support")]
-        if self
-            .terminal_transition_failures
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
-            .is_ok()
-        {
-            return Err(persistence());
-        }
         let run = match artifacts {
             Some((root, inputs)) => {
                 let now = now_ms()?.max(current.run.updated_at_ms);
@@ -164,14 +156,6 @@ impl RunServices {
         entry: &LiveRun,
         now: i64,
     ) -> Result<AgentRunRecord> {
-        #[cfg(feature = "test-support")]
-        if self
-            .terminal_settlement_failures
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| count.checked_sub(1))
-            .is_ok()
-        {
-            return Err(persistence());
-        }
         let stop = self.stop_terminal_guest(current, entry).await?;
         let invalid_cause = {
             let output = entry.output_slot.value.lock().await;
@@ -356,17 +340,6 @@ impl RunServices {
     }
 
     pub(super) fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        let targeted_failure = if let Some((run_id, enabled)) = &self.account_completion_failure_run
-        {
-            enabled.load(Ordering::Acquire) && lease.lease()?.run_id == *run_id
-        } else {
-            false
-        };
-        #[cfg(feature = "test-support")]
-        if self.account_completion_failure.load(Ordering::Acquire) || targeted_failure {
-            return Err(persistence());
-        }
         lease.complete()
     }
 
@@ -543,11 +516,7 @@ impl RunServices {
         }
     }
 
-    pub(super) async fn record_recovery_completion_error(
-        &self,
-        run_id: AgentRunId,
-        error: &Error,
-    ) -> bool {
+    async fn record_recovery_completion_error(&self, run_id: AgentRunId, error: &Error) -> bool {
         record_recovery_error_cause_once(&self.recovery_completion_errors, run_id, error).await
     }
 
@@ -559,15 +528,6 @@ impl RunServices {
         if self.record_recovery_completion_error(run_id, error).await {
             eprintln!("agent run recovery completion unavailable: {error}");
         }
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn record_recovery_completion_error_for_test(
-        &self,
-        run_id: AgentRunId,
-        error: &Error,
-    ) -> bool {
-        self.record_recovery_completion_error(run_id, error).await
     }
 
     pub(super) async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
@@ -697,10 +657,6 @@ impl RunServices {
         let services = self.clone();
         tokio::spawn(async move {
             if !services.idle_wakes.lock().await.insert(run_id) {
-                #[cfg(feature = "test-support")]
-                if let Some(duplicate) = &services.idle_wake_duplicate {
-                    duplicate.notify_one();
-                }
                 return;
             }
             let result = services.wait_for_idle_wake(&bus, run_id).await;
@@ -759,24 +715,12 @@ impl RunServices {
                             }
                         }
                     }
-                    #[cfg(feature = "test-support")]
-                    if let Some(gates) = &self.idle_wake_before_resume
-                        && let Some(gate) = gates.lock().await.take()
-                    {
-                        gate.reached.notify_one();
-                        gate.release.notified().await;
-                    }
                     self.store
                         .record_agent_run_inbox_wake(run_id, delivery_id, record.run.revision)
                         .await?;
                     match self.resume(run_id, record.run.revision).await {
                         Ok(_) => {
                             lease_conflicts = 0;
-                            #[cfg(feature = "test-support")]
-                            if let Some(gate) = &self.idle_wake_after_resume {
-                                gate.reached.notify_one();
-                                gate.release.notified().await;
-                            }
                             continue;
                         }
                         Err(Error::AgentRun {

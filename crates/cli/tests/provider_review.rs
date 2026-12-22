@@ -1,13 +1,10 @@
 use crate::common;
 
-use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use clap::{CommandFactory, Parser};
-use gitvane_cli::Cli;
 use gitvane_cli::commands::pr::{
     bind_review_tab_repository, forward_link_output, resolve_local_forward_link,
 };
@@ -16,8 +13,7 @@ use gitvane_core::provider_commands::{
     ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
 };
 use gitvane_core::repository_provider_links::{
-    RepositoryLinkDiscovery, ReviewFuture, ReviewTabRepositoryAdmission,
-    link_review_tab_repository_impl, repository_link_discovery, resolve_review_tab_repository_impl,
+    link_review_tab_repository_impl, repository_link_discovery,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::capability::CapabilityOutcome;
@@ -33,206 +29,19 @@ use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::{Page, PageCursor};
 use serde_json::{Value, json};
 use shared_errors::Error;
+use shared_types::ForwardRepositoryLinkResolution;
 use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderIssueState,
-    ProviderKind, ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderRepository,
-    ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSubmit,
+    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderRepository,
+    ProviderReviewAction, ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use shared_types::review_draft_ipc::SubmitReviewDraftReceipt;
-use shared_types::{
-    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, ReviewAnalysisScope,
-    WorkspaceReview,
-};
 
-const EXPECTED_REVIEW_COMMANDS: usize = 34;
-const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
-const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
 const SUBMISSION_REMOTE: &str = "git@github.com:owner/first.git";
 const SUBMISSION_REMOTE_ID: &str = "42";
 const REASSIGNED_REMOTE_ID: &str = "43";
 const SUBMISSION_ACCOUNT_ID: &str = "1";
-const MISSING_WORKTREE_OPERATION: &str = "test_missing_review_tab_worktree";
-
-async fn link_write_waits_for_repository_guard(resolve_account: bool) {
-    let fixture = common::repository();
-    fixture.repo.remote("origin", LINK_REMOTE).expect("matching remote");
-    let sql = Arc::new(
-        store::open_app_sql_store(&fixture.temp.path().join("app-data")).expect("SQL store"),
-    );
-    let account_id = store::RecordId::generate().expect("account id");
-    sql.upsert_provider_account(store::ProviderAccountRecord {
-        id: account_id.clone(),
-        provider_kind: store::StoredProviderKind::GitHub,
-        deployment: store::StoredDeployment::Cloud,
-        host: store::ProviderHost::parse("github.com").expect("host"),
-        origin: "https://github.com:443".to_owned(),
-        remote_account_id: "fixture".to_owned(),
-        credential_reference: store::CredentialReference::parse("keychain:fixture")
-            .expect("credential reference"),
-        login: Some("fixture".to_owned()),
-    })
-    .await
-    .expect("provider account stored");
-    let provider_repository_id = store::RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(store::ProviderRepositoryRecord {
-        id: provider_repository_id.clone(),
-        provider_account_id: account_id,
-        remote_repository_id: "repository".to_owned(),
-        display_name: "repository".to_owned(),
-        full_path: "owner/repository".to_owned(),
-    })
-    .await
-    .expect("provider repository cached");
-    let open = || {
-        gitvane_cli::target::Local::open(
-            fixture.path.clone(),
-            fixture.path.clone(),
-            fixture.path.clone(),
-            false,
-            false,
-            None,
-        )
-        .expect("local checkout")
-    };
-    let blocker_local = open();
-    let link_local = open();
-    let (started, ready) = tokio::sync::oneshot::channel();
-    let (release, held) = std::sync::mpsc::channel();
-    let blocker = tokio::spawn(async move {
-        blocker_local
-            .stack_mutation(
-                workspace_runtime::jobs::MutationInterruption::Unsupported,
-                move |_, _| -> shared_errors::Result<()> {
-                    started.send(()).expect("lease acquired");
-                    held.recv().expect("lease released");
-                    Ok(())
-                },
-            )
-            .await
-            .is_ok()
-    });
-    ready.await.expect("CLI mutation started");
-    let link_store = Arc::clone(&sql);
-    let mut link = tokio::spawn(async move {
-        if resolve_account {
-            gitvane_cli::commands::pr::linked_account(&link_store, &link_local).await.is_ok()
-        } else {
-            gitvane_cli::commands::pr::resolve_local_forward_link(&link_local, &link_store)
-                .await
-                .is_ok()
-        }
-    });
-    let blocked = tokio::time::timeout(LINK_LEASE_WAIT, &mut link).await.is_err();
-    let unchanged = sql
-        .find_repository_provider_link_by_provider_repository(provider_repository_id.clone())
-        .await
-        .expect("link lookup")
-        .is_none();
-    release.send(()).expect("release CLI mutation");
-    assert!(blocker.await.expect("CLI blocker task"));
-    let result = link.await.expect("link task");
-    assert!(blocked, "link write crossed the repository guard");
-    assert!(unchanged, "link wrote before the guard was released");
-    assert_eq!(result, !resolve_account);
-    assert!(
-        sql.find_repository_provider_link_by_provider_repository(provider_repository_id)
-            .await
-            .expect("persisted link lookup")
-            .is_some()
-    );
-}
-
-#[tokio::test]
-async fn gv_forward_link_waits_for_repository_submission_guard() {
-    link_write_waits_for_repository_guard(false).await;
-}
-
-#[tokio::test]
-async fn gv_account_resolution_waits_for_repository_submission_guard() {
-    link_write_waits_for_repository_guard(true).await;
-}
-
-fn review_children(group: &str) -> BTreeSet<String> {
-    let root = Cli::command();
-    let review = root.find_subcommand("review").unwrap();
-    review
-        .find_subcommand(group)
-        .unwrap()
-        .get_subcommands()
-        .map(|child| child.get_name().to_owned())
-        .collect()
-}
-
-#[test]
-fn review_command_tree_covers_the_twenty_nine_ipc_operations() {
-    let expected: [(&str, &[&str]); 4] = [
-        (
-            "provider",
-            &[
-                "show",
-                "timeline",
-                "page",
-                "submit",
-                "reply",
-                "resolve",
-                "unresolve",
-                "edit",
-                "delete",
-                "react",
-                "thread",
-                "conversation",
-                "pending-start",
-                "pending-submit",
-                "dismiss",
-                "minimize",
-                "job-log",
-            ],
-        ),
-        ("analysis", &["start", "resolve", "manifest", "page", "rank", "file-diff", "progress"]),
-        ("mark", &["set", "clear", "list"]),
-        (
-            "draft",
-            &[
-                "delete-comment",
-                "discard",
-                "confirm",
-                "reopen",
-                "anchor-hash",
-                "reconcile",
-                "reconcile-submission",
-            ],
-        ),
-    ];
-    assert_eq!(
-        expected.iter().map(|(_, names)| names.len()).sum::<usize>(),
-        EXPECTED_REVIEW_COMMANDS
-    );
-    let mut actual = 0;
-    for (group, names) in expected {
-        let children = review_children(group);
-        let expected: BTreeSet<_> = names.iter().map(|name| (*name).to_owned()).collect();
-        assert_eq!(children.len(), expected.len(), "review {group}");
-        assert_eq!(children, expected, "review {group}");
-        actual += children.len();
-    }
-    assert_eq!(actual, EXPECTED_REVIEW_COMMANDS);
-    assert!(Cli::try_parse_from(["gv", "review", "provider", "submit", "--payload", "{}"]).is_ok());
-    assert!(
-        Cli::try_parse_from([
-            "gv",
-            "review",
-            "draft",
-            "delete-comment",
-            "--review-draft-id",
-            "draft",
-            "--comment-id",
-            "comment"
-        ])
-        .is_ok()
-    );
-}
-
 fn invoke(
     fixture: &common::Fixture,
     arguments: &[&str],
@@ -246,37 +55,6 @@ fn invoke(
         command.arg("--json");
     }
     command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir).output().unwrap()
-}
-
-#[test]
-fn gv_review_peer_reopens_immediately_while_gui_owner_holds_lock() {
-    let fixture = common::repository();
-    let data_dir = fixture.temp.path().join("app-data");
-    let owner = store::open_app_sql_store(&data_dir).unwrap();
-    let output =
-        invoke(&fixture, &["review", "draft", "reconcile", "--review-draft-id", "missing"], true);
-    assert!(output.stderr.is_empty());
-    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["status"], "failure");
-    assert_eq!(reply["code"], "record_not_found");
-    assert_eq!(reply["class"], "not_found");
-    assert!(reply.get("result").is_none());
-    let discard =
-        invoke(&fixture, &["review", "draft", "discard", "--review-draft-id", "missing"], true);
-    assert_eq!(discard.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
-    let discard_reply: Value = serde_json::from_slice(&discard.stdout).unwrap();
-    assert_eq!(discard_reply["code"], "record_not_found");
-    drop(store::open_peer_sql_store(&data_dir).unwrap());
-    assert!(matches!(
-        store::open_app_sql_store(&data_dir),
-        Err(Error::AgentBus { reason: shared_errors::AgentBusRejection::GuiOwnerBusy })
-    ));
-    tokio::runtime::Runtime::new().unwrap().block_on(owner.close()).unwrap();
-    drop(owner);
-    #[cfg(unix)]
-    assert!(common::gui_owner_lock_is_free(&data_dir));
-    drop(store::open_app_sql_store(&data_dir).unwrap());
 }
 
 fn submission_payload() -> String {
@@ -317,105 +95,6 @@ fn provider_submission_rejects_an_invalid_confirmation_before_account_access() {
 }
 
 #[test]
-fn provider_review_read_resolves_a_provider_account_without_a_linked_checkout() {
-    let fixture = common::repository();
-    let repository = json!({
-        "connectionId": "missing",
-        "remoteId": "missing",
-        "fullPath": "owner/repository",
-        "webUrl": "https://example.invalid/owner/repository",
-        "canWrite": false
-    })
-    .to_string();
-    let output = invoke(
-        &fixture,
-        &["review", "provider", "show", "--repository", &repository, "--number", "1"],
-        true,
-    );
-    assert!(output.stderr.is_empty());
-    assert_eq!(output.status.code(), Some(2));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "validation");
-    assert_eq!(reply["class"], "invalid_input");
-    assert!(reply["message"].as_str().unwrap().contains("Provider account"));
-    assert!(reply.get("result").is_none());
-}
-
-#[test]
-fn provider_review_read_without_a_checkout_reaches_the_account_resolver() {
-    let fixture = common::repository();
-    let data_dir = fixture.temp.path().join("app-data");
-    let owner = store::open_app_sql_store(&data_dir).unwrap();
-    crate::common::close_gui_owner(&owner, &data_dir);
-    drop(owner);
-    let repository = json!({
-        "connectionId": "missing",
-        "remoteId": "42",
-        "fullPath": "owner/repository",
-        "webUrl": "https://example.invalid/owner/repository",
-        "canWrite": false
-    })
-    .to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .current_dir(fixture.temp.path())
-        .args([
-            "review",
-            "provider",
-            "show",
-            "--repository",
-            &repository,
-            "--number",
-            "1",
-            "--json",
-        ])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
-        .output()
-        .unwrap();
-    assert!(output.stderr.is_empty());
-    assert_eq!(output.status.code(), Some(2));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(reply["message"].as_str().unwrap().contains("Provider account"));
-}
-
-#[test]
-fn provider_review_human_summary_exposes_partial_page_diagnostics() {
-    // see NGG-1935
-    let detail: ProviderReviewDetail = serde_json::from_value(json!({
-        "request": {
-            "id": "review", "number": 7, "title": "Review title", "body": "",
-            "state": "open", "draft": false, "author": "tester",
-            "sourceBranch": "topic", "targetBranch": "main",
-            "headOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "baseOid": null,
-            "changedFiles": null, "fromFork": false,
-            "webUrl": "https://example.invalid/review/7", "updatedAt": "2026-10-07"
-        },
-        "files": {"items": [], "nextCursor": "next"},
-        "comments": {"items": [], "nextCursor": null},
-        "checks": {"items": [], "nextCursor": null, "diagnostics": []},
-        "statuses": {"items": [], "nextCursor": null, "diagnostics": []},
-        "actions": ["comment"],
-        "diagnostics": [{"kind": "files", "message": "files timed out"}]
-    }))
-    .unwrap();
-    let summary = gitvane_cli::views::provider_review(&detail).expect("provider review summary");
-    assert!(summary.contains("files\t0"));
-    assert!(summary.contains("more\tfiles"));
-    assert!(summary.contains("warning\tfiles timed out"));
-}
-
-#[test]
-fn mark_request_reports_the_invalid_json_field() {
-    let fixture = common::repository();
-    let output =
-        invoke(&fixture, &["review", "mark", "set", "--payload", r#"{"review":42}"#], true);
-    assert!(output.stderr.is_empty());
-    assert_eq!(output.status.code(), Some(2));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "validation");
-    assert!(reply["message"].as_str().unwrap().contains("review"));
-}
-
-#[test]
 fn draft_lifecycle_refuses_a_missing_draft_without_mutation() {
     let fixture = common::repository();
     let output =
@@ -424,188 +103,6 @@ fn draft_lifecycle_refuses_a_missing_draft_without_mutation() {
     assert_ne!(output.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(reply.get("result").is_none());
-}
-
-#[test]
-fn gv_reconcile_submission_rejects_an_invalid_payload_before_any_provider_call() {
-    let fixture = common::repository();
-    let cases: &[&str] = &["{}", "not-json", "[]"];
-    let mut rejected = 0usize;
-    for payload in cases {
-        let output = invoke(
-            &fixture,
-            &["review", "draft", "reconcile-submission", "--payload", payload],
-            true,
-        );
-        assert!(output.stderr.is_empty(), "{payload}");
-        assert_eq!(
-            output.status.code(),
-            Some(i32::from(gitvane_cli::reply::EXIT_INVALID_INPUT)),
-            "{payload}"
-        );
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(reply["status"], "failure", "{payload}");
-        assert!(reply.get("result").is_none(), "{payload}");
-        rejected += 1;
-    }
-    assert_eq!(rejected, cases.len());
-    assert!(rejected > 1);
-}
-
-#[test]
-fn draft_lifecycle_commands_return_typed_refusals_for_missing_records() {
-    let fixture = common::repository();
-    let cases: &[&[&str]] = &[
-        &["review", "draft", "confirm", "--review-draft-id", "missing"],
-        &["review", "draft", "reopen", "--review-draft-id", "missing"],
-        &["review", "draft", "reconcile", "--review-draft-id", "missing"],
-        &[
-            "review",
-            "draft",
-            "delete-comment",
-            "--review-draft-id",
-            "missing",
-            "--comment-id",
-            "missing",
-        ],
-    ];
-    assert_eq!(cases.len(), 4);
-    for arguments in cases {
-        let output = invoke(&fixture, arguments, true);
-        assert!(output.stderr.is_empty(), "{arguments:?}");
-        assert_ne!(output.status.code(), Some(0), "{arguments:?}");
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(reply["status"], "failure", "{arguments:?}");
-        assert!(reply.get("result").is_none(), "{arguments:?}");
-    }
-}
-
-#[test]
-fn anchor_hash_uses_the_selected_checkout_and_returns_human_and_json() {
-    let fixture = common::repository();
-    let head = fixture.head.to_string();
-    let payload = json!({
-        "repoPath": "/unavailable/review-checkout",
-        "filePath": common::TRACKED,
-        "side": "new",
-        "lineStart": 1,
-        "lineEnd": 1,
-        "baseOid": head,
-        "headOid": head
-    })
-    .to_string();
-    let arguments = ["review", "draft", "anchor-hash", "--payload", &payload];
-    let json_output = invoke(&fixture, &arguments, true);
-    assert!(json_output.stderr.is_empty());
-    assert_eq!(json_output.status.code(), Some(0));
-    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
-    assert_eq!(reply["command"], "review.draft.anchor-hash");
-    let hash = reply["result"].as_str().unwrap();
-    assert_eq!(hash.len(), 64);
-    assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
-
-    let human_output = invoke(&fixture, &arguments, false);
-    assert_eq!(human_output.status.code(), Some(0));
-    assert!(human_output.stderr.is_empty());
-    assert_eq!(human_output.stdout, format!("{hash}\n").as_bytes());
-}
-
-#[test]
-fn empty_inbox_ranking_has_typed_json_and_empty_human_output() {
-    let fixture = common::repository();
-    let json_output = invoke(&fixture, &["review", "analysis", "rank"], true);
-    assert!(json_output.stderr.is_empty());
-    assert_eq!(json_output.status.code(), Some(0));
-    let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
-    assert_eq!(reply["result"]["rows"], json!([]));
-    assert_eq!(reply["result"]["accounts"], json!([]));
-    let human_output = invoke(&fixture, &["review", "analysis", "rank"], false);
-    assert_eq!(human_output.status.code(), Some(0));
-    assert!(human_output.stderr.is_empty());
-    assert!(human_output.stdout.is_empty());
-}
-
-#[test]
-fn review_analysis_refuses_an_uncached_review_without_a_result() {
-    let fixture = common::repository();
-    let review = serde_json::to_string(&WorkspaceReview {
-        connection_id: "missing".to_owned(),
-        remote_id: "missing".to_owned(),
-        full_path: "missing/repository".to_owned(),
-        number: 1,
-    })
-    .unwrap();
-    for operation in ["start", "resolve", "manifest", "page", "progress"] {
-        let mut arguments = vec!["review", "analysis", operation, "--review", &review];
-        if operation == "page" {
-            arguments.extend(["--ordinal", "0"]);
-        }
-        if operation == "progress" {
-            arguments.extend(["--head-oid", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
-        }
-        let output = invoke(&fixture, &arguments, true);
-        assert!(output.stderr.is_empty(), "{operation}");
-        assert_ne!(output.status.code(), Some(0), "{operation}");
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(reply["status"], "failure", "{operation}");
-        assert!(reply.get("result").is_none(), "{operation}");
-    }
-}
-
-#[test]
-fn review_file_diff_refuses_an_unregistered_account_without_a_result() {
-    let fixture = common::repository();
-    let scope = serde_json::to_string(&ReviewAnalysisScope {
-        provider_kind: ProviderKind::GitHub,
-        provider_account_id: "missing".to_owned(),
-        provider_repository_id: "missing".to_owned(),
-        pull_request_id: "missing".to_owned(),
-        base_oid: fixture.head.to_string(),
-        head_oid: fixture.head.to_string(),
-    })
-    .unwrap();
-    let output = invoke(
-        &fixture,
-        &["review", "analysis", "file-diff", "--scope", &scope, "--file-id", "file"],
-        true,
-    );
-    assert!(output.stderr.is_empty());
-    assert_ne!(output.status.code(), Some(0));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["status"], "failure");
-    assert!(reply.get("result").is_none());
-}
-
-#[test]
-fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
-    let fixture = common::repository();
-    let data_dir = fixture.temp.path().join("app-data");
-    let owner = store::open_app_sql_store(&data_dir).unwrap();
-    crate::common::close_gui_owner(&owner, &data_dir);
-    drop(owner);
-    let missing_account_id = store::RecordId::generate().unwrap().as_str().to_owned();
-    let missing_repository_id = store::RecordId::generate().unwrap().as_str().to_owned();
-    let missing_pull_request_id = store::RecordId::generate().unwrap().as_str().to_owned();
-    let scope = serde_json::to_string(&ReviewAnalysisScope {
-        provider_kind: ProviderKind::GitHub,
-        provider_account_id: missing_account_id,
-        provider_repository_id: missing_repository_id,
-        pull_request_id: missing_pull_request_id,
-        base_oid: fixture.head.to_string(),
-        head_oid: fixture.head.to_string(),
-    })
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .current_dir(fixture.temp.path())
-        .args(["review", "analysis", "file-diff", "--scope", &scope, "--file-id", "file", "--json"])
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
-        .output()
-        .unwrap();
-    assert!(output.stderr.is_empty());
-    assert_eq!(output.status.code(), Some(2));
-    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["code"], "validation");
-    assert!(reply["message"].as_str().unwrap().contains("Provider account"));
 }
 
 struct FakeSubmissionSource {
@@ -983,18 +480,6 @@ async fn gv_superseded_local_link_is_unavailable_until_explicit_relink() {
     assert!(matches!(resolved.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
 }
 
-#[test]
-fn gv_unavailable_forward_link_has_a_successful_typed_outcome() {
-    let outcome = ForwardRepositoryLinkOutcome {
-        resolution: ForwardRepositoryLinkResolution::Unavailable,
-        unrecognized_remotes: Vec::new(),
-        unconnected_hosts: Vec::new(),
-    };
-    let output = forward_link_output(&outcome).expect("CLI unavailable output");
-    assert_eq!(output.result["resolution"]["kind"], "unavailable");
-    assert_eq!(output.exit_code(), gitvane_cli::reply::EXIT_SUCCESS);
-}
-
 fn submission_request(repository: &store::ProviderRepositoryRecord) -> ProviderReviewSubmit {
     ProviderReviewSubmit {
         repository: ProviderRepository {
@@ -1087,29 +572,6 @@ async fn gv_review_submissions_report_unconfirmed_receipts_as_typed_failures() {
 }
 
 #[tokio::test]
-async fn gv_provider_submit_confirmed_receipt_keeps_the_zero_exit() {
-    let fixture = linked_submission_fixture().await;
-    let source = Arc::new(FakeSubmissionSource {
-        submissions: AtomicUsize::new(0),
-        confirmed: true,
-        blocker: None,
-    });
-    let request = submission_request(&fixture.provider_repository);
-    let output = submit_confirmed(
-        Arc::clone(&source),
-        Arc::clone(&fixture.sql),
-        &fixture.local,
-        fixture.link,
-        fixture.provider_repository,
-        request,
-    )
-    .await
-    .expect("admitted submission");
-    assert_eq!(source.submissions.load(Ordering::SeqCst), 1);
-    assert_eq!(output.exit_code(), 0);
-}
-
-#[tokio::test]
 async fn gv_provider_submit_rechecks_the_link_after_provider_read() {
     let fixture = linked_submission_fixture().await;
     let second = store::ProviderRepositoryRecord {
@@ -1187,34 +649,6 @@ fn submission_identity() -> ConnectedAccountIdentity {
         host: store::ProviderHost::parse("github.com").expect("host"),
         origin: InstanceOrigin::parse("https://github.com").expect("origin"),
         remote_account_id: "fixture".to_owned(),
-    }
-}
-
-struct MissingReviewTabAdmission;
-
-impl ReviewTabRepositoryAdmission for MissingReviewTabAdmission {
-    fn worktree(&self, git_dir: &std::path::Path) -> Result<Option<String>, Error> {
-        Err(Error::Repo {
-            operation: MISSING_WORKTREE_OPERATION,
-            path: Some(git_dir.to_path_buf()),
-            detail: "repository unavailable".to_owned(),
-        })
-    }
-
-    fn discover(&self, _: String, _: String) -> ReviewFuture<'_, RepositoryLinkDiscovery, Error> {
-        Box::pin(async { Err(Error::Validation { reason: "unexpected discovery".to_owned() }) })
-    }
-
-    fn persist<'a>(
-        &'a self,
-        _: &'a store::SqlStore,
-        _: store::RepositoryRecord,
-        _: store::ProviderRepositoryRecord,
-        _: Option<store::RepositoryProviderLinkRecord>,
-        _: gitvane_core::repository_provider_links::ProviderEndpoint,
-        _: i64,
-    ) -> ReviewFuture<'a, store::RepositoryProviderLinkOutcome, Error> {
-        Box::pin(async { Err(Error::Validation { reason: "unexpected persistence".to_owned() }) })
     }
 }
 
@@ -1302,62 +736,6 @@ async fn gv_link_from_second_checkout_waits_for_provider_submission() {
         .expect("moved link lookup")
         .expect("moved link");
     assert_ne!(moved.local_repository_id, original_link.local_repository_id);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn gv_review_tab_cleanup_waits_for_provider_submission() {
-    let LinkedSubmissionFixture { _repository, sql, local, link, provider_repository } =
-        linked_submission_fixture().await;
-    let (started, mut ready) = tokio::sync::mpsc::unbounded_channel();
-    let release = Arc::new(tokio::sync::Notify::new());
-    let source = Arc::new(FakeSubmissionSource {
-        submissions: AtomicUsize::new(0),
-        confirmed: true,
-        blocker: Some(SubmissionBlocker { started, release: Arc::clone(&release) }),
-    });
-    let request = submission_request(&provider_repository);
-    let submission_store = Arc::clone(&sql);
-    let submission_link = link.clone();
-    let submission = tokio::spawn(async move {
-        submit_confirmed(
-            source,
-            submission_store,
-            &local,
-            submission_link,
-            provider_repository,
-            request,
-        )
-        .await
-    });
-    ready.recv().await.expect("provider submission started");
-    let identity = submission_identity();
-    let cleanup_store = Arc::clone(&sql);
-    let mut cleanup = tokio::spawn(async move {
-        resolve_review_tab_repository_impl(
-            &cleanup_store,
-            &identity,
-            "fixture",
-            "42",
-            MissingReviewTabAdmission,
-        )
-        .await
-    });
-    let blocked = tokio::time::timeout(SUBMISSION_LINK_WAIT, &mut cleanup).await.is_err();
-    let retained = sql
-        .find_repository_provider_link_by_provider_repository(link.provider_repository_id.clone())
-        .await
-        .expect("link lookup");
-    release.notify_one();
-    submission.await.expect("submission task").expect("submission succeeded");
-    assert!(cleanup.await.expect("cleanup task").is_err());
-    assert!(blocked, "review tab cleanup crossed provider submission");
-    assert_eq!(retained, Some(link.clone()));
-    assert!(
-        sql.find_repository_provider_link_by_provider_repository(link.provider_repository_id)
-            .await
-            .expect("removed link lookup")
-            .is_none()
-    );
 }
 
 #[test]

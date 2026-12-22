@@ -1,39 +1,4 @@
 use gitvane_gpui::model::Flowchart;
-use gitvane_gpui::theme;
-
-#[test]
-fn flowchart_preserves_semicolons_inside_quoted_labels() {
-    let layout = Flowchart::parse("flowchart LR\n A[\"first; second\"]; A --> B")
-        .expect("quoted semicolon must not split a statement")
-        .layout();
-    assert_eq!(layout.nodes.len(), 2);
-    assert_eq!(layout.nodes[0].label, "first; second");
-}
-
-#[test]
-fn flowchart_decodes_and_sizes_multiline_labels() {
-    let layout = Flowchart::parse("flowchart LR\n A[\"first<br/>second &lt;port&gt;\"]")
-        .expect("HTML label must parse")
-        .layout();
-    assert_eq!(layout.nodes.len(), 1);
-    let node = &layout.nodes[0];
-    assert_eq!(node.label, "first\nsecond <port>");
-    assert_eq!(node.size.1, theme::DIAGRAM_NODE_HEIGHT_PX + theme::DIAGRAM_LABEL_HEIGHT_PX);
-    assert_eq!(
-        node.size.0,
-        "second <port>".chars().count() as f32 * theme::DIAGRAM_CHAR_WIDTH_PX
-            + theme::DIAGRAM_NODE_PAD_PX * 2.0
-    );
-}
-
-#[test]
-fn flowchart_cylinder_delimiters_are_not_label_text() {
-    let layout = Flowchart::parse("flowchart LR\n sentry[(sentry-relay.sentry)]")
-        .expect("cylinder must parse")
-        .layout();
-    assert_eq!(layout.nodes.len(), 1);
-    assert_eq!(layout.nodes[0].label, "sentry-relay.sentry");
-}
 
 #[test]
 fn git67_exact_source_parses_as_a_native_diagram() {

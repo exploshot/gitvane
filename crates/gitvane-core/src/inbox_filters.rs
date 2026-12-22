@@ -2,7 +2,7 @@ use providers::contract::time::Clock;
 use shared_errors::Error;
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{
-    PrInboxLastUsedFilter, SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
+    SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
     SavedPrInboxFilterRejectionDto,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason};
@@ -87,42 +87,4 @@ pub async fn delete_saved_pr_inbox_filter_impl(
     filter_id: String,
 ) -> Result<(), Error> {
     store.delete_saved_pr_inbox_filter(store::RecordId::parse(&filter_id)?).await
-}
-
-pub async fn get_pr_inbox_last_used_filter_impl(
-    store: &store::SqlStore,
-) -> Result<Option<PrInboxLastUsedFilter>, Error> {
-    let Some(record) = store.get_pr_inbox_last_used_filter().await? else {
-        return Ok(None);
-    };
-    Ok(Some(PrInboxLastUsedFilter {
-        bucket: record.bucket.into(),
-        filter: record.filter,
-        saved_filter_id: record.saved_filter_id.map(|id| id.as_str().to_string()),
-        updated_at: record.updated_at,
-    }))
-}
-
-pub async fn set_pr_inbox_last_used_filter_impl(
-    store: &store::SqlStore,
-    last_used: PrInboxLastUsedFilter,
-    clock: &dyn Clock,
-) -> Result<PrInboxLastUsedFilter, Error> {
-    if let Some(query) = &last_used.filter.query {
-        validated_query(query)?;
-    }
-    let saved_filter_id = match &last_used.saved_filter_id {
-        Some(raw) => Some(store::RecordId::parse(raw)?),
-        None => None,
-    };
-    let updated_at = clock.unix_seconds()?;
-    store
-        .set_pr_inbox_last_used_filter(store::PrInboxLastUsedFilterRecord {
-            bucket: last_used.bucket.into(),
-            filter: last_used.filter.clone(),
-            saved_filter_id,
-            updated_at,
-        })
-        .await?;
-    Ok(PrInboxLastUsedFilter { updated_at, ..last_used })
 }

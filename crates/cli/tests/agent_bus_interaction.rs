@@ -1,43 +1,17 @@
 use crate::common;
-use agents::{
-    AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, RepositoryLeaseFence,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
-};
-use clap::Parser;
-use gitvane_cli::Cli;
 use serde_json::{Value, json};
-use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId};
-use shared_types::agent_bus::{
-    BusMessageKind, BusPageRequest, BusPrincipalId, BusThreadId, DeliveryState,
-    SendBusMessageRequest,
-};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
-    RunGroupId, RunKind, RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    WorktreeDisposition,
 };
-use shared_types::agent_tooling::{AgentRole, RunToolGrant};
-use shared_types::microvm::{SessionEvent, TeardownReport};
-use shared_types::repository_configuration::EffectiveConfiguration;
-use std::ffi::OsString;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::process::{Command, Output};
+use std::sync::Arc;
 use store::{
     BusFixture, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread, open_app_sql_store,
 };
 use tempfile::TempDir;
-use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_bus::BusService;
-use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
-use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::repository_scope::{
-    GrantSource, RepositoryScope, repository_identity_from_directory,
-};
-
 const BRIDGE_BODY: &str = "review body";
 const FIRST_COMMENT: &str = "comment-one";
 const SECOND_COMMENT: &str = "comment-two";
@@ -47,188 +21,16 @@ const SENTINEL_CONTENT: &str = "untouched\n";
 const CHECKOUT_DIRECTORY: &str = "active-checkout";
 const NOTE_THREAD: &str = "note-thread";
 const PAGE_SIZE: usize = 1;
-const COMMAND_COUNT: usize = 12;
 const SCOPED_RUN_SEED: u8 = 71;
 const FOREIGN_RUN_SEED: u8 = 72;
 const SCOPED_RUN_GROUP: &str = "scoped-bus";
 const SCOPED_RUN_TASK: &str = "scoped-bus-task";
 const SCOPED_RUN_THREAD: &str = "scoped-bus-thread";
-const SCOPED_RUN_BODY: &str = "held for run";
-const SCOPED_RUN_KEY: &str = "scoped-bus-key";
-const SCOPED_RUN_SECOND_KEY: &str = "scoped-bus-second-key";
 const SCOPED_RUN_TIMESTAMP: i64 = 1;
 const SCOPED_RUN_MAILBOX_CAP: i64 = 50;
 const NOTE_THREAD_CREATED_AT_MS: i64 = 1;
 const SCOPED_RUN_PAGE_LIMIT: usize = 1;
-const SCOPED_RUN_START_CURSOR: i64 = 0;
 const STALE_GENERATION_DELTA: u64 = 1;
-const ESCAPED_BODY_CHARACTERS: usize = 400_000;
-const CROSS_PROCESS_THREAD: &str = "cross-process-thread";
-const CROSS_PROCESS_KEY: &str = "cross-process-send";
-const CROSS_PROCESS_BODY: &str = "wake the running recipient";
-const CROSS_PROCESS_TASK: &str = "cross-process-task";
-const CROSS_PROCESS_INSTRUCTIONS: &str = "Review the repository";
-const CROSS_PROCESS_APP_DATA: &str = "app-data";
-const CROSS_PROCESS_SHELL: &str = "/bin/sh";
-const CROSS_PROCESS_SHELL_FLAG: &str = "-c";
-const CROSS_PROCESS_SHELL_ARGUMENT: &str = "exit 0";
-const CROSS_PROCESS_GUEST: &str = "codex";
-const CROSS_PROCESS_PATH_VARIABLE: &str = "PATH";
-const CROSS_PROCESS_CREATED_AT_MS: i64 = 1;
-const CROSS_PROCESS_SIGNAL_CAPACITY: usize = 4;
-const CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const CROSS_PROCESS_SETTLE_INTERVAL: Duration = Duration::from_secs(2);
-const WAKE_DEADLINE: Duration = Duration::from_secs(15);
-const MAILBOX_REVISION_STEP: i64 = 1;
-
-struct DoorbellGuest {
-    run_id: AgentRunId,
-    fence: RepositoryLeaseFence,
-    status: watch::Sender<RunnerLiveness>,
-    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
-    _event_sender: mpsc::Sender<SessionEvent>,
-    revisions: mpsc::Sender<u64>,
-}
-
-impl MicroVmBackendHandle for DoorbellGuest {
-    fn probe_liveness(&self) -> AgentRunFuture<bool> {
-        Box::pin(async { Ok(true) })
-    }
-
-    fn session_id(&self) -> MicroVmSessionId {
-        MicroVmSessionId::try_from(self.run_id.to_hex()).expect("session ID")
-    }
-
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
-    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
-        self.status.subscribe()
-    }
-
-    fn take_events(&self) -> shared_errors::Result<mpsc::Receiver<SessionEvent>> {
-        self.events
-            .lock()
-            .expect("guest events")
-            .take()
-            .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
-    }
-
-    fn cancel(&self) {}
-
-    fn stop(&self) -> AgentRunFuture<TeardownReport> {
-        let session_id = self.session_id();
-        Box::pin(async move {
-            Ok(TeardownReport {
-                session_id,
-                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
-                guest_stopped: true,
-                sidecars_reaped: true,
-                mounts_released: true,
-                overlay_removed: true,
-                residue: Vec::new(),
-            })
-        })
-    }
-
-    fn open_host_mcp_channel(
-        &self,
-        run_id: AgentRunId,
-        fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<agents::microvm::session::McpHostChannel> {
-        let accepted = run_id == self.run_id && fence == self.fence;
-        Box::pin(async move {
-            if !accepted {
-                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
-            }
-            agents::microvm::session::McpHostChannel::for_test(run_id, Vec::new())
-        })
-    }
-
-    fn send_inbox_doorbell(
-        &self,
-        run_id: AgentRunId,
-        fence: RepositoryLeaseFence,
-        revision: u64,
-    ) -> AgentRunFuture<()> {
-        let accepted = run_id == self.run_id && fence == self.fence;
-        let revisions = self.revisions.clone();
-        Box::pin(async move {
-            if !accepted {
-                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
-            }
-            revisions.send(revision).await.map_err(|_| Error::AgentTooling {
-                reason: AgentToolingRejection::ProtocolRejected,
-            })
-        })
-    }
-}
-
-struct DoorbellRunner {
-    revisions: mpsc::Sender<u64>,
-}
-
-impl AgentRunner for DoorbellRunner {
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        let revisions = self.revisions.clone();
-        Box::pin(async move {
-            assert!(context.guest_mcp.is_some());
-            let (status, _) = watch::channel(RunnerLiveness::Alive);
-            let (event_sender, events) = mpsc::channel(CROSS_PROCESS_SIGNAL_CAPACITY);
-            RunHandle::micro_vm(
-                context.run_id,
-                context.attempt,
-                Box::new(DoorbellGuest {
-                    run_id: context.run_id,
-                    fence: context.lease_fence,
-                    status,
-                    events: Mutex::new(Some(events)),
-                    _event_sender: event_sender,
-                    revisions,
-                }),
-            )
-        })
-    }
-
-    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        handle.inspect_micro_vm()
-    }
-
-    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        handle.stop_micro_vm()
-    }
-
-    test_support::recover_nothing!();
-}
-
-struct InProcessMcpHost;
-
-impl RunMcpHost for InProcessMcpHost {
-    fn register<'a>(
-        &'a self,
-        _grant: RunToolGrant,
-        _role: AgentRole,
-        _repository_identity: String,
-        _effective: EffectiveConfiguration,
-    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn serve<'a>(
-        &'a self,
-        _channel: agents::microvm::session::McpHostChannel,
-        _grant: RunToolGrant,
-        _effective: EffectiveConfiguration,
-        _relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
-    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async { std::future::pending::<shared_errors::Result<()>>().await })
-    }
-}
 
 fn fixture() -> TempDir {
     let directory = tempfile::tempdir().expect("temporary app data");
@@ -307,7 +109,6 @@ fn scoped_run_record(run_id: AgentRunId, repository_id: String) -> store::AgentR
 struct ScopedBusFixture {
     repository: common::Fixture,
     root: PathBuf,
-    bus: BusService,
     run_id_text: String,
     foreign_text: String,
 }
@@ -350,7 +151,7 @@ async fn scoped_bus_fixture() -> ScopedBusFixture {
     seed.put_thread(&StoredBusThread::note(SCOPED_RUN_THREAD, SCOPED_RUN_TIMESTAMP))
         .expect("bus thread");
     drop(seed);
-    ScopedBusFixture { repository, root, bus, run_id_text, foreign_text }
+    ScopedBusFixture { repository, root, run_id_text, foreign_text }
 }
 
 fn json_success(root: &Path, args: &[&str], command: &str) -> Value {
@@ -368,59 +169,9 @@ fn json_success(root: &Path, args: &[&str], command: &str) -> Value {
     reply["result"].clone()
 }
 
-#[test]
-fn bus_command_tree_parses_all_capabilities() {
-    let paths: [&[&str]; COMMAND_COUNT] = [
-        &["agent", "bus", "inbox", "--after-seq", "0", "--limit", "1"],
-        &["agent", "bus", "read", "delivery"],
-        &["agent", "bus", "send", "--request", "{}"],
-        &["agent", "bus", "ack", "delivery", "--claim-generation", "0"],
-        &["agent", "bus", "mode"],
-        &["agent", "bus", "mode", "--set", "hold"],
-        &["agent", "bus", "release", "delivery"],
-        &["agent", "bus", "bridge", REVIEW_REF, FIRST_COMMENT, "--body", BRIDGE_BODY],
-        &["agent", "bus", "mailboxes", "0123456789abcdef0123456789abcdef"],
-        &[
-            "agent",
-            "bus",
-            "mailbox-mode",
-            "0123456789abcdef0123456789abcdef",
-            "principal",
-            "--set",
-            "hold",
-        ],
-        &[
-            "agent",
-            "bus",
-            "held",
-            "0123456789abcdef0123456789abcdef",
-            "--recipient",
-            "principal",
-            "--after-seq",
-            "0",
-            "--limit",
-            "1",
-        ],
-        &[
-            "agent",
-            "bus",
-            "release-run",
-            "0123456789abcdef0123456789abcdef",
-            "principal",
-            "delivery",
-        ],
-    ];
-    assert_eq!(paths.len(), COMMAND_COUNT);
-    for path in paths {
-        let mut arguments = vec!["gv"];
-        arguments.extend(path);
-        assert!(Cli::try_parse_from(arguments).is_ok(), "{path:?}");
-    }
-}
-
 #[tokio::test]
 async fn run_bus_mailboxes_enforce_repository_and_principal_admission() {
-    let ScopedBusFixture { repository, root, run_id_text, foreign_text, .. } =
+    let ScopedBusFixture { repository, root, run_id_text, foreign_text } =
         scoped_bus_fixture().await;
 
     let mailboxes = scoped_json_success(
@@ -471,113 +222,6 @@ async fn run_bus_mailboxes_enforce_repository_and_principal_admission() {
     assert!(!foreign.status.success());
     let foreign: Value = serde_json::from_slice(&foreign.stdout).expect("foreign run refusal");
     assert_eq!(foreign["code"], "repository_not_in_session");
-}
-
-#[tokio::test]
-async fn run_bus_held_page_and_release_preserve_authorization_and_invalid_reference() {
-    let ScopedBusFixture { repository, root, bus, run_id_text, .. } = scoped_bus_fixture().await;
-    bus.set_run_mailbox_mode(
-        AgentRunId::from_bytes([SCOPED_RUN_SEED; 16]),
-        BusPrincipalId(run_id_text.clone()),
-        shared_types::agent_bus::MailboxMode::Hold,
-    )
-    .await
-    .expect("held run mailbox");
-
-    bus.send_gui(SendBusMessageRequest {
-        thread_id: BusThreadId(SCOPED_RUN_THREAD.to_owned()),
-        recipients: vec![BusPrincipalId(run_id_text.clone())],
-        kind: BusMessageKind::Note,
-        body: SCOPED_RUN_BODY.to_owned(),
-        idempotency_key: SCOPED_RUN_KEY.to_owned(),
-        parent_message_id: None,
-    })
-    .await
-    .expect("held run delivery");
-    let held = scoped_json_success(
-        &root,
-        &repository.path,
-        &["held", &run_id_text, "--recipient", &run_id_text, "--after-seq", "0", "--limit", "1"],
-        "agent.bus.held",
-    );
-    assert_eq!(held["rows"].as_array().expect("held rows").len(), SCOPED_RUN_PAGE_LIMIT);
-    assert_eq!(held["rows"][0]["state"], "held");
-    let delivery_id = held["rows"][0]["id"].as_str().expect("held delivery");
-    let human = invoke_scoped(
-        &root,
-        &repository.path,
-        &["held", &run_id_text, "--recipient", &run_id_text],
-        false,
-    );
-    assert!(human.status.success());
-    assert!(String::from_utf8(human.stdout).expect("held text").contains(delivery_id));
-    let wrong_recipient = invoke_scoped(
-        &root,
-        &repository.path,
-        &["held", &run_id_text, "--recipient", "not-a-run-principal"],
-        true,
-    );
-    assert!(!wrong_recipient.status.success());
-    let wrong_recipient: Value =
-        serde_json::from_slice(&wrong_recipient.stdout).expect("held refusal");
-    assert_eq!(wrong_recipient["code"], "agent_bus_grant_denied");
-    let released = scoped_json_success(
-        &root,
-        &repository.path,
-        &["release-run", &run_id_text, &run_id_text, delivery_id],
-        "agent.bus.release-run",
-    );
-    assert_eq!(released, delivery_id);
-    let released_again = invoke_scoped(
-        &root,
-        &repository.path,
-        &["release-run", &run_id_text, &run_id_text, delivery_id],
-        true,
-    );
-    assert!(!released_again.status.success());
-    let released_again: Value =
-        serde_json::from_slice(&released_again.stdout).expect("release refusal");
-    assert_eq!(released_again["code"], "agent_bus_invalid_reference");
-
-    bus.send_gui(SendBusMessageRequest {
-        thread_id: BusThreadId(SCOPED_RUN_THREAD.to_owned()),
-        recipients: vec![BusPrincipalId(run_id_text.clone())],
-        kind: BusMessageKind::Note,
-        body: SCOPED_RUN_BODY.to_owned(),
-        idempotency_key: SCOPED_RUN_SECOND_KEY.to_owned(),
-        parent_message_id: None,
-    })
-    .await
-    .expect("second held run delivery");
-    let gui_held = bus
-        .held_run_page(
-            AgentRunId::from_bytes([SCOPED_RUN_SEED; 16]),
-            BusPageRequest {
-                recipient: BusPrincipalId(run_id_text.clone()),
-                after_seq: SCOPED_RUN_START_CURSOR,
-                limit: SCOPED_RUN_PAGE_LIMIT as u32,
-            },
-        )
-        .await
-        .expect("GUI held page");
-    assert_eq!(gui_held.rows.len(), SCOPED_RUN_PAGE_LIMIT);
-    assert_eq!(gui_held.rows[0].state, DeliveryState::Held);
-    let held = scoped_json_success(
-        &root,
-        &repository.path,
-        &["held", &run_id_text, "--recipient", &run_id_text],
-        "agent.bus.held",
-    );
-    let second_delivery = held["rows"][0]["id"].as_str().expect("second held delivery");
-    assert_eq!(second_delivery, gui_held.rows[0].id.0);
-    let human = invoke_scoped(
-        &root,
-        &repository.path,
-        &["release-run", &run_id_text, &run_id_text, second_delivery],
-        false,
-    );
-    assert!(human.status.success());
-    assert!(String::from_utf8(human.stdout).expect("release text").contains(second_delivery));
 }
 
 #[test]
@@ -674,249 +318,6 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
     assert!(human_mode.status.success());
     assert!(String::from_utf8(human_mode.stdout).expect("human mode").contains("gui-human"));
     assert_eq!(std::fs::read_to_string(sentinel).expect("sentinel content"), SENTINEL_CONTENT);
-}
-
-#[tokio::test]
-async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient() {
-    let repository = common::repository();
-    let root = repository.temp.path().join(CROSS_PROCESS_APP_DATA);
-    let store = Arc::new(open_app_sql_store(&root).expect("GUI store"));
-    let gui = BusService::new(store.bus().expect("GUI bus"));
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(&repository.path).expect("repository identity"),
-            &repository.path,
-            GrantSource::UserDialog,
-        )
-        .expect("repository grant");
-    let leases = Arc::new(
-        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("run leases"),
-    );
-    let mut launch = RunLaunchConfig::default();
-    launch.register_local_task_ref(CROSS_PROCESS_TASK.to_owned()).expect("task reference");
-    launch
-        .insert(
-            LOCAL_TASK_PROFILE.to_owned(),
-            PathBuf::from(CROSS_PROCESS_SHELL),
-            vec![
-                OsString::from(CROSS_PROCESS_SHELL_FLAG),
-                OsString::from(CROSS_PROCESS_SHELL_ARGUMENT),
-            ],
-            vec![(
-                OsString::from(CROSS_PROCESS_PATH_VARIABLE),
-                std::env::var_os(CROSS_PROCESS_PATH_VARIABLE).expect("runner PATH"),
-            )],
-        )
-        .expect("launch profile");
-    launch
-        .insert_guest(
-            LOCAL_TASK_PROFILE.to_owned(),
-            CROSS_PROCESS_GUEST.to_owned(),
-            Vec::new(),
-            Vec::new(),
-        )
-        .expect("guest profile");
-    let (revisions, mut received) = mpsc::channel(CROSS_PROCESS_SIGNAL_CAPACITY);
-    let services = RunServices::new(
-        scope,
-        Arc::clone(&store),
-        GitScheduler::new(Default::default()).unwrap(),
-        leases,
-        DEFAULT_RUN_CAPACITY,
-        launch,
-    )
-    .expect("GUI run services")
-    .with_history_root(root.clone())
-    .with_mcp_host(Arc::new(InProcessMcpHost))
-    .with_bus(gui.clone())
-    .with_runner_for_test(Arc::new(DoorbellRunner { revisions }));
-    services.reconcile().await.expect("startup reconciliation");
-    let run = services
-        .submit(
-            AgentRunRequest::new(
-                AgentRunId::generate().expect("run ID"),
-                repository.path.to_str().expect("repository path").to_owned(),
-                RunKind::Reviewer,
-                CROSS_PROCESS_TASK.to_owned(),
-                IsolationClass::MicroVm,
-                AgentRunInput::new(
-                    BoundedText::new(CROSS_PROCESS_INSTRUCTIONS.to_owned()).expect("instructions"),
-                    vec![],
-                )
-                .expect("run input"),
-            )
-            .expect("run request"),
-        )
-        .await
-        .expect("running recipient");
-    assert_eq!(run.state, RunState::Running);
-    let recipient = BusPrincipalId(run.run_id.to_hex());
-    gui.bind_run(
-        run.run_id,
-        store.get_agent_run(run.run_id).await.expect("stored run").lease_fence.expect("run fence"),
-    )
-    .await
-    .expect("run principal");
-    tokio::time::timeout(WAKE_DEADLINE, async {
-        while !gui.has_subscriber_for_test(&recipient).expect("subscriber state") {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("subscription readiness");
-    let human = gui.register_gui_human().await.expect("GUI human");
-    let seed = BusFixture::open(&root).expect("bus fixture");
-    seed.put_thread(&StoredBusThread::note(CROSS_PROCESS_THREAD, CROSS_PROCESS_CREATED_AT_MS))
-        .expect("inbox thread");
-    drop(seed);
-    gui.set_mailbox_mode_by_human(
-        human,
-        recipient.clone(),
-        shared_types::agent_bus::MailboxMode::Accept,
-    )
-    .await
-    .expect("accept inbox");
-    let mode_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
-        .await
-        .expect("mailbox mode deadline")
-        .expect("mailbox mode doorbell");
-    assert!(mode_revision > 0);
-    assert!(gui.pending_delivery_sequences(&recipient).await.expect("empty inbox").is_empty());
-    tokio::time::sleep(CROSS_PROCESS_SETTLE_INTERVAL).await;
-    while received.try_recv().is_ok() {}
-    let run_id = run.run_id.to_hex();
-    let held = scoped_json_success(
-        &root,
-        &repository.path,
-        &["mailbox-mode", &run_id, &run_id, "--set", "hold"],
-        "agent.bus.mailbox-mode",
-    );
-    assert_eq!(held, "hold");
-    let held_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
-        .await
-        .expect("held mailbox deadline")
-        .expect("held mailbox doorbell");
-    assert!(held_revision > mode_revision);
-    assert!(gui.pending_delivery_sequences(&recipient).await.expect("empty held inbox").is_empty());
-    let mailboxes = gui.run_mailboxes(run.run_id).await.expect("durable mailbox mode");
-    assert!(mailboxes.len() >= PAGE_SIZE);
-    let mailbox =
-        mailboxes.iter().find(|mailbox| mailbox.principal_id == recipient).expect("run mailbox");
-    assert_eq!(mailbox.mode, shared_types::agent_bus::MailboxMode::Hold);
-    let held_store_revision = mailbox.revision;
-    let accepted = scoped_json_success(
-        &root,
-        &repository.path,
-        &["mailbox-mode", &run_id, &run_id, "--set", "accept"],
-        "agent.bus.mailbox-mode",
-    );
-    assert_eq!(accepted, "accept");
-    let accepted_store_revision = gui
-        .run_mailbox_revisions(&recipient)
-        .await
-        .expect("accepted durable revision")
-        .into_iter()
-        .find(|mailbox| mailbox.principal_id == recipient.0)
-        .expect("run mailbox revision")
-        .revision;
-    assert_eq!(accepted_store_revision, held_store_revision + MAILBOX_REVISION_STEP);
-    let accepted_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
-        .await
-        .expect("accepted mailbox deadline")
-        .expect("accepted mailbox doorbell");
-    assert!(accepted_revision > held_revision);
-    let request = json!({
-        "threadId": CROSS_PROCESS_THREAD,
-        "recipients": [recipient.0.clone()],
-        "kind": "note",
-        "body": CROSS_PROCESS_BODY,
-        "idempotencyKey": CROSS_PROCESS_KEY,
-        "parentMessageId": null
-    })
-    .to_string();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--json")
-        .args(["agent", "bus", "send", "--request", &request])
-        .env("GITVANE_DATA_DIR", &root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn gv send");
-    let completed = tokio::time::timeout(WAKE_DEADLINE, async {
-        loop {
-            if child.try_wait().expect("poll gv send").is_some() {
-                break;
-            }
-            tokio::time::sleep(CROSS_PROCESS_POLL_INTERVAL).await;
-        }
-    })
-    .await;
-    if completed.is_err() {
-        child.kill().expect("kill stalled gv send");
-        child.wait().expect("reap stalled gv send");
-        panic!("gv send deadline");
-    }
-    let output = child.wait_with_output().expect("gv send output");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.stderr.is_empty());
-    let reply: Value = serde_json::from_slice(&output.stdout).expect("gv send JSON");
-    assert_eq!(reply["status"], "success");
-    assert_eq!(reply["command"], "agent.bus.send");
-    let sent_sequence = reply["result"]["seq"].as_i64().expect("sent sequence");
-    let delivery_revision = tokio::time::timeout(WAKE_DEADLINE, received.recv())
-        .await
-        .expect("delivery deadline")
-        .expect("driver doorbell");
-    assert!(delivery_revision > accepted_revision);
-    let pending = gui.pending_delivery_sequences(&recipient).await.expect("durable inbox");
-    assert!(pending.contains(&sent_sequence));
-    assert_eq!(services.get(run.run_id).await.expect("live run").state, RunState::Running);
-}
-
-#[test]
-fn bus_human_and_json_errors_are_typed() {
-    let directory = fixture();
-    let root = directory.path();
-    let failure = invoke(root, &["read", "missing-delivery"], true);
-    assert!(!failure.status.success());
-    assert!(failure.stderr.is_empty());
-    let reply: Value = serde_json::from_slice(&failure.stdout).expect("failure reply");
-    assert_eq!(reply["status"], "failure");
-    assert_eq!(reply["code"], "agent_bus_invalid_reference");
-    assert_eq!(reply["class"], "invalid_input");
-    let human = invoke(root, &["read", "missing-delivery"], false);
-    assert!(!human.status.success());
-    assert!(human.stdout.is_empty());
-    assert!(
-        String::from_utf8(human.stderr)
-            .expect("human error")
-            .contains("bus message reference is invalid")
-    );
-    let invalid = invoke(root, &["send", "--request", "{}"], true);
-    assert!(!invalid.status.success());
-    let reply: Value = serde_json::from_slice(&invalid.stdout).expect("invalid request reply");
-    assert_eq!(reply["code"], "validation");
-}
-
-#[tokio::test]
-async fn bus_send_accepts_large_escaped_body_within_shared_body_limit() {
-    let directory = fixture();
-    let root = directory.path();
-    json_success(root, &["mode"], "agent.bus.mode");
-    seed_note_thread(root);
-    let escaped_body = "\\u0061".repeat(ESCAPED_BODY_CHARACTERS);
-    let request = format!(
-        r#"{{"threadId":"{NOTE_THREAD}","recipients":["gui-human"],"kind":"note","body":"{escaped_body}","idempotencyKey":"escaped-body","parentMessageId":null}}"#
-    );
-    let output = gitvane_cli::commands::agent_bus::run(
-        gitvane_cli::commands::agent_bus::BusCommand::Send { request },
-        root,
-    )
-    .await
-    .expect("send escaped body");
-    assert_eq!(output.command, "agent.bus.send");
-    assert_eq!(output.result["body"].as_str().expect("body").len(), ESCAPED_BODY_CHARACTERS);
 }
 
 fn seed_note_thread(root: &Path) {

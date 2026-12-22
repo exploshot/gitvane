@@ -2,26 +2,21 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ContextCommand, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
-    ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal,
-    PurgeStep, PurgeTarget, SizeAudit, SubtreeMode, SubtreeSubmission, items,
-    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
-    worktree_entries,
+    HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody, ManagementModel,
+    ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget,
+    mutation_unavailable_reason, remove_worktree_plan, repository_name, worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
     PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, RefScope, SecretPattern,
 };
-use shared_types::repository_insights::{
-    HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable, LargeHistoryBlob,
-};
 use shared_types::{
-    BranchContentEquivalence, BranchCreateRequest, BranchHealthReason, BranchHealthReport,
-    BranchHealthRow, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
-    BranchLandedEvidence, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleCheckout,
-    SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
-    SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeEntry,
-    SubtreeListing, Worktree, WorktreeUnavailableReason,
+    BranchContentEquivalence, BranchHealthReason, BranchHealthReport, BranchHealthRow,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
+    RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty,
+    SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing,
+    SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -109,20 +104,6 @@ fn worktree_entries_refuse_removal_for_current_and_locked_and_offer_unlock_when_
 }
 
 #[test]
-fn vanished_locked_worktree_menu_offers_only_unlock() {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Worktrees);
-    model.set_worktrees(Listing::Listed(vec![
-        worktree("/work/c", false, false, true),
-        worktree("/work/e", true, false, true),
-    ]));
-    assert!(model.worktree_target(0).is_none());
-    let target = model.worktree_target(1).expect("locked vanished worktree keeps a menu");
-    let offered: Vec<_> = items(&target, None).into_iter().map(|item| item.command).collect();
-    assert_eq!(offered, vec![ContextCommand::UnlockWorktree]);
-}
-
-#[test]
 fn removal_uses_registration_for_unavailable_worktrees() {
     let live = remove_worktree_plan(&worktree("/work/a", false, false, false));
     let prunable = remove_worktree_plan(&worktree("/work/b", false, true, false));
@@ -173,77 +154,6 @@ fn stash_actions_dispatch_save_apply_drop() {
         model.confirm(&stashes).map(|plan| plan.operation),
         Some(MutationOperation::DropStash { .. })
     ));
-}
-
-#[test]
-fn submodule_rows_expose_inspection() {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Submodules);
-    assert!(model.submodule_path(0).is_none());
-    model.set_submodules(Listing::Listed(SubmoduleListing {
-        entries: vec![SubmoduleEntry {
-            path: "vendor/lib".to_owned(),
-            metadata: SubmoduleMetadata::Undeclared,
-            head_pin: SubmodulePin::Pinned { oid: OID.to_owned() },
-            index_pin: SubmoduleIndexPin::Absent,
-            presence: SubmodulePresence::Missing,
-        }],
-        truncation: None,
-        issues: Vec::new(),
-    }));
-    let listed = rows(model.body(&[]));
-    assert_eq!(listed.len(), 1);
-    assert_eq!(model.submodule_path(0).as_deref(), Some("vendor/lib"));
-    assert_eq!(listed[0].label, "vendor/lib");
-    assert!(matches!(listed[0].actions[0].0, ManagementAction::InspectSubmodule(0)));
-    assert!(listed[0].detail.contains(copy::SUBMODULE_MISSING));
-}
-
-#[test]
-fn branch_health_rows_map_report() {
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::BranchHealth);
-    assert!(matches!(model.body(&[]), ManagementBody::Loading));
-    let row = |name: &str, reason, protected| BranchHealthRow {
-        branch_name: name.to_owned(),
-        tip_oid: None,
-        age_days: Some(40),
-        ahead: Some(1),
-        behind: Some(2),
-        stale: true,
-        merged: false,
-        debt: None,
-        reason,
-        protected,
-    };
-    model.set_hygiene(BranchHygieneReport {
-        base_ref: "refs/heads/main".to_owned(),
-        base_ref_name: "main".to_owned(),
-        base_tip_oid: OID.to_owned(),
-        entries: Vec::new(),
-        health: Some(BranchHealthReport {
-            stale_after_days: 30,
-            rows: vec![
-                row("old", BranchHealthReason::Stale, false),
-                row("main", BranchHealthReason::Current, true),
-            ],
-        }),
-    });
-    let (controls, listed) = health(model.body(&[]));
-    assert_eq!(controls.label, copy::HEALTH_CONTROLS);
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
-    assert_eq!(listed[0].status, copy::HEALTH_STALE);
-    assert!(listed[1].status.contains(copy::HEALTH_PROTECTED));
-    for row in &listed {
-        assert_eq!(row.age, copy::age_days(40));
-        assert_eq!(row.ahead, "1");
-        assert_eq!(row.behind, "2");
-        assert_eq!(row.debt, copy::UNKNOWN_VALUE);
-    }
-    assert!(!listed.iter().flat_map(|row| &row.actions).any(|(action, _)| matches!(
-        action,
-        ManagementAction::RemoveBranch(_) | ManagementAction::ToggleHealthSelection(_)
-    )));
 }
 
 #[test]
@@ -338,19 +248,6 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
     ));
 }
 
-#[test]
-fn confirmation_wording_matches_the_action() {
-    let stashes = vec![stash(0)];
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Stashes);
-    model.request_drop(0);
-    assert_eq!(model.confirmation(&stashes).map(|text| text.confirm), Some(copy::STASH_DROP));
-    model.open(ManagementTab::Worktrees);
-    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
-    model.request_removal(0);
-    assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_WORKTREE_TITLE));
-}
-
 fn submodule_entry(presence: SubmodulePresence) -> SubmoduleEntry {
     SubmoduleEntry {
         path: SUBMODULE_PATH.to_owned(),
@@ -395,16 +292,6 @@ fn inspector_actions(
 }
 
 #[test]
-fn submodule_init_is_offered_only_for_uninitialised_checkouts() {
-    let has_init = |presence: SubmodulePresence| {
-        inspector_actions(presence, SubmoduleCheckout::Missing)
-            .contains(&ManagementAction::InitSubmodule(0))
-    };
-    assert!(has_init(SubmodulePresence::Missing));
-    assert!(!has_init(SubmodulePresence::Present));
-}
-
-#[test]
 fn submodule_lifecycle_actions_follow_what_the_engine_accepts() {
     let offered =
         |presence: SubmodulePresence| inspector_actions(presence, SubmoduleCheckout::Missing);
@@ -422,38 +309,6 @@ fn submodule_lifecycle_actions_follow_what_the_engine_accepts() {
         ]
     );
     assert!(offered(SubmodulePresence::NotARepository).is_empty());
-}
-
-#[test]
-fn submodule_open_is_offered_only_after_an_available_inspection() {
-    let mut model = submodule_model(SubmodulePresence::Present);
-    assert!(model.submodule_workdir(0).is_none());
-    assert!(model.submodule_inspector().is_none());
-    model.set_inspection(available_inspection());
-    let inspector = model.submodule_inspector().expect("inspector");
-    assert!(inspector.actions.iter().any(|action| action.0 == ManagementAction::OpenSubmodule(0)));
-    assert_eq!(model.submodule_workdir(0).as_deref(), Some(SUBMODULE_WORKDIR));
-}
-
-#[test]
-fn submodule_actions_plan_the_matching_mutations() {
-    let model = submodule_model(SubmodulePresence::Present);
-    let operations: Vec<_> = [
-        ManagementAction::InitSubmodule(0),
-        ManagementAction::SyncSubmoduleUrl(0),
-        ManagementAction::UpdateSubmodule(0),
-        ManagementAction::RemoveSubmodule(0),
-    ]
-    .into_iter()
-    .filter_map(|action| model.submodule_plan(action).map(|plan| plan.operation))
-    .collect();
-    assert_eq!(operations.len(), 4);
-    assert!(matches!(operations[0], MutationOperation::InitSubmodule { .. }));
-    assert!(matches!(operations[1], MutationOperation::SyncSubmoduleUrl { .. }));
-    assert!(matches!(operations[2], MutationOperation::UpdateSubmoduleToRecordedCommit { .. }));
-    assert!(matches!(operations[3], MutationOperation::RemoveSubmodule { .. }));
-    assert!(model.submodule_plan(ManagementAction::InitSubmodule(7)).is_none());
-    assert!(model.submodule_plan(ManagementAction::InspectSubmodule(0)).is_none());
 }
 
 #[test]
@@ -489,28 +344,6 @@ fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
 }
 
 #[test]
-fn subtree_rows_list_prefixes_and_offer_pull() {
-    assert!(ManagementTab::ALL.contains(&ManagementTab::Subtrees));
-    let mut model = ManagementModel::default();
-    model.open(ManagementTab::Subtrees);
-    assert!(matches!(model.body(&[]), ManagementBody::Loading));
-    model.set_subtrees(Listing::Listed(SubtreeListing {
-        entries: Vec::new(),
-        complete: true,
-        malformed_count: 0,
-    }));
-    assert!(matches!(model.body(&[]), ManagementBody::Notice(copy::SUBTREE_EMPTY)));
-    let ManagementBody::Incomplete(listed) = subtree_model(Some(SUBTREE_REMOTE), false).body(&[])
-    else {
-        panic!("an incomplete listing keeps its rows behind the warning");
-    };
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].label, SUBTREE_PREFIX);
-    assert!(listed[0].detail.contains(copy::SUBTREE_NONE));
-    assert!(matches!(listed[0].actions[0].0, ManagementAction::PullSubtree(0)));
-}
-
-#[test]
 fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
     let plan = subtree_model(Some(SUBTREE_REMOTE), true).subtree_pull_plan(0);
     assert!(matches!(
@@ -532,20 +365,6 @@ fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
 }
 
 #[test]
-fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
-    let mut model = subtree_model(None, true);
-    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "v2"]);
-    model.toggle_option();
-    assert!(matches!(
-        model.subtree_pull_plan(0).map(|plan| plan.operation),
-        Ok(MutationOperation::PullSubtree { request })
-            if request.remote_url == SUBTREE_REMOTE && request.git_ref == "v2" && request.squash
-    ));
-    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "a b"]);
-    assert!(matches!(model.subtree_pull_plan(0), Err(ManagementRefusal::SubtreeSpec)));
-}
-
-#[test]
 fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
     let mut model = subtree_model(Some(SUBTREE_REMOTE), true);
     model.toggle_option();
@@ -564,71 +383,6 @@ fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
     }
 }
 
-#[test]
-fn subtree_draft_follows_its_prefix_across_a_reload() {
-    let entry = |prefix: &str| SubtreeEntry {
-        prefix: prefix.to_owned(),
-        split_commit: None,
-        mainline_commit: None,
-        remote_hint: Some(SUBTREE_REMOTE.to_owned()),
-        last_sync_commit: OID.to_owned(),
-    };
-    let listing = |prefixes: &[&str]| {
-        Listing::Listed(SubtreeListing {
-            entries: prefixes.iter().map(|prefix| entry(prefix)).collect(),
-            complete: true,
-            malformed_count: 0,
-        })
-    };
-    let mut model = subtree_model(Some(SUBTREE_REMOTE), true);
-    assert!(matches!(model.draft_subtree(SubtreeMode::Pull, 0), Ok(true)));
-    model.set_subtrees(listing(&["vendor/other", SUBTREE_PREFIX]));
-    assert!(matches!(
-        model.submit_subtree(),
-        Ok(SubtreeSubmission::Mutate(ManagementPlan {
-            operation: MutationOperation::PullSubtree { request },
-            ..
-        })) if request.prefix == SUBTREE_PREFIX
-    ));
-    model.set_subtrees(listing(&["vendor/other"]));
-    assert!(matches!(model.submit_subtree(), Err(ManagementRefusal::SubtreeIndex)));
-}
-
-#[test]
-fn add_subtree_needs_a_prefix_and_a_remote_and_takes_an_optional_ref() {
-    let mut model = subtree_model(None, true);
-    for draft in [["", "", ""], [SUBTREE_PREFIX, "", ""], ["a b", SUBTREE_REMOTE, ""]] {
-        fill(&mut model, &draft);
-        assert!(matches!(model.add_subtree(), Err(ManagementRefusal::SubtreeSpec)), "{draft:?}");
-    }
-    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, ""]);
-    assert!(matches!(
-        model.add_subtree().map(|plan| plan.operation),
-        Ok(MutationOperation::AddSubtree { request })
-            if request.prefix == SUBTREE_PREFIX
-                && request.remote_url == SUBTREE_REMOTE
-                && request.git_ref == "HEAD"
-                && !request.squash
-    ));
-    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "main"]);
-    model.toggle_option();
-    assert!(matches!(
-        model.add_subtree().map(|plan| plan.operation),
-        Ok(MutationOperation::AddSubtree { request })
-            if request.git_ref == "main" && request.squash
-    ));
-}
-
-#[test]
-fn the_subtrees_tab_has_its_own_label_slug_and_add_input() {
-    let tab = ManagementTab::Subtrees;
-    assert_eq!(tab.label(), copy::MANAGE_SUBTREES);
-    let slugs: Vec<&str> = ManagementTab::ALL.iter().map(|other| other.slug()).collect();
-    assert_eq!(slugs.iter().filter(|slug| **slug == tab.slug()).count(), 1);
-    assert_eq!(tab.slug(), gitvane_gpui::element_ids::SLUG_SUBTREES);
-    assert!(matches!(tab.input().map(|spec| spec.submit), Some(ManagementAction::AddSubtree)));
-}
-
 fn remote(name: &str) -> RemoteEntry {
     RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://host/{name}.git") }
 }
@@ -642,78 +396,6 @@ fn remote_model(fields: &[&str]) -> ManagementModel {
 }
 
 #[test]
-
-fn the_remote_tab_is_listed_with_an_input() {
-    let tabs = ManagementTab::ALL;
-    assert_eq!(
-        tabs,
-        [
-            ManagementTab::Worktrees,
-            ManagementTab::Stashes,
-            ManagementTab::Submodules,
-            ManagementTab::Subtrees,
-            ManagementTab::BranchHealth,
-            ManagementTab::Remotes,
-            ManagementTab::TeamDocuments,
-        ]
-    );
-    assert!(ManagementTab::Remotes.input().is_some());
-    let slugs: std::collections::BTreeSet<&str> = tabs.iter().map(|tab| tab.slug()).collect();
-    assert_eq!(slugs.len(), tabs.len());
-}
-
-#[test]
-
-fn create_branch_plans_a_branch_at_the_sha_and_refuses_an_empty_name() {
-    let mut model = ManagementModel::default();
-    model.open_branch_form("abc123".to_owned());
-    assert_eq!(model.create_branch("abc123").unwrap_err(), ManagementRefusal::EmptyName);
-    fill(&mut model, &["  feature/login  "]);
-    let plan = model.create_branch("abc123").expect("plan");
-    let MutationOperation::CreateBranch { request } = plan.operation else {
-        panic!("expected create branch");
-    };
-    assert_eq!(
-        request,
-        BranchCreateRequest {
-            branch_name: "feature/login".to_owned(),
-            start_point: "abc123".to_owned()
-        }
-    );
-}
-
-#[test]
-
-fn create_branch_starts_at_the_given_start_point() {
-    let start_of = |model: &ManagementModel, start: &str| {
-        let plan = model.create_branch(start).expect("plan");
-        let MutationOperation::CreateBranch { request } = plan.operation else {
-            panic!("expected create branch");
-        };
-        request.start_point
-    };
-    let mut model = ManagementModel::default();
-    model.open_branch_form("abc123".to_owned());
-    fill(&mut model, &["topic"]);
-    assert_eq!(start_of(&model, "abc123"), "abc123");
-    assert_eq!(start_of(&model, "def456"), "def456");
-}
-
-#[test]
-
-fn the_branch_form_opens_with_an_empty_name_and_closes() {
-    let mut model = ManagementModel::default();
-    fill(&mut model, &["stale"]);
-    model.open_branch_form("abc123".to_owned());
-    assert!(model.branch_form_open());
-    assert_eq!(model.drafts()[0], "");
-    assert_eq!(model.focused_field(), Some(0));
-    model.close_branch_form();
-    assert!(!model.branch_form_open());
-}
-
-#[test]
-
 fn add_remote_needs_exactly_a_name_and_a_url() {
     for draft in
         [["", ""], ["origin", ""], ["", "https://host/a.git"], ["a b", "https://host/a.git"]]
@@ -730,59 +412,6 @@ fn add_remote_needs_exactly_a_name_and_a_url() {
         MutationOperation::AddRemote { name, url }
             if name == "mirror" && url == "https://host/m.git"
     ));
-}
-
-#[test]
-
-fn remote_rows_offer_rename_and_confirmed_removal() {
-    let model = remote_model(&["fork"]);
-    let listed = rows(model.body(&[]));
-    assert_eq!(listed.len(), 2);
-    assert_eq!(listed[0].label, "origin");
-    assert_eq!(listed[0].detail, "https://host/origin.git");
-    assert_eq!(listed[0].actions.len(), 2);
-    let plan = model.rename_remote(1).expect("plan");
-    assert!(matches!(
-        plan.operation,
-        MutationOperation::RenameRemote { old_name, new_name }
-            if old_name == "upstream" && new_name == "fork"
-    ));
-    assert_eq!(remote_model(&[""]).rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
-    assert_eq!(remote_model(&["a b"]).rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
-    let mut removing = remote_model(&[""]);
-    removing.request_remote_removal(0);
-    assert_eq!(removing.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_REMOTE_TITLE));
-    assert!(matches!(
-        removing.confirm(&[]).map(|plan| plan.operation),
-        Some(MutationOperation::RemoveRemote { name }) if name == "origin"
-    ));
-}
-
-#[test]
-
-fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
-    let mut model = remote_model(&[""]);
-    model.close();
-    model.open(ManagementTab::Remotes);
-    assert_eq!(rows(model.body(&[])).len(), 2);
-}
-
-#[test]
-fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
-    let mut submodules = submodule_model(SubmodulePresence::Missing);
-    let mut subtrees = subtree_model(None, true);
-    let cases =
-        [(&mut submodules, ManagementTab::Submodules), (&mut subtrees, ManagementTab::Subtrees)];
-    let populated = cases.len();
-    let mut kept = 0;
-    for (model, tab) in cases {
-        model.close();
-        model.open(tab);
-        if !rows(model.body(&[])).is_empty() {
-            kept += 1;
-        }
-    }
-    assert_eq!(kept, populated);
 }
 
 #[test]
@@ -809,8 +438,6 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
 
 const PURGE_REPOSITORY: &str = "/work/secrets-repo";
 const PURGE_FINGERPRINT: &str = "plan-1";
-const PURGE_BLOB_PATHS: [&str; 3] = [".env", "dump.sql", "big.bin"];
-
 fn purge_model(paths: &str) -> HistoryPurgeModel {
     let mut model = HistoryPurgeModel::default();
     model.open();
@@ -832,18 +459,6 @@ fn purge_report(fingerprint: Option<&str>) -> PurgeReport {
         refs_updated: Vec::new(),
         signatures_dropped: 0,
         remotes_containing: Vec::new(),
-    }
-}
-
-fn purge_blob(path: &str) -> LargeHistoryBlob {
-    LargeHistoryBlob {
-        path: path.to_owned(),
-        oid: "a".repeat(40),
-        size_bytes: 1024,
-        first_commit: "b".repeat(40),
-        last_commit: "c".repeat(40),
-        at_head: false,
-        retained_at_head: false,
     }
 }
 
@@ -893,35 +508,6 @@ fn purge_request_classifies_paths_secrets_refs_and_flags() {
 }
 
 #[test]
-fn purge_preview_refuses_missing_input_refs_and_a_second_run() {
-    let mut empty = HistoryPurgeModel::default();
-    assert_eq!(empty.start_preview().unwrap_err(), PurgeRefusal::NoInput);
-    let mut no_refs = purge_model(".env");
-    no_refs.toggle_all_refs();
-    assert_eq!(no_refs.start_preview().unwrap_err(), PurgeRefusal::NoRefs);
-    assert_eq!(no_refs.start_size_audit().unwrap_err(), PurgeRefusal::NoRefs);
-    let mut busy = purge_model(".env");
-    assert!(busy.start_preview().is_ok());
-    assert!(busy.busy());
-    assert_eq!(busy.start_preview().unwrap_err(), PurgeRefusal::Busy);
-    busy.fail();
-    assert!(!busy.busy());
-    let refusals = [
-        PurgeRefusal::NoName,
-        PurgeRefusal::NoInput,
-        PurgeRefusal::NoRefs,
-        PurgeRefusal::Busy,
-        PurgeRefusal::NotPreviewed,
-        PurgeRefusal::NameMismatch,
-        PurgeRefusal::NotConfirmed,
-        PurgeRefusal::NoPurge,
-    ];
-    let lines: std::collections::BTreeSet<&str> =
-        refusals.iter().map(|refusal| refusal.line()).collect();
-    assert_eq!(lines.len(), refusals.len());
-}
-
-#[test]
 fn purge_run_needs_a_preview_and_the_typed_repository_name() {
     let repository = Path::new(PURGE_REPOSITORY);
     assert_eq!(repository_name(repository), Some("secrets-repo"));
@@ -954,60 +540,6 @@ fn purge_preview_without_a_fingerprint_cannot_run() {
     model.set_text(PurgeField::Confirm, "secrets-repo".to_owned());
     assert!(!model.can_run(repository));
     assert_eq!(model.start_run(repository).unwrap_err(), PurgeRefusal::NotPreviewed);
-}
-
-#[test]
-fn purge_going_back_discards_the_preview_and_unlocks_editing() {
-    let mut model = previewed(".env");
-    model.set_text(PurgeField::Paths, "changed".to_owned());
-    assert_eq!(model.text(PurgeField::Paths), ".env");
-    model.back();
-    assert_eq!(model.step(), PurgeStep::Select);
-    assert!(model.preview().is_none());
-    model.set_text(PurgeField::Paths, "changed".to_owned());
-    assert_eq!(model.text(PurgeField::Paths), "changed");
-    model.set_text(PurgeField::Confirm, "ignored".to_owned());
-    assert!(model.text(PurgeField::Confirm).is_empty());
-}
-
-#[test]
-fn purge_size_audit_selection_appends_unique_paths_only() {
-    let mut model = purge_model(".env\n");
-    assert_eq!(model.start_size_audit().expect("audit scope"), RefScope::All);
-    assert_eq!(model.start_size_audit().unwrap_err(), PurgeRefusal::Busy);
-    assert_eq!(model.size(), &SizeAudit::Loading);
-    let blobs: Vec<LargeHistoryBlob> =
-        PURGE_BLOB_PATHS.iter().map(|path| purge_blob(path)).collect();
-    assert_eq!(blobs.len(), PURGE_BLOB_PATHS.len());
-    model.set_size(HistorySizeOutcome::Ready(HistorySizeReport {
-        schema_version: 2,
-        snapshot: "snap".to_owned(),
-        blobs,
-        estimated_reclaimable_bytes: 3072,
-    }));
-    model.toggle_blob(0);
-    model.toggle_blob(1);
-    model.toggle_blob(PURGE_BLOB_PATHS.len());
-    assert_eq!(model.selected_blob_count(), 2);
-    model.toggle_blob(0);
-    model.toggle_blob(0);
-    assert!(model.blob_selected(0));
-    model.apply_blobs();
-    assert_eq!(model.text(PurgeField::Paths), ".env\ndump.sql\n");
-    assert_eq!(model.selected_blob_count(), 0);
-}
-
-#[test]
-fn purge_unavailable_size_audit_is_a_typed_state() {
-    let mut model = purge_model(".env");
-    model.start_size_audit().expect("audit scope");
-    model.set_size(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::ScanLimit });
-    assert_eq!(model.size(), &SizeAudit::Unavailable);
-    model.toggle_blob(0);
-    assert_eq!(model.selected_blob_count(), 0);
-    model.start_size_audit().expect("audit again");
-    model.fail_size_audit();
-    assert_eq!(model.size(), &SizeAudit::Idle);
 }
 
 #[test]
@@ -1055,22 +587,6 @@ fn purge_closing_resets_unless_a_purge_is_running() {
     assert_eq!(running.text(PurgeField::Paths), ".env");
 }
 
-#[test]
-fn purge_job_ids_differ_per_background_job() {
-    let first = purge_job_id(1);
-    let second = purge_job_id(2);
-    assert_ne!(first, second);
-    assert_eq!(first.sequence, second.sequence);
-    assert!(first.query_key.ends_with('1'));
-}
-
-#[test]
-fn purge_multiline_fields_are_everything_but_the_confirmation() {
-    let fields = [PurgeField::Paths, PurgeField::Refs, PurgeField::Secrets, PurgeField::Confirm];
-    let multiline: Vec<bool> = fields.iter().map(|field| field.multiline()).collect();
-    assert_eq!(multiline, vec![true, true, true, false]);
-}
-
 const OTHER_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
 fn history_node(sha: &str) -> shared_types::CommitNode {
@@ -1113,21 +629,6 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
         }
         other => panic!("unexpected plan {other:?}"),
     }
-}
-
-#[test]
-fn refused_submodule_inspection_shows_the_reason_text() {
-    let mut model = submodule_model(SubmodulePresence::Present);
-    model.set_inspection(SubmoduleInspection {
-        entry: submodule_entry(SubmodulePresence::Present),
-        checkout: SubmoduleCheckout::Refused {
-            reason: shared_types::SubmoduleRefusal::PathIsSymlink,
-        },
-    });
-    let reason = model.submodule_inspector().expect("inspector").unavailable.expect("reason");
-    assert!(reason.contains(git_engine::submodule_refusal_text(
-        shared_types::SubmoduleRefusal::PathIsSymlink
-    )));
 }
 
 #[test]

@@ -403,7 +403,7 @@ fn login_shell_directories()
     login_shell_directories_in(shell, directory, std::env::vars_os().collect())
 }
 
-pub fn login_shell_directories_in(
+fn login_shell_directories_in(
     shell: PathBuf,
     directory: PathBuf,
     environment: Vec<(OsString, OsString)>,

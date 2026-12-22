@@ -1,3 +1,4 @@
+use crate::sql_support::{open_store, scratch};
 use serde_json::json;
 use shared_types::{
     CommitNode,
@@ -8,8 +9,6 @@ use shared_types::{
     },
 };
 use store::{SnapshotBody, SqlStore};
-
-use crate::sql_support::{open_store, scratch};
 
 const HEAD: &str = "aaaa";
 
@@ -109,103 +108,20 @@ async fn population(store: &SqlStore) -> usize {
 }
 
 #[tokio::test]
-async fn unpinning_keeps_every_body_record() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
-    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
-    let seeded = seed_all(&store).await;
-    let before = population(&store).await;
-    assert!(before > 0);
-    assert_eq!(before, seeded);
-    assert!(!store.set_pull_request_snapshot_pinned(key(), false).await.expect("unpin").pinned);
-    assert_eq!(population(&store).await, before);
-    let stored = store.read_pull_request_snapshot(key()).await.expect("read").expect("cached");
-    assert!(!stored.pinned);
-}
-
-fn comment_with_body(id: &str, body: &str) -> ProviderReviewComment {
-    ProviderReviewComment { body: body.to_owned(), ..comment(id) }
-}
-
-fn encoded_len(comment: &ProviderReviewComment) -> u64 {
-    serde_json::to_string(comment).expect("encode").len() as u64
-}
-
-async fn commit_comments(
-    store: &SqlStore,
-    upserts: Vec<ProviderReviewComment>,
-    deletes: Vec<String>,
-    replace: bool,
-) {
-    let delta = SnapshotDelta {
-        resource: ProviderReviewComment::RESOURCE,
-        synced_head: HEAD.to_owned(),
-        mark: SnapshotMark { validator: None, cursor: None, server_at: 1 },
-        upserts: upserts
-            .into_iter()
-            .map(|body| SnapshotUpsert {
-                id: body.stable_id().to_owned(),
-                provider_version: None,
-                body,
-            })
-            .collect(),
-        deletes,
-        replace,
-    };
-    store.commit_snapshot_delta(key(), delta, None).await.expect("commit");
-}
-
-#[tokio::test]
-async fn stored_total_tracks_writes_overwrites_deletes_and_replacements() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    store.cache_pull_request_snapshot(manifest()).await.expect("cache");
-    commit_comments(&store, Vec::new(), Vec::new(), false).await;
-    let empty = store.pull_request_snapshot_body_bytes(key()).await.expect("bytes");
-    let first = comment_with_body("c1", "short");
-    let second = comment_with_body("c2", "short");
-    commit_comments(&store, vec![first.clone()], Vec::new(), false).await;
-    let after_first = store.pull_request_snapshot_body_bytes(key()).await.expect("bytes");
-    let key_overhead = after_first - empty - encoded_len(&first);
-    assert!(key_overhead > 0);
-    commit_comments(&store, vec![second.clone()], Vec::new(), false).await;
-    assert_eq!(
-        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
-        empty + encoded_len(&first) + encoded_len(&second) + 2 * key_overhead
-    );
-    let longer = comment_with_body("c1", "a considerably longer body than before");
-    commit_comments(&store, vec![longer.clone()], Vec::new(), false).await;
-    assert_eq!(
-        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
-        empty + encoded_len(&longer) + encoded_len(&second) + 2 * key_overhead
-    );
-    commit_comments(&store, Vec::new(), vec!["c1".to_owned(), "c1".to_owned()], false).await;
-    assert_eq!(
-        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
-        empty + encoded_len(&second) + key_overhead
-    );
-    commit_comments(&store, vec![first.clone()], Vec::new(), true).await;
-    assert_eq!(
-        store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"),
-        empty + encoded_len(&first) + key_overhead
-    );
-    commit_comments(&store, Vec::new(), vec!["c1".to_owned()], false).await;
-    assert_eq!(store.pull_request_snapshot_body_bytes(key()).await.expect("bytes"), empty);
-}
-
-#[tokio::test]
-async fn snapshot_revision_changes_keep_comments_and_their_bytes_and_preserve_pins() {
+async fn snapshot_revision_changes_keep_incremental_bodies_and_pins_but_invalidate_checks() {
     let directory = scratch();
     let store = open_store(directory.path());
     for change_base in [false, true] {
         store.cache_pull_request_snapshot(manifest()).await.expect("cache");
         store.set_pull_request_snapshot_pinned(key(), true).await.expect("pin");
-        commit_comments(&store, Vec::new(), Vec::new(), false).await;
+        seed::<ProviderReviewComment>(&store, Vec::new()).await;
+        seed::<ProviderCheck>(&store, Vec::new()).await;
+        seed::<ProviderChangedFile>(&store, Vec::new()).await;
+        seed::<CommitNode>(&store, Vec::new()).await;
         let empty = store.pull_request_snapshot_body_bytes(key()).await.expect("empty bytes");
-        seed(&store, vec![comment("c1"), comment("c2")]).await;
-        let comments_bytes =
-            store.pull_request_snapshot_body_bytes(key()).await.expect("comments bytes") - empty;
+        seed(&store, vec![check("k1"), check("k2")]).await;
+        let check_bytes =
+            store.pull_request_snapshot_body_bytes(key()).await.expect("check bytes") - empty;
         seed_all(&store).await;
         let before = population(&store).await;
         assert_eq!(before, 8);
@@ -231,8 +147,32 @@ async fn snapshot_revision_changes_keep_comments_and_their_bytes_and_preserve_pi
             serde_json::to_value(&comments).expect("comments"),
             json!([comment("c1"), comment("c2")])
         );
-        assert_eq!(population(&store).await, comments.len());
+        let files = store
+            .read_pull_request_snapshot_bodies::<ProviderChangedFile>(key())
+            .await
+            .expect("retained files");
+        let commits = store
+            .read_pull_request_snapshot_bodies::<CommitNode>(key())
+            .await
+            .expect("retained commits");
+        assert_eq!(
+            serde_json::to_value(&files).expect("files"),
+            json!([file("a.rs"), file("b.rs")])
+        );
+        assert_eq!(
+            serde_json::to_value(&commits).expect("commits"),
+            json!([commit("o1"), commit("o2")])
+        );
+        assert_eq!(population(&store).await, comments.len() + files.len() + commits.len());
+        assert!(
+            store
+                .read_pull_request_snapshot_bodies::<ProviderCheck>(key())
+                .await
+                .expect("invalidated checks")
+                .is_empty()
+        );
         let retained = store.pull_request_snapshot_body_bytes(key()).await.expect("retained bytes");
+        let retained_bodies = bytes - empty - check_bytes;
         store.set_pull_request_snapshot_pinned(key(), false).await.expect("unpin");
         assert_eq!(
             store.evict_pull_request_snapshot(key(), next.opened_at).await.expect("evict"),
@@ -240,9 +180,10 @@ async fn snapshot_revision_changes_keep_comments_and_their_bytes_and_preserve_pi
         );
         store.cache_pull_request_snapshot(next).await.expect("fresh revision");
         store.set_pull_request_snapshot_pinned(key(), true).await.expect("pin");
+        assert_eq!(population(&store).await, 0);
         assert_eq!(
             store.pull_request_snapshot_body_bytes(key()).await.expect("fresh bytes"),
-            retained - comments_bytes
+            retained - retained_bodies
         );
     }
 }

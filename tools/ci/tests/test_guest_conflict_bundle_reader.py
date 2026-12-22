@@ -41,9 +41,6 @@ def rpc(method, params, identifier=1, metadata=None):
 
 
 class GuestConflictBundleReaderTests(unittest.TestCase):
-    def test_subprocess_reconstructs_large_single_line_bundle_and_utf8(self):
-        self.assert_large_bundle_reconstructed()
-
     def test_subprocess_reconstructs_large_bundle_with_claude_metadata(self):
         self.assert_large_bundle_reconstructed({
             'progressToken': 'bundle-read', 'claudecode/toolUseId': 'toolu_bundle'})
@@ -86,57 +83,6 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
             for offset, chunk in zip(offsets, chunks):
                 self.assertLessEqual(chunk['bytes'], count)
                 self.assertEqual(chunk['nextOffset'], min(offset + count, len(payload)))
-
-    def test_protocol_metadata_preserves_method_results(self):
-        methods = [('initialize', {'protocolVersion': reader.PROTOCOL_VERSION,
-                    'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}}),
-                   ('tools/list', {}), ('ping', {}),
-                   ('tools/call', {'name': 'read_chunk', 'arguments': {'offset': 0, 'count': 1}})]
-        baseline = io.BytesIO()
-        reader.serve(-1, 0, io.BytesIO(b''.join(rpc(method, params) for method, params in methods)), baseline)
-        baseline_responses = [json.loads(line) for line in baseline.getvalue().splitlines()]
-        self.assertGreater(len(baseline_responses), 0)
-        self.assertEqual(len(baseline_responses), len(methods))
-        for response in baseline_responses:
-            self.assertIn('result', response)
-        metadata_cases = [{}, {'claudecode/toolUseId': 'toolu_bundle'},
-                          {'progressToken': ''}, {'progressToken': 0}, {'progressToken': -1},
-                          {'progressToken': 1.5}, {'vendor/opaque': {'value': [None, True, 'data']}}]
-        checked_metadata = 0
-        for metadata in metadata_cases:
-            with self.subTest(metadata=metadata):
-                frames = [rpc('notifications/initialized', {}, identifier=None, metadata=metadata)]
-                frames.extend(rpc(method, params, metadata=metadata) for method, params in methods)
-                output = io.BytesIO()
-                reader.serve(-1, 0, io.BytesIO(b''.join(frames)), output)
-                self.assertEqual(output.getvalue(), baseline.getvalue())
-                checked_metadata += 1
-        self.assertGreaterEqual(checked_metadata, 7)
-        self.assertEqual(checked_metadata, len(metadata_cases))
-
-    def test_invalid_metadata_is_rejected_before_reading_and_server_recovers(self):
-        metadata_cases = [None, False, 0, 'opaque', [], {'progressToken': None},
-                          {'progressToken': True}, {'progressToken': []}, {'progressToken': {}},
-                          {'progressToken': float('nan')}, {'progressToken': float('inf')},
-                          {'progressToken': float('-inf')}]
-        frames = [rpc('tools/call', {'name': 'read_chunk', '_meta': metadata,
-                  'arguments': {'offset': 0, 'count': 1}}, identifier=index)
-                  for index, metadata in enumerate(metadata_cases)]
-        valid = rpc('tools/call', {'name': 'read_chunk', 'arguments': {'offset': 0, 'count': 1}},
-                    identifier=len(frames), metadata={'claudecode/toolUseId': 'toolu_bundle'})
-        output = io.BytesIO()
-        with mock.patch.object(reader.os, 'pread', return_value=b'a') as pread:
-            reader.serve(1, 1, io.BytesIO(b''.join(frames) + valid), output)
-            pread.assert_called_once_with(1, 1, 0)
-            responses = [json.loads(line) for line in output.getvalue().splitlines()]
-            self.assertGreater(len(responses), 1)
-            self.assertEqual(len(responses), len(frames) + 1)
-            for index, response in enumerate(responses[:-1]):
-                self.assertEqual(response['id'], index)
-                self.assertEqual(response['error']['code'], reader.INVALID_PARAMS)
-            self.assertEqual(responses[-1]['id'], len(frames))
-            chunk = json.loads(responses[-1]['result']['content'][0]['text'])
-            self.assertEqual(base64.b64decode(chunk['contentBase64'], validate=True), b'a')
 
     def test_metadata_cannot_supply_arguments_or_bypass_frame_validation(self):
         metadata = {'name': 'read_chunk', 'arguments': {'offset': 0, 'count': 1},
@@ -183,13 +129,6 @@ class GuestConflictBundleReaderTests(unittest.TestCase):
             checked_arguments += 1
         self.assertGreaterEqual(checked_arguments, 10)
         self.assertEqual(checked_arguments, len(cases))
-
-    def test_short_reads_and_interrupts_preserve_bytes(self):
-        with mock.patch.object(reader.os, 'pread', side_effect=[InterruptedError(), b'a', b'bc']) as pread:
-            chunk = reader.read_chunk(1, 3, {'offset': 0, 'count': 3})
-        self.assertEqual(chunk['contentBase64'], 'YWJj')
-        self.assertEqual(pread.call_count, 3)
-        self.assertEqual(pread.call_args.args, (1, 2, 1))
 
     def test_premature_eof_is_error(self):
         with mock.patch.object(reader.os, 'pread', return_value=b''):

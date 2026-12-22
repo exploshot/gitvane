@@ -282,7 +282,7 @@ pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
-pub use stat_bar::{change_bar, ci_bar, stat_summary};
+pub use stat_bar::{change_bar, stat_summary};
 pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
 pub use switcher::{

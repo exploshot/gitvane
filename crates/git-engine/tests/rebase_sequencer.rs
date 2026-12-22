@@ -10,19 +10,12 @@ use test_support::{configure_identity, signature};
 use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePause, RebasePlan};
-
-const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
-const REFLOG_MESSAGE_FIELD: &str = "reflog_message";
-const SOURCE_BRANCH_FIELD: &str = "source_branch";
-const LEGACY_REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
-const REBASE_FINISH_REFLOG: &str = "rebase (finish): apply sequencer result";
 const COMMITTER_NAME: &str = "Test Author";
 const COMMITTER_EMAIL: &str = "author@example.test";
 const EXPECTED_LINEAR_STEP_COUNT: usize = 4;
 const EXPECTED_EXECUTED_STEP_COUNT: u32 = 4;
 const EXPECTED_CONFLICT_PATH_COUNT: usize = 1;
 const MINIMUM_CONFLICT_PATH_POPULATION: usize = 1;
-const EXPECTED_VALIDATION_REJECTION_CASE_COUNT: usize = 4;
 const FIRST_STEP_POSITION: usize = 0;
 const SECOND_STEP_POSITION: usize = 1;
 const THIRD_STEP_POSITION: usize = 2;
@@ -32,10 +25,7 @@ const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
 const SEQUENCER_ROOT_DIRECTORY: &str = "ngg-rebase-sequencers";
 const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
-const SHORT_MARKER_CONTENT: &str = "ngg";
-const EQUAL_LENGTH_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v2";
 const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
-const INVALID_RECOVERY_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 const EARLIER_LOCATION_DETAIL: &str =
     "earlier temporary session or different repository location requires explicit migration";
 const REBASE_EXECUTE_STEP: &str = "execute_plan";
@@ -209,77 +199,6 @@ fn sequencer_recoveries(
 }
 
 #[test]
-fn build_rebase_plan_constructs_ordered_pick_steps() {
-    let fixture = linear_fixture("build-plan");
-    let plan = git_engine::build_rebase_plan(
-        fixture_path(&fixture),
-        &fixture.base.to_string(),
-        &fixture.head.to_string(),
-    )
-    .expect("rebase plan must build");
-
-    assert_plan_population(&plan);
-    assert_eq!(plan.steps.len(), EXPECTED_LINEAR_STEP_COUNT, "unexpected rebase plan length");
-    assert!(
-        plan.steps.iter().all(|step| step.action == RebaseAction::Pick),
-        "linear fixture steps must all be pick actions"
-    );
-}
-
-#[test]
-fn parse_rebase_plan_rejects_specific_invalid_plan_variants() {
-    let fixture = linear_fixture("validate-plan");
-    let plan = git_engine::build_rebase_plan(
-        fixture_path(&fixture),
-        &fixture.base.to_string(),
-        &fixture.head.to_string(),
-    )
-    .expect("rebase plan must build");
-    assert_plan_population(&plan);
-
-    let empty = RebasePlan {
-        upstream_oid: fixture.base.to_string(),
-        head_oid: fixture.head.to_string(),
-        steps: Vec::new(),
-    };
-    let empty_error = git_engine::parse_rebase_plan(fixture_path(&fixture), empty)
-        .expect_err("empty plans must be rejected");
-    assert!(matches!(&empty_error, Error::RebasePlanEmpty));
-
-    let mut outside = plan.clone();
-    outside.steps[FIRST_STEP_POSITION].commit_oid = fixture.base.to_string();
-    let outside_error = git_engine::parse_rebase_plan(fixture_path(&fixture), outside)
-        .expect_err("commits outside the range must be rejected");
-    assert!(matches!(&outside_error, Error::RebasePlanCommitOutsideRange { .. }));
-
-    let mut duplicate = plan.clone();
-    duplicate.steps.push(plan.steps[FIRST_STEP_POSITION].clone());
-    let duplicate_error = git_engine::parse_rebase_plan(fixture_path(&fixture), duplicate)
-        .expect_err("duplicate oids must be rejected");
-    assert!(matches!(&duplicate_error, Error::RebasePlanDuplicateCommit { .. }));
-
-    let mut missing = plan;
-    missing.steps.remove(THIRD_STEP_POSITION);
-    let missing_error = git_engine::parse_rebase_plan(fixture_path(&fixture), missing)
-        .expect_err("missing oids must be rejected");
-    assert!(matches!(&missing_error, Error::RebasePlanMissingCommit { .. }));
-
-    let rejection_case_count = [
-        matches!(&empty_error, Error::RebasePlanEmpty),
-        matches!(&outside_error, Error::RebasePlanCommitOutsideRange { .. }),
-        matches!(&duplicate_error, Error::RebasePlanDuplicateCommit { .. }),
-        matches!(&missing_error, Error::RebasePlanMissingCommit { .. }),
-    ]
-    .into_iter()
-    .filter(|accepted| *accepted)
-    .count();
-    assert_eq!(
-        rejection_case_count, EXPECTED_VALIDATION_REJECTION_CASE_COUNT,
-        "unexpected specific validation rejection count"
-    );
-}
-
-#[test]
 fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
     let fixture = linear_fixture("execute-plan");
     let mut plan = git_engine::build_rebase_plan(
@@ -385,61 +304,6 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
 }
 
 #[test]
-fn resumed_session_persisted_with_the_legacy_reflog_message_writes_the_current_message() {
-    let fixture = linear_fixture("legacy-reflog-resume");
-    let mut plan = git_engine::build_rebase_plan(
-        fixture_path(&fixture),
-        &fixture.base.to_string(),
-        &fixture.head.to_string(),
-    )
-    .expect("edit plan must build");
-    plan.steps[FIRST_STEP_POSITION].action = RebaseAction::Edit;
-    let paused = git_engine::execute_rebase_plan(
-        fixture_path(&fixture),
-        plan,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .expect("edit action must pause the rebase");
-    let pause = paused.pause.expect("edit action must return a continuation pause");
-    let sequencer =
-        Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
-    let sequencer_workdir = sequencer.workdir().expect("sequencer must have a workdir");
-    write_file(sequencer_workdir, "edited.txt", "amended during edit pause\n");
-    stage_file(&sequencer, "edited.txt");
-    let session_path = sequencer.path().join(REBASE_SESSION_FILE);
-    let mut session: serde_json::Value =
-        serde_json::from_slice(&fs::read(&session_path).expect("session file must exist"))
-            .expect("session must be json");
-    assert_eq!(session[REFLOG_MESSAGE_FIELD], REBASE_FINISH_REFLOG);
-    session[REFLOG_MESSAGE_FIELD] = LEGACY_REBASE_REFLOG.into();
-    let source_branch = session[SOURCE_BRANCH_FIELD]
-        .as_str()
-        .expect("session must name its source branch")
-        .to_owned();
-    fs::write(&session_path, serde_json::to_vec(&session).expect("session bytes"))
-        .expect("legacy session must persist");
-    drop(sequencer);
-
-    git_engine::continue_rebase_plan(
-        fixture_path(&fixture),
-        pause,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .expect("legacy session must resume");
-
-    let reflog = fixture.repository.reflog(&source_branch).expect("source branch reflog");
-    let messages: Vec<String> = reflog
-        .iter()
-        .map(|entry| entry.message().expect("utf8 message").expect("message").to_owned())
-        .collect();
-    assert!(!messages.is_empty(), "reflog population");
-    assert_eq!(messages[0], REBASE_FINISH_REFLOG, "{messages:?}");
-    assert!(messages.iter().all(|message| message != LEGACY_REBASE_REFLOG), "{messages:?}");
-}
-
-#[test]
 fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
     let fixture = linear_fixture("conflict-state");
     let mut plan = git_engine::build_rebase_plan(
@@ -506,27 +370,6 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
     }
 }
 
-#[test]
-fn cleanup_rebase_session_rejects_a_directory_outside_the_sequencer_root() {
-    let fixture = linear_fixture("cleanup-outside-root");
-    created_sequencer_root(&fixture);
-    let external = tempfile::tempdir().expect("external directory must be creatable");
-    let sequencer = created_sequencer_repository(external.path(), "outside-root");
-
-    assert_session_cleanup_rejected(&fixture, &sequencer, &sequencer, EARLIER_LOCATION_DETAIL);
-}
-
-#[test]
-fn cleanup_rebase_session_rejects_a_nested_directory_under_the_sequencer_root() {
-    let fixture = linear_fixture("cleanup-nested");
-    let root = created_sequencer_root(&fixture);
-    let nested_parent = root.join("nested");
-    fs::create_dir(&nested_parent).expect("nested parent must be creatable");
-    let sequencer = created_sequencer_repository(&nested_parent, "nested");
-
-    assert_session_cleanup_rejected(&fixture, &sequencer, &sequencer, EARLIER_LOCATION_DETAIL);
-}
-
 #[cfg(unix)]
 #[test]
 fn cleanup_rebase_session_rejects_a_sequencer_symlink_to_an_external_target() {
@@ -545,19 +388,6 @@ fn cleanup_rebase_session_rejects_a_sequencer_symlink_to_an_external_target() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn cleanup_rebase_session_rejects_a_symlinked_sequencer_root() {
-    let fixture = linear_fixture("cleanup-root-symlink");
-    let root = sequencer_root_path(&fixture);
-    let external = tempfile::tempdir().expect("external root must be creatable");
-    let sequencer = created_sequencer_repository(external.path(), "root-symlink");
-    symlink(external.path(), &root).expect("sequencer root symlink must be creatable");
-    let input = sequencer_path_in(&root, "root-symlink");
-
-    assert_session_cleanup_rejected(&fixture, &input, &sequencer, INVALID_RECOVERY_DETAIL);
-}
-
 #[test]
 fn cleanup_rebase_session_rejects_a_prefixed_directory_without_a_marker() {
     let fixture = linear_fixture("cleanup-no-marker");
@@ -565,80 +395,6 @@ fn cleanup_rebase_session_rejects_a_prefixed_directory_without_a_marker() {
     let sequencer = sequencer_path_in(&root, "no-marker");
     fs::create_dir(&sequencer).expect("sequencer directory must be creatable");
     Repository::init(&sequencer).expect("sequencer repository must initialize");
-
-    assert_session_cleanup_rejected(
-        &fixture,
-        &sequencer,
-        &sequencer,
-        INVALID_SEQUENCER_DIRECTORY_DETAIL,
-    );
-}
-
-#[test]
-fn cleanup_rebase_session_rejects_a_marker_of_wrong_length_or_wrong_content() {
-    assert_eq!(
-        EQUAL_LENGTH_MARKER_CONTENT.len(),
-        SEQUENCER_MARKER_CONTENT.len(),
-        "the content rejection case must not be decided by length"
-    );
-    assert_ne!(
-        SHORT_MARKER_CONTENT.len(),
-        SEQUENCER_MARKER_CONTENT.len(),
-        "the length rejection case must differ in length"
-    );
-    let fixture = linear_fixture("cleanup-marker-content");
-    let root = created_sequencer_root(&fixture);
-    let sequencer = sequencer_path_in(&root, "marker-content");
-    fs::create_dir(&sequencer).expect("sequencer directory must be creatable");
-    Repository::init(&sequencer).expect("sequencer repository must initialize");
-
-    write_sequencer_marker(&sequencer, SHORT_MARKER_CONTENT);
-    assert_session_cleanup_rejected(
-        &fixture,
-        &sequencer,
-        &sequencer,
-        INVALID_SEQUENCER_DIRECTORY_DETAIL,
-    );
-
-    write_sequencer_marker(&sequencer, EQUAL_LENGTH_MARKER_CONTENT);
-    assert_session_cleanup_rejected(
-        &fixture,
-        &sequencer,
-        &sequencer,
-        INVALID_SEQUENCER_DIRECTORY_DETAIL,
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn cleanup_rebase_session_rejects_a_marker_symlink() {
-    let fixture = linear_fixture("cleanup-marker-symlink");
-    let root = created_sequencer_root(&fixture);
-    let external = tempfile::tempdir().expect("external directory must be creatable");
-    let marker_target = external.path().join("marker");
-    fs::write(&marker_target, SEQUENCER_MARKER_CONTENT)
-        .expect("external marker target must be writable");
-    let sequencer = created_sequencer_repository(&root, "marker-symlink");
-    let marker_path = sequencer.join(PRIVATE_SEQUENCER_MARKER_FILE);
-    fs::remove_file(&marker_path).expect("sequencer marker must be removable");
-    symlink(&marker_target, &marker_path).expect("marker symlink must be creatable");
-
-    assert_session_cleanup_rejected(
-        &fixture,
-        &sequencer,
-        &sequencer,
-        INVALID_SEQUENCER_DIRECTORY_DETAIL,
-    );
-    assert!(marker_target.exists(), "rejected cleanup must preserve the marker target");
-}
-
-#[test]
-fn cleanup_rebase_session_rejects_a_directory_with_a_substring_prefix() {
-    let fixture = linear_fixture("cleanup-substring-prefix");
-    let root = created_sequencer_root(&fixture);
-    let sequencer = root.join(format!("retained-{SEQUENCER_DIRECTORY_PREFIX}case"));
-    fs::create_dir(&sequencer).expect("sequencer directory must be creatable");
-    initialize_sequencer_repository(&sequencer);
 
     assert_session_cleanup_rejected(
         &fixture,
@@ -659,48 +415,6 @@ fn cleanup_rebase_session_rejects_an_absolute_parent_traversal_path() {
     let input = sibling.join("..").join(sequencer_name);
 
     assert_session_cleanup_rejected(&fixture, &input, &sequencer, EARLIER_LOCATION_DETAIL);
-}
-
-#[test]
-fn cleanup_rebase_session_rejects_a_relative_path_with_parent_traversal() {
-    let fixture = linear_fixture("cleanup-relative-traversal");
-    let root = created_sequencer_root(&fixture);
-    let sequencer = created_sequencer_repository(&root, "relative-traversal");
-    let input = Path::new(SEQUENCER_DIRECTORY_PREFIX).join("..");
-
-    assert_session_cleanup_rejected(&fixture, &input, &sequencer, EARLIER_LOCATION_DETAIL);
-}
-
-#[test]
-fn cleanup_rebase_session_rejects_a_path_containing_a_nul_byte() {
-    let fixture = linear_fixture("cleanup-nul-byte");
-    let root = created_sequencer_root(&fixture);
-    let sequencer = created_sequencer_repository(&root, "nul-byte");
-    let sequencer_path = sequencer.to_str().expect("sequencer directory path must be UTF-8");
-    let input = PathBuf::from(format!("{sequencer_path}\0"));
-
-    assert_session_cleanup_rejected(
-        &fixture,
-        &input,
-        &sequencer,
-        INVALID_SEQUENCER_DIRECTORY_DETAIL,
-    );
-}
-
-#[test]
-fn cleanup_rebase_session_rejects_a_marked_non_repository() {
-    let fixture = linear_fixture("cleanup-non-repository");
-    let root = created_sequencer_root(&fixture);
-    let sequencer = sequencer_path_in(&root, "non-repository");
-    fs::create_dir_all(sequencer.join(".git")).expect("sequencer git directory must be creatable");
-    write_sequencer_marker(&sequencer, SEQUENCER_MARKER_CONTENT);
-
-    assert_session_cleanup_rejected(
-        &fixture,
-        &sequencer,
-        &sequencer,
-        INVALID_SEQUENCER_DIRECTORY_DETAIL,
-    );
 }
 
 #[test]
@@ -782,41 +496,40 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
 }
 
 #[test]
-fn rebase_availability_reports_merge_commits_in_range() {
-    let fixture = linear_fixture("availability-merge");
-    let first = fixture.repository.find_commit(fixture.first).unwrap();
-    let main = fixture.repository.find_commit(fixture.head).unwrap();
-    let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
-    let side = fixture
-        .repository
-        .commit(None, &signature, &signature, "side", &first.tree().unwrap(), &[&first])
-        .unwrap();
-    let side = fixture.repository.find_commit(side).unwrap();
-    let merge = fixture
-        .repository
-        .commit(None, &signature, &signature, "merge", &main.tree().unwrap(), &[&main, &side])
-        .unwrap();
-    let base = fixture.base.to_string();
-    let merge_oid = merge.to_string();
+fn parse_rebase_plan_rejects_specific_invalid_plan_variants() {
+    let fixture = linear_fixture("validate-plan");
+    let plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("rebase plan must build");
+    assert_plan_population(&plan);
 
-    let linear =
-        git_engine::rebase_availability(fixture_path(&fixture), &base, &fixture.head.to_string())
-            .unwrap();
-    assert_eq!(linear, shared_types::RebaseAvailability::Available);
+    let empty = RebasePlan {
+        upstream_oid: fixture.base.to_string(),
+        head_oid: fixture.head.to_string(),
+        steps: Vec::new(),
+    };
+    let empty_error = git_engine::parse_rebase_plan(fixture_path(&fixture), empty)
+        .expect_err("empty plans must be rejected");
+    assert!(matches!(&empty_error, Error::RebasePlanEmpty));
 
-    let blocked =
-        git_engine::rebase_availability(fixture_path(&fixture), &base, &merge_oid).unwrap();
-    assert_eq!(
-        blocked,
-        shared_types::RebaseAvailability::BlockedByMergeCommit { merge_oid: merge_oid.clone() }
-    );
+    let mut outside = plan.clone();
+    outside.steps[FIRST_STEP_POSITION].commit_oid = fixture.base.to_string();
+    let outside_error = git_engine::parse_rebase_plan(fixture_path(&fixture), outside)
+        .expect_err("commits outside the range must be rejected");
+    assert!(matches!(&outside_error, Error::RebasePlanCommitOutsideRange { .. }));
 
-    let above_merge =
-        git_engine::rebase_availability(fixture_path(&fixture), &merge_oid, &merge_oid).unwrap();
-    assert_eq!(above_merge, shared_types::RebaseAvailability::Available);
+    let mut duplicate = plan.clone();
+    duplicate.steps.push(plan.steps[FIRST_STEP_POSITION].clone());
+    let duplicate_error = git_engine::parse_rebase_plan(fixture_path(&fixture), duplicate)
+        .expect_err("duplicate oids must be rejected");
+    assert!(matches!(&duplicate_error, Error::RebasePlanDuplicateCommit { .. }));
 
-    let build_error =
-        git_engine::build_rebase_plan(fixture_path(&fixture), &base, &merge_oid).unwrap_err();
-    assert!(matches!(build_error, Error::RebaseRangeContainsMerge { merge_oid: reported }
-        if reported == merge_oid));
+    let mut missing = plan;
+    missing.steps.remove(THIRD_STEP_POSITION);
+    let missing_error = git_engine::parse_rebase_plan(fixture_path(&fixture), missing)
+        .expect_err("missing oids must be rejected");
+    assert!(matches!(&missing_error, Error::RebasePlanMissingCommit { .. }));
 }

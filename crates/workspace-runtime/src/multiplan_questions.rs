@@ -24,19 +24,9 @@ pub(crate) const MAX_PROPOSAL_CANDIDATES: usize = MAX_OPTIONS - 1;
 const MIN_OPTIONS: usize = 2;
 const QUESTION_ID_RANDOM_BYTES: usize = 16;
 pub const LOCAL_DECISION_ACTOR: &str = "local-user";
-const RULE_DEFER: &str = "Defer";
-const RULE_SCOPE_INCLUDE: &str = "Include";
-const RULE_SCOPE_EXCLUDE: &str = "Exclude";
-const RULE_RESOLVE_THREAD: &str = "Resolve thread";
-const RULE_FIX_CHECK: &str = "Fix check";
-const RULE_RESOLVE_CONFLICT: &str = "Resolve conflict";
-const RULE_LINK_ISSUE: &str = "Link issue";
-const RULE_ASSIGN_REVIEWER: &str = "Assign reviewer";
-const RULE_SCOPE_PROMPT: &str = "Is this pull request in scope for the multiplan?";
-const RULE_REVIEW_THREAD_PROMPT: &str = "How should the unresolved review thread be handled?";
-const RULE_FAILED_CHECK_PROMPT: &str = "How should the failed prerequisite check be handled?";
-const RULE_MERGE_CONFLICT_PROMPT: &str = "How should the upstream merge conflict be handled?";
-const RULE_TRACKER_PROMPT: &str = "Which tracker issue should this pull request use?";
+const SCOPE_RULE_ID: &str = "scope-on-add";
+const SCOPE_PROMPT: &str = "Is this pull request in scope for the multiplan?";
+const SCOPE_OPTIONS: [&str; 2] = ["Include", "Exclude"];
 const CLOSED_PR_RULE_ID: &str = "closed-pull-request";
 const CLOSED_PR_PROMPT: &str = "This pull request was closed. How should its dependants proceed?";
 const CLOSED_PR_OPTIONS: [&str; 2] = ["Proceed without it", "Keep blocked"];
@@ -45,62 +35,6 @@ const SELECTOR_RULE_ID: &str = "selector-match";
 const SELECTOR_PROMPT: &str = "Which pull request matches this plan step?";
 const SELECTOR_DECLINE_OPTION: &str = "None of these";
 const SELECTOR_EVIDENCE_SEPARATOR: &str = "\n";
-const RULE_REVIEWER_PROMPT: &str = "Who should review this pull request?";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MultiplanRuleObservation {
-    pub multiplan_id: String,
-    pub pr_id: String,
-    pub rule: MultiplanQuestionRule,
-    pub evidence_id: String,
-    pub active: bool,
-    pub expected_revision: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MultiplanQuestionRule {
-    ScopeOnAdd,
-    UnresolvedReviewThread,
-    FailedBlockingCheck,
-    UpstreamMergeConflict,
-    MissingTrackerIssue,
-    MissingReviewer,
-}
-
-impl MultiplanQuestionRule {
-    fn id(self) -> &'static str {
-        match self {
-            Self::ScopeOnAdd => "scope-on-add",
-            Self::UnresolvedReviewThread => "unresolved-review-thread",
-            Self::FailedBlockingCheck => "failed-blocking-check",
-            Self::UpstreamMergeConflict => "upstream-merge-conflict",
-            Self::MissingTrackerIssue => "missing-tracker-issue",
-            Self::MissingReviewer => "missing-reviewer",
-        }
-    }
-
-    fn prompt(self) -> &'static str {
-        match self {
-            Self::ScopeOnAdd => RULE_SCOPE_PROMPT,
-            Self::UnresolvedReviewThread => RULE_REVIEW_THREAD_PROMPT,
-            Self::FailedBlockingCheck => RULE_FAILED_CHECK_PROMPT,
-            Self::UpstreamMergeConflict => RULE_MERGE_CONFLICT_PROMPT,
-            Self::MissingTrackerIssue => RULE_TRACKER_PROMPT,
-            Self::MissingReviewer => RULE_REVIEWER_PROMPT,
-        }
-    }
-
-    fn options(self) -> [&'static str; MIN_OPTIONS] {
-        match self {
-            Self::ScopeOnAdd => [RULE_SCOPE_INCLUDE, RULE_SCOPE_EXCLUDE],
-            Self::UnresolvedReviewThread => [RULE_RESOLVE_THREAD, RULE_DEFER],
-            Self::FailedBlockingCheck => [RULE_FIX_CHECK, RULE_DEFER],
-            Self::UpstreamMergeConflict => [RULE_RESOLVE_CONFLICT, RULE_DEFER],
-            Self::MissingTrackerIssue => [RULE_LINK_ISSUE, RULE_DEFER],
-            Self::MissingReviewer => [RULE_ASSIGN_REVIEWER, RULE_DEFER],
-        }
-    }
-}
 
 pub(crate) fn text_valid(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
@@ -352,8 +286,6 @@ fn add_question(
     request: MultiplanAskRequest,
     source: MultiplanQuestionSource,
     state: MultiplanQuestionState,
-    rule_id: Option<String>,
-    id_override: Option<String>,
     now_ms: i64,
 ) -> Result<MultiplanQuestionMutation> {
     if !text_valid(&request.prompt, MAX_PROMPT_BYTES)
@@ -376,10 +308,7 @@ fn add_question(
     if source == MultiplanQuestionSource::Agent && !snapshot.multiplan.agent_questions_enabled {
         return Err(rejected(MultiplanRejection::AgentSuggestionsDisabled));
     }
-    let id = match id_override {
-        Some(id) => id,
-        None => new_question_id()?,
-    };
+    let id = new_question_id()?;
     if snapshot.questions.iter().any(|question| question.id == id) {
         return Err(rejected(MultiplanRejection::DuplicateQuestion));
     }
@@ -403,7 +332,7 @@ fn add_question(
         required: request.required,
         content_hash: String::new(),
         source,
-        rule_id,
+        rule_id: None,
         state,
     };
     question.content_hash = store::question_content_hash(&question)?;
@@ -428,8 +357,6 @@ pub fn ask_question(
         request,
         MultiplanQuestionSource::Manual,
         MultiplanQuestionState::Open,
-        None,
-        None,
         now_ms,
     )
 }
@@ -530,8 +457,7 @@ pub(crate) fn closed_pr_proceeds(snapshot: &MultiplanSnapshot, pr_id: &str) -> R
 }
 
 pub(crate) fn add_scope_question(snapshot: &mut MultiplanSnapshot, pr_id: &str) -> Result<()> {
-    let rule = MultiplanQuestionRule::ScopeOnAdd;
-    rule_question(snapshot, rule.id(), pr_id, pr_id, rule.prompt(), &rule.options())?;
+    rule_question(snapshot, SCOPE_RULE_ID, pr_id, pr_id, SCOPE_PROMPT, &SCOPE_OPTIONS)?;
     Ok(())
 }
 
@@ -626,69 +552,8 @@ pub fn propose_agent_question(
         request,
         MultiplanQuestionSource::Agent,
         MultiplanQuestionState::Suggested,
-        None,
-        None,
         now_ms,
     )
-}
-
-pub fn sync_rule_question(
-    store: &SqlStore,
-    observation: MultiplanRuleObservation,
-    now_ms: i64,
-) -> Result<Option<MultiplanQuestionMutation>> {
-    if !text_valid(&observation.evidence_id, MAX_OPTION_BYTES) {
-        return Err(rejected(MultiplanRejection::InvalidQuestion));
-    }
-    let rule_id = observation.rule.id().to_owned();
-    let id = rule_question_id(&rule_id, &observation.pr_id, &observation.evidence_id)?;
-    let mut snapshot = load_required(store, &observation.multiplan_id)?;
-    check_revision(&snapshot, observation.expected_revision)?;
-    check_pr(&snapshot, Some(&observation.pr_id))?;
-    if let Some(index) = snapshot.questions.iter().position(|question| question.id == id) {
-        let state = snapshot.questions[index].state;
-        let next = if observation.active {
-            if state == MultiplanQuestionState::Withdrawn {
-                Some(MultiplanQuestionState::Open)
-            } else {
-                None
-            }
-        } else if matches!(state, MultiplanQuestionState::Open | MultiplanQuestionState::Answered) {
-            Some(MultiplanQuestionState::Withdrawn)
-        } else {
-            None
-        };
-        if let Some(next) = next {
-            snapshot.questions[index].state = next;
-            snapshot.decisions.retain(|decision| decision.question_id != id);
-            return commit(store, snapshot, observation.expected_revision, &id, now_ms, true)
-                .map(Some);
-        }
-        return Ok(None);
-    }
-    if !observation.active {
-        return Ok(None);
-    }
-    let request = MultiplanAskRequest {
-        multiplan_id: observation.multiplan_id,
-        pr_id: Some(observation.pr_id),
-        prompt: observation.rule.prompt().to_owned(),
-        options: observation.rule.options().into_iter().map(str::to_owned).collect(),
-        recommended_option_index: None,
-        recommendation_note: None,
-        required: true,
-        expected_revision: observation.expected_revision,
-    };
-    add_question(
-        store,
-        request,
-        MultiplanQuestionSource::Rule,
-        MultiplanQuestionState::Open,
-        Some(rule_id),
-        Some(id),
-        now_ms,
-    )
-    .map(Some)
 }
 
 pub fn answer_question(

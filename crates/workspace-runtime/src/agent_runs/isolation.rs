@@ -164,31 +164,6 @@ impl RunServices {
         }
     }
 
-    pub fn micro_vm_refusal_for(
-        &self,
-        kind: RunKind,
-        input: Option<&AgentRunInput>,
-    ) -> Result<Option<MicroVmRefusal>> {
-        match self.select_runner(IsolationClass::MicroVm) {
-            Ok(_) => {}
-            Err(Error::AgentRun {
-                reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
-            }) => {
-                return Ok(Some(match micro_vm_refusal {
-                    Some(reason) => reason,
-                    None => MicroVmRefusal::RunnerUnavailable,
-                }));
-            }
-            Err(error) => return Err(error),
-        }
-        let cli = self.cli_for_run(kind, input)?;
-        match self.current_launch()?.resolve_guest_run(cli) {
-            Ok(_) => Ok(None),
-            Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
-            Err(error) => Err(error),
-        }
-    }
-
     fn select_isolation(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<Selection> {
         let cli = self.cli_for_run(kind, input)?;
         let (unavailable, fallback_reason) = match self.select_runner(IsolationClass::MicroVm) {

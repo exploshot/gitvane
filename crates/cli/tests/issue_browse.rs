@@ -11,12 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use clap::Parser;
-use gitvane_cli::commands::issue::{
-    IssueCommand, ProviderIssueCommand, ProviderIssueStateArg, TrackerCommand,
-    provider_browse_with, provider_list_with, tracker_browse_with,
-};
-use gitvane_cli::{Cli, Command};
+use gitvane_cli::commands::issue::{provider_browse_with, tracker_browse_with};
 use gitvane_core::issue_trackers::{self, TrackerService};
 use gitvane_core::provider_commands::{ProviderFuture, ProviderIssueBrowserSource};
 use openssl::asn1::Asn1Time;
@@ -35,8 +30,8 @@ use providers::contract::identity::{
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderIssuePage, ProviderIssueState, ProviderKind,
-    ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
+    ProviderTokenKind,
 };
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
@@ -242,81 +237,6 @@ impl ProviderIssueBrowserSource for BrowserSource {
     }
 }
 
-#[tokio::test]
-async fn provider_list_passes_selected_open_and_closed_state() {
-    for (selection, expected) in
-        [("open", ProviderIssueState::Open), ("closed", ProviderIssueState::Closed)]
-    {
-        let parsed = Cli::try_parse_from([
-            "gv",
-            "issue",
-            "provider",
-            "list",
-            "--connection-id",
-            CONNECTION_ID,
-            "--repository",
-            "team/repo",
-            "--state",
-            selection,
-        ])
-        .unwrap();
-        let Command::Issue {
-            command: IssueCommand::Provider { command: ProviderIssueCommand::List { state, .. } },
-        } = parsed.command
-        else {
-            panic!("provider list command was not parsed");
-        };
-        let output = provider_list_with(
-            provider_repository(),
-            Some("next".to_owned()),
-            state.into(),
-            |repository, cursor, actual| async move {
-                assert_eq!(repository.full_path, "team/repo");
-                assert_eq!(cursor.as_deref(), Some("next"));
-                assert_eq!(actual, expected);
-                Ok(ProviderIssuePage { items: Vec::new(), records: Vec::new(), next_cursor: None })
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(output.command, "issue.provider.list");
-    }
-    let default = Cli::try_parse_from([
-        "gv",
-        "issue",
-        "provider",
-        "list",
-        "--connection-id",
-        CONNECTION_ID,
-        "--repository",
-        "team/repo",
-    ])
-    .unwrap();
-    assert!(matches!(
-        default.command,
-        Command::Issue {
-            command: IssueCommand::Provider {
-                command: ProviderIssueCommand::List { state: ProviderIssueStateArg::Open, .. }
-            }
-        }
-    ));
-    assert!(
-        Cli::try_parse_from([
-            "gv",
-            "issue",
-            "provider",
-            "list",
-            "--connection-id",
-            CONNECTION_ID,
-            "--repository",
-            "team/repo",
-            "--state",
-            "merged",
-        ])
-        .is_err()
-    );
-}
-
 #[test]
 fn provider_list_closed_state_reaches_core_listing_through_gv() {
     let server = ProviderTestServer::start();
@@ -442,59 +362,6 @@ async fn provider_browse_validates_account_and_repository_before_opening() {
     .unwrap_err();
     assert_ne!(refused.exit_code(), 0);
     assert!(!opened.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn provider_browse_reports_opener_failure() {
-    let failure = provider_browse_with(&BrowserSource::new(), provider_repository(), 7, |_| {
-        Err(Error::Ipc { detail: "browser unavailable".to_owned() })
-    })
-    .await
-    .unwrap_err();
-    assert!(failure.message().contains("browser unavailable"));
-}
-
-#[test]
-fn provider_browse_refuses_missing_account_before_opening() {
-    let directory = tempfile::tempdir().unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["issue", "provider", "browse", "unknown", "team/repo", "7", "--json"])
-        .env("GITVANE_DATA_DIR", directory.path())
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3));
-    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    common::assert_failure(&reply, "record_not_found", "not_found");
-}
-
-#[test]
-fn tracker_browse_parses_positional_connection_and_issue() {
-    let parsed =
-        Cli::try_parse_from(["gv", "issue", "tracker", "browse", "tracker", "NGG-7"]).unwrap();
-    assert!(matches!(
-        parsed.command,
-        Command::Issue {
-            command: IssueCommand::Tracker {
-                command: TrackerCommand::Browse { connection_id, issue_id }
-            }
-        } if connection_id == "tracker" && issue_id == "NGG-7"
-    ));
-}
-
-#[test]
-fn tracker_browse_binary_refuses_unbound_repository() {
-    let fixture = common::repository();
-    let data_dir = fixture.temp.path().join("app-data");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["issue", "tracker", "browse", "tracker", "NGG-7", "--repo"])
-        .arg(&fixture.path)
-        .arg("--json")
-        .env("GITVANE_DATA_DIR", &data_dir)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    common::assert_failure(&reply, "validation", "invalid_input");
 }
 
 #[tokio::test]

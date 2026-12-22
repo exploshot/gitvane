@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Barrier, Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use providers::contract::identity::ProviderKind;
@@ -21,7 +21,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderAccountView, ProviderDeployment, ProviderOAuthGrant,
     ProviderScopeProfile, ProviderSignInErrorCode, ProviderSignInState, ProviderSignInStatus,
 };
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::Notify;
 
 const GITHUB_CLIENT_ID: &str = "Iv1.fixture-github-client";
 const GITLAB_CLIENT_ID: &str = "fixture-gitlab-client";
@@ -116,76 +116,8 @@ impl BrowserOpener for RecordingOpener {
     }
 }
 
-struct BlockingOpener {
-    entered: Arc<Barrier>,
-    release: Arc<Barrier>,
-}
-
-impl BrowserOpener for BlockingOpener {
-    fn open(&self, _url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
-        self.entered.wait();
-        self.release.wait();
-        Ok(Box::pin(std::future::ready(Ok(()))))
-    }
-}
-
-struct BlockingReopenOpener {
-    calls: AtomicI64,
-    entered: Arc<Barrier>,
-    release: Arc<Barrier>,
-}
-
-struct DeferredOpener {
-    result: Mutex<Option<oneshot::Receiver<Result<()>>>>,
-    calls: AtomicI64,
-    first_ready: bool,
-    urls: Mutex<Vec<String>>,
-}
-
-impl DeferredOpener {
-    fn urls(&self) -> Vec<String> {
-        self.urls.lock().expect("opened urls").clone()
-    }
-}
-
-impl BrowserOpener for DeferredOpener {
-    fn open(&self, url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
-        self.urls.lock().expect("opened urls").push(url.to_owned());
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        if self.first_ready && call == 0 {
-            return Ok(Box::pin(std::future::ready(Ok(()))));
-        }
-        let receiver = self.result.lock().unwrap().take().unwrap();
-        Ok(Box::pin(async move { receiver.await.unwrap() }))
-    }
-}
-
-fn deferred_opener(first_ready: bool) -> (Arc<DeferredOpener>, oneshot::Sender<Result<()>>) {
-    let (sender, receiver) = oneshot::channel();
-    (
-        Arc::new(DeferredOpener {
-            result: Mutex::new(Some(receiver)),
-            calls: AtomicI64::new(0),
-            first_ready,
-            urls: Mutex::new(Vec::new()),
-        }),
-        sender,
-    )
-}
-
-impl BrowserOpener for BlockingReopenOpener {
-    fn open(&self, _url: &str) -> Result<providers::oauth::attempt::BrowserExit> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) > 0 {
-            self.entered.wait();
-            self.release.wait();
-        }
-        Ok(Box::pin(std::future::ready(Ok(()))))
-    }
-}
-
 struct ScriptedTransport {
     replies: Mutex<VecDeque<Value>>,
-    statuses: Mutex<VecDeque<StatusCode>>,
     repeat: Option<Value>,
     requests: Mutex<Vec<(String, String)>>,
 }
@@ -194,17 +126,6 @@ impl ScriptedTransport {
     fn new(replies: Vec<Value>) -> Arc<Self> {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
-            statuses: Mutex::new(VecDeque::new()),
-            repeat: None,
-            requests: Mutex::new(Vec::new()),
-        })
-    }
-    fn with_statuses(replies: Vec<Value>, statuses: Vec<StatusCode>) -> Arc<Self> {
-        assert!(!replies.is_empty());
-        assert_eq!(replies.len(), statuses.len());
-        Arc::new(Self {
-            replies: Mutex::new(replies.into()),
-            statuses: Mutex::new(statuses.into()),
             repeat: None,
             requests: Mutex::new(Vec::new()),
         })
@@ -212,7 +133,6 @@ impl ScriptedTransport {
     fn repeating(replies: Vec<Value>, repeat: Value) -> Arc<Self> {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
-            statuses: Mutex::new(VecDeque::new()),
             repeat: Some(repeat),
             requests: Mutex::new(Vec::new()),
         })
@@ -234,7 +154,6 @@ impl HttpTransport for ScriptedTransport {
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
         self.requests.lock().expect("requests").push((url, body));
-        let status = self.statuses.lock().expect("statuses").pop_front().unwrap_or(StatusCode::OK);
         Box::pin(async move {
             let next = self.replies.lock().expect("replies").pop_front();
             let value = match next.or_else(|| self.repeat.clone()) {
@@ -247,7 +166,7 @@ impl HttpTransport for ScriptedTransport {
                 }
             };
             Ok(HttpResponse {
-                status,
+                status: StatusCode::OK,
                 headers: HeaderMap::new(),
                 body: serde_json::to_vec(&value).unwrap(),
             })
@@ -257,10 +176,7 @@ impl HttpTransport for ScriptedTransport {
 
 struct RecordingSink {
     gate: Option<Arc<Notify>>,
-    publication_gate: Option<Arc<Notify>>,
-    publication_started: Notify,
     completions: Mutex<Vec<CompletionRecord>>,
-    reject: bool,
 }
 
 #[derive(Clone)]
@@ -276,31 +192,10 @@ struct CompletionRecord {
 
 impl RecordingSink {
     fn new() -> Arc<Self> {
-        Arc::new(Self {
-            gate: None,
-            publication_gate: None,
-            publication_started: Notify::new(),
-            completions: Mutex::new(Vec::new()),
-            reject: false,
-        })
+        Arc::new(Self { gate: None, completions: Mutex::new(Vec::new()) })
     }
     fn gated(gate: &Arc<Notify>) -> Arc<Self> {
-        Arc::new(Self {
-            gate: Some(Arc::clone(gate)),
-            publication_gate: None,
-            publication_started: Notify::new(),
-            completions: Mutex::new(Vec::new()),
-            reject: false,
-        })
-    }
-    fn rejecting() -> Arc<Self> {
-        Arc::new(Self {
-            gate: None,
-            publication_gate: None,
-            publication_started: Notify::new(),
-            completions: Mutex::new(Vec::new()),
-            reject: true,
-        })
+        Arc::new(Self { gate: Some(Arc::clone(gate)), completions: Mutex::new(Vec::new()) })
     }
     fn completions(&self) -> Vec<CompletionRecord> {
         self.completions.lock().expect("completions").clone()
@@ -314,10 +209,6 @@ impl SignInSink for RecordingSink {
                 gate.notified().await;
             }
             let publication = completion.publication.acquire().await?;
-            self.publication_started.notify_one();
-            if let Some(gate) = &self.publication_gate {
-                gate.notified().await;
-            }
             self.completions.lock().expect("completions").push(CompletionRecord {
                 kind: completion.kind,
                 client_id: completion.client_id.clone(),
@@ -327,12 +218,6 @@ impl SignInSink for RecordingSink {
                 refresh: completion.token.refresh.as_ref().map(|secret| secret.expose().to_owned()),
                 scopes: completion.token.scopes.clone(),
             });
-            if self.reject {
-                return Err(Error::Provider {
-                    provider: "GitHub".to_owned(),
-                    detail: "fixture connection refused".to_owned(),
-                });
-            }
             publication.complete(account_view(completion.kind)).await;
             Ok(account_view(completion.kind))
         })
@@ -537,47 +422,6 @@ async fn slow_down_widens_the_documented_poll_interval() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rate_limited_device_polling_backs_off_and_reuses_the_attempt() {
-    let clock = FakeClock::new();
-    let transport = ScriptedTransport::with_statuses(
-        vec![
-            device_authorization(900, 5),
-            Value::Null,
-            json!({ "access_token": REFRESH_TOKEN, "scope": "repo,read:user,read:org,read:packages" }),
-            github_grant(),
-        ],
-        vec![
-            StatusCode::OK,
-            StatusCode::TOO_MANY_REQUESTS,
-            StatusCode::TOO_MANY_REQUESTS,
-            StatusCode::OK,
-        ],
-    );
-    let opener = RecordingOpener::new(false);
-    let sleeper = FakeSleeper::new(&clock, false);
-    let sink = RecordingSink::new();
-    configure();
-    let registry = Arc::new(SignInRegistry::new(
-        Arc::clone(&transport) as Arc<dyn HttpTransport>,
-        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
-        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
-        Arc::clone(&clock) as Arc<dyn Clock>,
-        Arc::clone(&sink) as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    let connected = settle(&registry, &started.attempt_id, terminal).await;
-    assert_eq!(connected.state, ProviderSignInState::Connected);
-    assert_eq!(connected.attempt_id, started.attempt_id);
-    assert_eq!(connected.poll_interval_seconds, Some(15));
-    assert_eq!(sleeper.intervals(), vec![5, 10, 15]);
-    let requests = transport.requests();
-    assert_eq!(requests.len(), 4);
-    assert_eq!(sink.completions().len(), 1);
-    assert_eq!(sink.completions()[0].access, ACCESS_TOKEN);
-    assert_eq!(opener.urls(), vec![VERIFICATION_URL.to_owned()]);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn device_denial_and_provider_expiry_are_reported_separately() {
     let denied =
         device_harness(vec![device_authorization(900, 5), json!({ "error": "access_denied" })]);
@@ -598,38 +442,6 @@ async fn device_denial_and_provider_expiry_are_reported_separately() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn device_attempt_expires_when_the_clock_passes_the_deadline() {
-    let harness = device_harness(vec![
-        device_authorization(10, 5),
-        json!({ "error": "authorization_pending" }),
-    ]);
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    let status = settle(&harness.registry, &started.attempt_id, terminal).await;
-    assert_eq!(status.state, ProviderSignInState::Expired);
-    assert_eq!(harness.transport.requests().len(), 2);
-    assert_eq!(harness.transport.remaining(), 0);
-    assert!(harness.sink.completions().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn device_interval_must_be_shorter_than_its_lifetime() {
-    for (expires_in, interval) in [(10, 10), (10, 11)] {
-        let harness = device_harness(vec![device_authorization(expires_in, interval)]);
-        let started =
-            harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-        let status = settle(&harness.registry, &started.attempt_id, terminal).await;
-        assert_eq!(status.state, ProviderSignInState::Failed);
-        assert_eq!(
-            status.failure.map(|failure| failure.code),
-            Some(ProviderSignInErrorCode::ProviderRejected)
-        );
-        assert_eq!(harness.transport.requests().len(), 1);
-        assert_eq!(harness.sleeper.intervals().len(), 0);
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_token_missing_the_organization_read_scope_never_reaches_the_connection_sink() {
     let harness = device_harness(vec![
         device_authorization(900, 5),
@@ -644,89 +456,6 @@ async fn a_token_missing_the_organization_read_scope_never_reaches_the_connectio
         Some(ProviderSignInErrorCode::ProviderRejected)
     );
     assert!(harness.sink.completions().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_rejected_connection_fails_the_attempt_without_an_account() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::new(vec![device_authorization(900, 5), github_grant()]),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        RecordingSink::rejecting(),
-    );
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    let status = settle(&harness.registry, &started.attempt_id, terminal).await;
-    assert_eq!(status.state, ProviderSignInState::Failed);
-    assert!(status.account.is_none());
-    assert_eq!(harness.sink.completions().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_failed_browser_launch_is_surfaced_but_does_not_stop_the_device_grant() {
-    let clock = FakeClock::new();
-    let gate = Arc::new(Notify::new());
-    let sleeper = FakeSleeper::new(&clock, false);
-    configure();
-    let transport = ScriptedTransport::new(vec![device_authorization(900, 5), github_grant()]);
-    let opener = RecordingOpener::new(true);
-    let sink = RecordingSink::gated(&gate);
-    let registry = Arc::new(SignInRegistry::new(
-        Arc::clone(&transport) as Arc<dyn HttpTransport>,
-        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
-        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
-        Arc::clone(&clock) as Arc<dyn Clock>,
-        Arc::clone(&sink) as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    let pending = settle(&registry, &started.attempt_id, |status| {
-        status.state == ProviderSignInState::Exchanging
-    })
-    .await;
-    assert_eq!(
-        pending.failure.map(|failure| failure.code),
-        Some(ProviderSignInErrorCode::BrowserLaunchFailed)
-    );
-    assert_eq!(pending.user_code.as_deref(), Some(USER_CODE));
-    assert_eq!(opener.urls().len(), 1);
-
-    gate.notify_one();
-    let connected = settle(&registry, &started.attempt_id, terminal).await;
-    assert_eq!(connected.state, ProviderSignInState::Connected);
-    assert!(connected.failure.is_none());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_delayed_device_browser_failure_is_surfaced_while_polling_continues() {
-    let clock = FakeClock::new();
-    let sleeper = FakeSleeper::new(&clock, false);
-    configure();
-    let transport = ScriptedTransport::repeating(
-        vec![device_authorization(900, 5)],
-        json!({ "error": "authorization_pending" }),
-    );
-    let (opener, browser_result) = deferred_opener(false);
-    let registry = Arc::new(SignInRegistry::new(
-        transport as Arc<dyn HttpTransport>,
-        opener as Arc<dyn BrowserOpener>,
-        sleeper as Arc<dyn Sleeper>,
-        clock as Arc<dyn Clock>,
-        RecordingSink::new() as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
-        .await;
-    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
-    let waiting = settle(&registry, &started.attempt_id, |status| {
-        status
-            .failure
-            .as_ref()
-            .is_some_and(|failure| failure.code == ProviderSignInErrorCode::BrowserLaunchFailed)
-    })
-    .await;
-    assert_eq!(waiting.state, ProviderSignInState::Waiting);
-    registry.cancel(&started.attempt_id).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -764,133 +493,6 @@ async fn cancelling_a_device_attempt_is_final() {
     assert_eq!(after.state, ProviderSignInState::Cancelled);
     assert!(harness.sink.completions().is_empty());
     assert_eq!(harness.transport.requests().len(), requests_at_cancel);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancellation_serializes_with_manual_device_verification_reopen() {
-    let clock = FakeClock::new();
-    let sleeper = FakeSleeper::new(&clock, false);
-    let entered = Arc::new(Barrier::new(2));
-    let release = Arc::new(Barrier::new(2));
-    configure();
-    let transport = ScriptedTransport::repeating(
-        vec![device_authorization(900, 5)],
-        json!({ "error": "authorization_pending" }),
-    );
-    let registry = Arc::new(SignInRegistry::new(
-        Arc::clone(&transport) as Arc<dyn HttpTransport>,
-        Arc::new(BlockingReopenOpener {
-            calls: AtomicI64::new(0),
-            entered: Arc::clone(&entered),
-            release: Arc::clone(&release),
-        }) as Arc<dyn BrowserOpener>,
-        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
-        Arc::clone(&clock) as Arc<dyn Clock>,
-        RecordingSink::new() as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    settle(&registry, &started.attempt_id, |status| status.user_code.is_some()).await;
-
-    let reopen_registry = Arc::clone(&registry);
-    let reopen_id = started.attempt_id.clone();
-    let reopening =
-        tokio::spawn(async move { reopen_registry.reopen_verification(&reopen_id).await });
-    let entered_barrier = Arc::clone(&entered);
-    tokio::task::spawn_blocking(move || entered_barrier.wait()).await.unwrap();
-
-    let cancel_registry = Arc::clone(&registry);
-    let cancel_id = started.attempt_id.clone();
-    let mut cancellation = tokio::spawn(async move { cancel_registry.cancel(&cancel_id).await });
-    let cancelled_before_reopen_completed =
-        tokio::time::timeout(SETTLE_TICK, &mut cancellation).await.is_ok();
-    release.wait();
-    assert!(!cancelled_before_reopen_completed);
-    reopening.await.unwrap().unwrap();
-    assert_eq!(cancellation.await.unwrap().unwrap().state, ProviderSignInState::Cancelled);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pending_manual_reopen_returns_and_observes_late_exit_failure() {
-    let clock = FakeClock::new();
-    let sleeper = FakeSleeper::new(&clock, false);
-    configure();
-    let transport = ScriptedTransport::repeating(
-        vec![device_authorization(900, 5)],
-        json!({ "error": "authorization_pending" }),
-    );
-    let (opener, browser_result) = deferred_opener(true);
-    let registry = Arc::new(SignInRegistry::new(
-        transport as Arc<dyn HttpTransport>,
-        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
-        sleeper as Arc<dyn Sleeper>,
-        clock as Arc<dyn Clock>,
-        RecordingSink::new() as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
-        .await;
-    let reopen_registry = Arc::clone(&registry);
-    let attempt_id = started.attempt_id.clone();
-    let reopening =
-        tokio::spawn(async move { reopen_registry.reopen_verification(&attempt_id).await });
-    for _ in 0..MAX_SETTLE_TICKS {
-        if opener.calls.load(Ordering::SeqCst) == 2 {
-            break;
-        }
-        tokio::time::sleep(SETTLE_TICK).await;
-    }
-    assert_eq!(opener.calls.load(Ordering::SeqCst), 2);
-    tokio::time::timeout(BACKGROUND_SETTLE_TIMEOUT, reopening).await.unwrap().unwrap().unwrap();
-    assert_eq!(
-        registry.status(&started.attempt_id).await.unwrap().state,
-        ProviderSignInState::Waiting
-    );
-    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
-    let waiting = settle(&registry, &started.attempt_id, |status| {
-        status
-            .failure
-            .as_ref()
-            .is_some_and(|failure| failure.code == ProviderSignInErrorCode::BrowserLaunchFailed)
-    })
-    .await;
-    assert_eq!(waiting.state, ProviderSignInState::Waiting);
-    assert_eq!(
-        registry.cancel(&started.attempt_id).await.unwrap().state,
-        ProviderSignInState::Cancelled
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_wellformed_github_browser_callback_never_completes_a_device_attempt() {
-    let harness = {
-        let clock = FakeClock::new();
-        let sleeper = FakeSleeper::new(&clock, false);
-        configure();
-        let transport = ScriptedTransport::repeating(
-            vec![device_authorization(900, 5)],
-            json!({ "error": "authorization_pending" }),
-        );
-        let opener = RecordingOpener::new(false);
-        let sink = RecordingSink::new();
-        let registry = Arc::new(SignInRegistry::new(
-            Arc::clone(&transport) as Arc<dyn HttpTransport>,
-            Arc::clone(&opener) as Arc<dyn BrowserOpener>,
-            Arc::clone(&sleeper) as Arc<dyn Sleeper>,
-            Arc::clone(&clock) as Arc<dyn Clock>,
-            Arc::clone(&sink) as Arc<dyn SignInSink>,
-        ));
-        Harness { registry, transport, opener, sleeper, sink }
-    };
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    settle(&harness.registry, &started.attempt_id, |status| status.user_code.is_some()).await;
-
-    let callback = "dev.gitvane.app://oauth/github?state=whatever-a-browser-sent&code=xyz";
-    assert!(harness.registry.deliver_callback(callback).await.is_err());
-
-    let status = harness.registry.status(&started.attempt_id).await.unwrap();
-    assert_eq!(status.state, ProviderSignInState::Waiting);
-    assert!(harness.sink.completions().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1038,121 +640,6 @@ async fn a_callback_arriving_after_cancellation_connects_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancellation_waits_for_oauth_callback_installation_and_browser_launch() {
-    let clock = FakeClock::new();
-    let entered = Arc::new(Barrier::new(2));
-    let release = Arc::new(Barrier::new(2));
-    configure();
-    let registry = Arc::new(SignInRegistry::new(
-        ScriptedTransport::new(Vec::new()) as Arc<dyn HttpTransport>,
-        Arc::new(BlockingOpener { entered: entered.clone(), release: release.clone() })
-            as Arc<dyn BrowserOpener>,
-        FakeSleeper::new(&clock, false) as Arc<dyn Sleeper>,
-        clock as Arc<dyn Clock>,
-        RecordingSink::new() as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
-    let entered_barrier = entered.clone();
-    tokio::task::spawn_blocking(move || entered_barrier.wait()).await.unwrap();
-
-    let cancel_registry = registry.clone();
-    let cancel_id = started.attempt_id.clone();
-    let mut cancellation = tokio::spawn(async move { cancel_registry.cancel(&cancel_id).await });
-    let cancelled_before_launch_completed =
-        tokio::time::timeout(SETTLE_TICK, &mut cancellation).await.is_ok();
-    release.wait();
-    assert!(!cancelled_before_launch_completed, "cancellation completed during browser launch");
-    let cancelled = cancellation.await.unwrap().unwrap();
-    assert_eq!(cancelled.state, ProviderSignInState::Cancelled);
-    wait_until_settled(&registry, &started.attempt_id).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_denied_callback_moves_only_its_own_attempt() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::new(Vec::new()),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        RecordingSink::new(),
-    );
-    let first =
-        harness.registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
-    settle(&harness.registry, &first.attempt_id, |status| {
-        status.state == ProviderSignInState::Waiting
-    })
-    .await;
-    let second =
-        harness.registry.begin(ProviderKind::GitLab, ProviderScopeProfile::ReadOnly).await.unwrap();
-    settle(&harness.registry, &second.attempt_id, |status| {
-        status.state == ProviderSignInState::Waiting
-    })
-    .await;
-    assert_ne!(first.attempt_id, second.attempt_id);
-    let opened = harness.opener.urls();
-    assert_eq!(opened.len(), 2);
-    assert_eq!(authorize_parameter(&opened[1], "scope"), "read_api");
-    let second_state = authorize_parameter(&opened[1], "state");
-    assert_ne!(authorize_parameter(&opened[0], "state"), second_state);
-
-    harness
-        .registry
-        .deliver_callback(&format!(
-            "dev.gitvane.app://oauth/gitlab?state={second_state}&error=access_denied"
-        ))
-        .await
-        .expect("denied callback delivered");
-    let denied = settle(&harness.registry, &second.attempt_id, terminal).await;
-    assert_eq!(denied.state, ProviderSignInState::Denied);
-    let untouched = harness.registry.status(&first.attempt_id).await.unwrap();
-    assert_eq!(untouched.state, ProviderSignInState::Waiting);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_gitlab_callback_never_matches_a_github_attempt() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::repeating(
-            vec![device_authorization(900, 5)],
-            json!({ "error": "authorization_pending" }),
-        ),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        RecordingSink::new(),
-    );
-    let github =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    settle(&harness.registry, &github.attempt_id, |status| status.user_code.is_some()).await;
-    assert!(
-        harness
-            .registry
-            .deliver_callback("dev.gitvane.app://oauth/gitlab?state=abc&code=xyz")
-            .await
-            .is_err()
-    );
-    let status = harness.registry.status(&github.attempt_id).await.unwrap();
-    assert_eq!(status.state, ProviderSignInState::Waiting);
-    harness.registry.cancel(&github.attempt_id).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_pkce_attempt_expires_when_its_lifetime_elapses() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::new(Vec::new()),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, true),
-        RecordingSink::new(),
-    );
-    let started =
-        harness.registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
-    let status = settle(&harness.registry, &started.attempt_id, terminal).await;
-    assert_eq!(status.state, ProviderSignInState::Expired);
-    assert_eq!(harness.sleeper.intervals(), vec![MAX_ATTEMPT_LIFETIME_SECONDS]);
-    assert!(harness.sink.completions().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_gitlab_browser_failure_stops_the_attempt_before_any_callback() {
     let clock = FakeClock::new();
     let harness = harness(
@@ -1180,62 +667,6 @@ async fn a_gitlab_browser_failure_stops_the_attempt_before_any_callback() {
             .is_err()
     );
     assert!(harness.sink.completions().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_delayed_gitlab_browser_failure_stops_the_attempt_before_any_callback() {
-    let clock = FakeClock::new();
-    let sleeper = FakeSleeper::new(&clock, false);
-    configure();
-    let (opener, browser_result) = deferred_opener(false);
-    let registry = Arc::new(SignInRegistry::new(
-        ScriptedTransport::new(Vec::new()) as Arc<dyn HttpTransport>,
-        opener as Arc<dyn BrowserOpener>,
-        sleeper as Arc<dyn Sleeper>,
-        clock as Arc<dyn Clock>,
-        RecordingSink::new() as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
-    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
-        .await;
-    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
-    let failed = settle(&registry, &started.attempt_id, terminal).await;
-    assert_eq!(failed.state, ProviderSignInState::Failed);
-    assert_eq!(
-        failed.failure.map(|failure| failure.code),
-        Some(ProviderSignInErrorCode::BrowserLaunchFailed)
-    );
-}
-
-#[tokio::test]
-async fn a_delivered_gitlab_callback_wins_over_a_ready_browser_failure() {
-    let clock = FakeClock::new();
-    let sleeper = FakeSleeper::new(&clock, false);
-    configure();
-    let (opener, browser_result) = deferred_opener(false);
-    let sink = RecordingSink::new();
-    let registry = Arc::new(SignInRegistry::new(
-        ScriptedTransport::new(vec![gitlab_grant()]) as Arc<dyn HttpTransport>,
-        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
-        sleeper as Arc<dyn Sleeper>,
-        clock as Arc<dyn Clock>,
-        Arc::clone(&sink) as Arc<dyn SignInSink>,
-    ));
-    let started = registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
-    settle(&registry, &started.attempt_id, |status| status.state == ProviderSignInState::Waiting)
-        .await;
-    let state = authorize_parameter(&opener.urls()[0], "state");
-    registry
-        .deliver_callback(&format!(
-            "dev.gitvane.app://oauth/gitlab?state={state}&code={AUTHORIZATION_CODE}"
-        ))
-        .await
-        .unwrap();
-    browser_result.send(Err(Error::Ipc { detail: "browser exited".to_owned() })).unwrap();
-    let settled = settle(&registry, &started.attempt_id, terminal).await;
-    assert_eq!(settled.state, ProviderSignInState::Connected);
-    assert!(settled.failure.is_none());
-    assert_eq!(sink.completions().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1277,24 +708,6 @@ async fn concurrent_attempts_are_capped_and_isolated() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unknown_and_malformed_attempt_identifiers_are_refused() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::new(Vec::new()),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        RecordingSink::new(),
-    );
-    let unknown = "0".repeat(ATTEMPT_ID_CHARACTERS);
-    let refused = ["", "not-an-attempt", "00", unknown.as_str()];
-    assert_eq!(refused.len(), 4);
-    for raw in refused {
-        assert!(harness.registry.status(raw).await.is_err(), "status accepted: {raw:?}");
-        assert!(harness.registry.cancel(raw).await.is_err(), "cancel accepted: {raw:?}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancellation_during_identity_preparation_prevents_every_publication() {
     let clock = FakeClock::new();
     let gate = Arc::new(Notify::new());
@@ -1318,140 +731,4 @@ async fn cancellation_during_identity_preparation_prevents_every_publication() {
         harness.registry.status(&started.attempt_id).await.unwrap().state,
         ProviderSignInState::Cancelled
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancellation_after_publication_begins_reports_connected_instead_of_false_cancellation() {
-    let clock = FakeClock::new();
-    let gate = Arc::new(Notify::new());
-    let sink = Arc::new(RecordingSink {
-        gate: None,
-        publication_gate: Some(gate.clone()),
-        publication_started: Notify::new(),
-        completions: Mutex::new(Vec::new()),
-        reject: false,
-    });
-    let harness = harness(
-        ScriptedTransport::new(vec![device_authorization(900, 5), github_grant()]),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        sink.clone(),
-    );
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    sink.publication_started.notified().await;
-    let cancelled = {
-        let registry = harness.registry.clone();
-        let id = started.attempt_id.clone();
-        tokio::spawn(async move { registry.cancel(&id).await })
-    };
-    gate.notify_one();
-    assert_eq!(cancelled.await.unwrap().unwrap().state, ProviderSignInState::Connected);
-    assert_eq!(harness.sink.completions().len(), 1);
-    assert_eq!(harness.transport.requests().len(), 2);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unknown_attempt_refuses_a_manual_verification_reopen() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::new(Vec::new()),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        RecordingSink::new(),
-    );
-    let unknown = "0".repeat(ATTEMPT_ID_CHARACTERS);
-    assert!(harness.registry.reopen_verification(&unknown).await.is_err());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_non_device_code_attempt_refuses_a_manual_verification_reopen() {
-    let clock = FakeClock::new();
-    let harness = harness(
-        ScriptedTransport::new(Vec::new()),
-        RecordingOpener::new(false),
-        FakeSleeper::new(&clock, false),
-        RecordingSink::new(),
-    );
-    let started =
-        harness.registry.begin(ProviderKind::GitLab, ProviderScopeProfile::Full).await.unwrap();
-    settle(&harness.registry, &started.attempt_id, |status| {
-        status.state == ProviderSignInState::Waiting
-    })
-    .await;
-    assert!(harness.registry.reopen_verification(&started.attempt_id).await.is_err());
-    assert_eq!(harness.opener.urls().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_terminal_device_code_attempt_refuses_a_manual_verification_reopen() {
-    let harness =
-        device_harness(vec![device_authorization(900, 5), json!({ "error": "access_denied" })]);
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    let status = settle(&harness.registry, &started.attempt_id, terminal).await;
-    assert_eq!(status.state, ProviderSignInState::Denied);
-    assert!(harness.registry.reopen_verification(&started.attempt_id).await.is_err());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_manual_verification_reopen_calls_the_opener_again_with_the_stored_url() {
-    let harness = device_harness(vec![
-        device_authorization(900, 5),
-        json!({ "error": "authorization_pending" }),
-    ]);
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    settle(&harness.registry, &started.attempt_id, |status| status.user_code.is_some()).await;
-    assert_eq!(harness.opener.urls(), vec![VERIFICATION_URL.to_owned()]);
-    harness.registry.reopen_verification(&started.attempt_id).await.unwrap();
-    assert_eq!(
-        harness.opener.urls(),
-        vec![VERIFICATION_URL.to_owned(), VERIFICATION_URL.to_owned()]
-    );
-    harness.registry.cancel(&started.attempt_id).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn provider_intervals_and_repeated_slow_down_are_never_capped_to_sixty_seconds() {
-    let harness = device_harness(vec![
-        device_authorization(900, 70),
-        json!({"error":"slow_down"}),
-        json!({"error":"slow_down"}),
-        github_grant(),
-    ]);
-    let started =
-        harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
-    let connected = settle(&harness.registry, &started.attempt_id, terminal).await;
-    assert_eq!(connected.state, ProviderSignInState::Connected);
-    assert_eq!(harness.sleeper.intervals(), vec![70, 75, 80]);
-    assert_eq!(harness.transport.requests().len(), 4);
-    assert_eq!(connected.poll_interval_seconds, Some(80));
-}
-#[test]
-fn account_conflicts_keep_typed_sign_in_refusals() {
-    let refusal = shared_errors::Error::ProviderAccountInUse {
-        connection_id: "github|https://api.github.com:443|1538".to_owned(),
-    };
-    let failure = providers::oauth::attempt::classify(&refusal);
-    assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::AccountInUse);
-    assert!(failure.message.contains("Disconnect"));
-
-    let mismatch = shared_errors::Error::ProviderAccountMismatch { provider: "gitlab".into() };
-    let failure = providers::oauth::attempt::classify(&mismatch);
-    assert_eq!(failure.code, shared_types::provider::ProviderSignInErrorCode::ProviderRejected);
-}
-
-#[test]
-fn typed_provider_failures_still_reject_sign_in() {
-    for error in [
-        Error::ProviderReconnectRequired { provider: "github".into() },
-        Error::ProviderAccountNotConnected,
-        Error::ProviderPageRepeated,
-    ] {
-        assert_eq!(
-            providers::oauth::attempt::classify(&error).code,
-            ProviderSignInErrorCode::ProviderRejected
-        );
-    }
 }

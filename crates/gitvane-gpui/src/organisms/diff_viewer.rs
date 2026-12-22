@@ -827,6 +827,15 @@ fn pending_body() -> AnyElement {
     div().flex_1().debug_selector(|| DIFF_EMPTY_SELECTOR.to_owned()).into_any_element()
 }
 
+fn loading_body() -> AnyElement {
+    super::provider_review::skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .debug_selector(|| DIFF_EMPTY_SELECTOR.to_owned())
+        .into_any_element()
+}
+
 fn notice_body(line: &'static str, detail: Option<&'static str>) -> AnyElement {
     empty_state(line, detail, DIFF_EMPTY_SELECTOR).p_3().into_any_element()
 }
@@ -896,7 +905,8 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
     let model = props.model;
     let notice = match model.status() {
         DiffStatus::Idle => Some(Some(copy::DIFF_IDLE)),
-        DiffStatus::Loading | DiffStatus::Failed => Some(None),
+        DiffStatus::Loading => return loading_body(),
+        DiffStatus::Failed => Some(None),
         DiffStatus::Unavailable => Some(Some(copy::REPOSITORY_UNAVAILABLE)),
         DiffStatus::TooLarge => Some(Some(copy::DIFF_TOO_LARGE)),
         DiffStatus::Ready if model.is_empty() => Some(Some(copy::DIFF_NO_CHANGES)),

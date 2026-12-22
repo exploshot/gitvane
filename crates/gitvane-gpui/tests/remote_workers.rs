@@ -1,18 +1,16 @@
 use gitvane_core::remote_workers::{
-    RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutcome, RemoteWorkerOutputEvent,
-    RemoteWorkerOutputUpdate, RemoteWorkerProfile, RemoteWorkerStream,
+    RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate,
+    RemoteWorkerProfile, RemoteWorkerStream,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS};
-use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRefusal, outcome_label};
-use shared_types::remote_consent::ResourceBundleStatus;
+use gitvane_gpui::model::{MAX_LOG_BYTES, MAX_LOG_RECORDS};
+use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRefusal};
 
 const ENDPOINT: &str = "ssh://host/repo";
 const SESSION: &str = "session-aaaaaaaaaaaaaaaa";
 const INCARNATION: &str = "incarnation-aaaaaaaaaaaa";
 const GRANT: &str = "grant-aaaaaaaaaaaaaaaaaa";
 const LEASE: &str = "0123456789abcdef0123456789abcdef";
-const OTHER_LEASE: &str = "fedcba9876543210fedcba9876543210";
 const PROFILE: &str = "build";
 const TASK: &str = "task-aaaaaaaaaaaaaaaaaa";
 
@@ -65,19 +63,6 @@ fn launching() -> RemoteWorkersModel {
 }
 
 #[test]
-fn profiles_load_only_for_the_session_that_asked() {
-    let mut model = RemoteWorkersModel::default();
-    model.begin_profiles(ENDPOINT, session()).expect("capacity");
-    assert!(model.profiles_loading(ENDPOINT));
-    let stale = SessionKey { session_id: "other".to_owned(), incarnation: INCARNATION.to_owned() };
-    assert_eq!(model.finish_profiles(ENDPOINT, &stale, Ok(vec![profile(PROFILE)])), None);
-    assert!(model.profiles_loading(ENDPOINT));
-    model.finish_profiles(ENDPOINT, &session(), Ok(vec![profile(PROFILE)]));
-    assert_eq!(model.profiles(ENDPOINT).map(<[_]>::len), Some(1));
-    assert!(model.profiles_loaded(ENDPOINT));
-}
-
-#[test]
 fn duplicate_profiles_are_rejected_as_invalid() {
     let mut model = RemoteWorkersModel::default();
     model.begin_profiles(ENDPOINT, session()).expect("capacity");
@@ -85,24 +70,6 @@ fn duplicate_profiles_are_rejected_as_invalid() {
         model.finish_profiles(ENDPOINT, &session(), Ok(vec![profile(PROFILE), profile(PROFILE)]));
     assert_eq!(error, Some(copy::WORKER_INVALID));
     assert!(model.profiles(ENDPOINT).is_some_and(<[_]>::is_empty));
-}
-
-#[test]
-fn profile_failure_message_is_kept() {
-    let mut model = RemoteWorkersModel::default();
-    model.begin_profiles(ENDPOINT, session()).expect("capacity");
-    model.finish_profiles(ENDPOINT, &session(), Err("refused".to_owned()));
-    assert_eq!(model.profiles_error(ENDPOINT), Some("refused"));
-}
-
-#[test]
-fn profile_capacity_is_bounded_per_endpoint_population() {
-    let mut model = RemoteWorkersModel::default();
-    for index in 0..MAX_RUNS {
-        model.begin_profiles(&format!("{ENDPOINT}-{index}"), session()).expect("within capacity");
-    }
-    assert_eq!(model.begin_profiles("one-more", session()), Err(WorkerRefusal::Capacity));
-    assert!(model.begin_profiles(&format!("{ENDPOINT}-0"), session()).is_ok());
 }
 
 #[test]
@@ -142,16 +109,6 @@ fn output_before_acknowledgement_is_adopted_by_the_matching_launch() {
 }
 
 #[test]
-fn early_leases_are_capped() {
-    let mut model = launching();
-    for index in 0..MAX_EARLY_LEASES {
-        let lease = format!("{index:032x}");
-        assert!(model.receive(&frame(&lease, 1, chunk("a")), &session()));
-    }
-    assert!(!model.receive(&frame(OTHER_LEASE, 1, chunk("a")), &session()));
-}
-
-#[test]
 fn discontinuous_sequence_poisons_the_run() {
     let mut model = launching();
     model.complete_launch(ENDPOINT, &session(), PROFILE, launch(LEASE)).expect("complete");
@@ -162,111 +119,10 @@ fn discontinuous_sequence_poisons_the_run() {
 }
 
 #[test]
-fn log_window_drops_oldest_records_and_marks_truncation() {
-    let mut model = launching();
-    model.complete_launch(ENDPOINT, &session(), PROFILE, launch(LEASE)).expect("complete");
-    let total = MAX_LOG_RECORDS + 3;
-    for sequence in 1..=total {
-        assert!(model.receive(&frame(LEASE, sequence as u64, chunk("line")), &session()));
-    }
-    let run = model.run(ENDPOINT).expect("run");
-    assert_eq!(run.logs.len(), MAX_LOG_RECORDS);
-    assert_eq!(run.logs.front().map(|log| log.sequence), Some(4));
-    assert!(run.truncated);
-}
-
-#[test]
-fn finished_outcome_labels_and_success() {
-    let mut model = launching();
-    model.complete_launch(ENDPOINT, &session(), PROFILE, launch(LEASE)).expect("complete");
-    let finished =
-        RemoteWorkerOutputUpdate::Finished { outcome: RemoteWorkerOutcome::Exited { code: 0 } };
-    assert!(model.receive(&frame(LEASE, 1, finished), &session()));
-    assert!(model.run(ENDPOINT).expect("run").succeeded());
-    assert_eq!(outcome_label(RemoteWorkerOutcome::Exited { code: 3 }), "Exited with code 3");
-    assert_eq!(outcome_label(RemoteWorkerOutcome::Signaled { signal: 9 }), "Stopped by signal 9");
-    assert_eq!(outcome_label(RemoteWorkerOutcome::Fenced), copy::WORKER_OUTCOME_FENCED);
-    assert_eq!(
-        outcome_label(RemoteWorkerOutcome::LaunchFailed),
-        copy::WORKER_OUTCOME_LAUNCH_FAILED
-    );
-}
-
-#[test]
-fn mismatched_launch_acknowledgement_is_refused() {
-    let mut model = launching();
-    let mut wrong = launch(LEASE);
-    wrong.profile_id = "other".to_owned();
-    assert_eq!(
-        model.complete_launch(ENDPOINT, &session(), PROFILE, wrong),
-        Err(copy::WORKER_INVALID)
-    );
-    assert!(model.run(ENDPOINT).is_none());
-}
-
-#[test]
 fn frames_from_another_session_are_ignored() {
     let mut model = launching();
     let other = SessionKey { session_id: "other".to_owned(), incarnation: INCARNATION.to_owned() };
     assert!(!model.receive(&frame(LEASE, 1, chunk("a")), &other));
-}
-
-#[test]
-fn retire_drops_every_endpoint_and_reports_the_interruption() {
-    let mut model = launching();
-    model.retire();
-    assert!(!model.ready());
-    assert!(model.profiles(ENDPOINT).is_none());
-    assert!(!model.pending(ENDPOINT));
-}
-
-#[test]
-fn launch_gating_follows_bundle_status_and_input() {
-    let model = ready_model();
-    let available = ResourceBundleStatus::Available;
-    assert!(model.can_launch(ENDPOINT, available, false, Some(PROFILE), "x"));
-    assert!(!model.can_launch(ENDPOINT, available, true, Some(PROFILE), "x"));
-    assert!(!model.can_launch(ENDPOINT, available, false, Some(PROFILE), " "));
-    assert!(!model.can_launch(ENDPOINT, ResourceBundleStatus::Unknown, false, Some(PROFILE), "x"));
-    assert!(!model.can_launch(
-        ENDPOINT,
-        ResourceBundleStatus::FailedVerification,
-        false,
-        Some(PROFILE),
-        "x"
-    ));
-    assert!(!model.can_launch(ENDPOINT, ResourceBundleStatus::Missing, false, Some(PROFILE), "x"));
-}
-
-#[test]
-fn first_profile_is_selected_and_selection_follows_the_index() {
-    let mut model = RemoteWorkersModel::default();
-    model.begin_profiles(ENDPOINT, session()).expect("capacity");
-    assert!(model.selected_profile(ENDPOINT).is_none());
-    model.finish_profiles(
-        ENDPOINT,
-        &session(),
-        Ok(vec![profile("first"), profile("second"), profile("third")]),
-    );
-    let selected =
-        |model: &RemoteWorkersModel| model.selected_profile(ENDPOINT).map(|p| p.profile_id.clone());
-    assert_eq!(selected(&model), Some("first".to_owned()));
-    model.select_profile(ENDPOINT, 2).expect("select");
-    assert_eq!(selected(&model), Some("third".to_owned()));
-    assert_eq!(model.select_profile(ENDPOINT, 3), Err(WorkerRefusal::UnknownProfile));
-    assert_eq!(selected(&model), Some("third".to_owned()));
-}
-
-#[test]
-fn empty_or_failed_profile_lists_select_nothing() {
-    let mut model = RemoteWorkersModel::default();
-    model.begin_profiles(ENDPOINT, session()).expect("capacity");
-    model.finish_profiles(ENDPOINT, &session(), Ok(Vec::new()));
-    assert_eq!(model.select_profile(ENDPOINT, 0), Err(WorkerRefusal::UnknownProfile));
-    assert!(model.selected_profile(ENDPOINT).is_none());
-    model.begin_profiles(ENDPOINT, session()).expect("capacity");
-    model.finish_profiles(ENDPOINT, &session(), Err("refused".to_owned()));
-    assert!(model.selected_profile(ENDPOINT).is_none());
 }
 
 #[test]

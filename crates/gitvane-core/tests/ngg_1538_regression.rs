@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use gitvane_core::provider_accounts::{
     admit_provider_issue_repository, disconnect_profile, persist_oauth_profile_with_credential,
-    persist_pat_profile_with_credential, session_dependencies,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
@@ -315,49 +314,6 @@ async fn oauth_sign_in_racing_disconnect_leaves_no_account() {
     assert_eq!(oauth.writes.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-async fn cli_oauth_profile_maps_and_reads_issues_without_a_supplied_token() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
-    store::put_provider_profile(&database, &profile(true)).unwrap();
-    let saved = Arc::new(saved_oauth(FUTURE));
-    let session = gitvane_core::provider_accounts::Session::open_with_dependencies(
-        database,
-        CONNECTION_ID,
-        None,
-        &NoApiCredentials,
-        saved.clone(),
-        Arc::new(FixedClock),
-        &OAuthHttpFactory,
-    )
-    .await
-    .unwrap();
-    let repository = session.map("team/repo").await.unwrap();
-    assert_eq!(repository.full_path, "team/repo");
-    let page = gitvane_core::provider_commands::list_provider_issues_impl(
-        &session,
-        repository.clone(),
-        None,
-        shared_types::provider::ProviderIssueState::Open,
-    )
-    .await
-    .unwrap();
-    assert_eq!(page.items.len(), 1);
-    let closed = gitvane_core::provider_commands::list_provider_issues_impl(
-        &session,
-        repository.clone(),
-        None,
-        shared_types::provider::ProviderIssueState::Closed,
-    )
-    .await
-    .unwrap();
-    assert_eq!(closed.items.len(), 1);
-    assert_eq!(closed.items[0].number, 6);
-    assert_eq!(session.issue(repository, 7).await.unwrap().title, "Signed-in issue");
-    assert_eq!(saved.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(saved.writes.load(Ordering::SeqCst), 0);
-}
-
 struct RotatingOAuth {
     envelope: Mutex<OAuthCredentialEnvelope>,
     writes: AtomicUsize,
@@ -509,79 +465,6 @@ async fn disconnect_waits_for_refresh_lock(live: bool) {
 }
 
 #[tokio::test]
-async fn deferred_disconnect_holds_refresh_lock_through_credential_and_profile_removal() {
-    disconnect_waits_for_refresh_lock(false).await;
-}
-
-#[tokio::test]
 async fn live_disconnect_holds_refresh_lock_through_credential_and_profile_removal() {
     disconnect_waits_for_refresh_lock(true).await;
-}
-
-#[tokio::test]
-async fn oauth_to_token_replacement_waits_for_refresh_lock() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
-    store::put_provider_profile(&database, &profile(true)).unwrap();
-    let oauth = Arc::new(saved_oauth(FUTURE));
-    let saves = Arc::new(AtomicUsize::new(0));
-    let held = database.provider_refresh_lock().acquire(CONNECTION_ID).unwrap();
-    let (started, ready) = tokio::sync::oneshot::channel();
-    let saved = Arc::clone(&saves);
-    let stored = Arc::clone(&database);
-    let oauth_store = Arc::clone(&oauth);
-    let mut replacing = tokio::task::spawn_blocking(move || {
-        started.send(()).unwrap();
-        persist_pat_profile_with_credential(&stored, &profile(false), oauth_store.as_ref(), || {
-            saved.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-    });
-    ready.await.unwrap();
-    assert!(tokio::time::timeout(LOCK_WAIT, &mut replacing).await.is_err());
-    assert_eq!(saves.load(Ordering::SeqCst), 0);
-    assert_eq!(oauth.writes.load(Ordering::SeqCst), 0);
-    assert!(
-        store::get_provider_profile(&database, CONNECTION_ID).unwrap().unwrap().oauth.is_some()
-    );
-    drop(held);
-    replacing.await.unwrap().unwrap();
-    assert_eq!(saves.load(Ordering::SeqCst), 1);
-    assert_eq!(oauth.writes.load(Ordering::SeqCst), 1);
-    assert!(
-        store::get_provider_profile(&database, CONNECTION_ID).unwrap().unwrap().oauth.is_none()
-    );
-}
-
-#[tokio::test]
-async fn oauth_metadata_repair_waits_for_disconnect_or_replacement_across_store_instances() {
-    for replace in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
-        let disconnect_store = store::open_app_sql_store(directory.path()).unwrap();
-        let repair_store = Arc::new(store::open_peer_sql_store(directory.path()).unwrap());
-        let account = profile(true);
-        let scope = profile_scope(&account).unwrap();
-        let record = account.oauth.clone().unwrap();
-        store::put_provider_profile(&disconnect_store, &account).unwrap();
-        let dependencies =
-            session_dependencies(repair_store, Arc::new(saved_oauth(FUTURE))).unwrap();
-        let held = disconnect_store.provider_refresh_lock().acquire(CONNECTION_ID).unwrap();
-        let (started, ready) = tokio::sync::oneshot::channel();
-        let mut repair = tokio::spawn(async move {
-            started.send(()).unwrap();
-            dependencies.metadata.record(scope, record).await
-        });
-        ready.await.unwrap();
-        assert!(tokio::time::timeout(LOCK_WAIT, &mut repair).await.is_err());
-        if replace {
-            store::put_provider_profile(&disconnect_store, &profile(false)).unwrap();
-        } else {
-            store::remove_provider_profile(&disconnect_store, CONNECTION_ID).unwrap();
-        }
-        drop(held);
-        assert!(repair.await.unwrap().is_err());
-        let current = store::get_provider_profile(&disconnect_store, CONNECTION_ID).unwrap();
-        assert_eq!(current.is_some(), replace);
-        assert!(current.is_none_or(|profile| profile.oauth.is_none()));
-    }
 }

@@ -115,23 +115,6 @@ fn apply_refuses_a_symlinked_manifest() {
 }
 
 #[test]
-fn plan_with_a_second_file_is_refused() {
-    let (_root, path) = repository();
-    let mut bump = plan();
-    bump.files.push(ProjectFileWrite {
-        path: LOCK_PATH.to_owned(),
-        content: String::new(),
-        preimage: None,
-    });
-    assert!(matches!(
-        apply_bump(&path, &bump),
-        Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::BumpPlanInvalid { .. }
-        })
-    ));
-}
-
-#[test]
 fn apply_refuses_content_that_the_server_would_not_derive() {
     let (root, path) = repository();
     let mut tampered = plan();

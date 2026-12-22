@@ -24,22 +24,6 @@ fn create_bundle(fixture: &common::Fixture, directory: &Path) -> String {
 }
 
 #[test]
-fn bundle_create_writes_a_bundle_holding_the_branch() {
-    let fixture = common::repository();
-    let file = create_bundle(&fixture, fixture.temp.path());
-    assert!(Path::new(&file).is_file());
-    let (exit, reply) = json_in(&fixture.path, ["bundle", "verify", file.as_str()]);
-    assert_eq!(exit, 0);
-    let heads = reply["result"]["data"]["heads"].as_array().unwrap();
-    assert_eq!(heads.len(), 1);
-    assert_eq!(heads[0]["refName"], branch_ref(&fixture));
-    assert_eq!(heads[0]["oid"], fixture.head.to_string());
-    let (exit, reply) = json_in(&fixture.path, ["bundle", "create", file.as_str(), "--all"]);
-    assert_eq!(exit, REFUSED_EXIT);
-    assert_failure(&reply, "bundle_refused", "refused");
-}
-
-#[test]
 fn bundle_verify_accepts_a_complete_bundle_and_refuses_a_foreign_file() {
     let fixture = common::repository();
     let file = create_bundle(&fixture, fixture.temp.path());

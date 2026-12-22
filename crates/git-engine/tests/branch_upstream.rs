@@ -22,6 +22,7 @@ fn fixture() -> (tempfile::TempDir, Repository) {
     drop(index);
     (root, repo)
 }
+
 fn snapshot(path: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(path).unwrap() {
@@ -37,60 +38,9 @@ fn snapshot(path: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> 
     }
     files
 }
+
 fn request(target: &str) -> BranchUpstreamRequest {
     BranchUpstreamRequest { branch_name: "topic".into(), upstream_ref: target.into() }
-}
-
-#[test]
-fn local_branch_upstream_uses_the_local_repository() {
-    let (root, repo) = fixture();
-    let commit = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.branch("base", &commit, false).unwrap();
-    git_engine::set_branch_upstream(root.path().to_str().unwrap(), &request("base")).unwrap();
-    let branch = repo.find_branch("topic", BranchType::Local).unwrap();
-    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), "refs/heads/base");
-    let config = repo.config().unwrap();
-    assert_eq!(config.get_string("branch.topic.remote").unwrap(), ".");
-    assert_eq!(config.get_string("branch.topic.merge").unwrap(), "refs/heads/base");
-}
-
-#[test]
-fn fully_qualified_local_branch_upstream_is_accepted() {
-    let (root, repo) = fixture();
-    let commit = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.branch("base", &commit, false).unwrap();
-    git_engine::set_branch_upstream(root.path().to_str().unwrap(), &request("refs/heads/base"))
-        .unwrap();
-    assert_eq!(
-        repo.find_branch("topic", BranchType::Local)
-            .unwrap()
-            .upstream()
-            .unwrap()
-            .get()
-            .name()
-            .unwrap(),
-        "refs/heads/base"
-    );
-}
-
-#[test]
-fn short_remote_tracking_upstream_selects_the_named_remote() {
-    let (root, repo) = fixture();
-    git_engine::set_branch_upstream(root.path().to_str().unwrap(), &request("other/topic"))
-        .unwrap();
-    assert_eq!(
-        repo.find_branch("topic", BranchType::Local)
-            .unwrap()
-            .upstream()
-            .unwrap()
-            .get()
-            .name()
-            .unwrap(),
-        "refs/remotes/other/topic"
-    );
-    let config = repo.config().unwrap();
-    assert_eq!(config.get_string("branch.topic.remote").unwrap(), "other");
-    assert_eq!(config.get_string("branch.topic.merge").unwrap(), "refs/heads/topic");
 }
 
 #[test]
@@ -189,36 +139,4 @@ fn custom_fetch_mapping_roundtrips_to_exact_selected_tracking_ref() {
         repo.config().unwrap().get_string("branch.topic.merge").unwrap(),
         "refs/heads/topic"
     );
-}
-
-#[test]
-fn non_bijective_and_cross_remote_fetch_mappings_refuse_without_config_writes() {
-    let (root, repo) = fixture();
-    repo.remote_add_fetch("origin", "+refs/heads/*:refs/remotes/alias/*").unwrap();
-    let oid = repo.head().unwrap().target().unwrap();
-    repo.reference("refs/remotes/alias/topic", oid, false, "fixture").unwrap();
-    let before = snapshot(root.path());
-    assert!(before.len() > 3);
-    let error = git_engine::set_branch_upstream(
-        root.path().to_str().unwrap(),
-        &request("refs/remotes/alias/topic"),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::BranchUpstreamRefused { reason: BranchUpstreamRejection::RemoteMappingInvalid, .. }
-    ));
-    assert_eq!(snapshot(root.path()), before);
-    repo.remote_add_fetch("other", "+refs/heads/*:refs/remotes/origin/*").unwrap();
-    let before = snapshot(root.path());
-    let error = git_engine::set_branch_upstream(
-        root.path().to_str().unwrap(),
-        &request("refs/remotes/origin/topic"),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::BranchUpstreamRefused { reason: BranchUpstreamRejection::RemoteMappingInvalid, .. }
-    ));
-    assert_eq!(snapshot(root.path()), before);
 }

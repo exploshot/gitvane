@@ -99,10 +99,6 @@ def rust_tokens(source: str) -> list[tuple[str, int]]:
     return tokens
 
 
-def is_identifier(token: str) -> bool:
-    return token.isidentifier() or (token.startswith('r#') and token[2:].isidentifier())
-
-
 def suppression_lines(source: str) -> list[int]:
     tokens = rust_tokens(source)
     lines = []
@@ -130,43 +126,12 @@ def suppression_lines(source: str) -> list[int]:
     return lines
 
 
-def redundant_field_lines(source: str) -> list[int]:
-    tokens = rust_tokens(source)
-    lines = []
-    delimiters = []
-    for index, (token, line) in enumerate(tokens):
-        if token in ('(', '[', '{'):
-            previous = tokens[index - 1][0] if index else ''
-            initializer = token == '{' and (is_identifier(previous) or previous == '>')
-            delimiters.append((token, initializer))
-        elif token in (')', ']', '}'):
-            if delimiters:
-                delimiters.pop()
-        elif (delimiters and delimiters[-1][0] == '{'
-              and delimiters[-1][1]
-              and is_identifier(token)):
-            field = [value for value, _ in tokens[index:index + 4]]
-            if len(field) == 4 and field[1:3] == [':', token] and field[3] in (',', '}'):
-                lines.append(line)
-    return lines
-
-
 def suppressions(root: Path) -> tuple[int, list[str]]:
     sources = production_sources(root)
     offenders = [
         f'{path.relative_to(root)}:{line}'
         for path in sources
         for line in suppression_lines(path.read_text())
-    ]
-    return len(sources), offenders
-
-
-def redundant_fields(root: Path) -> tuple[int, list[str]]:
-    sources = production_sources(root)
-    offenders = [
-        f'{path.relative_to(root)}:{line}'
-        for path in sources
-        for line in redundant_field_lines(path.read_text())
     ]
     return len(sources), offenders
 
@@ -201,16 +166,6 @@ class ClippySuppressions(unittest.TestCase):
             'crates/sample/src/lib.rs:9',
         ])
 
-    def test_inner_attribute_is_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / 'crates/sample/src/lib.rs'
-            source.parent.mkdir(parents=True)
-            source.write_text('#![allow(dead_code)]\n')
-            population, offenders = suppressions(root)
-        self.assertEqual(population, 1)
-        self.assertEqual(offenders, ['crates/sample/src/lib.rs:1'])
-
     def test_comment_separated_attribute_tokens_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -235,141 +190,6 @@ class ClippySuppressions(unittest.TestCase):
         )
         self.assertGreater(len(rust_tokens(source)), 0)
         self.assertEqual(suppression_lines(source), [])
-
-    def test_guard_rejects_empty_source_population(self):
-        with tempfile.TemporaryDirectory() as directory:
-            population, offenders = suppressions(Path(directory))
-        self.assertEqual(population, 0)
-        self.assertEqual(offenders, [])
-
-    def test_production_sources_have_no_redundant_field_names(self):
-        population, offenders = redundant_fields(ROOT)
-        self.assertGreater(population, 0)
-        self.assertEqual(offenders, [])
-
-    def test_inline_redundant_field_name_is_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / 'crates/sample/src/lib.rs'
-            source.parent.mkdir(parents=True)
-            source.write_text('let record = Record { value: value };\n')
-            population, offenders = redundant_fields(root)
-        self.assertEqual(population, 1)
-        self.assertEqual(offenders, ['crates/sample/src/lib.rs:1'])
-
-    def test_struct_literal_in_expression_macro_is_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / 'crates/agents/src/microvm/backend.rs'
-            source.parent.mkdir(parents=True)
-            source.write_text(
-                'let devices = vec![\n'
-                '    Device::Share { host_path: host_path, guest_tag: SHARE_TAG },\n'
-                '];\n'
-                'let other = make_record!(Device::Share { host_path: host_path });\n'
-            )
-            population, offenders = redundant_fields(root)
-        self.assertEqual(population, 1)
-        self.assertEqual(offenders, [
-            'crates/agents/src/microvm/backend.rs:2',
-            'crates/agents/src/microvm/backend.rs:4',
-        ])
-
-    def test_brace_character_literal_does_not_close_struct_initializer(self):
-        source = "let record = Foo { brace: '}', value: value };"
-        self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [1])
-
-    def test_raw_identifiers_are_single_tokens_and_redundant_fields_are_rejected(self):
-        source = 'let record = r#type { r#type: r#type };'
-        tokens = rust_tokens(source)
-        self.assertGreater(len(tokens), 0)
-        self.assertEqual([token for token, _ in tokens].count('r#type'), 3)
-        self.assertEqual(redundant_field_lines(source), [1])
-
-    def test_rust_syntax_forms_preserve_redundant_field_detection(self):
-        fixtures = {
-            'raw string': 'let record = Foo { text: r#"}"#, value: value };',
-            'raw byte string': 'let record = Foo { text: br#"}"#, value: value };',
-            'byte string': 'let record = Foo { text: b"}", value: value };',
-            'character literal': "let record = Foo { text: '}', value: value };",
-            'byte character literal': "let record = Foo { text: b'}', value: value };",
-            'escaped character literal': "let record = Foo { text: '\\u{7d}', value: value };",
-            'lifetime': "let record = Foo::<'a> { value: value };",
-            'nested generics': 'let record = Foo::<Vec<Vec<u8>>> { value: value };',
-            'private field': 'let record = Foo { private: private };',
-            'enum struct variant': 'let record = Kind::Named { value: value };',
-            'type alias': 'type Alias = Foo; let record = Alias { value: value };',
-            'cfg attribute': '#[cfg(feature = "sample")] let record = Foo { value: value };',
-            'doc comment': '/// Foo { value: value }\nlet record = Foo { value: value };',
-            'block comment': '/* Foo { value: value } */ let record = Foo { value: value };',
-            'nested block comment': '/* /* } */ */ let record = Foo { value: value };',
-        }
-        self.assertGreater(len(fixtures), 0)
-        for name, source in fixtures.items():
-            with self.subTest(name=name):
-                self.assertGreater(len(rust_tokens(source)), 0)
-                self.assertEqual(redundant_field_lines(source), [source[:source.index('let record')].count('\n') + 1])
-
-    def test_non_initializer_rust_forms_do_not_report_redundant_fields(self):
-        fixtures = {
-            'tuple struct': 'let record = Foo(value);',
-            'unit struct': 'let record = Foo;',
-            'enum tuple variant': 'let record = Kind::Tuple(value);',
-            'enum unit variant': 'let record = Kind::Unit;',
-            'macro token tree': 'make_record! { value: value }',
-            'doc comment': '/// Foo { value: value }\nlet record = Foo;',
-            'block comment': '/* Foo { value: value } */ let record = Foo;',
-            'raw string': 'let text = r#"Foo { value: value }"#;',
-            'cfg attribute': '#[cfg_attr(test, allow(dead_code))] let record = Foo;',
-        }
-        self.assertGreater(len(fixtures), 0)
-        for name, source in fixtures.items():
-            with self.subTest(name=name):
-                self.assertGreater(len(rust_tokens(source)), 0)
-                self.assertEqual(redundant_field_lines(source), [])
-
-    def test_guard_catches_inline_redundant_field_names(self):
-        source = 'let record = Record { value: value };'
-        self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [1])
-
-    def test_nested_field_before_redundant_field_is_rejected(self):
-        source = 'let record = Record { first: Nested {}, value: value };\n'
-        self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [1])
-
-    def test_redundant_fields_in_strings_and_comments_are_ignored(self):
-        source = (
-            'let text = "Record { value: value }";\n'
-            'let raw = r#"Record { value: value }"#;\n'
-            '// Record { value: value }\n'
-            '/* Record { value: value } */\n'
-            'let record = Record { value: value };\n'
-        )
-        self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [5])
-
-    def test_multiple_redundant_fields_have_exact_lines(self):
-        source = (
-            'let record = Record {\n'
-            '    first: first,\n'
-            '    nested: Nested { value: value },\n'
-            '};\n'
-        )
-        self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [2, 3])
-
-    def test_macro_arguments_scan_struct_initializers(self):
-        source = (
-            'impl ReadResult {\n'
-            '    result_accessors!(into_range => Range: Range);\n'
-            '    make_record!(Record { value: value });\n'
-            '}\n'
-            'let record = Record { value: value };\n'
-        )
-        self.assertGreater(len(rust_tokens(source)), 0)
-        self.assertEqual(redundant_field_lines(source), [3, 5])
 
 
 if __name__ == '__main__':

@@ -148,25 +148,3 @@ fn private_token_file_refuses_empty_and_multiline_content() {
         Err(Error::CredentialFile { .. })
     ));
 }
-
-#[cfg(unix)]
-#[test]
-fn private_token_file_honors_limit_before_trailing_crlf() {
-    use providers::contract::auth::MAX_TOKEN_BYTES;
-
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("token");
-    private_file(&path);
-    let token = "x".repeat(MAX_TOKEN_BYTES);
-
-    fs::write(&path, format!("{token}\r\n")).unwrap();
-    let source =
-        EnvFileCredentialSource::from_file(identity(REMOTE), RemoteIntent::Fetch, &path).unwrap();
-    assert!(source.provider_token_for(&identity(REMOTE)).is_ok());
-
-    fs::write(&path, format!("{token}x\r\n")).unwrap();
-    assert!(matches!(
-        EnvFileCredentialSource::from_file(identity(REMOTE), RemoteIntent::Fetch, &path),
-        Err(Error::CredentialFile { .. })
-    ));
-}

@@ -26,9 +26,6 @@ pub const GITLAB_AUTHORIZE_URL: &str = "https://gitlab.com/oauth/authorize";
 pub const GITLAB_TOKEN_URL: &str = "https://gitlab.com/oauth/token";
 pub const GITLAB_REDIRECT_URI: &str = "dev.gitvane.app://oauth/gitlab";
 
-// GitHub App has this URI registered, see NGG-263; device flow never sends it.
-pub const GITHUB_REDIRECT_URI: &str = "dev.gitvane.app://oauth/github";
-
 pub const OAUTH_CALLBACK_SCHEME: &str = "dev.gitvane.app";
 pub const OAUTH_CALLBACK_HOST: &str = "oauth";
 pub const GITLAB_CALLBACK_PATH: &str = "/gitlab";

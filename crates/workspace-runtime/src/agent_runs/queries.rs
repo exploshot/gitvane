@@ -374,17 +374,7 @@ impl RunServices {
         bus: BusService,
         run_id: AgentRunId,
     ) -> Result<Vec<BusMailbox>> {
-        self.get_run_bus_mailboxes_after(bus, run_id, std::future::ready(())).await
-    }
-
-    pub(super) async fn get_run_bus_mailboxes_after(
-        &self,
-        bus: BusService,
-        run_id: AgentRunId,
-        after_admission: impl Future<Output = ()>,
-    ) -> Result<Vec<BusMailbox>> {
         let (admission, record) = self.bus_admission(run_id).await?;
-        after_admission.await;
         let scope = Arc::clone(&self.scope);
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
@@ -395,16 +385,6 @@ impl RunServices {
         })
         .await
         .map_err(|_| persistence())?
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn get_run_bus_mailboxes_after_for_test(
-        &self,
-        bus: BusService,
-        run_id: AgentRunId,
-        after_admission: impl Future<Output = ()>,
-    ) -> Result<Vec<BusMailbox>> {
-        self.get_run_bus_mailboxes_after(bus, run_id, after_admission).await
     }
 
     pub async fn set_run_bus_mailbox_mode(
@@ -574,11 +554,6 @@ impl RunServices {
         let Some(slot) = slot else {
             return self.read_retained_output_or_reference(run_id).await;
         };
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.read_after_selection {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
         let mut failure_settlement_deadline = None;
         let stop_unconfirmed =
             || run_error(AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() });
@@ -1176,11 +1151,6 @@ impl RunServices {
             return Err(self.owner_conflict(&record)?);
         }
         let resume_at_ms = now_ms()?.max(record.run.updated_at_ms);
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.resume_before_transition {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
         if record.run.state == RunState::Idle
             && let Some(delivery_id) =
                 self.store.pending_agent_run_inbox_wake(run_id, revision).await?
@@ -1205,11 +1175,6 @@ impl RunServices {
                         .push_back(Arc::clone(&slot));
                 }
             }
-        }
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.resume_after_transition {
-            gate.reached.notify_one();
-            gate.release.notified().await;
         }
         self.paused_proofs.lock().await.remove(&run_id);
         self.start_queue_worker();

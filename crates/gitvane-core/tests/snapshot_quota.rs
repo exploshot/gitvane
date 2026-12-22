@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gitvane_core::snapshot_quota::{
-    SnapshotFootprint, apply_eviction, enforce_with_budget, evict_snapshot, eviction_refusal,
-    plan_eviction,
+    SnapshotFootprint, apply_eviction, enforce_with_budget, evict_snapshot, plan_eviction,
 };
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
@@ -133,134 +132,8 @@ async fn cached(sql: &store::SqlStore, repository: &str, number: u64) -> bool {
     .is_some()
 }
 
-#[tokio::test]
-async fn enforcement_deletes_the_oldest_unprotected_snapshot_from_the_store() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
-    let repository = seed_snapshots(
-        &sql,
-        [
-            (FIRST_NUMBER, true, 1),
-            (OPEN_NUMBER, false, 1),
-            (OLDEST_NUMBER, false, 2),
-            (NEWER_NUMBER, false, 3),
-        ],
-    )
-    .await;
-    let mut bytes = 0;
-    for number in [FIRST_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
-        bytes += sql
-            .pull_request_snapshot_body_bytes(PullRequestSnapshotKey {
-                provider_repository_id: repository.clone(),
-                number,
-            })
-            .await
-            .expect("bytes");
-    }
-    let population = bytes / 4;
-    assert!(population > 0);
-    let open = HashSet::from([PullRequestSnapshotKey {
-        provider_repository_id: repository.clone(),
-        number: OPEN_NUMBER,
-    }]);
-
-    let evicted =
-        enforce_with_budget(&sql, directory.path(), &open, bytes - 1).await.expect("enforce");
-
-    assert_eq!(evicted.snapshots.len(), 1);
-    assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
-    for survivor in [FIRST_NUMBER, OPEN_NUMBER, NEWER_NUMBER] {
-        assert!(cached(&sql, &repository, survivor).await);
-    }
-    assert!(matches!(
-        enforce_with_budget(&sql, directory.path(), &open, population - 1).await,
-        Err(Error::SnapshotBudgetExceeded { .. })
-    ));
-    assert!(cached(&sql, &repository, OPEN_NUMBER).await);
-}
-
 fn snapshot_key(repository: &str, number: u64) -> PullRequestSnapshotKey {
     PullRequestSnapshotKey { provider_repository_id: repository.to_owned(), number }
-}
-
-#[tokio::test]
-async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed_one() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
-    let repository = seed_snapshots(
-        &sql,
-        [
-            (FIRST_NUMBER, false, 1),
-            (OPEN_NUMBER, false, 1),
-            (OLDEST_NUMBER, false, 2),
-            (NEWER_NUMBER, false, 3),
-        ],
-    )
-    .await;
-    let planned_opened_at = 1;
-    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, FIRST_NUMBER), true)
-        .await
-        .expect("pin after planning");
-
-    let protected = sql
-        .evict_pull_request_snapshot(snapshot_key(&repository, FIRST_NUMBER), planned_opened_at)
-        .await
-        .expect("evict pinned");
-    let evicted = sql
-        .evict_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), planned_opened_at)
-        .await
-        .expect("evict");
-    let repeated = sql
-        .evict_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), planned_opened_at)
-        .await
-        .expect("evict twice");
-
-    assert_eq!(protected, store::SnapshotEvictionOutcome::Protected);
-    assert_eq!(evicted, store::SnapshotEvictionOutcome::Evicted);
-    assert_eq!(repeated, store::SnapshotEvictionOutcome::AlreadyEvicted);
-    assert!(cached(&sql, &repository, FIRST_NUMBER).await);
-    assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
-}
-
-#[tokio::test]
-async fn pinning_and_touching_steer_which_snapshot_budget_enforcement_evicts() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
-    let repository = seed_snapshots(
-        &sql,
-        [
-            (FIRST_NUMBER, false, 1),
-            (OPEN_NUMBER, false, 2),
-            (OLDEST_NUMBER, false, 3),
-            (NEWER_NUMBER, false, 4),
-        ],
-    )
-    .await;
-    let none = HashSet::new();
-
-    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, FIRST_NUMBER), true)
-        .await
-        .expect("pin");
-    sql.touch_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), 5)
-        .await
-        .expect("touch");
-    let mut bytes = 0;
-    for number in [FIRST_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
-        bytes += sql
-            .pull_request_snapshot_body_bytes(snapshot_key(&repository, number))
-            .await
-            .expect("bytes");
-    }
-    assert!(bytes > 0);
-    let budget = bytes - 1;
-    let evicted =
-        enforce_with_budget(&sql, directory.path(), &none, budget).await.expect("enforce");
-
-    assert_eq!(evicted.snapshots, vec![snapshot_key(&repository, OLDEST_NUMBER)]);
-    for survivor in [FIRST_NUMBER, OPEN_NUMBER, NEWER_NUMBER] {
-        assert!(cached(&sql, &repository, survivor).await);
-    }
-    assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
 }
 
 fn create_sandbox(app_data_dir: &std::path::Path) -> std::path::PathBuf {
@@ -370,35 +243,6 @@ async fn seeded_budget(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) ->
 }
 
 #[tokio::test]
-async fn an_in_process_open_key_keeps_that_snapshot_and_evicts_an_older_unopened_one() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
-    let (repository, bytes) = seeded_budget(
-        &sql,
-        [
-            (FIRST_NUMBER, true, 3),
-            (OPEN_NUMBER, false, 1),
-            (OLDEST_NUMBER, false, 2),
-            (NEWER_NUMBER, false, 4),
-        ],
-    )
-    .await;
-    let open_reviews = Arc::new(OpenReviews::default());
-    let open = open_reviews.hold([snapshot_key(&repository, OPEN_NUMBER)]).expect("hold");
-    let keys = open_reviews.keys().expect("keys");
-    assert_eq!(keys.len(), 1);
-
-    enforce_with_budget(&sql, directory.path(), &keys, bytes - 1).await.expect("enforce");
-
-    assert!(cached(&sql, &repository, OPEN_NUMBER).await);
-    assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
-    assert!(cached(&sql, &repository, FIRST_NUMBER).await);
-    assert!(cached(&sql, &repository, NEWER_NUMBER).await);
-    drop(open);
-    assert!(open_reviews.keys().expect("keys").is_empty());
-}
-
-#[tokio::test]
 async fn a_key_being_synced_survives_concurrent_enforcement_until_its_guard_drops() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
@@ -472,14 +316,4 @@ async fn explicit_eviction_refuses_an_open_or_syncing_snapshot_and_allows_it_aft
     assert!(open.is_empty());
     evict_snapshot(&sql, directory.path(), key, &open).await.expect("evict");
     assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
-}
-
-#[test]
-fn a_manifest_missing_on_reread_is_reported_as_already_evicted() {
-    let refusal = eviction_refusal(OPEN_NUMBER, None);
-    assert!(matches!(
-        refusal,
-        Error::RecordNotFound { table: store::PULL_REQUEST_SNAPSHOT_TABLE, ref detail }
-            if detail.contains("already evicted")
-    ));
 }

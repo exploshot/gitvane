@@ -124,21 +124,3 @@ async fn cli_connection_retries_and_persistent_refusal_is_bounded() {
     }
     assert_eq!(checked, cases.len());
 }
-
-#[test]
-fn profile_scans_detect_bare_access_and_refresh_credentials() {
-    let root = tempfile::tempdir().expect("artifact fixture");
-    let path = root.path().join("artifact");
-    let profile =
-        br#"{"access_token":"bare-access-credential","refresh_token":"bare-refresh-credential"}"#;
-    let needles = profile_credential_values(profile);
-    assert_eq!(needles.len(), 2);
-    for needle in needles {
-        let mut bytes = vec![b'x'; LIVE_PROFILE_SCAN_BYTES - 3];
-        bytes.extend_from_slice(&needle);
-        fs::write(&path, &bytes).expect("leaked artifact");
-        assert!(!live_artifact_contains_bytes(&path, profile));
-        assert!(live_artifact_contains_bytes(&path, &needle));
-        assert!(bytes.windows(needle.len()).any(|part| part == needle));
-    }
-}

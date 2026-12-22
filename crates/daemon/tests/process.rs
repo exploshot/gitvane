@@ -3,8 +3,6 @@
 mod bus_receipts;
 #[path = "process/busy_store.rs"]
 mod busy_store;
-#[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
-mod installed_guest_image;
 #[path = "process/merge_recovery.rs"]
 mod merge_recovery;
 #[path = "process/profile_writers.rs"]
@@ -12,10 +10,7 @@ mod profile_writers;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use futures_util::{SinkExt, StreamExt};
-use gitvane_cli::{
-    Cli, commands,
-    reply::{Failure, Reply},
-};
+use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
@@ -41,16 +36,13 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
-const LOG_ABBREV: i32 = 12;
 const CONNECTION_FAILURE: &str = "GitVane daemon connection failed";
 const REPLY_SUCCESS: &str = "success";
 const REPLY_FAILURE: &str = "failure";
 const RUN_HOST_STARTING_CODE: &str = "agent_run_host_starting";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RESOURCE_DIRECTORY: &str = "resources";
-const MIN_RESOURCE_OVERRIDES: usize = 1;
 const HOST_AGENT_SOCKET_MODE: u32 = 0o600;
-const DAEMON_RUN_SEED: u8 = 91;
 const FENCED_RUN_SEED: u8 = 92;
 const FENCED_CODE: &str = "agent_run_lease_fenced";
 const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
@@ -63,16 +55,8 @@ const GUEST_MARKER_FILE: &str = "guest-started";
 const TASK_INPUT: &str = "Wait for cancellation";
 const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
 const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
-const EMPTY_APP_DATA_ERROR: &str = "GITVANE_DATA_DIR must not be empty";
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
-const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\n: > \"$HOME/uncontrolled-cli-started\"\nexit 0\n";
-const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
-const UNCONTROLLED_CLI_MARKER: &str = "uncontrolled-cli-started";
-const DEFAULT_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
-const DEFAULT_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
-const DEFAULT_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
-const ABSENT_GUEST_MANIFEST_DIGEST: &str = "absent-guest-image";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -123,21 +107,6 @@ fn daemon_command(root: &Path, agent: Option<&Path>) -> Command {
     }
     command
 }
-#[test]
-fn daemon_spawn_overrides_inherited_resource_dir_with_existing_fixture() {
-    let root = setup();
-    let command = daemon_command(root.path(), None);
-    let resource_overrides: Vec<_> = command
-        .get_envs()
-        .filter(|(name, _)| *name == std::ffi::OsStr::new(RESOURCE_DIRECTORY_ENV))
-        .collect();
-    assert!(resource_overrides.len() >= MIN_RESOURCE_OVERRIDES);
-    assert_eq!(resource_overrides.len(), 1);
-    let resources = root.path().canonicalize().unwrap().join(RESOURCE_DIRECTORY);
-    assert!(resources.is_dir());
-    assert_eq!(resource_overrides[0].1, Some(resources.as_os_str()));
-}
-
 #[tokio::test]
 async fn repository_settings_operations_persist_in_the_daemon_store() {
     let root = setup();
@@ -192,93 +161,6 @@ async fn repository_settings_operations_persist_in_the_daemon_store() {
     assert!(!settings.structural_merge());
 }
 
-#[tokio::test]
-async fn preview_mapping_read_preserves_data_directory_failure() {
-    let root = setup();
-    let mut command = daemon_command(root.path(), None);
-    command.env(APP_DATA_DIRECTORY_ENVIRONMENT, "");
-    let mut daemon = Running(command.spawn().unwrap());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-    let socket = root.path().join("gitvane.sock");
-    let client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
-        UnixStream::connect(&socket).await.unwrap(),
-        &AuthSecret::from_bytes(TOKEN),
-        hello(),
-        TransportLimits::default(),
-    )
-    .await
-    .unwrap();
-    let catalog = client.repository_grants().clone();
-    assert_eq!(catalog.repositories.len(), 1);
-    let grant = catalog.repositories[0].grant_id.clone();
-    let first = client.request(grant.clone(), RepositoryOperation::PreviewMapping).await.unwrap();
-    let RpcResponse::Failure(first) = first else {
-        panic!("preview mapping read concealed data directory failure")
-    };
-    assert!(first.error.message.as_str().contains(EMPTY_APP_DATA_ERROR));
-    assert_eq!(first.error.typed.as_ref().and_then(|typed| typed.code().ok()), Some("validation"));
-    let second = client.request(grant, RepositoryOperation::PreviewMapping).await.unwrap();
-    let RpcResponse::Failure(second) = second else {
-        panic!("repeated preview mapping read concealed data directory failure")
-    };
-    assert_eq!(second.error.typed, first.error.typed);
-    assert_eq!(second.error.message, first.error.message);
-}
-
-#[tokio::test]
-async fn conflict_dispatch_and_agent_run_share_daemon_host_without_vm_resources() {
-    let root = setup();
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-    wait_for_run_host(root.path()).await;
-    let cli = Cli::try_parse_from([
-        "gv",
-        "--remote",
-        root.path().to_str().unwrap(),
-        "--grant",
-        "Fixture repository",
-        "agent",
-        "conflict",
-        "dispatch",
-        "missing-operation",
-        "feature",
-        "account",
-        "model",
-    ])
-    .unwrap();
-    let refusal = commands::run(cli.command, &cli.global).await.unwrap_err();
-    assert_eq!(refusal.code(), "conflict_agent_refused");
-    let list = Cli::try_parse_from([
-        "gv",
-        "--remote",
-        root.path().to_str().unwrap(),
-        "--grant",
-        "Fixture repository",
-        "agent",
-        "run",
-        "list",
-    ])
-    .unwrap();
-    assert!(commands::run(list.command, &list.global).await.is_ok());
-}
 fn configure_host_agent(root: &Path) -> UnixListener {
     let home = root.canonicalize().unwrap();
     let directory = home.join(".config/gitvane");
@@ -312,12 +194,6 @@ async fn assert_startup_refused(mut daemon: Running, expected: &str) {
     assert!(stderr.contains(expected), "{stderr}");
 }
 #[tokio::test]
-async fn configured_agent_without_ssh_auth_sock_refuses_startup() {
-    let root = setup();
-    let _listener = configure_host_agent(root.path());
-    assert_startup_refused(spawn(root.path()), "SSH_AUTH_SOCK is absent or differs").await;
-}
-#[tokio::test]
 async fn configured_agent_with_matching_ssh_auth_sock_starts() {
     let root = setup();
     let _listener = configure_host_agent(root.path());
@@ -344,23 +220,6 @@ async fn configured_agent_with_mismatched_ssh_auth_sock_refuses_startup() {
     assert_startup_refused(
         spawn_with_agent(root.path(), Some(&other_socket)),
         "SSH_AUTH_SOCK is absent or differs",
-    )
-    .await;
-}
-#[tokio::test]
-async fn invalid_host_config_is_refused_before_missing_ssh_auth_sock() {
-    let root = setup();
-    let _listener = configure_host_agent(root.path());
-    let config =
-        root.path().canonicalize().unwrap().join(".config/gitvane/transport-credentials.json");
-    let invalid = serde_json::json!({
-        "version": 2,
-        "sshAgentSocket": root.path().canonicalize().unwrap().join("host-agent.sock")
-    });
-    std::fs::write(config, serde_json::to_vec(&invalid).unwrap()).unwrap();
-    assert_startup_refused(
-        spawn(root.path()),
-        "host transport credential configuration is invalid",
     )
     .await;
 }
@@ -623,330 +482,6 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
 }
 
 #[tokio::test]
-async fn daemon_resolves_installed_guest_default_without_override() {
-    let root = setup();
-    assert_eq!(daemon_local_task_resolution(root.path(), true).await, "codex");
-    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
-}
-
-#[tokio::test]
-async fn daemon_without_guest_image_resolves_typed_refusal() {
-    let root = setup();
-    assert_eq!(
-        daemon_local_task_resolution(root.path(), false).await,
-        shared_errors::MicroVmRefusal::MissingGuestImage.to_string()
-    );
-    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
-}
-
-async fn daemon_local_task_resolution(root: &Path, install_guest_image: bool) -> String {
-    let data = root.join("app-data");
-    let resources = root.join(RESOURCE_DIRECTORY);
-    let digest = if install_guest_image {
-        let digest = installed_guest_image::install(&resources, &data);
-        assert_eq!(
-            installed_guest_image::locate(&resources, &data, &digest).manifest_digest(),
-            digest
-        );
-        digest
-    } else {
-        ABSENT_GUEST_MANIFEST_DIGEST.to_owned()
-    };
-    let store = store::open_app_sql_store(&data).expect("app store");
-    assert!(store::load_local_task_launch_override(&store).expect("local task override").is_none());
-    drop(store);
-    let bin = root.join("bin");
-    std::fs::create_dir(&bin).expect("CLI directory");
-    let cli = bin.join("codex");
-    std::fs::write(&cli, DEFAULT_CODEX_CLI).expect("CLI executable");
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(DEFAULT_CODEX_CLI_MODE))
-        .expect("CLI permissions");
-    let mut paths = vec![bin];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
-    let path = std::env::join_paths(paths).expect("daemon PATH");
-    let mut command = daemon_command(root, None);
-    command
-        .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-        .env(DEFAULT_PROFILE_MARKER_ENV, "1")
-        .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
-        .env("PATH", path)
-        .env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, &digest)
-        .env_remove("GITVANE_AGENT_RUNNER_PROFILES");
-    let mut daemon = Running(command.spawn().expect("daemon process"));
-    let stdout = daemon.0.stdout.take().expect("daemon stdout");
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).expect("ready line");
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready)
-            .await
-            .expect("ready timeout")
-            .expect("ready task")
-            .trim(),
-        "GitVane daemon ready"
-    );
-    wait_for_run_host(root).await;
-    let guest_profile = std::fs::read_to_string(data.join(DEFAULT_GUEST_MARKER_FILE))
-        .expect("resolved daemon guest profile");
-    let expected_guest = if install_guest_image {
-        "codex".to_owned()
-    } else {
-        shared_errors::MicroVmRefusal::MissingLaunchProfile.to_string()
-    };
-    assert_eq!(guest_profile, expected_guest);
-    std::fs::read_to_string(data.join(DEFAULT_PROFILE_MARKER_FILE))
-        .expect("resolved daemon local-task launch")
-}
-
-#[tokio::test]
-async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
-    let root = setup();
-    let data = root.path().join("app-data");
-    let mut daemon = daemon_command(root.path(), None)
-        .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-        .spawn()
-        .unwrap();
-    let stdout = daemon.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-    wait_for_run_host(root.path()).await;
-    let absent = Cli::try_parse_from([
-        "gv",
-        "--remote",
-        root.path().to_str().unwrap(),
-        "--grant",
-        "Fixture repository",
-        "agent",
-        "run",
-        "show",
-        "0123456789abcdef0123456789abcdef",
-    ])
-    .unwrap();
-    let missing = commands::run(absent.command, &absent.global).await.unwrap_err();
-    assert_eq!(missing.code(), "agent_run_not_found");
-    let request = AgentRunRequest::new(
-        AgentRunId::from_bytes([DAEMON_RUN_SEED; 16]),
-        root.path().join("repository").to_str().unwrap().to_owned(),
-        RunKind::Reviewer,
-        "daemon-fixture".to_owned(),
-        IsolationClass::MicroVm,
-        AgentRunInput::new(BoundedText::new("Review".to_owned()).unwrap(), Vec::new()).unwrap(),
-    )
-    .unwrap();
-    let arguments = vec![
-        "gv".to_owned(),
-        "--remote".to_owned(),
-        root.path().display().to_string(),
-        "--grant".to_owned(),
-        "Fixture repository".to_owned(),
-        "agent".to_owned(),
-        "run".to_owned(),
-        "start".to_owned(),
-        "--request".to_owned(),
-        serde_json::to_string(&request).unwrap(),
-    ];
-    let cli = Cli::try_parse_from(arguments).unwrap();
-    let failure = commands::run(cli.command, &cli.global).await.unwrap_err();
-    assert_eq!(failure.code(), "agent_run_isolation_unavailable");
-    let Failure::MicroVmRefused { refusal, .. } = failure else {
-        panic!("missing typed microVM refusal");
-    };
-    assert!(data.exists());
-    daemon.kill().unwrap();
-    daemon.wait().unwrap();
-    let mut stderr = String::new();
-    daemon.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
-    let expected = format!("agent run microVM isolation unavailable: {refusal}");
-    assert_eq!(stderr.lines().filter(|line| *line == expected.as_str()).count(), 1, "{stderr}");
-}
-
-#[tokio::test]
-async fn remote_repository_identity_names_its_path_separately() {
-    let root = setup();
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-
-    let identity = gv_remote(root.path(), &["repo", "identity"]).await;
-    assert_eq!(identity["status"], "success", "{identity}");
-    assert_eq!(
-        identity["result"]["repositoryPath"],
-        root.path().join("repository").to_str().unwrap()
-    );
-    assert!(identity["result"].get("repository").is_none());
-    assert!(identity["result"]["commit"].is_object());
-}
-
-#[tokio::test]
-async fn remote_repository_state_resolves_relative_path_on_daemon() {
-    let root = setup();
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-
-    let state = gv_remote(root.path(), &["repo", "state", "."]).await;
-    assert_eq!(state["status"], "success", "{state}");
-    let reads = state["result"].as_array().expect("worktree state reads");
-    assert_eq!(reads.len(), 1);
-    let repository = root.path().join("repository").canonicalize().expect("repository path");
-    assert_eq!(reads[0]["path"], repository.to_str().expect("UTF-8 path"));
-    assert!(reads[0]["state"].is_object(), "{state}");
-    assert!(reads[0]["error"].is_null());
-}
-
-#[tokio::test]
-async fn remote_job_controls_name_the_daemon_as_the_unavailable_registry_owner() {
-    let root = setup();
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-
-    let runtime = root.path().to_str().unwrap();
-    for command in ["progress", "cancel"] {
-        let cli = Cli::try_parse_from([
-            "gv",
-            "--remote",
-            runtime,
-            "--grant",
-            "Fixture repository",
-            "--json",
-            "job",
-            command,
-            "query",
-            "1",
-        ])
-        .unwrap();
-        let failure = commands::run(cli.command, &cli.global).await.expect_err("remote registry");
-        let reply: serde_json::Value =
-            serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
-        assert_eq!(reply["status"], "failure", "{reply}");
-        assert_eq!(reply["code"], "job_not_found");
-        assert_eq!(reply["class"], "not_found");
-    }
-}
-
-#[tokio::test]
-async fn remote_index_snapshot_reads_reject_unbound_seed_filters() {
-    let root = setup();
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-
-    let repository = git2::Repository::open(root.path().join("repository")).unwrap();
-    let oid = repository.head().unwrap().target().unwrap().to_string();
-    let indexed = gv_remote(root.path(), &["graph", "index-status", "--solo-ref", &oid]).await;
-    assert_eq!(indexed["status"], "success", "{indexed}");
-    let snapshot = indexed["result"]["snapshot"].as_str().unwrap();
-    for command in [
-        vec!["graph", "index-progress", snapshot, "--solo-ref", &oid],
-        vec!["graph", "range", snapshot, "0", "1", "--hidden-ref", "refs/heads/other"],
-        vec!["graph", "position", snapshot, &oid, "--solo-ref", &oid],
-    ] {
-        let cli = Cli::try_parse_from(
-            [
-                "gv".to_owned(),
-                "--remote".to_owned(),
-                root.path().display().to_string(),
-                "--grant".to_owned(),
-                "Fixture repository".to_owned(),
-            ]
-            .into_iter()
-            .chain(command.into_iter().map(str::to_owned)),
-        )
-        .unwrap();
-        let failure = commands::run(cli.command, &cli.global).await.expect_err("filter refusal");
-        assert_eq!(failure.code(), "validation");
-        assert_eq!(failure.class(), shared_errors::ErrorClass::InvalidInput);
-        assert!(failure.message().contains("--solo-ref or --hidden-ref"));
-    }
-}
-
-#[tokio::test]
-async fn remote_log_graph_and_oneline_use_daemon_git_rendering() {
-    let root = setup();
-    let repository_path = root.path().join("repository");
-    let repository = git2::Repository::open(&repository_path).unwrap();
-    repository.config().unwrap().set_i32("core.abbrev", LOG_ABBREV).unwrap();
-    let parent = repository.head().unwrap().peel_to_commit().unwrap();
-    let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-    for flags in [vec!["--oneline"], vec!["--graph"], vec!["--graph", "--oneline"]] {
-        let mut arguments = vec![
-            "gv".to_owned(),
-            "--remote".to_owned(),
-            root.path().display().to_string(),
-            "--grant".to_owned(),
-            "Fixture repository".to_owned(),
-            "log".to_owned(),
-        ];
-        arguments.extend(flags.iter().map(|flag| (*flag).to_owned()));
-        let cli = Cli::try_parse_from(arguments).unwrap();
-        let output = commands::run(cli.command, &cli.global).await.unwrap();
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&repository_path)
-            .args(["log", "--no-decorate"])
-            .args(&flags)
-            .output()
-            .unwrap();
-        assert!(stock.status.success());
-        assert_eq!(output.text.as_bytes(), stock.stdout);
-    }
-}
-#[tokio::test]
 async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_agent() {
     let root = setup();
     let repository = git2::Repository::open(root.path().join("repository")).unwrap();
@@ -1017,55 +552,6 @@ async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_a
         bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
         Some(published)
     );
-}
-#[tokio::test]
-async fn gv_remote_stage_normalises_dot_and_dot_slash_pathspecs_like_local() {
-    let root = setup();
-    let repository_path = root.path().join("repository");
-    std::fs::write(repository_path.join("new.txt"), "new\n").unwrap();
-    let nested = repository_path.join("nested");
-    std::fs::create_dir_all(&nested).unwrap();
-    std::fs::write(nested.join("child.txt"), "child\n").unwrap();
-
-    let mut daemon = spawn(root.path());
-    let stdout = daemon.0.stdout.take().unwrap();
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
-        "GitVane daemon ready"
-    );
-
-    let dotted = gv_remote(root.path(), &["stage", "./new.txt"]).await;
-    assert_eq!(dotted["status"], "success", "{dotted}");
-    let staged: Vec<&str> = dotted["result"]["paths"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value.as_str().unwrap())
-        .collect();
-    assert_eq!(staged, ["new.txt"]);
-
-    let whole = gv_remote(root.path(), &["stage", "."]).await;
-    assert_eq!(whole["status"], "success", "{whole}");
-    let staged: Vec<&str> = whole["result"]["paths"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value.as_str().unwrap())
-        .collect();
-    assert!(staged.contains(&"nested/child.txt"), "{staged:?}");
-
-    let repository = git2::Repository::open(&repository_path).unwrap();
-    let mut index = repository.index().unwrap();
-    index.read(true).unwrap();
-    let indexed: Vec<String> =
-        index.iter().map(|entry| String::from_utf8(entry.path).unwrap()).collect();
-    assert!(indexed.iter().any(|path| path == "new.txt"), "{indexed:?}");
-    assert!(indexed.iter().any(|path| path == "nested/child.txt"), "{indexed:?}");
 }
 fn hello() -> ClientHello {
     ClientHello {

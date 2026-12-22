@@ -59,23 +59,6 @@ struct ReviewJobIdentity {
     head_oid: String,
 }
 
-struct CurrentJobRequest {
-    identity: ReviewJobIdentity,
-    order_rule_digest: String,
-    retry_failed: bool,
-}
-
-struct EnqueuePolicy {
-    cooperative: bool,
-    retry_failed: bool,
-}
-
-#[derive(Clone)]
-struct ReviewPrecomputeFailure {
-    error: Error,
-    order_rule_digest: Option<String>,
-}
-
 #[derive(Clone)]
 pub enum ReviewPrecomputeStatus {
     Progress(ReviewRepositoryProgress),
@@ -90,7 +73,7 @@ struct QueueState {
     running_accounts: HashSet<String>,
     jobs: HashMap<String, ActiveJob>,
     progress: HashMap<String, ReviewRepositoryProgress>,
-    failures: HashMap<(String, String), ReviewPrecomputeFailure>,
+    failures: HashMap<(String, String), Error>,
     failure_order: VecDeque<(String, String)>,
     next_sequence: u64,
     shutdown: bool,
@@ -146,31 +129,6 @@ impl ReviewPrecomputeCancellation {
 }
 
 impl ReviewPrecomputeQueue {
-    pub async fn enqueue_current_with_progress<F, Fut>(
-        &self,
-        store: &SqlStore,
-        account_id: String,
-        key: String,
-        head_oid: String,
-        order_rule_digest: String,
-        work_for: F,
-    ) -> Result<()>
-    where
-        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
-        Fut: Future<Output = Result<()>> + Send + 'static,
-    {
-        self.enqueue_current_with_subscription(
-            store,
-            account_id,
-            key,
-            head_oid,
-            order_rule_digest,
-            work_for,
-        )
-        .await
-        .map(|_| ())
-    }
-
     pub async fn enqueue_current_with_subscription<F, Fut>(
         &self,
         store: &SqlStore,
@@ -184,68 +142,19 @@ impl ReviewPrecomputeQueue {
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        self.enqueue_current_with_policy(
-            store,
-            CurrentJobRequest {
-                identity: ReviewJobIdentity { account_id, key, head_oid },
-                order_rule_digest,
-                retry_failed: true,
-            },
-            work_for,
-        )
-        .await
-    }
-
-    pub async fn enqueue_current_if_not_failed_with_progress<F, Fut>(
-        &self,
-        store: &SqlStore,
-        account_id: String,
-        key: String,
-        head_oid: String,
-        order_rule_digest: String,
-        work_for: F,
-    ) -> Result<()>
-    where
-        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
-        Fut: Future<Output = Result<()>> + Send + 'static,
-    {
-        self.enqueue_current_with_policy(
-            store,
-            CurrentJobRequest {
-                identity: ReviewJobIdentity { account_id, key, head_oid },
-                order_rule_digest,
-                retry_failed: false,
-            },
-            work_for,
-        )
-        .await
-        .map(|_| ())
-    }
-
-    async fn enqueue_current_with_policy<F, Fut>(
-        &self,
-        store: &SqlStore,
-        request: CurrentJobRequest,
-        work_for: F,
-    ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
-    where
-        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
-        Fut: Future<Output = Result<()>> + Send + 'static,
-    {
-        let CurrentJobRequest { identity, order_rule_digest, retry_failed } = request;
         let _admission = self.admission.lock().await;
-        let current = current_review_job_key(store, &identity.key).await?;
-        if current.head_oid != identity.head_oid || current.order_rule_digest != order_rule_digest {
+        let current = current_review_job_key(store, &key).await?;
+        if current.head_oid != head_oid || current.order_rule_digest != order_rule_digest {
             return Err(Error::ReviewAnalysisStale {
-                pull_request_id: identity.key,
-                requested_head_oid: identity.head_oid,
+                pull_request_id: key,
+                requested_head_oid: head_oid,
                 current_head_oid: current.head_oid,
             });
         }
         self.enqueue_inner(
-            identity,
+            ReviewJobIdentity { account_id, key, head_oid },
             Some(order_rule_digest),
-            EnqueuePolicy { cooperative: true, retry_failed },
+            true,
             work_for,
         )
     }
@@ -281,7 +190,7 @@ impl ReviewPrecomputeQueue {
         self.enqueue_inner(
             ReviewJobIdentity { account_id, key, head_oid },
             Some(order_rule_digest),
-            EnqueuePolicy { cooperative: true, retry_failed: true },
+            true,
             work_for,
         )
     }
@@ -296,12 +205,9 @@ impl ReviewPrecomputeQueue {
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
-        self.enqueue_inner(
-            ReviewJobIdentity { account_id, key, head_oid },
-            None,
-            EnqueuePolicy { cooperative: false, retry_failed: true },
-            |_, _| work,
-        )
+        self.enqueue_inner(ReviewJobIdentity { account_id, key, head_oid }, None, false, |_, _| {
+            work
+        })
         .map(|_| ())
     }
 
@@ -309,27 +215,19 @@ impl ReviewPrecomputeQueue {
         &self,
         identity: ReviewJobIdentity,
         order_rule_digest: Option<String>,
-        policy: EnqueuePolicy,
+        cooperative: bool,
         work_for: F,
     ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
     where
         F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        let EnqueuePolicy { cooperative, retry_failed } = policy;
         tokio::runtime::Handle::try_current()
             .map_err(|_| Error::ReviewPrecomputeRuntimeUnavailable)?;
         let ReviewJobIdentity { account_id, key, head_oid } = identity;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
             return Err(Error::Ipc { detail: QUEUE_CLOSED.to_owned() });
-        }
-        if !retry_failed
-            && let Some(failure) = state.failures.get(&(key.clone(), head_oid.clone()))
-            && (failure.order_rule_digest.as_ref() == order_rule_digest.as_ref()
-                || failure.order_rule_digest.is_none())
-        {
-            return Err(failure.error.clone());
         }
         if let Some(active) = state.jobs.get_mut(&key).filter(|active| {
             active.head_oid == head_oid && active.order_rule_digest == order_rule_digest
@@ -471,7 +369,7 @@ impl ReviewPrecomputeQueue {
                     retain_failure_order(&mut state);
                 }
                 Some(Err(error)) => {
-                    record_failure(&mut state, key, head_oid, active.order_rule_digest, error);
+                    record_failure(&mut state, key, head_oid, error);
                 }
                 None => {}
             }
@@ -499,7 +397,7 @@ impl ReviewPrecomputeQueue {
     pub fn progress(&self, key: &str, head_oid: &str) -> Result<Option<ReviewRepositoryProgress>> {
         let state = self.state.lock().map_err(|_| queue_lock_error())?;
         if let Some(failure) = state.failures.get(&(key.to_owned(), head_oid.to_owned())) {
-            return Err(failure.error.clone());
+            return Err(failure.clone());
         }
         if !state.jobs.get(key).is_some_and(|active| active.head_oid == head_oid) {
             return Ok(None);
@@ -509,33 +407,18 @@ impl ReviewPrecomputeQueue {
 
     pub fn failure(&self, key: &str, head_oid: &str) -> Result<Option<Error>> {
         let state = self.state.lock().map_err(|_| queue_lock_error())?;
-        Ok(state
-            .failures
-            .get(&(key.to_owned(), head_oid.to_owned()))
-            .map(|failure| failure.error.clone()))
+        Ok(state.failures.get(&(key.to_owned(), head_oid.to_owned())).cloned())
     }
 
     pub fn record_failure(&self, key: &str, head_oid: &str, error: Error) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        record_failure(&mut state, key, head_oid, None, error);
+        record_failure(&mut state, key, head_oid, error);
         Ok(())
     }
 
     pub fn cancel(&self, key: &str) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         cancel_key(&mut state, key);
-        drop(state);
-        self.changed.notify_one();
-        self.dispatch()
-    }
-
-    pub fn cancel_if_head_differs(&self, key: &str, head_oid: &str) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        if state.jobs.get(key).is_some_and(|active| active.head_oid != head_oid) {
-            cancel_key(&mut state, key);
-        }
-        state.failures.retain(|(job_key, old_head), _| job_key != key || old_head == head_oid);
-        retain_failure_order(&mut state);
         drop(state);
         self.changed.notify_one();
         self.dispatch()
@@ -615,21 +498,9 @@ fn precompute_failure(key: &str, head_oid: &str, error: Error) -> Error {
     }
 }
 
-fn record_failure(
-    state: &mut QueueState,
-    key: &str,
-    head_oid: &str,
-    order_rule_digest: Option<String>,
-    error: Error,
-) {
+fn record_failure(state: &mut QueueState, key: &str, head_oid: &str, error: Error) {
     let failure_key = (key.to_owned(), head_oid.to_owned());
-    state.failures.insert(
-        failure_key.clone(),
-        ReviewPrecomputeFailure {
-            error: precompute_failure(key, head_oid, error),
-            order_rule_digest,
-        },
-    );
+    state.failures.insert(failure_key.clone(), precompute_failure(key, head_oid, error));
     state.failure_order.retain(|existing| existing != &failure_key);
     state.failure_order.push_back(failure_key);
     while state.failures.len() > REVIEW_PRECOMPUTE_FAILURE_CAPACITY {

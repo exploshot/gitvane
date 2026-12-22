@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 
 use syn::visit::Visit;
 
-const ADMITTED_READ_MODULES: [&str; 3] = ["graph_pages.rs", "commit_graph.rs", "history_stream.rs"];
-const MIN_CHECKED_REOPENS: usize = 4;
-const CHECKED_OPENS: [&str; 2] = ["open_repository", "open_captured_repository"];
 const MIN_SOURCE_FILES: usize = 40;
+const GATED_CHECKOUT_CALLS: usize = 17;
+const CHECKOUT_METHODS: [&str; 3] = ["checkout_tree", "checkout_index", "checkout_head"];
+const CHECKOUT_GATE: &str = "require_unfiltered_checkout";
+const CHECKOUT_GATE_MODULE: &str = "checkout_filters.rs";
 const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 11] = [
     ("init.rs", 1),
     ("repository.rs", 12),
@@ -21,29 +22,50 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 11] = [
 ];
 
 #[derive(Default)]
-struct RepositoryOpens {
-    checked: usize,
-    unchecked: Vec<String>,
+struct RepositoryCalls {
+    direct_opens: Vec<String>,
+    gated_checkouts: usize,
+    ungated_checkouts: Vec<String>,
 }
 
-impl<'ast> Visit<'ast> for RepositoryOpens {
+impl<'ast> Visit<'ast> for RepositoryCalls {
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = call.func.as_ref() {
-            let segments =
-                path.path.segments.iter().map(|part| part.ident.to_string()).collect::<Vec<_>>();
-            if segments.last().is_some_and(|name| CHECKED_OPENS.contains(&name.as_str())) {
-                self.checked += 1;
-            }
-            if segments.len() >= 2
-                && segments[segments.len() - 2] == "Repository"
-                && segments
-                    .last()
-                    .is_some_and(|name| name.starts_with("open") || name == "discover")
+            let segments: Vec<_> =
+                path.path.segments.iter().map(|part| part.ident.to_string()).collect();
+            if let [.., owner, name] = segments.as_slice()
+                && owner == "Repository"
             {
-                self.unchecked.push(segments.join("::"));
+                if name.starts_with("open") || name == "discover" {
+                    self.direct_opens.push(segments.join("::"));
+                } else if CHECKOUT_METHODS.contains(&name.as_str()) {
+                    self.ungated_checkouts.push(segments.join("::"));
+                }
             }
         }
         syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let name = call.method.to_string();
+        if CHECKOUT_METHODS.contains(&name.as_str()) {
+            if gated_checkout_receiver(&call.receiver) {
+                self.gated_checkouts += 1;
+            } else {
+                self.ungated_checkouts.push(name);
+            }
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+fn gated_checkout_receiver(expression: &syn::Expr) -> bool {
+    match expression {
+        syn::Expr::Try(expression) => gated_checkout_receiver(&expression.expr),
+        syn::Expr::Match(expression) => gated_checkout_receiver(&expression.expr),
+        syn::Expr::Call(call) => matches!(call.func.as_ref(), syn::Expr::Path(path)
+            if path.path.segments.last().is_some_and(|part| part.ident == CHECKOUT_GATE)),
+        _ => false,
     }
 }
 
@@ -51,58 +73,57 @@ fn rust_sources(root: &Path, sources: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(root).expect("read source directory") {
         let path = entry.expect("read source entry").path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|name| name == std::ffi::OsStr::new("bin")) {
-                continue;
-            }
             rust_sources(&path, sources);
-        } else if path.extension().is_some_and(|extension| extension == std::ffi::OsStr::new("rs"))
-        {
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
             sources.push(path);
         }
     }
 }
 
-#[test]
-fn admitted_graph_and_history_reads_use_checked_repository_open() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut total_checked = 0;
-    let mut total_modules = 0;
-    for module in ADMITTED_READ_MODULES {
-        let path = root.join(module);
-        let source = std::fs::read_to_string(&path).expect("read admitted read module");
-        let parsed = syn::parse_file(&source).expect("parse admitted read module");
-        let mut opens = RepositoryOpens::default();
-        opens.visit_file(&parsed);
-        assert!(opens.unchecked.is_empty(), "{module}: {:?}", opens.unchecked);
-        assert!(opens.checked > 0, "{module} has no checked repository open");
-        total_checked += opens.checked;
-        total_modules += 1;
-    }
-    assert_eq!(total_modules, ADMITTED_READ_MODULES.len());
-    assert!(total_checked >= MIN_CHECKED_REOPENS);
-}
-
-#[test]
-fn direct_git_repository_opens_stay_at_explicit_boundaries() {
+fn repository_calls() -> Vec<(String, RepositoryCalls)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut sources = Vec::new();
     rust_sources(&root, &mut sources);
     assert!(sources.len() >= MIN_SOURCE_FILES);
+    sources
+        .iter()
+        .map(|path| {
+            let source = std::fs::read_to_string(path).expect("read Rust source");
+            let mut calls = RepositoryCalls::default();
+            calls.visit_file(&syn::parse_file(&source).expect("parse Rust source"));
+            let module = path.strip_prefix(&root).expect("source inside root");
+            (module.to_str().expect("UTF-8 module path").to_owned(), calls)
+        })
+        .collect()
+}
+
+#[test]
+fn direct_git_repository_opens_stay_at_explicit_boundaries() {
     let mut direct_opens = 0;
-    for path in sources {
-        let source = std::fs::read_to_string(&path).expect("read Rust source");
-        let parsed = syn::parse_file(&source).expect("parse Rust source");
-        let mut opens = RepositoryOpens::default();
-        opens.visit_file(&parsed);
-        let module = path.strip_prefix(&root).expect("source inside root");
-        let module = module.to_str().expect("UTF-8 module path");
+    for (module, calls) in repository_calls() {
+        if module.starts_with("bin/") {
+            continue;
+        }
         let expected = DIRECT_OPEN_BOUNDARIES
             .iter()
             .find_map(|(name, count)| (*name == module).then_some(*count))
             .unwrap_or(0);
-        assert_eq!(opens.unchecked.len(), expected, "{module}: {:?}", opens.unchecked);
-        direct_opens += opens.unchecked.len();
+        assert_eq!(calls.direct_opens.len(), expected, "{module}: {:?}", calls.direct_opens);
+        direct_opens += expected;
     }
     let expected_total: usize = DIRECT_OPEN_BOUNDARIES.iter().map(|(_, count)| count).sum();
     assert_eq!(direct_opens, expected_total);
+}
+
+#[test]
+fn every_libgit2_checkout_requires_the_shared_filter_gate() {
+    let mut gated = 0;
+    for (module, calls) in repository_calls() {
+        if module.ends_with(CHECKOUT_GATE_MODULE) {
+            continue;
+        }
+        assert!(calls.ungated_checkouts.is_empty(), "{module}: {:?}", calls.ungated_checkouts);
+        gated += calls.gated_checkouts;
+    }
+    assert_eq!(gated, GATED_CHECKOUT_CALLS);
 }

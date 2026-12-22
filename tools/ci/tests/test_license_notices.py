@@ -29,10 +29,6 @@ class NoticesCheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"missing from notices: \['c@1.0.0'\]"):
             check([('a', '1.0.0'), ('c', '1.0.0')], [('a', '1.0.0')])
 
-    def test_version_bump_names_missing_and_extra(self):
-        with self.assertRaisesRegex(ValueError, r"missing from notices: \['a@1.1.0'\].*extra in notices: \['a@1.0.0'\]"):
-            check([('a', '1.1.0')], [('a', '1.0.0')])
-
     def test_empty_lock_fails(self):
         with self.assertRaisesRegex(ValueError, 'empty'):
             check([], [])

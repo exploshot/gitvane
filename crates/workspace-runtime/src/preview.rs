@@ -361,33 +361,6 @@ impl PreviewService {
         }
     }
 
-    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
-        crate::preview_mapping::invalidate(&self.store, identity, generation)
-    }
-
-    pub fn publish_adapter(
-        &self,
-        identity: PreviewIdentity,
-        generation: u64,
-        adapter: PreviewAdapterSnapshot,
-        changed_paths: Option<Vec<String>>,
-    ) -> Result<Option<PreviewAdapterSnapshot>> {
-        let Some(source) = self.live_adapter_source(&identity, generation)? else {
-            return Ok(None);
-        };
-        if !crate::preview_mapping::publish(
-            &self.store,
-            identity.clone(),
-            generation,
-            source.source_prefix,
-            adapter,
-            changed_paths,
-        )? {
-            return Ok(None);
-        }
-        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
-    }
-
     pub fn from_resources(
         store: Arc<SqlStore>,
         app_data_dir: &Path,
@@ -635,30 +608,6 @@ impl PreviewService {
         }
         live.insert(session.identity.clone(), PreviewWorkspace::Preparing { cancelled: false });
         Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn register_preparing_for_test(&self, session: &PreviewSession) -> Result<()> {
-        let mut live = self.live.lock().map_err(|_| state_error())?;
-        Self::register_preparing(&mut live, session)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn finish_preparing_for_test(
-        &self,
-        session: PreviewSession,
-        workspace: git_engine::PreviewSnapshot,
-    ) -> Result<()> {
-        self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn fail_preparing_for_test(
-        &self,
-        session: &PreviewSession,
-        cleanup_error: bool,
-    ) -> Result<()> {
-        self.fail_preparation(session, cleanup_error)
     }
 
     fn fail_preparation(&self, session: &PreviewSession, cleanup_error: bool) -> Result<()> {
@@ -961,10 +910,6 @@ impl PreviewService {
         self.store.set_preview_authorization(identity, authorization)
     }
 
-    pub fn revoke_authorization(&self, identity: PreviewIdentity) -> Result<()> {
-        self.store.revoke_preview_authorization(identity)
-    }
-
     pub fn approve(
         &self,
         identity: PreviewIdentity,
@@ -1081,13 +1026,6 @@ impl PreviewService {
         }))
     }
 
-    pub fn recorded_repository_path(&self, identity: PreviewIdentity) -> Result<String> {
-        self.store
-            .get_durable_preview_session(identity)?
-            .and_then(|record| record.repository_path)
-            .ok_or(Error::RepositoryNotInSession { path: None })
-    }
-
     pub fn session(&self, identity: PreviewIdentity) -> Result<PreviewSessionOutcome> {
         if self.peer {
             return Ok(match self.store.get_durable_preview_session(identity) {
@@ -1132,6 +1070,33 @@ impl PreviewService {
             });
         }
         self.poll_session(identity, true)
+    }
+
+    pub fn invalidate_adapter(&self, identity: PreviewIdentity, generation: u64) -> Result<()> {
+        crate::preview_mapping::invalidate(&self.store, identity, generation)
+    }
+
+    pub fn publish_adapter(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+        adapter: PreviewAdapterSnapshot,
+        changed_paths: Option<Vec<String>>,
+    ) -> Result<Option<PreviewAdapterSnapshot>> {
+        let Some(source) = self.live_adapter_source(&identity, generation)? else {
+            return Ok(None);
+        };
+        if !crate::preview_mapping::publish(
+            &self.store,
+            identity.clone(),
+            generation,
+            source.source_prefix,
+            adapter,
+            changed_paths,
+        )? {
+            return Ok(None);
+        }
+        crate::preview_mapping::read_session_adapter(&self.store, &identity, generation)
     }
 
     pub fn live_adapter_source(

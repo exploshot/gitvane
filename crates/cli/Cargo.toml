@@ -44,7 +44,6 @@ tokio = { workspace = true, features = ["test-util"] }
 agents = { workspace = true, features = ["test-support"] }
 providers = { workspace = true, features = ["test-support"] }
 daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
-flate2 = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true }

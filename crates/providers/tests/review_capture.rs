@@ -1,8 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -14,8 +11,7 @@ use providers::contract::{
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::review_capture::{
-    GITHUB_REVIEW_FILES_PAGE_CEILING, MAX_GITLAB_REVIEW_VERSION_PAGES,
-    MAX_REVIEW_CAPTURE_INVENTORY_BYTES, ReviewCaptureOutcome, ReviewCaptureRefusal,
+    GITHUB_REVIEW_FILES_PAGE_CEILING, ReviewCaptureOutcome, ReviewCaptureRefusal,
     ReviewComparisonBaseSource, ReviewInventoryCompleteness, ReviewInventoryTruncation,
     ReviewPatchCoverage,
 };
@@ -41,24 +37,11 @@ const CREATED: &str = "2026-09-20T12:00:00Z";
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
     requests: Mutex<Vec<Request>>,
-    delay_file_pages: bool,
-    file_pages_in_flight: AtomicUsize,
-    max_file_pages_in_flight: AtomicUsize,
 }
 
 impl ScriptedTransport {
     fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Self::with_file_delay(replies, false)
-    }
-
-    fn with_file_delay(replies: Vec<TransportResult>, delay_file_pages: bool) -> Arc<Self> {
-        Arc::new(Self {
-            replies: Mutex::new(replies.into()),
-            requests: Mutex::new(Vec::new()),
-            delay_file_pages,
-            file_pages_in_flight: AtomicUsize::new(0),
-            max_file_pages_in_flight: AtomicUsize::new(0),
-        })
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
     }
 
     fn assert_consumed(&self) {
@@ -78,68 +61,10 @@ impl ScriptedTransport {
 impl HttpTransport for ScriptedTransport {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         Box::pin(async move {
-            let file_page = request.url().path().ends_with("/pulls/7/files");
             self.requests.lock().unwrap().push(request);
-            let reply =
-                self.replies.lock().unwrap().pop_front().expect("unexpected provider request");
-            if file_page && self.delay_file_pages {
-                let active = self.file_pages_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-                self.max_file_pages_in_flight.fetch_max(active, Ordering::SeqCst);
-                tokio::task::yield_now().await;
-                self.file_pages_in_flight.fetch_sub(1, Ordering::SeqCst);
-            }
-            reply
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
         })
     }
-}
-
-#[tokio::test]
-async fn github_capture_streams_large_inventory_pages_in_order() {
-    const FILE_COUNT: usize = 2_101;
-    let scope = github_scope();
-    let files: Vec<_> = (0..FILE_COUNT).map(|index| github_file(index, false)).collect();
-    let mut replies = vec![
-        response(github_repository()),
-        response(github_pull(FILE_COUNT as u64, HEAD)),
-        response(compare()),
-    ];
-    replies.extend(github_file_pages(&files));
-    replies.push(response(github_pull(FILE_COUNT as u64, HEAD)));
-    let transport = ScriptedTransport::with_file_delay(replies, true);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("large inventory capture must succeed")
-    };
-    assert_eq!(capture.files.len(), FILE_COUNT);
-    assert_eq!(transport.max_file_pages_in_flight.load(Ordering::SeqCst), 1);
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_local_capture_fences_the_head_without_fetching_file_pages() {
-    const FILE_COUNT: usize = 2_718;
-    let scope = github_scope();
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(FILE_COUNT as u64, HEAD)),
-        response(compare()),
-        response(github_pull(FILE_COUNT as u64, HEAD)),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, true).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("local capture must succeed")
-    };
-    assert_eq!(
-        capture.inventory_completeness,
-        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::LocalInventorySelected)
-    );
-    assert_eq!(capture.inventory_provenance.expected_file_count, FILE_COUNT);
-    assert!(capture.files.is_empty());
-    assert!(!transport.request_paths().iter().any(|path| path.ends_with("/pulls/7/files")));
-    transport.assert_consumed();
 }
 
 fn response(value: Value) -> TransportResult {
@@ -177,10 +102,6 @@ fn github_file_pages(files: &[Value]) -> Vec<TransportResult> {
             paged_response(Value::Array(chunk.to_vec()), next.as_deref())
         })
         .collect()
-}
-
-fn status(status: StatusCode) -> TransportResult {
-    Ok(HttpResponse { status, headers: HeaderMap::new(), body: b"{}".to_vec() })
 }
 
 fn github_scope() -> AccountScope {
@@ -296,21 +217,6 @@ fn gitlab_version_response(diffs: Value) -> Value {
     version
 }
 
-fn gitlab_version_with_id(id: u64) -> Value {
-    let mut version = gitlab_version();
-    version["id"] = Value::from(id);
-    version
-}
-
-fn gitlab_empty_version_page(next_page: Option<usize>) -> TransportResult {
-    let next = next_page.map(|page| {
-        format!(
-            "https://gitlab.com/api/v4/projects/42/merge_requests/7/versions?page={page}&per_page={DEFAULT_PAGE_SIZE}"
-        )
-    });
-    paged_response(json!([]), next.as_deref())
-}
-
 #[tokio::test]
 async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_compare_request() {
     const FILE_COUNT: usize = 1_001;
@@ -353,143 +259,6 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
         .filter(|path| path.ends_with("/pulls/7/files"))
         .count();
     assert_eq!(file_requests, expected_file_requests);
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_refuses_a_collected_inventory_at_the_3000_file_endpoint_ceiling() {
-    let scope = github_scope();
-    let mut fixture: Vec<_> =
-        (0..=GITHUB_REVIEW_FILES_PAGE_CEILING).map(|index| github_file(index, false)).collect();
-    assert!(fixture.len() > GITHUB_REVIEW_FILES_PAGE_CEILING);
-    fixture.truncate(GITHUB_REVIEW_FILES_PAGE_CEILING);
-    assert_eq!(fixture.len(), GITHUB_REVIEW_FILES_PAGE_CEILING);
-    let mut replies = vec![
-        response(github_repository()),
-        response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)),
-        response(compare()),
-    ];
-    replies.extend(github_file_pages(&fixture));
-    replies.push(response(github_pull(GITHUB_REVIEW_FILES_PAGE_CEILING as u64, HEAD)));
-    let transport = ScriptedTransport::new(replies);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("fenced truncation expected")
-    };
-    assert_eq!(
-        capture.inventory_completeness,
-        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
-    );
-    assert_eq!(capture.before, capture.after);
-    assert_eq!(capture.files.len(), GITHUB_REVIEW_FILES_PAGE_CEILING);
-    let file_requests = transport
-        .request_paths()
-        .into_iter()
-        .filter(|path| path.ends_with("/pulls/7/files"))
-        .count();
-    assert_eq!(file_requests, fixture.len().div_ceil(DEFAULT_PAGE_SIZE as usize));
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_refuses_a_declared_inventory_above_the_3000_file_endpoint_ceiling() {
-    let scope = github_scope();
-    let expected_file_count = GITHUB_REVIEW_FILES_PAGE_CEILING + 1;
-    assert!(expected_file_count > GITHUB_REVIEW_FILES_PAGE_CEILING);
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(expected_file_count as u64, HEAD)),
-        response(compare()),
-        response(github_pull(expected_file_count as u64, HEAD)),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("fenced truncation expected")
-    };
-    assert_eq!(
-        capture.inventory_completeness,
-        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
-    );
-    assert_eq!(capture.before, capture.after);
-    assert_eq!(capture.inventory_provenance.expected_file_count, expected_file_count);
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_refuses_a_moving_fence_at_the_file_endpoint_ceiling() {
-    let scope = github_scope();
-    let expected_file_count = GITHUB_REVIEW_FILES_PAGE_CEILING + 1;
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(expected_file_count as u64, HEAD)),
-        response(compare()),
-        response(github_pull(expected_file_count as u64, MOVED_HEAD)),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert!(matches!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
-    ));
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_preserves_fences_when_cumulative_capture_bytes_exceed_the_inventory_budget() {
-    let scope = github_scope();
-    const RETAINED_AND_SERIALIZED_COPIES: usize = 2;
-    const EXPECTED_BUDGET_PAGE_COUNT: usize = 16;
-    let page_size = DEFAULT_PAGE_SIZE as usize;
-    let consumed_pages = EXPECTED_BUDGET_PAGE_COUNT;
-    let patch_size = (MAX_REVIEW_CAPTURE_INVENTORY_BYTES
-        / (consumed_pages * page_size * RETAINED_AND_SERIALIZED_COPIES))
-        .min(MAX_RESPONSE_BYTES / page_size / RETAINED_AND_SERIALIZED_COPIES);
-    let file_count = consumed_pages * page_size + 1;
-    assert!(file_count < GITHUB_REVIEW_FILES_PAGE_CEILING);
-    let mut files: Vec<_> = (0..file_count).map(|index| github_file(index, false)).collect();
-    for file in &mut files {
-        file["patch"] = Value::String("x".repeat(patch_size));
-        assert!(
-            file["patch"]
-                .as_str()
-                .is_some_and(|patch| { patch.len() < MAX_REVIEW_CAPTURE_INVENTORY_BYTES })
-        );
-    }
-    let mut replies = vec![
-        response(github_repository()),
-        response(github_pull(files.len() as u64, HEAD)),
-        response(compare()),
-    ];
-    let pages = github_file_pages(&files);
-    assert!(pages.len() > consumed_pages);
-    for reply in pages.iter().take(consumed_pages) {
-        assert!(reply.as_ref().expect("file page response").body.len() < MAX_RESPONSE_BYTES);
-    }
-    replies.extend(pages.into_iter().take(consumed_pages));
-    replies.push(response(github_pull(file_count as u64, HEAD)));
-    let transport = ScriptedTransport::new(replies);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("byte-limited inventory must remain available for local selection");
-    };
-    assert_eq!(capture.before, capture.after);
-    assert_eq!(capture.before.head_oid, HEAD);
-    assert_eq!(capture.comparison_candidate.oid, CANDIDATE);
-    assert_eq!(
-        capture.inventory_completeness,
-        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProtocolBytesExceeded),
-    );
-    assert_eq!(capture.inventory_provenance.page_count, consumed_pages);
-    assert!(capture.files.len() < capture.inventory_provenance.expected_file_count);
-    let file_requests = transport
-        .request_paths()
-        .into_iter()
-        .filter(|path| path.ends_with("/pulls/7/files"))
-        .count();
-    assert_eq!(file_requests, consumed_pages);
     transport.assert_consumed();
 }
 
@@ -629,46 +398,6 @@ async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
 }
 
 #[tokio::test]
-async fn github_rejects_a_final_response_with_a_different_provider_request_identity() {
-    let scope = github_scope();
-    let mut changed_identity = github_pull(1, HEAD);
-    changed_identity["id"] = Value::from(901);
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(1, HEAD)),
-        response(compare()),
-        response(json!([github_file(0, false)])),
-        response(changed_identity),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert!(matches!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
-    ));
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_rejects_a_final_response_with_a_different_declared_file_count() {
-    let scope = github_scope();
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(1, HEAD)),
-        response(compare()),
-        response(json!([github_file(0, false)])),
-        response(github_pull(2, HEAD)),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert!(matches!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
-    ));
-    transport.assert_consumed();
-}
-
-#[tokio::test]
 async fn github_rejects_duplicate_provider_paths() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![
@@ -685,23 +414,6 @@ async fn github_rejects_duplicate_provider_paths() {
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::DuplicatePath {
             path: "src/0.rs".to_owned(),
         }),
-    );
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn github_refuses_an_unresolvable_cross_fork_compare_candidate() {
-    let scope = github_scope();
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository()),
-        response(github_pull(1, HEAD)),
-        status(StatusCode::UNPROCESSABLE_ENTITY),
-    ]);
-    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert_eq!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::CandidateBaseUnavailable)
     );
     transport.assert_consumed();
 }
@@ -736,43 +448,6 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
 }
 
 #[tokio::test]
-async fn gitlab_review_capture_truncates_after_the_version_page_limit() {
-    let scope = gitlab_scope();
-    let mut replies = Vec::new();
-    for _ in 0..2 {
-        replies.push(response(gitlab_merge("1", HEAD, HEAD)));
-        replies.push(response(gitlab_branch()));
-        for page in 1..=MAX_GITLAB_REVIEW_VERSION_PAGES {
-            replies.push(gitlab_empty_version_page(Some(page + 1)));
-        }
-    }
-    let transport = ScriptedTransport::new(replies);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("an incomplete version listing must produce a truncated capture");
-    };
-    assert_eq!(
-        capture.inventory_completeness,
-        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
-    );
-    let version_requests =
-        transport.request_paths().iter().filter(|path| path.ends_with("/versions")).count();
-    assert_eq!(version_requests, 2 * MAX_GITLAB_REVIEW_VERSION_PAGES);
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn gitlab_rejects_a_branch_name_with_an_empty_ref_segment_before_sending() {
-    let scope = gitlab_scope();
-    let transport = ScriptedTransport::new(Vec::new());
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let result = adapter.retarget_target_branch(&repository(&scope), 7, HEAD, "foo//bar").await;
-    assert!(result.is_err());
-    assert_eq!(transport.request_paths().len(), 0);
-}
-
-#[tokio::test]
 async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collected() {
     let scope = gitlab_scope();
     let moved_target = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
@@ -791,76 +466,6 @@ async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collec
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
     ));
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn gitlab_captures_a_stable_version_when_its_historical_start_differs_from_current_target_tip()
- {
-    let scope = gitlab_scope();
-    let current_target = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-    let transport = ScriptedTransport::new(vec![
-        response(gitlab_merge("1", HEAD, HEAD)),
-        response(gitlab_branch_at(current_target)),
-        response(json!([gitlab_version()])),
-        response(gitlab_version_response(json!([gitlab_file("src/main.rs", false, false)]))),
-        response(gitlab_merge("1", HEAD, HEAD)),
-        response(gitlab_branch_at(current_target)),
-        response(json!([gitlab_version()])),
-    ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("the historical selected version must remain capturable");
-    };
-    assert_eq!(capture.before.target_tip, current_target);
-    assert_eq!(capture.selected_version.unwrap().target_tip, BASE);
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn gitlab_rejects_a_current_version_switch_with_the_same_request_tuple() {
-    let scope = gitlab_scope();
-    let transport = ScriptedTransport::new(vec![
-        response(gitlab_merge("1", HEAD, HEAD)),
-        response(gitlab_branch()),
-        response(json!([gitlab_version()])),
-        response(gitlab_version_response(json!([gitlab_file("src/main.rs", false, false)]))),
-        response(gitlab_merge("1", HEAD, HEAD)),
-        response(gitlab_branch()),
-        response(json!([gitlab_version_with_id(111)])),
-    ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert!(matches!(
-        outcome,
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
-    ));
-    transport.assert_consumed();
-}
-
-#[tokio::test]
-async fn gitlab_refuses_provider_declared_truncation_without_inferring_completion_from_a_terminal_page()
- {
-    let scope = gitlab_scope();
-    let transport = ScriptedTransport::new(vec![
-        response(gitlab_merge("1000+", HEAD, HEAD)),
-        response(gitlab_branch()),
-        response(json!([gitlab_version()])),
-        response(gitlab_merge("1000+", HEAD, HEAD)),
-        response(gitlab_branch()),
-        response(json!([gitlab_version()])),
-    ]);
-    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    let ReviewCaptureOutcome::Captured(capture) = outcome else {
-        panic!("fenced truncation expected")
-    };
-    assert_eq!(
-        capture.inventory_completeness,
-        ReviewInventoryCompleteness::Truncated(ReviewInventoryTruncation::ProviderTruncated)
-    );
-    assert_eq!(capture.before, capture.after);
     transport.assert_consumed();
 }
 

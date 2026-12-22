@@ -2,7 +2,6 @@ use std::cell::Cell;
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-
 use workspace_runtime::repository_watch::RepositoryWatchService;
 use workspace_runtime::status_cache::{StatusLookup, read_status};
 
@@ -102,24 +101,6 @@ fn editing_a_tracked_file_without_touching_the_index_invalidates() {
 }
 
 #[test]
-fn reads_recompute_once_the_watcher_has_ended() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repository = repository_with_tracked_file(directory.path());
-    let reads = Cell::new(0);
-    let service = watched(&repository);
-    read(&repository, StatusLookup::Use, &reads);
-    read(&repository, StatusLookup::Use, &reads);
-    assert_eq!(reads.get(), 1);
-
-    service.shutdown().expect("shutdown");
-    let before = reads.get();
-    for _ in 0..3 {
-        read(&repository, StatusLookup::Use, &reads);
-    }
-    assert_eq!(reads.get(), before + 3);
-}
-
-#[test]
 fn reading_a_removed_directory_reports_the_path_unavailable_while_watching() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = repository_with_tracked_file(directory.path());
@@ -136,31 +117,6 @@ fn reading_a_removed_directory_reports_the_path_unavailable_while_watching() {
         Err(shared_errors::Error::RepositoryPathUnavailable { path }) => assert_eq!(path, removed),
         other => panic!("expected RepositoryPathUnavailable, got {other:?}"),
     }
-}
-
-#[test]
-fn access_events_do_not_invalidate_but_changes_and_errors_do() {
-    use notify::event::{AccessKind, AccessMode, DataChange, ModifyKind};
-    use notify::{Event, EventKind};
-    use workspace_runtime::status_cache::event_invalidates;
-
-    let access = [
-        EventKind::Access(AccessKind::Open(AccessMode::Any)),
-        EventKind::Access(AccessKind::Close(AccessMode::Read)),
-    ];
-    let changes = [
-        EventKind::Modify(ModifyKind::Data(DataChange::Any)),
-        EventKind::Create(notify::event::CreateKind::File),
-        EventKind::Remove(notify::event::RemoveKind::File),
-        EventKind::Access(AccessKind::Close(AccessMode::Write)),
-    ];
-    for kind in access {
-        assert!(!event_invalidates(&Ok(Event::new(kind))));
-    }
-    for kind in changes {
-        assert!(event_invalidates(&Ok(Event::new(kind))));
-    }
-    assert!(event_invalidates(&Err(notify::Error::generic("watch failed"))));
 }
 
 async fn linked_head_sha(

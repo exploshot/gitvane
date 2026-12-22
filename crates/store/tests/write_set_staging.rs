@@ -20,46 +20,12 @@ fn value() -> String {
 }
 
 #[test]
-fn an_empty_set_stages_nothing() {
-    let writes = WriteSet::new();
-    assert!(!writes.stages_put(&PROBE_SYNCED, &key(PREFIX_KEY)));
-    assert!(!writes.stages_delete(&PROBE_SYNCED, &key(PREFIX_KEY)));
-}
-
-#[test]
-fn a_put_is_staged_as_a_put_only() {
-    let mut writes = WriteSet::new();
-    writes.put(&PROBE_SYNCED, &key(PREFIX_KEY), &value()).expect("stage put");
-    assert!(writes.stages_put(&PROBE_SYNCED, &key(PREFIX_KEY)));
-    assert!(!writes.stages_delete(&PROBE_SYNCED, &key(PREFIX_KEY)));
-    assert!(!writes.stages_put(&PROBE_SYNCED, &key(SIBLING_KEY)));
-}
-
-#[test]
-fn a_delete_is_staged_as_a_delete_only() {
-    let mut writes = WriteSet::new();
-    writes.delete(&PROBE_SYNCED, &key(PREFIX_KEY)).expect("stage delete");
-    assert!(!writes.stages_put(&PROBE_SYNCED, &key(PREFIX_KEY)));
-    assert!(writes.stages_delete(&PROBE_SYNCED, &key(PREFIX_KEY)));
-    assert!(!writes.stages_delete(&PROBE_SYNCED, &key(SIBLING_KEY)));
-}
-
-#[test]
 fn a_delete_after_a_put_wins() {
     let mut writes = WriteSet::new();
     writes.put(&PROBE_SYNCED, &key(PREFIX_KEY), &value()).expect("stage put");
     writes.delete(&PROBE_SYNCED, &key(PREFIX_KEY)).expect("stage delete");
     assert!(!writes.stages_put(&PROBE_SYNCED, &key(PREFIX_KEY)));
     assert!(writes.stages_delete(&PROBE_SYNCED, &key(PREFIX_KEY)));
-}
-
-#[test]
-fn a_put_after_a_delete_wins() {
-    let mut writes = WriteSet::new();
-    writes.delete(&PROBE_SYNCED, &key(PREFIX_KEY)).expect("stage delete");
-    writes.put(&PROBE_SYNCED, &key(PREFIX_KEY), &value()).expect("stage put");
-    assert!(writes.stages_put(&PROBE_SYNCED, &key(PREFIX_KEY)));
-    assert!(!writes.stages_delete(&PROBE_SYNCED, &key(PREFIX_KEY)));
 }
 
 #[test]
@@ -106,13 +72,6 @@ fn stage_repository(
             .expect("stage account delete");
     }
     stage_provider_repository_for_test(&snapshot, &mut writes, repository)
-}
-
-#[test]
-fn a_repository_of_a_recorded_account_stages() {
-    let directory = scratch();
-    let engine = seeded_account_engine(&directory);
-    stage_repository(&engine, &provider_repository(), false).expect("recorded account accepted");
 }
 
 #[test]

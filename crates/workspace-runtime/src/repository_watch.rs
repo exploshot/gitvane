@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use git_engine::RepositoryWatchImpact;
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -92,7 +93,6 @@ pub fn emit_gap_remaining(
     (!remaining.is_zero()).then_some(remaining)
 }
 
-pub const REPOSITORY_INVALIDATED_EVENT: &str = "repository-invalidated";
 const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
 const ERR_WINDOW_MISMATCH: &str = "repository watcher owner belongs to another window";
@@ -117,6 +117,8 @@ pub struct RepositoryWatchEvent {
     pub unavailable_reason: Option<shared_types::RepositoryUnavailableReason>,
     #[serde(skip)]
     pub ref_changes: Option<Vec<String>>,
+    #[serde(skip)]
+    pub impact: RepositoryWatchImpact,
 }
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
@@ -124,12 +126,12 @@ type ReportExit = Arc<dyn Fn(RepositoryWatchEvent) + Send + Sync>;
 type WatchWorker = JoinHandle<Result<(), Error>>;
 type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
 type NewDirectories = Arc<Mutex<Vec<PathBuf>>>;
-type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>, u32, Arc<AtomicBool>);
+type PendingImpact = Arc<Mutex<RepositoryWatchImpact>>;
+type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, u32, Arc<AtomicBool>);
 
 struct Subscription {
     stop: Arc<AtomicBool>,
     worker: Option<WatchWorker>,
-    _ref_changes: Option<RefChanges>,
     exited: Arc<AtomicBool>,
 }
 
@@ -476,7 +478,7 @@ impl RepositoryWatchService {
             coverage,
             presence: Arc::clone(&presence),
         });
-        let (stop, worker, ref_changes, watched_directories, exited) = match spawned {
+        let (stop, worker, watched_directories, exited) = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
                 if let Err(release_error) = presence.release() {
@@ -485,12 +487,7 @@ impl RepositoryWatchService {
                 return Err(error);
             }
         };
-        let started = Subscription {
-            stop,
-            worker: Some(worker),
-            _ref_changes: ref_changes,
-            exited: Arc::clone(&exited),
-        };
+        let started = Subscription { stop, worker: Some(worker), exited: Arc::clone(&exited) };
         let mut state = lock(&self.state)?;
         if exited.load(Ordering::Acquire) {
             return Err(invalid("repository watcher stopped before registration"));
@@ -543,18 +540,29 @@ impl RepositoryWatchService {
         let relevance = watch_relevance(repo_path, remote)?;
         let new_directories: NewDirectories = Arc::new(Mutex::new(Vec::new()));
         let callback_new_directories = Arc::clone(&new_directories);
+        let pending_impact = PendingImpact::default();
+        let callback_impact = Arc::clone(&pending_impact);
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 let halted = callback_stop.load(Ordering::Acquire)
                     || callback_topology.load(Ordering::Acquire);
-                let relevant = match &result {
-                    _ if !crate::status_cache::event_invalidates(&result) => Ok(false),
-                    Ok(event) if !halted => relevance.affects_repository(&event.paths),
-                    _ => Ok(true),
+                let impact = match &result {
+                    _ if !crate::status_cache::event_invalidates(&result) => {
+                        Ok(RepositoryWatchImpact::default())
+                    }
+                    Ok(event) if !halted && !event.need_rescan() => relevance.impact(&event.paths),
+                    _ => Ok(RepositoryWatchImpact::everything()),
                 };
-                if !matches!(relevant, Ok(false))
-                    && let Err(error) = crate::status_cache::invalidate(&callback_roots)
-                {
+                let (impact, relevant) = match impact {
+                    Ok(impact) => {
+                        let relevant = !impact.is_none();
+                        (impact, Ok(relevant))
+                    }
+                    Err(error) => (RepositoryWatchImpact::everything(), Err(error)),
+                };
+                let touched = impact.checkouts.iter().cloned().collect::<Vec<_>>();
+                let stale = if impact.repository { &callback_roots } else { &touched };
+                if let Err(error) = crate::status_cache::invalidate(stale) {
                     record_callback_error(&callback_error, &error.to_string());
                     callback_stop.store(true, Ordering::Release);
                     return;
@@ -647,6 +655,11 @@ impl RepositoryWatchService {
                         }
                     }
                 }
+                if let Err(error) = lock(&callback_impact).map(|mut pending| pending.merge(impact))
+                {
+                    record_callback_error(&callback_error, &error.to_string());
+                    callback_topology.store(true, Ordering::Release);
+                }
                 match sender.try_send(()) {
                     Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
                     Err(mpsc::TrySendError::Disconnected(())) => {
@@ -657,7 +670,8 @@ impl RepositoryWatchService {
                 }
             })
             .map_err(watch_error)?;
-        let worker_relevance = watch_relevance(repo_path, remote)?;
+        let worker_relevance =
+            (!NATIVE_RECURSION).then(|| watch_relevance(repo_path, remote)).transpose()?;
         let mut watched_directories = 0;
         let mut walked = HashSet::new();
         for path in paths {
@@ -665,7 +679,7 @@ impl RepositoryWatchService {
                 continue;
             }
             watched_directories +=
-                watch_tree(&mut watcher, &worker_relevance, path.clone(), &mut walked)?;
+                watch_tree(&mut watcher, worker_relevance.as_ref(), path.clone(), &mut walked)?;
         }
         let worker_stop = Arc::clone(&stop);
         let exited = Arc::new(AtomicBool::new(false));
@@ -681,6 +695,7 @@ impl RepositoryWatchService {
             error: None,
             unavailable_reason: None,
             ref_changes: None,
+            impact: RepositoryWatchImpact::everything(),
         };
         let exit_event = event_template.clone();
         let policy = self.profile.policy();
@@ -690,7 +705,8 @@ impl RepositoryWatchService {
             relevance: worker_relevance,
             new_directories,
             recovery,
-            ref_changes: ref_changes.clone(),
+            ref_changes,
+            pending_impact,
         };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
@@ -749,7 +765,7 @@ impl RepositoryWatchService {
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))
             })?;
-        Ok((stop, worker, ref_changes, watched_directories, exited))
+        Ok((stop, worker, watched_directories, exited))
     }
 
     pub fn unsubscribe(&self, window: &str, owner: &str, subscription: u32) -> Result<(), Error> {
@@ -813,20 +829,6 @@ impl RepositoryWatchService {
     pub fn active_subscription_count(&self) -> Result<usize, Error> {
         let state = lock(&self.state)?;
         Ok(state.subscriptions.len())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn ref_changes_for_test(
-        &self,
-        subscription: u32,
-    ) -> Result<Arc<Mutex<Option<BTreeSet<String>>>>, Error> {
-        let state = lock(&self.state)?;
-        state
-            .subscriptions
-            .get(&subscription)
-            .and_then(|subscription| subscription._ref_changes.as_ref())
-            .cloned()
-            .ok_or_else(|| invalid("repository watcher ref-change lock is unavailable"))
     }
 
     pub fn owner_count(&self) -> Result<usize, Error> {
@@ -1050,10 +1052,11 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
-    relevance: git_engine::RepositoryWatchRelevance,
+    relevance: Option<git_engine::RepositoryWatchRelevance>,
     new_directories: NewDirectories,
     recovery: Option<RecoveryCoverage>,
     ref_changes: Option<RefChanges>,
+    pending_impact: PendingImpact,
 }
 
 fn reconcile_recovery(
@@ -1248,6 +1251,7 @@ fn run_events(
                         .map(|changes| changes.into_iter().collect()),
                     None => None,
                 };
+                event.impact = std::mem::take(&mut *lock(&worker.pending_impact)?);
                 if terminal {
                     repository_unavailable(&mut event)?;
                 }
@@ -1302,14 +1306,14 @@ fn skip_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
 
 fn watch_tree(
     watcher: &mut RecommendedWatcher,
-    relevance: &git_engine::RepositoryWatchRelevance,
+    relevance: Option<&git_engine::RepositoryWatchRelevance>,
     start: PathBuf,
     walked: &mut HashSet<PathBuf>,
 ) -> Result<u32, Error> {
-    if NATIVE_RECURSION {
+    let Some(relevance) = relevance else {
         watcher.watch(&start, RecursiveMode::Recursive).map_err(watch_error)?;
         return Ok(1);
-    }
+    };
     let mut watched = 0;
     let mut pending = vec![start];
     while let Some(directory) = pending.pop() {
@@ -1348,7 +1352,7 @@ fn watch_new_directories(worker: &mut RecoveryWorker) -> Result<(), Error> {
         if skip_vanished(std::fs::symlink_metadata(&path))?
             .is_some_and(|metadata| metadata.is_dir())
         {
-            watch_tree(&mut worker.watcher, &worker.relevance, path, &mut HashSet::new())?;
+            watch_tree(&mut worker.watcher, worker.relevance.as_ref(), path, &mut HashSet::new())?;
         }
     }
     Ok(())

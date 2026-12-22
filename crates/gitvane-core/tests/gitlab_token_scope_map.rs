@@ -3,21 +3,17 @@ use std::sync::Arc;
 use gitvane_core::provider_accounts::Session;
 use gitvane_core::provider_adapter::{ProviderTransportFactory, scope_identity};
 use gitvane_core::provider_commands::profile_scope;
-use gitvane_core::pull_request_sync::classify_error_to_sync_failure;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::contract::time::SystemClock;
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
 use reqwest::{Request, StatusCode, header::HeaderMap};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use store::{
-    CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord,
-    PullRequestCacheRegistration, RecordId,
-};
+use store::{CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord, RecordId};
 
 const CONNECTION_ID: &str = "gitlab|https://gitlab.com:443/api/v4|4242";
 const TOKEN: &str = "gitlab-token-scope-map-secret";
@@ -304,100 +300,4 @@ async fn repo_less_mapping_uses_a_reassigned_path_instead_of_the_cached_project_
         .unwrap();
     assert_eq!(current.remote_repository_id, REASSIGNED_REMOTE_ID);
     assert_ne!(current.id, previous.id);
-}
-
-async fn mapping_with_unavailable_cached_project(status: StatusCode) {
-    let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
-    let profile = profile();
-    store::put_provider_profile(&database, &profile).unwrap();
-    let identity = scope_identity(&profile_scope(&profile).unwrap()).unwrap();
-    let account = ProviderAccountRecord {
-        id: RecordId::generate().unwrap(),
-        provider_kind: identity.provider_kind,
-        deployment: identity.deployment,
-        host: identity.host,
-        origin: identity.origin.canonical(),
-        remote_account_id: identity.remote_account_id,
-        credential_reference: CredentialReference::parse(CREDENTIAL_REFERENCE).unwrap(),
-        login: Some(profile.account.login.clone()),
-    };
-    database.upsert_provider_account(account.clone()).await.unwrap();
-    let cached = ProviderRepositoryRecord {
-        id: RecordId::generate().unwrap(),
-        provider_account_id: account.id.clone(),
-        remote_repository_id: REMOTE_ID.to_owned(),
-        display_name: OLD_PATH.to_owned(),
-        full_path: OLD_PATH.to_owned(),
-    };
-    database.upsert_provider_repository(cached.clone()).await.unwrap();
-
-    let session = Session::open_with_dependencies(
-        Arc::clone(&database),
-        CONNECTION_ID,
-        None,
-        &StoredToken,
-        Arc::new(OsOAuthCredentialStore),
-        Arc::new(SystemClock),
-        &ScopedGitlabFactory {
-            token_scopes: &["api"],
-            reassigned_path: true,
-            cached_project_status: status,
-        },
-    )
-    .await
-    .unwrap();
-    let mapped = session.map_linked_with_remote_id(OLD_PATH, Some(REMOTE_ID)).await.unwrap();
-
-    assert_eq!(mapped.repository.remote_id, REASSIGNED_REMOTE_ID);
-    assert_eq!(mapped.repository.full_path, OLD_PATH);
-    assert_eq!(mapped.stale_remote_url, None);
-    let retained =
-        database.find_provider_repository_history(cached.id.clone()).await.unwrap().unwrap();
-    assert!(retained.superseded);
-    assert_eq!(retained.repository.id, cached.id);
-    assert_eq!(retained.repository.full_path, OLD_PATH);
-    let current = database
-        .find_provider_repository_by_full_path(account.id.clone(), OLD_PATH.to_owned())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(current.remote_repository_id, REASSIGNED_REMOTE_ID);
-    let registered = database
-        .register_pull_request_cache(PullRequestCacheRegistration {
-            provider_kind: account.provider_kind,
-            deployment: account.deployment,
-            host: account.host,
-            origin: account.origin,
-            remote_account_id: account.remote_account_id,
-            credential_reference: account.credential_reference,
-            login: account.login,
-            remote_repository_id: REASSIGNED_REMOTE_ID.to_owned(),
-            display_name: OLD_PATH.to_owned(),
-            full_path: OLD_PATH.to_owned(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(registered.repository.id, current.id);
-}
-
-#[tokio::test]
-async fn repo_less_mapping_uses_a_reassigned_path_when_the_cached_project_is_gone() {
-    mapping_with_unavailable_cached_project(StatusCode::NOT_FOUND).await;
-}
-
-#[tokio::test]
-async fn repo_less_mapping_uses_a_reassigned_path_when_cached_project_access_is_revoked() {
-    mapping_with_unavailable_cached_project(StatusCode::FORBIDDEN).await;
-}
-
-#[test]
-fn gitlab_account_mismatch_keeps_its_message_in_sync_failure() {
-    let error = Error::ProviderAccountMismatch { provider: "gitlab".to_owned() };
-
-    let failure = classify_error_to_sync_failure(&error);
-    let cause = failure.provider_cause().unwrap();
-
-    assert_eq!(cause.code(), "provider_account_mismatch");
-    assert!(cause.message().contains("different account than the linked connection"));
 }

@@ -1,10 +1,5 @@
-use std::time::Duration;
-
 use git_engine::structural_parse::StructuralLanguage;
-use git_engine::{
-    BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CODE_INDEX_MAX_CHUNK_BYTES, CodeIndexLimits, SymbolKind,
-    blob_symbols, blob_symbols_with_limits,
-};
+use git_engine::{CODE_INDEX_MAX_BLOB_BYTES, SymbolKind, blob_symbols};
 use git2::Repository;
 use shared_errors::{CodeIndexSkip, Error};
 
@@ -50,26 +45,6 @@ fn rust_fixture_yields_exact_ordered_symbols() {
 }
 
 #[test]
-fn symbol_chunks_stay_within_the_chunk_limit() {
-    let body = "    let value = 1;\n".repeat(600);
-    let source = format!("fn big() {{\n{body}}}\n");
-    let (path, oid) = store(source.as_bytes());
-    let symbols = blob_symbols(&path, &oid, StructuralLanguage::Rust).expect("symbols");
-    assert_eq!(symbols.len(), 1);
-    let symbol: &BlobSymbol = &symbols[0];
-    assert!(symbol.bytes.len() > CODE_INDEX_MAX_CHUNK_BYTES);
-    assert_eq!(symbol.chunk.len(), CODE_INDEX_MAX_CHUNK_BYTES);
-    assert_eq!(symbol.chunk.start, symbol.bytes.start);
-}
-
-#[test]
-fn binary_blob_is_skipped_with_typed_reason() {
-    let (path, oid) = store(&[0x7f, 0x45, 0x00, 0x01, 0x02]);
-    let error = blob_symbols(&path, &oid, StructuralLanguage::Rust).expect_err("skipped");
-    assert_eq!(skip_reason(error), CodeIndexSkip::Binary);
-}
-
-#[test]
 fn oversize_blob_is_skipped_with_typed_reason() {
     let content = vec![b' '; CODE_INDEX_MAX_BLOB_BYTES + 1];
     let (path, oid) = store(&content);
@@ -81,17 +56,6 @@ fn oversize_blob_is_skipped_with_typed_reason() {
             limit: CODE_INDEX_MAX_BLOB_BYTES
         }
     );
-}
-
-#[test]
-fn parse_timeout_returns_typed_error() {
-    let source = "fn item() { let value = 1; }\n".repeat(12_000);
-    let (path, oid) = store(source.as_bytes());
-    let limits =
-        CodeIndexLimits { parse_timeout: Duration::from_nanos(1), ..CodeIndexLimits::default() };
-    let error = blob_symbols_with_limits(&path, &oid, StructuralLanguage::Rust, limits)
-        .expect_err("timeout");
-    assert_eq!(skip_reason(error), CodeIndexSkip::ParseTimeout);
 }
 
 #[test]

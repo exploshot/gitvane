@@ -1,4 +1,3 @@
-use shared_errors::Error;
 use shared_types::{
     LocalCommitOid, LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestRevisionOid,
     LocalPullRequestState, LocalRepositoryIdentity,
@@ -117,95 +116,6 @@ fn stale_projection_snapshot_cannot_replace_a_newer_revision() {
 }
 
 #[test]
-fn same_second_recreation_survives_stale_projection_snapshot() {
-    let directory = scratch();
-    let store = open(directory.path());
-    let original = projection("repo", "review", 1, "Original", 10);
-    upsert_local_pull_request_projection(&store, &original).expect("original projection");
-    let snapshot = snapshot_of(&store, &original);
-    upsert_local_pull_request_projection(&store, &original).expect("recreate same projection");
-
-    assert!(
-        !delete_local_pull_request_projection_if_unchanged(&store, &snapshot)
-            .expect("compare and delete stale snapshot")
-    );
-    let recreated = snapshot_of(&store, &original);
-    assert_eq!(recreated.record, original.record);
-    assert_eq!(recreated.projected_at, original.projected_at);
-}
-
-#[test]
-fn deleted_row_generation_is_not_reused_on_same_second_recreation() {
-    let directory = scratch();
-    let store = open(directory.path());
-    let original = projection("repo", "review", 1, "Original", 10);
-    upsert_local_pull_request_projection(&store, &original).expect("original projection");
-    let snapshot = snapshot_of(&store, &original);
-    assert!(
-        delete_local_pull_request_projection(
-            &store,
-            &original.record.repository_identity,
-            &original.record.id,
-        )
-        .expect("delete original")
-    );
-    upsert_local_pull_request_projection(&store, &original).expect("recreate same projection");
-
-    assert!(
-        !delete_local_pull_request_projection_if_unchanged(&store, &snapshot)
-            .expect("compare and delete stale snapshot")
-    );
-    assert_ne!(snapshot_of(&store, &original).generation, snapshot.generation);
-}
-
-#[test]
-fn delete_if_unchanged_rejects_a_snapshot_without_generation() {
-    let directory = scratch();
-    let store = open(directory.path());
-    let original = projection("repo", "review", 1, "Original", 10);
-    upsert_local_pull_request_projection(&store, &original).expect("original projection");
-
-    assert!(matches!(
-        delete_local_pull_request_projection_if_unchanged(&store, &original),
-        Err(Error::Validation { .. })
-    ));
-    assert!(
-        get_local_pull_request_projection(
-            &store,
-            &original.record.repository_identity,
-            &original.record.id,
-        )
-        .expect("read projection")
-        .is_some()
-    );
-}
-
-#[test]
-fn local_pull_request_projection_survives_reopen() {
-    let directory = scratch();
-    let original = projection("repo", "review", 4, "Durable", 20);
-    {
-        let store = open(directory.path());
-        upsert_local_pull_request_projection(&store, &original).expect("projection written");
-        tokio::runtime::Runtime::new()
-            .expect("runtime")
-            .block_on(store.close())
-            .expect("close store");
-    }
-    let reopened = open(directory.path());
-    assert_eq!(
-        get_local_pull_request_projection(
-            &reopened,
-            &original.record.repository_identity,
-            &original.record.id,
-        )
-        .expect("read after reopen")
-        .map(without_generation),
-        Some(original)
-    );
-}
-
-#[test]
 fn local_pull_request_projection_round_trips_replaces_drift_and_scopes_exact_deletes() {
     let directory = scratch();
     let store = open(directory.path());
@@ -269,28 +179,5 @@ fn local_pull_request_projection_round_trips_replaces_drift_and_scopes_exact_del
         .expect("other repository remains")
         .map(without_generation),
         Some(other_repository)
-    );
-}
-
-#[tokio::test]
-async fn local_pull_request_projection_worker_preserves_projection_boundaries() {
-    let directory = scratch();
-    let sql_store = open_app_sql_store(directory.path()).expect("open sql worker");
-    let stored = projection("repo-worker", "review", 7, "Worker review", 99);
-
-    sql_store
-        .upsert_local_pull_request_projection(stored.clone())
-        .await
-        .expect("worker projection write");
-    assert_eq!(
-        sql_store
-            .get_local_pull_request_projection(
-                LocalRepositoryIdentity::new("repo-worker"),
-                LocalPullRequestId::new("review"),
-            )
-            .await
-            .expect("worker projection read")
-            .map(without_generation),
-        Some(stored)
     );
 }

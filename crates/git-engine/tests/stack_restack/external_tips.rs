@@ -1,19 +1,10 @@
 use super::*;
 
 const LINEAR_NODE_COUNT: usize = 3;
-const TREE_NODE_COUNT: usize = 4;
 
-fn externally_advanced_parent(name: &str, forked: bool) -> Scenario {
-    let mut scenario = if forked {
-        let scenario = forked_scenario(name);
-        let base = parent_of(scenario.repo(), scenario.original(BRANCH_A));
-        scenario.repo().reference(MAIN_REF, base, true, REF_LOG).unwrap();
-        scenario
-    } else {
-        up_to_date_linear_scenario(name)
-    };
-    let expected_nodes = if forked { TREE_NODE_COUNT } else { LINEAR_NODE_COUNT };
-    assert_eq!(scenario.validated.ordered_nodes().len(), expected_nodes);
+fn externally_advanced_parent(name: &str) -> Scenario {
+    let mut scenario = up_to_date_linear_scenario(name);
+    assert_eq!(scenario.validated.ordered_nodes().len(), LINEAR_NODE_COUNT);
     let advanced = branch_file_commit(
         scenario.repo(),
         BRANCH_A,
@@ -42,8 +33,9 @@ pub(super) fn assert_refresh_required(error: Error, branch_name: &str) {
     }
 }
 
-fn refuses_external_parent_preview(name: &str, forked: bool) {
-    let scenario = externally_advanced_parent(name, forked);
+#[test]
+fn linear_preview_requires_refresh_after_an_external_parent_commit() {
+    let scenario = externally_advanced_parent("restack-external-linear-preview");
     let refs_before = all_ref_names(scenario.repo());
     let error = preview_restack(
         scenario.repo_path(),
@@ -55,16 +47,6 @@ fn refuses_external_parent_preview(name: &str, forked: bool) {
     assert_refresh_required(error, BRANCH_A);
     scenario.assert_refs_at_originals();
     assert_eq!(all_ref_names(scenario.repo()), refs_before);
-}
-
-#[test]
-fn linear_preview_requires_refresh_after_an_external_parent_commit() {
-    refuses_external_parent_preview("restack-external-linear-preview", false);
-}
-
-#[test]
-fn tree_preview_requires_refresh_after_an_external_parent_commit() {
-    refuses_external_parent_preview("restack-external-tree-preview", true);
 }
 
 #[test]

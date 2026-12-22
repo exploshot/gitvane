@@ -130,10 +130,6 @@ impl RevisionBlobSource {
         Ok(RevisionBlobReader { repository: &self.repository, tree })
     }
 
-    pub fn has_commit(&self, commit_oid: &str) -> Result<bool, Error> {
-        self.commit_time(commit_oid).map(|time| time.is_some())
-    }
-
     pub fn commit_time(&self, commit_oid: &str) -> Result<Option<i64>, Error> {
         match self.repository.find_commit(parse_commit_oid(commit_oid)?) {
             Ok(commit) => Ok(Some(commit.time().seconds())),

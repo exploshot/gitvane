@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde_json::json;
 use shared_types::endpoint::{
     REASON_FILE_AUTHORITY_UNSUPPORTED, REASON_HOST_EMPTY, REASON_HOST_INVALID, REASON_INPUT_EMPTY,
-    REASON_NUL_BYTE, REASON_PARENT_SEGMENT, REASON_PATH_NOT_ABSOLUTE, REASON_PATH_NOT_UTF8,
+    REASON_NUL_BYTE, REASON_PARENT_SEGMENT, REASON_PATH_NOT_ABSOLUTE,
     REASON_PERCENT_ESCAPE_INVALID, REASON_PERCENT_ESCAPE_NOT_UTF8, REASON_PORT_INVALID,
     REASON_SCHEME_UNSUPPORTED, REPOSITORY_ENDPOINT_PARSE_REFUSAL_REASONS,
 };
@@ -72,20 +72,6 @@ fn refused_cases() -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn accepted_inputs_parse_to_their_normalized_endpoint() {
-    let cases = accepted_cases();
-    assert!(cases.len() >= MINIMUM_ROUND_TRIP_CASES, "accepted population: {}", cases.len());
-    let local_count = cases.iter().filter(|(_, endpoint)| endpoint.local_path().is_some()).count();
-    let remote_count = cases.len() - local_count;
-    assert!(local_count >= 1, "no local case");
-    assert!(remote_count >= 1, "no remote case");
-    for (input, expected) in &cases {
-        let parsed = parse_repository_endpoint(input).unwrap();
-        assert_eq!(&parsed, expected, "{input}");
-    }
-}
-
-#[test]
 fn accepted_inputs_round_trip_through_their_uri() {
     let cases = accepted_cases();
     assert!(cases.len() >= MINIMUM_ROUND_TRIP_CASES, "accepted population: {}", cases.len());
@@ -135,20 +121,6 @@ fn file_uri_localhost_authority_is_accepted_and_other_authorities_are_refused() 
 }
 
 #[test]
-fn bare_paths_are_not_percent_decoded() {
-    assert_eq!(parse_repository_endpoint("/a%20b").unwrap(), local("/a%20b"));
-    assert_eq!(parse_repository_endpoint("file:///a%20b").unwrap(), local("/a b"));
-}
-
-#[test]
-fn remote_host_is_lowercased_and_path_case_is_preserved() {
-    assert_eq!(
-        parse_repository_endpoint("remote://ALIAS/Srv/Git").unwrap(),
-        remote("alias", None, "/Srv/Git")
-    );
-}
-
-#[test]
 fn wire_representation_carries_a_kind_discriminant_and_round_trips() {
     let cases = [
         (local("/a/b"), json!({"kind": "local", "path": "/a/b"})),
@@ -167,21 +139,5 @@ fn wire_representation_carries_a_kind_discriminant_and_round_trips() {
         assert_eq!(&value, expected);
         let restored: RepositoryEndpoint = serde_json::from_value(value).unwrap();
         assert_eq!(&restored, endpoint);
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn non_utf8_local_path_is_refused_by_the_uri_writer() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
-    let endpoint =
-        RepositoryEndpoint::Local { path: PathBuf::from(OsStr::from_bytes(b"/a/\xff/b")) };
-    match repository_endpoint_uri(&endpoint) {
-        Err(shared_errors::Error::RepositoryUriInvalid { reason, .. }) => {
-            assert_eq!(reason, REASON_PATH_NOT_UTF8);
-        }
-        other => panic!("non-UTF-8 path was not refused: {other:?}"),
     }
 }

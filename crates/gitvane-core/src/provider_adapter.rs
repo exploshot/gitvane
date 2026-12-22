@@ -2591,17 +2591,7 @@ pub async fn resolve_sync_scope(
     })
 }
 
-pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMembershipSource>(
-    store: &store::SqlStore,
-    scope: &store::PullRequestSyncScope,
-    source: &S,
-    teams: &T,
-    clock: &dyn Clock,
-) -> Result<PrSyncSummary, Error> {
-    sync_pull_requests_with_progress(store, scope, source, teams, clock, None, false).await
-}
-
-pub async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamMembershipSource>(
+async fn sync_pull_requests_with_progress<S: PullRequestPageSource, T: TeamMembershipSource>(
     store: &store::SqlStore,
     scope: &store::PullRequestSyncScope,
     source: &S,

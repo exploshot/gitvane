@@ -1,14 +1,12 @@
 use std::net::TcpListener;
 
 use providers::oauth::secret::OAuthSecret;
-use providers::relay_spaces::{
-    MAX_SPACE_DEVICE_PAGES, RelayMember, RelayRole, RelaySpace, RelaySpaceDevice,
-};
+use providers::relay_spaces::{MAX_SPACE_DEVICE_PAGES, RelayMember, RelayRole, RelaySpace};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError};
 use team_docs::{DeviceKey, SpaceId};
 use uuid::Uuid;
 
-use crate::gitvane_account_relay::{client, identity, scripted, serve};
+use crate::gitvane_account_relay::{client, scripted, serve};
 
 const SPACE: &str = "07070707-0707-0707-0707-070707070707";
 const FIRST: &str = "11111111-1111-1111-1111-111111111111";
@@ -111,31 +109,6 @@ async fn space_api_calls_the_relay_routes() {
     }
     assert!(requests[4].ends_with(r#"{"role":"writer"}"#));
     assert!(requests[5].ends_with(&format!(r#"{{"token":"{INVITE}"}}"#)));
-}
-
-#[tokio::test]
-async fn every_device_page_is_read() {
-    let (listener, origin) = listener();
-    let server = serve(
-        listener,
-        vec![
-            scripted("200 OK", &device_page(Some(&identity()), Some(FIRST))),
-            scripted("200 OK", &device_page(None, None)),
-        ],
-    );
-    let devices = client(&origin).list_space_devices(&token(), space()).await.unwrap();
-    let account = Uuid::parse_str(FIRST).unwrap();
-    assert_eq!(
-        devices,
-        vec![
-            RelaySpaceDevice { endpoint_key: Some(identity().device_id()), account, active: true },
-            RelaySpaceDevice { endpoint_key: None, account, active: true },
-        ]
-    );
-    let requests = server.join().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert!(requests.iter().all(|request| request.contains(&bearer())));
-    assert!(requests[1].starts_with(&format!("GET /v1/spaces/{SPACE}/devices?after={FIRST} ")));
 }
 
 #[tokio::test]

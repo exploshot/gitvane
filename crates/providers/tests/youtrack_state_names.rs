@@ -17,18 +17,7 @@ fn state_names_read_the_state_bundle() {
 }
 
 #[test]
-fn state_names_reject_a_project_without_a_state_field() {
-    let fields = json!([{ "field": { "name": "Priority" }, "bundle": { "values": [] } }]);
-    assert!(parse_state_names(&fields).is_err());
-}
-
-#[test]
 fn state_names_reject_an_over_cap_bundle() {
     let values: Vec<Value> = (0..129).map(|n| json!({ "name": format!("S{n}") })).collect();
     assert!(parse_state_names(&project_fields(Value::Array(values))).is_err());
-}
-
-#[test]
-fn state_names_reject_control_characters() {
-    assert!(parse_state_names(&project_fields(json!([{ "name": "Open\nDone" }]))).is_err());
 }

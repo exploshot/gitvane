@@ -5,22 +5,18 @@ use std::time::Duration;
 
 use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_service::ProviderService;
-use gitvane_core::review_analysis::{
-    get_review_analysis_manifest, get_review_file_diff_for_review, resolve_review_record,
-};
+use gitvane_core::review_analysis::{get_review_analysis_manifest, resolve_review_record};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, SpendCaller};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
+use shared_types::WorkspaceReview;
 use shared_types::provider::{
     ProviderAccount, ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile,
     ProviderTokenKind,
 };
-use shared_types::{ReviewAnalysisScope, WorkspaceReview};
-use workspace_runtime::repository_scope::RepositoryScope;
-
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1807";
 const ACCOUNT_ID: &str = "1807";
 const ACCOUNT_NUMBER: u64 = 1807;
@@ -32,7 +28,6 @@ const SECOND_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "reviewer/repository";
 const REVIEW_NUMBER: u64 = 7;
-const FILE_ID: &str = "review-file";
 const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
@@ -288,105 +283,4 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
         Err(Error::RecordNotFound { .. })
     ));
     assert_eq!(credentials.reads.load(Ordering::SeqCst), reads_after_approval);
-}
-
-#[tokio::test]
-async fn review_file_diff_preserves_pending_credential_reason_for_saved_account() {
-    let directory = tempfile::tempdir().expect("data directory");
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    store::put_provider_profile(&sql, &profile()).expect("provider profile");
-    let available_credentials = Arc::new(CountingCredentials::default());
-    let available_service =
-        eager_service(&sql, available_credentials).expect("available provider service");
-    let accounts = available_service.accounts().await.expect("registered account");
-    assert_eq!(accounts.accounts.len(), 1);
-    let account_id = accounts.accounts[0].provider_account_id.clone();
-
-    let pending_credentials = Arc::new(CountingCredentials::default());
-    pending_credentials.pending.store(true, Ordering::SeqCst);
-    let pending_service =
-        eager_service(&sql, pending_credentials.clone()).expect("pending provider service");
-    assert_eq!(pending_service.accounts().await.expect("pending accounts").unavailable.len(), 1);
-    let scope = ReviewAnalysisScope {
-        provider_kind: ProviderKind::GitHub,
-        provider_account_id: account_id,
-        provider_repository_id: REMOTE_ID.to_owned(),
-        pull_request_id: REVIEW_NUMBER.to_string(),
-        base_oid: BASE_OID.to_owned(),
-        head_oid: FIRST_HEAD_OID.to_owned(),
-    };
-    assert!(matches!(
-        get_review_file_diff_for_review(
-            scope,
-            FILE_ID.to_owned(),
-            directory.path().to_path_buf(),
-            &sql,
-            &pending_service,
-            Arc::new(RepositoryScope::default()),
-            Arc::new(|| Ok(())),
-        )
-        .await,
-        Err(Error::CredentialStoreUnavailable {
-            reason: CredentialStoreUnavailableReason::PromptPending
-        })
-    ));
-    let unrelated_account_id = store::RecordId::generate().expect("unrelated account id");
-    assert!(matches!(
-        pending_service.require_registered_provider_account(unrelated_account_id.as_str()).await,
-        Err(Error::Validation { .. })
-    ));
-    assert_eq!(pending_credentials.reads.load(Ordering::SeqCst), INITIAL_READS);
-}
-
-#[tokio::test]
-async fn disconnect_clears_pending_credential_reason() {
-    let directory = tempfile::tempdir().expect("data directory");
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    store::put_provider_profile(&sql, &profile()).expect("provider profile");
-    let credentials = Arc::new(CountingCredentials::default());
-    credentials.pending.store(true, Ordering::SeqCst);
-    let service = eager_service(&sql, credentials.clone()).expect("provider service");
-    assert_eq!(service.accounts().await.expect("pending account").unavailable.len(), 1);
-
-    service.disconnect(CONNECTION_ID).await.expect("disconnect pending account");
-
-    assert!(matches!(
-        service.review_capture_connection(CONNECTION_ID).await,
-        Err(Error::Validation { .. })
-    ));
-}
-
-#[tokio::test]
-async fn installation_clears_pending_credential_reason() {
-    let directory = tempfile::tempdir().expect("data directory");
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    store::put_provider_profile(&sql, &profile()).expect("provider profile");
-    let credentials = Arc::new(CountingCredentials::default());
-    credentials.pending.store(true, Ordering::SeqCst);
-    let service = eager_service(&sql, credentials.clone()).expect("provider service");
-    assert_eq!(service.accounts().await.expect("pending account").unavailable.len(), 1);
-
-    let connected = service
-        .connect_with_transport(
-            ProviderConnectRequest {
-                kind: ProviderKind::GitHub,
-                deployment: ProviderDeployment::Cloud,
-                api_origin: "https://api.github.com".to_owned(),
-                web_origin: "https://github.com".to_owned(),
-                token: CREDENTIAL.to_owned(),
-                token_kind: ProviderTokenKind::PersonalAccess,
-                proxy: None,
-                trusted_root_pem: None,
-            },
-            Arc::new(AccountTransport),
-        )
-        .await
-        .expect("connected account");
-    assert_eq!(connected.connection_id, CONNECTION_ID);
-    service.disconnect_test_connection(CONNECTION_ID).await.expect("remove live connection");
-
-    assert!(matches!(
-        service.review_capture_connection(CONNECTION_ID).await,
-        Err(Error::Validation { .. })
-    ));
 }

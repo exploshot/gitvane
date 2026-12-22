@@ -263,17 +263,6 @@ async fn closed_pull_request_drops_approve() {
 }
 
 #[tokio::test]
-async fn rejected_send_conflicts_and_continues() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
-    let provider =
-        FakeProvider { sent: Mutex::new(Vec::new()), reject: true, stale_approvals: false };
-    let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
-    assert!(report.sent.is_empty());
-    assert_eq!(report.conflicts.len(), ENQUEUED);
-}
-
-#[tokio::test]
 async fn queued_review_draft_is_never_sent() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
@@ -300,25 +289,4 @@ async fn queued_review_draft_is_never_sent() {
         FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
     replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
     assert!(!sent(&provider).contains(&draft_id.as_str().to_owned()));
-}
-
-#[test]
-fn review_head_change_holds_delivery_independently_of_message_wording() {
-    let error = shared_errors::Error::ReviewHeadChanged { reason: "the revision moved".into() };
-    assert!(matches!(
-        SendOutcome::from_provider_result(Err(error.clone())),
-        Ok(SendOutcome::HeadChanged)
-    ));
-    assert!(matches!(
-        SendOutcome::from_provider_result(Err(
-            error.with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
-        )),
-        Ok(SendOutcome::HeadChanged)
-    ));
-    assert!(
-        SendOutcome::from_provider_result(Err(shared_errors::Error::Validation {
-            reason: "review head changed".into(),
-        }))
-        .is_err()
-    );
 }

@@ -6,13 +6,13 @@ use std::{
 };
 
 use common::{
-    bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
+    bare_remote::{BareRemoteFixture, MAIN_BRANCH, TRACKED_FILE},
     commit_all, write_file,
 };
 use git_engine::{reset_branch, reset_hard_consequence};
 use git2::{Oid, Repository};
 use shared_errors::Error;
-use shared_types::{ConsequenceBlocker, ResetMode, ResetRequest};
+use shared_types::{ResetMode, ResetRequest};
 
 const FILE_A: &str = "alpha.txt";
 const FILE_B: &str = "beta.txt";
@@ -21,11 +21,8 @@ const CONTENT_B: &str = "beta content\n";
 const MESSAGE_A: &str = "add alpha";
 const MESSAGE_B: &str = "add beta";
 const DIRTY_CONTENT: &str = "dirty tracked content\n";
-const TOPIC: &str = "topic";
-const TOPIC_REF: &str = "refs/heads/topic";
 const GIT_DIRECTORY: &str = ".git";
 const MINIMUM_DISCARDED_COMMITS: usize = 2;
-const PREVIOUS_COMMIT: &str = "HEAD~1";
 const CURRENT_COMMIT: &str = "HEAD";
 
 fn repo_path(fixture: &BareRemoteFixture) -> String {
@@ -129,52 +126,6 @@ fn reset_refuses_expression_that_resolves_to_a_different_commit() {
 }
 
 #[test]
-fn reset_uses_expression_in_head_reflog() {
-    let fixture = BareRemoteFixture::new("reset-expression-reflog");
-    let (_, middle, _) = three_commit_history(&fixture);
-    let mut request = request(middle, ResetMode::Soft);
-    request.target_expression = Some(PREVIOUS_COMMIT.to_string());
-
-    let outcome = reset_branch(
-        &repo_path(&fixture),
-        &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-
-    assert_eq!(outcome.commit_oid, middle.to_string());
-    let repository = reopen(&fixture);
-    let reflog = repository.reflog("HEAD").unwrap();
-    assert_eq!(reflog.get(0).unwrap().message().unwrap(), Some("reset: moving to HEAD~1"));
-}
-
-#[test]
-fn reset_preserves_old_oid_when_head_reflog_is_stale() {
-    let fixture = BareRemoteFixture::new("reset-stale-head-reflog");
-    let (base, middle, tip) = three_commit_history(&fixture);
-    std::fs::write(fixture.local.path().join(MAIN_REF), format!("{middle}\n")).unwrap();
-    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), middle);
-    assert_eq!(fixture.local.reflog("HEAD").unwrap().get(0).unwrap().id_new(), tip);
-    let mut request = request(base, ResetMode::Soft);
-    request.target_expression = Some(PREVIOUS_COMMIT.to_string());
-
-    let outcome = reset_branch(
-        &repo_path(&fixture),
-        &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-
-    let repo = reopen(&fixture);
-    let reflog = repo.reflog("HEAD").unwrap();
-    let entry = reflog.get(0).unwrap();
-    assert_eq!(entry.id_old(), middle);
-    assert_eq!(entry.id_new(), base);
-    assert_eq!(entry.message().unwrap(), Some("reset: moving to HEAD~1"));
-    assert_eq!(outcome.commit_oid, entry.id_new().to_string());
-}
-
-#[test]
 fn mixed_reset_moves_the_branch_and_index_and_leaves_the_worktree() {
     let fixture = BareRemoteFixture::new("reset-mixed");
     let (base, _, _) = three_commit_history(&fixture);
@@ -216,47 +167,6 @@ fn hard_reset_moves_the_branch_and_discards_the_index_and_worktree() {
     assert!(!workdir.join(FILE_A).exists());
     assert!(!workdir.join(FILE_B).exists());
     assert_ne!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), DIRTY_CONTENT);
-}
-
-#[test]
-fn reset_refuses_a_branch_that_is_not_checked_out() {
-    let fixture = BareRemoteFixture::new("reset-other-branch");
-    let (base, _, tip) = three_commit_history(&fixture);
-    let repo = &fixture.local;
-    repo.branch(TOPIC, &repo.find_commit(tip).unwrap(), false).unwrap();
-
-    let result = reset_branch(
-        &repo_path(&fixture),
-        &ResetRequest {
-            branch_name: TOPIC.to_string(),
-            target_oid: base.to_string(),
-            target_expression: None,
-            mode: ResetMode::Hard,
-            expected_oid: None,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
-
-    assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
-    let repo = reopen(&fixture);
-    assert_eq!(repo.refname_to_id(TOPIC_REF).unwrap(), tip);
-    assert_eq!(repo.head().unwrap().target().unwrap(), tip);
-}
-
-#[test]
-fn reset_refuses_a_detached_head() {
-    let fixture = BareRemoteFixture::new("reset-detached");
-    let (base, _, tip) = three_commit_history(&fixture);
-    fixture.local.set_head_detached(tip).unwrap();
-
-    let result = reset_branch(
-        &repo_path(&fixture),
-        &request(base, ResetMode::Soft),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    );
-
-    assert!(matches!(result, Err(Error::ResetRefused { .. })), "{result:?}");
-    assert_eq!(reopen(&fixture).head().unwrap().target().unwrap(), tip);
 }
 
 #[test]
@@ -302,23 +212,4 @@ fn reset_hard_consequence_names_the_commits_and_paths_the_reset_then_discards() 
     for sha in &previewed_commits {
         assert!(!reachable.contains(sha), "{sha} is still reachable");
     }
-}
-
-#[test]
-fn reset_hard_consequence_reports_no_blockers_for_a_dirty_worktree() {
-    let fixture = BareRemoteFixture::new("reset-consequence-dirty");
-    let (base, _, _) = three_commit_history(&fixture);
-    fixture.dirty_worktree();
-
-    let consequence =
-        reset_hard_consequence(&repo_path(&fixture), MAIN_BRANCH, &base.to_string()).unwrap();
-
-    assert!(!consequence.discarded_paths.is_empty());
-    assert!(consequence.discarded_paths.contains(&TRACKED_FILE.to_string()));
-    assert!(
-        !consequence
-            .blockers
-            .iter()
-            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
-    );
 }

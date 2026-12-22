@@ -161,8 +161,6 @@ where
         None => None,
     };
     before_spawn()?;
-    #[cfg(feature = "test-support")]
-    service.notify_worker_thread_start()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (sender, receiver) = oneshot::channel();

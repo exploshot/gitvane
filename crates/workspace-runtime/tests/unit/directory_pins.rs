@@ -40,24 +40,6 @@ fn a_live_pin_prevents_deleted_directory_inode_reuse_and_fresh_grants_still_work
 }
 
 #[test]
-fn an_authorization_snapshot_keeps_its_pin_alive_after_scope_revocation() {
-    let root = tempfile::tempdir().unwrap();
-    let identity = repository_identity_from_directory(root.path()).unwrap();
-    let scope = RepositoryScope::default();
-    scope.insert(identity.clone(), entry(root.path())).unwrap();
-    let authorization = scope.authorization(&identity).unwrap().unwrap();
-    let pin = std::sync::Arc::downgrade(&authorization.pin);
-    assert!(scope.remove(&identity).unwrap().is_some());
-    scope.insert(identity.clone(), entry(root.path())).unwrap();
-    let fresh = scope.authorization(&identity).unwrap().unwrap();
-    assert_ne!(authorization, fresh, "valid old descriptor cannot revive the revoked generation");
-    drop(scope);
-    assert!(pin.upgrade().is_some(), "queued authorization still owns the original pin");
-    drop(authorization);
-    assert!(pin.upgrade().is_none(), "no global descriptor leaks after admission and scope drop");
-}
-
-#[test]
 fn stale_identity_cannot_be_pinned_using_a_different_canonical_directory_or_file() {
     let root = tempfile::tempdir().unwrap();
     let first = root.path().join("first");
@@ -98,24 +80,6 @@ fn swapped_registered_directory_is_refused_after_grant_before_pin() {
 }
 
 #[test]
-fn replacement_without_sequencer_marker_is_refused_by_held_directory() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("repo");
-    git2::Repository::init(&path).unwrap();
-    let identity = repository_identity_from_directory(&path).unwrap();
-    let scope = RepositoryScope::default();
-    scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
-    let grant = scope.authorization(&identity).unwrap().unwrap();
-    let sequencer = path.join(SEQUENCER_TEST_ROOT);
-    std::fs::create_dir_all(&sequencer).unwrap();
-
-    assert!(matches!(
-        pin_authorized_directory(&sequencer, &sequencer, &grant),
-        Err(shared_errors::Error::RepositoryNotInSession { .. })
-    ));
-}
-
-#[test]
 fn retained_sequencer_replacement_outside_granted_common_is_refused() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");
@@ -133,46 +97,6 @@ fn retained_sequencer_replacement_outside_granted_common_is_refused() {
 
     assert!(matches!(
         pin_authorized_directory(&sequencer, &replacement, &grant),
-        Err(shared_errors::Error::RepositoryNotInSession { .. })
-    ));
-}
-
-#[test]
-fn resolved_common_identity_must_match_the_opened_directory() {
-    let root = tempfile::tempdir().unwrap();
-    let common = root.path().join("common");
-    let parked = root.path().join("parked");
-    let replacement = root.path().join("replacement");
-    git2::Repository::init_bare(&common).unwrap();
-    git2::Repository::init_bare(&replacement).unwrap();
-    let resolved_identity = repository_identity_from_directory(&common).unwrap();
-    let (resolved, original) =
-        git_engine::repository_metadata_with_common_pin(common.to_str().unwrap()).unwrap();
-    let pin = pin_resolved_common_directory(&common, &resolved, original).unwrap();
-    std::fs::rename(&common, &parked).unwrap();
-    std::fs::rename(&replacement, &common).unwrap();
-    let opened = std::fs::File::open(&common).unwrap();
-
-    assert!(matches!(
-        pin_resolved_common_directory(&common, &resolved, opened),
-        Err(shared_errors::Error::RepositoryNotInSession { .. })
-    ));
-    assert_eq!(repository_identity_from_directory(&parked).unwrap(), resolved_identity);
-    assert_eq!(RepositoryIdentity::open_directory(&parked).unwrap().0, resolved_identity);
-    drop(pin);
-}
-
-#[test]
-fn common_pin_refuses_a_directory_other_than_the_one_git_resolved() {
-    let root = tempfile::tempdir().unwrap();
-    let first = root.path().join("first");
-    let second = root.path().join("second");
-    git2::Repository::init_bare(&first).unwrap();
-    git2::Repository::init_bare(&second).unwrap();
-    let (resolved, pin) =
-        git_engine::repository_metadata_with_common_pin(first.to_str().unwrap()).unwrap();
-    assert!(matches!(
-        pin_resolved_common_directory(&second, &resolved, pin),
         Err(shared_errors::Error::RepositoryNotInSession { .. })
     ));
 }

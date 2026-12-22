@@ -351,14 +351,6 @@ pub async fn persisted_failed_run_error(
     })
 }
 
-pub fn plan_review_error(run: &AgentRun, error: Error) -> Result<Error> {
-    if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
-        failed_run_error(run)
-    } else {
-        Ok(error)
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlowCleanup {
     Delivery,

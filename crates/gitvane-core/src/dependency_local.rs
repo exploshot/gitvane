@@ -797,14 +797,6 @@ pub fn report(
     })
 }
 
-pub fn select_insight(
-    head: Vec<DependencyInsight>,
-    selector: &DependencyInsightSelector,
-) -> Result<DependencyInsight> {
-    selector.validated()?;
-    dependency_insights::selection::select(head, selector)
-}
-
 pub async fn compare<R, F>(
     read: &R,
     repository: &Path,

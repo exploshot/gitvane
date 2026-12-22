@@ -224,21 +224,6 @@ fn regrant_grant(
     ledger.touch(identity.as_str())
 }
 
-pub fn record_repository_grant(
-    store: &store::SqlStore,
-    scope: &RepositoryScope,
-    identity: shared_types::RepositoryIdentity,
-    canonical: &Path,
-) -> Result<()> {
-    record_repository_grant_for_grantee(
-        store,
-        scope,
-        identity,
-        canonical,
-        store::DurableGrantee::Gui,
-    )
-}
-
 pub fn record_repository_grant_for_grantee(
     store: &store::SqlStore,
     scope: &RepositoryScope,

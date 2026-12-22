@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
     DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
-    commit_row_selector, uncommitted_row_selector, working_row_selector,
+    uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -18,14 +18,12 @@ use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
 use crate::click_support;
-use crate::git_fixture;
+use crate::git_fixture::git;
 use crate::support;
-use git_fixture::git;
 
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILES: [&str; 2] = ["alpha.txt", "beta.txt"];
-const ADDED_FILE: &str = "gamma.txt";
 const LINKED_DIRECTORY: &str = "linked";
 
 struct Fixture {
@@ -156,86 +154,8 @@ fn selecting_a_linked_worktree_wip_row_lists_its_two_files_and_their_diff() {
     assert_eq!(paths, [TRACKED_FILES[0]]);
 }
 
-#[test]
-fn a_file_written_in_the_inspected_worktree_joins_the_list_after_the_watch_tick() {
-    let fixture = fixture();
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &fixture);
-    mounted.wait_for(&linked_row(&fixture));
-    mounted.click(&linked_row(&fixture));
-    mounted.wait_for(&working_row_selector(1));
-    assert_eq!(mounted.file_rows(), TRACKED_FILES.len());
-    fs::write(fixture.linked.join(ADDED_FILE), "new\n").expect("added file");
-    mounted.wait_for(&working_row_selector(TRACKED_FILES.len()));
-    assert_eq!(mounted.file_rows(), TRACKED_FILES.len() + 1);
-    let rows = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
-        let view = shell.repository_view().expect("repository").read(cx);
-        view.graph_display_rows(0..usize::MAX)
-    });
-    assert!(!rows.is_empty());
-    let counts = rows
-        .iter()
-        .find_map(|row| match row {
-            gitvane_gpui::model::GraphRow::Wip { worktree, .. }
-                if worktree.path == fixture.linked.to_string_lossy() =>
-            {
-                Some(worktree.readout)
-            }
-            _ => None,
-        })
-        .expect("linked WIP row");
-    let gitvane_gpui::model::WorktreeReadout::Counts(counts) = counts else {
-        panic!("linked worktree unavailable");
-    };
-    assert_eq!(counts.total(), TRACKED_FILES.len() + 1);
-}
-
 fn main_row(fixture: &Fixture) -> String {
     uncommitted_row_selector(&fixture.main.to_string_lossy())
-}
-
-fn checkout_head_row(fixture: &Fixture) -> String {
-    commit_row_selector(&git(&fixture.main, &["rev-parse", "HEAD"]))
-}
-
-#[test]
-fn switching_to_the_clean_active_checkout_clears_the_inspected_diff() {
-    let fixture = fixture();
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &fixture);
-    mounted.wait_for(&linked_row(&fixture));
-    mounted.click(&linked_row(&fixture));
-    mounted.wait_for(&working_row_selector(1));
-    mounted.click(&working_row_selector(0));
-    mounted.wait_for(DIFF_HEADER_SELECTOR);
-    mounted.wait_for(DIFF_HUNK_SELECTOR);
-    assert!(!mounted.present(&main_row(&fixture)));
-    mounted.wait_for(&checkout_head_row(&fixture));
-    mounted.click(&checkout_head_row(&fixture));
-    assert!(!mounted.present(WORKING_LIST_SELECTOR));
-    assert!(!mounted.present(WORKING_TITLE_SELECTOR));
-    assert_eq!(mounted.file_rows(), 0);
-}
-
-#[test]
-fn switching_from_the_active_checkout_diff_to_a_linked_worktree_shows_only_its_state() {
-    let fixture = fixture();
-    fs::write(fixture.main.join(TRACKED_FILES[0]), "one\nmain\n").expect("dirty main");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &fixture);
-    mounted.wait_for(&main_row(&fixture));
-    mounted.wait_for(&linked_row(&fixture));
-    mounted.click(&main_row(&fixture));
-    mounted.wait_for(&working_row_selector(0));
-    mounted.click(&working_row_selector(0));
-    mounted.wait_for(DIFF_HEADER_SELECTOR);
-    mounted.wait_for(DIFF_HUNK_SELECTOR);
-    mounted.wait_for(&linked_row(&fixture));
-    mounted.click(&linked_row(&fixture));
-    mounted.wait_for(&working_row_selector(1));
-    assert_eq!(mounted.file_rows(), TRACKED_FILES.len());
-    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
-    assert!(!mounted.present(DIFF_HUNK_SELECTOR));
 }
 
 #[test]

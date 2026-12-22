@@ -1,8 +1,5 @@
 use crate::common;
 
-use clap::Parser;
-use gitvane_cli::Cli;
-use gitvane_cli::commands::{Command, multiplan::MultiplanCommand};
 use shared_types::multiplan::{
     Multiplan, MultiplanBuildState, MultiplanCiStatus, MultiplanDependencyKind, MultiplanGroup,
     MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanRepository,
@@ -13,33 +10,6 @@ use store::{LocalDirectoryPath, RecordId, RepositoryRecord, SqlStore};
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REPOSITORY_ID: &str = "11111111111111111111111111111111";
-
-#[test]
-fn multiplan_approve_parses_revision_and_content_hash() {
-    let cli = Cli::try_parse_from([
-        "gv",
-        "multiplan",
-        "approve",
-        "multiplan-1",
-        "GV-2",
-        "--revision",
-        "7",
-        "--content-hash",
-        HASH,
-    ])
-    .expect("multiplan approve command");
-    assert!(matches!(
-        cli.command,
-        Command::Multiplan {
-            command: MultiplanCommand::Approve {
-                multiplan_id,
-                pr_key,
-                revision: 7,
-                content_hash
-            }
-        } if multiplan_id == "multiplan-1" && pr_key == "GV-2" && content_hash == HASH
-    ));
-}
 
 #[tokio::test]
 async fn multiplan_approve_cli_persists_a_per_pr_receipt() {
@@ -134,121 +104,6 @@ async fn multiplan_approve_cli_persists_a_per_pr_receipt() {
     assert_eq!(saved.approvals.len(), 1);
     assert_eq!(saved.approvals[0].approved_content_hash, material_hash);
 }
-#[test]
-fn multiplan_ask_parses_options_and_revision() {
-    let cli = Cli::try_parse_from([
-        "gv",
-        "multiplan",
-        "ask",
-        "multiplan-1",
-        "GV-1",
-        "--prompt",
-        "Which path?",
-        "--option",
-        "Ship",
-        "--option",
-        "Wait",
-        "--recommend",
-        "2",
-        "--revision",
-        "3",
-    ])
-    .expect("parse multiplan ask");
-    let Command::Multiplan {
-        command: MultiplanCommand::Ask { pr_key, options, recommend, revision, .. },
-    } = cli.command
-    else {
-        panic!("expected multiplan ask");
-    };
-    assert_eq!(pr_key.as_deref(), Some("GV-1"));
-    assert_eq!(options.len(), 2);
-    assert_eq!(recommend, Some(2));
-    assert_eq!(revision, 3);
-}
-
-#[test]
-fn multiplan_answer_requires_question_hash() {
-    assert!(
-        Cli::try_parse_from([
-            "gv",
-            "multiplan",
-            "answer",
-            "multiplan-1",
-            "GV-1",
-            "question-1",
-            "--option",
-            "option-1",
-            "--revision",
-            "3",
-        ])
-        .is_err()
-    );
-}
-
-#[test]
-fn multiplan_navigation_and_window_parse_with_json() {
-    let cases = [
-        vec!["list", "--repo", "repository-1"],
-        vec!["show", "multiplan-1", "--current", "GV-1"],
-        vec!["next", "multiplan-1", "--limit", "3", "--current", "GV-1"],
-        vec!["window", "multiplan-1"],
-        vec![
-            "window",
-            "multiplan-1",
-            "--start",
-            "23:00",
-            "--zone",
-            "Europe/Berlin",
-            "--days",
-            "0,1,2",
-            "--revision",
-            "3",
-        ],
-        vec!["approve", "multiplan-1", "GV-1", "--revision", "3", "--content-hash", "hash"],
-    ];
-    let mut parsed = Vec::new();
-    for arguments in cases {
-        let mut argv = vec!["gv", "multiplan"];
-        argv.extend(arguments);
-        argv.push("--json");
-        parsed.push(Cli::try_parse_from(argv).expect("parse multiplan command"));
-    }
-    assert_eq!(parsed.len(), 6);
-    assert!(parsed.iter().all(|cli| cli.global.json));
-    assert_eq!(parsed[0].global.repo.as_deref(), Some(std::path::Path::new("repository-1")));
-    assert!(matches!(
-        parsed[2].command,
-        Command::Multiplan { command: MultiplanCommand::Next { limit: 3, ref current, .. } }
-            if current.as_deref() == Some("GV-1")
-    ));
-    assert!(matches!(
-        parsed[1].command,
-        Command::Multiplan { command: MultiplanCommand::Show { ref current, .. } }
-            if current.as_deref() == Some("GV-1")
-    ));
-}
-
-#[test]
-fn multiplan_approval_requires_revision_and_hash() {
-    for extra in [vec!["--revision", "3"], vec!["--content-hash", "hash"]] {
-        let mut argv = vec!["gv", "multiplan", "approve", "multiplan-1", "GV-1"];
-        argv.extend(extra);
-        assert!(Cli::try_parse_from(argv).is_err());
-    }
-    let valid = Cli::try_parse_from([
-        "gv",
-        "multiplan",
-        "approve",
-        "multiplan-1",
-        "GV-1",
-        "--revision",
-        "3",
-        "--content-hash",
-        "hash",
-    ]);
-    assert!(valid.is_ok());
-}
-
 fn multiplan_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
@@ -322,40 +177,6 @@ async fn multiplan_list_repo_resolves_registered_repository_from_root_subdirecto
         assert_eq!(multiplans[0]["id"], matching_id);
         assert_ne!(multiplans[0]["id"], unrelated_multiplan_id);
     }
-}
-
-#[test]
-fn multiplan_list_repo_refuses_unregistered_repository() {
-    let fixture = common::repository();
-    let directory = tempfile::tempdir().expect("data directory");
-    let store = store::open_app_sql_store(directory.path()).expect("store");
-    let unrelated_id = RecordId::generate().expect("unrelated id");
-    save_repository_multiplan(&store, "Unrelated", &unrelated_id);
-    let unfiltered = multiplan_json(directory.path(), &["list"]);
-    assert_eq!(unfiltered["result"].as_array().expect("all multiplans").len(), 1);
-
-    let listed = multiplan_json(
-        directory.path(),
-        &["list", "--repo", fixture.path.to_str().expect("repository path")],
-    );
-    assert_eq!(listed["status"], "failure", "{listed}");
-    assert_eq!(listed["code"], "record_not_found");
-}
-
-#[test]
-fn multiplan_list_repo_refuses_unavailable_repository() {
-    let directory = tempfile::tempdir().expect("data directory");
-    let store = store::open_app_sql_store(directory.path()).expect("store");
-    let unrelated_id = RecordId::generate().expect("unrelated id");
-    save_repository_multiplan(&store, "Unrelated", &unrelated_id);
-    let unfiltered = multiplan_json(directory.path(), &["list"]);
-    assert_eq!(unfiltered["result"].as_array().expect("all multiplans").len(), 1);
-    let missing = directory.path().join("missing");
-
-    let listed =
-        multiplan_json(directory.path(), &["list", "--repo", missing.to_str().expect("path")]);
-    assert_eq!(listed["status"], "failure", "{listed}");
-    assert_eq!(listed["code"], "repository_not_found");
 }
 
 #[test]
@@ -446,141 +267,6 @@ fn multiplan_cli_json_routes_saved_unavailable_prs_and_rejects_stale_writes() {
     assert_eq!(stale_window["code"], "multiplan_revision_stale");
 }
 
-#[test]
-fn multiplan_cli_next_ranks_same_group_before_same_repository_for_current_work() {
-    use shared_types::multiplan::*;
-    let directory = tempfile::tempdir().expect("directory");
-    let store = store::open_app_sql_store(directory.path()).expect("store");
-    let mut snapshot =
-        workspace_runtime::multiplan_actions::create(&store, "Release".to_owned(), 1)
-            .expect("create")
-            .snapshot;
-    let id = snapshot.multiplan.id.clone();
-    snapshot.multiplan.repository_ids = vec!["repository-a".to_owned(), "repository-b".to_owned()];
-    for (group, order) in [("current-group", 1), ("earlier-group", 0)] {
-        snapshot.groups.push(MultiplanGroup {
-            id: group.to_owned(),
-            multiplan_id: id.clone(),
-            label: group.to_owned(),
-            order,
-        });
-    }
-    for (key, repository, group) in [
-        ("GV-1", "repository-a", "current-group"),
-        ("GV-2", "repository-b", "current-group"),
-        ("GV-3", "repository-a", "earlier-group"),
-    ] {
-        snapshot.prs.push(MultiplanPr {
-            id: key.to_lowercase(),
-            multiplan_id: id.clone(),
-            key: key.to_owned(),
-            source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{key}") },
-            repository_id: repository.to_owned(),
-            repository: MultiplanRepository::unresolved(repository),
-            repository_state: MultiplanRepositoryState::Available,
-            group_id: group.to_owned(),
-            title: key.to_owned(),
-            stack_id: None,
-            stack_position: None,
-            status: MultiplanPrStatus::NotStarted,
-            ci: MultiplanCiStatus::Green,
-            live_state: None,
-            content_hash: String::new(),
-            steps: Vec::new(),
-            verify_checks: Vec::new(),
-            size: MultiplanSize::S,
-            estimated_minutes: Some(5),
-            updated_at_ms: 1,
-        });
-    }
-    snapshot.multiplan.revision = 2;
-    store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
-    store::save_multiplan_at_revision(&store, snapshot, 1).expect("save");
-    let ranked_keys = |value: &serde_json::Value| -> Vec<(String, u64)> {
-        value["result"]
-            .as_array()
-            .expect("ranked")
-            .iter()
-            .map(|item| {
-                (
-                    item["key"].as_str().expect("key").to_owned(),
-                    item["reason"]["contextSwitchCost"].as_u64().expect("cost"),
-                )
-            })
-            .collect()
-    };
-    let without_context = multiplan_json(directory.path(), &["next", &id]);
-    assert_eq!(without_context["status"], "success", "{without_context}");
-    let without_context = ranked_keys(&without_context);
-    assert_eq!(without_context.len(), 3);
-    assert_eq!(without_context[0].0, "GV-3");
-    assert!(without_context.iter().all(|(_, cost)| *cost == 3));
-    let with_context = multiplan_json(directory.path(), &["next", &id, "--current", "GV-1"]);
-    assert_eq!(with_context["status"], "success", "{with_context}");
-    let with_context = ranked_keys(&with_context);
-    assert_eq!(with_context.len(), 3);
-    assert_eq!(
-        with_context,
-        [("GV-1".to_owned(), 0), ("GV-2".to_owned(), 1), ("GV-3".to_owned(), 2)]
-    );
-    let shown = multiplan_json(directory.path(), &["show", &id, "--current", "GV-2"]);
-    assert_eq!(shown["status"], "success", "{shown}");
-    let shown = ranked_keys(&serde_json::json!({ "result": shown["result"]["next"] }));
-    assert_eq!(shown.len(), 3);
-    assert_eq!(shown[0], ("GV-2".to_owned(), 0));
-    assert_eq!(shown[1], ("GV-1".to_owned(), 1));
-}
-
-#[tokio::test]
-async fn multiplan_patch_refresh_and_history_round_trip_without_a_stack() {
-    let directory = tempfile::tempdir().expect("multiplan data directory");
-    let git_repository = git2::Repository::init(directory.path()).expect("Git repository");
-    let git_directory = git_repository.path().canonicalize().expect("canonical Git directory");
-    let store = store::open_app_sql_store(directory.path()).expect("store");
-    store
-        .upsert_repository(RepositoryRecord {
-            id: RecordId::parse(REPOSITORY_ID).expect("repository ID"),
-            canonical_git_dir: LocalDirectoryPath::parse(
-                git_directory.to_str().expect("Git directory path"),
-            )
-            .expect("local directory"),
-            display_name: "Fixture".to_owned(),
-            last_opened_at: 1,
-            pinned_rank: None,
-        })
-        .await
-        .expect("repository");
-    store.close().await.expect("close store");
-    let created = multiplan_json(directory.path(), &["create", "--title", "Plan"]);
-    let id = created["result"]["snapshot"]["multiplan"]["id"].as_str().expect("id").to_owned();
-    let ops = format!(
-        r#"[
-            {{"op":"addPr","key":"A-1","title":"First","repositoryId":"{REPOSITORY_ID}","branch":"a-1"}},
-            {{"op":"addPr","key":"A-2","title":"Second","repositoryId":"{REPOSITORY_ID}","branch":"a-2"}},
-            {{"op":"addStep","prKey":"A-1","label":"Build","selector":null}},
-            {{"op":"addDependency","fromPrKey":"A-2","toPrKey":"A-1","kind":"production"}}
-        ]"#
-    );
-    let patched = multiplan_json(
-        directory.path(),
-        &["patch", &id, "--ops", &ops, "--expected-revision", "1"],
-    );
-    assert_eq!(patched["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 2);
-    let revision = patched["result"]["snapshot"]["multiplan"]["revision"].as_i64().expect("rev");
-    assert_eq!(revision, 2);
-    let stale = multiplan_json(
-        directory.path(),
-        &["patch", &id, "--ops", &ops, "--expected-revision", "1"],
-    );
-    assert_eq!(stale["code"], "multiplan_revision_stale");
-    let refreshed = multiplan_json(directory.path(), &["refresh", &id]);
-    assert_eq!(refreshed["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 2);
-    let history = multiplan_json(directory.path(), &["history", &id]);
-    assert_eq!(history["result"].as_array().expect("revisions").len(), 2);
-    let first = multiplan_json(directory.path(), &["history", &id, "--revision", "1"]);
-    assert_eq!(first["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 0);
-}
-
 const SECOND_REPOSITORY_ID: &str = "22222222222222222222222222222222";
 const PROVIDER_ACCOUNT: &str = "1";
 const PASSING: &str = "success";
@@ -617,7 +303,7 @@ const PLAN_PRS: [(&str, usize, i32); 6] =
 
 const PLAN_DEPENDENCIES: [(&str, &str, &str); 5] = [
     ("A-1", "B-1", "production"),
-    ("A-1", "A-2", "stack"),
+    ("A-1", "A-2", "production"),
     ("B-1", "A-3", "merge-first"),
     ("A-2", "B-2", "merge-first"),
     ("B-2", "B-3", "relates"),

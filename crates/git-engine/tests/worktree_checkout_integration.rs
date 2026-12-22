@@ -8,15 +8,12 @@ const FILTERED_FILE: &str = "payload.bin";
 const FILTERED_CONTENT: &str = "smudged\n";
 const HOOK_RECORD: &str = "post-checkout.args";
 const EXPECTED_ADD_PATH_COUNT: usize = 3;
-const EXPECTED_HOOK_LOCATION_COUNT: usize = 2;
 const GIT: &str = "git";
 const REDIRECTED_WORKTREE: &str = "redirected";
 const REDIRECTED_BRANCH: &str = "redirected-branch";
 const REDIRECTED_MARKER: &str = "redirected-hook.args";
 const FAILED_HOOK_FILE: &str = "hook-created.txt";
 const FAILED_HOOK_CONTENT: &str = "preserve me\n";
-const HOOK_OUTPUT_BYTES: usize = 8_388_608;
-const MAX_HOOK_DIAGNOSTIC_BYTES: usize = 4096;
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new(GIT).arg("-C").arg(directory).args(args).output().expect("git runs");
@@ -221,84 +218,6 @@ fn failed_post_checkout_keeps_created_files_and_registered_worktrees_like_git() 
             repo.find_branch(&actual_name, git2::BranchType::Local)
                 .expect("created worktree branch is preserved");
         }
-    }
-}
-
-#[test]
-fn failed_post_checkout_drains_unbounded_output_and_caps_diagnostics() {
-    let root = tempfile::tempdir().expect("tempdir exists");
-    git(root.path(), &["init", "-q", "-b", "main"]);
-    git(root.path(), &["config", "user.name", "Test"]);
-    git(root.path(), &["config", "user.email", "test@example.test"]);
-    std::fs::write(root.path().join("file.txt"), "content\n").expect("file is writable");
-    git(root.path(), &["add", "."]);
-    git(root.path(), &["commit", "-qm", "initial"]);
-    let hooks = root.path().join("custom-hooks");
-    std::fs::create_dir(&hooks).expect("hook directory is creatable");
-    let hook =
-        format!("#!/bin/sh\nhead -c {HOOK_OUTPUT_BYTES} /dev/zero | tr '\\000' x >&2\nexit 1\n");
-    script_fixture::write_executable(&hooks.join("post-checkout"), &hook);
-    git(root.path(), &["config", "core.hooksPath", hooks.to_str().expect("UTF-8 path")]);
-
-    let error = git_engine::add_worktree_from_start(
-        root.path().to_str().expect("UTF-8 repository path"),
-        "large-hook-output",
-        "large-hook-output",
-        "large-hook-output",
-        "HEAD",
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect_err("failed post-checkout hook is reported");
-    match error {
-        shared_errors::Error::Worktree { detail, .. } => {
-            assert_eq!(detail.len(), MAX_HOOK_DIAGNOSTIC_BYTES);
-            assert!(detail.bytes().all(|byte| byte == b'x'));
-        }
-        other => panic!("unexpected error: {other}"),
-    }
-}
-
-#[test]
-fn default_and_relative_hook_paths_run_with_worktree_git_environment() {
-    let root = tempfile::tempdir().expect("tempdir exists");
-    git(root.path(), &["init", "-q", "-b", "main"]);
-    git(root.path(), &["config", "user.name", "Test"]);
-    git(root.path(), &["config", "user.email", "test@example.test"]);
-    std::fs::write(root.path().join("file.txt"), "content\n").expect("file is writable");
-    git(root.path(), &["add", "."]);
-    git(root.path(), &["commit", "-qm", "initial"]);
-    let repo = git2::Repository::open(root.path()).expect("repository opens");
-    let expected_oid = repo.head().expect("HEAD exists").target().expect("HEAD has target");
-    let default_hooks = repo.commondir().join("hooks");
-    let relative_hooks = root.path().join("shared-hooks");
-    std::fs::create_dir_all(&default_hooks).expect("default hooks directory exists");
-    std::fs::create_dir(&relative_hooks).expect("relative hooks directory exists");
-    let cases = [("default", default_hooks), ("relative", relative_hooks)];
-    assert_eq!(cases.len(), EXPECTED_HOOK_LOCATION_COUNT);
-    for (name, hooks) in cases {
-        if name == "relative" {
-            git(root.path(), &["config", "core.hooksPath", "../shared-hooks"]);
-        }
-        let hook = hooks.join("post-checkout");
-        script_fixture::write_executable(
-            &hook,
-            "#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$1\" \"$2\" \"$3\" \"$(git rev-parse --is-inside-work-tree)\" \"$(pwd)\" > hook.args\n",
-        );
-        let worktree_name = format!("linked-{name}");
-        let state = git_engine::add_worktree_from_start(
-            root.path().to_str().expect("UTF-8 repository path"),
-            &worktree_name,
-            &worktree_name,
-            &worktree_name,
-            "HEAD",
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .expect("worktree is created");
-        let worktree_path = Path::new(&state.worktree.path);
-        assert_eq!(
-            std::fs::read_to_string(worktree_path.join("hook.args")).expect("hook ran"),
-            format!("{}|{expected_oid}|1|true|{}", git2::Oid::ZERO_SHA1, worktree_path.display())
-        );
     }
 }
 

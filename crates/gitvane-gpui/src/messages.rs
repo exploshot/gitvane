@@ -7,7 +7,8 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
@@ -358,6 +359,7 @@ struct Toast {
     details: Option<SharedString>,
     kind: ToastKind,
     action: Option<ToastAction>,
+    settling: Option<Rc<Subscription>>,
     remaining: Duration,
     started_at: Option<Instant>,
     generation: u64,
@@ -376,6 +378,7 @@ impl Toast {
             details: None,
             kind,
             action: None,
+            settling: None,
             remaining: toast_lifetime(kind),
             started_at: None,
             generation: 0,
@@ -1061,6 +1064,32 @@ impl MessageCentre {
         cx.notify();
     }
 
+    fn run_toast_action(
+        &mut self,
+        id: u64,
+        action: &ToastAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((jobs, job)) = action.job.clone() else {
+            action.run(window, cx);
+            return self.dismiss_toast(id, cx);
+        };
+        let before = jobs.read(cx).started_count();
+        action.run(window, cx);
+        let settling = cx.observe(&jobs, move |this, jobs, cx| {
+            let jobs = jobs.read(cx);
+            if jobs.started_count() > before && !jobs.holds_any(&[job]) {
+                this.dismiss_toast(id, cx);
+            } else {
+                cx.notify();
+            }
+        });
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.settling = Some(Rc::new(settling));
+        }
+    }
+
     fn toast_element(
         toast: Toast,
         details_max_height_px: f32,
@@ -1075,10 +1104,7 @@ impl MessageCentre {
                 press_if(
                     !busy,
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        action.run(window, cx);
-                        if action.job.is_none() {
-                            this.dismiss_toast(id, cx);
-                        }
+                        this.run_toast_action(id, &action, window, cx);
                     }),
                 ),
             )

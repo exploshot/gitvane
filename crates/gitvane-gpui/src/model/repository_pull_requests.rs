@@ -102,7 +102,9 @@ fn loaded_state_views<'a>(
         .iter()
         .filter_map(|option| {
             let source = if *option == active { Some(view) } else { state_views.get(option) };
-            source.filter(|source| !source.loading).map(|source| (*option, source))
+            source
+                .filter(|source| !source.loading || !source.rows.is_empty())
+                .map(|source| (*option, source))
         })
         .collect()
 }
@@ -831,15 +833,8 @@ impl RepositoryPullRequestsModel {
 
     fn recount_segments(&mut self) {
         let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
-        let mut counts = segment_counts(&loaded, &self.filter.parsed);
+        let counts = segment_counts(&loaded, &self.filter.parsed);
         if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
-            for ((state, count), held) in
-                PullRequestStateFilter::ORDERED.into_iter().zip(&mut counts).zip(&view.counts)
-            {
-                if state == self.filter.state && view.loading {
-                    count.clone_from(held);
-                }
-            }
             view.counts = counts;
         }
     }

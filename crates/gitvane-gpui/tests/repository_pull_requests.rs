@@ -1321,4 +1321,10 @@ fn cached_state_tab_keeps_its_count_while_reloading() {
     assert!(view.loading);
     assert_eq!(view.rows.len(), EXPECTED_ROWS);
     assert_eq!(view.counts, counts);
+    model.set_query("no-such-pull-request".to_owned());
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert!(view.loading);
+    assert_eq!(view.counts[0], Some("0".to_owned()));
 }

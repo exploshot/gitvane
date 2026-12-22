@@ -329,13 +329,6 @@ pub(crate) fn provider_first_credentials_for_account(
     )))
 }
 
-pub fn provider_first_source(
-    open_store: StoreOpener,
-    helper: Arc<dyn git_engine::CredentialSource>,
-) -> Arc<dyn git_engine::CredentialSource> {
-    provider_first_over(open_store, helper, None)
-}
-
 pub fn linked_repository_source(
     open_store: StoreOpener,
     common_directory: PathBuf,

@@ -20,7 +20,7 @@ use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::profile_scope;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::stack_submission_session::{
-    git_config_source, provider_first_credentials, provider_first_source,
+    git_config_source, linked_repository_source, provider_first_credentials,
 };
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
@@ -245,8 +245,9 @@ fn a_signed_in_account_submits_from_an_ssh_origin_without_a_credential_helper() 
         session_dependencies(Arc::clone(&database), Arc::new(saved_oauth(FUTURE))).unwrap();
     HeadlessConnection::open(&profile(true), None, SpendCaller::Cli, &sessions).unwrap();
 
-    let source = provider_first_source(
+    let source = linked_repository_source(
         Box::new(move || Ok(Arc::clone(&database))),
+        directory.path().to_path_buf(),
         git_config_source(directory.path()),
     );
     let request = CredentialRequest::for_remote_url(
@@ -290,13 +291,14 @@ fn https_request(
     CredentialRequest::for_remote_url(url, None, allowed, intent).unwrap()
 }
 
-#[test]
-fn a_push_asks_the_credential_helper_before_the_account_token() {
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_asks_the_credential_helper_before_the_account_token() {
     let directory = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
     store::put_provider_profile(&database, &profile(true)).unwrap();
-    let source = provider_first_source(
+    let source = linked_repository_source(
         Box::new(move || Ok(Arc::clone(&database))),
+        directory.path().to_path_buf(),
         Arc::new(HelperCredentials),
     );
     let request =

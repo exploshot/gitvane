@@ -19,6 +19,7 @@ const MAX_THREAD_PATH_BYTES: usize = 4096;
 const MAX_THREAD_LINE: u64 = 10_000_000;
 const MAX_THREAD_BODY_BYTES: usize = 65_536;
 pub const MAX_PROVIDER_THREAD_BYTES: usize = 1_048_576;
+const MAX_PROVIDER_THREAD_COMMENTS: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadComment {
@@ -120,10 +121,15 @@ impl ThreadDocument {
     }
 
     fn require_changed_provider_bounds(&self, incoming: &LoroDoc) -> Result<()> {
-        let live = Self::records(&self.doc, PROVIDER_THREADS)?;
-        for record in Self::records(incoming, PROVIDER_THREADS)? {
-            if !live.contains(&record) {
-                Self::require_provider_bounds(&record)?;
+        let live = self.doc.get_map(PROVIDER_THREADS);
+        let mut entries = Vec::new();
+        incoming
+            .get_map(PROVIDER_THREADS)
+            .for_each(|key, value| entries.push((key.to_owned(), text(value))));
+        for (key, encoded) in entries {
+            let encoded = encoded.ok_or_else(|| rejected(TeamDocumentRejection::Decode))?;
+            if live.get(&key).and_then(text).as_ref() != Some(&encoded) {
+                Self::require_provider_bounds(&encoded)?;
             }
         }
         Ok(())
@@ -164,24 +170,14 @@ impl ThreadDocument {
         Ok(())
     }
 
-    fn require_provider_bounds(record: &ThreadRecord) -> Result<()> {
-        let path_bytes = record.path.as_ref().map_or(0, String::len);
-        let origin_bytes = record
-            .origin
-            .as_ref()
-            .map_or(0, |origin| origin.provider.len() + origin.thread_id.len());
-        let comment_bytes: usize = record
-            .comments
-            .iter()
-            .map(|comment| {
-                comment.author.len()
-                    + comment.body.len()
-                    + comment.external_id.as_ref().map_or(0, String::len)
-            })
-            .sum();
-        if path_bytes > MAX_THREAD_PATH_BYTES
+    fn require_provider_bounds(encoded: &str) -> Result<()> {
+        if encoded.len() > MAX_PROVIDER_THREAD_BYTES {
+            return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
+        }
+        let record = Self::decode(encoded)?;
+        if record.path.is_some_and(|path| path.len() > MAX_THREAD_PATH_BYTES)
             || record.line.is_some_and(|line| line > MAX_THREAD_LINE)
-            || path_bytes + origin_bytes + comment_bytes > MAX_PROVIDER_THREAD_BYTES
+            || record.comments.len() > MAX_PROVIDER_THREAD_COMMENTS
         {
             return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
         }
@@ -206,9 +202,9 @@ impl ThreadDocument {
                 resolved: thread.resolved,
                 comments: thread.comments.clone(),
             };
-            Self::require_provider_bounds(&record)?;
-            map.insert(&Self::provider_key(&thread.origin), Self::encode(&record)?)
-                .map_err(mutation_failed)?;
+            let encoded = Self::encode(&record)?;
+            Self::require_provider_bounds(&encoded)?;
+            map.insert(&Self::provider_key(&thread.origin), encoded).map_err(mutation_failed)?;
         }
         self.doc.commit();
         Ok(())

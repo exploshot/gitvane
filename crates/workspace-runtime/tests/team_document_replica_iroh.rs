@@ -8,7 +8,10 @@ use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint, TeamDocumentReplica};
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use team_docs::{DeviceId, DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
+use team_docs::{
+    DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
+    ThreadComment, ThreadRecord,
+};
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::presence::PresenceHost;
@@ -18,6 +21,7 @@ use workspace_runtime::repository_scope::{
 use workspace_runtime::team_document_sync::PeerDocumentReplica;
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
+const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
 const SERVER_PLAN: &str = "server-plan";
 const CLIENT_PLAN: &str = "client-plan";
 const SERVER_TITLE: &str = "Server rollout";
@@ -114,7 +118,7 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
 fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
     let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
-        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap()).unwrap();
+        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap().1).unwrap();
     }
     vec![merged.title(SERVER_PLAN).unwrap(), merged.title(CLIENT_PLAN).unwrap()]
 }
@@ -219,4 +223,58 @@ async fn sync_against(
         dialer.sync_peers(&IrohReplica(Arc::clone(&client.replica)), DOCUMENT, &routes).await;
     serving.abort();
     outcomes
+}
+
+fn over_cap_provider_threads() -> Vec<u8> {
+    let record = ThreadRecord {
+        origin: None,
+        path: None,
+        line: None,
+        resolved: false,
+        comments: vec![ThreadComment {
+            external_id: None,
+            author: "ann".to_owned(),
+            body: "b".repeat(MAX_PROVIDER_THREAD_BYTES),
+        }],
+    };
+    let document = loro::LoroDoc::new();
+    document
+        .get_map("provider_threads")
+        .insert("github:t1", serde_json::to_string(&record).unwrap())
+        .unwrap();
+    document.commit();
+    document.export(loro::ExportMode::snapshot()).unwrap()
+}
+
+#[tokio::test]
+async fn own_peer_ref_signed_by_another_trusted_device_is_capped() {
+    let own_vault = MemoryVault::default();
+    let other_vault = MemoryVault::default();
+    let own = DeviceKey::load_or_create_marked(&own_vault).unwrap().0;
+    let other = DeviceKey::load_or_create_marked(&other_vault).unwrap().0;
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).unwrap();
+    let repository_text = repository.to_str().unwrap();
+    let data_dir = root.path().join("data");
+    trust_for(&data_dir, &repository, &[&own.device_id(), &other.device_id()]);
+    let replica = open_replica(data_dir, &repository, &own_vault);
+    let converge = || replica.converge(THREAD_DOCUMENT.to_owned(), other.device_id(), None);
+    converge().await.unwrap();
+    let updates = read_team_document_updates(repository_text, THREAD_DOCUMENT).unwrap().updates;
+    assert_eq!(updates.len(), 1);
+    let publish = |key: &DeviceKey| {
+        let payload = over_cap_provider_threads();
+        let sealed = SignedUpdate::seal(key, THREAD_DOCUMENT, &payload).unwrap();
+        publish_team_document(repository_text, THREAD_DOCUMENT, &updates[0].peer, &sealed).unwrap();
+    };
+
+    publish(&other);
+    assert!(matches!(
+        converge().await,
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge })
+    ));
+
+    publish(&own);
+    converge().await.unwrap();
 }

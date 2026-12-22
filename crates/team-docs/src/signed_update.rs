@@ -41,7 +41,11 @@ impl SignedUpdate {
         Ok(update.encode())
     }
 
-    pub fn open(bytes: &[u8], document: &str, trusted: &HashSet<DeviceId>) -> Result<Vec<u8>> {
+    pub fn open(
+        bytes: &[u8],
+        document: &str,
+        trusted: &HashSet<DeviceId>,
+    ) -> Result<(DeviceId, Vec<u8>)> {
         let update = Self::decode(bytes)?;
         if update.document != document {
             return Err(rejected(TeamDocumentRejection::DocumentMismatch));
@@ -51,7 +55,7 @@ impl SignedUpdate {
         if !trusted.contains(&update.attribution.device) {
             return Err(rejected(TeamDocumentRejection::UntrustedDevice));
         }
-        Ok(update.payload)
+        Ok((update.attribution.device, update.payload))
     }
 
     fn encode(&self) -> Vec<u8> {

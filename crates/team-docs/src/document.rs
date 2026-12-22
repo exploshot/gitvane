@@ -246,12 +246,15 @@ pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
 }
 
 pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
-    doc.import(bytes).map_err(|error| match error {
+    let status = doc.import(bytes).map_err(|error| match error {
         LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
             rejected(TeamDocumentRejection::OutdatedUpdate)
         }
         _ => rejected(TeamDocumentRejection::Decode),
     })?;
+    if status.pending.is_some_and(|pending| !pending.is_empty()) {
+        return Err(rejected(TeamDocumentRejection::OutdatedUpdate));
+    }
     Ok(())
 }
 

@@ -92,9 +92,18 @@ impl TeamDocumentReplica {
                 }
                 let merged = team_docs::open_document(&name, peer)?;
                 let mut skipped = Vec::new();
-                merge_local_updates(path, &name, peer, merged.as_ref(), &trusted, &mut skipped)?;
+                merge_local_updates(
+                    path,
+                    &name,
+                    peer,
+                    key.device_id(),
+                    merged.as_ref(),
+                    &trusted,
+                    &mut skipped,
+                )?;
                 if let Some(remote) = &remote {
-                    merged.merge(&SignedUpdate::open(remote, &name, &trusted)?)?;
+                    let (_, payload) = SignedUpdate::open(remote, &name, &trusted)?;
+                    merged.merge(&payload)?;
                 }
                 fold_local_store(&data_dir, &name, merged.as_ref())?;
                 let snapshot =
@@ -183,6 +192,7 @@ fn merge_local_updates(
     path: &str,
     document_name: &str,
     peer: u64,
+    own_device: DeviceId,
     document: &dyn ReplicaDocument,
     trusted: &HashSet<DeviceId>,
     skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
@@ -201,13 +211,15 @@ fn merge_local_updates(
     skipped.extend(reads.skipped);
     let mut merged = 0;
     for update in reads.updates {
-        let merge = SignedUpdate::open(&update.bytes, document_name, trusted).and_then(|payload| {
-            if update.peer == own_peer {
-                document.merge_stored(&payload)
-            } else {
-                document.merge(&payload)
-            }
-        });
+        let merge = SignedUpdate::open(&update.bytes, document_name, trusted).and_then(
+            |(signer, payload)| {
+                if signer == own_device {
+                    document.merge_stored(&payload)
+                } else {
+                    document.merge(&payload)
+                }
+            },
+        );
         match merge {
             Ok(()) => merged += 1,
             Err(Error::TeamDocument { reason }) if update.peer != own_peer => {
@@ -267,6 +279,7 @@ pub(crate) fn synchronise(
         path,
         &request.document,
         peer_id,
+        key.device_id(),
         document.as_ref(),
         &trusted,
         &mut skipped,

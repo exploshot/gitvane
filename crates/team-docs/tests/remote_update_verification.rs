@@ -305,3 +305,18 @@ fn over_cap_stored_document_opens_and_heals_on_the_next_mirror() -> Result<()> {
     assert_eq!(peer.provider_threads()?[0].comments[0].body, "short");
     Ok(())
 }
+
+#[test]
+fn update_with_missing_dependencies_is_refused_and_document_unchanged() -> Result<()> {
+    let local = ReadMarksDocument::new(LOCAL_PEER)?;
+    let before = local.snapshot()?;
+    let remote = remote_of(&before)?;
+    insert(&remote, "marks", &join(&["ann", "p", POSITION_ONE]))?;
+    remote.commit();
+    let known = remote.oplog_vv();
+    insert(&remote, "marks", &join(&["bob", "p", POSITION_ONE]))?;
+    let update = delta_since(&remote, &known)?;
+    refused_with(local.merge(&update), TeamDocumentRejection::OutdatedUpdate);
+    assert_eq!(local.snapshot()?, before);
+    Ok(())
+}

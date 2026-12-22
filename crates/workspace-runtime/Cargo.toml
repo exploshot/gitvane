@@ -39,6 +39,7 @@ getrandom = { workspace = true }
 
 [dev-dependencies]
 workspace-runtime = { path = ".", features = ["test-support"] }
+loro = { workspace = true }
 git2 = { workspace = true }
 providers = { workspace = true }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }

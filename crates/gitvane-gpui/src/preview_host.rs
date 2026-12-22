@@ -5,7 +5,7 @@ use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
+    PreviewApproval, PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
     PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
 };
 use workspace_runtime::blocking::run_blocking;
@@ -121,10 +121,11 @@ pub async fn approve(
     path: PathBuf,
     identity: PreviewIdentity,
     digest: String,
+    approval: PreviewApproval,
 ) -> Result<PreviewReview> {
     let pull_request_id = identity.pull_request_id.clone();
     let revision = identity.revision.clone();
-    service.approve(identity, digest)?;
+    service.approve(identity, digest, approval)?;
     open(service, dashboard, path, pull_request_id, revision).await
 }
 

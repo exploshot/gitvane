@@ -9,14 +9,14 @@ use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::RepositoryIdentity;
 use shared_types::preview::{
-    PREVIEW_DEFAULT_MEMORY_BYTES, PreviewComparison, PreviewComparisonIdentityOutcome,
-    PreviewComparisonOutcome, PreviewComparisonSide, PreviewConfigurationOutcome,
-    PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
-    PreviewMappingOutcome, PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase,
-    PreviewProposalLayer, PreviewRouteAvailability, PreviewRouteReport, PreviewRouteSession,
-    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable,
-    StartPreviewRequest, validate_preview_route,
+    PREVIEW_DEFAULT_MEMORY_BYTES, PreviewApproval, PreviewComparison,
+    PreviewComparisonIdentityOutcome, PreviewComparisonOutcome, PreviewComparisonSide,
+    PreviewConfigurationOutcome, PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewMappingOutcome, PreviewMappingSessionResult,
+    PreviewMappingUnavailable, PreviewPhase, PreviewProposalLayer, PreviewRouteAvailability,
+    PreviewRouteReport, PreviewRouteSession, PreviewSession, PreviewSessionOutcome,
+    PreviewSettings, PreviewSettingsOutcome, PreviewStartOutcome, PreviewTeardownReport,
+    PreviewTeardownSession, PreviewUnavailable, StartPreviewRequest, validate_preview_route,
 };
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
@@ -70,6 +70,7 @@ const PREVIEW_MEMORY_KIB_BYTES: u64 = 1024;
 const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
 #[cfg(target_os = "linux")]
 const LINUX_MEMORY_INFORMATION: &str = "/proc/meminfo";
+const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const COMPARE_TEARDOWN_FAILED: &str = "preview comparison teardown failed";
@@ -555,6 +556,11 @@ pub enum PreviewConfigCommand {
         pr: String,
         #[arg(help = "Digest of the proposal to approve")]
         expected_proposal_digest: String,
+        #[arg(
+            long,
+            help = "Allow the install hosts outside the known registries, after approving the proposal"
+        )]
+        hosts: bool,
     },
     #[command(about = "Save preview proposal layers")]
     Propose {
@@ -690,12 +696,12 @@ async fn run_pr_configuration(
     global: &GlobalArgs,
     pr: &str,
     detection_only: bool,
-    expected_proposal_digest: Option<&String>,
+    approval: Option<(&String, PreviewApproval)>,
     export: bool,
 ) -> Result<Output, Failure> {
     let name = if export {
         CONFIG_EXPORT
-    } else if expected_proposal_digest.is_some() {
+    } else if approval.is_some() {
         CONFIG_APPROVE
     } else if detection_only {
         CONFIG_DETECT
@@ -732,10 +738,11 @@ async fn run_pr_configuration(
         let outcome = service.export_configuration(&path, settings.proposal).await?;
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
-    if !export && let Some(expected_proposal_digest) = expected_proposal_digest {
-        service.approve(identity.clone(), expected_proposal_digest.clone())?;
+    if !export && let Some((expected_proposal_digest, approval)) = approval {
+        service.approve(identity.clone(), expected_proposal_digest.clone(), approval)?;
         let settings = service.settings(identity)?;
-        return Output::new(name, &settings, format!("{settings:?}\n"));
+        let text = format!("{settings:?}\n{}", host_warning(settings.as_ref()));
+        return Output::new(name, &settings, text);
     }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
     if let PreviewConfigurationOutcome::Unavailable(reason) = source {
@@ -760,7 +767,16 @@ async fn run_pr_configuration(
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };
-    Output::new(name, &view, format!("{:?}\n", view.source))
+    let text = format!("{:?}\n{}", view.source, host_warning(view.settings.as_ref()));
+    Output::new(name, &view, text)
+}
+
+fn host_warning(settings: Option<&PreviewSettings>) -> String {
+    settings
+        .filter(|settings| settings.pending_approval() == Some(PreviewApproval::Hosts))
+        .map_or_else(String::new, |settings| {
+            format!("{HOSTS_NOT_ALLOWED}{}\n", settings.proposal.unlisted_hosts().join(", "))
+        })
 }
 
 fn configuration_unavailable(
@@ -816,10 +832,12 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             return run_pr_configuration(global, pr, true, None, false).await;
         }
         PreviewCommand::Config {
-            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest },
+            command: PreviewConfigCommand::Approve { pr, expected_proposal_digest, hosts },
         } => {
-            return run_pr_configuration(global, pr, false, Some(expected_proposal_digest), false)
-                .await;
+            let approval =
+                if *hosts { PreviewApproval::Hosts } else { PreviewApproval::Configuration };
+            let approval = Some((expected_proposal_digest, approval));
+            return run_pr_configuration(global, pr, false, approval, false).await;
         }
         PreviewCommand::Config { command: PreviewConfigCommand::Show { identity } }
             if !identity.starts_with('{') =>

@@ -1,6 +1,7 @@
 pub const PREVIEW_TITLE_PREFIX: &str = "Preview of pull request #";
 pub const PREVIEW_OPEN: &str = "Open preview";
 pub const PREVIEW_APPROVE: &str = "Approve configuration";
+pub const PREVIEW_ALLOW_HOSTS: &str = "Allow these hosts";
 pub const PREVIEW_EXPORT: &str = "Write preview.yaml";
 pub const PREVIEW_START: &str = "Start";
 pub const PREVIEW_STOP: &str = "Stop";
@@ -18,6 +19,10 @@ pub const PREVIEW_TOOLCHAIN_PREFIX: &str = "Toolchain: ";
 pub const PREVIEW_PROJECT_ROOT_PREFIX: &str = "Project root: ";
 pub const PREVIEW_PORT_PREFIX: &str = "Readiness port: ";
 pub const PREVIEW_EGRESS_PREFIX: &str = "Network during install: ";
+pub const PREVIEW_UNLISTED_HOSTS_WARNING: &str = "The install step also wants to connect to hosts that are not known package registries. Code from this pull request could send your source code there.";
+pub const PREVIEW_UNLISTED_HOST_PREFIX: &str = "Not a known registry: ";
+pub const PREVIEW_HOSTS_REQUIRED: &str =
+    "The configuration is approved. Allow the extra hosts to start the preview.";
 pub const PREVIEW_REQUIREMENTS_PREFIX: &str = "Requirement (not granted): ";
 pub const PREVIEW_REQUIREMENT_SEEDED: &str = " (seeds data)";
 pub const PREVIEW_BROWSER_REQUIRED: &str =
@@ -54,6 +59,7 @@ pub const PREVIEW_UNAVAILABLE_GROUP: &str = "pull-request-preview";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";
+pub const PREVIEW_ALLOW_HOSTS_FAILED: &str = "Could not allow the preview hosts";
 pub const PREVIEW_EXPORT_FAILED: &str = "Could not write .gitvane/preview.yaml";
 pub const PREVIEW_EXPORT_EXISTS: &str =
     "This repository already has a preview configuration. Edit that file instead.";
@@ -63,6 +69,7 @@ pub const PREVIEW_STOP_FAILED: &str = "Could not stop the preview";
 pub const PREVIEW_REFRESH_FAILED: &str = "Could not refresh the preview";
 pub const JOB_OPENING_PREVIEW: &str = "Preparing pull request preview";
 pub const JOB_APPROVING_PREVIEW: &str = "Approving preview configuration";
+pub const JOB_ALLOWING_PREVIEW_HOSTS: &str = "Allowing preview hosts";
 pub const JOB_EXPORTING_PREVIEW: &str = "Writing preview configuration";
 pub const JOB_STARTING_PREVIEW: &str = "Starting pull request preview";
 pub const JOB_STOPPING_PREVIEW: &str = "Stopping pull request preview";

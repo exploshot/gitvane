@@ -17,7 +17,7 @@ use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
-    GuestLiveness, PreviewAdapterSnapshot, PreviewComparisonIdentities,
+    GuestLiveness, PreviewAdapterSnapshot, PreviewApproval, PreviewComparisonIdentities,
     PreviewComparisonIdentityOutcome, PreviewConfigurationOutcome, PreviewExportOutcome,
     PreviewFailure, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
     PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewSession, PreviewSessionOutcome,
@@ -894,8 +894,9 @@ impl PreviewService {
         &self,
         identity: PreviewIdentity,
         expected_proposal_digest: String,
+        approval: PreviewApproval,
     ) -> Result<()> {
-        self.store.approve_preview_proposal(identity, expected_proposal_digest)
+        self.store.approve_preview_proposal(identity, expected_proposal_digest, approval)
     }
 
     pub fn settings(&self, identity: PreviewIdentity) -> Result<Option<PreviewSettings>> {
@@ -1496,11 +1497,9 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Configuration));
             }
         };
-        if !settings
-            .local_authorization
-            .as_ref()
-            .is_some_and(|authorization| authorization.validate(&proposal).is_ok())
-        {
+        if !settings.local_authorization.as_ref().is_some_and(|authorization| {
+            authorization.validate(&proposal).is_ok() && authorization.allows_hosts(&proposal)
+        }) {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
         }
         if agents::microvm::task_protocol::supported_preview_command(&proposal.install).is_err()

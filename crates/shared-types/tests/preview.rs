@@ -140,6 +140,7 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
         proposal_sha256: proposal.digest().expect("digest"),
         secret_refs: vec!["keychain:preview_test".to_owned().try_into().expect("reference")],
         allowed_requirements: vec!["fixtures".to_owned()],
+        allowed_hosts: Vec::new(),
     };
     authorization.validate(&proposal).expect("local authorization");
     let settings = PreviewSettings {

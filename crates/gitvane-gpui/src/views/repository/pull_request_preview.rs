@@ -1,5 +1,6 @@
 use gpui::Context;
 use shared_errors::Result;
+use shared_types::preview::PreviewApproval;
 
 use super::{RepositoryEvent, RepositoryView};
 use crate::copy;
@@ -38,13 +39,21 @@ impl RepositoryView {
                 ),
                 Err(summary) => self.refuse(summary, cx),
             },
-            PreviewAction::Approve => {
-                if let Some((identity, digest)) = model.begin_approve() {
+            PreviewAction::Approve(approval) => {
+                if let Some((identity, digest)) = model.begin_approve(approval) {
+                    let (job, failure) = match approval {
+                        PreviewApproval::Configuration => {
+                            (copy::JOB_APPROVING_PREVIEW, copy::PREVIEW_APPROVE_FAILED)
+                        }
+                        PreviewApproval::Hosts => {
+                            (copy::JOB_ALLOWING_PREVIEW_HOSTS, copy::PREVIEW_ALLOW_HOSTS_FAILED)
+                        }
+                    };
                     self.finish_preview(
                         run,
-                        copy::JOB_APPROVING_PREVIEW,
-                        copy::PREVIEW_APPROVE_FAILED,
-                        runtime.preview_approve(path, identity, digest),
+                        job,
+                        failure,
+                        runtime.preview_approve(path, identity, digest, approval),
                         PreviewModel::apply_open,
                         cx,
                     );

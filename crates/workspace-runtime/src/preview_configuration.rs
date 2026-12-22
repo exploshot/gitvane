@@ -4,11 +4,11 @@ use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTrun
 use serde::{Deserialize, Serialize};
 use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use shared_types::preview::{
-    MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewConfigurationDraft, PreviewConfigurationOutcome, PreviewConfigurationSource,
-    PreviewExportOutcome, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
-    PreviewRejection, PreviewRequirement, PreviewUnavailable, resolve_preview_proposal,
-    validate_preview_path,
+    MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PREVIEW_TOOLCHAIN_REGISTRIES,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationDraft, PreviewConfigurationOutcome,
+    PreviewConfigurationSource, PreviewExportOutcome, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewRejection, PreviewRequirement, PreviewUnavailable,
+    resolve_preview_proposal, validate_preview_path,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
@@ -25,11 +25,6 @@ const DJANGO_PORT: u16 = 8000;
 const FLASK_PORT: u16 = 5000;
 const NODE_TOOLCHAIN: &str = "node";
 const PYTHON_TOOLCHAIN: &str = "python";
-const TOOLCHAIN_REGISTRIES: [(&str, &[&str]); 3] = [
-    (NODE_TOOLCHAIN, &["registry.npmjs.org", "registry.yarnpkg.com"]),
-    (PYTHON_TOOLCHAIN, &["files.pythonhosted.org", "pypi.org"]),
-    ("rust", &["index.crates.io", "static.crates.io"]),
-];
 const MARKERS: [&str; 14] = [
     "package.json",
     "package-lock.json",
@@ -117,7 +112,7 @@ struct FileRequirement {
 }
 
 fn install_hosts(toolchain: &str, named: Vec<String>) -> Vec<String> {
-    TOOLCHAIN_REGISTRIES
+    PREVIEW_TOOLCHAIN_REGISTRIES
         .iter()
         .filter(|(name, _)| *name == toolchain)
         .flat_map(|(_, hosts)| hosts.iter().map(|host| (*host).to_owned()))

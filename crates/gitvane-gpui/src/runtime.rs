@@ -105,7 +105,7 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{
-    PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
+    PreviewApproval, PreviewExportOutcome, PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
     PreviewUnavailable,
 };
 use shared_types::provider::{
@@ -2216,9 +2216,10 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
         digest: String,
+        approval: PreviewApproval,
     ) -> RuntimeFuture<PreviewReview> {
         self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
-            preview_host::approve(service, dashboard, path, identity, digest)
+            preview_host::approve(service, dashboard, path, identity, digest, approval)
         })
     }
 

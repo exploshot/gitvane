@@ -2,10 +2,10 @@ use git2::{Repository, Signature};
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::PreviewAdapterStatus;
 use shared_types::preview::{
-    GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand,
-    PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
-    PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome,
-    PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+    GuestLiveness, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION, PreviewApproval, PreviewCapabilities,
+    PreviewCommand, PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::os::unix::fs::symlink;
@@ -444,7 +444,9 @@ fn local_approval_is_bound_to_the_current_proposal_digest() {
             .local_authorization
             .is_none()
     );
-    service.approve(identity.clone(), first.digest().expect("digest")).expect("approve");
+    service
+        .approve(identity.clone(), first.digest().expect("digest"), PreviewApproval::Configuration)
+        .expect("approve");
     let approved = service.settings(identity.clone()).expect("settings").expect("proposal");
     assert_eq!(
         approved.local_authorization.expect("authorization").proposal_sha256,
@@ -482,7 +484,8 @@ fn approval_refuses_a_proposal_saved_after_the_reviewer_read_it() {
     second.start.args.push("changed".to_owned());
     put_proposal(&store, identity.clone(), second.clone()).expect("second proposal");
 
-    let rejected = service.approve(identity.clone(), reviewed_digest);
+    let rejected =
+        service.approve(identity.clone(), reviewed_digest, PreviewApproval::Configuration);
     assert!(matches!(rejected, Err(shared_errors::Error::PreviewProposalStale)));
     let stored = service.settings(identity).expect("settings").expect("proposal");
     assert_eq!(stored.proposal, second);
@@ -554,6 +557,7 @@ fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) 
                 proposal_sha256: proposal.digest().expect("digest"),
                 secret_refs: Vec::new(),
                 allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
         )
         .expect("authorize");
@@ -727,6 +731,7 @@ fn missing_recovery_repository_is_a_typed_unavailable_session() {
                 proposal_sha256: proposal.digest().expect("digest"),
                 secret_refs: Vec::new(),
                 allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
         )
         .expect("authorize");
@@ -778,6 +783,7 @@ fn startup_recovers_the_registered_preview_snapshot() {
                 proposal_sha256: proposal.digest().expect("digest"),
                 secret_refs: Vec::new(),
                 allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
         )
         .expect("authorize");
@@ -1198,6 +1204,7 @@ fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchF
                 proposal_sha256: configured.digest().expect("digest"),
                 secret_refs: Vec::new(),
                 allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
         )
         .expect("authorization");
@@ -1238,6 +1245,42 @@ async fn preview_launch_receives_authorized_image_toolchain_commands_and_limits(
         assert_eq!(launches[0].limits, PreviewGuestLimits::default());
     }
     fixture.service.stop(fixture.identity, generation).expect("stop");
+}
+
+#[tokio::test]
+async fn preview_starts_only_after_hosts_outside_the_registries_are_approved() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let mut configured = proposal();
+    configured.egress_hosts = vec!["*.example.com".to_owned(), "registry.npmjs.org".to_owned()];
+    let layers = vec![PreviewProposalLayer {
+        scope: ConfigurationScope::Repository,
+        proposal: configured.clone(),
+    }];
+    let prior = proposal().digest().expect("prior digest");
+    fixture
+        .service
+        .save_proposals(fixture.identity.clone(), layers, Default::default(), Some(prior))
+        .expect("proposal");
+    let digest = configured.digest().expect("digest");
+    let approve =
+        |approval| fixture.service.approve(fixture.identity.clone(), digest.clone(), approval);
+    approve(PreviewApproval::Hosts).expect_err("hosts before the configuration");
+    approve(PreviewApproval::Configuration).expect("approve configuration");
+    assert_eq!(
+        fixture.service.start(fixture.request.clone()).await.expect("start"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization)
+    );
+    assert!(launcher.launches.lock().expect("launches").is_empty());
+    approve(PreviewApproval::Hosts).expect("approve hosts");
+    let settings =
+        fixture.service.settings(fixture.identity.clone()).expect("settings").expect("proposal");
+    assert_eq!(settings.local_authorization.expect("approved").allowed_hosts, ["*.example.com"]);
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
+    let PreviewStartOutcome::Session(session) = outcome else {
+        panic!("expected running session");
+    };
+    fixture.service.stop(fixture.identity, session.generation).expect("stop");
 }
 
 #[tokio::test]

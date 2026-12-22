@@ -11,7 +11,6 @@ import ssl
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
@@ -28,7 +27,9 @@ TLS_CERT_PATH = "/run/gitvane/egress-cert.pem"
 TLS_KEY_PATH = "/run/gitvane/egress-key.pem"
 TLS_CA_PATH = "/run/gitvane/egress-ca.pem"
 TLS_CA_KEY_PATH = "/run/gitvane/egress-ca-key.pem"
-TLS_DIRECTORY = "/run/gitvane"
+CA_KEY_DESCRIPTOR_NAME = "gitvane-egress-ca"
+LEAF_DESCRIPTOR_NAME = "gitvane-egress-leaf"
+DESCRIPTOR_PATH = "/proc/self/fd/{}"
 OPENSSL_PATH = "/etc/gitvane/openssl"
 OPENSSL_CONFIG_PATH = "/etc/gitvane/egress-openssl.cnf"
 OPENSSL_TIMEOUT_SECONDS = 10
@@ -408,6 +409,12 @@ class RegistryCertificates:
     def __init__(self):
         self.lock = threading.Lock()
         self.contexts = {}
+        self.authority = None
+
+    def hold_authority(self):
+        self.authority = os.memfd_create(CA_KEY_DESCRIPTOR_NAME)
+        os.write(self.authority, Path(TLS_CA_KEY_PATH).read_bytes())
+        os.unlink(TLS_CA_KEY_PATH)
 
     def context(self, host):
         with self.lock:
@@ -420,22 +427,19 @@ class RegistryCertificates:
             return context
 
     def issue(self, host):
-        with tempfile.TemporaryDirectory(dir=TLS_DIRECTORY) as directory:
-            certificate = Path(directory) / "cert.pem"
-            key = Path(directory) / "key.pem"
+        with open(os.memfd_create(LEAF_DESCRIPTOR_NAME), "wb") as leaf:
             subprocess.run(
                 (OPENSSL_PATH, "req", "-x509", "-newkey", "ec",
                  "-pkeyopt", "ec_paramgen_curve:P-256", "-sha256", "-nodes", "-batch",
                  "-config", OPENSSL_CONFIG_PATH, "-extensions", "egress_registry",
                  "-addext", f"subjectAltName=DNS:{host}",
-                 "-CA", TLS_CA_PATH, "-CAkey", TLS_CA_KEY_PATH,
-                 "-keyout", str(key), "-out", str(certificate),
+                 "-CA", TLS_CA_PATH, "-CAkey", DESCRIPTOR_PATH.format(self.authority),
                  "-days", "365", "-subj", "/CN=gitvane-egress"),
                 check=True, timeout=OPENSSL_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                stdout=leaf, stderr=subprocess.DEVNULL, pass_fds=(self.authority,))
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.set_alpn_protocols([HTTP_PROTOCOL.lower()])
-            context.load_cert_chain(certificate, key)
+            context.load_cert_chain(DESCRIPTOR_PATH.format(leaf.fileno()))
             return context
 
 
@@ -1071,6 +1075,7 @@ def serve():
     context.set_alpn_protocols([HTTP_PROTOCOL.lower()])
     context.load_cert_chain(TLS_CERT_PATH, TLS_KEY_PATH)
     os.unlink(TLS_KEY_PATH)
+    REGISTRY_CERTIFICATES.hold_authority()
     with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http, \
             ThreadingHTTPServer((HTTP_HOST, HTTPS_PORT), ModelHttpHandler) as https:
         https.socket = context.wrap_socket(https.socket, server_side=True)

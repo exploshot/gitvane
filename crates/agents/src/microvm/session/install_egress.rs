@@ -138,6 +138,10 @@ async fn serve_install(peer: Arc<InstallPeer>) {
     if let Err(error) = relay_install_requests(&peer).await
         && !peer.stopping()
     {
+        let error = match peer.transport.close(&peer.session_id) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        };
         (peer.log)(&format!("gitvane: package network closed ({error})\n"));
     }
 }

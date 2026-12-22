@@ -42,16 +42,25 @@ class GuestEgressTests(unittest.TestCase):
             addresses.append(address)
             return server_type((address[0], 0), handler)
 
-        with mock.patch.object(module, 'ThreadingHTTPServer', side_effect=server), \
-                mock.patch.object(module.ssl, 'SSLContext', return_value=context), \
-                mock.patch.object(module.os, 'unlink') as unlink, \
-                mock.patch.object(module, 'serve_vsock'):
-            module.serve()
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as held:
+            key, authority_key = (Path(directory) / name for name in ('key.pem', 'ca-key.pem'))
+            key.write_bytes(b'leaf key')
+            authority_key.write_bytes(b'authority key')
+            with mock.patch.object(module, 'ThreadingHTTPServer', side_effect=server), \
+                    mock.patch.object(module.ssl, 'SSLContext', return_value=context), \
+                    mock.patch.object(module, 'TLS_KEY_PATH', str(key)), \
+                    mock.patch.object(module, 'TLS_CA_KEY_PATH', str(authority_key)), \
+                    mock.patch.object(module.os, 'memfd_create', return_value=held.fileno(),
+                                      create=True), \
+                    mock.patch.object(module, 'serve_vsock'):
+                module.serve()
+            context.load_cert_chain.assert_called_once_with(module.TLS_CERT_PATH, str(key))
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            held.seek(0)
+            self.assertEqual(held.read(), b'authority key')
         self.assertEqual(addresses, [(module.HTTP_HOST, module.HTTP_PORT),
                                      (module.HTTP_HOST, module.HTTPS_PORT)])
-        context.load_cert_chain.assert_called_once_with(module.TLS_CERT_PATH, module.TLS_KEY_PATH)
         self.assertEqual(context.wrap_socket.call_args.kwargs, {'server_side': True})
-        unlink.assert_called_once_with(module.TLS_KEY_PATH)
 
     def test_origin_tcp_disconnect_releases_pending_slot(self):
         with tempfile.TemporaryDirectory() as directory:

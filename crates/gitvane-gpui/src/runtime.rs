@@ -460,6 +460,55 @@ impl RepositoryActions for SessionActions {
     }
 }
 
+pub struct IndexWake {
+    changes: Option<tokio::sync::watch::Receiver<HashMap<String, u64>>>,
+    repository: Option<String>,
+    seen: Option<u64>,
+}
+
+impl IndexWake {
+    pub fn new(
+        changes: Option<tokio::sync::watch::Receiver<HashMap<String, u64>>>,
+        path: &Path,
+    ) -> Result<Self> {
+        let repository = if is_remote_path(path) {
+            None
+        } else {
+            let canonical = path
+                .canonicalize()
+                .map_err(|_| Error::RepositoryPathUnavailable { path: path.to_owned() })?;
+            canonical.to_str().map(str::to_owned)
+        };
+        Ok(Self { changes, repository, seen: None })
+    }
+
+    pub fn mark(&mut self) {
+        self.seen = self
+            .changes
+            .as_ref()
+            .zip(self.repository.as_ref())
+            .and_then(|(changes, key)| changes.borrow().get(key).copied());
+    }
+
+    pub async fn wait(&mut self, budget: Duration) -> bool {
+        let Self { changes, repository, seen } = self;
+        let Some(changes) = changes else {
+            tokio::time::sleep(budget).await;
+            return false;
+        };
+        tokio::time::timeout(budget, async {
+            changes
+                .wait_for(|generations| {
+                    repository.as_ref().and_then(|key| generations.get(key).copied()) != *seen
+                })
+                .await
+                .map(drop)
+        })
+        .await
+        .is_ok()
+    }
+}
+
 pub(crate) fn is_remote_path(path: &Path) -> bool {
     path.to_str().is_some_and(is_remote_endpoint)
 }
@@ -3760,9 +3809,10 @@ impl RepositoryRuntime {
     ) -> ReadFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
-            let mut progress = session.index_progress();
+            let mut wake = IndexWake::new(session.index_progress(), &path)?;
             let mut idle_waits = 0;
             loop {
+                wake.mark();
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
@@ -3772,18 +3822,7 @@ impl RepositoryRuntime {
                 {
                     return Ok(insights);
                 }
-                let woken = match progress.as_mut() {
-                    Some(receiver) => tokio::time::timeout(
-                        crate::theme::MESSAGE_INSIGHTS_RETRY,
-                        receiver.changed(),
-                    )
-                    .await
-                    .is_ok(),
-                    None => {
-                        tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
-                        false
-                    }
-                };
+                let woken = wake.wait(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
                 idle_waits = if woken { 0 } else { idle_waits + 1 };
             }
         })

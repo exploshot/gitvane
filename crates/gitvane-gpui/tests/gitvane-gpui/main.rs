@@ -76,6 +76,8 @@ mod hovercard_footer;
 mod icons;
 #[path = "../idle_support/mod.rs"]
 mod idle_support;
+#[path = "../index_wake.rs"]
+mod index_wake;
 #[path = "../insights_view.rs"]
 mod insights_view;
 #[path = "../issue_intake.rs"]

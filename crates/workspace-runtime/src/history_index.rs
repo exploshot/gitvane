@@ -243,7 +243,7 @@ type HotspotSlot = Arc<Mutex<Option<crate::file_hotspots::FileHotspots>>>;
 pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
-    progress_changes: watch::Sender<u64>,
+    progress_changes: watch::Sender<HashMap<String, u64>>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     validated_layouts: Arc<Mutex<HashSet<String>>>,
@@ -1707,12 +1707,14 @@ impl HistoryIndexService {
         runtime: tokio::runtime::Handle,
         observer: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     ) -> Self {
-        let (progress_changes, _) = watch::channel(0_u64);
+        let (progress_changes, _) = watch::channel(HashMap::<String, u64>::new());
         let notifier = progress_changes.clone();
         let progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync> =
             Arc::new(move |event| {
+                let repository = event.repo_path.clone();
                 let outcome = observer(event);
-                notifier.send_modify(|generation| *generation += 1);
+                notifier
+                    .send_modify(|generations| *generations.entry(repository).or_default() += 1);
                 outcome
             });
         Self {
@@ -1743,7 +1745,7 @@ impl HistoryIndexService {
         self.scheduler.clone()
     }
 
-    pub fn subscribe_progress(&self) -> watch::Receiver<u64> {
+    pub fn subscribe_progress(&self) -> watch::Receiver<HashMap<String, u64>> {
         self.progress_changes.subscribe()
     }
 

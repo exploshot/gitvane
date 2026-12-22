@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -583,7 +583,7 @@ impl DashboardSession {
         self.read_as(path, operation, None).await
     }
 
-    pub fn index_progress(&self) -> Option<watch::Receiver<u64>> {
+    pub fn index_progress(&self) -> Option<watch::Receiver<HashMap<String, u64>>> {
         self.services.history_index.as_ref().map(|index| index.subscribe_progress())
     }
 

@@ -1,3 +1,4 @@
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -14,6 +15,18 @@ from unittest import mock
 from ts_source import method_body
 
 ROOT = Path(__file__).resolve().parents[2]
+
+SAFE_PGID = 424242
+
+
+@contextlib.contextmanager
+def exited_group(client):
+    """The mocked child has a real int pid, and os.killpg is patched so nothing can be signalled: the group reads as already gone.
+    No watchdog is started: its Popen would be the mock too."""
+    with mock.patch.object(client.os, 'killpg', side_effect=ProcessLookupError) as killpg, \
+            mock.patch.object(client, 'start_watchdog', return_value=None):
+        yield killpg
+    assert killpg.call_args_list == [mock.call(SAFE_PGID, 0)], killpg.call_args_list
 
 
 def load(name, path):
@@ -33,7 +46,7 @@ class LeaseSizingTests(unittest.TestCase):
         broker.call.return_value = (200, reply, {})
         lease, error = client.acquire(broker, 'org/repo', 'job', 'runner', 10, None, ())
         self.assertIsNone(error)
-        self.assertEqual(broker.call.call_args.args[:2], ('POST', '/lease'))
+        self.assertEqual([c.args[:2] for c in broker.call.call_args_list if c.args[:2] == ('POST', '/lease')], [('POST', '/lease')])
         broker.reset_mock()
         try:
             self.assertEqual(lease.slots(), 4)
@@ -41,7 +54,9 @@ class LeaseSizingTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, \
                     mock.patch.object(client, 'cache_state_dir', return_value=directory), \
                     mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                    exited_group(client), \
                     mock.patch.object(client.subprocess, 'Popen') as child:
+                child.return_value.pid = SAFE_PGID
                 child.return_value.wait.return_value = 0
                 status = client.main(['--require', '--', 'true'], env={
                     'DAGGER_BROKER_URL': 'http://broker.invalid',
@@ -54,6 +69,7 @@ class LeaseSizingTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     lease.slots()
                 with mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                        mock.patch.object(client, 'start_watchdog', return_value=None), \
                         mock.patch.object(client.subprocess, 'Popen') as child:
                     status = client.main(['--require', '--', 'true'], env={
                         'DAGGER_BROKER_URL': 'http://broker.invalid',
@@ -67,7 +83,8 @@ class LeaseSizingTests(unittest.TestCase):
 
     def test_fallback_preserves_operator_capacity_without_engine_identity(self):
         client = load('fallback_sizing_client', 'ci/dagger-lease/dagger-lease')
-        with mock.patch.object(client.subprocess, 'Popen') as child:
+        with exited_group(client), mock.patch.object(client.subprocess, 'Popen') as child:
+            child.return_value.pid = SAFE_PGID
             child.return_value.wait.return_value = 0
             status = client.main(['--require', '--', 'true'], env={
                 'DAGGER_FALLBACK_URL': 'tcp://fallback:8080', 'DAGGER_TRUST': 'trusted',
@@ -188,7 +205,9 @@ class LeaseSizingTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory, \
                     mock.patch.object(client, 'cache_state_dir', return_value=directory), \
                     mock.patch.object(client, 'pick_engine', return_value=(lease, lease.url, '')), \
+                    exited_group(client), \
                     mock.patch.object(client.subprocess, 'Popen') as child:
+                child.return_value.pid = SAFE_PGID
                 child.return_value.wait.return_value = 0
                 env = {'DAGGER_BROKER_URL': 'http://broker.invalid', 'DAGGER_BROKER_TOKEN': 'a' * 40,
                        'DAGGER_REPO': 'org/repo', 'DAGGER_ENGINE_MEMORY_BYTES': '1'}
@@ -225,18 +244,17 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIsNotNone(workers)
         self.assertGreaterEqual(int(workers[1]), 4)
         self.assertNotIn('MAX_CONCURRENT_TEST_SHARDS : Number(laneGates', source)
-        self.assertIn("const concurrentRustProcesses = new Map([[RUST_LANE, Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY]])", source)
+        self.assertIn("const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])", source)
 
     def test_rust_concurrency_counts_shards_workspace_and_ci_tools(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         body = method_body(source, 'verifyBody')
         self.assertIn('const packageTestJobs = sizing.cargoJobs', body)
         self.assertNotIn('PACKAGE_TEST_BUILD_JOB_FACTOR', source)
-        self.assertIn('Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY', body)
         self.assertIn('laneNames, CARGO_LANE_NAMES, concurrentRustProcesses', body)
         self.assertIn("'--jobs', String(CI_TOOL_TEST_WORKERS)", body)
         self.assertIn('activeCargo >= sizing.cargoConcurrency', body)
-        self.assertIn('run: () => runCargo(ciToolTests)', body)
+        self.assertIn("{ name: 'ciToolTests', run: ciToolTests }", body)
         self.assertIn('run: () => runCargo(run)', body)
         self.assertIn('sizing.cargoJobs, timeoutMs, runCargo, sizing.cargoConcurrency)', body)
         shards = method_body(source, 'runPreparedTestShards')
@@ -295,3 +313,31 @@ class LeaseSizingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.module_command_slots([*command, '--engine-leased=false'], {'DAGGER_ENGINE_SLOTS': '3'})
         self.assertIn('DAGGER_ENGINE_MEMORY_BYTES is required on a leased engine', source)
+
+    def test_git_entry_at_or_above_the_temp_root_is_rejected(self):
+        gate = load('temp_root_gate', 'tools/ci/gate.py')
+        real = os.path.lexists
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            temp = base / 'a' / 'tmp'
+            temp.mkdir(parents=True)
+            # only the fixture tree counts: a .git above it on a development machine must not matter
+            inside = lambda path: real(path) and Path(path).is_relative_to(base)
+            with mock.patch.object(gate.tempfile, 'gettempdir', return_value=str(temp)), \
+                    mock.patch.object(gate.os.path, 'lexists', inside):
+                gate.reject_git_above_temp_root()
+                for kind in ('dir', 'file'):
+                    for where in (temp, base / 'a', base):
+                        marker = where / '.git'
+                        marker.mkdir() if kind == 'dir' else marker.write_text('')
+                        try:
+                            with self.assertRaisesRegex(ValueError, re.escape(str(marker)) + '.*TMPDIR'):
+                                gate.reject_git_above_temp_root()
+                        finally:
+                            marker.rmdir() if kind == 'dir' else marker.unlink()
+                gate.reject_git_above_temp_root()
+
+    def test_verify_stops_before_creating_the_source_directory_when_the_temp_root_is_in_a_repository(self):
+        source = (ROOT / 'tools/ci/gate.py').read_text()
+        body = source[source.index('def verify_revision'):]
+        self.assertLess(body.index('reject_git_above_temp_root()'), body.index("TemporaryDirectory(prefix='gitvane-gate-source-')"))

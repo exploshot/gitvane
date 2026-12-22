@@ -29,6 +29,7 @@ use shared_errors::{Error, Result};
 const DELETE_FIXTURE: &str = "remotes-delete";
 const ORIGIN_FETCH_CONFIG_KEY: &str = "remote.origin.fetch";
 const FIXTURE_REFLOG: &str = "fixture remote branch";
+#[cfg(all(unix, not(target_os = "macos")))]
 const UNREACHABLE_REMOTE_URL: &str = "https://127.0.0.1:1/invalid.git";
 const LIST_FIXTURE: &str = "remotes-list";
 const LINKED_REMOTE_WORKTREE: &str = "linked-remotes";

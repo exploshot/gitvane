@@ -1,4 +1,3 @@
-use crate::checkout_filters::require_unfiltered_checkout;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -8,6 +7,8 @@ use git2::{DiffOptions, ErrorCode, ObjectType, Oid, Repository, Status, StatusOp
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
+#[cfg(not(target_os = "macos"))]
+use crate::checkout_filters::require_unfiltered_checkout;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 use crate::stack_graph::rejected;

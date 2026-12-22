@@ -119,7 +119,7 @@ class LaneOptionTests(unittest.TestCase):
         body = verify_body[verify_body.index('const clippyWithPackageTests'):]
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
-        self.assertIn("{ name: 'packageTests', run: () => runCargo(() => this.laneGateRun(built, laneGates, packageTestJobs, timeoutMs)) }", body)
+        self.assertIn("{ name: 'packageTests', run: () => runCargo(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) }", body)
         self.assertIn('maxConcurrent: 2', body)
         self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
@@ -127,7 +127,7 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('maxConcurrent: concurrentGates, reportAll: true, timeoutMs', run)
         self.assertIn('CARGO_SHARDED_TEST_VOLUME', body)
         self.assertIn('tests ? CARGO_SHARDED_TEST_VOLUME : CARGO_CLIPPY_VOLUME', verify_body)
-        self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY]])", verify_body)
+        self.assertIn("concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])", verify_body)
         self.assertNotIn('laneGateSteps', source)
         self.assertNotIn('laneOnlyBody', source)
         self.assertIn('withinFastBudget(gate())', source)
@@ -142,6 +142,8 @@ class LaneOptionTests(unittest.TestCase):
         self.assertEqual(divisors, concurrency)
         self.assertEqual(re.findall(r'maxConcurrent: (\w+)', run), concurrency)
         self.assertEqual(run.count('RUST_TEST_THREADS'), 1)
+        self.assertIn('right.testTargets.length - left.testTargets.length', run)
+        self.assertIn('verifyLanes(largestFirst.map(', run)
 
     def test_the_build_step_is_one_runner_call_for_every_gated_package(self):
         source = INDEX_PATH.read_text()
@@ -175,7 +177,7 @@ class LaneOptionTests(unittest.TestCase):
                         'CARGO_SNAPSHOT', "'cargo'", "'build'", "'test'", "'--no-run'"):
             self.assertNotIn(rebuilt, run)
         self.assertIn('withoutMount(CARGO_TARGET_PATH)', run)
-        self.assertIn('laneGateRun(built, laneGates, packageTestJobs, timeoutMs)', source)
+        self.assertIn('laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)', source)
         self.assertEqual(source.count('this.laneGateBuild('), 1)
 
     def test_budget_expiry_fails_with_a_typed_error_not_a_process_exit(self):

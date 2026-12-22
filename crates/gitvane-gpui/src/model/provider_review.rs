@@ -817,10 +817,7 @@ impl ProviderReviewModel {
             }
             ThreadWrite::SubmitPending(action) => {
                 let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
-                if self
-                    .request
-                    .as_ref()
-                    .is_none_or(|request| request.head_oid != pending.commit_oid)
+                if self.pending_review_stale()
                     || head.as_deref() != Some(pending.commit_oid.as_str())
                 {
                     return Err(Error::ReviewHeadChanged {
@@ -948,6 +945,12 @@ impl ProviderReviewModel {
                 .for_each(|check| check.state = state);
         }
         self.row = self.build_pull_request_row();
+    }
+
+    pub fn pending_review_stale(&self) -> bool {
+        self.pending_review.as_ref().is_some_and(|pending| {
+            self.request.as_ref().is_none_or(|request| request.head_oid != pending.commit_oid)
+        })
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {

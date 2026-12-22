@@ -450,6 +450,7 @@ impl Render for StatusFooter {
                 &self.messages,
                 &self.messages_popover.panel_focus,
                 panel_max_height.max(0.0),
+                cx,
             );
             Self::dismissable(list, &self.messages_popover, |this| &mut this.messages_popover, cx)
         });

@@ -326,6 +326,7 @@ impl RepositoryView {
                     let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
                         view.inspect_submodule(path.clone(), cx)
                     });
+                    let retry = retry.tracked(this.jobs.clone(), copy::JOB_INSPECTING_SUBMODULE);
                     this.report_operation_error_with_action(
                         copy::SUBMODULE_INSPECT_FAILED,
                         &error,

@@ -1579,7 +1579,7 @@ impl RepositoryView {
         let remove = cx.entity();
         let path = self.path.clone();
         let title = if self.shows_path() {
-            self.path.display().to_string()
+            copy::home_relative(&self.path)
         } else {
             self.repository_label.to_string()
         };
@@ -3127,6 +3127,9 @@ impl RepositoryView {
                 {
                     self.worktree_counts.insert(path_text.clone(), WorktreeReadout::Counts(counts));
                 }
+                if target == WorkingTarget::Inspected {
+                    self.select_first_inspected(cx);
+                }
                 self.dismiss_worktree_messages(&[path_text], cx);
                 self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
@@ -3947,7 +3950,12 @@ impl RepositoryView {
         let current = self.path.to_string_lossy();
         self.recents
             .iter()
-            .filter(|row| term_matches(term, &[row.title.as_str(), row.display_path.as_str()]))
+            .filter(|row| {
+                term_matches(
+                    term,
+                    &[row.title.as_str(), row.display_path.as_str(), row.path.as_str()],
+                )
+            })
             .map(|row| SwitcherEntry {
                 glyph: IconName::Folder,
                 title: row.title.clone().into(),

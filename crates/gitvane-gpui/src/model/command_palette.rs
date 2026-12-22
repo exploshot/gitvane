@@ -236,7 +236,7 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
     let repositories = sources
         .repositories
         .iter()
-        .filter(|row| matches(&term, &[&row.title, &row.display_path]))
+        .filter(|row| matches(&term, &[&row.title, &row.display_path, &row.path]))
         .take(entity_limit)
         .map(|row| {
             entity(

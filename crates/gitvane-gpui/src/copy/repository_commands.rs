@@ -137,7 +137,7 @@ pub const SWITCHER_CHECKOUT: &str = "Check out branch";
 pub const BRANCH_SWITCHER_HINT: &str = "Local branches · branches in use open their worktree.";
 
 pub fn repository_switcher_tooltip(name: &str, path: &str) -> String {
-    format!("{SWITCH_REPOSITORY}\n{name}\n{path}")
+    format!("{SWITCH_REPOSITORY}\n{name}\n{}", super::home_relative(path))
 }
 
 pub fn branch_switcher_tooltip(label: &str) -> String {
@@ -145,7 +145,7 @@ pub fn branch_switcher_tooltip(label: &str) -> String {
 }
 
 pub fn worktree_choice_tooltip(name: &str, path: &str) -> String {
-    format!("{name}\n{path}")
+    format!("{name}\n{}", super::home_relative(path))
 }
 pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";

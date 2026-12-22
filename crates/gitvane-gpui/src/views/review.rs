@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueScope};
@@ -57,7 +58,7 @@ use crate::model::{
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
-    ReviewThreadsStatus,
+    ReviewThread, ReviewThreadsStatus,
 };
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
@@ -151,6 +152,11 @@ fn requires_linked_repository(error: &Error) -> bool {
     )
 }
 
+enum PendingJump {
+    Line(String, u32),
+    Thread(Arc<ReviewThread>),
+}
+
 pub struct ReviewView {
     runtime: RepositoryRuntime,
     messages: Entity<MessageCentre>,
@@ -161,7 +167,7 @@ pub struct ReviewView {
     confirming_pending_delete: bool,
     threads_writing: HashSet<WriteKey>,
     scroll: ScrollHandle,
-    pending_jump: Option<(String, u32)>,
+    pending_jump: Option<PendingJump>,
     tree_scroll: ScrollHandle,
     side_list: ListState,
     close_focus: FocusHandle,
@@ -2119,6 +2125,10 @@ impl ReviewView {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
         }
+        self.follow_selection(cx);
+    }
+
+    fn follow_selection(&mut self, cx: &mut Context<Self>) {
         self.share_reviewed_files(cx);
         if let Some(key) = &self.snapshot_key
             && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
@@ -2354,7 +2364,7 @@ impl ReviewView {
     }
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.pending_jump = None;
+        let waiting = matches!(self.pending_jump.take(), Some(PendingJump::Thread(_)));
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);
         }
@@ -2371,11 +2381,22 @@ impl ReviewView {
             self.discard_draft_composer(cx);
         }
         self.scroll.set_offset(point(px(0.0), px(0.0)));
+        let selected = self.model.selected();
         match self.model.reveal_thread(index) {
             Ok(row) => {
                 if let Some(row) = row {
                     let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
                     jump_to_row(&self.scroll, &heights, row);
+                }
+                let moved = self.model.selected() != selected;
+                if moved {
+                    self.dismiss_ticket(cx);
+                    self.load_local_diff(cx);
+                    self.follow_selection(cx);
+                }
+                if (moved || waiting) && self.model.local_diff_request().is_some() {
+                    self.pending_jump =
+                        self.model.threads().get(index).cloned().map(PendingJump::Thread);
                 }
                 self.show_thread_in_side_pane(index);
             }
@@ -2431,16 +2452,23 @@ impl ReviewView {
         };
         self.set_mode(ReviewMode::Files, cx);
         self.select(index, cx);
-        self.pending_jump = line.map(|line| (path.to_owned(), line));
+        self.pending_jump = line.map(|line| PendingJump::Line(path.to_owned(), line));
         self.apply_pending_jump();
         cx.notify();
     }
 
     fn apply_pending_jump(&mut self) {
-        let Some((path, line)) = self.pending_jump.as_ref() else {
-            return;
+        let row = match &self.pending_jump {
+            Some(PendingJump::Line(path, line)) => {
+                self.model.diff_mut().reveal_new_line(path, *line)
+            }
+            Some(PendingJump::Thread(thread)) => {
+                let index = self.model.threads().iter().position(|known| known.same_thread(thread));
+                index.and_then(|index| self.model.diff().thread_row(index))
+            }
+            None => return,
         };
-        if let Some(row) = self.model.diff_mut().reveal_new_line(path, *line) {
+        if let Some(row) = row {
             let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
             jump_to_row(&self.scroll, &heights, row);
             self.pending_jump = None;
@@ -2972,6 +3000,9 @@ impl ReviewView {
         if !pending {
             self.step_check_log_find(forward);
             return;
+        }
+        if let Some(reason) = self.check_detail.log().and_then(CheckLog::find_refusal) {
+            return self.report(copy::REVIEW_CHECK_LOG_FAILED, &refused(reason), cx);
         }
         self.refresh_check_log(cx);
     }
@@ -4109,6 +4140,7 @@ impl Render for ReviewView {
                     pending_review: self.model.pending_review(),
                     confirming_pending_delete: self.confirming_pending_delete,
                     pending_busy: self.threads_writing.contains(&WriteKey::Pending),
+                    pending_stale: self.model.pending_review_stale(),
                     checks: self.model.checks(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),

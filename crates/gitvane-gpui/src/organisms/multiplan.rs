@@ -592,7 +592,7 @@ fn lens_tabs(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> impl I
             .children(
                 count.map(|(tone, held)| count_pill(held.to_string(), CountStyle::Tone(tone))),
             )
-            .when_some(path, |item, path| item.hint(path))
+            .when_some(path, |item, path| item.hint(copy::home_relative(path)))
         }),
     )
 }
@@ -851,7 +851,9 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                                     .child(SharedString::from(pr.title.clone())),
                             )
                             .child(meta_text(repository.name.clone()).flex_none())
-                            .when_some(repository.path.clone(), |row, path| row.hint(path))
+                            .when_some(repository.path.as_ref(), |row, path| {
+                                row.hint(copy::home_relative(path))
+                            })
                     })),
             )
             .child(button(

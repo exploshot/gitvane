@@ -72,6 +72,7 @@ pub struct ReviewSide<'a> {
     pub pending_review: Option<&'a ProviderPendingReview>,
     pub confirming_pending_delete: bool,
     pub pending_busy: bool,
+    pub pending_stale: bool,
     pub checks: &'a [ReviewCheck],
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
@@ -243,6 +244,7 @@ fn provider_pending_card(
     pending: &ProviderPendingReview,
     confirming_delete: bool,
     busy: bool,
+    stale: bool,
     on_action: &ReviewHandler,
 ) -> AnyElement {
     let body = if pending.body.trim().is_empty() {
@@ -256,7 +258,10 @@ fn provider_pending_card(
             *kind,
             *id,
             *label,
-            press_if(!busy, action_click(on_action, ReviewAction::SubmitProviderPending(*action))),
+            press_if(
+                !busy && !stale,
+                action_click(on_action, ReviewAction::SubmitProviderPending(*action)),
+            ),
         )
     });
     let danger = if confirming_delete {
@@ -301,6 +306,7 @@ fn provider_pending_card(
         .p_2()
         .child(section_title(copy::PENDING_REVIEW_TITLE))
         .child(body)
+        .children(stale.then(|| muted_text(copy::REVIEW_PENDING_HEAD_MOVED)))
         .child(layout::wrap(layout::NORMAL).children(submits))
         .child(danger)
         .into_any_element()
@@ -346,6 +352,7 @@ struct ThreadRows {
     thread_ui: ThreadUi,
     confirming_pending_delete: bool,
     pending_busy: bool,
+    pending_stale: bool,
     on_action: ReviewHandler,
 }
 
@@ -357,6 +364,7 @@ impl ThreadRows {
                 pending,
                 self.confirming_pending_delete,
                 self.pending_busy,
+                self.pending_stale,
                 on_action,
             ),
             ThreadEntry::Skeleton => {
@@ -398,6 +406,7 @@ fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<D
         thread_ui: props.thread_ui.clone(),
         confirming_pending_delete: props.confirming_pending_delete,
         pending_busy: props.pending_busy,
+        pending_stale: props.pending_stale,
         on_action: on_action.clone(),
     };
     resize_list(props.list, rows.entries.len(), theme::REVIEW_THREAD_MIN_HEIGHT_PX);

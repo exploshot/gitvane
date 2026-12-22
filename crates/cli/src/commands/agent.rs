@@ -1,6 +1,6 @@
 use crate::GlobalArgs;
 use crate::commands::revision::resolve_revision;
-use crate::commands::{REPOSITORY_PATH_INVALID, agent_bus, agent_conflict, agent_tool};
+use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Remote, Target};

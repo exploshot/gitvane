@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use shared_errors::{Error, Result};
+use gitvane_core::live_jobs::connection_failure;
+use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_connect::{RemoteRepositoryEvent, RemoteRepositoryEventKind};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
@@ -143,7 +144,7 @@ pub fn reconnected_repository(
     let RepositoryEndpoint::Remote { host: previous, .. } =
         parse_repository_endpoint(event.endpoint())?
     else {
-        return Err(Error::InvalidEvent);
+        return Err(connection_failure(RemoteConnectError::InvalidEvent));
     };
     if host != previous {
         return Ok(None);
@@ -151,7 +152,11 @@ pub fn reconnected_repository(
     let Some(repository) =
         catalog.repositories().iter().find(|repository| repository.label().as_str() == label)
     else {
-        return if endpoint == event.endpoint() { Err(Error::InvalidCatalog) } else { Ok(None) };
+        return if endpoint == event.endpoint() {
+            Err(connection_failure(RemoteConnectError::InvalidCatalog))
+        } else {
+            Ok(None)
+        };
     };
     Ok((endpoint != repository.endpoint()).then(|| PathBuf::from(repository.endpoint())))
 }

@@ -557,7 +557,11 @@ impl AppShell {
         }
         for (index, path) in replacements {
             self.retire_tab_messages(index, cx);
-            let open = self.tabs.get_mut(index).ok_or(Error::InvalidEvent)?;
+            let open = self.tabs.get_mut(index).ok_or_else(|| {
+                gitvane_core::live_jobs::connection_failure(
+                    shared_errors::RemoteConnectError::InvalidEvent,
+                )
+            })?;
             open.body = TabBody::Repository { path, content: TabContent::Deferred };
         }
         self.tab_changed(cx);

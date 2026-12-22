@@ -191,7 +191,7 @@ struct AdminRemovalRecord {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct RemovalIdentity {
+pub(crate) struct RemovalIdentity {
     device: u64,
     inode: u64,
 }
@@ -1718,6 +1718,11 @@ impl Drop for StagedWorktreeRemoval {
 }
 
 impl StagedWorktreeRemoval {
+    #[cfg(unix)]
+    pub(crate) fn checkout(&self) -> PathBuf {
+        self.record.staging.join(STAGED_CHECKOUT_DIRECTORY)
+    }
+
     pub fn delete(self) -> Result<(), Error> {
         let staged = self.record.staging.join(STAGED_CHECKOUT_DIRECTORY);
         remove_recorded_checkout(&self.record, &self.record_path)
@@ -1969,76 +1974,17 @@ fn remove_worktree_internal(
             recovery,
         });
     }
-    let checkout_parent = checkout
-        .parent()
-        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
-    let common = repo
-        .commondir()
-        .canonicalize()
-        .map_err(|error| repository_directory_error(repo.commondir(), error))?;
-    let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
-    let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
-    let canonical_parent = checkout_parent.canonicalize().map_err(remove_error)?;
-    let inside_repository = common.file_name() == Some(std::ffi::OsStr::new(GITLINK_FILE))
-        && common.parent().is_some_and(|main| canonical_parent.starts_with(main))
-        && removal_identity(&canonical_parent, REMOVE_OPERATION)?.device
-            == removal_identity(&common, REMOVE_OPERATION)?.device;
-    let staging = if inside_repository || checkout_parent.parent() == Some(agent_root.as_path()) {
-        common.join(&name)
-    } else {
-        checkout_parent.join(&name)
-    };
-    let staged = staging.join(STAGED_CHECKOUT_DIRECTORY);
-    let staged_admin = common.join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?);
-    let setup = RemovalProvenance {
-        repository_identity: common.clone(),
-        original_checkout: checkout.to_path_buf(),
-        admin: admin.clone(),
-        staging_directory: staging.clone(),
-        token: name.clone(),
-        setup_pending: true,
-        quarantine: None,
-    };
-    let record_path = write_removal_record(
+    let removal = move_to_removal_staging(
         &repo,
-        std::ffi::OsStr::new(&name),
-        &setup,
-        MAX_REMOVAL_PROVENANCE_BYTES,
+        checkout,
+        checkout,
+        &admin,
+        removal_identity(&admin, REMOVE_OPERATION)?,
     )?;
-    if let Err(error) = std::fs::create_dir(&staging) {
-        remove_removal_record(&record_path, REMOVE_OPERATION)?;
-        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
-    }
-    let in_progress = std::fs::File::open(&staging).map_err(remove_error)?;
-    in_progress.try_lock().map_err(remove_error)?;
-    #[cfg(unix)]
-    std::fs::File::open(
-        staging
-            .parent()
-            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?,
-    )
-    .and_then(|directory| directory.sync_all())
-    .map_err(remove_error)?;
-    write_staging_provenance_token(&staging, repo.commondir())?;
-    let record = RemovalRecord {
-        version: REMOVAL_RECORD_VERSION,
-        checkout: checkout.to_path_buf(),
-        staging: staging.clone(),
-        admin: admin.clone(),
-        staged_admin: staged_admin.clone(),
-        checkout_identity: removal_identity(checkout, REMOVE_OPERATION)?,
-        staging_identity: removal_identity(&staging, REMOVE_OPERATION)?,
-        admin_identity: removal_identity(&admin, REMOVE_OPERATION)?,
-        provenance_file: true,
-        quarantine: None,
-    };
-    replace_removal_record(&record_path, &record)?;
-    let staging_dir = staging;
-    if let Err(error) = std::fs::rename(checkout, &staged) {
-        remove_staged_directory(&staging_dir).map_err(remove_error)?;
-        remove_removal_record(&record_path, REMOVE_OPERATION)?;
-        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
-    }
+    let staging_dir = removal.record.staging.clone();
+    let staged = staging_dir.join(STAGED_CHECKOUT_DIRECTORY);
+    let staged_admin = removal.record.staged_admin.clone();
+    let record_path = removal.record_path.clone();
 
     if let Err(error) = std::fs::rename(&admin, &staged_admin) {
         let original = worktree_err(REMOVE_OPERATION, &error.to_string());
@@ -2098,10 +2044,87 @@ fn remove_worktree_internal(
     Ok(RemovedWorktree {
         state,
         lease,
-        staged: Some(StagedWorktreeRemoval { record, record_path, common, in_progress }),
+        staged: Some(removal),
         #[cfg(unix)]
         recovery,
     })
+}
+
+pub(crate) fn move_to_removal_staging(
+    repo: &Repository,
+    checkout: &Path,
+    source: &Path,
+    admin: &Path,
+    admin_identity: RemovalIdentity,
+) -> Result<StagedWorktreeRemoval, Error> {
+    let checkout_parent = checkout
+        .parent()
+        .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?;
+    let common = repo
+        .commondir()
+        .canonicalize()
+        .map_err(|error| repository_directory_error(repo.commondir(), error))?;
+    let agent_root = common.join(crate::agent_worktrees::AGENT_WORKTREE_DIRECTORY);
+    let name = removal_random_name(REMOVAL_STAGING_PREFIX)?;
+    let canonical_parent = checkout_parent.canonicalize().map_err(remove_error)?;
+    let inside_repository = common.file_name() == Some(std::ffi::OsStr::new(GITLINK_FILE))
+        && common.parent().is_some_and(|main| canonical_parent.starts_with(main))
+        && removal_identity(&canonical_parent, REMOVE_OPERATION)?.device
+            == removal_identity(&common, REMOVE_OPERATION)?.device;
+    let staging = if inside_repository || checkout_parent.parent() == Some(agent_root.as_path()) {
+        common.join(&name)
+    } else {
+        checkout_parent.join(&name)
+    };
+    let setup = RemovalProvenance {
+        repository_identity: common.clone(),
+        original_checkout: checkout.to_path_buf(),
+        admin: admin.to_path_buf(),
+        staging_directory: staging.clone(),
+        token: name.clone(),
+        setup_pending: true,
+        quarantine: None,
+    };
+    let record_path = write_removal_record(
+        repo,
+        std::ffi::OsStr::new(&name),
+        &setup,
+        MAX_REMOVAL_PROVENANCE_BYTES,
+    )?;
+    if let Err(error) = std::fs::create_dir(&staging) {
+        remove_removal_record(&record_path, REMOVE_OPERATION)?;
+        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
+    }
+    let in_progress = std::fs::File::open(&staging).map_err(remove_error)?;
+    in_progress.try_lock().map_err(remove_error)?;
+    #[cfg(unix)]
+    std::fs::File::open(
+        staging
+            .parent()
+            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_HAS_NO_PARENT))?,
+    )
+    .and_then(|directory| directory.sync_all())
+    .map_err(remove_error)?;
+    write_staging_provenance_token(&staging, repo.commondir())?;
+    let record = RemovalRecord {
+        version: REMOVAL_RECORD_VERSION,
+        checkout: checkout.to_path_buf(),
+        staging: staging.clone(),
+        admin: admin.to_path_buf(),
+        staged_admin: common.join(removal_random_name(REMOVAL_ADMIN_STAGING_PREFIX)?),
+        checkout_identity: removal_identity(source, REMOVE_OPERATION)?,
+        staging_identity: removal_identity(&staging, REMOVE_OPERATION)?,
+        admin_identity,
+        provenance_file: true,
+        quarantine: None,
+    };
+    replace_removal_record(&record_path, &record)?;
+    if let Err(error) = std::fs::rename(source, staging.join(STAGED_CHECKOUT_DIRECTORY)) {
+        remove_staged_directory(&staging).map_err(remove_error)?;
+        remove_removal_record(&record_path, REMOVE_OPERATION)?;
+        return Err(worktree_err(REMOVE_OPERATION, &error.to_string()));
+    }
+    Ok(StagedWorktreeRemoval { record, record_path, common, in_progress })
 }
 
 fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
@@ -2226,7 +2249,10 @@ fn remove_directory_tree(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn removal_identity(path: &Path, operation: &'static str) -> Result<RemovalIdentity, Error> {
+pub(crate) fn removal_identity(
+    path: &Path,
+    operation: &'static str,
+) -> Result<RemovalIdentity, Error> {
     use std::os::unix::fs::MetadataExt;
 
     let metadata = std::fs::symlink_metadata(path)
@@ -2238,7 +2264,10 @@ fn removal_identity(path: &Path, operation: &'static str) -> Result<RemovalIdent
 }
 
 #[cfg(not(unix))]
-fn removal_identity(_path: &Path, operation: &'static str) -> Result<RemovalIdentity, Error> {
+pub(crate) fn removal_identity(
+    _path: &Path,
+    operation: &'static str,
+) -> Result<RemovalIdentity, Error> {
     Err(invalid_worktree(operation, INVALID_REMOVAL_STAGING_DIRECTORY))
 }
 

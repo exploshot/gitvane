@@ -4,9 +4,11 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use super::team_document_peers::fresh_team_document_peer;
+use super::team_spaces::stage_link_retirement;
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
-    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
+    TEAM_DOCUMENT_CONTESTS, TEAM_PEER_ADDRESSES, TEAM_REPOSITORY_CREATIONS, TEAM_TRUSTED_DEVICES,
+    WriteSet,
 };
 use crate::error::store_failure;
 use crate::secure_fs::{create_private_directory, create_private_file};
@@ -15,6 +17,7 @@ use crate::sql::worker::SqlStore;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
+const RETIRED_REPOSITORY_SEPARATOR: char = '@';
 const DOCUMENT_COPY_DIRECTORY: &str = "team-document-copies";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,27 +263,58 @@ pub fn rebind_team_documents(
     identifier(to)?;
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let mut moved = ReboundTeamDocuments::default();
-        for (binding, owner) in snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())? {
-            if owner.value != from {
-                continue;
-            }
-            writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &to.to_owned())?;
-            let contested = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some();
-            let list = if contested { &mut moved.contested } else { &mut moved.documents };
-            list.extend(binding.texts()?);
-        }
-        for (trusted, record) in
-            snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(from))?
-        {
-            writes.delete_if(&TEAM_TRUSTED_DEVICES, &trusted, record.version)?;
-            writes.put(
-                &TEAM_TRUSTED_DEVICES,
-                &trusted_key(to, &trusted_device_of(&trusted)?),
-                &(),
-            )?;
-        }
+        let moved = stage_rebind(snapshot, &mut writes, from, to)?;
         Ok((writes, moved))
+    })
+}
+
+fn stage_rebind(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    from: &str,
+    to: &str,
+) -> Result<ReboundTeamDocuments> {
+    let mut moved = ReboundTeamDocuments::default();
+    for (binding, owner) in snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())? {
+        if owner.value != from {
+            continue;
+        }
+        writes.put_if(&TEAM_DOCUMENT_BINDINGS, &binding, owner.version, &to.to_owned())?;
+        let contested = snapshot.get(&TEAM_DOCUMENT_CONTESTS, &binding)?.is_some();
+        let list = if contested { &mut moved.contested } else { &mut moved.documents };
+        list.extend(binding.texts()?);
+    }
+    for (trusted, record) in
+        snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(from))?
+    {
+        writes.delete_if(&TEAM_TRUSTED_DEVICES, &trusted, record.version)?;
+        writes.put(&TEAM_TRUSTED_DEVICES, &trusted_key(to, &trusted_device_of(&trusted)?), &())?;
+    }
+    Ok(moved)
+}
+
+pub fn recognise_team_repository(
+    store: &SqlStore,
+    repository: &str,
+    created_ns: u64,
+) -> Result<()> {
+    identifier(repository)?;
+    let key = RecordKey::new().text(repository);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let known = snapshot.get(&TEAM_REPOSITORY_CREATIONS, &key)?;
+        let version = match known {
+            Some(known) if known.value == created_ns => return Ok((writes, ())),
+            Some(known) => {
+                let retired = format!("{repository}{RETIRED_REPOSITORY_SEPARATOR}{}", known.value);
+                stage_rebind(snapshot, &mut writes, repository, &retired)?;
+                stage_link_retirement(snapshot, &mut writes, repository, &retired)?;
+                known.version
+            }
+            None => RecordVersion::ABSENT,
+        };
+        writes.put_if(&TEAM_REPOSITORY_CREATIONS, &key, version, &created_ns)?;
+        Ok((writes, ()))
     })
 }
 

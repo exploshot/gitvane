@@ -27,9 +27,8 @@ use url::Url;
 use crate::blocking::run_blocking;
 use crate::multiplan::analyse_multiplan;
 use crate::multiplan_imports::refresh_provider_facts;
-use crate::repository_scope::repository_identity_from_directory;
 use crate::space_replica::{OpenSpace, document_identity};
-use crate::team_identity::local_device;
+use crate::team_identity::{RepositoryMark, local_device, recognise};
 
 const OPERATION: &str = "space_programmes";
 const SHARED_PROGRAMME_PREFIX: &str = "shared:";
@@ -201,22 +200,27 @@ async fn linked_root(
     let Some(record) = store.find_repository(id).await? else {
         return Ok(None);
     };
-    repository_root(&record, roots).await
+    repository_root(store, &record, roots).await
 }
 
 pub(crate) async fn repository_root(
+    store: &SqlStore,
     record: &RepositoryRecord,
     roots: &BTreeMap<String, String>,
 ) -> Result<Option<String>> {
     let directory = PathBuf::from(record.canonical_git_dir.as_str());
-    let identity = run_blocking(OPERATION, move || {
+    let mark = run_blocking(OPERATION, move || {
         if git_engine::git_directory_unavailable_reason(&directory).is_some() {
             return Err(Error::RepositoryPathUnavailable { path: directory });
         }
-        repository_identity_from_directory(&directory)
+        RepositoryMark::of(&directory)
     })
     .await?;
-    Ok(roots.get(identity.as_str()).cloned())
+    let repository = recognise(store, mark)?;
+    if store::get_space_link(store, &repository)?.is_none() {
+        return Ok(None);
+    }
+    Ok(roots.get(&repository).cloned())
 }
 
 struct LinkedRepositories {

@@ -77,7 +77,7 @@ async fn shared_checkouts(
     let mut shared = Vec::new();
     let mut remotes = Vec::new();
     for repository in store.list_repositories().await? {
-        match repository_root(&repository, roots).await {
+        match repository_root(store, &repository, roots).await {
             Ok(Some(root)) => {
                 remotes.extend(linked_remote(store, &repository).await?);
                 shared.push((repository, root));

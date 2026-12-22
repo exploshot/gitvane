@@ -3,7 +3,7 @@ use shared_types::SpaceRole;
 use store::{
     SpaceKey, SpaceLogPage, SpaceRejection, SqlStore, StoredSpace, StoredSpaceAdminWork,
     StoredSpaceChange, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind,
-    StoredSpaceEntryState,
+    StoredSpaceEntryState, StoredSpaceLink,
 };
 use tempfile::TempDir;
 
@@ -190,4 +190,28 @@ fn a_team_change_against_a_moved_log_head_is_refused() {
     let reason = TeamDocumentRejection::ChangeLogMoved;
     assert!(matches!(raced, Err(Error::TeamDocument { reason: moved }) if moved == reason));
     assert_eq!(store::read_team_log(&store, DOCUMENT).expect("log").changes.len(), 2);
+}
+
+#[test]
+fn a_repository_cloned_onto_a_reused_directory_number_inherits_no_team_trust() {
+    const REPOSITORY: &str = "directory:1:2";
+    const RETIRED: &str = "directory:1:2@10";
+    let device = "d".repeat(64);
+    let (_directory, store) = opened();
+    let link = StoredSpaceLink { root: "a".repeat(40), space: SPACE };
+    store::trust_device(&store, REPOSITORY, &device).expect("trusted");
+    store::link_space_repository(&store, REPOSITORY, &link, None).expect("linked");
+    let trusted = |repository| store::list_trusted_devices(&store, repository).expect("trusted");
+    let linked = |repository| store::get_space_link(&store, repository).expect("link");
+    for created_ns in [10, 10] {
+        store::recognise_team_repository(&store, REPOSITORY, created_ns).expect("recognised");
+        assert_eq!(trusted(REPOSITORY), [device.clone()]);
+        assert_eq!(linked(REPOSITORY), Some(link.clone()));
+    }
+
+    store::recognise_team_repository(&store, REPOSITORY, 11).expect("another repository");
+    assert!(trusted(REPOSITORY).is_empty());
+    assert_eq!(linked(REPOSITORY), None);
+    assert_eq!(trusted(RETIRED), [device.clone()]);
+    assert_eq!(linked(RETIRED), Some(link));
 }

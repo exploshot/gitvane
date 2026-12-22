@@ -40,6 +40,7 @@ const EXCLUDE_FILE: &str = "info/exclude";
 const IGNORED_PATTERN: &[u8] = b"*.secret\n";
 const IGNORED_FILE: &str = "token.secret";
 const IGNORED_BYTES: &[u8] = b"ignored";
+const VANISHED_QUARANTINE: &str = "gitvane-staged-prune-0123456789abcdef0123456789abcdef";
 const SNAPSHOT_DIRECTORY: &str = "gitvane-merge-cleanup-Ab12Cd";
 const ADMIN_COPY: &str = "admin";
 const ADMIN_DIRECTORY: &str = "worktrees";
@@ -249,7 +250,8 @@ struct VanishedQuarantine {
 }
 
 fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
-    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind, SnapshotRemovalPhase};
+    use git_engine::staged_directory_removal::{SnapshotEntry, SnapshotKind};
+    use std::os::unix::fs::MetadataExt;
 
     let checkout = fixture.temp.path().join(VANISHED_CHECKOUT);
     std::fs::create_dir(&checkout).unwrap();
@@ -274,17 +276,15 @@ fn vanished_quarantine(fixture: &common::Fixture) -> VanishedQuarantine {
         entry.record(&recovery).unwrap();
     }
     let journal = git_engine::merge_cleanup_journal_path(&staging).unwrap();
-    let mut quarantine = None;
-    let interrupted =
-        git_engine::remove_merge_cleanup_snapshot_with(&recovery, None, &entries, |phase, path| {
-            if matches!(phase, SnapshotRemovalPhase::Recorded) {
-                quarantine = Some(path.to_path_buf());
-                return Err(std::io::ErrorKind::Interrupted.into());
-            }
-            Ok(())
-        });
-    assert!(interrupted.is_err());
-    std::fs::remove_dir(quarantine.unwrap()).unwrap();
+    let staged = std::fs::metadata(&recovery).unwrap();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+    record["snapshot"] = serde_json::to_value(&entries).unwrap();
+    record["quarantine"] = serde_json::json!({
+        "path": staging.join(VANISHED_QUARANTINE),
+        "staged": (staged.dev(), staged.ino()),
+        "quarantine": (staged.dev(), u64::MAX),
+    });
+    std::fs::write(&journal, serde_json::to_vec(&record).unwrap()).unwrap();
     std::fs::write(recovery.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
     std::fs::write(staging.join(FINDER_METADATA), REWRITTEN_FINDER_BYTES).unwrap();
     assert!(journal.is_file());

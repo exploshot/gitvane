@@ -1533,13 +1533,13 @@ impl PreviewService {
                 Err(error) => Err(error),
             };
             let service = self.clone();
-            run_blocking(PREVIEW_PAIR_STOP_OPERATION, move || {
+            let stopped = run_blocking(PREVIEW_PAIR_STOP_OPERATION, move || {
                 started.into_iter().try_for_each(|(identity, generation)| {
                     service.stop(identity, generation).map(|_| ())
                 })
             })
-            .await?;
-            return refusal;
+            .await;
+            return finish_cleanup(refusal, stopped);
         }
         Ok(PreviewPairStart::Started(sessions))
     }

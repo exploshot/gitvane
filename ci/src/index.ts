@@ -560,6 +560,7 @@ export class Ci {
     const packaged = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES, ...(crossTarget === undefined ? [] : DAEMON_CROSS_PACKAGES)])
+      .withExec(['test', '-f', MUSL_COMPILER_ALLOCATOR])
       .withEnvVariable('LD_PRELOAD', MUSL_COMPILER_ALLOCATOR)
     let container = this.withMuslCFlags(this.withInstalledToolchain(packaged, source), target)
       .withEnvVariable('OPENSSL_STATIC', '1')

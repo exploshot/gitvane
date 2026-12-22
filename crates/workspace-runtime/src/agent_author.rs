@@ -585,28 +585,15 @@ pub async fn publish_author_artifact(
             return Err(unavailable());
         }
     };
-    let current = match GitAuthor.open(repo_path, &id)? {
-        OpenLocalPullRequestOutcome::Found(value) => value,
-        OpenLocalPullRequestOutcome::Missing => {
+    let current = match published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
+        Ok(current) => current,
+        Err(reason) => {
             if published_now {
                 return reconcile_published_ref(repo_path, &id, &result, store).await;
             }
-            return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Missing });
-        }
-        OpenLocalPullRequestOutcome::Refused(_) => {
-            if published_now {
-                return reconcile_published_ref(repo_path, &id, &result, store).await;
-            }
-            return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
+            return Ok(AuthorPublishOutcome::Refused { reason });
         }
     };
-    let changed = current.revision_oid != result.revision_oid;
-    if changed {
-        if published_now {
-            return reconcile_published_ref(repo_path, &id, &result, store).await;
-        }
-        return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
-    }
     let record = local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &current);
     match project_author_record(store, record.clone()).await {
         Ok(true) => {}
@@ -617,33 +604,15 @@ pub async fn publish_author_artifact(
             return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
         }
         Err(error) => {
-            match GitAuthor.open(repo_path, &id)? {
-                OpenLocalPullRequestOutcome::Found(observed)
-                    if observed.revision_oid == result.revision_oid => {}
-                OpenLocalPullRequestOutcome::Found(_) => {
-                    if published_now {
-                        return reconcile_published_ref(repo_path, &id, &result, store).await;
-                    }
-                    return Ok(AuthorPublishOutcome::Refused {
-                        reason: AuthorPublishRefusal::Changed,
-                    });
+            if let Err(reason) = published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
+                if published_now {
+                    return if reason == AuthorPublishRefusal::Changed {
+                        reconcile_published_ref(repo_path, &id, &result, store).await
+                    } else {
+                        Ok(publication_pending(repo_path, &result, error))
+                    };
                 }
-                OpenLocalPullRequestOutcome::Missing => {
-                    if published_now {
-                        return Ok(publication_pending(repo_path, &result, error));
-                    }
-                    return Ok(AuthorPublishOutcome::Refused {
-                        reason: AuthorPublishRefusal::Missing,
-                    });
-                }
-                OpenLocalPullRequestOutcome::Refused(_) => {
-                    if published_now {
-                        return Ok(publication_pending(repo_path, &result, error));
-                    }
-                    return Ok(AuthorPublishOutcome::Refused {
-                        reason: AuthorPublishRefusal::Corrupt,
-                    });
-                }
+                return Ok(AuthorPublishOutcome::Refused { reason });
             }
             return Ok(AuthorPublishOutcome::ProjectionPending {
                 record,
@@ -651,28 +620,29 @@ pub async fn publish_author_artifact(
             });
         }
     }
-    let observed = match GitAuthor.open(repo_path, &id)? {
-        OpenLocalPullRequestOutcome::Found(value) => value,
-        OpenLocalPullRequestOutcome::Missing => {
-            if published_now {
-                return reconcile_published_ref(repo_path, &id, &result, store).await;
-            }
-            return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Missing });
-        }
-        OpenLocalPullRequestOutcome::Refused(_) => {
-            if published_now {
-                return reconcile_published_ref(repo_path, &id, &result, store).await;
-            }
-            return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
-        }
-    };
-    if observed.revision_oid != result.revision_oid {
+    if let Err(reason) = published_ref_status(GitAuthor.open(repo_path, &id)?, &result) {
         if published_now {
             return reconcile_published_ref(repo_path, &id, &result, store).await;
         }
-        return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
+        return Ok(AuthorPublishOutcome::Refused { reason });
     }
     Ok(AuthorPublishOutcome::Published { record })
+}
+
+fn published_ref_status(
+    observed: OpenLocalPullRequestOutcome,
+    expected: &LocalPullRequest,
+) -> std::result::Result<LocalPullRequest, AuthorPublishRefusal> {
+    match observed {
+        OpenLocalPullRequestOutcome::Found(value)
+            if value.revision_oid == expected.revision_oid =>
+        {
+            Ok(value)
+        }
+        OpenLocalPullRequestOutcome::Found(_) => Err(AuthorPublishRefusal::Changed),
+        OpenLocalPullRequestOutcome::Missing => Err(AuthorPublishRefusal::Missing),
+        OpenLocalPullRequestOutcome::Refused(_) => Err(AuthorPublishRefusal::Corrupt),
+    }
 }
 
 fn publication_pending(

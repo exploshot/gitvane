@@ -2034,57 +2034,7 @@ where
     result
 }
 
-pub async fn list_assigned_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    project_key: String,
-    offset: u32,
-    admitted: F,
-) -> Result<TrackerIssueListOutcome, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error>,
-{
-    list_issues_admitted(
-        service,
-        repo_path,
-        connection_id,
-        project_key,
-        offset,
-        TrackerIssueQuery::Assigned,
-        admitted,
-    )
-    .await
-}
-
-pub async fn list_open_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    project_key: String,
-    offset: u32,
-    admitted: F,
-) -> Result<TrackerIssueListOutcome, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error>,
-{
-    list_issues_admitted(
-        service,
-        repo_path,
-        connection_id,
-        project_key,
-        offset,
-        TrackerIssueQuery::Open,
-        admitted,
-    )
-    .await
-}
-
-async fn list_issues_admitted<F, Fut, E>(
+pub async fn list_issues_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
     connection_id: String,

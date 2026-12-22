@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use gitvane_core::issue_previews;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, asset_admitted, connect_impl, disconnect_impl,
-    list_assigned_admitted, list_connections_impl, list_open_admitted, preview_admitted,
-    preview_request_admitted, put_binding_admitted,
+    list_connections_impl, list_issues_admitted, preview_admitted, preview_request_admitted,
+    put_binding_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
@@ -36,7 +36,7 @@ use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::credential_store::Keychain;
 use providers::issue_tracker::{
-    TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerTrustRoots,
+    TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerIssueQuery, TrackerTrustRoots,
     ValidatedTrackerConnection, credential_fingerprint,
 };
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
@@ -839,24 +839,26 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         }
         other => return Err(format!("unexpected preview: {other:?}").into()),
     };
-    let assigned = list_assigned_admitted(
+    let assigned = list_issues_admitted(
         &service,
         path.clone(),
         connection.connection_id.clone(),
         "NGG".to_owned(),
         0,
+        TrackerIssueQuery::Assigned,
         admitted_bindings,
     )
     .await?;
     assert!(
         matches!(assigned, TrackerIssueListOutcome::Fresh { issues, .. } if !issues.is_empty() && issues.len() == 1)
     );
-    let open = list_open_admitted(
+    let open = list_issues_admitted(
         &service,
         path.clone(),
         connection.connection_id.clone(),
         "NGG".to_owned(),
         0,
+        TrackerIssueQuery::Open,
         admitted_bindings,
     )
     .await?;

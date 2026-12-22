@@ -385,6 +385,7 @@ pub async fn run_flow_check_suite_contained(
     checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
     guest: Option<&dyn LocalCheckGuest>,
     progress: &dyn FlowProgress,
+    gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     run_local_check_suite_contained_inner(
         repo_path,
@@ -393,28 +394,7 @@ pub async fn run_flow_check_suite_contained(
         checks,
         guest,
         Some(progress),
-        None,
-    )
-    .await
-}
-
-pub async fn run_flow_check_suite_contained_with_gate(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
-    guest: Option<&dyn LocalCheckGuest>,
-    progress: &dyn FlowProgress,
-    gate: &dyn LocalCheckMutationGate,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_check_suite_contained_inner(
-        repo_path,
-        pr_id,
-        head_oid,
-        checks,
-        guest,
-        Some(progress),
-        Some(gate),
+        gate,
     )
     .await
 }
@@ -1391,12 +1371,20 @@ fn relative_dependency_link(root: &Path, source: &Path, destination: &Path) -> R
 }
 
 fn validate_dependency_directory(source: &Path, budget: &mut CopyBudget) -> Result<(), ()> {
+    walk_dependency_directory(source, None, budget)
+}
+
+fn walk_dependency_directory(
+    source: &Path,
+    destination: Option<&Path>,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
     let metadata = fs::symlink_metadata(source).map_err(|_| ())?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() || !source.is_absolute() {
         return Err(());
     }
     let root = source.canonicalize().map_err(|_| ())?;
-    validate_dependency_entry(&root, Path::new(""), budget, &mut BTreeSet::new(), 0)
+    walk_dependency_entry(&root, Path::new(""), destination, budget, &mut BTreeSet::new(), 0)
 }
 
 fn admit_dependency_entry(
@@ -1415,40 +1403,6 @@ fn admit_dependency_entry(
     }
     let metadata = fs::metadata(&source).map_err(|_| ())?;
     Ok((source, metadata))
-}
-
-fn validate_dependency_entry(
-    root: &Path,
-    relative: &Path,
-    budget: &mut CopyBudget,
-    ancestors: &mut BTreeSet<PathBuf>,
-    depth: usize,
-) -> Result<(), ()> {
-    let (source, metadata) = admit_dependency_entry(root, relative, budget, depth)?;
-    if metadata.is_dir() {
-        if !ancestors.insert(source.clone()) {
-            return Err(());
-        }
-        for entry in fs::read_dir(&source).map_err(|_| ())? {
-            let entry = entry.map_err(|_| ())?;
-            validate_dependency_entry(
-                root,
-                &relative.join(entry.file_name()),
-                budget,
-                ancestors,
-                depth + 1,
-            )?;
-        }
-        ancestors.remove(&source);
-    } else if metadata.is_file() {
-        budget.bytes = budget.bytes.checked_add(metadata.len()).ok_or(())?;
-        if budget.bytes > MAX_DEPENDENCY_COPY_BYTES {
-            return Err(());
-        }
-    } else {
-        return Err(());
-    }
-    Ok(())
 }
 
 fn prepare_npm_destination(root: &Path, target: &Path) -> Result<PathBuf, ()> {
@@ -1596,7 +1550,7 @@ fn copy_dependency_file(
 ) -> Result<(), ()> {
     let root = source.parent().ok_or(())?.canonicalize().map_err(|_| ())?;
     let relative = Path::new(source.file_name().ok_or(())?);
-    copy_dependency_entry(&root, relative, destination, budget, &mut BTreeSet::new(), 0)
+    walk_dependency_entry(&root, relative, Some(destination), budget, &mut BTreeSet::new(), 0)
 }
 
 fn copy_dependency_directory(
@@ -1604,19 +1558,13 @@ fn copy_dependency_directory(
     destination: &Path,
     budget: &mut CopyBudget,
 ) -> Result<(), ()> {
-    let metadata = fs::symlink_metadata(source).map_err(|_| ())?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() || !source.is_absolute() {
-        return Err(());
-    }
-    let root = source.canonicalize().map_err(|_| ())?;
-    let mut ancestors = BTreeSet::new();
-    copy_dependency_entry(&root, Path::new(""), destination, budget, &mut ancestors, 0)
+    walk_dependency_directory(source, Some(destination), budget)
 }
 
-fn copy_dependency_entry(
+fn walk_dependency_entry(
     root: &Path,
     relative: &Path,
-    destination: &Path,
+    destination: Option<&Path>,
     budget: &mut CopyBudget,
     ancestors: &mut BTreeSet<PathBuf>,
     depth: usize,
@@ -1626,13 +1574,16 @@ fn copy_dependency_entry(
         if !ancestors.insert(source.clone()) {
             return Err(());
         }
-        fs::create_dir(destination).map_err(|_| ())?;
+        if let Some(destination) = destination {
+            fs::create_dir(destination).map_err(|_| ())?;
+        }
         for entry in fs::read_dir(&source).map_err(|_| ())? {
             let entry = entry.map_err(|_| ())?;
-            copy_dependency_entry(
+            let target = destination.map(|destination| destination.join(entry.file_name()));
+            walk_dependency_entry(
                 root,
                 &relative.join(entry.file_name()),
-                &destination.join(entry.file_name()),
+                target.as_deref(),
                 budget,
                 ancestors,
                 depth + 1,
@@ -1640,6 +1591,13 @@ fn copy_dependency_entry(
         }
         ancestors.remove(&source);
     } else if metadata.is_file() {
+        let Some(destination) = destination else {
+            budget.bytes = budget.bytes.checked_add(metadata.len()).ok_or(())?;
+            if budget.bytes > MAX_DEPENDENCY_COPY_BYTES {
+                return Err(());
+            }
+            return Ok(());
+        };
         let remaining = MAX_DEPENDENCY_COPY_BYTES.checked_sub(budget.bytes).ok_or(())?;
         if metadata.len() > remaining {
             return Err(());

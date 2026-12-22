@@ -1316,6 +1316,15 @@ async fn find_cached_account_and_repository(
     Ok((account, repository))
 }
 
+fn review_tab_ambiguous_link(remote_id: &str) -> Error {
+    Error::RecordNotFound {
+        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+        detail: format!(
+            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: remote_id {remote_id}"
+        ),
+    }
+}
+
 pub async fn resolve_review_tab_repository_impl(
     store: &store::SqlStore,
     identity: &crate::review_drafts::ConnectedAccountIdentity,
@@ -1498,13 +1507,7 @@ pub async fn resolve_review_tab_repository_impl(
                     });
                 }
                 _ => {
-                    return Err(Error::RecordNotFound {
-                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                        detail: format!(
-                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                             remote_id {remote_id}"
-                        ),
-                    });
+                    return Err(review_tab_ambiguous_link(remote_id));
                 }
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
@@ -1532,25 +1535,13 @@ pub async fn resolve_review_tab_repository_impl(
                                 detail: REVIEW_TAB_DANGLING_LINK.to_string(),
                             })?;
                         if !linked.canonical_git_dir.as_str().eq_ignore_ascii_case(&git_dir) {
-                            return Err(Error::RecordNotFound {
-                                table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                                detail: format!(
-                                    "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                                     remote_id {remote_id}"
-                                ),
-                            });
+                            return Err(review_tab_ambiguous_link(remote_id));
                         }
                     }
                     link
                 }
                 _ => {
-                    return Err(Error::RecordNotFound {
-                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                        detail: format!(
-                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                             remote_id {remote_id}"
-                        ),
-                    });
+                    return Err(review_tab_ambiguous_link(remote_id));
                 }
             };
             (link, recoveries)

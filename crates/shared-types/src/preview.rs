@@ -96,6 +96,7 @@ const INVALID_COMMAND_TEXT: &str = "preview command is invalid";
 const INVALID_PORT_TEXT: &str = "preview port is invalid";
 const INVALID_ROUTE_TEXT: &str = "preview route is invalid";
 const INVALID_REQUIREMENT_TEXT: &str = "preview requirement is invalid";
+const INVALID_EGRESS_HOST_TEXT: &str = "preview egress host is invalid";
 const UNAUTHORIZED_TEXT: &str = "preview proposal is not authorized";
 const STALE_REVISION_TEXT: &str = "preview revision is stale";
 const INVALID_TRANSITION_TEXT: &str = "preview session transition is invalid";
@@ -118,6 +119,7 @@ impl std::fmt::Display for PreviewRejection {
             Self::InvalidPort => INVALID_PORT_TEXT,
             Self::InvalidRoute => INVALID_ROUTE_TEXT,
             Self::InvalidRequirement => INVALID_REQUIREMENT_TEXT,
+            Self::InvalidEgressHost => INVALID_EGRESS_HOST_TEXT,
             Self::Unauthorized => UNAUTHORIZED_TEXT,
             Self::StaleRevision => STALE_REVISION_TEXT,
             Self::InvalidTransition => INVALID_TRANSITION_TEXT,

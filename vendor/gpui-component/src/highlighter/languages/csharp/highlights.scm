@@ -84,7 +84,28 @@
   "init"
   "with"
   "let"
+  "join"
+  "on"
+  "equals"
+  "into"
+  "orderby"
+  "ascending"
+  "descending"
+  "group"
+  "by"
+  "and"
+  "or"
+  "not"
+  "#if"
+  "#elif"
+  "#else"
+  "#endif"
+  "#region"
+  "#endregion"
+  "#nullable"
+  "#pragma"
 ] @keyword
+(interpolation) @embedded
 (predefined_type) @type.builtin
 (class_declaration name: (identifier) @type)
 (struct_declaration name: (identifier) @type)
@@ -96,9 +117,32 @@
 (variable_declaration type: (identifier) @type)
 (parameter type: (identifier) @type)
 (property_declaration type: (identifier) @type)
+(method_declaration returns: (identifier) @type)
+(local_function_statement type: (identifier) @type)
+(delegate_declaration type: (identifier) @type)
+(delegate_declaration name: (identifier) @type)
+(base_list (identifier) @type)
+(type_argument_list (identifier) @type)
+(type_parameter name: (identifier) @type)
+(nullable_type type: (identifier) @type)
+(array_type type: (identifier) @type)
+(cast_expression type: (identifier) @type)
+(typeof_expression type: (identifier) @type)
+(is_expression right: (identifier) @type)
+(as_expression right: (identifier) @type)
+(catch_declaration type: (identifier) @type)
+(foreach_statement type: (identifier) @type)
+(declaration_expression type: (identifier) @type)
+(declaration_pattern type: (identifier) @type)
+(enum_member_declaration name: (identifier) @constant)
+(member_access_expression name: (identifier) @property)
+(member_binding_expression name: (identifier) @property)
 (property_declaration name: (identifier) @property)
 (constructor_declaration name: (identifier) @constructor)
 (method_declaration name: (identifier) @function)
+(local_function_statement name: (identifier) @function)
 (attribute name: (identifier) @attribute)
 (invocation_expression function: (identifier) @function)
+(invocation_expression function: (generic_name (identifier) @function))
 (invocation_expression function: (member_access_expression name: (identifier) @function))
+(invocation_expression function: (member_access_expression name: (generic_name (identifier) @function)))

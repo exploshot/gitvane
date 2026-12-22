@@ -139,13 +139,18 @@ impl RepositoryView {
             spaces.update(cx, |spaces, cx| spaces.load_link(path.to_owned(), cx));
         }
         let reading = self.runtime.provider_accounts();
-        self.spawn_settings_read(
-            copy::JOB_LOADING_ACCOUNTS,
-            copy::ACCOUNTS_LOAD_FAILED,
-            reading,
-            stored(RepositorySettingsModel::set_accounts),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, reading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(loaded) => {
+                    view.settings.set_accounts(loaded.accounts);
+                    for failure in &loaded.unavailable {
+                        view.report_operation_error(copy::ACCOUNTS_LOAD_FAILED, &failure.error, cx);
+                    }
+                }
+                Err(error) => view.report_operation_error(copy::ACCOUNTS_LOAD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
         let Some(backend) = self.integrations_backend(copy::TRACKERS_LOAD_FAILED, cx) else {
             return;
         };

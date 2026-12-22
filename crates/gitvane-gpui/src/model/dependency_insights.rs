@@ -1071,6 +1071,13 @@ fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView>
 const UP_TO_DATE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Quiet, IconName::Check);
 
+const NO_ADVISORIES_STATUS: DependencyStatus = short_status(
+    copy::DEPENDENCY_STATUS_CLEAR,
+    copy::DEPENDENCY_LABEL_CLEAR,
+    BadgeTone::Neutral,
+    IconName::Check,
+);
+
 const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
     copy::DEPENDENCY_STATUS_POLICY_FAILED,
     BadgeTone::Warning,
@@ -1392,6 +1399,8 @@ struct InventoryState {
     base: String,
     head: String,
     selected: Option<TabDetail>,
+    reopening: Option<DependencyIdentity>,
+    selection_refused: bool,
     form: Option<PolicyDraft>,
 }
 
@@ -1543,7 +1552,7 @@ fn node_facts(
             (StatusFacet::Vulnerable, RiskGroup::Vulnerable, VULNERABLE_STATUS)
         }
         DependencyInsightStatus::Clear => {
-            (StatusFacet::UpToDate, RiskGroup::UpToDate, UP_TO_DATE_STATUS)
+            (StatusFacet::Unassessed, RiskGroup::Unassessed, NO_ADVISORIES_STATUS)
         }
         other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
     };
@@ -2129,6 +2138,8 @@ impl DependencyInsightsModel {
         if state.loaded_head != head || !matches!(state.load, InventoryLoad::Ready(_)) {
             state.load = InventoryLoad::Loading;
         }
+        state.reopening =
+            state.selected.take().map(|selected| selected.identity).or(state.reopening.take());
         state.drop_selection();
         state.menu = None;
         state.loaded_head = head.clone();
@@ -2286,6 +2297,18 @@ impl DependencyInsightsModel {
         self.select_package(key)
     }
 
+    pub fn settle_selection(&mut self) -> Option<DependencySelection> {
+        let state = &self.inventory;
+        if state.compare || state.matching || state.selection_refused || state.selected.is_some() {
+            return None;
+        }
+        let reopened = state.reopening.as_ref().and_then(|identity| {
+            state.data()?.nodes.iter().position(|node| node.identity == *identity)
+        });
+        let key = reopened.or_else(|| self.visible_package_key(None))?;
+        self.select_package(key)
+    }
+
     fn select_package(&mut self, key: usize) -> Option<DependencySelection> {
         let data = self.inventory.data()?;
         let node = data.nodes.get(key)?;
@@ -2309,6 +2332,8 @@ impl DependencyInsightsModel {
         let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
         let explore_generation = state.explore.begin(identity.clone());
+        state.reopening = None;
+        state.selection_refused = false;
         state.selected =
             Some(TabDetail { key, identity: identity.clone(), generation, revisions, detail });
         Some(DependencySelection {
@@ -2372,6 +2397,7 @@ impl DependencyInsightsModel {
     pub fn dismiss_selection(&mut self) {
         self.inventory.compare_selected = None;
         self.inventory.drop_selection();
+        self.inventory.selection_refused = true;
     }
 
     fn selected_node(&self) -> Option<(&DependencyNode, &NodeFacts)> {
@@ -2532,6 +2558,7 @@ impl DependencyInsightsModel {
         let matches = self.inventory.selected.as_ref().is_some_and(|s| s.generation == generation);
         if matches {
             self.inventory.selected = None;
+            self.inventory.selection_refused = true;
         }
         matches
     }

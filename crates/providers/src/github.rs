@@ -37,7 +37,6 @@ use crate::transport::{
 };
 use crate::{transport::is_cloud_github_api, wire};
 
-pub(crate) const PAGE_PARAMETER: &str = "page";
 const SORT_PARAMETER: &str = "sort";
 const PUSHED_SORT: &str = "pushed";
 const SEARCH_QUERY_PARAMETER: &str = "q";
@@ -367,11 +366,10 @@ impl GithubAdapter {
         query: &ForgeRepositoryQuery,
     ) -> Result<ForgeRepositoryListing> {
         let mut parameters = page_query();
-        parameters.push((PAGE_PARAMETER, query.page().to_string()));
         let page = match (query.search(), query.owner()) {
             (None, None) => {
                 parameters.push((SORT_PARAMETER, PUSHED_SORT.to_owned()));
-                self.client.page(&["user", "repos"], &parameters, PageCursor::First).await?
+                self.client.numbered_page(&["user", "repos"], &parameters, query.page()).await?
             }
             (search, owner) => {
                 let owner = match owner {
@@ -385,7 +383,7 @@ impl GithubAdapter {
                 parameters
                     .push((SEARCH_QUERY_PARAMETER, format!("{terms}{OWNER_QUALIFIER}{owner}")));
                 self.client
-                    .page(&["search", "repositories"], &parameters, PageCursor::First)
+                    .numbered_page(&["search", "repositories"], &parameters, query.page())
                     .await?
             }
         };

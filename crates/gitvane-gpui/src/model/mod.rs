@@ -87,9 +87,11 @@ mod menu_highlight;
 mod mermaid_class;
 mod mermaid_flowchart;
 mod mermaid_gantt;
+mod mermaid_groups;
 mod mermaid_pie;
 mod mermaid_sequence;
 mod mermaid_state;
+mod mermaid_style;
 mod message_rows;
 mod model_form;
 mod multiplan;
@@ -245,7 +247,7 @@ pub use constellation::{
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
-    ContextMenu, ContextTarget, Inspection, Picker, PrimaryRef, RefView, TipCommit,
+    ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView, TipCommit,
     apply_patch_plan, effect, items, submit,
 };
 pub use conversation::{ConversationComment, conversation_comments};
@@ -259,7 +261,7 @@ pub use dependency_config::{
 };
 pub use dependency_explore::{
     BumpDiffLine, BumpPlanView, ExploreData, ExploreKind, ExploreView, FixView, LocationKind,
-    TreeRowView, UsageGroupView, UsageRowView,
+    TreeRowView, UsageGroupView, UsageRowView, UsagesView,
 };
 pub use dependency_facets::{
     CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
@@ -296,9 +298,9 @@ pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_sources::{ParsedSources, SourceOrigin, SourceRequest};
 pub use diff_syntax::{
-    CAPTURE_KINDS, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind, SyntaxLanguage, TextRun,
-    changed_word_ranges, record_syntax_failure, syntax_emphases, syntax_language,
-    take_syntax_failures, text_emphases, text_runs, word_emphasis,
+    CAPTURE_KINDS, EMBEDDED_CAPTURE, Emphasis, SourceSyntax, SyntaxFailure, SyntaxKind,
+    SyntaxLanguage, TextRun, changed_word_ranges, record_syntax_failure, syntax_emphases,
+    syntax_language, take_syntax_failures, text_emphases, text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
@@ -328,7 +330,7 @@ pub use flow_workspace::{
     step_cards,
 };
 pub use footer::{FooterBranch, FooterHead};
-pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, WizardStep};
+pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, ForgeListing, WizardStep};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,
     row_scroll_offset_px,
@@ -403,7 +405,7 @@ pub use management::{
     branch_busy_blocker, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
-pub use mermaid_class::class_layout;
+pub use mermaid_class::parse_class_diagram;
 pub use mermaid_flowchart::{
     DiagramShape, Flowchart, FlowchartLayout, MermaidError, PlacedEdge, PlacedNode,
 };
@@ -411,6 +413,7 @@ pub use mermaid_gantt::gantt_layout;
 pub use mermaid_pie::pie_layout;
 pub use mermaid_sequence::{DiagramLayout, SequenceDiagram, label_size};
 pub use mermaid_state::parse_state_diagram;
+pub use mermaid_style::NodeStyle;
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use multiplan::{

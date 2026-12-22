@@ -33,6 +33,7 @@ fn summary_row(summary: &DependencyCompareSummary) -> Div {
             [
                 (summary.introduced, copy::DEPENDENCY_SUMMARY_INTRODUCED),
                 (summary.fixed, copy::DEPENDENCY_SUMMARY_FIXED),
+                (summary.incomparable, copy::DEPENDENCY_SUMMARY_INCOMPARABLE),
             ]
             .into_iter()
             .filter(|(count, _)| *count > 0)

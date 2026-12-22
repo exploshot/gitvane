@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
 
-use crate::matcher::{bundle_provenance, identifier_groups, invalid, validate_provenance};
+use crate::matcher::{
+    bundle_provenance, identifier_groups, invalid, names_public_package, validate_provenance,
+    version_known,
+};
 
 const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds its bound";
 pub(crate) type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
@@ -144,8 +147,8 @@ fn extend_findings(
 }
 
 fn comparable(row: &DependencyInsight) -> Result<bool> {
-    if row.identity.source != PackageSource::Registry
-        || row.resolution_state != ResolutionState::Resolved
+    if !names_public_package(row)
+        || !version_known(row)
         || row.provenance.freshness != AdvisoryFreshness::Fresh
         || !matches!(
             row.status,

@@ -117,6 +117,7 @@ pub enum MessageKind {
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
     RemoteWorkerBundleFailed,
+    RemoteWatchStopped,
     CouplingWarning,
     MessageInsightsNotice,
     AmendNotice,
@@ -271,6 +272,16 @@ struct MessageOrigin {
     key: Option<MessageKey>,
     source: &'static str,
     repository: Option<SharedString>,
+}
+
+impl MessageOrigin {
+    fn operation() -> Self {
+        Self { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None }
+    }
+
+    fn keyed(key: MessageKey, repository: Option<SharedString>) -> Self {
+        Self { source: key.kind.source(), key: Some(key), repository }
+    }
 }
 
 type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -595,7 +606,7 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let detail = detail.map(|text| escape_control(&text));
-        self.publish(severity, summary.into(), detail, action, cx);
+        self.publish(MessageOrigin::operation(), severity, summary.into(), detail, action, cx);
     }
 
     pub fn push_lines(
@@ -605,20 +616,26 @@ impl MessageCentre {
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
-        self.publish(severity, summary.into(), lines_detail(lines), None, cx);
+        let detail = lines_detail(lines);
+        self.publish(MessageOrigin::operation(), severity, summary.into(), detail, None, cx);
     }
 
     fn publish(
         &mut self,
+        origin: MessageOrigin,
         severity: MessageSeverity,
         summary: SharedString,
         detail: Option<String>,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(key) = &origin.key
+            && (self.acknowledged.contains(key)
+                || self.entries.iter().any(|message| message.key.as_ref() == Some(key)))
+        {
+            return;
+        }
         let details = detail.clone().map(SharedString::from);
-        let origin =
-            MessageOrigin { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None };
         let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
         let toast = Toast {
             entries: vec![id],
@@ -677,6 +694,19 @@ impl MessageCentre {
         self.push_keyed_severity(key, MessageSeverity::Error, summary, detail, cx);
     }
 
+    pub fn push_keyed_with_action(
+        &mut self,
+        key: MessageKey,
+        summary: impl Into<SharedString>,
+        detail: String,
+        action: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = Some(escape_control(&detail));
+        let origin = MessageOrigin::keyed(key, None);
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
+    }
+
     pub fn push_keyed_severity(
         &mut self,
         key: MessageKey,
@@ -698,7 +728,8 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let detail = detail.map(|text| escape_control(&text));
-        self.publish_keyed(key, severity, repository, summary.into(), detail, cx);
+        let origin = MessageOrigin::keyed(key, repository);
+        self.publish(origin, severity, summary.into(), detail, None, cx);
     }
 
     pub fn push_keyed_lines_in(
@@ -710,33 +741,8 @@ impl MessageCentre {
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
-        self.publish_keyed(key, severity, repository, summary.into(), lines_detail(lines), cx);
-    }
-
-    fn publish_keyed(
-        &mut self,
-        key: MessageKey,
-        severity: MessageSeverity,
-        repository: Option<SharedString>,
-        summary: SharedString,
-        detail: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.acknowledged.contains(&key)
-            || self.entries.iter().any(|message| message.key.as_ref() == Some(&key))
-        {
-            return;
-        }
-        let details = detail.clone().map(SharedString::from);
-        let origin = MessageOrigin { source: key.kind.source(), key: Some(key), repository };
-        let id = self.insert(severity, summary.clone(), detail, origin, None);
-        let toast = Toast {
-            entries: vec![id],
-            details,
-            ..Toast::new(id, severity.toast_kind(), summary, cx)
-        };
-        self.show(toast, cx);
-        cx.notify();
+        let origin = MessageOrigin::keyed(key, repository);
+        self.publish(origin, severity, summary.into(), lines_detail(lines), None, cx);
     }
 
     pub fn dismiss_group_except(&mut self, group: &str, codes: &[&str], cx: &mut Context<Self>) {
@@ -854,12 +860,12 @@ impl MessageCentre {
                     }
                     cx.notify();
                 }
-                None => self.publish_keyed(
-                    key,
+                None => self.publish(
+                    MessageOrigin::keyed(key, Some(repository.clone())),
                     MessageSeverity::Error,
-                    Some(repository.clone()),
                     SharedString::from((*line).to_owned()),
                     Some(detail),
+                    None,
                     cx,
                 ),
             }

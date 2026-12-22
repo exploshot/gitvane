@@ -6,8 +6,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
-    uncommitted_row_selector, working_row_selector,
+    DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR,
+    WORKING_TITLE_SELECTOR, uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -125,6 +125,21 @@ fn selecting_a_linked_worktree_wip_row_lists_its_two_files_and_their_diff() {
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HEADER_SELECTOR);
     mounted.wait_for(DIFF_HUNK_SELECTOR);
+}
+
+#[test]
+fn an_open_file_that_an_agent_restores_never_gives_way_to_another_files_diff() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&linked_row(&fixture));
+    mounted.click(&linked_row(&fixture));
+    mounted.wait_for(&working_row_selector(1));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    fs::write(fixture.linked.join(TRACKED_FILES[0]), "one\n").expect("restored file");
+    mounted.wait_for(DIFF_EMPTY_SELECTOR);
+    assert!(!mounted.present(DIFF_HUNK_SELECTOR));
 }
 
 fn main_row(fixture: &Fixture) -> String {

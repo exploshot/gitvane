@@ -1,19 +1,23 @@
 use std::cell::RefCell;
 use std::path::Path;
 
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use gitvane_core::dependency_local::{
-    RoutedRead, distinct_rows, filter_rows, registry_selectors, require_complete, require_readable,
-    resolve_origin_identity, routed_read, unavailable,
+    RoutedRead, distinct_rows, filter_rows, matched_dependency_tree, registry_selectors,
+    require_complete, require_readable, resolve_identity, routed_read, unavailable,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    DependencyInsight, DependencyInsightSettings, DependencyNode, DependencyOriginOutcome,
-    DependencyRelation, DependencyRevision, Ecosystem, ProjectFileWrite, SyncAdvisoryCorpusRequest,
+    BumpTarget, DependencyInsight, DependencyInsightSettings, DependencyNode,
+    DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUsageQuery,
+    Ecosystem, LockRewriteBlocker, ProjectFileWrite, SyncAdvisoryCorpusRequest,
 };
-use workspace_runtime::dependency_reads::fetch_dependency_origin;
+use workspace_runtime::dependency_reads::{
+    fetch_dependency_bump_plan, fetch_dependency_locations, fetch_dependency_origin,
+    fetch_dependency_paths, fetch_dependency_usages,
+};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -26,6 +30,11 @@ const DEFAULT_REVISION: &str = "HEAD";
 const LIST_COMMAND: &str = "dependency.list";
 const DIFF_COMMAND: &str = "dependency.diff";
 const ORIGIN_COMMAND: &str = "dependency.origin";
+const TREE_COMMAND: &str = "dependency.tree";
+const WHY_COMMAND: &str = "dependency.why";
+const LOCATE_COMMAND: &str = "dependency.locate";
+const USAGES_COMMAND: &str = "dependency.usages";
+const BUMP_COMMAND: &str = "dependency.bump";
 const STATUS_COMMAND: &str = "dependency.corpus.status";
 const SCHEDULED_COMMAND: &str = "dependency.corpus.scheduled";
 const CONFIG_COMMAND: &str = "dependency.config";
@@ -62,6 +71,18 @@ impl From<EcosystemArg> for Ecosystem {
     }
 }
 
+#[derive(Debug, Clone, Args, PartialEq, Eq)]
+pub struct PackageArgs {
+    #[arg(value_parser = crate::parse_text, help = "Dependency name")]
+    name: String,
+    #[arg(long, value_parser = crate::parse_text, help = "Manifest path when the name occurs in several")]
+    manifest: Option<String>,
+    #[arg(long, value_name = "VERSION", value_parser = crate::parse_text, help = "Resolved version when the lockfile holds several")]
+    resolved: Option<String>,
+    #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to read")]
+    rev: String,
+}
+
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum DependencyCommand {
     #[command(about = "List the dependencies of a Git revision")]
@@ -85,13 +106,28 @@ pub enum DependencyCommand {
         head: String,
     },
     #[command(about = "Find the commit that introduced a dependency")]
-    Origin {
-        #[arg(value_parser = crate::parse_text, help = "Dependency name")]
-        name: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Manifest path when the name occurs in several")]
-        manifest: Option<String>,
-        #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to walk back from")]
+    Origin(PackageArgs),
+    #[command(about = "Show the dependency tree of a manifest")]
+    Tree {
+        #[arg(value_parser = crate::parse_text, help = "Manifest path")]
+        manifest: String,
+        #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to read")]
         rev: String,
+    },
+    #[command(about = "Show the dependency paths that pull a package in")]
+    Why(PackageArgs),
+    #[command(about = "Show where the manifest and the lockfile name a package")]
+    Locate(PackageArgs),
+    #[command(about = "List the source lines that use a package")]
+    Usages(PackageArgs),
+    #[command(about = "Preview or apply a manifest update of a direct dependency")]
+    Bump {
+        #[command(flatten)]
+        package: PackageArgs,
+        #[arg(long, value_parser = crate::parse_text, help = "Exact version instead of the latest release")]
+        to: Option<String>,
+        #[arg(long, help = "Write the manifest instead of only previewing")]
+        apply: bool,
     },
     #[command(about = "Preview or write the cooldown, defer and waiver policy as project config")]
     Config {
@@ -188,7 +224,14 @@ type Failures = RefCell<Vec<(String, Failure)>>;
 fn read_revision(operation: &ReadOperation) -> Result<String, Error> {
     match operation {
         ReadOperation::DependencyInventory { revision, .. }
-        | ReadOperation::DependencyOrigin { revision, .. } => Ok(revision.as_str().to_owned()),
+        | ReadOperation::DependencyOrigin { revision, .. }
+        | ReadOperation::DependencyTree { revision, .. }
+        | ReadOperation::DependencyPaths { revision, .. }
+        | ReadOperation::DependencyLocations { revision, .. }
+        | ReadOperation::DependencyBumpPlan { revision, .. } => Ok(revision.as_str().to_owned()),
+        ReadOperation::DependencyUsages {
+            query: DependencyUsageQuery { revision: Some(revision), .. },
+        } => Ok(revision.clone()),
         _ => Err(Error::Validation { reason: UNROUTED_READ.to_owned() }),
     }
 }
@@ -211,6 +254,13 @@ struct Listing {
     dependencies: Vec<DependencyInsight>,
     transitive: Vec<DependencyNode>,
     truncated: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BumpApplied {
+    files_written: usize,
+    lockfile_unchanged: LockRewriteBlocker,
 }
 
 pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, Failure> {
@@ -236,6 +286,28 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             failures.borrow_mut().push((revision, failure));
             error
         })
+    };
+    let resolve = |package: PackageArgs| {
+        let (read, failed, directory, configured) = (&read, &failed, &directory, &configured);
+        async move {
+            let PackageArgs { name, manifest, resolved, rev } = package;
+            let scope = gitvane_core::dependency_local::diff_scope(&rev, None, configured);
+            let routed = routed_read(read, root, &scope, directory, configured)
+                .await
+                .map_err(|error| settled(failed, &rev, error))?;
+            require_complete(routed.incomplete)?;
+            require_readable(&routed.notices)?;
+            let manifest =
+                manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
+            let identity = resolve_identity(
+                routed.head,
+                routed.inventory.nodes,
+                &name,
+                manifest.as_deref(),
+                resolved.as_deref(),
+            )?;
+            Ok::<_, Failure>((identity, DependencyRevision::try_new(rev.clone())?, rev))
+        }
     };
     match command {
         DependencyCommand::List { rev, ecosystem, transitive, outdated, vulnerable } => {
@@ -324,17 +396,8 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             }
             output(DIFF_COMMAND, "diff", &result)
         }
-        DependencyCommand::Origin { name, manifest, rev } => {
-            let scope = gitvane_core::dependency_local::diff_scope(&rev, None, &configured);
-            let routed = routed_read(&read, root, &scope, &directory, &configured)
-                .await
-                .map_err(|error| settled(&failed, &rev, error))?;
-            require_complete(routed.incomplete)?;
-            require_readable(&routed.notices)?;
-            let manifest =
-                manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
-            let identity = resolve_origin_identity(routed.head, &name, manifest.as_deref())?;
-            let revision = DependencyRevision::try_new(rev.clone())?;
+        DependencyCommand::Origin(package) => {
+            let (identity, revision, rev) = resolve(package).await?;
             let outcome = fetch_dependency_origin(&read, revision, identity)
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;
@@ -343,6 +406,64 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             }
             recheck()?;
             output(ORIGIN_COMMAND, "origin", &outcome)
+        }
+        DependencyCommand::Tree { manifest, rev } => {
+            let manifest = target.repository_tree_path_argument(&manifest)?;
+            let tree = matched_dependency_tree(
+                &read,
+                root,
+                &directory,
+                &configured,
+                rev.clone(),
+                manifest,
+            )
+            .await
+            .map_err(|error| settled(&failed, &rev, error))?;
+            recheck()?;
+            output(TREE_COMMAND, "tree", &tree)
+        }
+        DependencyCommand::Why(package) => {
+            let (identity, revision, rev) = resolve(package).await?;
+            let paths = fetch_dependency_paths(&read, revision, identity)
+                .await
+                .map_err(|error| settled(&failed, &rev, error))?;
+            recheck()?;
+            output(WHY_COMMAND, "why", &paths)
+        }
+        DependencyCommand::Locate(package) => {
+            let (identity, revision, rev) = resolve(package).await?;
+            let locations = fetch_dependency_locations(&read, revision, identity)
+                .await
+                .map_err(|error| settled(&failed, &rev, error))?;
+            recheck()?;
+            output(LOCATE_COMMAND, "locate", &locations)
+        }
+        DependencyCommand::Usages(package) => {
+            let (identity, _, rev) = resolve(package).await?;
+            let query =
+                DependencyUsageQuery { revision: Some(rev.clone()), identity, roots: Vec::new() };
+            let usages = fetch_dependency_usages(&read, query)
+                .await
+                .map_err(|error| settled(&failed, &rev, error))?;
+            recheck()?;
+            output(USAGES_COMMAND, "usages", &usages)
+        }
+        DependencyCommand::Bump { package, to, apply } => {
+            let (identity, revision, rev) = resolve(package).await?;
+            let goal = to.map_or(BumpTarget::Latest, BumpTarget::Fixed);
+            let plan = fetch_dependency_bump_plan(&read, revision, identity, goal)
+                .await
+                .map_err(|error| settled(&failed, &rev, error))?;
+            recheck()?;
+            if !apply {
+                return output(BUMP_COMMAND, "preview", &plan);
+            }
+            let lockfile = plan.lockfile;
+            let result = target.mutate(MutationOperation::WriteDependencyBump { plan }).await?;
+            expect_mutation!(result, WriteDependencyBump(files_written), BUMP_COMMAND);
+            recheck()?;
+            let applied = BumpApplied { files_written, lockfile_unchanged: lockfile };
+            output(BUMP_COMMAND, "apply", &applied)
         }
         DependencyCommand::Config { write } => {
             let local = target.local()?;

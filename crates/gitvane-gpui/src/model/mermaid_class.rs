@@ -1,51 +1,62 @@
-use crate::model::Vertex;
+use crate::copy;
 use crate::model::mermaid_flowchart::{
-    MermaidError, PlacedNode, QUOTE, below_limit, body_lines, is_id_char, split_while,
+    DiagramShape, Direction, EdgeSpec, Flowchart, LineStyle, MermaidError, Node, QUOTE,
+    below_limit, body_lines, is_id_char, split_while,
 };
-use crate::model::mermaid_sequence::{
-    DiagramLayout, box_width, checked_label, dashes, text_width, trailing_label, within_budget,
-};
+use crate::model::mermaid_sequence::{checked_label, trailing_label};
 use crate::theme;
 
-const HEADER: &str = "classDiagram";
+const HEADERS: [&str; 2] = ["classDiagram", "classDiagram-v2"];
 const CLASS_KEYWORD: &str = "class";
-const BLOCK_OPEN: &str = "{";
+const NAMESPACE_KEYWORD: &str = "namespace";
+const NOTE_KEYWORD: &str = "note";
+const NOTE_TARGET: &str = "for ";
+const DIRECTION_KEYWORD: &str = "direction";
+const IGNORED_KEYWORDS: [&str; 5] = ["click", "link", "callback", "cssClass", "href"];
+const BLOCK_OPEN: char = '{';
 const BLOCK_CLOSE: &str = "}";
 const MEMBER_SEPARATOR: char = ':';
-const RELATIONS: [&str; 14] = [
-    "<|--", "--|>", "*--", "--*", "o--", "--o", "<--", "-->", "<|..", "..|>", "<..", "..>", "--",
-    "..",
-];
-const RELATION_CHARS: [char; 7] = ['<', '|', '*', 'o', '-', '.', '>'];
-const TAIL_HEADS: [char; 3] = ['<', '*', 'o'];
-const TIP_HEADS: [char; 3] = ['>', '*', 'o'];
-const DASH: char = '.';
-const CIRCLE_HEAD: char = 'o';
+const CLASS_MARK: &str = ":::";
+const GENERIC_MARK: char = '~';
+const ANNOTATION_OPEN: &str = "<<";
+const ANNOTATION_CLOSE: &str = ">>";
+const LABEL_BRACKETS: (char, char) = ('[', ']');
+const BACK_HEADS: [&str; 4] = ["<|", "<", "*", "o"];
+const TIP_HEADS: [&str; 4] = ["|>", ">", "*", "o"];
+const LINES: [(&str, LineStyle); 2] = [("--", LineStyle::Solid), ("..", LineStyle::Dashed)];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct Class {
+    node: usize,
     name: String,
+    annotation: Option<String>,
     members: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Relation {
-    from: usize,
-    to: usize,
-    from_cardinality: String,
-    to_cardinality: String,
-    label: String,
-    head_at_from: bool,
-    head_at_to: bool,
-    dashed: bool,
-}
-
-#[derive(Default)]
 struct Chart {
+    flow: Flowchart,
     classes: Vec<Class>,
-    relations: Vec<Relation>,
     members: usize,
     open: Option<usize>,
+}
+
+fn generics(text: &str) -> String {
+    if text.matches(GENERIC_MARK).count() % 2 == 1 {
+        return text.to_owned();
+    }
+    let mut opened = false;
+    text.chars()
+        .map(|mark| match mark {
+            GENERIC_MARK => {
+                opened = !opened;
+                if opened { '<' } else { '>' }
+            }
+            _ => mark,
+        })
+        .collect()
+}
+
+fn annotation(text: &str) -> Option<(&str, &str)> {
+    text.trim_start().strip_prefix(ANNOTATION_OPEN)?.split_once(ANNOTATION_CLOSE)
 }
 
 fn cardinality(text: &str) -> Result<(String, &str), MermaidError> {
@@ -55,178 +66,177 @@ fn cardinality(text: &str) -> Result<(String, &str), MermaidError> {
     Ok((checked_label(value)?, rest.trim_start()))
 }
 
+fn head<'a>(text: &'a str, heads: &[&str]) -> (bool, &'a str) {
+    match heads.iter().find_map(|head| text.strip_prefix(*head)) {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    }
+}
+
 impl Chart {
-    fn class(&mut self, name: &str) -> Result<usize, MermaidError> {
-        if name.is_empty() || !name.chars().all(is_id_char) {
+    fn class<'a>(&mut self, text: &'a str) -> Result<(usize, &'a str), MermaidError> {
+        let (id, mut rest) = split_while(text.trim_start(), is_id_char);
+        if id.is_empty() {
             return Err(MermaidError::Malformed);
         }
-        if let Some(index) = self.classes.iter().position(|class| class.name == name) {
-            return Ok(index);
+        let mut name = id.to_owned();
+        if let Some((generic, after)) =
+            rest.strip_prefix(GENERIC_MARK).and_then(|inner| inner.split_once(GENERIC_MARK))
+        {
+            name = generics(&format!("{id}{GENERIC_MARK}{generic}{GENERIC_MARK}"));
+            rest = after;
         }
-        below_limit(self.classes.len(), theme::DIAGRAM_MAX_NODES)?;
-        self.classes.push(Class { name: name.to_owned(), members: Vec::new() });
-        Ok(self.classes.len() - 1)
+        if let Some(tagged) = rest.strip_prefix(CLASS_MARK) {
+            let (class, after) = split_while(tagged, is_id_char);
+            self.flow.styles.tag(id, class);
+            rest = after;
+        }
+        let node = self.flow.node_index(Node::plain(id, DiagramShape::Table { header: 1 }))?;
+        let index = match self.classes.iter().position(|class| class.node == node) {
+            Some(index) => index,
+            None => {
+                self.classes.push(Class {
+                    node,
+                    name: id.to_owned(),
+                    annotation: None,
+                    members: Vec::new(),
+                });
+                self.classes.len() - 1
+            }
+        };
+        if name != id {
+            self.classes[index].name = name;
+        }
+        Ok((index, rest))
     }
 
     fn member(&mut self, class: usize, text: &str) -> Result<(), MermaidError> {
+        if let Some((name, _)) = annotation(text) {
+            self.classes[class].annotation = Some(checked_label(name)?);
+            return Ok(());
+        }
         below_limit(self.members, theme::CLASS_MAX_MEMBERS)?;
         self.members += 1;
-        self.classes[class].members.push(checked_label(text)?);
+        self.classes[class].members.push(checked_label(&generics(text))?);
         Ok(())
     }
 
     fn declaration(&mut self, rest: &str) -> Result<(), MermaidError> {
-        let (name, after) = split_while(rest.trim_start(), is_id_char);
-        let index = self.class(name)?;
-        match after.trim() {
-            "" => Ok(()),
-            BLOCK_OPEN => {
-                self.open = Some(index);
-                Ok(())
-            }
-            _ => Err(MermaidError::Unsupported),
-        }
-    }
-
-    fn relation(&mut self, from_name: &str, rest: &str) -> Result<(), MermaidError> {
-        let (from_cardinality, rest) = cardinality(rest)?;
-        let (token, after) = split_while(rest, |character| RELATION_CHARS.contains(&character));
-        let (token, rest) = match token.strip_suffix(CIRCLE_HEAD) {
-            Some(shorter) if after.starts_with(is_id_char) => rest.split_at(shorter.len()),
-            _ => (token, after),
+        let (index, rest) = self.class(rest)?;
+        let (rest, opened) = match rest.trim().strip_suffix(BLOCK_OPEN) {
+            Some(before) => (before.trim(), true),
+            None => (rest.trim(), false),
         };
-        if !RELATIONS.contains(&token) {
+        let (open, close) = LABEL_BRACKETS;
+        if let Some(label) = rest.strip_prefix(open).and_then(|text| text.strip_suffix(close)) {
+            self.classes[index].name = checked_label(label)?;
+        } else if !rest.is_empty() {
             return Err(MermaidError::Unsupported);
         }
-        below_limit(self.relations.len(), theme::DIAGRAM_MAX_EDGES)?;
-        let (to_cardinality, rest) = cardinality(rest)?;
-        let (to_name, rest) = split_while(rest, is_id_char);
-        let label = trailing_label(rest)?;
-        let (from, to) = (self.class(from_name)?, self.class(to_name)?);
-        if from == to {
-            return Err(MermaidError::Unsupported);
-        }
-        self.relations.push(Relation {
-            from,
-            to,
-            from_cardinality,
-            to_cardinality,
-            label,
-            head_at_from: token.starts_with(TAIL_HEADS),
-            head_at_to: token.ends_with(TIP_HEADS),
-            dashed: token.contains(DASH),
-        });
+        self.open = opened.then_some(index);
         Ok(())
     }
 
+    fn relation(&mut self, from: usize, rest: &str) -> Result<(), MermaidError> {
+        let (near, rest) = cardinality(rest)?;
+        let (back, rest) = head(rest, &BACK_HEADS);
+        let (line, rest) = LINES
+            .iter()
+            .find_map(|(mark, line)| Some((*line, rest.strip_prefix(*mark)?)))
+            .ok_or(MermaidError::Unsupported)?;
+        let (arrow, rest) = match head(rest, &TIP_HEADS) {
+            (true, after) if after.starts_with(is_id_char) && rest.starts_with(is_id_char) => {
+                (false, rest)
+            }
+            other => other,
+        };
+        let (far, rest) = cardinality(rest)?;
+        let (to, rest) = self.class(rest)?;
+        let parts = [near, trailing_label(rest)?, far];
+        let label = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+        let label = Some(label).filter(|label| !label.is_empty());
+        let (from, to) = (self.classes[from].node, self.classes[to].node);
+        self.flow.link(from, to, EdgeSpec { label, arrow, back, line })
+    }
+
+    fn note(&mut self, rest: &str) -> Result<(), MermaidError> {
+        let rest = rest.trim();
+        let Some(named) = rest.strip_prefix(NOTE_TARGET) else {
+            return self.flow.note(None, rest);
+        };
+        let (class, text) = self.class(named)?;
+        self.flow.note(Some(self.classes[class].node), text)
+    }
+
+    fn keyword(&mut self, word: &str, rest: &str) -> Option<Result<(), MermaidError>> {
+        match word {
+            CLASS_KEYWORD => Some(self.declaration(rest)),
+            NOTE_KEYWORD => Some(self.note(rest)),
+            NAMESPACE_KEYWORD => Some(
+                rest.strip_suffix(BLOCK_OPEN)
+                    .ok_or(MermaidError::Malformed)
+                    .and_then(checked_label)
+                    .and_then(|name| self.flow.groups.open(&name.clone(), name)),
+            ),
+            DIRECTION_KEYWORD => Some(
+                Direction::parse(rest.trim())
+                    .ok_or(MermaidError::Unsupported)
+                    .map(|direction| self.flow.direction = direction),
+            ),
+            _ => (IGNORED_KEYWORDS.contains(&word) || self.flow.styles.statement(word, rest))
+                .then_some(Ok(())),
+        }
+    }
+
     fn statement(&mut self, line: &str) -> Result<(), MermaidError> {
-        if let Some(index) = self.open {
-            return match line {
-                BLOCK_CLOSE => {
-                    self.open = None;
-                    Ok(())
-                }
-                _ => self.member(index, line),
+        if line == BLOCK_CLOSE {
+            return match self.open.take() {
+                Some(_) => Ok(()),
+                None => self.flow.groups.close(),
             };
         }
+        if let Some(index) = self.open {
+            return self.member(index, line);
+        }
+        if let Some((_, target)) = annotation(line) {
+            let (index, _) = self.class(target)?;
+            return self.member(index, line);
+        }
         let (word, rest) = split_while(line, is_id_char);
-        if word == CLASS_KEYWORD && rest.starts_with(char::is_whitespace) {
-            return self.declaration(rest);
+        if rest.starts_with(char::is_whitespace)
+            && let Some(done) = self.keyword(word, rest)
+        {
+            return done;
         }
+        let (index, rest) = self.class(line)?;
         match rest.trim_start().strip_prefix(MEMBER_SEPARATOR) {
-            Some(member) => {
-                let index = self.class(word)?;
-                self.member(index, member)
-            }
-            None => self.relation(word, rest),
+            Some(member) => self.member(index, member),
+            None if rest.trim().is_empty() => Ok(()),
+            None => self.relation(index, rest),
         }
+    }
+
+    fn finish(mut self) -> Result<Flowchart, MermaidError> {
+        if self.open.is_some() {
+            return Err(MermaidError::Malformed);
+        }
+        for class in self.classes {
+            let heading = class.annotation.as_deref().map(copy::diagram_annotation);
+            let header = 1 + heading.iter().count();
+            let rows: Vec<String> =
+                heading.into_iter().chain([class.name]).chain(class.members).collect();
+            self.flow.relabel(class.node, rows.join("\n"), DiagramShape::Table { header });
+        }
+        self.flow.populated()
     }
 }
 
-fn clip(center: Vertex, size: Vertex, toward: Vertex) -> Vertex {
-    let (dx, dy) = (toward.0 - center.0, toward.1 - center.1);
-    let reach = (size.0 / 2.0 / dx.abs()).min(size.1 / 2.0 / dy.abs());
-    (center.0 + dx * reach, center.1 + dy * reach)
-}
-
-pub fn class_layout(source: &str) -> Result<DiagramLayout, MermaidError> {
-    let lines = body_lines(source, &[HEADER])?;
-    let mut chart = Chart::default();
+pub fn parse_class_diagram(source: &str) -> Result<Flowchart, MermaidError> {
+    let lines = body_lines(source, &HEADERS)?;
+    let flow = Flowchart::empty(Direction::TopDown);
+    let mut chart = Chart { flow, classes: Vec::new(), members: 0, open: None };
     for line in lines {
         chart.statement(line)?;
     }
-    if chart.open.is_some() || chart.classes.is_empty() {
-        return Err(MermaidError::Malformed);
-    }
-    let margin = theme::DIAGRAM_MARGIN_PX;
-    let header = theme::DIAGRAM_NODE_HEIGHT_PX;
-    let sizes: Vec<Vertex> = chart
-        .classes
-        .iter()
-        .map(|class| {
-            let widest = class
-                .members
-                .iter()
-                .map(|member| box_width(member))
-                .fold(box_width(&class.name), f32::max);
-            (widest, header + class.members.len() as f32 * theme::CLASS_MEMBER_ROW_PX)
-        })
-        .collect();
-    let cell_width = sizes.iter().map(|size| size.0).fold(0.0, f32::max) + theme::CLASS_GRID_GAP_PX;
-    let cell_height =
-        sizes.iter().map(|size| size.1).fold(0.0, f32::max) + theme::CLASS_GRID_GAP_PX;
-    let columns = (chart.classes.len() as f32).sqrt().ceil() as usize;
-    let (mut nodes, mut strokes, mut arrows, mut labels) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut centers = Vec::new();
-    for (index, (class, size)) in chart.classes.iter().zip(&sizes).enumerate() {
-        let left = margin + (index % columns) as f32 * cell_width;
-        let top = margin + (index / columns) as f32 * cell_height;
-        let x = left + size.0 / 2.0;
-        centers.push(((x, top + size.1 / 2.0), *size));
-        let title_at = (x, top + header / 2.0);
-        nodes.push(PlacedNode::boxed(class.name.clone(), title_at, (size.0, header)));
-        if !class.members.is_empty() {
-            let body = size.1 - header;
-            let body_at = (x, top + header + body / 2.0);
-            nodes.push(PlacedNode::boxed(String::new(), body_at, (size.0, body)));
-        }
-        for (row, member) in class.members.iter().enumerate() {
-            let y = top + header + row as f32 * theme::CLASS_MEMBER_ROW_PX;
-            labels.push(((left + theme::DIAGRAM_NODE_PAD_PX / 2.0, y), member.clone()));
-        }
-    }
-    for relation in &chart.relations {
-        let ((from_center, from_size), (to_center, to_size)) =
-            (centers[relation.from], centers[relation.to]);
-        let tail = clip(from_center, from_size, to_center);
-        let tip = clip(to_center, to_size, from_center);
-        match relation.dashed {
-            true => strokes.extend(dashes(tail, tip)),
-            false => strokes.push((tail, tip)),
-        }
-        within_budget(&strokes)?;
-        if relation.head_at_to {
-            arrows.push((tail, tip));
-        }
-        if relation.head_at_from {
-            arrows.push((tip, tail));
-        }
-        let middle = ((tail.0 + tip.0) / 2.0, (tail.1 + tip.1) / 2.0);
-        let ends = [(tail, &relation.from_cardinality), (tip, &relation.to_cardinality)];
-        labels.extend(
-            ends.into_iter()
-                .filter(|(_, text)| !text.is_empty())
-                .map(|(at, text)| (at, text.clone())),
-        );
-        if !relation.label.is_empty() {
-            labels.push((
-                (middle.0 - text_width(&relation.label) / 2.0, middle.1),
-                relation.label.clone(),
-            ));
-        }
-    }
-    let right = nodes.iter().map(|node| node.center.0 + node.size.0 / 2.0).fold(0.0, f32::max);
-    let bottom = nodes.iter().map(|node| node.center.1 + node.size.1 / 2.0).fold(0.0, f32::max);
-    Ok(DiagramLayout { size: (right + margin, bottom + margin), nodes, strokes, arrows, labels })
+    chart.finish()
 }

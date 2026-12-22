@@ -220,7 +220,13 @@ pub fn menu_delete_folder_remote_branches(count: usize) -> String {
     format!("Delete {} on remote in folder", plural(count, "branch", "branches"))
 }
 
-pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped: usize) -> String {
+pub fn folder_subject(
+    prefix: &str,
+    count: usize,
+    remote: Option<&str>,
+    skipped: usize,
+    unmerged: usize,
+) -> String {
     let location = remote.map_or_else(String::new, |remote| format!(" on remote {remote}"));
     let skipped = match (skipped, remote) {
         (0, _) => String::new(),
@@ -229,7 +235,11 @@ pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped:
             format!(", {skipped} skipped (remote HEAD, unresolved row or no commit)")
         }
     };
-    format!("{} in {prefix}{location}{skipped}", plural(count, "branch", "branches"))
+    let unmerged = match unmerged {
+        0 => String::new(),
+        count => format!(", {count} skipped (not fully merged)"),
+    };
+    format!("{} in {prefix}{location}{skipped}{unmerged}", plural(count, "branch", "branches"))
 }
 pub const SIDEBAR_LAYOUT_LOAD_FAILED: &str = "Could not restore the sidebar section layout";
 pub const SIDEBAR_LAYOUT_SAVE_FAILED: &str = "Could not save the sidebar section layout";

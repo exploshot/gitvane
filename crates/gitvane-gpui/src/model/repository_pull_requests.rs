@@ -102,7 +102,9 @@ fn loaded_state_views<'a>(
         .iter()
         .filter_map(|option| {
             let source = if *option == active { Some(view) } else { state_views.get(option) };
-            source.filter(|source| !source.loading).map(|source| (*option, source))
+            source
+                .filter(|source| !source.loading || !source.rows.is_empty())
+                .map(|source| (*option, source))
         })
         .collect()
 }
@@ -199,8 +201,7 @@ impl RowContext<'_> {
             .filter(|number| *number > 0)
             .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
         let signals = ViewerSignals::of(pull_request, *viewer, scope);
-        let requested = signals
-            .review_requested
+        let requested = (pull_request.state == PrQueryState::Open && signals.review_requested)
             .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
         let reference_urls =
             kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
@@ -1573,10 +1574,11 @@ impl RepositoryPullRequestsModel {
         self.conversation.as_deref()
     }
 
-    pub fn apply_conversation(&mut self, number: u64, comments: Vec<ConversationComment>) {
-        if self.selected == Some(number) {
-            self.conversation = Some(comments);
-        }
+    pub fn conversation_slot(
+        &mut self,
+        number: u64,
+    ) -> Option<&mut Option<Vec<ConversationComment>>> {
+        (self.selected == Some(number)).then_some(&mut self.conversation)
     }
 
     pub fn fail_ci(&mut self, number: u64) {

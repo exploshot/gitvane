@@ -197,12 +197,14 @@ fn neighbouring_changes_keep_blank_lines_comments_and_line_endings() {
     let functions = "fn a() {}\n\nfn b() {}\n\nfn c() {}\n";
     let variants = "enum Kind {\n    // letters\n    A, B,\n    // digits\n    One, Two,\n}\n";
     let constants = "const A: u8 = 1; // a\nconst B: u8 = 1;\nconst C: u8 = 1;\n";
+    let tests = "#[test]\nfn a() {}\n\n#[test]\nfn b() {}\n\nfn helper() {}\n";
     let cases = [
+        (variants, variants.replace("One, ", ""), variants.replace("One, ", "One, Half, "), None),
         (
-            variants,
-            variants.replace("One, ", ""),
-            variants.replace("One, ", "One, Half, "),
-            Some(variants.replace("One", "Half")),
+            tests,
+            tests.replace("#[test]\nfn a() {}\n\n", ""),
+            tests.replace("#[test]\nfn b() {}\n\n", ""),
+            None,
         ),
         (
             constants,

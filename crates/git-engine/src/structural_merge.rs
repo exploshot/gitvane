@@ -462,19 +462,22 @@ impl<'a> SideTree<'a> {
         Ok(!gap.contains(&LINE_FEED) && !self.text(left)?.ends_with(&[LINE_FEED]))
     }
 
-    fn neighbours(&self, position: usize) -> Result<(Option<usize>, Option<usize>)> {
-        let parent = self.parent(position)?.ok_or_else(invalid_tree)?;
-        let mut before = None;
-        for sibling in self.children(parent)? {
-            if *sibling == position || self.is_comma(*sibling)? {
-                continue;
+    fn first_item<'s>(&self, siblings: impl Iterator<Item = &'s usize>) -> Result<Option<usize>> {
+        for sibling in siblings {
+            if !self.is_comma(*sibling)? {
+                return Ok(Some(*sibling));
             }
-            if *sibling > position {
-                return Ok((before, Some(*sibling)));
-            }
-            before = Some(*sibling);
         }
-        Ok((before, None))
+        Ok(None)
+    }
+
+    fn neighbours(&self, position: usize) -> Result<(Option<usize>, Option<usize>)> {
+        let siblings = self.children(self.parent(position)?.ok_or_else(invalid_tree)?)?;
+        let index = siblings.partition_point(|sibling| *sibling < position);
+        Ok((
+            self.first_item(siblings.iter().take(index).rev())?,
+            self.first_item(siblings.iter().skip(index + 1))?,
+        ))
     }
 
     fn first_entity(&self, position: usize) -> Result<Option<&'a EntityKey>> {
@@ -1497,35 +1500,39 @@ impl<'a> Context<'a> {
     ) -> Flow<Option<ConflictReason>> {
         for (index, child) in children.iter().enumerate() {
             state.budget.spend(1)?;
-            if child.role != ChildRole::Glue || child.places.base.is_some() {
+            if child.role != ChildRole::Glue {
                 continue;
             }
+            let previous = index.checked_sub(1).and_then(|previous| children.get(previous));
+            let next = children.get(index + 1);
+            let mut detached = None;
             for side in [BlobSide::Ours, BlobSide::Theirs] {
                 let Some(node) = child.places.on(side) else {
                     continue;
                 };
                 let tree = self.tree(side);
-                state.budget.spend(children.len())?;
                 let (before, after) = tree.neighbours(node)?;
                 let trails = before.map(|left| tree.same_line(left, node)).transpose()?;
                 let leads = after.map(|right| tree.same_line(node, right)).transpose()?;
                 let left = before.filter(|_| trails == Some(true));
                 let right = after.filter(|_| trails != Some(true) || leads == Some(true));
-                let previous = index.checked_sub(1).and_then(|previous| children.get(previous));
-                let next = children.get(index + 1);
-                for (attached, printed) in [(left, previous), (right, next)] {
-                    if attached.is_none()
-                        || printed.and_then(|child| child.places.on(side)) == attached
-                    {
-                        continue;
-                    }
-                    let kept = children.iter().any(|child| child.places.on(side) == attached);
-                    return Ok(Some(if kept {
-                        ConflictReason::MoveEdit
-                    } else {
-                        ConflictReason::DeleteEdit
-                    }));
-                }
+                let parted = [(left, previous), (right, next)]
+                    .into_iter()
+                    .filter(|(own, printed)| {
+                        printed.and_then(|sibling| sibling.places.on(side)) != *own
+                    })
+                    .find_map(|(own, _)| own);
+                let Some(parted) = parted else {
+                    detached = None;
+                    break;
+                };
+                state.budget.spend(children.len())?;
+                let kept = children.iter().any(|sibling| sibling.places.on(side) == Some(parted));
+                detached =
+                    Some(if kept { ConflictReason::MoveEdit } else { ConflictReason::DeleteEdit });
+            }
+            if detached.is_some() {
+                return Ok(detached);
             }
         }
         Ok(None)

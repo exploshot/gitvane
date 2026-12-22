@@ -775,3 +775,19 @@ fn origin_loading_cannot_carry_an_openable_commit() {
         Some(DependencyOriginView::Unavailable(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()))
     );
 }
+
+#[test]
+fn lockfile_hover_cards_retain_the_originating_manifest() {
+    let mut insight = manifest_insight();
+    insight.identity.manifest_path = "nested/Cargo.toml".into();
+    insight.resolved.as_mut().expect("resolved").span = insight.declared.span;
+    let mut model = scoped();
+    let load = model.begin(&["Cargo.lock".into()]).expect("lockfile load");
+    let mut loaded = summary(None);
+    loaded.insights.push(insight);
+    assert!(model.apply(load.generation, loaded));
+    model.focus_tokens("Cargo.lock");
+    let tokens = model.line_tokens("Cargo.lock", Some(3), "serde = \"1.0.1\"");
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(model.token_card(&tokens[0].key).expect("card").manifest, "nested/Cargo.toml");
+}

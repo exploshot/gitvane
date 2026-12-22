@@ -2627,11 +2627,8 @@ impl RepositoryView {
         let loading = self.runtime.file_at_revision(self.path.clone(), path, revision);
         self.spawn_tracked(copy::JOB_LOADING_FILE_VIEW, loading, cx, move |view, outcome, cx| {
             if view.file_gate.admits(generation) {
-                match outcome.map(String::from_utf8) {
-                    Ok(Ok(text)) => view.file_content = FileContent::Text(text),
-                    Ok(Err(_)) | Err(Error::FileInspectionRefused { .. }) => {
-                        view.file_content = FileContent::Unavailable
-                    }
+                match FileContent::from_read(outcome) {
+                    Ok(content) => view.file_content = content,
                     Err(error) => push_note(
                         &view.messages,
                         copy::FILE_VIEW_FAILED,

@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use git2::Repository;
 use review_analysis::{MAX_REVIEW_ANALYSIS_INVENTORY_FILES, validate_review_analysis};
@@ -168,31 +169,48 @@ fn inventory_with_file_count(
     }
 }
 
-#[test]
-fn small_text_pr_builds_real_old_and_new_anchors() {
-    let fixture = single_file_fixture();
-    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
+fn evidence(
+    directory: &Path,
+    inventory: &ReviewAnalysisInventory,
+) -> Vec<git_engine::ReviewDiffFileEvidence> {
+    git_engine::exact_tree_to_tree_review_evidence(
+        directory.to_str().expect("fixture path is UTF-8"),
+        &inventory.scope.base_oid,
+        &inventory.scope.head_oid,
+    )
+    .expect("local review evidence")
+}
+
+fn analyze(
+    directory: &Path,
+    inventory: &ReviewAnalysisInventory,
+    table: &ReviewOrderRuleTable,
+) -> Result<(review_analysis::ReviewAnalysis, review_analysis::ReviewAnalysisPhaseDurations), Error>
+{
+    review_analysis::analyze_pull_request_with_rules_and_hotspots(
+        directory.to_str().expect("fixture path is UTF-8"),
+        inventory,
         review_analysis::ReviewOrderRuleInput {
-            table: &shared_types::ReviewOrderRuleTable::default(),
+            table,
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &fixture.inventory.scope.base_oid,
-            &fixture.inventory.scope.head_oid,
-        )
-        .expect("local review evidence"),
+        evidence(directory, inventory),
         review_analysis::ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| Ok(()),
             begin: &mut |_| Ok(String::new()),
             publish: &mut |_| Ok(()),
         },
     )
-    .map(|(analysis, _)| analysis)
-    .expect("analyze fixture");
+}
+
+#[test]
+fn small_text_pr_builds_real_old_and_new_anchors() {
+    let fixture = single_file_fixture();
+    let analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze fixture");
     assert_eq!(analysis.files.len(), 1);
     assert_eq!(analysis.stacks.len(), 1);
     assert_eq!(analysis.file_tree.len(), 1);
@@ -214,28 +232,10 @@ fn blank_line_changes_inside_python_triple_strings_are_runtime_changes() {
         "def value():\n    text = \"\"\"first\nlast\"\"\"\n",
         "def value():\n    text = \"\"\"first\n\nlast\"\"\"\n",
     );
-    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-        review_analysis::ReviewOrderRuleInput {
-            table: &shared_types::ReviewOrderRuleTable::default(),
-            source: &shared_errors::ReviewOrderRuleSource::Global,
-        },
-        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &fixture.inventory.scope.base_oid,
-            &fixture.inventory.scope.head_oid,
-        )
-        .expect("local review evidence"),
-        review_analysis::ReviewAnalysisCallbacks {
-            progress: &mut |_, _, _, _| Ok(()),
-            begin: &mut |_| Ok(String::new()),
-            publish: &mut |_| Ok(()),
-        },
-    )
-    .map(|(analysis, _)| analysis)
-    .expect("analyze Python triple string change");
+    let analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze Python triple string change");
 
     assert_eq!(analysis.files.len(), fixture.inventory.files.len());
     assert_eq!(analysis.files[0].change_kind, ReviewChangeKind::Runtime);
@@ -255,12 +255,7 @@ fn partition_precedes_detail_and_first_stack_publishes_while_others_remain_pendi
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &fixture.inventory.scope.base_oid,
-            &fixture.inventory.scope.head_oid,
-        )
-        .expect("local review evidence"),
+        evidence(fixture.directory.path(), &fixture.inventory),
         review_analysis::ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| Ok(()),
             begin: &mut |partition| {
@@ -335,12 +330,7 @@ fn oversized_anchor_revision_fails_before_publication_begins() {
             source: &shared_errors::ReviewOrderRuleSource::Global,
         },
         &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &inventory.scope.base_oid,
-            &inventory.scope.head_oid,
-        )
-        .expect("local review evidence"),
+        evidence(fixture.directory.path(), &inventory),
         review_analysis::ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| Ok(()),
             begin: &mut |_| {
@@ -372,54 +362,18 @@ fn mixed_fixture_classification_and_unavailable_coverage_are_exact() {
     large.line_coverage = ReviewFileLineCoverage::Unavailable {
         reason: ReviewLineUnavailableReason::ProviderTooLarge,
     };
-    let result = review_analysis::analyze_pull_request_with_rules_and_hotspots(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &false_unavailable,
-        review_analysis::ReviewOrderRuleInput {
-            table: &shared_types::ReviewOrderRuleTable::default(),
-            source: &shared_errors::ReviewOrderRuleSource::Global,
-        },
-        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &false_unavailable.scope.base_oid,
-            &false_unavailable.scope.head_oid,
-        )
-        .expect("local review evidence"),
-        review_analysis::ReviewAnalysisCallbacks {
-            progress: &mut |_, _, _, _| Ok(()),
-            begin: &mut |_| Ok(String::new()),
-            publish: &mut |_| Ok(()),
-        },
-    )
-    .map(|(analysis, _)| analysis);
+    let result =
+        analyze(fixture.directory.path(), &false_unavailable, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis);
     assert!(matches!(
         result,
         Err(Error::Validation { reason })
             if reason == "review analysis inventory coverage contradicts the local diff"
     ));
-    let analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-        review_analysis::ReviewOrderRuleInput {
-            table: &shared_types::ReviewOrderRuleTable::default(),
-            source: &shared_errors::ReviewOrderRuleSource::Global,
-        },
-        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &fixture.inventory.scope.base_oid,
-            &fixture.inventory.scope.head_oid,
-        )
-        .expect("local review evidence"),
-        review_analysis::ReviewAnalysisCallbacks {
-            progress: &mut |_, _, _, _| Ok(()),
-            begin: &mut |_| Ok(String::new()),
-            publish: &mut |_| Ok(()),
-        },
-    )
-    .map(|(analysis, _)| analysis)
-    .expect("analyze fixture");
+    let analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze fixture");
     assert!(analysis.files.len() >= 11);
     assert!(analysis.confidence.is_none());
     let actual = analysis
@@ -464,52 +418,15 @@ fn validation_rejects_populated_out_of_diff_inventory_and_wrong_anchor() {
     let mut foreign = fixture.inventory.clone();
     foreign.files[0].path = "foreign/not-in-diff.rs".to_string();
     assert!(
-        review_analysis::analyze_pull_request_with_rules_and_hotspots(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &foreign,
-            review_analysis::ReviewOrderRuleInput {
-                table: &shared_types::ReviewOrderRuleTable::default(),
-                source: &shared_errors::ReviewOrderRuleSource::Global
-            },
-            &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-            git_engine::exact_tree_to_tree_review_evidence(
-                fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-                &foreign.scope.base_oid,
-                &foreign.scope.head_oid
-            )
-            .expect("local review evidence"),
-            review_analysis::ReviewAnalysisCallbacks {
-                progress: &mut |_, _, _, _| Ok(()),
-                begin: &mut |_| Ok(String::new()),
-                publish: &mut |_| Ok(())
-            },
-        )
-        .map(|(analysis, _)| analysis)
-        .is_err()
+        analyze(fixture.directory.path(), &foreign, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .is_err()
     );
 
-    let mut analysis = review_analysis::analyze_pull_request_with_rules_and_hotspots(
-        fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-        &fixture.inventory,
-        review_analysis::ReviewOrderRuleInput {
-            table: &shared_types::ReviewOrderRuleTable::default(),
-            source: &shared_errors::ReviewOrderRuleSource::Global,
-        },
-        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-        git_engine::exact_tree_to_tree_review_evidence(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &fixture.inventory.scope.base_oid,
-            &fixture.inventory.scope.head_oid,
-        )
-        .expect("local review evidence"),
-        review_analysis::ReviewAnalysisCallbacks {
-            progress: &mut |_, _, _, _| Ok(()),
-            begin: &mut |_| Ok(String::new()),
-            publish: &mut |_| Ok(()),
-        },
-    )
-    .map(|(analysis, _)| analysis)
-    .expect("analyze fixture");
+    let mut analysis =
+        analyze(fixture.directory.path(), &fixture.inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .expect("analyze fixture");
     let anchored = analysis
         .files
         .iter_mut()
@@ -536,28 +453,9 @@ fn truncated_inventory_is_rejected_before_analysis() {
         reason: shared_types::ReviewInventoryTruncationReason::ProviderTruncated,
     };
     assert!(
-        review_analysis::analyze_pull_request_with_rules_and_hotspots(
-            fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-            &inventory,
-            review_analysis::ReviewOrderRuleInput {
-                table: &shared_types::ReviewOrderRuleTable::default(),
-                source: &shared_errors::ReviewOrderRuleSource::Global
-            },
-            &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
-            git_engine::exact_tree_to_tree_review_evidence(
-                fixture.directory.path().to_str().expect("fixture path is UTF-8"),
-                &inventory.scope.base_oid,
-                &inventory.scope.head_oid
-            )
-            .expect("local review evidence"),
-            review_analysis::ReviewAnalysisCallbacks {
-                progress: &mut |_, _, _, _| Ok(()),
-                begin: &mut |_| Ok(String::new()),
-                publish: &mut |_| Ok(())
-            },
-        )
-        .map(|(analysis, _)| analysis)
-        .is_err()
+        analyze(fixture.directory.path(), &inventory, &ReviewOrderRuleTable::default())
+            .map(|(analysis, _)| analysis)
+            .is_err()
     );
 }
 

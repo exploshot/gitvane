@@ -232,7 +232,6 @@ impl GuestMcpRun {
 pub struct GuestMcpServer {
     id: String,
     transport: McpServerTransport,
-    destination: Option<String>,
     approved_tools: Vec<GitVaneTool>,
 }
 
@@ -350,7 +349,6 @@ pub fn prepare_guest_servers(
             GuestMcpServer {
                 id: definition.id.clone(),
                 transport: definition.transport,
-                destination: destination.clone(),
                 approved_tools: approved_tools.clone(),
             },
             GuestMcpLaunch {
@@ -360,7 +358,7 @@ pub fn prepare_guest_servers(
                 resources,
                 repository_file_sha256,
                 repository_file_bytes,
-                http_destination: destination.clone(),
+                http_destination: destination,
             },
         ));
     }

@@ -44,12 +44,6 @@ struct ActiveJob {
     status: watch::Sender<ReviewPrecomputeStatus>,
 }
 
-struct ReviewJobIdentity {
-    account_id: String,
-    key: String,
-    head_oid: String,
-}
-
 #[derive(Clone)]
 pub enum ReviewPrecomputeStatus {
     Progress(ReviewRepositoryProgress),
@@ -93,13 +87,6 @@ pub struct ReviewPrecomputeCancellation {
 }
 
 impl ReviewPrecomputeCancellation {
-    pub fn checkpoint(&self) -> Result<()> {
-        if *self.cancelled.borrow() {
-            return Err(Error::ReviewAnalysisCancelled);
-        }
-        Ok(())
-    }
-
     pub async fn race<F: Future>(&self, work: F) -> Result<F::Output> {
         let mut cancelled = self.cancelled.clone();
         if *cancelled.borrow_and_update() {
@@ -128,28 +115,14 @@ impl ReviewPrecomputeQueue {
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
-        self.enqueue_inner(ReviewJobIdentity { account_id, key, head_oid }, || work).map(|_| ())
-    }
-
-    fn enqueue_inner<F, Fut>(
-        &self,
-        identity: ReviewJobIdentity,
-        work_for: F,
-    ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<()>> + Send + 'static,
-    {
         tokio::runtime::Handle::try_current()
             .map_err(|_| Error::ReviewPrecomputeRuntimeUnavailable)?;
-        let ReviewJobIdentity { account_id, key, head_oid } = identity;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
             return Err(Error::Ipc { detail: QUEUE_CLOSED.to_owned() });
         }
-        if let Some(active) = state.jobs.get_mut(&key).filter(|active| active.head_oid == head_oid)
-        {
-            return Ok(active.status.subscribe());
+        if state.jobs.get(&key).is_some_and(|active| active.head_oid == head_oid) {
+            return Ok(());
         }
         let total_jobs = state.backlog.len() + state.pending.len() + state.running_accounts.len();
         let replaced_queued_jobs =
@@ -182,20 +155,19 @@ impl ReviewPrecomputeQueue {
             stacks_persisted: None,
             stage: None,
         };
-        let (status, receiver) = watch::channel(ReviewPrecomputeStatus::Progress(initial));
+        let (status, _receiver) = watch::channel(ReviewPrecomputeStatus::Progress(initial));
         state.backlog.push_back(ReviewJob {
             account_id: account_id.clone(),
             key: key.clone(),
             head_oid: head_oid.clone(),
             sequence,
             cancelled,
-            work: Box::pin(work_for()),
+            work: Box::pin(work),
         });
         state.jobs.insert(key.clone(), ActiveJob { head_oid, sequence, cancel, status });
         state.progress.insert(key, initial);
         drop(state);
-        self.dispatch()?;
-        Ok(receiver)
+        self.dispatch()
     }
 
     fn dispatch(&self) -> Result<()> {

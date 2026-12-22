@@ -860,29 +860,14 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
-        self.run_read_async_kind(job, GitOperationKind::BackgroundRead, None, operation).await
-    }
-
-    async fn run_read_async_kind<T, F, Fut>(
-        &self,
-        job: JobId,
-        kind: GitOperationKind,
-        repository: Option<PathBuf>,
-        operation: F,
-    ) -> Result<T, Error>
-    where
-        T: Serialize + Clone + Send + 'static,
-        F: FnOnce(JobContext) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
-    {
         let submitted_job = job.clone();
         let RegisteredJob { record, joined, .. } = self
             .register_waiting(
                 JobSubmission {
-                    kind,
-                    lane: kind.lane(),
+                    kind: GitOperationKind::BackgroundRead,
+                    lane: JobLane::Background,
                     interruption: MutationInterruption::Unsupported,
-                    repository,
+                    repository: None,
                     job: Some(job),
                     submitted_at: Instant::now(),
                 },
@@ -898,7 +883,7 @@ impl GitScheduler {
         let waiter_job = submitted_job.clone();
         tokio::spawn(async move {
             let result = scheduler
-                .execute_async_read(Arc::clone(&worker_record), kind, submitted_job, operation)
+                .execute_async_read(Arc::clone(&worker_record), submitted_job, operation)
                 .await;
             finish_if_pending(&scheduler.inner, &worker_record, &result);
         });
@@ -908,7 +893,6 @@ impl GitScheduler {
     async fn execute_async_read<T, F, Fut>(
         &self,
         record: Arc<Record>,
-        kind: GitOperationKind,
         submitted_job: JobId,
         operation: F,
     ) -> Result<T, Error>
@@ -918,11 +902,7 @@ impl GitScheduler {
         Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
         let _guard = AsyncReadGuard(Arc::clone(&record), Arc::clone(&self.inner));
-        let slot = if kind.lane() == JobLane::Background {
-            &self.inner.background
-        } else {
-            &self.inner.reads
-        };
+        let slot = &self.inner.background;
         bounded_queue(&record, async {
             acquire(Arc::clone(slot), &record).await?;
             acquire_admission(&self.inner, &record).await

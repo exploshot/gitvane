@@ -241,22 +241,17 @@ impl BaseEntityId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LineRangeReason {
-    AmbiguousEntity,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RegionAnchor {
     Entity { key: EntityKey, base_entity: Option<BaseEntityId> },
-    LineRange(LineRangeReason),
+    LineRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionIdentity {
     version: u32,
     path: RepositoryPath,
-    grammar: Option<StructuralLanguage>,
+    grammar: StructuralLanguage,
     blob_oid: BlobOid,
     base_blob_oid: BlobOid,
     byte_span: ByteSpan,
@@ -271,10 +266,6 @@ impl RegionIdentity {
 
     pub fn path(&self) -> &RepositoryPath {
         &self.path
-    }
-
-    pub fn grammar(&self) -> Option<StructuralLanguage> {
-        self.grammar
     }
 
     pub fn blob_oid(&self) -> &BlobOid {
@@ -300,7 +291,7 @@ impl RegionIdentity {
     pub fn entity_key(&self) -> Option<&EntityKey> {
         match &self.anchor {
             RegionAnchor::Entity { key, .. } => Some(key),
-            RegionAnchor::LineRange(_) => None,
+            RegionAnchor::LineRange => None,
         }
     }
 }
@@ -316,7 +307,7 @@ struct IndexedEntity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegionIndex {
     path: RepositoryPath,
-    grammar: Option<StructuralLanguage>,
+    grammar: StructuralLanguage,
     blob_oid: BlobOid,
     line_starts: Vec<usize>,
     entities: Vec<IndexedEntity>,
@@ -353,7 +344,7 @@ impl RegionIndex {
         let line_starts = line_starts(&blob.source);
         let mut index = Self {
             path,
-            grammar: Some(grammar),
+            grammar,
             blob_oid: BlobOid::of_source(&blob.source)?,
             line_starts,
             entities: Vec::new(),
@@ -365,10 +356,6 @@ impl RegionIndex {
 
     pub fn path(&self) -> &RepositoryPath {
         &self.path
-    }
-
-    pub fn grammar(&self) -> Option<StructuralLanguage> {
-        self.grammar
     }
 
     pub fn blob_oid(&self) -> &BlobOid {
@@ -498,7 +485,7 @@ impl RegionIndex {
             (false, Some(base_entity)) => {
                 RegionAnchor::Entity { key: entity.key.clone(), base_entity }
             }
-            _ => RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity),
+            _ => RegionAnchor::LineRange,
         };
         Ok(anchor)
     }

@@ -702,7 +702,6 @@ define_error_codes! {
     Error::ProcessStateUnavailable { .. } => "process_state_unavailable", Unavailable,
     Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
     Error::JobQueueDeadlineExceeded { .. } => "job_queue_deadline_exceeded", Unavailable,
-    Error::JobRunDeadlineExceeded { .. } => "job_run_deadline_exceeded", Unavailable,
     Error::HistoryPinRetirementOverflow { .. } => "history_pin_retirement_overflow", Internal,
     Error::ReviewPrecomputeCapacityBusy { .. } => "review_precompute_capacity_busy", Busy,
     Error::ReviewPrecomputeRuntimeUnavailable => "review_precompute_runtime_unavailable", Internal,

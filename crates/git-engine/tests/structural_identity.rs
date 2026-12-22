@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 
 use git_engine::structural_identity::{
-    BaseEntityId, EntityKey, LineRangeReason, REGION_IDENTITY_VERSION, RegionAnchor,
-    RegionIdentity, RegionIndex, ScopeSegment, TripletRegions, index_triplet,
+    BaseEntityId, EntityKey, REGION_IDENTITY_VERSION, RegionAnchor, RegionIdentity, RegionIndex,
+    ScopeSegment, TripletRegions, index_triplet,
 };
 use git_engine::structural_parse::{
     BlobSide, ParsedTriplet, StructuralParseOutcome, parse_structural_triplet,
@@ -110,7 +110,7 @@ fn line_of(source: &str, needle: &str) -> u32 {
 fn base_entity(identity: &RegionIdentity) -> Option<BaseEntityId> {
     match identity.anchor() {
         RegionAnchor::Entity { base_entity, .. } => *base_entity,
-        RegionAnchor::LineRange(reason) => panic!("expected an entity anchor, got {reason:?}"),
+        RegionAnchor::LineRange => panic!("expected an entity anchor, got a line-range anchor"),
     }
 }
 
@@ -178,12 +178,8 @@ fn ambiguous_names_are_rejected_with_a_typed_error() {
 
     let base_regions = base.entity_regions(base).expect("base regions");
     assert!(!base_regions.is_empty());
-    let ambiguous = base_regions
-        .iter()
-        .filter(|region| {
-            region.anchor() == &RegionAnchor::LineRange(LineRangeReason::AmbiguousEntity)
-        })
-        .count();
+    let ambiguous =
+        base_regions.iter().filter(|region| region.anchor() == &RegionAnchor::LineRange).count();
     assert_eq!((base_regions.len(), ambiguous), (3, 2));
 
     let ours = regions.ours();

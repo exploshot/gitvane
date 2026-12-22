@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use serde::Serialize;
 use shared_errors::{RelaySpaceError, Result};
 use shared_types::{SpaceDevice, SpaceRole, SpaceStatus};
 use subtle::ConstantTimeEq;
@@ -14,7 +15,7 @@ use super::record::{
 };
 use super::secret::{Secret, SpaceIdentity, random, random_secret};
 use super::wire::{Reader, malformed, push_text, refuse};
-use crate::identity::{DeviceId, KEY_BYTES, encode_hex};
+use crate::identity::{DeviceId, KEY_BYTES, device_hex, encode_hex};
 
 const NO_PREVIOUS: [u8; KEY_BYTES] = [0; KEY_BYTES];
 
@@ -39,9 +40,11 @@ pub enum SpaceChange<'a> {
     Recovery(Option<(&'a DeviceCode, RecordId)>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecordChange {
     pub record: RecordId,
+    #[serde(serialize_with = "device_hex")]
     pub signer: DeviceId,
     pub signed_by_recovery: bool,
     pub recovery_changed: bool,

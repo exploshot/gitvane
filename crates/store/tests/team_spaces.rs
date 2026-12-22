@@ -155,7 +155,9 @@ fn a_settled_entry_is_not_run_again_after_a_rewind() {
     let log = [(4, [1; 32]), (5, [2; 32]), (8, [1; 32])];
     store::rewind_space_cursor(&store, &SPACE, &log).expect("rewind");
     let mut again = page(&[(4, 1), (5, 2), (8, 1)]);
-    again.generation = 1;
+    let record = store::get_space(&store, &SPACE).expect("space").expect("stored");
+    assert_eq!((record.adoption(), record.cursor), (0, 0));
+    again.generation = record.generation;
     for (_, row) in &mut again.entries {
         row.state = StoredSpaceEntryState::Attempting(1);
     }
@@ -166,4 +168,7 @@ fn a_settled_entry_is_not_run_again_after_a_rewind() {
         .map(|(seq, row)| (seq, row.state))
         .collect();
     assert_eq!(states, vec![(4, crashed), (5, entry(2).state), (8, crashed)]);
+    store::adopt_space(&store, &SPACE, &space(), &[]).expect("adopted again");
+    let record = store::get_space(&store, &SPACE).expect("space").expect("stored");
+    assert_eq!(record.adoption(), 1);
 }

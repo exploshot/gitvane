@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
+use serde::Serialize;
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
-use team_docs::SpaceId;
+use team_docs::{SpaceId, refuse};
 
 use crate::space_log::SpaceLog;
 use crate::space_replica::{Arrival, Outgoing, PullOutcome, SpaceReplica};
@@ -12,7 +13,8 @@ const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_ENTRIES: usize = 100;
 const MAX_LISTED_ENTRIES: usize = 1 << 20;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishOutcome {
     pub pulled: PullOutcome,
     pub published: usize,
@@ -20,7 +22,7 @@ pub struct PublishOutcome {
 }
 
 fn malformed() -> Error {
-    Error::RelaySpace { reason: RelaySpaceError::Malformed }
+    refuse(RelaySpaceError::Malformed)
 }
 
 pub async fn pull(replica: &mut SpaceReplica, log: &mut dyn SpaceLog) -> Result<PullOutcome> {

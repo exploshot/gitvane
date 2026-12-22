@@ -398,6 +398,7 @@ fn parse_credential(bytes: Vec<u8>) -> Option<DeviceCredential> {
     Some(DeviceCredential { device_id: device_id.to_owned(), token: OAuthSecret::new(token).ok()? })
 }
 
+#[derive(Clone)]
 pub struct OsGitVaneAccountStore {
     account: String,
     keychain: Arc<dyn Keychain>,

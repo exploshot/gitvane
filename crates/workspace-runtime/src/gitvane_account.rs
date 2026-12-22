@@ -69,7 +69,7 @@ pub trait AccountRelay: Send + Sync + 'static {
     fn status(&self) -> RelayFuture<'_, GitVaneAccountStatus>;
     fn disconnect(&self) -> RelayFuture<'_, ()>;
     fn local_status(&self) -> Result<GitVaneAccountStatus>;
-    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>>;
+    fn watch(&self, hints: broadcast::Sender<WatchHint>) -> RelayFuture<'_, Box<dyn AccountWatch>>;
     fn watch_jitter(&self) -> u64 {
         use std::hash::BuildHasher;
         std::collections::hash_map::RandomState::new().hash_one(())
@@ -487,7 +487,7 @@ async fn watch_connected(
     loop {
         let mut watching_since = None;
         let result: Result<()> = async {
-            let mut session = relay.watch().await?;
+            let mut session = relay.watch(events.clone()).await?;
             spaces.refresh();
             loop {
                 let event = tokio::select! {

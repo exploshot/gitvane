@@ -17,6 +17,7 @@ const MAX_ADMIN_CHANGES: usize = 128;
 const MAX_DEVICE_CODE_BYTES: usize = 2048;
 pub const MAX_EPOCH_RECORD_BYTES: usize = 64 * 1024;
 pub const MAX_ENTRY_SPANS: usize = 64 * 1024;
+const REWIND_STEP: u64 = 1 << 32;
 
 pub type SpaceKey = [u8; 16];
 pub type SpaceHash = [u8; 32];
@@ -36,6 +37,12 @@ pub struct StoredSpaceRecord {
     pub space: StoredSpace,
     pub cursor: u64,
     pub generation: u64,
+}
+
+impl StoredSpaceRecord {
+    pub fn adoption(&self) -> u64 {
+        self.generation % REWIND_STEP
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,8 +294,12 @@ fn stage_space(
 }
 
 fn next_generation(generation: u64) -> Result<u64> {
+    raised(generation, 1)
+}
+
+fn raised(generation: u64, step: u64) -> Result<u64> {
     generation
-        .checked_add(1)
+        .checked_add(step)
         .ok_or_else(|| store_failure("put", TEAM_SPACES.name(), "rewind generation exhausted"))
 }
 
@@ -428,7 +439,7 @@ pub fn rewind_space_cursor(
         let mut writes = WriteSet::new();
         stage_space(snapshot, &mut writes, space, |previous| {
             let record = previous.ok_or_else(missing_space)?;
-            let generation = next_generation(record.generation)?;
+            let generation = raised(record.generation, REWIND_STEP)?;
             Ok(StoredSpaceRecord { cursor: 0, generation, ..record })
         })?;
         let rows = rows_in(snapshot, space)?;

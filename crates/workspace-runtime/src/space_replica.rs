@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use serde::{Serialize, Serializer};
 use shared_errors::{Error, RelaySpaceError, Result, TeamDocumentRejection};
 use shared_types::{OperationSpan, QuotaClaim, SpaceRole};
 use store::{
@@ -10,6 +11,7 @@ use store::{
 use team_docs::{
     Acceptance, DeviceId, DocumentIdentity, EntryHeader, RecordId, SpaceEntry, SpaceId,
     SpaceIdentity, SpaceKeys, TeamDocumentKind, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    devices_hex, refuse,
 };
 
 use crate::blocking::run_blocking;
@@ -22,11 +24,21 @@ const MAX_CRASHED_ATTEMPTS: u8 = 2;
 const RETRY: StoredSpaceEntryState = StoredSpaceEntryState::Pending(SpacePendingReason::Gap);
 const OVERDUE_SECONDS: i64 = 60 * 60;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+fn authors_hex<S: Serializer>(
+    operations: &[(String, DeviceId)],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(operations.iter().map(|(document, author)| (document, author.to_hex())))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PullOutcome {
     pub merged: usize,
     pub rewound: bool,
+    #[serde(serialize_with = "devices_hex")]
     pub foreign_records: Vec<DeviceId>,
+    #[serde(serialize_with = "authors_hex")]
     pub reused_operations: Vec<(String, DeviceId)>,
     pub overdue_records: usize,
     pub overdue_gaps: usize,
@@ -105,10 +117,6 @@ impl SpaceReplica {
         self.open = Some(open);
         Ok(value)
     }
-}
-
-pub(crate) fn refuse(reason: RelaySpaceError) -> Error {
-    Error::RelaySpace { reason }
 }
 
 fn refused_state(error: Error) -> Result<StoredSpaceEntryState> {

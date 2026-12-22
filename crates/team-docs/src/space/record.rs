@@ -2,6 +2,7 @@ use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::X25519HkdfSha256;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{RelaySpaceError, Result};
 use shared_types::{SpaceDevice, SpaceRole};
@@ -39,6 +40,12 @@ impl RecordId {
 
     pub fn as_bytes(&self) -> &[u8; KEY_BYTES] {
         &self.0
+    }
+}
+
+impl Serialize for RecordId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&encode_hex(&self.0))
     }
 }
 

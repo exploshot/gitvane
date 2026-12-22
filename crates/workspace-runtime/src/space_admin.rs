@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use serde::{Serialize, Serializer};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
 use shared_types::{QuotaClaim, SpaceRole, SpaceStatus};
 use store::{
@@ -9,23 +10,27 @@ use store::{
 };
 use team_docs::{
     AdmissionCode, DeviceCode, DeviceId, EntryHeader, RecordChange, RecordId, RecoveryKey, Seat,
-    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, Zeroizing,
+    SpaceChange, SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, Zeroizing, device_hex, devices_hex,
+    refuse,
 };
 
 use crate::blocking::run_blocking;
 use crate::gitvane_account::RelayFuture;
 use crate::local_review_quality::timestamp;
 use crate::space_log::SpaceLog;
-use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record, refuse};
+use crate::space_replica::{OpenSpace, SpaceReplica, accepted_record};
 use crate::space_sync::{append_record, drain, list_log, send};
 
 const OPERATION: &str = "space_admin";
 const MAX_RECORD_ROUNDS: usize = 8;
 const RECOVERY_LABEL: &str = "recovery code";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AccessCut {
+    #[serde(serialize_with = "device_hex")]
     Device(DeviceId),
+    #[serde(serialize_with = "devices_hex")]
     Member(HashSet<DeviceId>),
 }
 
@@ -43,14 +48,26 @@ pub enum Removal {
     MemberOf(DeviceId),
 }
 
-#[derive(Debug, Default)]
+pub(crate) fn error_text<S: Serializer>(
+    error: &Option<Error>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    error.as_ref().map(ToString::to_string).serialize(serializer)
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdminOutcome {
+    #[serde(serialize_with = "error_text")]
     pub access_refused: Option<Error>,
+    #[serde(serialize_with = "error_text")]
     pub access_pending: Option<Error>,
+    pub dropped_cuts: Vec<AccessCut>,
     pub held: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Notices {
     pub changes: Vec<RecordChange>,
     pub replace_recovery_code: bool,

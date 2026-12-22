@@ -26,7 +26,7 @@ pub enum RelayRole {
     Reader,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelaySpace {
     #[serde(deserialize_with = "space_field")]
     pub id: SpaceId,

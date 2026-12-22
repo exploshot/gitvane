@@ -4,13 +4,10 @@ use std::sync::Arc;
 use clap::{Args, Subcommand};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::space_service::{GIT_PUBLISHING_CONSEQUENCE, SpaceService};
-use serde::Serialize;
+use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use shared_errors::{Error, RelaySpaceError};
-use shared_types::SpaceStatus;
-use team_docs::{AdmissionCode, DeviceId, RecoveryKey, Seat, SpaceId, Zeroizing, encode_hex};
-use workspace_runtime::live_spaces::SpaceReport;
-use workspace_runtime::space_admin::{AdminOutcome, Removal};
-use workspace_runtime::space_link::LinkOutcome;
+use team_docs::{AdmissionCode, DeviceId, RecoveryKey, Seat, SpaceId, Zeroizing, refuse};
+use workspace_runtime::space_admin::Removal;
 
 use crate::GlobalArgs;
 use crate::data_dir;
@@ -137,7 +134,7 @@ pub enum SpaceCommand {
         #[arg(long, help = "Mark the reported changes of the device list as seen")]
         acknowledge: bool,
     },
-    #[command(about = "Delete a space for all members, or its copy on this device")]
+    #[command(about = "Delete an own space for all members, or leave the space of someone else")]
     Delete {
         #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
         space: SpaceId,
@@ -165,22 +162,6 @@ impl From<SeatArgs> for Seat {
             None => Self::NewMember,
         }
     }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateReply {
-    space: SpaceStatus,
-    recovery_code_set: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LinkReply {
-    linked: bool,
-    documents: usize,
-    same_root: Vec<String>,
-    unknown_root: Vec<String>,
 }
 
 fn invalid(reason: &str) -> Failure {
@@ -220,6 +201,25 @@ fn read_code(prompt: &str) -> Result<Zeroizing<String>, Failure> {
     }
     let code = read_line()?;
     if code.is_empty() { Err(invalid(CODE_MISSING)) } else { Ok(code) }
+}
+
+fn read_hidden_code(prompt: &str) -> Result<Zeroizing<String>, Failure> {
+    let shown = tcgetattr(io::stdin()).map_err(|error| prompt_failure(error.into()))?;
+    let mut hidden = shown.clone();
+    hidden.local_modes.remove(LocalModes::ECHO);
+    hidden.local_modes.insert(LocalModes::ECHONL);
+    tcsetattr(io::stdin(), OptionalActions::Flush, &hidden)
+        .map_err(|error| prompt_failure(error.into()))?;
+    let code = read_code(prompt);
+    tcsetattr(io::stdin(), OptionalActions::Now, &shown)
+        .map_err(|error| prompt_failure(error.into()))?;
+    code
+}
+
+fn stores_recovery_code(key: &RecoveryKey) -> Result<bool, Failure> {
+    tell(view::RECOVERY_CODE_TITLE)?;
+    tell(&key.to_code())?;
+    accepts(&view::recovery_code_notice())
 }
 
 fn accepts(text: &str) -> Result<bool, Failure> {
@@ -269,7 +269,7 @@ async fn repository(global: &GlobalArgs) -> Result<String, Failure> {
 
 async fn offer_recovery(service: &SpaceService, space: SpaceId) -> Result<bool, Failure> {
     let key = service.recovery_key(space).await?;
-    if !accepts(&view::recovery_code(&key.to_code()))? {
+    if !stores_recovery_code(&key)? {
         return Ok(false);
     }
     service.set_recovery(space, Some(&key)).await?;
@@ -280,13 +280,17 @@ async fn create(service: &SpaceService, label: &str, no_recovery: bool) -> Resul
     if !no_recovery && !on_terminal() {
         return Err(invalid(RECOVERY_CHOICE));
     }
-    let space = service.create(label).await?;
+    let mut created = service.create(label).await?;
+    let space = SpaceId::from_hex(&created.space_id)?;
     let recovery_code_set = !no_recovery
-        && offer_recovery(service, SpaceId::from_hex(&space.space_id)?).await.map_err(
-            |failure| with_warning(failure, view::created_without_code(&space.space_id)),
-        )?;
-    let text = view::created(&space, recovery_code_set);
-    Output::new(CREATE_COMMAND, &CreateReply { space, recovery_code_set }, text)
+        && offer_recovery(service, space).await.map_err(|failure| {
+            with_warning(failure, view::created_without_code(&created.space_id))
+        })?;
+    if recovery_code_set {
+        created = service.members(space).await?;
+    }
+    let text = view::created(&created, recovery_code_set);
+    Output::new(CREATE_COMMAND, &created, text)
 }
 
 async fn admit(
@@ -299,6 +303,7 @@ async fn admit(
     let pasted = service.read_device(space, &code).await?;
     let question = view::admission_question(pasted.label(), pasted.device(), seat);
     confirm_device(&question, pasted.device(), fingerprint)?;
+    tell(&view::own_fingerprint(service.device().await?))?;
     let admission = service.admit(space, &pasted, seat).await?.encode()?;
     Output::new(ADMIT_COMMAND, &admission.as_str(), format!("{}\n", admission.as_str()))
 }
@@ -326,13 +331,15 @@ async fn recover(service: &SpaceService, space: SpaceId, label: &str) -> Result<
     if !on_terminal() {
         return Err(invalid(RECOVERY_TERMINAL));
     }
-    let recovery = RecoveryKey::from_code(&read_code(view::RECOVERY_CODE_PROMPT)?)?;
+    let recovery = RecoveryKey::from_code(&read_hidden_code(view::RECOVERY_CODE_PROMPT)?)?;
     let offer = service.read_recovery(space, recovery).await?;
     confirm(&view::recovery_question(&offer.status())?, false)?;
     let recovered = service.recover(offer, label).await?;
     let old_code_kept = || view::old_code_kept(&space.to_hex());
-    confirm(&view::replacement_code(&recovered.key().to_code()), false)
-        .map_err(|failure| with_warning(failure, old_code_kept()))?;
+    let stored = tell(view::REPLACE_CODE).and_then(|()| stores_recovery_code(recovered.key()));
+    if !stored.map_err(|failure| with_warning(failure, old_code_kept()))? {
+        return Err(with_warning(invalid(CONFIRM_REFUSED), old_code_kept()));
+    }
     let status = service
         .replace_recovery(recovered)
         .await
@@ -353,14 +360,11 @@ async fn remove(
         .devices
         .iter()
         .find(|known| known.device_id == id)
-        .ok_or(Error::RelaySpace { reason: RelaySpaceError::UnknownDevice })?;
+        .ok_or_else(|| refuse(RelaySpaceError::UnknownDevice))?;
     confirm(&view::removal_question(&known.label, device, member), yes)?;
     let removal = if member { Removal::MemberOf(device) } else { Removal::Device(device) };
-    let AdminOutcome { access_refused, access_pending, held } =
-        service.remove(space, removal).await?;
-    let access = view::RelayAccess::new(access_refused.as_ref(), access_pending.as_ref());
-    let reply = view::RemovalReply { device: id, member, access, held };
-    Output::new(REMOVE_COMMAND, &reply, view::removed(&reply, &space.to_hex()))
+    let outcome = service.remove(space, removal).await?;
+    Output::new(REMOVE_COMMAND, &outcome, view::removed(&outcome, member, space))
 }
 
 async fn link(
@@ -390,9 +394,7 @@ async fn link(
         confirm(&view::clones_question(&outcome), false)?;
         outcome = attempt(true).await?;
     }
-    let text = view::linked(outcome.documents);
-    let LinkOutcome { linked, same_root, unknown_root, documents } = outcome;
-    Output::new(LINK_COMMAND, &LinkReply { linked, documents, same_root, unknown_root }, text)
+    Output::new(LINK_COMMAND, &outcome, view::linked(outcome.documents))
 }
 
 async fn sync(
@@ -400,40 +402,11 @@ async fn sync(
     space: SpaceId,
     acknowledge: bool,
 ) -> Result<Output, Failure> {
-    let SpaceReport { outcome, access_refused, access_pending, notices } =
-        service.sync(space).await?;
-    if acknowledge && let Some(last) = notices.changes.last() {
+    let report = service.sync(space).await?;
+    if acknowledge && let Some(last) = report.notices.changes.last() {
         service.mark_seen(space, last.record).await?;
     }
-    let reply = view::SyncReply {
-        published: outcome.published,
-        merged: outcome.pulled.merged,
-        held: outcome.held,
-        rewound: outcome.pulled.rewound,
-        overdue: outcome.pulled.overdue_records + outcome.pulled.overdue_gaps,
-        foreign_records: outcome.pulled.foreign_records.iter().map(DeviceId::to_hex).collect(),
-        reused_operations: outcome
-            .pulled
-            .reused_operations
-            .iter()
-            .map(|(_, device)| device.to_hex())
-            .collect(),
-        access_refused: access_refused.map(|error| error.to_string()),
-        access_pending: access_pending.map(|error| error.to_string()),
-        replace_recovery_code: notices.replace_recovery_code,
-        changes: notices
-            .changes
-            .into_iter()
-            .map(|change| view::ListChange {
-                record: encode_hex(change.record.as_bytes()),
-                signer: change.signer.to_hex(),
-                signed_by_recovery: change.signed_by_recovery,
-                recovery_changed: change.recovery_changed,
-                removed: change.removed,
-            })
-            .collect(),
-    };
-    Output::new(SYNC_COMMAND, &reply, view::synced(&reply, &space.to_hex())?)
+    Output::new(SYNC_COMMAND, &report, view::synced(&report, space)?)
 }
 
 pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -450,6 +423,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         SpaceCommand::Create { label, no_recovery } => create(&service, &label, no_recovery).await,
         SpaceCommand::DeviceCode { label } => {
             let code = service.device_code(&label).await?;
+            tell(&view::own_fingerprint(service.device().await?))?;
             Output::new(DEVICE_CODE_COMMAND, &code, format!("{code}\n"))
         }
         SpaceCommand::Admit { space, seat, fingerprint } => {
@@ -491,7 +465,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         }
         SpaceCommand::Sync { space, acknowledge } => sync(&service, space, acknowledge).await,
         SpaceCommand::Delete { space, yes } => {
-            confirm(view::DELETE_QUESTION, yes)?;
+            confirm(&view::delete_question(space, service.deletion(space).await?), yes)?;
             let deletion = service.delete(space).await?;
             Output::new(DELETE_COMMAND, &deletion, view::deleted(deletion).to_owned())
         }

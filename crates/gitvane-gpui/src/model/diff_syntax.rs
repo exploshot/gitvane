@@ -305,7 +305,7 @@ impl<T: Clone> TextCache<T> {
 pub struct Emphasis {
     side: Option<(Arc<SideSyntax>, usize)>,
     old_side: Option<(Arc<SideSyntax>, usize)>,
-    shifted: Option<(SyntaxLanguage, Arc<[SyntaxRange]>)>,
+    shifted: Option<Arc<(SyntaxLanguage, Vec<SyntaxRange>)>>,
     pub changed: Option<Range<usize>>,
     runs: TextCache<TextRun>,
     comments: TextCache<IssueReference>,
@@ -340,10 +340,10 @@ impl Emphasis {
         (source.0.text.get(span)? == raw).then(|| Self {
             side: None,
             old_side: None,
-            shifted: Some((
+            shifted: Some(Arc::new((
                 source.0.language,
-                Arc::from(tab_shifted(source.0.line(index), raw, theme::DIFF_TAB_WIDTH)),
-            )),
+                tab_shifted(source.0.line(index), raw, theme::DIFF_TAB_WIDTH),
+            ))),
             changed: self.changed.clone(),
             runs: TextCache::default(),
             comments: TextCache::default(),
@@ -362,15 +362,15 @@ impl Emphasis {
     }
 
     pub fn language(&self) -> Option<SyntaxLanguage> {
-        if let Some((language, _)) = &self.shifted {
-            return Some(*language);
+        if let Some(shifted) = &self.shifted {
+            return Some(shifted.0);
         }
         self.side.as_ref().map(|(side, _)| side.language)
     }
 
     pub fn syntax(&self) -> &[SyntaxRange] {
-        if let Some((_, shifted)) = &self.shifted {
-            return shifted;
+        if let Some(shifted) = &self.shifted {
+            return &shifted.1;
         }
         match &self.side {
             Some((side, index)) => side.line(*index),

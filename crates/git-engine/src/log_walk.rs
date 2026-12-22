@@ -1,8 +1,8 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use git2::{Commit, ErrorCode, Mailmap, ObjectType, Oid, Repository};
 use regex::bytes::Regex;
@@ -10,7 +10,7 @@ use shared_errors::Error;
 
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::graph_pages::{LogFilter, validate_log_filter};
-use crate::history_topology::{CommitGraphFile, Topology, UNRANKED};
+use crate::history_topology::{CommitGraphFile, ReplaceMap, Topology, UNRANKED, has_replace_refs};
 use crate::repository::git_err;
 
 pub(crate) const LOG_OPERATION: &str = "filter_log";
@@ -73,7 +73,7 @@ pub(crate) fn walk_log<F>(
 where
     F: FnMut() -> Result<(), Error>,
 {
-    let mut walker = LogWalker::new(repo, range)?;
+    let mut walker = LogWalker::new(repo, range, checkpoint)?;
     let mut records = Vec::new();
     while let Some(record) = walker.next_record(checkpoint)? {
         records.push(record);
@@ -89,7 +89,7 @@ pub(crate) fn drawn_commits<F>(
 where
     F: FnMut() -> Result<(), Error>,
 {
-    let mut walker = LogWalker::new(repo, range)?;
+    let mut walker = LogWalker::new(repo, range, checkpoint)?;
     let mut drawn = Vec::new();
     while let Some((oid, _, _)) = walker.next_record(checkpoint)? {
         let parents = walker.changed_parents(oid, checkpoint)?;
@@ -118,6 +118,9 @@ struct WalkedCommit {
 pub(crate) struct LogWalker<'a> {
     repo: &'a Repository,
     graph: Option<Arc<CommitGraphFile>>,
+    replace: ReplaceMap,
+    cached_history: Option<Arc<CachedHistory>>,
+    cached_cursor: usize,
     order: LogOrder,
     skip: usize,
     count: Option<usize>,
@@ -140,7 +143,14 @@ pub(crate) struct LogWalker<'a> {
 }
 
 impl<'a> LogWalker<'a> {
-    pub(crate) fn new(repo: &'a Repository, range: &LogRange<'a>) -> Result<Self, Error> {
+    pub(crate) fn new<F>(
+        repo: &'a Repository,
+        range: &LogRange<'a>,
+        checkpoint: &mut F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
         validate_log_filter(range.filter)?;
         let bottom = resolve_commits(repo, range.hidden)?;
         let positive = if range.positive.is_empty() && range.hidden.is_empty() {
@@ -150,9 +160,13 @@ impl<'a> LogWalker<'a> {
         };
         let author = range.filter.author.as_deref();
         let reads_graph = range.order.is_topological() || !bottom.is_empty();
+        let replace = ReplaceMap::load(repo)?;
         let mut walker = Self {
             repo,
             graph: if reads_graph { CommitGraphFile::open(repo)? } else { None },
+            replace,
+            cached_history: None,
+            cached_cursor: 0,
             order: range.order,
             skip: range.skip,
             count: range.count,
@@ -173,6 +187,19 @@ impl<'a> LogWalker<'a> {
             expanded: 0,
             emitted: Vec::new(),
         };
+        if walker.graph.is_none()
+            && walker.is_lazy()
+            && range.order == LogOrder::Topological
+            && walker.paths.is_empty()
+            && range.count.is_some()
+            && !positive.is_empty()
+            && !has_replace_refs(repo)?
+        {
+            walker.cached_history = cached_full_topo_order(repo, &positive, checkpoint)?;
+        }
+        if walker.cached_history.is_some() {
+            return Ok(walker);
+        }
         for oid in positive.iter().chain(&bottom) {
             walker.enqueue(*oid)?;
         }
@@ -278,6 +305,9 @@ impl<'a> LogWalker<'a> {
     where
         F: FnMut() -> Result<(), Error>,
     {
+        if let Some(history) = self.cached_history.clone() {
+            return self.advance_cached(&history, checkpoint);
+        }
         if self.is_lazy() {
             return self.next_ready(checkpoint);
         }
@@ -302,6 +332,46 @@ impl<'a> LogWalker<'a> {
             return Ok(Some(oid));
         }
         Ok(None)
+    }
+
+    fn advance_cached<F>(
+        &mut self,
+        history: &CachedHistory,
+        checkpoint: &mut F,
+    ) -> Result<Option<Oid>, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        let Some(&oid) = history.order.get(self.cached_cursor) else { return Ok(None) };
+        self.cached_cursor += 1;
+        checkpoint()?;
+        self.load_from_history(oid, history)?;
+        let parents = self.commit(oid)?.parents.clone();
+        for parent in parents {
+            self.load_from_history(parent, history)?;
+        }
+        Ok(Some(oid))
+    }
+
+    fn load_from_history(&mut self, oid: Oid, history: &CachedHistory) -> Result<(), Error> {
+        if self.commits.contains_key(&oid) {
+            return Ok(());
+        }
+        let (time, parents) = history.data.get(&oid).ok_or_else(lost_commit)?;
+        self.commits.insert(
+            oid,
+            WalkedCommit {
+                time: *time,
+                generation: UNRANKED,
+                parents: parents.clone(),
+                waiting: 0,
+                queued: false,
+                settled: true,
+                emitted: true,
+                unchanged: false,
+            },
+        );
+        Ok(())
     }
 
     fn next_ready<F>(&mut self, checkpoint: &mut F) -> Result<Option<Oid>, Error>
@@ -396,7 +466,7 @@ impl<'a> LogWalker<'a> {
             return Ok(());
         }
         let included = !self.excluded.contains(&oid);
-        let loaded = match Topology::load(self.repo, self.graph.as_deref(), oid) {
+        let loaded = match Topology::load(self.repo, self.graph.as_deref(), &self.replace, oid) {
             Ok(loaded) => loaded,
             Err(error) if error.code() == ErrorCode::NotFound && !included => return Ok(()),
             Err(error) => return Err(git_err(LOG_OPERATION, error)),
@@ -551,7 +621,7 @@ impl<'a> LogWalker<'a> {
         }
         let tree = self
             .repo
-            .find_commit(oid)
+            .find_commit(self.replace.resolve(oid))
             .and_then(|commit| commit.tree())
             .map_err(|error| git_err(LOG_OPERATION, error))?;
         let entries = self
@@ -575,7 +645,9 @@ impl<'a> LogWalker<'a> {
         if commit.unchanged || self.until.is_some_and(|until| commit.time > until) {
             return Ok(false);
         }
-        self.author.as_ref().map_or(Ok(true), |author| author.matches(self.repo, oid))
+        self.author
+            .as_ref()
+            .map_or(Ok(true), |author| author.matches(self.repo, &self.replace, oid))
     }
 
     fn changed_parents<F>(&mut self, oid: Oid, checkpoint: &mut F) -> Result<Vec<Oid>, Error>
@@ -619,6 +691,80 @@ fn lost_commit() -> Error {
     Error::Git { operation: LOG_OPERATION, detail: LOST_COMMIT.to_owned() }
 }
 
+struct CachedHistory {
+    order: Vec<Oid>,
+    data: HashMap<Oid, (i64, Vec<Oid>)>,
+}
+
+struct CachedOrder {
+    common: PathBuf,
+    tips: Vec<Oid>,
+    history: Arc<CachedHistory>,
+}
+
+static ORDER_CACHE: OnceLock<Mutex<VecDeque<CachedOrder>>> = OnceLock::new();
+const MAX_CACHED_ORDERS: usize = 2;
+const MAX_CACHED_HISTORY_COMMITS: usize = 200_000;
+const ORDER_CACHE_UNAVAILABLE: &str = "log order cache is unavailable";
+
+fn order_cache_unavailable() -> Error {
+    Error::Git { operation: LOG_OPERATION, detail: ORDER_CACHE_UNAVAILABLE.to_owned() }
+}
+
+fn cached_full_topo_order<C>(
+    repo: &Repository,
+    tips: &[Oid],
+    checkpoint: &mut C,
+) -> Result<Option<Arc<CachedHistory>>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    let mut key_tips = tips.to_vec();
+    key_tips.sort_unstable();
+    key_tips.dedup();
+    let common = repo.commondir().to_path_buf();
+    let cache = ORDER_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
+    {
+        let entries = cache.lock().map_err(|_| order_cache_unavailable())?;
+        if let Some(entry) =
+            entries.iter().find(|entry| entry.common == common && entry.tips == key_tips)
+        {
+            return Ok(Some(Arc::clone(&entry.history)));
+        }
+    }
+    let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
+    let filter = LogFilter::default();
+    let records = walk_log(
+        repo,
+        &LogRange {
+            positive: &positive,
+            hidden: &[],
+            filter: &filter,
+            order: LogOrder::Topological,
+            skip: 0,
+            count: None,
+        },
+        checkpoint,
+    )?;
+    if records.len() > MAX_CACHED_HISTORY_COMMITS {
+        return Ok(None);
+    }
+    let mut order = Vec::with_capacity(records.len());
+    let mut data = HashMap::with_capacity(records.len());
+    for (oid, time, parents) in records {
+        order.push(oid);
+        data.insert(oid, (time, parents));
+    }
+    let history = Arc::new(CachedHistory { order, data });
+    let mut entries = cache.lock().map_err(|_| order_cache_unavailable())?;
+    entries.retain(|entry| !(entry.common == common && entry.tips == key_tips));
+    if entries.len() == MAX_CACHED_ORDERS {
+        entries.pop_front();
+    }
+    entries.push_back(CachedOrder { common, tips: key_tips, history: Arc::clone(&history) });
+    Ok(Some(history))
+}
+
 fn resolve_commits(repo: &Repository, references: &[String]) -> Result<Vec<Oid>, Error> {
     let mut commits = Vec::new();
     for reference in references {
@@ -654,12 +800,14 @@ pub(crate) fn log_author(
     commit: &Commit<'_>,
     mailmap: Option<&Mailmap>,
 ) -> Result<git2::Signature<'static>, Error> {
-    match mailmap {
-        Some(mailmap) => {
-            commit.author_with_mailmap(mailmap).map_err(|error| git_err(LOG_OPERATION, error))
-        }
-        None => Ok(commit.author().to_owned()),
-    }
+    let raw = commit.author();
+    let Some(mailmap) = mailmap else { return Ok(raw.to_owned()) };
+    let encoding = commit.message_encoding().map_err(|error| git_err(LOG_OPERATION, error))?;
+    let name = crate::log_text::decode_bytes(raw.name_bytes(), encoding);
+    let email = crate::log_text::decode_bytes(raw.email_bytes(), encoding);
+    let decoded = git2::Signature::new(&name, &email, &raw.when())
+        .map_err(|error| git_err(LOG_OPERATION, error))?;
+    mailmap.resolve_signature(&decoded).map_err(|error| git_err(LOG_OPERATION, error))
 }
 
 struct AuthorPattern {
@@ -688,8 +836,10 @@ impl AuthorPattern {
         Ok(Self { pattern, mailmap: log_mailmap(repo)? })
     }
 
-    fn matches(&self, repo: &Repository, oid: Oid) -> Result<bool, Error> {
-        let commit = repo.find_commit(oid).map_err(|error| git_err(LOG_OPERATION, error))?;
+    fn matches(&self, repo: &Repository, replace: &ReplaceMap, oid: Oid) -> Result<bool, Error> {
+        let commit = repo
+            .find_commit(replace.resolve(oid))
+            .map_err(|error| git_err(LOG_OPERATION, error))?;
         let author = log_author(&commit, self.mailmap.as_ref())?;
         let identity = [author.name_bytes(), b" <", author.email_bytes(), b">"].concat();
         Ok(self.pattern.is_match(&identity))

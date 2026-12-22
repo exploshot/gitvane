@@ -140,18 +140,19 @@ pub(crate) fn readable_repo_config(
     operation: &'static str,
 ) -> Result<Config, Error> {
     ensure_config_readable(&repo.commondir().join(LOCAL_CONFIG_FILE))?;
-    if let Ok(global) = Config::find_global() {
-        ensure_config_readable(&global)?;
+    match Config::find_global() {
+        Ok(global) => ensure_config_readable(&global)?,
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(crate::repository::git_err(operation, error)),
     }
     repo.config().map_err(|error| crate::repository::git_err(operation, error))
 }
 
 fn ensure_config_readable(path: &Path) -> Result<(), Error> {
     match std::fs::File::open(path) {
-        Err(error) if matches!(error.raw_os_error(), Some(libc::EACCES) | Some(libc::EPERM)) => {
-            Err(Error::GitConfigurationUnreadable { path: path.to_path_buf() })
-        }
-        _ => Ok(()),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(Error::GitConfigurationUnreadable { path: path.to_path_buf() }),
     }
 }
 

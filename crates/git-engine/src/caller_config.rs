@@ -189,10 +189,14 @@ fn add_file(
             Some(repo) => config.add_file_with_repo(&path, level, false, repo),
             None => config.add_file(&path, level, false),
         }
-        .map_err(failure),
+        .map_err(|error| config_file_unreadable(&path, error)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
         Err(error) => Err(failure(error)),
     }
+}
+
+fn config_file_unreadable(path: &std::path::Path, _error: git2::Error) -> Error {
+    Error::GitConfigurationUnreadable { path: path.to_path_buf() }
 }
 
 fn unquote(input: &mut &str) -> Result<String, Error> {

@@ -316,6 +316,65 @@ fn desktop_graph_shas(fixture: &Fixture) -> Vec<String> {
 }
 
 #[test]
+fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
+    const DIAMONDS: usize = 40;
+    const PAGE_LIMIT: u32 = 10;
+    let fixture = Fixture::new();
+    let mut tip = fixture.commit(0, &[], "root");
+    for index in 0..DIAMONDS {
+        let base = 3 * index as i64;
+        let left = fixture.commit(base + 1, &[tip], "left");
+        let right = fixture.commit(base + 2, &[tip], "right");
+        tip = fixture.commit(base + 3, &[left, right], "merge");
+    }
+    fixture.tip("refs/heads/main", tip);
+    let output = Command::new("git")
+        .args(["-C", fixture.path(), "log", "--topo-order", "--format=%H", "--all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let expected =
+        String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(expected.len(), 3 * DIAMONDS + 1);
+    let mut store = GraphPageStore::new(test_limits()).unwrap();
+    let mut cursor = None;
+    let mut shas = Vec::new();
+    let mut page_index = 0;
+    let mut second_page_checkpoints = 0;
+    loop {
+        let mut checkpoints = 0;
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: None,
+                    cursor,
+                    limit: PAGE_LIMIT,
+                },
+                || {
+                    checkpoints += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        if page_index == 1 {
+            second_page_checkpoints = checkpoints;
+        }
+        shas.extend(page.nodes.into_iter().map(|node| node.sha));
+        cursor = page.next_cursor;
+        page_index += 1;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(shas, expected);
+    assert!(page_index > 2);
+    assert!(second_page_checkpoints > 0);
+    assert!(second_page_checkpoints <= 10 * PAGE_LIMIT as usize);
+}
+
+#[test]
 fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");

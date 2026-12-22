@@ -809,6 +809,9 @@ where
     if shallow || tips.is_empty() || crate::history_topology::has_replace_refs(repository)? {
         return Ok(Vec::new());
     }
+    if CommitGraphFile::open(repository)?.is_none() {
+        return Ok(Vec::new());
+    }
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
     let filter = LogFilter::default();
     let mut walker = LogWalker::new(
@@ -821,6 +824,7 @@ where
             skip: 0,
             count: Some(FIRST_WINDOW_ROWS),
         },
+        checkpoint,
     )?;
     if !walker.reads_commit_graph() {
         return Ok(Vec::new());

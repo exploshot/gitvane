@@ -1689,6 +1689,7 @@ where
             skip: 0,
             count: None,
         },
+        checkpoint,
     )?;
     while let Some(record) = walker.next_record(checkpoint)? {
         if scan.reaches_last(record)? {
@@ -2487,6 +2488,7 @@ impl GraphPageStore {
                         skip: 0,
                         count: Some(count),
                     },
+                    checkpoint,
                 )?);
                 let mut oids = Vec::new();
                 while let Some((oid, _, _)) = walker.next_record(checkpoint)? {

@@ -17,6 +17,9 @@ pub(crate) const UNRANKED: u32 = u32::MAX;
 const GRAFTS_FILE: &str = "info/grafts";
 const SHALLOW_FILE: &str = "shallow";
 const REPLACE_REFS_GLOB: &str = "refs/replace/*";
+const REPLACE_REFS_PREFIX: &str = "refs/replace/";
+const NO_REPLACE_OBJECTS_ENV: &str = "GIT_NO_REPLACE_OBJECTS";
+const USE_REPLACE_REFS_KEY: &str = "core.useReplaceRefs";
 const INFO_DIRECTORY: &str = "objects/info";
 const GRAPH_FILE: &str = "commit-graph";
 const CHAIN_DIRECTORY: &str = "commit-graphs";
@@ -49,17 +52,63 @@ impl Topology {
     pub(crate) fn load(
         repo: &Repository,
         graph: Option<&CommitGraphFile>,
+        replace: &ReplaceMap,
         oid: Oid,
     ) -> Result<Self, git2::Error> {
         if let Some(entry) = graph.and_then(|graph| graph.commit(oid)) {
             return Ok(entry);
         }
-        let commit = repo.find_commit(oid)?;
+        let commit = repo.find_commit(replace.resolve(oid))?;
         Ok(Self {
             timestamp: commit.time().seconds(),
             generation: UNRANKED,
             parents: commit.parent_ids().collect(),
         })
+    }
+}
+
+pub(crate) struct ReplaceMap(HashMap<Oid, Oid>);
+
+impl ReplaceMap {
+    pub(crate) fn empty() -> Self {
+        Self(HashMap::new())
+    }
+
+    pub(crate) fn load(repo: &Repository) -> Result<Self, Error> {
+        if !replace_refs_enabled(repo)? {
+            return Ok(Self::empty());
+        }
+        let mut map = HashMap::new();
+        let references =
+            repo.references_glob(REPLACE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?;
+        for reference in references {
+            let reference = reference.map_err(|error| git_err(OPERATION, error))?;
+            let Ok(name) = reference.name() else { continue };
+            let Some(hex) = name.strip_prefix(REPLACE_REFS_PREFIX) else { continue };
+            let Ok(original) = Oid::from_str_ext(hex, repo.object_format()) else { continue };
+            let Some(target) = reference.target() else { continue };
+            map.insert(original, target);
+        }
+        Ok(Self(map))
+    }
+
+    pub(crate) fn resolve(&self, oid: Oid) -> Oid {
+        match self.0.get(&oid) {
+            Some(replacement) => *replacement,
+            None => oid,
+        }
+    }
+}
+
+fn replace_refs_enabled(repo: &Repository) -> Result<bool, Error> {
+    if std::env::var_os(NO_REPLACE_OBJECTS_ENV).is_some() {
+        return Ok(false);
+    }
+    let config = crate::git_environment::readable_repo_config(repo, OPERATION)?;
+    match crate::git_environment::optional_config(config.get_bool(USE_REPLACE_REFS_KEY), OPERATION)?
+    {
+        Some(enabled) => Ok(enabled),
+        None => Ok(true),
     }
 }
 
@@ -78,6 +127,9 @@ struct CachedGraph {
 static GRAPH_CACHE: OnceLock<Mutex<VecDeque<CachedGraph>>> = OnceLock::new();
 
 pub(crate) fn has_replace_refs(repo: &Repository) -> Result<bool, Error> {
+    if !replace_refs_enabled(repo)? {
+        return Ok(false);
+    }
     Ok(repo
         .references_glob(REPLACE_REFS_GLOB)
         .map_err(|error| git_err(OPERATION, error))?
@@ -326,8 +378,8 @@ where
             continue;
         }
         checkpoint()?;
-        let entry =
-            Topology::load(repo, Some(graph), oid).map_err(|error| git_err(OPERATION, error))?;
+        let entry = Topology::load(repo, Some(graph), &ReplaceMap::empty(), oid)
+            .map_err(|error| git_err(OPERATION, error))?;
         pending.extend(&entry.parents);
         topology.insert(oid, entry);
     }

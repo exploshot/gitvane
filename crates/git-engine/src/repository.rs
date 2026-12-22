@@ -1819,7 +1819,7 @@ fn add_pinned_config_file_with_repository(
 
 #[cfg(target_os = "macos")]
 fn config_file_unreadable(path: &Path, error: git2::Error) -> Error {
-    if error.code() == ErrorCode::Locked {
+    if matches!(error.code(), ErrorCode::Locked | ErrorCode::NotFound) {
         return Error::GitConfigurationUnreadable { path: path.to_path_buf() };
     }
     git_err(REPOSITORY_METADATA_OPERATION, error)

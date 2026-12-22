@@ -21,7 +21,103 @@ fn damaged_commit_graph_files_are_left_out() {
 }
 
 #[test]
-fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
+fn log_walk_follows_replace_refs_like_stock_git() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let signature =
+        git2::Signature::new("Fixture", "fixture@example.test", &git2::Time::new(1000, 0)).unwrap();
+    let root =
+        repo.commit(Some("refs/heads/main"), &signature, &signature, "root", &tree, &[]).unwrap();
+    let left = repo
+        .commit(
+            Some("refs/heads/main"),
+            &signature,
+            &signature,
+            "left",
+            &tree,
+            &[&repo.find_commit(root).unwrap()],
+        )
+        .unwrap();
+    let right = repo
+        .commit(
+            Some("refs/heads/side"),
+            &signature,
+            &signature,
+            "right",
+            &tree,
+            &[&repo.find_commit(root).unwrap()],
+        )
+        .unwrap();
+    let merge = repo
+        .commit(
+            Some("refs/heads/main"),
+            &signature,
+            &signature,
+            "merge",
+            &tree,
+            &[&repo.find_commit(left).unwrap(), &repo.find_commit(right).unwrap()],
+        )
+        .unwrap();
+    let replacement = repo
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "grafted merge",
+            &tree,
+            &[&repo.find_commit(left).unwrap()],
+        )
+        .unwrap();
+    repo.reference(&format!("refs/replace/{merge}"), replacement, false, "fixture").unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let positive = vec![merge.to_string()];
+    let walked_parents = |repo: &Repository| {
+        let records = crate::log_walk::walk_log(
+            repo,
+            &crate::log_walk::LogRange {
+                positive: &positive,
+                hidden: &[],
+                filter: &crate::graph_pages::LogFilter::default(),
+                order: crate::log_walk::LogOrder::Topological,
+                skip: 0,
+                count: None,
+            },
+            &mut || Ok(()),
+        )
+        .unwrap();
+        records
+            .into_iter()
+            .find(|(oid, _, _)| *oid == merge)
+            .map(|(_, _, parents)| parents)
+            .unwrap()
+    };
+    let git_parents = |directory: &std::path::Path, merge: Oid| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(directory)
+            .args(["log", "--no-walk", "--format=%P", &merge.to_string()])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .split_whitespace()
+            .map(|hex| Oid::from_str(hex).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(walked_parents(&repo), vec![left]);
+    assert_eq!(git_parents(directory.path(), merge), vec![left]);
+    let mut config = repo.config().unwrap();
+    config.set_bool("core.useReplaceRefs", false).unwrap();
+    assert_eq!(walked_parents(&repo), vec![left, right]);
+    assert_eq!(git_parents(directory.path(), merge), vec![left, right]);
+}
+
+#[test]
+fn accelerated_odb_snapshot_matches_raw_order_and_ignores_replace_refs() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();
     let tree_id = repo.treebuilder(None).unwrap().write().unwrap();

@@ -10,6 +10,7 @@ use shared_errors::Error;
 use unicode_width::UnicodeWidthStr;
 
 use crate::git_environment::{optional_config, readable_repo_config};
+use crate::history_topology::ReplaceMap;
 use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap};
 use crate::repository::git_err;
 
@@ -50,6 +51,7 @@ pub(crate) struct LogText<'a> {
     mailmap: Option<Mailmap>,
     notes_ref: Option<String>,
     date: DateStyle,
+    replace: ReplaceMap,
 }
 
 impl<'a> LogText<'a> {
@@ -67,11 +69,12 @@ impl<'a> LogText<'a> {
             mailmap: log_mailmap(repo)?,
             notes_ref: noted.then_some(notes_ref),
             date: date.as_deref().map_or(Ok(DateStyle::default()), DateStyle::named)?,
+            replace: ReplaceMap::load(repo)?,
         })
     }
 
     pub(crate) fn render(&self, oid: Oid, parents: Option<&[Oid]>) -> Result<String, Error> {
-        let commit = self.repo.find_commit(oid).map_err(log_error)?;
+        let commit = self.repo.find_commit(self.replace.resolve(oid)).map_err(log_error)?;
         let encoding = commit.message_encoding().map_err(log_error)?;
         let message = decode_bytes(commit.message_raw_bytes(), encoding);
         let lines = message
@@ -85,10 +88,11 @@ impl<'a> LogText<'a> {
         let mut text = format!("commit {oid}\n");
         self.push_merge(&mut text, &commit, parents)?;
         let author = log_author(&commit, self.mailmap.as_ref())?;
+        let author_encoding = if self.mailmap.is_some() { None } else { encoding };
         text.push_str("Author: ");
-        text.push_str(&decode_bytes(author.name_bytes(), encoding));
+        text.push_str(&decode_bytes(author.name_bytes(), author_encoding));
         text.push_str(" <");
-        text.push_str(&decode_bytes(author.email_bytes(), encoding));
+        text.push_str(&decode_bytes(author.email_bytes(), author_encoding));
         text.push_str(">\nDate:   ");
         text.push_str(&self.date.render(author.when())?);
         text.push_str("\n\n");
@@ -168,11 +172,40 @@ fn log_failure(error: impl std::fmt::Display) -> Error {
     Error::Git { operation: LOG_OPERATION, detail: error.to_string() }
 }
 
-fn decode_bytes<'a>(bytes: &'a [u8], encoding: Option<&str>) -> std::borrow::Cow<'a, str> {
-    let encoding = encoding
-        .and_then(|label| Encoding::for_label(label.as_bytes()))
-        .map_or(UTF_8, |found| found);
-    encoding.decode(bytes).0
+pub(crate) fn decode_bytes<'a>(
+    bytes: &'a [u8],
+    encoding: Option<&str>,
+) -> std::borrow::Cow<'a, str> {
+    match encoding.and_then(resolve_text_encoding) {
+        Some(encoding) => encoding.decode_without_bom_handling(bytes).0,
+        None if encoding.is_some() => decode_latin1(bytes),
+        None => UTF_8.decode_without_bom_handling(bytes).0,
+    }
+}
+
+fn resolve_text_encoding(label: &str) -> Option<&'static Encoding> {
+    if is_latin1_label(label) { None } else { Encoding::for_label(label.as_bytes()) }
+}
+
+fn is_latin1_label(label: &str) -> bool {
+    matches!(
+        label.trim().to_ascii_lowercase().as_str(),
+        "iso-8859-1"
+            | "iso8859-1"
+            | "iso_8859-1"
+            | "iso_8859-1:1987"
+            | "iso-ir-100"
+            | "latin1"
+            | "latin-1"
+            | "l1"
+            | "ibm819"
+            | "cp819"
+            | "csisolatin1"
+    )
+}
+
+fn decode_latin1(bytes: &[u8]) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Owned(bytes.iter().map(|&byte| byte as char).collect())
 }
 
 fn push_expanded(text: &mut String, line: &str) {

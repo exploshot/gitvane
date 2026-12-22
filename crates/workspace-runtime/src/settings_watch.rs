@@ -121,14 +121,11 @@ fn work(
     store: Arc<SqlStore>,
     global: PathBuf,
     watched: Option<Watched>,
+    mut app: Seen<AppSettings>,
+    mut repository: Seen<RepositorySettings>,
     emit: impl Fn(SettingsEvent),
 ) {
     let policy = CoalescePolicy::LOCAL;
-    let mut app = outcome(&global, operational_settings::app_settings(&store));
-    let mut repository = match &watched {
-        Some(watched) => outcome(&watched.file, repository_settings::read(&store, &watched.common)),
-        None => Seen::Valid(RepositorySettings::default()),
-    };
     let mut errors = Vec::new();
     while let Ok(first) = receiver.recv() {
         if !absorb(first, &mut errors) {
@@ -209,7 +206,16 @@ impl SettingsWatch {
             std::fs::create_dir_all(directory).map_err(io_error)?;
             watcher.watch(directory, RecursiveMode::NonRecursive).map_err(watch_error)?;
         }
-        let worker = std::thread::spawn(move || work(receiver, store, global, watched, emit));
+        let app = outcome(&global, operational_settings::app_settings(&store));
+        let repository = match &watched {
+            Some(watched) => {
+                outcome(&watched.file, repository_settings::read(&store, &watched.common))
+            }
+            None => Seen::Valid(RepositorySettings::default()),
+        };
+        let worker = std::thread::spawn(move || {
+            work(receiver, store, global, watched, app, repository, emit)
+        });
         Ok(Self { worker, delivery_failed, watcher })
     }
 

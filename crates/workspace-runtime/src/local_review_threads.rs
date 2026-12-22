@@ -1,10 +1,10 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalPullRequestProjection,
-    LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment,
-    LocalReviewThread, LocalReviewThreadListOutcome, LocalReviewThreadListing,
-    LocalReviewThreadMutation, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
-    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
+    LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewComment, LocalReviewThread,
+    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest,
 };
 use store::SqlStore;
 use team_docs::{
@@ -75,39 +75,6 @@ pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalRev
     })
 }
 
-fn engine_thread(thread: LocalReviewThread) -> git_engine::LocalReviewThread {
-    let anchor_outcome = match thread.anchor_outcome {
-        LocalReviewAnchorOutcome::Kept => git_engine::LocalReviewAnchorOutcome::Kept,
-        LocalReviewAnchorOutcome::Moved { previous } => {
-            git_engine::LocalReviewAnchorOutcome::Moved { previous }
-        }
-        LocalReviewAnchorOutcome::Orphaned { reason } => {
-            git_engine::LocalReviewAnchorOutcome::Orphaned { reason }
-        }
-    };
-    git_engine::LocalReviewThread {
-        id: thread.id,
-        anchor: thread.anchor,
-        anchor_outcome,
-        comments: thread
-            .comments
-            .into_iter()
-            .map(|comment| git_engine::LocalReviewComment {
-                id: comment.id,
-                author: match comment.author {
-                    LocalReviewAuthor::Human => git_engine::LocalReviewAuthor::Human,
-                    LocalReviewAuthor::Agent { name } => {
-                        git_engine::LocalReviewAuthor::Agent { name }
-                    }
-                },
-                body: comment.body,
-                created_at: comment.created_at,
-            })
-            .collect(),
-        resolved: thread.resolved,
-    }
-}
-
 pub struct ReviewThreads<'a> {
     store: &'a SqlStore,
     path: &'a str,
@@ -148,10 +115,6 @@ impl<'a> ReviewThreads<'a> {
             .into_iter()
             .map(|thread| shared_thread(thread, &self.record.head_oid))
             .collect()
-    }
-
-    pub fn engine_threads(&self) -> Result<Vec<git_engine::LocalReviewThread>> {
-        Ok(self.threads()?.into_iter().map(engine_thread).collect())
     }
 
     pub fn listing(

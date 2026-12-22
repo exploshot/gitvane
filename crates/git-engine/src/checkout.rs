@@ -30,7 +30,7 @@ const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
 const UNMERGED_BRANCHES: &str = "unmerged_branches";
 const MIN_UNMERGED_WALK_BRANCHES: usize = 64;
 const MAX_UNMERGED_WALKS: usize = 8;
-const REVWALK_CHECKPOINT_INTERVAL: usize = 4096;
+const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
@@ -316,7 +316,7 @@ fn delete_branch_internal(
         }
     }
     if !request.force {
-        let (merged, _) = branch_merge_status(repo, &branch, DELETE, &|| Ok(()))?;
+        let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
         if !merged {
             return Err(Error::BranchMutationRefused {
                 branch_name: request.branch_name.clone(),
@@ -442,7 +442,6 @@ pub fn inspect_context_target(
     repo_path: &str,
     commit_oid: &str,
     branch_name: Option<&str>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<ContextTargetState, Error> {
     let repo = open_repository(repo_path)?;
     let oid = validated_oid(commit_oid)?;
@@ -456,8 +455,7 @@ pub fn inspect_context_target(
                 detail: STALE_BRANCH.into(),
             });
         }
-        let (merged, merge_target) =
-            branch_merge_status(&repo, &branch, INSPECT_CONTEXT_TARGET, checkpoint)?;
+        let (merged, merge_target) = branch_merge_status(&repo, &branch, INSPECT_CONTEXT_TARGET)?;
         let worktrees = list_worktrees(repo_path)?;
         let occupied = if worktrees.iter().any(|tree| tree.branch_name.as_deref() == Some(name)) {
             Some(true)
@@ -609,7 +607,7 @@ pub fn unmerged_branches(
             wanted.insert(*tip);
         }
         for (visited, id) in walk.by_ref().enumerate() {
-            if visited.is_multiple_of(REVWALK_CHECKPOINT_INTERVAL) {
+            if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
                 checkpoint()?;
             }
             let id = id.map_err(failed)?;
@@ -643,7 +641,6 @@ pub(crate) fn branch_merge_status(
     repo: &Repository,
     branch: &Branch<'_>,
     operation: &'static str,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(bool, String), Error> {
     let upstream = upstream_target(branch, operation)?;
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
@@ -661,10 +658,7 @@ pub(crate) fn branch_merge_status(
     for (target, _) in &candidates {
         walk.push(*target).map_err(|err| git_err(operation, err))?;
     }
-    for (visited, id) in walk.enumerate() {
-        if visited.is_multiple_of(REVWALK_CHECKPOINT_INTERVAL) {
-            checkpoint()?;
-        }
+    for id in walk {
         if id.map_err(|err| git_err(operation, err))? == tip.id() {
             return Ok((true, fallback_name));
         }

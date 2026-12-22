@@ -978,6 +978,10 @@ impl ReferenceUrls {
         if self.kind != ProviderKind::GitLab {
             return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
         }
+        self.change_request(number)
+    }
+
+    pub fn change_request(&self, number: u64) -> Result<String, Error> {
         self.resolve(self.kind.change_request_path(), number)
     }
 

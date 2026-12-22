@@ -708,9 +708,14 @@ impl ProviderReviewModel {
             .get(at.comment)
             .ok_or_else(thread_write_unavailable)?;
         let comment_id = comment.node_id.clone().ok_or_else(thread_write_unavailable)?;
-        let review_ref = self.target.web_url.clone().ok_or_else(|| Error::Validation {
-            reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
-        })?;
+        let review_ref = self
+            .target
+            .reference_urls
+            .as_ref()
+            .ok_or_else(|| Error::Validation {
+                reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
+            })?
+            .change_request(self.target.number)?;
         Ok((review_ref, comment_id, comment.body.to_string()))
     }
 

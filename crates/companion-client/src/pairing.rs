@@ -29,10 +29,11 @@ pub async fn pair(
     link: PairingLink,
     phone_name: String,
 ) -> Result<PendingPairing> {
+    let PairingLink { node, mut secret, host, relay, addresses } = link;
     if phone_name.chars().count() > MAX_COMPANION_TEXT_CHARACTERS {
+        secret.zeroize();
         return Err(rejected(CompanionRejection::MalformedRequest));
     }
-    let PairingLink { node, secret, host, relay, addresses } = link;
     let mut request = CompanionRequest::Pair { secret, name: phone_name };
     let encoded = encode(&request);
     if let CompanionRequest::Pair { secret, .. } = &mut request {

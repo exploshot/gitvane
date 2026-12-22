@@ -1201,9 +1201,9 @@ impl RepositoryRuntime {
         comment_id: String,
         body: String,
     ) -> RuntimeFuture<BusReviewBridge> {
-        let services = self.agent_run_services();
+        let bus = self.run_services.bus.clone();
         run_on(&self.handle, async move {
-            let bus = services?.bus().cloned().ok_or_else(agent_bus_unavailable)?;
+            let bus = bus.ok_or_else(agent_bus_unavailable)?;
             bus.bridge_review_comment(review_ref, comment_id, body).await
         })
     }

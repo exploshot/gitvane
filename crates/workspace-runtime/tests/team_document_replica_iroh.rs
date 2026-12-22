@@ -7,10 +7,18 @@ use std::sync::Arc;
 use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint, TeamDocumentReplica};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
+};
+use store::{
+    CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, RecordId, RepositoryRecord, StoredDeployment, StoredProviderKind,
+};
 use team_docs::{
     DeviceId, DeviceKey, KeyVault, MAX_PROVIDER_THREAD_BYTES, MultiplanDocument, SignedUpdate,
-    ThreadComment, ThreadRecord,
+    ThreadComment, ThreadDocument, ThreadRecord,
 };
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -277,4 +285,127 @@ async fn own_peer_ref_signed_by_another_trusted_device_is_capped_and_skipped() {
 
     publish(&own);
     converge().await.unwrap();
+}
+
+const BRANCH: &str = "feature";
+const PULL_REQUEST: u64 = 7;
+
+fn commit_branch(path: &Path, message: &str) -> String {
+    let repository = git2::Repository::open(path).unwrap();
+    let author = git2::Signature::now("ann", "ann@example.com").unwrap();
+    let tree = repository.treebuilder(None).unwrap().write().unwrap();
+    let tree = repository.find_tree(tree).unwrap();
+    let commit = repository.commit(None, &author, &author, message, &tree, &[]).unwrap();
+    repository.branch(BRANCH, &repository.find_commit(commit).unwrap(), false).unwrap();
+    commit.to_string()
+}
+
+fn scoped_name(prefix: &str, root: &str, scope: &str) -> String {
+    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
+    let mut name = format!("{prefix}-{digest:x}");
+    name.truncate(git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
+    name
+}
+
+async fn link_provider(data_dir: &Path, repository: &Path) -> String {
+    let store = store::open_peer_sql_store(data_dir).unwrap();
+    let common = repository.join(".git").canonicalize().unwrap();
+    let account = ProviderAccountRecord {
+        id: RecordId::generate().unwrap(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse("github.com").unwrap(),
+        origin: "https://github.com:443".to_owned(),
+        remote_account_id: "account-1".to_owned(),
+        credential_reference: CredentialReference::parse("keychain:credential-1").unwrap(),
+        login: None,
+    };
+    store.upsert_provider_account(account.clone()).await.unwrap();
+    let provider = ProviderRepositoryRecord {
+        id: RecordId::generate().unwrap(),
+        provider_account_id: account.id,
+        remote_repository_id: "remote-repo-1".to_owned(),
+        display_name: "widgets".to_owned(),
+        full_path: "owner/widgets".to_owned(),
+    };
+    store.upsert_provider_repository(provider.clone()).await.unwrap();
+    let local = RepositoryRecord {
+        id: RecordId::generate().unwrap(),
+        canonical_git_dir: LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
+        display_name: "widgets".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    store.persist_repository_provider_link(local, provider.clone(), 1).await.unwrap();
+    let resources = SnapshotResource::ALL.into_iter().map(SnapshotResourceState::pending).collect();
+    store
+        .cache_pull_request_snapshot(PullRequestSnapshotManifest {
+            key: PullRequestSnapshotKey {
+                provider_repository_id: provider.id.as_str().to_owned(),
+                number: PULL_REQUEST,
+            },
+            provider_account_id: provider.provider_account_id.as_str().to_owned(),
+            head_oid: "1".repeat(40),
+            base_oid: None,
+            pinned_at: 1,
+            resources,
+            pinned: true,
+            opened_at: 1,
+        })
+        .await
+        .unwrap();
+    scoped_name("pr-threads", "https://github.com:443\0remote-repo-1", &PULL_REQUEST.to_string())
+}
+
+#[tokio::test]
+async fn a_peer_of_one_repository_cannot_read_or_write_the_documents_of_another() {
+    let server_vault = MemoryVault::default();
+    let first_vault = MemoryVault::default();
+    let second_vault = MemoryVault::default();
+    let server = DeviceKey::load_or_create_marked(&server_vault).unwrap().0.device_id();
+    let first_peer = DeviceKey::load_or_create_marked(&first_vault).unwrap().0;
+    let second_peer = DeviceKey::load_or_create_marked(&second_vault).unwrap().0;
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    git2::Repository::init(&first).unwrap();
+    git2::Repository::init(&second).unwrap();
+    let first_root = commit_branch(&first, "first");
+    let second_root = commit_branch(&second, "second");
+    trust_for(&data_dir, &first, &[&server, &first_peer.device_id()]);
+    trust_for(&data_dir, &second, &[&server, &second_peer.device_id()]);
+    let first_replica = open_replica(data_dir.clone(), &first, &server_vault);
+    let second_replica = open_replica(data_dir.clone(), &second, &server_vault);
+    let first_branch = scoped_name("branch-review-threads", &first_root, BRANCH);
+    let second_branch = scoped_name("branch-review-threads", &second_root, BRANCH);
+    let linked_threads = link_provider(&data_dir, &second).await;
+    let first_documents = ["first-notes".to_owned(), first_branch];
+    let second_documents = ["second-notes".to_owned(), second_branch, linked_threads];
+
+    for document in &first_documents {
+        first_replica.converge(document.clone(), first_peer.device_id(), None).await.unwrap();
+    }
+    for document in &second_documents {
+        second_replica.converge(document.clone(), second_peer.device_id(), None).await.unwrap();
+    }
+
+    let crossings = [
+        (&first_replica, &first_peer, &second_documents[..]),
+        (&second_replica, &second_peer, &first_documents[..]),
+    ];
+    for (replica, peer, documents) in crossings {
+        assert!(!documents.is_empty());
+        for document in documents {
+            let empty = ThreadDocument::new(MERGE_PEER).unwrap().snapshot().unwrap();
+            let sealed = SignedUpdate::seal(peer, document, &empty).unwrap();
+            for remote in [None, Some(sealed)] {
+                let refused = replica.converge(document.clone(), peer.device_id(), remote).await;
+                assert!(matches!(
+                    refused,
+                    Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch })
+                ));
+            }
+        }
+    }
 }

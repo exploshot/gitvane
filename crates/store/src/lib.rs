@@ -227,7 +227,10 @@ pub use sql::team_docs::{
     migrate_team_document, read_team_log, remember_team_peer_address, team_document_repository,
     team_peer_addresses, trust_device, untrust_device,
 };
-pub use sql::team_document_peers::fresh_team_document_peer;
+pub use sql::team_document_peers::{
+    LinkedPullRequests, TeamDocumentHolders, claim_team_document_peer, fresh_team_document_peer,
+    linked_pull_requests, team_document_holders,
+};
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
     ModelPoolBindingLane, PoolTransitionContext,

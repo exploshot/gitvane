@@ -4,11 +4,9 @@ use std::sync::Arc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use shared_types::provider::ProviderReviewComment;
-use shared_types::pull_request_snapshot::{
-    PullRequestSnapshotKey, SnapshotResource, SnapshotResourceState,
-};
+use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResource};
 use store::{
-    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, RecordId, SqlStore,
+    LinkedPullRequests, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, RecordId, SqlStore,
     fresh_team_document_peer, list_team_changes, merge_team_snapshot, migrate_team_document,
 };
 use team_docs::{
@@ -35,6 +33,15 @@ fn scoped_thread_name(repository: &str, number: u64) -> String {
     )
 }
 
+fn forge_identity(origin: &str, remote_repository_id: &str) -> String {
+    format!("{origin}{IDENTITY_SEPARATOR}{remote_repository_id}")
+}
+
+pub(crate) fn names_thread_document(linked: &LinkedPullRequests, document: &str) -> bool {
+    let identity = forge_identity(&linked.origin, &linked.remote_repository_id);
+    linked.numbers.iter().any(|number| scoped_thread_name(&identity, *number) == document)
+}
+
 pub async fn thread_document_name(
     store: &SqlStore,
     key: &PullRequestSnapshotKey,
@@ -47,8 +54,7 @@ pub async fn thread_document_name(
         .find_provider_account(repository.provider_account_id)
         .await?
         .ok_or_else(|| not_cached(PROVIDER_ACCOUNT_TABLE))?;
-    let identity =
-        format!("{}{IDENTITY_SEPARATOR}{}", account.origin, repository.remote_repository_id);
+    let identity = forge_identity(&account.origin, &repository.remote_repository_id);
     Ok(scoped_thread_name(&identity, key.number))
 }
 
@@ -124,21 +130,6 @@ async fn holds_changes(store: &Arc<SqlStore>, names: [String; 2]) -> Result<bool
     .map_err(blocking_failed)?
 }
 
-async fn require_thread_sweep(store: &SqlStore, key: &PullRequestSnapshotKey) -> Result<()> {
-    let Some(manifest) = store.read_pull_request_snapshot(key.clone()).await? else {
-        return Ok(());
-    };
-    for state in manifest.resources {
-        if state.resource == SnapshotResource::Threads {
-            let due = SnapshotResourceState { swept_at: None, ..state };
-            store
-                .record_pull_request_snapshot_resource(key.clone(), due, manifest.head_oid.clone())
-                .await?;
-        }
-    }
-    Ok(())
-}
-
 pub async fn load_thread_document(
     store: &Arc<SqlStore>,
     key: &PullRequestSnapshotKey,
@@ -149,7 +140,7 @@ pub async fn load_thread_document(
         legacy_thread_document_name(key),
     ];
     if holds_changes(store, replaced.clone()).await? {
-        require_thread_sweep(store, key).await?;
+        store.clear_pull_request_snapshot_sweep(key.clone(), SnapshotResource::Threads).await?;
     }
     let store = Arc::clone(store);
     tokio::task::spawn_blocking(move || {

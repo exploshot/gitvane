@@ -122,6 +122,8 @@ async fn two_machines_share_one_thread_document_and_keep_earlier_threads() {
 
     let earlier = ThreadDocument::new(1).expect("earlier document");
     earlier.open_local("earlier", draft("earlier")).expect("earlier thread");
+    earlier.open_local("sent", draft("sent")).expect("sent thread");
+    earlier.record_posted("sent", "team-thread:sent").expect("posted thread");
     earlier
         .mirror_provider(&[ProviderThread {
             origin: ThreadOrigin { provider: "earlier".to_owned(), thread_id: "1".to_owned() },
@@ -160,6 +162,7 @@ async fn two_machines_share_one_thread_document_and_keep_earlier_threads() {
 
     let shared = load_thread_document(&second, &second_key).await.expect("second document");
     assert_eq!(shared.local_threads().expect("threads").len(), 2);
+    assert_eq!(shared.posted_local_threads().expect("posted threads").len(), 1);
     assert!(shared.provider_threads().expect("provider threads").is_empty());
     assert!(list_team_changes(&second, &earlier_name).expect("earlier updates").is_empty());
     let manifest = second

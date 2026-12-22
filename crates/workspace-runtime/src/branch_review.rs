@@ -8,7 +8,7 @@ use shared_errors::{
 };
 use shared_types::{
     AnchorPathMapping, DiffFileStatus, DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor,
-    ReviewAnchor,
+    RefKind, ReviewAnchor,
 };
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
@@ -92,6 +92,56 @@ impl ReviewScope {
 fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
     let (root, key) = scope.key();
     scoped_document_name(S::KIND.document_prefix(), root, &key)
+}
+
+fn review_root(store: &SqlStore, path: &str, branch: &str) -> Result<String> {
+    store::branch_review_root(store, path, branch, || {
+        git_engine::first_parent_root(path, &format!("{BRANCH_REF_PREFIX}{branch}"))
+    })
+}
+
+fn names_review_document(scope: &ReviewScope, document: &str) -> bool {
+    scoped_name::<Threads>(scope) == document || scoped_name::<ReviewState>(scope) == document
+}
+
+pub(crate) fn is_scoped_name(prefix: &str, document: &str) -> bool {
+    document.len() == scoped_document_name(prefix, "", "").len()
+        && document
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_prefix(NAME_SEPARATOR))
+            .is_some_and(|digest| digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+pub(crate) fn repository_reviews_document(
+    store: &SqlStore,
+    path: &str,
+    document: &str,
+) -> Result<bool> {
+    for branch in git_engine::list_branch_refs(path)? {
+        if branch.kind != RefKind::LocalBranch || branch.name.len() > MAX_BRANCH_BYTES {
+            continue;
+        }
+        let root = review_root(store, path, &branch.name)?;
+        if names_review_document(&ReviewScope::Branch { root, branch: branch.name }, document) {
+            return Ok(true);
+        }
+    }
+    let pull_requests = match git_engine::list_local_pull_requests(path)? {
+        git_engine::ListLocalPullRequestsOutcome::Listed(pull_requests) => pull_requests,
+        git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
+            return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
+        }
+    };
+    for pull_request in pull_requests {
+        let scope = ReviewScope::LocalPullRequest {
+            root: git_engine::first_parent_root(path, &pull_request.base_oid)?,
+            id: pull_request.id.as_str().to_owned(),
+        };
+        if names_review_document(&scope, document) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
@@ -215,9 +265,7 @@ impl BranchReview {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
-        let root = store::branch_review_root(&store, &path, branch, || {
-            git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
-        })?;
+        let root = review_root(&store, &path, branch)?;
         Ok(Self { store, vault, root, path, branch: branch.to_owned() })
     }
 

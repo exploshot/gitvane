@@ -1,6 +1,7 @@
 use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use crate::team_document_access::{DocumentRequester, require_repository_document};
 use crate::transport::LazyPublication;
 use git_engine::Converged;
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,6 @@ pub struct TeamDocumentReplica {
     pub admission: Arc<RepositoryAdmission>,
     pub scheduler: GitScheduler,
     pub gate: Arc<dyn MutationAdmission>,
-    pub peer: u64,
     pub data_dir: PathBuf,
     pub key: Arc<DeviceKey>,
 }
@@ -50,7 +50,6 @@ pub struct TeamDocumentReplica {
 #[derive(Serialize)]
 struct ConvergeIdentity<'a> {
     document: &'a str,
-    peer: u64,
     requester: String,
     merges_remote: bool,
 }
@@ -64,11 +63,10 @@ impl TeamDocumentReplica {
     ) -> Result<Converged, Error> {
         let identity = ConvergeIdentity {
             document: &document,
-            peer: self.peer,
             requester: requester.to_hex(),
             merges_remote: remote.is_some(),
         };
-        let peer = self.peer;
+        let common = repository_key(&self.admission)?;
         let name = document.clone();
         let data_dir = self.data_dir.clone();
         let key = Arc::clone(&self.key);
@@ -81,15 +79,19 @@ impl TeamDocumentReplica {
             &identity,
             move |path, checkpoint| {
                 checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-                let trusted = crate::team_identity::trusted_device_set(
-                    &store::open_peer_sql_store(&data_dir)?,
-                    &trust_scope,
-                )?;
+                let store = store::open_peer_sql_store(&data_dir)?;
+                let trusted = crate::team_identity::trusted_device_set(&store, &trust_scope)?;
                 if !trusted.contains(&requester) {
                     return Err(Error::TeamDocument {
                         reason: shared_errors::TeamDocumentRejection::UntrustedPeer,
                     });
                 }
+                require_repository_document(
+                    &store,
+                    &DocumentRequester { path, common: &common, trust_scope: &trust_scope },
+                    &name,
+                )?;
+                let peer = store::claim_team_document_peer(&store, &common, &name)?;
                 let merged = team_docs::open_document(&name, peer)?;
                 let mut skipped = Vec::new();
                 merge_local_updates(
@@ -321,7 +323,6 @@ pub async fn team_document_peer(
 
 pub struct PeerDocumentReplica {
     template: TeamDocumentReplica,
-    repository: String,
     trust_scope: String,
     store: store::SqlStore,
     key: Arc<DeviceKey>,
@@ -336,7 +337,6 @@ impl PeerDocumentReplica {
         data_dir: PathBuf,
         vault: &dyn team_docs::KeyVault,
     ) -> Result<Self, Error> {
-        let repository = repository_key(&admission)?;
         let store = store::open_peer_sql_store(&data_dir)?;
         let trust_scope = crate::team_identity::trust_scope(&admission)?;
         let key = crate::team_identity::local_device_key(&store, vault, &trust_scope)?;
@@ -346,11 +346,10 @@ impl PeerDocumentReplica {
             admission,
             scheduler,
             gate,
-            peer: 0,
             data_dir,
             key: Arc::clone(&key),
         };
-        Ok(Self { template, repository, trust_scope, store, key })
+        Ok(Self { template, trust_scope, store, key })
     }
 
     pub fn open_in_app_data(
@@ -373,10 +372,7 @@ impl PeerDocumentReplica {
         requester: DeviceId,
         remote: Option<Vec<u8>>,
     ) -> Result<Converged, Error> {
-        let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
-        TeamDocumentReplica { peer, ..self.template.clone() }
-            .converge(document, requester, remote)
-            .await
+        self.template.converge(document, requester, remote).await
     }
 
     pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {

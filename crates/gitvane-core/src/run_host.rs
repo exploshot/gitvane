@@ -322,8 +322,8 @@ fn private_run_host_directory(common: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(runtime))
 }
 
-pub async fn connect_settled(common: &Path) -> Result<Option<RunHost>> {
-    if let Some(host) = connect_or_retire(common).await? {
+pub async fn connect_settled(common: &Path, wait: bool) -> Result<Option<RunHost>> {
+    if let Some(host) = connect_retired(common, wait).await? {
         return Ok(Some(host));
     }
     let Some(runtime) = private_run_host_directory(common)? else { return Ok(None) };
@@ -331,10 +331,21 @@ pub async fn connect_settled(common: &Path) -> Result<Option<RunHost>> {
     live_or_vacant(common, &runtime, Instant::now() + START_TIMEOUT).await
 }
 
+async fn connect_retiring(common: &Path) -> Result<Option<RunHost>> {
+    let contacted = connect(common).await;
+    if let Err(Error::AgentRunHostOutdated { server_version, .. }) = &contacted
+        && *server_version >= FINISH_SIGNAL_PROTOCOL
+        && let Err(error) = signal_host(&run_host_directory(common), FINISH_SIGNAL).await
+    {
+        tracing::warn!(code = error.code(), "an outdated run host could not be told to finish");
+    }
+    contacted
+}
+
 pub async fn find(common: &Path) -> Result<Option<RunHost>> {
     match configured_host(common).await? {
         Some(host) => Ok(Some(host)),
-        None => connect(common).await,
+        None => connect_retiring(common).await,
     }
 }
 
@@ -353,7 +364,7 @@ pub async fn owner_elsewhere(
             Err(code),
         ) if code == occupied => connect(common).await,
         (AgentRunOperation::Log { .. }, Ok(AgentRunResult::Log(None))) => {
-            match connect(common).await {
+            match connect_retiring(common).await {
                 Err(Error::AgentRunHostOutdated { .. }) => Ok(None),
                 contacted => contacted,
             }
@@ -388,7 +399,7 @@ impl OwnerLink {
         if self.host.is_none() {
             let found = match self.kind {
                 OwnerKind::Configured => configured_host(common).await?,
-                OwnerKind::Separate => connect(common).await?,
+                OwnerKind::Separate => connect_retiring(common).await?,
             };
             self.host = found.map(Arc::new);
             self.search_at = Instant::now() + OWNER_SEARCH_INTERVAL;
@@ -737,13 +748,12 @@ async fn wait_until_gone(runtime: &Path, limit: Duration) -> Result<bool> {
     }
 }
 
-async fn connect_or_retire(common: &Path) -> Result<Option<RunHost>> {
-    match connect(common).await {
+async fn connect_retired(common: &Path, wait: bool) -> Result<Option<RunHost>> {
+    match connect_retiring(common).await {
         Err(Error::AgentRunHostOutdated { server_version, .. })
-            if server_version >= FINISH_SIGNAL_PROTOCOL =>
+            if wait && server_version >= FINISH_SIGNAL_PROTOCOL =>
         {
             let runtime = run_host_directory(common);
-            signal_host(&runtime, FINISH_SIGNAL).await?;
             wait_until_gone(&runtime, FINISH_GRACE).await?;
             connect(common).await
         }
@@ -771,9 +781,17 @@ pub async fn ensure_after_outdated(
 }
 
 pub async fn ensure(common: &Path) -> Result<Option<RunHost>> {
+    ensure_with_retirement(common, true).await
+}
+
+pub async fn recover(common: &Path) -> Result<Option<RunHost>> {
+    ensure_with_retirement(common, false).await
+}
+
+async fn ensure_with_retirement(common: &Path, wait: bool) -> Result<Option<RunHost>> {
     let found = match configured_host(common).await? {
         Some(host) => Some(host),
-        None => connect_or_retire(common).await?,
+        None => connect_retired(common, wait).await?,
     };
     let deadline = Instant::now() + START_TIMEOUT;
     if let Some(host) = found {

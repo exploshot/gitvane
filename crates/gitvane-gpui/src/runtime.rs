@@ -1094,6 +1094,7 @@ impl WatchBaseline {
 
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
+    pub open_summary: Option<shared_types::RepositoryOpenSummary>,
     pub seed_filter: Option<GraphSeedFilter>,
 }
 
@@ -3214,6 +3215,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn review_pane_widths(&self) -> RuntimeFuture<Option<store::SavedPaneWidths>> {
+        let store = self.session.store();
+        run_on(&self.handle, async move { store::get_review_panes(&store) })
+    }
+
+    pub fn save_review_pane_widths(&self, widths: store::SavedPaneWidths) -> RuntimeFuture<()> {
+        let store = self.session.store();
+        run_on(&self.handle, async move { store::put_review_panes(&store, &widths) })
+    }
+
     pub fn pane_layout(
         &self,
         path: PathBuf,
@@ -3251,8 +3262,19 @@ impl RepositoryRuntime {
                     .await?;
             Ok(SavedGraphView {
                 pinned_ref: state.as_ref().and_then(|state| state.pinned_ref.clone()),
+                open_summary: state.as_ref().and_then(|state| state.open_summary.clone()),
                 seed_filter: state.and_then(|state| state.graph_seed_filter),
             })
+        })
+    }
+
+    pub fn set_open_summary(
+        &self,
+        path: PathBuf,
+        summary: shared_types::RepositoryOpenSummary,
+    ) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            shared_types::WorktreeViewPatch::open_summary(worktree_path, &summary)
         })
     }
 

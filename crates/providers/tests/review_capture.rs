@@ -104,10 +104,6 @@ fn github_file_pages(files: &[Value]) -> Vec<TransportResult> {
         .collect()
 }
 
-fn status(status: StatusCode) -> TransportResult {
-    Ok(HttpResponse { status, headers: HeaderMap::new(), body: b"{}".to_vec() })
-}
-
 fn github_scope() -> AccountScope {
     AccountScope::new(
         ProviderInstance::new(

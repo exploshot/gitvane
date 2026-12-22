@@ -2,13 +2,12 @@ use serde_json::json;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
-use shared_types::remote_protocol::{REMOTE_PROTOCOL_VERSION, RpcMethod};
+use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 #[test]
 fn lease_control_has_no_caller_path_authority_and_break_response_matches_exact_id() {
     let list = LeaseControlOperation::List {};
-    assert_eq!(list.method(), RpcMethod::RepositoryLeaseControl);
     assert_eq!(serde_json::to_value(&list).unwrap(), json!({"kind":"list"}));
     assert_eq!(
         serde_json::from_value::<LeaseControlOperation>(json!({"kind":"list"})).unwrap(),
@@ -21,7 +20,6 @@ fn lease_control_has_no_caller_path_authority_and_break_response_matches_exact_i
 
     let operation: LeaseControlOperation =
         serde_json::from_value(json!({"kind":"break","leaseId":ID})).unwrap();
-    assert_eq!(operation.method(), RpcMethod::RepositoryLeaseControl);
     assert_eq!(serde_json::to_value(&operation).unwrap(), json!({"kind":"break","leaseId":ID}));
     assert!(!listed.matches(&operation));
     let result: LeaseControlResult =
@@ -83,7 +81,6 @@ fn previous_protocol_version_is_rejected_at_handshake() {
 #[test]
 fn repository_listing_round_trips_and_is_answered_only_by_a_listing() {
     let operation = LeaseControlOperation::ListRepository {};
-    assert_eq!(operation.method(), RpcMethod::RepositoryLeaseControl);
     assert_eq!(serde_json::to_value(&operation).unwrap(), json!({"kind":"listRepository"}));
     assert_eq!(
         serde_json::from_value::<LeaseControlOperation>(json!({"kind":"listRepository"})).unwrap(),

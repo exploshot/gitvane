@@ -9,7 +9,7 @@ use shared_types::agent_runtime::{
 use shared_types::repository_insights::AgentRunUsage;
 use std::path::Path;
 use std::sync::{Arc, Barrier};
-use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore, open_app_sql_store};
+use store::{AgentRunRecord, SqlStore, open_app_sql_store};
 
 const FIRST_TRANSITION_SEQUENCE: u64 = 2;
 const FIRST_MIGRATION_RUN_SEED: u8 = 1;

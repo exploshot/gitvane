@@ -642,7 +642,7 @@ impl BusService {
             tokio::select! {
                 changed = changes.changed() => {
                     changed.map_err(|_| storage_error())?;
-                    let revision = *changes.borrow_and_update();
+                    changes.borrow_and_update();
                     if !self.reconcile_until_settled(&mut observed, &mut stopped, report).await? {
                         return Ok(());
                     }

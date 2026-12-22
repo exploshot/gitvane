@@ -334,7 +334,7 @@ fn signal_history_group(group: Pid) -> Result<(), Error> {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn sole_retained_member(group: Pid, bytes: i32, members: &[i32]) -> bool {
     bytes == std::mem::size_of::<i32>() as i32
         && members.first() == Some(&group.as_raw_nonzero().get())

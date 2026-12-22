@@ -1,6 +1,4 @@
-use shared_types::{
-    AppSettings, ReviewOrderRules, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
-};
+use shared_types::{AppSettings, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab};
 use store::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION};
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SqlStore,
@@ -55,12 +53,6 @@ fn session() -> WorkspaceSession {
         }],
         active_tab_id: Some("repo".into()),
     }
-}
-
-fn payload<T: serde::Serialize>(value: &T) -> Vec<u8> {
-    let mut bytes = vec![DURABLE_RECORD_ENCODING_VERSION];
-    bytes.extend(serde_json::to_vec(value).unwrap());
-    bytes
 }
 
 fn close_owner(store: &SqlStore) {

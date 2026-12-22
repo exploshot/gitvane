@@ -34,8 +34,6 @@ fn failed_flow_runs_keep_their_code_and_typed_refusal() {
     );
 }
 
-#[test]
-
 const MICRO_VM_ISOLATION: &str = "MicroVm";
 
 fn micro_vm_isolation_error(reason: Option<MicroVmRefusal>) -> Error {

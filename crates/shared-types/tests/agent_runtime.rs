@@ -1,5 +1,4 @@
 use serde_json::{Value, json};
-use shared_errors::InvalidRequestSite;
 use shared_types::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunRequest,
     AgentRunStep, AgentWorktreeOwner, BoundedText, IsolationClass, RunAttempt, RunFailure,

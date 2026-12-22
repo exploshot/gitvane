@@ -1,6 +1,5 @@
 // see NGG-226: credential owner and deterministic reference tests.
 use providers::contract::{
-    auth::ApiToken,
     credential_owner::{
         API_KEYCHAIN_SERVICE, CREDENTIAL_OWNER_DOMAIN_TAG, CREDENTIAL_OWNER_HASH_HEX_LEN,
         CREDENTIAL_OWNER_PREFIX_LEN, CREDENTIAL_OWNER_REFERENCE_LEN,

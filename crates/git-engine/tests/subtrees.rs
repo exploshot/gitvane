@@ -1,5 +1,4 @@
 use std::net::TcpListener;
-use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use git2::{Oid, Repository};

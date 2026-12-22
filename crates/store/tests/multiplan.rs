@@ -1,5 +1,5 @@
 use crate::sql_flows::{definition, execution};
-use crate::sql_support::{provider_account, repository, scratch};
+use crate::sql_support::{provider_account, scratch};
 use shared_errors::{Error, ErrorClass, MultiplanRejection};
 use shared_types::flow::{FlowExecutionState, MultiplanFlowApproval};
 use shared_types::multiplan::{

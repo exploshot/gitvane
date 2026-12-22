@@ -81,12 +81,6 @@ const LOCAL_CHECK_NEW_BLOB: &[u8] = b"new cache object";
 const LOCAL_CHECK_TEST_REF: &str = "refs/remotes/origin/HEAD";
 #[cfg(unix)]
 const LOCAL_CHECK_TEST_URL: &str = "file:///pinned-cache";
-#[cfg(target_os = "macos")]
-const EXPECTED_METADATA_CAUSE_COUNT: usize = 61;
-#[cfg(all(unix, not(target_os = "macos")))]
-const EXPECTED_METADATA_CAUSE_COUNT: usize = 59;
-#[cfg(not(unix))]
-const EXPECTED_METADATA_CAUSE_COUNT: usize = 42;
 
 fn assert_metadata_mismatch_detail(
     result: Result<(), Error>,

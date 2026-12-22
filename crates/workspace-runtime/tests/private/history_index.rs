@@ -509,6 +509,8 @@ async fn admission_release_between_refusal_and_wait_is_not_lost() {
     let mut release = Some(WorkerRelease {
         finished: Arc::clone(&finished),
         ready: Arc::clone(&service.admission_ready),
+        progress: service.progress_changes.clone(),
+        repo: "released".to_owned(),
     });
     let mut attempts = 0;
     service

@@ -3,7 +3,7 @@ import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe
 import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
-import { AUTO_SIZING, sizeGate, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizeReleaseBuild, sizeRustTestThreads, sizeTestWorkers, type EngineCapacity } from './resource-sizing.js'
 import { GIT_CREDENTIAL_ATTRIBUTES_LANE, HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, MUSL_CLIPPY_LANE, MUSL_DAEMON_TESTS_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, touchesHookSources } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -127,6 +127,7 @@ const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const RUST_TEST_SHARDS = 4
 const CI_LANE_VARIABLE = 'NGG_CI_LANE'
 const CI_TOOL_TEST_CONCURRENCY = 1
+const CI_TOOL_TEST_WORKERS = 4
 const MAX_CONCURRENT_TEST_SHARDS = 4
 const SHARD_TEST_THREAD_JOB_FACTOR = 2
 const RUST_TEST_USER = 'rust-test'
@@ -335,10 +336,20 @@ export class Ci {
   @func()
   engineSlots: number
 
-  constructor(cacheSlot: string = '', engineSlots: number = AUTO_SIZING) {
+  @func()
+  engineMemoryBytes: number
+
+  @func()
+  engineLeased: boolean
+
+  constructor(cacheSlot: string = '', engineSlots: number = AUTO_SIZING, engineMemoryBytes: number = AUTO_SIZING, engineLeased: boolean = false) {
     if (!Number.isSafeInteger(engineSlots) || engineSlots <= 0) throw new Error('Engine slots must be supplied explicitly')
+    if (!Number.isSafeInteger(engineMemoryBytes) || engineMemoryBytes < AUTO_SIZING) throw new Error('Engine memory bytes must be a non-negative integer')
+    if (engineLeased && engineMemoryBytes === AUTO_SIZING) throw new Error('DAGGER_ENGINE_MEMORY_BYTES is required on a leased engine: the broker has to send memory_bytes')
     this.cacheSlot = cacheSlot
     this.engineSlots = engineSlots
+    this.engineMemoryBytes = engineMemoryBytes
+    this.engineLeased = engineLeased
   }
 
   private cargoTargetVolume(name: string): string {
@@ -456,7 +467,8 @@ export class Ci {
       .withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)
       .withExec(['python3', CAPACITY_PROBE_PATH, '--capacity'])
       .stdout()
-    return { ...JSON.parse(output) as EngineCapacity, lease_slots: this.engineSlots }
+    const probed = { ...JSON.parse(output) as EngineCapacity, lease_slots: this.engineSlots }
+    return this.engineMemoryBytes === AUTO_SIZING ? probed : { ...probed, lease_memory_bytes: this.engineMemoryBytes }
   }
 
   private async probedCargoJobs(source: Directory, override: number = AUTO_SIZING): Promise<number> {
@@ -1288,7 +1300,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   @func()
   async ciTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0, changedPaths?: File): Promise<string> {
-    const jobs = await this.probedCargoJobs(source, cargoJobs)
+    const jobs = cargoJobs === AUTO_SIZING ? sizeTestWorkers(await this.engineCapacity(source)) : cargoJobs
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
       probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
@@ -1418,7 +1430,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? baseLaneNames
       : [...baseLaneNames, MACOS_CLIPPY_LANE]
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
-    const concurrentRustProcesses = new Map([[RUST_LANE, (tests ? MAX_CONCURRENT_TEST_SHARDS : Number(laneGates.length > 0)) + CI_TOOL_TEST_CONCURRENCY]])
+    const concurrentRustProcesses = new Map([[RUST_LANE, Number(!tests && laneGates.length > 0) + CI_TOOL_TEST_CONCURRENCY]])
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
     let activeCargo = 0
     const cargoQueue: Array<() => void> = []
@@ -1501,7 +1513,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
     const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
       .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
-      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_CONCURRENCY), '--changed-paths', CHANGED_PATHS_FILE])
+      .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(CI_TOOL_TEST_WORKERS), '--changed-paths', CHANGED_PATHS_FILE])
       .stdout()
     const rustSubLanes = [
       { name: 'ciToolTests', run: () => runCargo(ciToolTests) },

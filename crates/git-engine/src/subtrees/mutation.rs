@@ -1132,14 +1132,6 @@ pub(super) fn perform_fetch(
             proxy.url(&configured_proxy).map_err(fault)?;
         }
     }
-    let mut options = FetchOptions::new();
-    options
-        .follow_redirects(RemoteRedirect::None)
-        .proxy_options(proxy)
-        .download_tags(AutotagOption::None)
-        .update_fetchhead(false)
-        .custom_headers(&headers)
-        .map_err(fault)?;
     let failure = Cell::new(None);
     let check = || match checkpoint() {
         Ok(()) => true,
@@ -1148,6 +1140,14 @@ pub(super) fn perform_fetch(
             false
         }
     };
+    let mut options = FetchOptions::new();
+    options
+        .follow_redirects(RemoteRedirect::None)
+        .proxy_options(proxy)
+        .download_tags(AutotagOption::None)
+        .update_fetchhead(false)
+        .custom_headers(&headers)
+        .map_err(fault)?;
     let mut callbacks = RemoteCallbacks::new();
     callbacks.transfer_progress(|_| check());
     callbacks.sideband_progress(|_| check());

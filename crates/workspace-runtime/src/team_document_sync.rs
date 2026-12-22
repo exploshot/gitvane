@@ -335,6 +335,26 @@ pub async fn team_document_peer(
     store.team_document_peer(repository_key(admission)?, document.to_owned()).await
 }
 
+pub fn document_repository(
+    store: &store::SqlStore,
+    scope: &RepositoryScope,
+    document: &str,
+    requested: PathBuf,
+) -> Result<PathBuf, Error> {
+    let Some(owner) = store::team_document_repository(store, document)? else {
+        return Ok(requested);
+    };
+    let holder = match store::team_document_holding(store, document, &owner)? {
+        store::DocumentHolding::Held => scope.granted_worktree_for_common_identity(&owner)?,
+        store::DocumentHolding::Unowned | store::DocumentHolding::Elsewhere => None,
+    };
+    holder.ok_or_else(|| Error::TeamDocumentRef {
+        ref_name: document.to_owned(),
+        reason: shared_errors::TeamDocumentRejection::OwnedElsewhere,
+        cause: None,
+    })
+}
+
 pub struct PeerDocumentReplica {
     template: TeamDocumentReplica,
     trust_scope: String,

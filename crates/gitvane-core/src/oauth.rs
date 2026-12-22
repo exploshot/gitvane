@@ -73,7 +73,7 @@ pub enum SessionRequest {
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct SessionResponse(pub Result<Option<ProviderSignInStatus>, SessionError>);
+pub struct SessionResponse(pub std::result::Result<Option<ProviderSignInStatus>, SessionError>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,7 +161,7 @@ impl SessionError {
             Self::Unavailable {} => session_unavailable(),
             Self::CallbackUnmatched {} => Error::OAuthCallbackUnmatched,
             Self::Startup { reason } => Error::OAuthSessionStart { reason },
-            Self::Browser {} => browser_unavailable(),
+            Self::Browser {} => Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() },
             Self::Other {} => Error::Ipc {
                 detail: attempt::failure_message(ProviderSignInErrorCode::Unknown).to_owned(),
             },

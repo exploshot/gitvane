@@ -3569,7 +3569,12 @@ fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_sc
 
     let deleted_stack_operation_ids: BTreeSet<String> =
         [operation.id.as_str().to_string()].into_iter().collect();
-    delete_restore_points(scenario.repo_path(), &deleted_stack_operation_ids).unwrap();
+    delete_restore_points(
+        scenario.repo_path(),
+        &deleted_stack_operation_ids,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
 
     let remaining_refs = restore_points(scenario.repo());
     for branch_name in LINEAR_BRANCHES {

@@ -65,8 +65,8 @@ const SESSION_SIZE_DETAIL: &str = "rebase session exceeds its recovery storage b
 const SESSION_OPERATION_LOCK: &str = "ngg-rebase-operation.lock";
 const OPEN_SEQUENCER_OPERATION: &str = "open_sequencer";
 const ABORTED_DETAIL: &str =
-    "rebase was aborted; sequencer edits are retained and the source was not rolled back";
-const PUBLISHING_DETAIL: &str = "publication may have started; inspect recovery references before continuing; abort cannot roll back the source";
+    "rebase was aborted; sequencer edits are retained and the source branch was not moved";
+const PUBLISHING_DETAIL: &str = "publication may have started; inspect recovery references before continuing; abort restores the source unless its branch already moved";
 const RECOVERY_LIMIT_DETAIL: &str = "retained rebase recovery limit reached";
 const INVALID_RECOVERY_DETAIL: &str = "invalid or unregistered rebase recovery journal entry";
 const PAUSED_RECOVERY_DETAIL: &str =
@@ -1514,14 +1514,14 @@ fn abort_registered(source: &Repository, pause: RebasePause) -> Result<RebaseRec
     let operation_lock = lock_session(&repository)?;
     let mut session = read_rebase_session(&repository)?;
     validate_rebase_session(source, &repository, &pause, &session)?;
-    if matches!(session.phase, SessionPhase::Complete { .. }) {
-        return Err(rebase_error(REBASE_EXECUTE_STEP, PUBLISHING_DETAIL));
-    }
     let registration = recovery_directory(source)?.join(registration_name(&path)?);
     if path_is_missing(&registration)? {
         register_recovery(source, &path)?;
     }
     read_recovery_registration(source, &registration)?;
+    if let SessionPhase::Complete { head_oid } = &session.phase {
+        restore_original_checkout(source, &session, validated_oid(head_oid)?)?;
+    }
     session.aborted = true;
     write_rebase_session(&repository, &session)?;
     let execution = paused_execution(&repository, &path, &session)?;
@@ -1547,7 +1547,7 @@ fn recovery_state(session: RebaseSession, execution: RebaseExecution) -> RebaseR
             }
             SessionPhase::Edit => (RebaseRecoveryPhase::Edit, true, true, PAUSED_RECOVERY_DETAIL),
             SessionPhase::Complete { .. } => {
-                (RebaseRecoveryPhase::Publishing, true, false, PUBLISHING_DETAIL)
+                (RebaseRecoveryPhase::Publishing, true, true, PUBLISHING_DETAIL)
             }
         }
     };
@@ -2777,12 +2777,6 @@ fn persist_rebase_result(
     let sequencer_objects =
         sequencer_repository.odb().map_err(|err| rebase_git_error(REBASE_EXECUTE_STEP, err))?;
     persist_commit(&source_objects, &sequencer_objects, sequencer_repository, head)?;
-    source_repository
-        .reference(&original_ref, expected, true, REBASE_RECOVERY_REFLOG)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
-    source_repository
-        .reference(&result_ref, head, true, REBASE_RECOVERY_REFLOG)
-        .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     let result_commit = source_repository
         .find_commit(head)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
@@ -2797,51 +2791,9 @@ fn persist_rebase_result(
         Some(&result_commit.committer()),
         reflog_message,
     )?;
-    if !already_checked_out {
-        match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {
-            Ok(_) => {
-                return rollback_checkout_failure(
-                    source_repository,
-                    sequencer_repository,
-                    session,
-                    rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL),
-                    environment,
-                );
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return rollback_checkout_failure(
-                    source_repository,
-                    sequencer_repository,
-                    session,
-                    rebase_error(REBASE_CHECKOUT_STEP, error.to_string()),
-                    environment,
-                );
-            }
-        }
-        if let Err(error) =
-            checkout_rebase_tree(source_repository, &result_tree, session.publication_only, false)
-        {
-            return rollback_checkout_failure(
-                source_repository,
-                sequencer_repository,
-                session,
-                error,
-                environment,
-            );
-        }
-    }
-    match checkout_matches(source_repository, &result_tree) {
-        Ok(true) => {}
-        Ok(false) => {
-            return rollback_checkout_failure(
-                source_repository,
-                sequencer_repository,
-                session,
-                rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL),
-                environment,
-            );
-        }
+    let transaction = match transaction.prepare() {
+        Ok(transaction) => transaction,
+        Err(error) if already_checked_out => return Err(error.into()),
         Err(error) => {
             return rollback_checkout_failure(
                 source_repository,
@@ -2851,10 +2803,101 @@ fn persist_rebase_result(
                 environment,
             );
         }
+    };
+    let checked_out = (|| {
+        for (name, oid) in [(&original_ref, expected), (&result_ref, head)] {
+            source_repository
+                .reference(name, oid, true, REBASE_RECOVERY_REFLOG)
+                .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
+        }
+        if !already_checked_out {
+            require_unlocked_index(source_repository)?;
+            checkout_rebase_tree(
+                source_repository,
+                &result_tree,
+                None,
+                session.publication_only,
+                false,
+            )?;
+        }
+        if checkout_matches(source_repository, &result_tree)? {
+            Ok(())
+        } else {
+            Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL))
+        }
+    })();
+    if let Err(error) = checked_out {
+        return rollback_checkout_failure(
+            source_repository,
+            sequencer_repository,
+            session,
+            transaction.abort(error),
+            environment,
+        );
     }
     transaction.finish()?;
     validate_source_tip(source_repository, &session.source_branch, head)?;
     require_clean_source(source_repository).map_err(Into::into)
+}
+
+fn require_unlocked_index(source: &Repository) -> Result<(), Error> {
+    if path_is_missing(&source.path().join(SOURCE_INDEX_LOCK))? {
+        Ok(())
+    } else {
+        Err(rebase_error(REBASE_CHECKOUT_STEP, SOURCE_INDEX_LOCK_DETAIL))
+    }
+}
+
+fn restore_original_checkout(
+    source: &Repository,
+    session: &RebaseSession,
+    head: Oid,
+) -> Result<(), Error> {
+    let original = validated_oid(&session.plan.head_oid)?;
+    let mut transaction =
+        transaction(source, GitEnvironmentPolicy::ScrubInherited, REBASE_CAS_STEP)?;
+    transaction.lock_ref(DETACHED_HEAD_REF)?;
+    transaction.lock_ref(&session.source_branch)?;
+    validate_source_tip(source, &session.source_branch, original)?;
+    let tree = |oid| {
+        source
+            .find_commit(oid)
+            .and_then(|commit| commit.tree())
+            .map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))
+    };
+    let original = tree(original)?;
+    if checkout_matches(source, &original)? {
+        return Ok(());
+    }
+    require_unlocked_index(source)?;
+    let head = tree(head)?;
+    require_no_staged_changes(source, &head, &original)?;
+    checkout_rebase_tree(source, &original, Some(&head), true, false)
+}
+
+fn require_no_staged_changes(
+    source: &Repository,
+    head: &git2::Tree<'_>,
+    original: &git2::Tree<'_>,
+) -> Result<(), Error> {
+    let failed = |error| rebase_git_error(REBASE_CHECKOUT_STEP, error);
+    let mut options = git2::DiffOptions::new();
+    options.include_typechange(true);
+    let diff =
+        source.diff_tree_to_tree(Some(head), Some(original), Some(&mut options)).map_err(failed)?;
+    let index = source.index().map_err(failed)?;
+    let mut unchanged = !index.has_conflicts();
+    for delta in diff.deltas() {
+        let files = [delta.old_file(), delta.new_file()];
+        let path = files[1]
+            .path()
+            .ok_or_else(|| rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL))?;
+        let staged = index.get_path(path, 0).map(|entry| (entry.id, entry.mode));
+        unchanged &= files
+            .iter()
+            .any(|file| staged == file.exists().then(|| (file.id(), u32::from(file.mode()))));
+    }
+    if unchanged { Ok(()) } else { Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL)) }
 }
 
 fn rollback_checkout_failure(
@@ -2866,9 +2909,9 @@ fn rollback_checkout_failure(
 ) -> Result<(), SessionFailure> {
     let cleanup = (|| {
         let path = sequencer.workdir().ok_or_else(invalid_sequencer_path)?;
-        remove_recovery_refs(source, path, environment)?;
         session.phase = SessionPhase::Replay;
-        write_rebase_session(sequencer, session)
+        write_rebase_session(sequencer, session)?;
+        remove_recovery_refs(source, path, environment)
     })();
     Err(match cleanup {
         Ok(()) => SessionFailure::SafeRefusal(error),
@@ -2905,18 +2948,22 @@ fn preflight_rebase_checkout(
         .find_commit(head)
         .and_then(|commit| commit.tree())
         .map_err(|error| rebase_git_error(REBASE_CHECKOUT_STEP, error))?;
-    checkout_rebase_tree(source, &tree, session.publication_only, true)
+    checkout_rebase_tree(source, &tree, None, session.publication_only, true)
 }
 
 pub(crate) fn checkout_rebase_tree(
     source: &Repository,
     tree: &git2::Tree<'_>,
+    baseline: Option<&git2::Tree<'_>>,
     publication_only: bool,
     dry_run: bool,
 ) -> Result<(), Error> {
     let mut conflicting_paths = Vec::new();
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
+    if let Some(baseline) = baseline {
+        checkout.baseline(baseline);
+    }
     if publication_only {
         checkout.overwrite_ignored(false);
     }

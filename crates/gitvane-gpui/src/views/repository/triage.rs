@@ -778,8 +778,8 @@ impl RepositoryView {
                     cx.listener(|this, _, _, cx| {
                         let Some(issue) = this.triage.inbox.current() else { return };
                         let key = issue.issue_id.clone();
-                        this.triage.close();
-                        this.open_issue_in_list(&key, cx);
+                        let connection = issue.connection_id.clone();
+                        this.open_issue_in_list(&key, Some(&connection), cx);
                     }),
                 ))
                 .child(secondary_button(

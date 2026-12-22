@@ -1,4 +1,4 @@
-use crate::ref_transaction::transaction;
+use crate::ref_transaction::{RefTransaction, transaction};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
@@ -29,6 +29,7 @@ use crate::{
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
     validation::{parse_repository_oid, repository_oid_hex_len},
+    worktrees::with_rollback,
 };
 
 const OPERATION: &str = "history_purge";
@@ -40,8 +41,12 @@ const PREVIEW_WITH_EXPECTATION: &str = "a preview cannot require a prior plan";
 const REDACTION: &[u8] = b"***REMOVED***";
 const RANDOM_BYTES: usize = 16;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAIN_WORKTREE_HEAD: &str = "main-worktree/HEAD";
+const HEAD: &str = "HEAD";
 const EMPTY: usize = 0;
 const ONE: usize = 1;
+
+type RefUpdate<'a> = (&'a str, (Option<Oid>, Option<Oid>));
 
 struct Rewrite<'a> {
     repo: &'a Repository,
@@ -243,7 +248,7 @@ fn purge_history_inner(
     recorded_request.expected_plan_fingerprint = None;
     let manifest = PurgeManifest {
         purge_id: id,
-        refs: refs_updated.clone(),
+        refs: refs_updated,
         request: recorded_request,
         timestamp_unix_seconds,
         signed_commit_count: rewrite.unsigned,
@@ -271,10 +276,7 @@ fn purge_history_inner(
             }
         }
     }
-    if let Err(error) = apply_ref_changes(&repo, &refs_updated, false, environment) {
-        remove_manifest(&repo, &manifest.purge_id)?;
-        return Err(error);
-    }
+    publish_purge(&repo, &manifest, environment)?;
     refresh_worktree_indexes(&repo, environment).map_err(|error| {
         refused(format!(
             "purge {} committed; worktree index refresh failed: {error}",
@@ -341,14 +343,23 @@ pub fn undo_history_purge(
         return Err(refused("finalize has started for this purge"));
     }
     let manifest = read_manifest(&repo, id)?;
+    let mut restores = Vec::new();
     for change in &manifest.refs {
+        let (old, new) = change_oids(&repo, change)?;
         let current = observed_ref_target(&repo, &change.ref_name)?;
-        if current.to_string() != change.new_oid {
+        if current == Some(old) {
+            continue;
+        }
+        if current != Some(new) {
             return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
         }
+        if direct_target(&repo, &change.backup_ref)? != Some(old) {
+            return Err(refused(format!("backup ref changed: {}", change.backup_ref)));
+        }
+        restores.push((change.ref_name.as_str(), (Some(new), Some(old))));
     }
-    apply_ref_changes(&repo, &manifest.refs, true, environment)?;
-    remove_manifest(&repo, &manifest.purge_id)?;
+    apply_ref_updates(&repo, &restores, environment)?;
+    discard_purge(&repo, &manifest, environment)?;
     refresh_worktree_indexes(&repo, environment).map_err(|error| {
         refused(format!(
             "purge {} restored; worktree index refresh failed: {error}",
@@ -416,9 +427,9 @@ pub fn finalize_history_purge(
         file.write_all(id.as_bytes()).map_err(|error| refused(error.to_string()))?;
         file.sync_all().map_err(|error| refused(error.to_string()))?;
     }
-    let mut commands = String::from("start\n");
-    let mut delete_count = EMPTY;
+    let mut transaction = transaction(&repo, environment, OPERATION)?;
     for change in &manifest.refs {
+        transaction.lock_ref(&change.backup_ref)?;
         match repo.find_reference(&change.backup_ref) {
             Ok(reference) => {
                 if reference.target().map(|oid| oid.to_string()).as_deref()
@@ -426,17 +437,13 @@ pub fn finalize_history_purge(
                 {
                     return Err(refused(format!("backup ref changed: {}", change.backup_ref)));
                 }
-                commands.push_str(&format!("delete {} {}\n", change.backup_ref, change.old_oid));
-                delete_count += ONE;
+                transaction.remove(&change.backup_ref)?;
             }
             Err(error) if resuming && error.code() == git2::ErrorCode::NotFound => {}
             Err(error) => return Err(git_err(OPERATION, error)),
         }
     }
-    if delete_count > EMPTY {
-        commands.push_str("prepare\ncommit\n");
-        update_refs(&repo, commands.as_bytes(), environment)?;
-    }
+    transaction.finish()?;
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
     let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for name in &expire_names {
@@ -952,7 +959,7 @@ fn selected_detached_heads(
         let head = main.head().map_err(|error| git_err(OPERATION, error))?;
         if !head.is_branch() {
             let oid = head.target().ok_or_else(|| refused("detached main HEAD target missing"))?;
-            selected.push(("main-worktree/HEAD".to_owned(), oid));
+            selected.push((MAIN_WORKTREE_HEAD.to_owned(), oid));
         }
     }
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
@@ -970,23 +977,37 @@ fn selected_detached_heads(
     Ok(())
 }
 
-fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
-    let moved = || Error::HistoryPurgeRefMoved { ref_name: name.to_owned() };
-    let classify = |error: git2::Error| {
-        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
+fn detached_head_owner(repo: &Repository, name: &str) -> Result<Option<Repository>, Error> {
+    if name == MAIN_WORKTREE_HEAD {
+        return open_repository_directory(repo.commondir(), OPERATION).map(Some);
+    }
+    let Some(linked) = name.strip_prefix("worktrees/").and_then(|rest| rest.strip_suffix("/HEAD"))
+    else {
+        return Ok(None);
     };
-    if name == "main-worktree/HEAD" {
-        let main = open_repository_directory(repo.commondir(), OPERATION)?;
-        return main.head().map_err(classify)?.target().ok_or_else(moved);
+    let worktree = repo.find_worktree(linked).map_err(|error| {
+        if error.code() == git2::ErrorCode::NotFound {
+            Error::HistoryPurgeRefMoved { ref_name: name.to_owned() }
+        } else {
+            git_err(OPERATION, error)
+        }
+    })?;
+    open_repository_from_worktree(&worktree, OPERATION).map(Some)
+}
+
+fn direct_target(repo: &Repository, name: &str) -> Result<Option<Oid>, Error> {
+    match repo.find_reference(name) {
+        Ok(reference) => Ok(reference.target()),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
     }
-    if let Some(linked_name) =
-        name.strip_prefix("worktrees/").and_then(|rest| rest.strip_suffix("/HEAD"))
-    {
-        let worktree = repo.find_worktree(linked_name).map_err(classify)?;
-        let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        return linked.head().map_err(classify)?.target().ok_or_else(moved);
+}
+
+fn observed_ref_target(repo: &Repository, name: &str) -> Result<Option<Oid>, Error> {
+    match detached_head_owner(repo, name)? {
+        Some(owner) => direct_target(&owner, HEAD),
+        None => direct_target(repo, name),
     }
-    repo.refname_to_id(name).map_err(classify)
 }
 
 impl Rewrite<'_> {
@@ -1607,43 +1628,119 @@ fn remove_manifest(repo: &Repository, id: &str) -> Result<(), Error> {
     fs::remove_file(manifest_path(repo, id)?).map_err(|error| refused(error.to_string()))
 }
 
-fn apply_ref_changes(
+fn change_oids(repo: &Repository, change: &RefChange) -> Result<(Oid, Oid), Error> {
+    let parse =
+        |oid: &str| parse_repository_oid(repo, oid).map_err(|error| git_err(OPERATION, error));
+    Ok((parse(&change.old_oid)?, parse(&change.new_oid)?))
+}
+
+fn publish_purge(
     repo: &Repository,
-    changes: &[RefChange],
-    undo: bool,
+    manifest: &PurgeManifest,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let mut transaction = transaction(repo, environment, OPERATION)?;
-    let mut updates = BTreeMap::new();
-    for change in changes {
-        let old = Oid::from_str(&change.old_oid).map_err(|error| git_err(OPERATION, error))?;
-        let new = Oid::from_str(&change.new_oid).map_err(|error| git_err(OPERATION, error))?;
-        if undo {
-            updates.insert(change.ref_name.as_str(), (Some(new), Some(old)));
-            updates.insert(change.backup_ref.as_str(), (Some(old), None));
-        } else {
-            updates.insert(change.backup_ref.as_str(), (None, Some(old)));
-            updates.insert(change.ref_name.as_str(), (Some(old), Some(new)));
+    let mut backups = Vec::new();
+    let mut rewrites = Vec::new();
+    for change in &manifest.refs {
+        let (old, new) = change_oids(repo, change)?;
+        backups.push((change.backup_ref.as_str(), (None, Some(old))));
+        rewrites.push((change.ref_name.as_str(), (Some(old), Some(new))));
+    }
+    let Err(error) = apply_ref_updates(repo, &backups, environment)
+        .and_then(|()| apply_ref_updates(repo, &rewrites, environment))
+    else {
+        return Ok(());
+    };
+    let rollback = match any_ref_rewritten(repo, &rewrites) {
+        Ok(false) => discard_purge(repo, manifest, environment),
+        Ok(true) => Err(refused(format!(
+            "purge {} rewrote some refs; undo it to restore them",
+            manifest.purge_id
+        ))),
+        Err(error) => Err(error),
+    };
+    Err(with_rollback(error, rollback))
+}
+
+fn any_ref_rewritten(repo: &Repository, rewrites: &[RefUpdate<'_>]) -> Result<bool, Error> {
+    for (name, (_, new)) in rewrites {
+        if observed_ref_target(repo, name)? == *new {
+            return Ok(true);
         }
     }
-    for name in updates.keys() {
-        transaction.lock_ref(name)?;
+    Ok(false)
+}
+
+fn discard_purge(
+    repo: &Repository,
+    manifest: &PurgeManifest,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut backups = Vec::new();
+    for change in &manifest.refs {
+        if direct_target(repo, &change.backup_ref)?.is_some() {
+            let (old, _) = change_oids(repo, change)?;
+            backups.push((change.backup_ref.as_str(), (Some(old), None)));
+        }
     }
-    for (name, (expected, target)) in updates {
-        let current = match repo.find_reference(name) {
-            Ok(reference) => reference.target(),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
-            Err(error) => return Err(git_err(OPERATION, error)),
-        };
-        if current != expected {
-            return Err(refused(name));
+    apply_ref_updates(repo, &backups, environment)?;
+    remove_manifest(repo, &manifest.purge_id)
+}
+
+fn apply_ref_updates(
+    repo: &Repository,
+    updates: &[RefUpdate<'_>],
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let mut shared = Vec::new();
+    let mut detached = Vec::new();
+    for update in updates {
+        match detached_head_owner(repo, update.0)? {
+            Some(owner) => detached.push((owner, *update)),
+            None => shared.push(*update),
+        }
+    }
+    let mut staged = vec![stage_ref_updates(repo, &shared, false, environment)?];
+    for (owner, update) in &detached {
+        staged.push(stage_ref_updates(owner, &[*update], true, environment)?);
+    }
+    let mut prepared: Vec<RefTransaction<'_>> = Vec::new();
+    for transaction in staged {
+        match transaction.prepare() {
+            Ok(transaction) => prepared.push(transaction),
+            Err(error) => {
+                return Err(prepared.into_iter().fold(error, |error, other| other.abort(error)));
+            }
+        }
+    }
+    let mut pending = prepared.into_iter();
+    while let Some(transaction) = pending.next() {
+        if let Err(error) = transaction.finish() {
+            return Err(pending.fold(error, |error, other| other.abort(error)));
+        }
+    }
+    Ok(())
+}
+
+fn stage_ref_updates<'repo>(
+    repo: &'repo Repository,
+    updates: &[RefUpdate<'_>],
+    detached: bool,
+    environment: GitEnvironmentPolicy,
+) -> Result<RefTransaction<'repo>, Error> {
+    let mut transaction = transaction(repo, environment, OPERATION)?;
+    for (label, (expected, target)) in updates {
+        let name = if detached { HEAD } else { *label };
+        transaction.lock_ref(name)?;
+        if direct_target(repo, name)? != *expected {
+            return Err(refused(*label));
         }
         match target {
-            Some(oid) => transaction.set_target(name, oid, None, OPERATION),
+            Some(oid) => transaction.set_target(name, *oid, None, OPERATION),
             None => transaction.remove(name),
         }?;
     }
-    transaction.finish()
+    Ok(transaction)
 }
 
 fn run_git(

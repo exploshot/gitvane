@@ -116,7 +116,7 @@ fn wide_fixture() -> Fixture {
     write_file(directory.path(), SEED_PATH, "seed\n");
     let base_oid = commit(&repository, "base");
     for index in 0..WIDE_FILE_COUNT {
-        write_file(directory.path(), &wide_path(index), &wide_content(index));
+        write_file(directory.path(), &wide_path(index), wide_content(index));
     }
     let head_oid = commit(&repository, "head");
     Fixture { directory, base_oid, head_oid }

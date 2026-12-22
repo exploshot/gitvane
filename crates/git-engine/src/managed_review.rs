@@ -1064,7 +1064,7 @@ fn pin(
     let signature =
         git2::Signature::now(PIN_SIGNATURE_NAME, PIN_SIGNATURE_EMAIL).map_err(corrupt)?;
     let mut transaction =
-        transaction(repo, crate::GitEnvironmentPolicy::ScrubInherited, OPERATION)?;
+        transaction(repo, crate::GitEnvironmentPolicy::ScrubInherited, MANAGED_FETCH_OPERATION)?;
     for name in &names {
         transaction.lock_ref(name)?;
     }

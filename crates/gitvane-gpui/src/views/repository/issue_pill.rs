@@ -78,7 +78,7 @@ impl RepositoryView {
                 if let Some(PillCardBody::Tracker(issue)) = self.issue_pill.ready(key).cloned() {
                     self.open_tracker_reference(*issue, cx);
                 } else {
-                    self.open_issue_in_list(key, cx);
+                    self.open_issue_in_list(key, None, cx);
                 }
             }
             IssueClick::OpenCard(CardTarget::PullRequest(number)) => {

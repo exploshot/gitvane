@@ -104,6 +104,9 @@ CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
 ENGINE_SLOTS_OPTION = '--engine-slots='
 ENGINE_SLOTS_VARIABLE = 'DAGGER_ENGINE_SLOTS'
+ENGINE_MEMORY_OPTION = '--engine-memory-bytes='
+ENGINE_LEASED_OPTION = '--engine-leased=true'
+ENGINE_MEMORY_VARIABLE = 'DAGGER_ENGINE_MEMORY_BYTES'
 ENGINE_SLOTS_PATTERN = re.compile(r'[1-9][0-9]*')
 LOCAL_DOCKER_PREFIXES = ('docker-image://', 'docker-container://')
 VERIFY_MINUTES_OPTION = '--verify-minutes='
@@ -1620,13 +1623,25 @@ def module_command_slots(command, environment):
                 and (not docker_host or docker_host.startswith('unix:///'))):
             slots = '1'
     if not ENGINE_SLOTS_PATTERN.fullmatch(slots):
-        raise ValueError('DAGGER_ENGINE_SLOTS must explicitly contain the capacity for an engine without a local Docker socket')
+        raise ValueError('DAGGER_ENGINE_SLOTS is missing or not a positive integer: an engine without a broker lease and without a local Docker socket needs its capacity; set DAGGER_ENGINE_SLOTS=<slots> in the environment or in .env.dagger.local (or .env.dagger)')
     if any(value.startswith(ENGINE_SLOTS_OPTION) for value in command):
         raise ValueError('Engine slots are derived from DAGGER_ENGINE_SLOTS')
     index = max(modules[0] + 2, command.index('call') + 1)
     if index < len(command) and command[index].startswith(CACHE_SLOT_OPTION):
         index += 1
-    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *command[index:]]
+    memory = environment.get(ENGINE_MEMORY_VARIABLE, '')
+    if memory and not ENGINE_SLOTS_PATTERN.fullmatch(memory):
+        raise ValueError('DAGGER_ENGINE_MEMORY_BYTES must be a positive integer')
+    if any(value.startswith(ENGINE_MEMORY_OPTION) for value in command):
+        raise ValueError('Engine memory is derived from DAGGER_ENGINE_MEMORY_BYTES')
+    leased = bool(environment.get(LEASE_ENGINE_ID_VARIABLE))
+    if leased and not memory:
+        raise ValueError('DAGGER_ENGINE_MEMORY_BYTES is missing on a leased engine: the capacity probe would see the host memory instead of the engine container cap and the gate would start too many cargo jobs; the broker has to send memory_bytes in the lease reply, and its per-engine memory setting is missing')
+    if any(value.startswith('--engine-leased') for value in command):
+        raise ValueError('Engine lease state is derived from DAGGER_ENGINE_ID')
+    memory_options = [ENGINE_MEMORY_OPTION + memory] if memory else []
+    leased_options = [ENGINE_LEASED_OPTION] if leased else []
+    return [*command[:index], ENGINE_SLOTS_OPTION + slots, *memory_options, *leased_options, *command[index:]]
 
 
 def dagger_call(args):
@@ -1646,6 +1661,12 @@ def module_resource_options(options):
     if options and options[0].startswith(ENGINE_SLOTS_OPTION):
         if not ENGINE_SLOTS_PATTERN.fullmatch(options[0][len(ENGINE_SLOTS_OPTION):]):
             raise ValueError('Broker engine slots must be a positive integer')
+        options = options[1:]
+    if options and options[0].startswith(ENGINE_MEMORY_OPTION):
+        if not ENGINE_SLOTS_PATTERN.fullmatch(options[0][len(ENGINE_MEMORY_OPTION):]):
+            raise ValueError('Engine memory bytes must be a positive integer')
+        options = options[1:]
+    if options and options[0] == ENGINE_LEASED_OPTION:
         options = options[1:]
     return options
 

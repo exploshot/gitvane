@@ -249,6 +249,28 @@ fn filtered_checkout_refuses_staged_changes_without_overwriting_them() {
 }
 
 #[test]
+fn filtered_checkout_from_an_unborn_head_keeps_a_staged_file() {
+    let fixture = Fixture::new("file.txt", true);
+    fixture.repository.set_head("refs/heads/unborn").unwrap();
+    for path in [".gitattributes", "file.txt"] {
+        fs::remove_file(fixture.directory.path().join(path)).unwrap();
+    }
+    let staged = fixture.directory.path().join("staged.md");
+    fs::write(&staged, b"staged\n").unwrap();
+    let mut index = fixture.repository.index().unwrap();
+    index.clear().unwrap();
+    index.add_path(Path::new("staged.md")).unwrap();
+    index.write().unwrap();
+
+    fixture.checkout().unwrap();
+
+    assert_eq!(fs::read(&staged).unwrap(), b"staged\n");
+    assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"TARGET\n");
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new("staged.md"), 0).is_some());
+}
+
+#[test]
 fn filtered_checkout_refuses_ignored_untracked_collisions() {
     let fixture = Fixture::new("file.txt", true);
     let parent = fixture.repository.head().unwrap().peel_to_commit().unwrap();
@@ -412,7 +434,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
     if let Some(root) = std::env::var_os(CHILD) {
         test_support::isolate_ambient_git_config();
         unsafe {
-            git2::opts::set_search_path(git2::ConfigLevel::Global, &PathBuf::from(root)).unwrap();
+            git2::opts::set_search_path(git2::ConfigLevel::Global, PathBuf::from(root)).unwrap();
         }
         let fixture = Fixture::new("file.txt", false);
         assert_eq!(
@@ -432,6 +454,7 @@ fn global_lfs_without_attributes_preserves_git_operations() {
             .unwrap();
         assert_eq!(fs::read(fixture.directory.path().join("file.txt")).unwrap(), b"base\n");
         super::rebase_application::completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs();
+        super::rebase_application::completed_rebase_under_a_repository_binding_updates_the_source();
         super::conflicts::resolve_merge_conflicts_accepts_ours();
         super::stack_restack::apply_moves_every_linear_ref_and_refreshes_a_clean_checkout();
         return;

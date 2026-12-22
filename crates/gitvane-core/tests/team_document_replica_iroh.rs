@@ -29,6 +29,7 @@ use workspace_runtime::presence::PresenceHost;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
+use workspace_runtime::team_document_sync::document_repository;
 
 const DOCUMENT: &str = "multiplan-replica-e2e";
 const THREAD_DOCUMENT: &str = "pr-threads-replica-e2e";
@@ -489,6 +490,36 @@ async fn a_peer_of_one_fork_cannot_reach_the_branch_review_of_the_other() {
         local,
         Err(Error::TeamDocument { reason: TeamDocumentRejection::OwnedElsewhere })
     ));
+}
+
+#[test]
+fn a_programme_document_syncs_only_from_the_repository_that_holds_it() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let data_dir = base.join("data");
+    let scope = RepositoryScope::default();
+    let [holder, requested] = ["holder", "requested"].map(|name| {
+        let path = base.join(name);
+        git2::Repository::init(&path).unwrap();
+        let identity = repository_identity_from_directory(&path).unwrap();
+        scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+        path
+    });
+    let owner = trust_for(&data_dir, &holder, &[]);
+    let store = store::open_peer_sql_store(&data_dir).unwrap();
+    let resolve = || document_repository(&store, &scope, DOCUMENT, requested.clone());
+
+    assert_eq!(resolve().unwrap(), requested);
+    assert!(store::claim_team_document(&store, DOCUMENT, &owner, ForeignOwner::Keep).unwrap());
+    assert_eq!(resolve().unwrap(), holder);
+    scope
+        .remove_repository_grant(repository_identity_from_directory(&holder).unwrap().as_str())
+        .unwrap();
+    assert!(matches!(
+        resolve(),
+        Err(Error::TeamDocumentRef { reason: TeamDocumentRejection::OwnedElsewhere, .. })
+    ));
+    assert_eq!(store::team_document_repository(&store, DOCUMENT).unwrap(), Some(owner));
 }
 
 struct StoredReview {

@@ -9,7 +9,7 @@ use gitvane_gpui::runtime::index_ready::{
     INDEX_READ_INTERVAL, INDEX_RETRY_INTERVAL, INDEX_WAIT_LIMIT, read_indexed,
 };
 use shared_errors::Error;
-use shared_types::repository_insights::OwnershipGaps;
+use shared_types::repository_insights::{OwnershipGapUnavailability, OwnershipGaps};
 use tokio::sync::watch;
 
 const REPOSITORY: &str = "/own";
@@ -160,7 +160,9 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
             || {
                 reads.set(reads.get() + 1);
                 ready(if available.get() {
-                    Ok(OwnershipGaps::Unavailable { reason: "finished".to_owned() })
+                    Ok(OwnershipGaps::Unavailable {
+                        reason: OwnershipGapUnavailability::Limited("finished".to_owned()),
+                    })
                 } else {
                     refused.clone()
                 })

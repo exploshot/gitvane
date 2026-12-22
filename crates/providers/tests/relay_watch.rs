@@ -10,7 +10,9 @@ use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
 use shared_types::provider::ProviderKind;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
 use tokio_tungstenite::tungstenite::{
     Message,
     protocol::{CloseFrame, frame::coding::CloseCode},
@@ -23,20 +25,23 @@ fn limits() -> NetworkTimeouts {
     NetworkTimeouts::from_overrides(Some("1000"), Some("1000")).unwrap()
 }
 
+struct WatchUpgrade;
+
+impl Callback for WatchUpgrade {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        assert_eq!(request.uri().path(), "/v1/sync");
+        assert_eq!(request.headers()["authorization"], format!("Bearer {TOKEN}"));
+        Ok(response)
+    }
+}
+
 async fn fixture(messages: Vec<Message>) -> (RelayWatch, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin =
         RelayOrigin::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let mut socket =
-            tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
-                assert_eq!(request.uri().path(), "/v1/sync");
-                assert_eq!(request.headers()["authorization"], format!("Bearer {TOKEN}"));
-                Ok(response)
-            })
-            .await
-            .unwrap();
+        let mut socket = tokio_tungstenite::accept_hdr_async(stream, WatchUpgrade).await.unwrap();
         assert_eq!(socket.next().await.unwrap().unwrap().into_text().unwrap(), r#"{"op":"watch"}"#);
         for message in messages {
             socket.send(message).await.unwrap();
@@ -161,7 +166,7 @@ async fn http_unauthorized_and_redirect_are_not_followed() {
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = vec![0; 4096];
-            stream.read(&mut request).await.unwrap();
+            assert!(stream.read(&mut request).await.unwrap() > 0);
             stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nLocation: http://127.0.0.1:1/\r\n\r\n").as_bytes()).await.unwrap();
         });
         let error = RelayWatch::connect(&origin, &OAuthSecret::new(TOKEN).unwrap(), &limits())

@@ -73,7 +73,9 @@ fn update_local_pull_request_ref(
         Err(error) => return Err(error),
     }
     let observed = match repository.find_reference(name) {
-        Ok(reference) if reference.symbolic_target().is_none() => reference.target(),
+        Ok(reference) if reference.kind() == Some(git2::ReferenceType::Direct) => {
+            reference.target()
+        }
         Ok(_) => return Err(git_err(operation, git2::Error::from_str(SYMBOLIC_REF))),
         Err(error) if error.code() == ErrorCode::NotFound => None,
         Err(error) => return Err(git_err(OBSERVE_REF_OPERATION, error)),

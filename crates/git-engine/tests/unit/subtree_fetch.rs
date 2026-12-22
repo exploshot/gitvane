@@ -69,7 +69,7 @@ fn fetch(
 
 fn assert_clean(repo: &Repository) {
     let references = repo.references().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
-    assert!(references.len() >= 1);
+    assert!(!references.is_empty());
     assert!(
         !references
             .iter()

@@ -375,6 +375,51 @@ fn desktop_graph_pagination_without_commit_graph_reuses_cached_order() {
 }
 
 #[test]
+fn desktop_graph_order_cache_detects_unshallow_without_moving_the_tip() {
+    const ORIGIN_COMMITS: usize = 5;
+    let origin = Fixture::new();
+    let commits = origin.chain(ORIGIN_COMMITS);
+    let tip = *commits.last().unwrap();
+    let clone_directory = tempfile::tempdir().unwrap();
+    let clone_status = Command::new("git")
+        .args(["clone", "--quiet", "--depth", "1"])
+        .arg(origin.path())
+        .arg(clone_directory.path())
+        .status()
+        .unwrap();
+    assert!(clone_status.success());
+    let clone_path = clone_directory.path().to_str().unwrap();
+    let mut store = GraphPageStore::new(test_limits()).unwrap();
+    let read_all_shas = |store: &mut GraphPageStore| {
+        let mut cursor = None;
+        let mut shas = Vec::new();
+        loop {
+            let page = store
+                .desktop_graph_page(
+                    clone_path,
+                    &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor, limit: 10 },
+                    || Ok(()),
+                )
+                .unwrap();
+            shas.extend(page.nodes.into_iter().map(|node| node.sha));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return shas;
+            }
+        }
+    };
+    let shallow_shas = read_all_shas(&mut store);
+    assert_eq!(shallow_shas, vec![tip.to_string()]);
+    let unshallow_status = Command::new("git")
+        .args(["-C", clone_path, "fetch", "--quiet", "--unshallow", "origin"])
+        .status()
+        .unwrap();
+    assert!(unshallow_status.success());
+    let full_shas = read_all_shas(&mut store);
+    assert_eq!(full_shas.len(), ORIGIN_COMMITS);
+}
+
+#[test]
 fn desktop_graph_keeps_a_pinned_branch_in_its_first_lane() {
     let fixture = Fixture::new();
     let root = fixture.commit(1, &[], "root");

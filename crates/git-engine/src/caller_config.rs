@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf};
 
-use git2::{Config, ConfigLevel, ErrorCode, Repository};
+use git2::{Config, ConfigLevel, ErrorClass, ErrorCode, Repository};
 use shared_errors::Error;
 
 use super::git_environment::GitEnvironmentPolicy;
@@ -189,14 +189,19 @@ fn add_file(
             Some(repo) => config.add_file_with_repo(&path, level, false, repo),
             None => config.add_file(&path, level, false),
         }
-        .map_err(|error| config_file_unreadable(&path, error)),
+        .map_err(|error| config_file_error(&path, error)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
         Err(error) => Err(failure(error)),
     }
 }
 
-fn config_file_unreadable(path: &std::path::Path, _error: git2::Error) -> Error {
-    Error::GitConfigurationUnreadable { path: path.to_path_buf() }
+fn config_file_error(path: &std::path::Path, error: git2::Error) -> Error {
+    match error.class() {
+        ErrorClass::Os | ErrorClass::Filesystem => {
+            Error::GitConfigurationUnreadable { path: path.to_path_buf() }
+        }
+        _ => failure(error),
+    }
 }
 
 fn unquote(input: &mut &str) -> Result<String, Error> {

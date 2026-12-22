@@ -88,7 +88,11 @@ impl<'a> LogText<'a> {
         let mut text = format!("commit {oid}\n");
         self.push_merge(&mut text, &commit, parents)?;
         let author = log_author(&commit, self.mailmap.as_ref())?;
-        let author_encoding = if self.mailmap.is_some() { None } else { encoding };
+        let raw_author = commit.author();
+        let mailmap_applied = self.mailmap.is_some()
+            && !raw_author.name_bytes().is_empty()
+            && !raw_author.email_bytes().is_empty();
+        let author_encoding = if mailmap_applied { None } else { encoding };
         text.push_str("Author: ");
         text.push_str(&decode_bytes(author.name_bytes(), author_encoding));
         text.push_str(" <");
@@ -176,15 +180,14 @@ pub(crate) fn decode_bytes<'a>(
     bytes: &'a [u8],
     encoding: Option<&str>,
 ) -> std::borrow::Cow<'a, str> {
-    match encoding.and_then(resolve_text_encoding) {
-        Some(encoding) => encoding.decode_without_bom_handling(bytes).0,
-        None if encoding.is_some() => decode_latin1(bytes),
+    match encoding {
+        Some(label) if is_latin1_label(label) => decode_latin1(bytes),
+        Some(label) => match Encoding::for_label(label.as_bytes()) {
+            Some(encoding) => encoding.decode_without_bom_handling(bytes).0,
+            None => UTF_8.decode_without_bom_handling(bytes).0,
+        },
         None => UTF_8.decode_without_bom_handling(bytes).0,
     }
-}
-
-fn resolve_text_encoding(label: &str) -> Option<&'static Encoding> {
-    if is_latin1_label(label) { None } else { Encoding::for_label(label.as_bytes()) }
 }
 
 fn is_latin1_label(label: &str) -> bool {

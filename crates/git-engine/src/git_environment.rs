@@ -9,6 +9,7 @@ use crate::GIT_PROGRAM;
 use crate::capped_output::read_capped_output;
 
 const LOCAL_CONFIG_FILE: &str = "config";
+const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [
     "GIT_DIR",
@@ -140,18 +141,35 @@ pub(crate) fn readable_repo_config(
     operation: &'static str,
 ) -> Result<Config, Error> {
     ensure_config_readable(&repo.commondir().join(LOCAL_CONFIG_FILE))?;
-    match Config::find_global() {
-        Ok(global) => ensure_config_readable(&global)?,
-        Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(error) => return Err(crate::repository::git_err(operation, error)),
-    }
+    ensure_discovered_config_readable(Config::find_global, operation)?;
+    ensure_discovered_config_readable(Config::find_xdg, operation)?;
+    ensure_discovered_config_readable(Config::find_system, operation)?;
+    ensure_config_readable(&repo.path().join(WORKTREE_CONFIG_FILE))?;
     repo.config().map_err(|error| crate::repository::git_err(operation, error))
+}
+
+fn ensure_discovered_config_readable(
+    find: fn() -> Result<std::path::PathBuf, git2::Error>,
+    operation: &'static str,
+) -> Result<(), Error> {
+    match find() {
+        Ok(path) => ensure_config_readable(&path),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(crate::repository::git_err(operation, error)),
+    }
 }
 
 fn ensure_config_readable(path: &Path) -> Result<(), Error> {
     match std::fs::File::open(path) {
         Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(())
+        }
         Err(_) => Err(Error::GitConfigurationUnreadable { path: path.to_path_buf() }),
     }
 }

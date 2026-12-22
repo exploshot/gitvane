@@ -20,6 +20,9 @@ const REPLACE_REFS_GLOB: &str = "refs/replace/*";
 const REPLACE_REFS_PREFIX: &str = "refs/replace/";
 const NO_REPLACE_OBJECTS_ENV: &str = "GIT_NO_REPLACE_OBJECTS";
 const USE_REPLACE_REFS_KEY: &str = "core.useReplaceRefs";
+const MAX_REPLACE_CHAIN_DEPTH: usize = 5;
+const REPLACE_CHAIN_TOO_DEEP: &str = "replace ref chain exceeds the maximum depth";
+const REPLACE_REF_UNRESOLVED: &str = "replace ref did not resolve to an object id";
 const INFO_DIRECTORY: &str = "objects/info";
 const GRAPH_FILE: &str = "commit-graph";
 const CHAIN_DIRECTORY: &str = "commit-graphs";
@@ -83,20 +86,46 @@ impl ReplaceMap {
             repo.references_glob(REPLACE_REFS_GLOB).map_err(|error| git_err(OPERATION, error))?;
         for reference in references {
             let reference = reference.map_err(|error| git_err(OPERATION, error))?;
-            let Ok(name) = reference.name() else { continue };
+            let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
             let Some(hex) = name.strip_prefix(REPLACE_REFS_PREFIX) else { continue };
-            let Ok(original) = Oid::from_str_ext(hex, repo.object_format()) else { continue };
-            let Some(target) = reference.target() else { continue };
+            let original = match Oid::from_str_ext(hex, repo.object_format()) {
+                Ok(original) => original,
+                Err(_) => {
+                    tracing::warn!(replace_ref = name, "bad replace ref name");
+                    continue;
+                }
+            };
+            let target = match reference.target() {
+                Some(target) => target,
+                None => {
+                    let resolved =
+                        reference.resolve().map_err(|error| git_err(OPERATION, error))?;
+                    resolved.target().ok_or_else(|| invalid(REPLACE_REF_UNRESOLVED))?
+                }
+            };
             map.insert(original, target);
+        }
+        for &start in map.keys() {
+            let mut current = start;
+            for _ in 0..MAX_REPLACE_CHAIN_DEPTH {
+                match map.get(&current) {
+                    Some(next) => current = *next,
+                    None => break,
+                }
+            }
+            if map.contains_key(&current) {
+                return Err(invalid(REPLACE_CHAIN_TOO_DEEP));
+            }
         }
         Ok(Self(map))
     }
 
     pub(crate) fn resolve(&self, oid: Oid) -> Oid {
-        match self.0.get(&oid) {
-            Some(replacement) => *replacement,
-            None => oid,
+        let mut current = oid;
+        while let Some(next) = self.0.get(&current) {
+            current = *next;
         }
+        current
     }
 }
 

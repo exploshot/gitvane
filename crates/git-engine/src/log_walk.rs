@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use git2::{Commit, ErrorCode, Mailmap, ObjectType, Oid, Repository};
 use regex::bytes::Regex;
+use sha2::{Digest, Sha256};
 use shared_errors::Error;
 
 use crate::git_environment::{optional_config, readable_repo_config};
@@ -119,7 +120,7 @@ pub(crate) struct LogWalker<'a> {
     repo: &'a Repository,
     graph: Option<Arc<CommitGraphFile>>,
     replace: ReplaceMap,
-    cached_history: Option<Arc<CachedHistory>>,
+    cached_history: Option<Arc<Vec<Oid>>>,
     cached_cursor: usize,
     order: LogOrder,
     skip: usize,
@@ -305,8 +306,8 @@ impl<'a> LogWalker<'a> {
     where
         F: FnMut() -> Result<(), Error>,
     {
-        if let Some(history) = self.cached_history.clone() {
-            return self.advance_cached(&history, checkpoint);
+        if let Some(order) = self.cached_history.clone() {
+            return self.advance_cached(&order, checkpoint);
         }
         if self.is_lazy() {
             return self.next_ready(checkpoint);
@@ -334,36 +335,33 @@ impl<'a> LogWalker<'a> {
         Ok(None)
     }
 
-    fn advance_cached<F>(
-        &mut self,
-        history: &CachedHistory,
-        checkpoint: &mut F,
-    ) -> Result<Option<Oid>, Error>
+    fn advance_cached<F>(&mut self, order: &[Oid], checkpoint: &mut F) -> Result<Option<Oid>, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
-        let Some(&oid) = history.order.get(self.cached_cursor) else { return Ok(None) };
+        let Some(&oid) = order.get(self.cached_cursor) else { return Ok(None) };
         self.cached_cursor += 1;
         checkpoint()?;
-        self.load_from_history(oid, history)?;
+        self.load_cached_commit(oid)?;
         let parents = self.commit(oid)?.parents.clone();
         for parent in parents {
-            self.load_from_history(parent, history)?;
+            self.load_cached_commit(parent)?;
         }
         Ok(Some(oid))
     }
 
-    fn load_from_history(&mut self, oid: Oid, history: &CachedHistory) -> Result<(), Error> {
+    fn load_cached_commit(&mut self, oid: Oid) -> Result<(), Error> {
         if self.commits.contains_key(&oid) {
             return Ok(());
         }
-        let (time, parents) = history.data.get(&oid).ok_or_else(lost_commit)?;
+        let loaded = Topology::load(self.repo, None, &self.replace, oid)
+            .map_err(|error| git_err(LOG_OPERATION, error))?;
         self.commits.insert(
             oid,
             WalkedCommit {
-                time: *time,
+                time: loaded.timestamp,
                 generation: UNRANKED,
-                parents: parents.clone(),
+                parents: loaded.parents,
                 waiting: 0,
                 queued: false,
                 settled: true,
@@ -691,45 +689,75 @@ fn lost_commit() -> Error {
     Error::Git { operation: LOG_OPERATION, detail: LOST_COMMIT.to_owned() }
 }
 
-struct CachedHistory {
-    order: Vec<Oid>,
-    data: HashMap<Oid, (i64, Vec<Oid>)>,
+#[derive(Clone)]
+enum HistoryCacheEntry {
+    Order(Arc<Vec<Oid>>),
+    TooLarge,
 }
 
 struct CachedOrder {
     common: PathBuf,
     tips: Vec<Oid>,
-    history: Arc<CachedHistory>,
+    shallow_grafts: [u8; 32],
+    entry: HistoryCacheEntry,
 }
 
 static ORDER_CACHE: OnceLock<Mutex<VecDeque<CachedOrder>>> = OnceLock::new();
 const MAX_CACHED_ORDERS: usize = 2;
-const MAX_CACHED_HISTORY_COMMITS: usize = 200_000;
+const MAX_CACHED_HISTORY_COMMITS: usize = 2_000_000;
 const ORDER_CACHE_UNAVAILABLE: &str = "log order cache is unavailable";
+const SHALLOW_RELATIVE_PATH: &str = "shallow";
+const GRAFTS_RELATIVE_PATH: &str = "info/grafts";
 
 fn order_cache_unavailable() -> Error {
     Error::Git { operation: LOG_OPERATION, detail: ORDER_CACHE_UNAVAILABLE.to_owned() }
+}
+
+fn read_optional_file(path: &Path) -> Result<Vec<u8>, Error> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(Error::Git { operation: LOG_OPERATION, detail: error.to_string() }),
+    }
+}
+
+fn shallow_grafts_digest(common: &Path) -> Result<[u8; 32], Error> {
+    let shallow = read_optional_file(&common.join(SHALLOW_RELATIVE_PATH))?;
+    let grafts = read_optional_file(&common.join(GRAFTS_RELATIVE_PATH))?;
+    let mut hasher = Sha256::new();
+    hasher.update((shallow.len() as u64).to_le_bytes());
+    hasher.update(&shallow);
+    hasher.update((grafts.len() as u64).to_le_bytes());
+    hasher.update(&grafts);
+    let digest = hasher.finalize();
+    let mut result = [0_u8; 32];
+    result.copy_from_slice(&digest);
+    Ok(result)
 }
 
 fn cached_full_topo_order<C>(
     repo: &Repository,
     tips: &[Oid],
     checkpoint: &mut C,
-) -> Result<Option<Arc<CachedHistory>>, Error>
+) -> Result<Option<Arc<Vec<Oid>>>, Error>
 where
     C: FnMut() -> Result<(), Error>,
 {
-    let mut key_tips = tips.to_vec();
-    key_tips.sort_unstable();
-    key_tips.dedup();
+    let key_tips = tips.to_vec();
     let common = repo.commondir().to_path_buf();
+    let shallow_grafts = shallow_grafts_digest(&common)?;
     let cache = ORDER_CACHE.get_or_init(|| Mutex::new(VecDeque::new()));
     {
         let entries = cache.lock().map_err(|_| order_cache_unavailable())?;
-        if let Some(entry) =
-            entries.iter().find(|entry| entry.common == common && entry.tips == key_tips)
-        {
-            return Ok(Some(Arc::clone(&entry.history)));
+        if let Some(entry) = entries.iter().find(|entry| {
+            entry.common == common
+                && entry.tips == key_tips
+                && entry.shallow_grafts == shallow_grafts
+        }) {
+            return Ok(match &entry.entry {
+                HistoryCacheEntry::Order(order) => Some(Arc::clone(order)),
+                HistoryCacheEntry::TooLarge => None,
+            });
         }
     }
     let positive = tips.iter().map(Oid::to_string).collect::<Vec<_>>();
@@ -746,23 +774,26 @@ where
         },
         checkpoint,
     )?;
-    if records.len() > MAX_CACHED_HISTORY_COMMITS {
-        return Ok(None);
-    }
-    let mut order = Vec::with_capacity(records.len());
-    let mut data = HashMap::with_capacity(records.len());
-    for (oid, time, parents) in records {
-        order.push(oid);
-        data.insert(oid, (time, parents));
-    }
-    let history = Arc::new(CachedHistory { order, data });
+    let entry = if records.len() > MAX_CACHED_HISTORY_COMMITS {
+        HistoryCacheEntry::TooLarge
+    } else {
+        HistoryCacheEntry::Order(Arc::new(records.into_iter().map(|(oid, _, _)| oid).collect()))
+    };
+    let result = match &entry {
+        HistoryCacheEntry::Order(order) => Some(Arc::clone(order)),
+        HistoryCacheEntry::TooLarge => None,
+    };
     let mut entries = cache.lock().map_err(|_| order_cache_unavailable())?;
-    entries.retain(|entry| !(entry.common == common && entry.tips == key_tips));
+    entries.retain(|entry| {
+        !(entry.common == common
+            && entry.tips == key_tips
+            && entry.shallow_grafts == shallow_grafts)
+    });
     if entries.len() == MAX_CACHED_ORDERS {
         entries.pop_front();
     }
-    entries.push_back(CachedOrder { common, tips: key_tips, history: Arc::clone(&history) });
-    Ok(Some(history))
+    entries.push_back(CachedOrder { common, tips: key_tips, shallow_grafts, entry });
+    Ok(result)
 }
 
 fn resolve_commits(repo: &Repository, references: &[String]) -> Result<Vec<Oid>, Error> {
@@ -802,6 +833,9 @@ pub(crate) fn log_author(
 ) -> Result<git2::Signature<'static>, Error> {
     let raw = commit.author();
     let Some(mailmap) = mailmap else { return Ok(raw.to_owned()) };
+    if raw.name_bytes().is_empty() || raw.email_bytes().is_empty() {
+        return Ok(raw.to_owned());
+    }
     let encoding = commit.message_encoding().map_err(|error| git_err(LOG_OPERATION, error))?;
     let name = crate::log_text::decode_bytes(raw.name_bytes(), encoding);
     let email = crate::log_text::decode_bytes(raw.email_bytes(), encoding);

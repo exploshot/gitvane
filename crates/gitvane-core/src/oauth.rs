@@ -175,7 +175,7 @@ impl SessionError {
             Self::Unavailable {} => session_unavailable(),
             Self::CallbackUnmatched {} => Error::OAuthCallbackUnmatched,
             Self::Startup { reason } => Error::OAuthSessionStart { reason },
-            Self::Browser {} => browser_unavailable(),
+            Self::Browser {} => Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() },
             Self::Other {} => Error::Ipc {
                 detail: attempt::failure_message(ProviderSignInErrorCode::Unknown).to_owned(),
             },

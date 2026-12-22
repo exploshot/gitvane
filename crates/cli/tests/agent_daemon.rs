@@ -636,8 +636,10 @@ async fn daemon_refuses_to_control_gui_owned_run() {
 }
 
 #[tokio::test]
-async fn an_agent_start_over_a_remote_socket_is_refused_without_persisting_a_run() {
+async fn daemon_rejects_run_start_outside_the_authenticated_grant() {
     let fixture = fixture().await;
+    let token = std::fs::File::open(fixture.runtime.path().join("token")).unwrap();
+    rustix::fs::flock(&token, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     let foreign = common::repository();
     let request = AgentRunRequest::new(
         AgentRunId::from_bytes([FOREIGN_RUN_SEED; 16]),
@@ -662,7 +664,7 @@ async fn an_agent_start_over_a_remote_socket_is_refused_without_persisting_a_run
     ];
     let cli = Cli::try_parse_from(arguments).unwrap();
     let refusal = commands::run(cli.command, &cli.global).await.unwrap_err();
-    assert_eq!(refusal.code(), "remote_connect_consent_missing");
+    assert_eq!(refusal.code(), "repository_not_in_session");
     assert!(matches!(
         fixture.store.get_agent_run(request.run_id).await,
         Err(shared_errors::Error::AgentRun {

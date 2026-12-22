@@ -1816,6 +1816,7 @@ impl AppShell {
         self.focus_source = true;
         if kind == SourceKind::Remote {
             self.load_hosts(cx);
+            self.resolve_ssh_user(cx);
         }
     }
 
@@ -2071,7 +2072,53 @@ impl AppShell {
     fn select_host(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.source_dialog.as_mut().is_some_and(|form| form.select_host(index)) {
             self.list_current_directory(cx);
+            self.resolve_ssh_user(cx);
         }
+    }
+
+    fn resolve_ssh_user(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self
+            .source_dialog
+            .as_ref()
+            .filter(|form| form.kind() == SourceKind::Remote && form.step() == RemoteStep::Details)
+        else {
+            return;
+        };
+        let requested = form.ssh_target();
+        let Some(remote) = self.remote_runtime() else {
+            return;
+        };
+        let target = match requested {
+            Ok(target) => target,
+            Err(error) => {
+                self.report(copy::REMOTE_USER_FAILED, error, cx);
+                return;
+            }
+        };
+        let resolving = remote.effective_ssh_user(target.clone());
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            match track(&jobs, &messages, copy::JOB_RESOLVING_SSH_USER, resolving, cx).await {
+                Ok(user) => {
+                    if let Some(shell) = this.upgrade() {
+                        shell.update(cx, |shell, cx| {
+                            if let Some(form) = shell.source_dialog.as_mut() {
+                                form.resolved_user(&target, user);
+                            }
+                            cx.notify();
+                        });
+                    }
+                }
+                Err(error) => deliver_from_task(
+                    &messages,
+                    copy::REMOTE_USER_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                ),
+            }
+        })
+        .detach();
     }
 
     fn source_enter(&mut self, cx: &mut Context<Self>) {

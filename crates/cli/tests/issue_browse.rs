@@ -457,3 +457,11 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
     .unwrap_err();
     assert!(failure.message().contains("browser unavailable"));
 }
+
+#[test]
+fn a_remote_tracker_repository_uses_the_endpoint_the_app_keys_bindings_by() {
+    let keyed = gitvane_cli::target::remote_tracker_repository("Build:2222", "/srv/repo")
+        .expect("host and port");
+    assert_eq!(keyed, "remote://build:2222/srv/repo");
+    assert!(gitvane_cli::target::remote_tracker_repository("build/other", "/srv/repo").is_err());
+}

@@ -238,7 +238,7 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.issue.list",
     "pr.start-check",
 ];
-const LOCAL_TRACKER_TOOLS: &[&str] = &[
+const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
     "issue.tracker.previews",
@@ -685,7 +685,9 @@ fn tool_available(
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!name.starts_with(PREVIEW_TOOL_PREFIX) || global.remote.is_none())
-        && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
+        && (!PATH_KEYED_TRACKER_TOOLS.contains(&name)
+            || global.remote.is_none()
+            || global.ssh_host.is_some())
         && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
@@ -2055,6 +2057,10 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
         argv.push(OsString::from("--grant"));
         argv.push(OsString::from(grant));
     }
+    if let Some(ssh_host) = &global.ssh_host {
+        argv.push(OsString::from("--ssh-host"));
+        argv.push(OsString::from(ssh_host));
+    }
     argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
     argv.extend(arguments.into_iter().map(OsString::from));
     match Cli::try_parse_from(&argv) {
@@ -2164,7 +2170,10 @@ fn validation(reason: &str) -> Failure {
 }
 
 fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
-    parsed.repo != server.repo || parsed.remote != server.remote || parsed.grant != server.grant
+    parsed.repo != server.repo
+        || parsed.remote != server.remote
+        || parsed.grant != server.grant
+        || parsed.ssh_host != server.ssh_host
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {

@@ -472,6 +472,7 @@ mod issue_tracker;
 pub use issue_tracker::{
     TRACKER_BINDING_LIMIT, TRACKER_CONNECTION_LIMIT, TRACKER_ENCODING_VERSION,
     TRACKER_RECORD_BUDGET_BYTES, get_repository_tracker_bindings, get_tracker_connection,
-    list_tracker_connections, put_repository_tracker_binding, put_tracker_connection,
-    remove_repository_tracker_binding, remove_tracker_connection, validate_tracker_connection,
+    list_bound_repository_keys, list_tracker_connections, put_repository_tracker_binding,
+    put_tracker_connection, remove_repository_tracker_binding, remove_tracker_connection,
+    validate_tracker_connection,
 };

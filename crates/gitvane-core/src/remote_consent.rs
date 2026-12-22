@@ -341,6 +341,43 @@ impl DeploymentConsentService {
         Ok(pending)
     }
 
+    pub async fn standing_consent(
+        &self,
+        target: RemoteDeploymentTarget,
+        daemon_version: &str,
+        environment: &ConsentEnvironment,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        let ssh_binary = environment.ssh_binary.clone();
+        let resolution_target = target.clone();
+        let resolved = tokio::task::spawn_blocking(move || {
+            resolve_ssh_deployment_target(&ssh_binary, &resolution_target)
+        })
+        .await
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)??;
+        let grant = store::get_remote_deployment_consent(
+            self.database.as_ref(),
+            self.grantee,
+            &resolved.consent_key(),
+        )
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+        .ok_or(RemoteConnectError::ConsentMissing)?;
+        let host = discover_ssh_host_for_consent(
+            &target,
+            &resolved,
+            environment.ssh_binary.clone(),
+            environment.known_hosts.clone(),
+            &[],
+        )
+        .await?;
+        let same_computer = !grant.host_keys.is_empty() && grant.host_keys == host.host_keys();
+        let same_daemon =
+            grant.artifacts.iter().any(|artifact| artifact.binary_version == daemon_version);
+        if !same_computer || !same_daemon {
+            return Err(RemoteConnectError::ConsentArtifactUnapproved);
+        }
+        Ok(())
+    }
+
     pub fn revoke(&self, target: &RemoteDeploymentTarget) -> Result<bool> {
         let _mutation = self
             .consent_mutations

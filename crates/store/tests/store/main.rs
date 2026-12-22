@@ -177,6 +177,8 @@ mod sql_pool_history_retention;
 mod sql_pr_inbox_filters;
 #[path = "../sql_pr_query_account_scope.rs"]
 mod sql_pr_query_account_scope;
+#[path = "../sql_profile_changes.rs"]
+mod sql_profile_changes;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]

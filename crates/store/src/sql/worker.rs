@@ -1482,13 +1482,21 @@ impl SqlStore {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn fail_next_profile_change_polls_for_test(&self, count: u32) {
-        self.profile_changes.fail_next_polls_for_test(count);
+    pub fn fail_next_profile_change_attempts_for_test(&self, count: u32) {
+        self.profile_changes.fail_next_attempts_for_test(count);
     }
 
     #[cfg(feature = "test-support")]
-    pub fn profile_change_polls_for_test(&self) -> watch::Receiver<u64> {
-        self.profile_changes.polls_for_test()
+    pub fn profile_change_attempts_for_test(&self) -> watch::Receiver<u64> {
+        self.profile_changes.attempts_for_test()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn override_profile_change_source_for_test(
+        &self,
+        receiver: watch::Receiver<crate::engine::RecordVersion>,
+    ) -> Result<()> {
+        self.profile_changes.override_source_for_test(receiver)
     }
 
     pub fn observe_run_states(

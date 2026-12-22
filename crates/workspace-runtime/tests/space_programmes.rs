@@ -411,9 +411,18 @@ async fn an_outgrown_programme_moves_to_a_new_document_that_only_an_admin_can_op
     assert_eq!(shown(&owner, OWNER).await, ["gone", "two"]);
 
     team.change(&[SpaceChange::RemoveDevice(identity(REMOVED).device_id())]);
+    reader.pull().await;
     overgrow(&owner, &key(REMOVED), &programme);
     hold(&owner, &git_dir, &base, &["one"]).await;
     owner.publish().await;
+    let plan = shared(&owner, OWNER).await.remove(0).snapshot.prs.remove(0).id;
+    let pointer = present(&owner, OWNER, &base.multiplan.id).await;
+    let watcher = present(&reader, READER, &base.multiplan.id).await;
+    let frame = pointing(&pointer, &plan).frame;
+    watcher.hear(&identity(OWNER).device_id(), &frame).expect("heard");
+    let members = watcher.present().expect("members");
+    let cursor = members[0].shown.cursor.as_ref().map(|at| at.plan.clone());
+    assert_eq!(cursor, Some(format!("{}-two", base.multiplan.id)));
     reader.pull().await;
     let logged = store::list_space_entries(&reader.store, &SPACE).expect("entries");
     let name = programme.name();

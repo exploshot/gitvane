@@ -259,8 +259,8 @@ impl OpenSpace {
         if !compared.map(|(seq, row)| (*seq, row.hash)).eq(listed) {
             return Ok(None);
         }
-        let read: BTreeSet<SpaceHash> = read.into_iter().map(|(_, row)| row.hash).collect();
-        self.list_in_doubt = tail.iter().any(|(_, hash)| read.contains(hash));
+        let mut read: BTreeSet<SpaceHash> = read.into_iter().map(|(_, row)| row.hash).collect();
+        self.list_in_doubt = tail.iter().any(|(_, hash)| !read.insert(*hash));
         Ok(Some(tail))
     }
 

@@ -76,8 +76,11 @@ impl OpenSpace {
     }
 
     fn is_copy(&self, row: &StoredSpaceEntry) -> bool {
-        row.kind == StoredSpaceEntryKind::FullExport
-            && self.keys.role_of(DeviceId::from_bytes(row.author)).is_some_and(SpaceRole::is_admin)
+        row.kind == StoredSpaceEntryKind::FullExport && self.is_from_admin(row)
+    }
+
+    fn is_from_admin(&self, row: &StoredSpaceEntry) -> bool {
+        self.keys.role_of(DeviceId::from_bytes(row.author)).is_some_and(SpaceRole::is_admin)
     }
 
     fn own_copies<'a>(
@@ -144,7 +147,9 @@ impl OpenSpace {
                     let links = held
                         .iter()
                         .filter(|(_, row)| self.keys.was_admin(DeviceId::from_bytes(row.author)));
-                    let link = links.min_by_key(|(_, row)| row.size).map(|(seq, _)| *seq);
+                    let link = links
+                        .min_by_key(|(_, row)| (!self.is_from_admin(row), row.size))
+                        .map(|(seq, _)| *seq);
                     held.retain(|(seq, _)| Some(*seq) != link);
                 }
                 entries.extend(held.into_iter().map(|(seq, row)| (charge(row.size), *seq)));

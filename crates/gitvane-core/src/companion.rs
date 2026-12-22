@@ -12,6 +12,7 @@ use providers_remote::HostPaths;
 use qrcodegen::{QrCode, QrCodeEcc};
 use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result, RunHostUnavailableReason};
+use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
@@ -51,6 +52,7 @@ use crate::provider_commands::{
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::map_store_pr_state_to_filter;
 use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
+use crate::run_host::{self, RunHost};
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -72,6 +74,7 @@ const MAX_APPROVALS: usize = 50;
 const RUN_PAGE: u32 = 50;
 const STEP_PAGE: u32 = 100;
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+const HOST_SEARCH_INTERVAL: Duration = Duration::from_secs(10);
 const ACTIVITY_INTERVAL_MS: i64 = 60_000;
 const ACTION_SETTLE: Duration = Duration::from_secs(5);
 const ACTION_NOTICES: usize = 32;
@@ -121,6 +124,52 @@ impl Right {
             return Ok(phone);
         }
         Err(rejected(CompanionRejection::CapabilityMissing))
+    }
+}
+
+struct LiveOutput {
+    services: Option<Arc<RunServices>>,
+    host: Option<RunHost>,
+    search_at: Instant,
+}
+
+impl LiveOutput {
+    async fn read(
+        &mut self,
+        run: &AgentRun,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>> {
+        if let Some(services) = &self.services
+            && let Some(log) = services.live_log(run.run_id, after)?
+            && log.next.attempt == run.attempt
+        {
+            return Ok(Some(log));
+        }
+        if run.state != RunState::Running {
+            return Ok(None);
+        }
+        let answered = self.read_from_owner(run, after).await;
+        answered.or_else(|error| {
+            tracing::warn!(code = error.code(), "live run output of the run host is unavailable");
+            self.host = None;
+            Ok(None)
+        })
+    }
+
+    async fn read_from_owner(
+        &mut self,
+        run: &AgentRun,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>> {
+        let common = Path::new(&run.repository_id);
+        if self.host.is_none() && Instant::now() >= self.search_at {
+            self.search_at = Instant::now() + HOST_SEARCH_INTERVAL;
+            self.host = run_host::find(common).await?;
+        }
+        match &self.host {
+            Some(host) => host.log(common, run.run_id, after).await,
+            None => Ok(None),
+        }
     }
 }
 
@@ -519,6 +568,7 @@ impl CompanionHost {
                 tracing::warn!(code = error.code(), "live run output is unavailable");
             })
             .ok();
+        let mut live_output = LiveOutput { services, host: None, search_at: Instant::now() };
         let (mut shown, mut after, mut read) = (None, None, None);
         let mut in_key_block = false;
         loop {
@@ -536,8 +586,7 @@ impl CompanionHost {
                 deliver(replies, CompanionReply::Run { run }).await?;
             }
             if !is_terminal(detail.run.state)
-                && let Some(services) = &services
-                && let Some(live) = services.live_log(run_id, read)?
+                && let Some(live) = live_output.read(&detail.run, read).await?
             {
                 read = Some(live.next);
                 let live = if raw {
@@ -612,7 +661,7 @@ impl CompanionHost {
     async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<Work> {
         self.require_revision(run_id, revision).await?;
         let services = (self.runs)()?;
-        Ok(Box::pin(async move { services.cancel(run_id, revision).await.map(drop) }))
+        Ok(Box::pin(async move { run_host::cancel(&services, run_id, revision).await.map(drop) }))
     }
 
     async fn steer(

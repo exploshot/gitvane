@@ -35,7 +35,7 @@ use std::{
     time::Instant,
 };
 
-use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
+use redb::{ConcurrencyMode, Database, ReadableTableMetadata, StorageError, TransactionError};
 use shared_errors::Error;
 use tokio::sync::watch;
 
@@ -163,6 +163,13 @@ impl Engine {
             .create_with_backend(backend)
             .map_err(store_err("open", ENGINE_SUBJECT))?;
         Self::start(database, limits, ENGINE_FORMAT, None)
+    }
+
+    pub(crate) fn is_damaged(&self) -> bool {
+        matches!(
+            self.database.try_begin_write(),
+            Err(TransactionError::Storage(StorageError::PreviousIo))
+        )
     }
 
     fn open_with(

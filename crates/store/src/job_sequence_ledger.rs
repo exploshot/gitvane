@@ -12,14 +12,10 @@ use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, Keyspace, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER,
     LEDGER_MARKS, RecordKey, RecordVersion, ResilientEngine, Snapshot, WriteSet,
 };
-use crate::error::store_failure;
 use crate::secure_fs::create_private_directory;
 
 const DATABASE_FILE: &str = "sequences.redb";
 const LEDGER_DIRECTORY: &str = "job-sequences";
-const JOB_SEQUENCE_SUBJECT: &str = "job_sequence_ledger";
-const JOB_SEQUENCE_IN_MEMORY_UNREOPENABLE: &str =
-    "in-memory job sequence ledger cannot be reopened";
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 
 pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
@@ -97,19 +93,13 @@ impl JobSequenceLedger {
         })
     }
 
-    fn reopen(&self) -> Result<Arc<Engine>, Error> {
-        match &self.path {
-            Some(path) => Ok(Arc::new(Engine::open(path, DEFAULT_COMMIT_LIMITS)?)),
-            None => Err(store_failure(
-                "open",
-                JOB_SEQUENCE_SUBJECT,
-                JOB_SEQUENCE_IN_MEMORY_UNREOPENABLE,
-            )),
-        }
-    }
-
     fn with_engine<T>(&self, work: impl FnOnce(&Engine) -> Result<T, Error>) -> Result<T, Error> {
-        self.engine.run_with(|| self.reopen(), work, |_| Ok(()))
+        match &self.path {
+            Some(path) => {
+                self.engine.run(|| Ok(Arc::new(Engine::open(path, DEFAULT_COMMIT_LIMITS)?)), work)
+            }
+            None => self.engine.run_permanent(work),
+        }
     }
 
     pub fn max_sequence(&self) -> Result<u32, Error> {

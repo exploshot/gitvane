@@ -62,9 +62,9 @@ impl ResilientEngine {
     ) -> Result<T> {
         let engine = self.get(open)?;
         let outcome = operation(&engine);
-        if self.discardable && matches!(&outcome, Err(Error::Store { .. })) {
-            self.discard(&engine)?;
-            on_discard(&engine)?;
+        if self.discardable && matches!(&outcome, Err(Error::Store { .. })) && engine.is_damaged() {
+            let _ = self.discard(&engine);
+            let _ = on_discard(&engine);
         }
         outcome
     }
@@ -75,6 +75,19 @@ impl ResilientEngine {
         operation: impl FnOnce(&Engine) -> Result<T>,
     ) -> Result<T> {
         self.run_with(open, operation, |_| Ok(()))
+    }
+
+    pub(crate) fn run_permanent<T>(
+        &self,
+        operation: impl FnOnce(&Engine) -> Result<T>,
+    ) -> Result<T> {
+        let slot = self.lock()?;
+        let engine = match &*slot {
+            Slot::Open(engine) => Arc::clone(engine),
+            Slot::Closed | Slot::Discarded => return Err(Error::StoreClosed),
+        };
+        drop(slot);
+        operation(&engine)
     }
 
     pub(crate) fn close(&self) -> Result<Option<Arc<Engine>>> {

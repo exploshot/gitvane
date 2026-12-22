@@ -11,7 +11,7 @@ use std::{
     },
     path::{Component, Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -52,6 +52,7 @@ const VIRTIO_SOCKET: &str = "virtiofs.sock";
 const VIRTIO_PID_LOCK_SUFFIX: &str = ".pid";
 const VSOCK_SOCKET: &str = "vsock.sock";
 const API_SOCKET: &str = "api.sock";
+const CONSOLE_EVENT_CAPACITY: usize = 1;
 const SNAPSHOT_ROOT: &str = "snapshots";
 const SNAPSHOT_DATA: &str = "snapshot";
 const SNAPSHOT_SCRATCH: &str = "scratch.raw";
@@ -483,6 +484,15 @@ pub trait LinuxHost: Send + Sync {
     }
 }
 
+pub fn check_pidfd_support() -> Result<()> {
+    let denied = || refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
+    let fd = pidfd_open(rustix::process::getpid(), PidfdFlags::empty()).map_err(|_| denied())?;
+    match waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {
+        Err(Errno::CHILD) => Ok(()),
+        _ => Err(denied()),
+    }
+}
+
 pub struct RealLinuxHost;
 
 impl LinuxHost for RealLinuxHost {
@@ -589,6 +599,7 @@ impl LinuxBackend {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
         }
         require_parent_profile(&host.current_apparmor_label()?)?;
+        check_pidfd_support()?;
         host.check_kvm()?;
         host.check_user_namespace()?;
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
@@ -625,6 +636,7 @@ impl LinuxBackend {
             console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
             restore_failure: None,
             output_readers: Mutex::new(Vec::new()),
+            console_events: console_events(),
             paths: SocketPaths::new(&directory),
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
@@ -653,6 +665,7 @@ impl LinuxBackend {
                     console_tail,
                     restore_failure: None,
                     output_readers: Mutex::new(Vec::new()),
+                    console_events: console_events(),
                     paths: SocketPaths::new(&directory),
                     directory,
                     state: Mutex::new(Children {
@@ -844,6 +857,7 @@ fn prepare_snapshot(
         console_tail: Arc::new(ConsoleTail::new(plan.session_id().clone())),
         restore_failure: None,
         output_readers: Mutex::new(Vec::new()),
+        console_events: console_events(),
         paths: SocketPaths::new(template_dir.path()),
         directory: template_dir.path().to_path_buf(),
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
@@ -1316,9 +1330,15 @@ struct LinuxDriver {
     console_tail: Arc<ConsoleTail>,
     restore_failure: Option<RestoreFailureReason>,
     output_readers: Mutex<Vec<std::thread::JoinHandle<Result<()>>>>,
+    console_events: (mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>),
     directory: PathBuf,
     paths: SocketPaths,
     state: Mutex<Children>,
+}
+
+fn console_events() -> (mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>) {
+    let (sender, receiver) = mpsc::sync_channel(CONSOLE_EVENT_CAPACITY);
+    (sender, Mutex::new(receiver))
 }
 
 impl LinuxDriver {
@@ -1364,6 +1384,11 @@ impl LinuxDriver {
 
     fn await_template_ready(&self) -> Result<()> {
         let deadline = Instant::now() + BOOT_TIMEOUT;
+        let events = self
+            .console_events
+            .1
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
         loop {
             let tail = self.console_tail.snapshot()?;
             if tail.windows(TEMPLATE_READY_MARKER.len()).any(|part| part == TEMPLATE_READY_MARKER) {
@@ -1372,7 +1397,14 @@ impl LinuxDriver {
             if Instant::now() >= deadline || !self.probe_liveness()? {
                 return Err(failed(MicroVmStage::Boot, &self.session_id));
             }
-            std::thread::sleep(POLL_INTERVAL);
+            match events
+                .recv_timeout(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())))
+            {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(failed(MicroVmStage::Boot, &self.session_id));
+                }
+            }
         }
     }
 
@@ -1590,16 +1622,23 @@ impl LinuxDriver {
     fn spawn_console_reader<R: std::io::Read + Send + 'static>(&self, mut output: R) -> Result<()> {
         let tail = Arc::clone(&self.console_tail);
         let session_id = self.session_id.clone();
+        let wake = self.console_events.0.clone();
         let reader = std::thread::spawn(move || -> Result<()> {
             let mut buffer = [0_u8; HASH_BUFFER_BYTES];
             loop {
                 let count = output
                     .read(&mut buffer)
                     .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
+                tail.record(&buffer[..count])?;
+                match wake.try_send(()) {
+                    Ok(()) | Err(mpsc::TrySendError::Full(())) => {}
+                    Err(mpsc::TrySendError::Disconnected(())) => {
+                        return Err(failed(MicroVmStage::Stream, &session_id));
+                    }
+                }
                 if count == 0 {
                     return Ok(());
                 }
-                tail.record(&buffer[..count])?;
             }
         });
         self.output_readers
@@ -1907,12 +1946,10 @@ impl Drop for LinuxDriver {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
-        for mut child in [state.vm.take(), state.virtiofsd.take()].into_iter().flatten() {
-            let pid = child.id() as i32;
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        let Children { vm, virtiofsd, exit, .. } = state;
+        let mut residue = Vec::new();
+        reap(vm, ResidueKind::VmProcess, exit, &mut residue);
+        reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut None, &mut residue);
     }
 }
 
@@ -2181,6 +2218,18 @@ fn reap(
 ) {
     if let Some(process) = child.as_mut() {
         let pid = process.id() as i32;
+        match process.try_wait() {
+            Ok(Some(status)) => {
+                exit.get_or_insert_with(|| map_exit(status));
+                *child = None;
+                return;
+            }
+            Ok(None) => {}
+            Err(_) => {
+                residue.push(TeardownResidue { kind, identifier: pid.to_string() });
+                return;
+            }
+        }
         if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0
             && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
         {
@@ -2197,6 +2246,23 @@ fn reap(
             }
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+pub fn reap_child_for_test(child: Child) -> bool {
+    let mut child = Some(child);
+    let mut residue = Vec::new();
+    reap(&mut child, ResidueKind::VmProcess, &mut None, &mut residue);
+    child.is_none() && residue.is_empty()
+}
+
+#[cfg(feature = "test-support")]
+pub fn recover_process_for_test(
+    pid: u32,
+    session: &MicroVmSessionId,
+    deadline: Instant,
+) -> Result<()> {
+    recover_process_until(&process_proof(pid, session)?, session, deadline)
 }
 
 fn process_proof(pid: u32, session: &MicroVmSessionId) -> Result<ProcessProof> {
@@ -2257,6 +2323,14 @@ pub fn linux_process_exited_for_test(identity: &str, session: &MicroVmSessionId)
 }
 
 fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<()> {
+    recover_process_until(proof, session, Instant::now() + FORCED_STOP_TIMEOUT)
+}
+
+fn recover_process_until(
+    proof: &ProcessProof,
+    session: &MicroVmSessionId,
+    deadline: Instant,
+) -> Result<()> {
     let failure = || failed(MicroVmStage::Reconcile, session);
     let pid = i32::try_from(proof.pid).map_err(|_| failure())?;
     if pid < MIN_SIGNALABLE_PID || proof.start_ticks == 0 {
@@ -2278,11 +2352,11 @@ fn recover_process(proof: &ProcessProof, session: &MicroVmSessionId) -> Result<(
     if process_proof_exited(proof, session)? {
         return Ok(());
     }
-    match pidfd_send_signal(&fd, Signal::Kill) {
+    match pidfd_send_signal(&fd, Signal::KILL) {
         Ok(()) | Err(Errno::SRCH) => {}
         Err(_) => return Err(failure()),
     }
-    if !wait_readable(&fd, Instant::now() + FORCED_STOP_TIMEOUT).map_err(|_| failure())? {
+    if !wait_readable(&fd, deadline).map_err(|_| failure())? {
         return Err(failure());
     }
     match waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG) {

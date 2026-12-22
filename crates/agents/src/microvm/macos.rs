@@ -17,11 +17,15 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 #[cfg(feature = "test-support")]
 use objc2::runtime::AnyObject;
-use objc2::{AnyThread, ClassType, rc::Retained};
+use objc2::{
+    AnyThread, ClassType, DefinedClass, define_class, msg_send, rc::Retained,
+    runtime::ProtocolObject,
+};
 #[cfg(feature = "test-support")]
 use objc2_foundation::NSDictionary;
 use objc2_foundation::{
-    NSArray, NSData, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
+    NSArray, NSData, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSObject, NSObjectProtocol,
+    NSString, NSURL,
 };
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
@@ -32,7 +36,7 @@ use objc2_virtualization::{
     VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
     VZVirtioFileSystemDevice, VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice,
     VZVirtioSocketDeviceConfiguration, VZVirtualMachine, VZVirtualMachineConfiguration,
-    VZVirtualMachineState,
+    VZVirtualMachineDelegate, VZVirtualMachineState,
 };
 use rustix::fs::{FlockOperation, RenameFlags, flock, renameat_with};
 use sha2::{Digest, Sha256};
@@ -54,8 +58,8 @@ use super::backend::{
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
+const VM_EVENT_CAPACITY: usize = 1;
 const QUEUE_LABEL: &str = "com.gitvane.microvm";
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const VM_STOP_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 const VSOCK_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -848,22 +852,6 @@ fn vm_terminal(state: VZVirtualMachineState) -> bool {
     matches!(state, VZVirtualMachineState::Stopped | VZVirtualMachineState::Error)
 }
 
-fn wait_vm_terminal(
-    state: &mut impl FnMut() -> Result<VZVirtualMachineState>,
-    deadline: Instant,
-) -> Result<bool> {
-    loop {
-        if vm_terminal(state()?) {
-            return Ok(true);
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(false);
-        }
-        std::thread::sleep(POLL_INTERVAL.min(remaining));
-    }
-}
-
 pub(crate) fn stop_virtual_machine(
     session_id: &MicroVmSessionId,
     grace: Duration,
@@ -871,11 +859,12 @@ pub(crate) fn stop_virtual_machine(
     mut state: impl FnMut() -> Result<VZVirtualMachineState>,
     request_stop: impl FnOnce() -> Result<bool>,
     force_stop: impl FnOnce(Instant) -> Result<()>,
+    mut wait_terminal: impl FnMut(Instant) -> Result<bool>,
 ) -> Result<GuestExit> {
     if vm_terminal(state()?) {
         return Ok(GuestExit::Lost);
     }
-    if request_stop()? && wait_vm_terminal(&mut state, Instant::now() + grace)? {
+    if request_stop()? && wait_terminal(Instant::now() + grace)? {
         return Ok(GuestExit::Lost);
     }
     let deadline = Instant::now() + exit_timeout;
@@ -887,7 +876,7 @@ pub(crate) fn stop_virtual_machine(
         VZVirtualMachineState::Stopping => {}
         _ => return Err(failure(MicroVmStage::Stop, session_id)),
     }
-    if wait_vm_terminal(&mut state, deadline)? {
+    if wait_terminal(deadline)? {
         Ok(GuestExit::Lost)
     } else {
         Err(Error::MicroVmTeardown {
@@ -1261,9 +1250,66 @@ pub(crate) fn release_staged_scratch_for_restage_for_test(
     release_staged_scratch_for_restage(staged, session_id)
 }
 
+struct StopSignal {
+    terminal: tokio::sync::watch::Sender<Option<bool>>,
+    wake: mpsc::SyncSender<()>,
+}
+
+impl StopSignal {
+    fn signal(&self, error: bool) {
+        self.terminal.send_replace(Some(error));
+        let _ = self.wake.try_send(());
+    }
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[ivars = Arc<StopSignal>]
+    struct VmDelegate;
+
+    unsafe impl NSObjectProtocol for VmDelegate {}
+
+    unsafe impl VZVirtualMachineDelegate for VmDelegate {
+        #[unsafe(method(guestDidStopVirtualMachine:))]
+        fn guest_did_stop(&self, _vm: &VZVirtualMachine) {
+            self.ivars().signal(false);
+        }
+
+        #[unsafe(method(virtualMachine:didStopWithError:))]
+        fn did_stop_with_error(&self, _vm: &VZVirtualMachine, _error: &NSError) {
+            self.ivars().signal(true);
+        }
+    }
+);
+
+struct Machine {
+    vm: Retained<VZVirtualMachine>,
+    _delegate: Retained<VmDelegate>,
+    signal: Arc<StopSignal>,
+}
+
+impl Machine {
+    fn observe_terminal(&self) {
+        let state = unsafe { self.vm.state() };
+        if vm_terminal(state) {
+            self.signal.signal(state == VZVirtualMachineState::Error);
+        }
+    }
+}
+
+impl std::ops::Deref for Machine {
+    type Target = VZVirtualMachine;
+
+    fn deref(&self) -> &Self::Target {
+        &self.vm
+    }
+}
+
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
     machine: usize,
+    terminal: tokio::sync::watch::Receiver<Option<bool>>,
+    terminal_events: Mutex<mpsc::Receiver<()>>,
     session_id: MicroVmSessionId,
     console_output: UnixStream,
     console_tail: Arc<ConsoleTail>,
@@ -1551,6 +1597,10 @@ impl VzActor {
         let failure_id = session_id.clone();
         let validation_trace = Arc::clone(&boot_trace);
         let identity_lock = save_restore.identity_lock;
+        let (terminal_tx, terminal) = tokio::sync::watch::channel(None);
+        let (wake, terminal_events) = mpsc::sync_channel(VM_EVENT_CAPACITY);
+        let reader_wake = wake.clone();
+        let signal = Arc::new(StopSignal { terminal: terminal_tx, wake });
         queue.exec_sync(move || {
             let built = configure(
                 &devices,
@@ -1579,7 +1629,12 @@ impl VzActor {
                     *observer.lock().map_err(|_| failure(MicroVmStage::Boot, &failure_id))? =
                         Some(configured_identifier(&config, &failure_id)?);
                 }
-                let pointer = Box::into_raw(Box::new(vm)) as usize;
+                let this = VmDelegate::alloc().set_ivars(Arc::clone(&signal));
+                let delegate: Retained<VmDelegate> = unsafe { msg_send![super(this), init] };
+                unsafe { vm.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
+                let machine = Machine { vm, _delegate: delegate, signal };
+                machine.observe_terminal();
+                let pointer = Box::into_raw(Box::new(machine)) as usize;
                 Ok((pointer, console_input, console_output, save_supported))
             });
             let _ = build_tx.send(built);
@@ -1592,6 +1647,8 @@ impl VzActor {
         let actor = Self {
             queue,
             machine: pointer,
+            terminal,
+            terminal_events: Mutex::new(terminal_events),
             session_id: session_id.clone(),
             console_output,
             console_tail,
@@ -1619,9 +1676,11 @@ impl VzActor {
                             {
                                 break;
                             }
+                            let _ = reader_wake.try_send(());
                         }
                     }
                 }
+                let _ = reader_wake.try_send(());
             });
         if reader.is_err() {
             if actor.stop(Duration::ZERO).is_err() {
@@ -1743,7 +1802,7 @@ impl VzActor {
         let trace = Arc::clone(&self.boot_trace);
         let phase = self.boot_phase;
         self.queue.exec_async(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let vm = unsafe { &*(pointer as *const Machine) };
             let block = RcBlock::new(move |error: *mut NSError| {
                 let completed_at = Instant::now();
                 let result = if error.is_null() {
@@ -1766,7 +1825,10 @@ impl VzActor {
             }
             unsafe {
                 match operation {
-                    VmOperation::Start => vm.startWithCompletionHandler(&block),
+                    VmOperation::Start => {
+                        vm.signal.terminal.send_replace(None);
+                        vm.startWithCompletionHandler(&block);
+                    }
                     VmOperation::Pause => vm.pauseWithCompletionHandler(&block),
                     VmOperation::Resume => vm.resumeWithCompletionHandler(&block),
                 }
@@ -1824,17 +1886,17 @@ impl VzActor {
 
     fn await_guest_ready(&self) -> Result<()> {
         let deadline = Instant::now() + BOOT_TIMEOUT;
+        let events = self
+            .terminal_events
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
         loop {
             let tail = self.console_tail.snapshot()?;
-            let state = self.state().map_err(|_| {
-                self.boot_failure(MicroVmFailureCause::VmStateError {
-                    console_tail: guest_boot_events(&tail),
-                })
-            })?;
+            let terminal = *self.terminal.borrow();
             if let Some(cause) = guest_ready_failure(
                 &tail,
-                state == VZVirtualMachineState::Stopped,
-                state == VZVirtualMachineState::Error,
+                terminal == Some(false),
+                terminal == Some(true),
                 Instant::now() >= deadline,
             ) {
                 return Err(self.boot_failure(cause));
@@ -1842,7 +1904,12 @@ impl VzActor {
             if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
                 return Ok(());
             }
-            std::thread::sleep(POLL_INTERVAL);
+            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(failure(MicroVmStage::Boot, &self.session_id));
+                }
+            }
         }
     }
 
@@ -1882,7 +1949,7 @@ impl VzActor {
         let session_id = self.session_id.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         self.queue.exec_sync(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let vm = unsafe { &*(pointer as *const Machine) };
             let device = unsafe { vm.directorySharingDevices() }
                 .firstObject()
                 .and_then(|value| value.downcast::<VZVirtioFileSystemDevice>().ok());
@@ -1943,7 +2010,7 @@ impl VzActor {
         let pointer = self.machine;
         let trace = Arc::clone(&self.boot_trace);
         self.queue.exec_async(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let vm = unsafe { &*(pointer as *const Machine) };
             let block = RcBlock::new(move |error: *mut NSError| {
                 send_restore_callback_result(error, &tx);
             });
@@ -1951,6 +2018,7 @@ impl VzActor {
                 let _ = call_tx.send(Err(error));
                 return;
             }
+            vm.signal.terminal.send_replace(None);
             unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
             let _ = call_tx.send(Ok(()));
         });
@@ -2004,7 +2072,7 @@ impl VzActor {
         let pointer = self.machine;
         let trace = Arc::clone(&self.boot_trace);
         self.queue.exec_async(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let vm = unsafe { &*(pointer as *const Machine) };
             let block = RcBlock::new(move |error: *mut NSError| {
                 let completed_at = Instant::now();
                 let result = if error.is_null() {
@@ -2078,7 +2146,7 @@ impl VzActor {
         let (tx, rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
         self.queue.exec_sync(move || {
-            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let vm = unsafe { &*(pointer as *const Machine) };
             let state = unsafe { vm.state() };
             let _ = tx.send(state);
         });
@@ -2091,7 +2159,7 @@ impl VzActor {
         }
         let pointer = std::mem::replace(&mut self.machine, 0);
         self.queue.exec_sync(move || {
-            drop(unsafe { Box::from_raw(pointer as *mut Retained<VZVirtualMachine>) });
+            drop(unsafe { Box::from_raw(pointer as *mut Machine) });
         });
         Ok(())
     }
@@ -2776,7 +2844,7 @@ impl BackendDriver for VzActor {
                 let (request_tx, request_rx) = mpsc::sync_channel(1);
                 let pointer = self.machine;
                 self.queue.exec_sync(move || {
-                    let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+                    let vm = unsafe { &*(pointer as *const Machine) };
                     let result = unsafe { vm.requestStopWithError() }.is_ok();
                     let _ = request_tx.send(result);
                 });
@@ -2786,8 +2854,12 @@ impl BackendDriver for VzActor {
                 let (tx, rx) = mpsc::sync_channel(1);
                 let pointer = self.machine;
                 self.queue.exec_async(move || {
-                    let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+                    let vm = unsafe { &*(pointer as *const Machine) };
+                    let signal = Arc::clone(&vm.signal);
                     let block = RcBlock::new(move |error: *mut NSError| {
+                        if error.is_null() {
+                            signal.signal(false);
+                        }
                         let _ = tx.send(error.is_null());
                     });
                     unsafe { vm.stopWithCompletionHandler(&block) };
@@ -2797,19 +2869,45 @@ impl BackendDriver for VzActor {
                     Ok(false) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
                 }
             },
+            |deadline| {
+                let events = self
+                    .terminal_events
+                    .lock()
+                    .map_err(|_| failure(MicroVmStage::Stop, &self.session_id))?;
+                loop {
+                    if self.terminal.borrow().is_some() {
+                        return Ok(true);
+                    }
+                    if Instant::now() >= deadline {
+                        return Ok(false);
+                    }
+                    match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                        Ok(()) => {}
+                        Err(mpsc::RecvTimeoutError::Timeout) => return Ok(false),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(failure(MicroVmStage::Stop, &self.session_id));
+                        }
+                    }
+                }
+            },
         )
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
+            let mut terminal = self.terminal.clone();
             loop {
-                match self.state()? {
-                    VZVirtualMachineState::Stopped => return Ok(GuestExit::Lost),
-                    VZVirtualMachineState::Error => {
-                        return Err(failure(MicroVmStage::Boot, &self.session_id));
-                    }
-                    _ => tokio::time::sleep(POLL_INTERVAL).await,
+                if let Some(error) = *terminal.borrow_and_update() {
+                    return if error {
+                        Err(failure(MicroVmStage::Boot, &self.session_id))
+                    } else {
+                        Ok(GuestExit::Lost)
+                    };
                 }
+                terminal
+                    .changed()
+                    .await
+                    .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
             }
         })
     }
@@ -2828,7 +2926,7 @@ impl BackendDriver for VzActor {
             let pointer = self.machine;
             let session_id = self.session_id.clone();
             self.queue.exec_sync(move || {
-                let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+                let vm = unsafe { &*(pointer as *const Machine) };
                 let sockets = unsafe { vm.socketDevices() };
                 let socket = sockets
                     .firstObject()
@@ -2969,7 +3067,7 @@ impl Drop for VzActor {
             return;
         }
         self.queue.exec_sync(move || {
-            drop(unsafe { Box::from_raw(pointer as *mut Retained<VZVirtualMachine>) });
+            drop(unsafe { Box::from_raw(pointer as *mut Machine) });
         });
     }
 }

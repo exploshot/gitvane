@@ -83,6 +83,116 @@ fn child_exit_wakes_pidfd_wait() {
     .unwrap();
     assert_eq!(status.code(), Some(7));
 }
+#[tokio::test]
+async fn handle_wait_reacts_to_vm_exit() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).unwrap();
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .unwrap();
+    let vm = pid(fixture.root.path(), "cloud-hypervisor");
+    use std::future::Future;
+    use std::task::Poll;
+
+    tokio::time::pause();
+    let wait = handle.wait();
+    tokio::pin!(wait);
+    std::future::poll_fn(|cx| {
+        assert!(wait.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert_eq!(unsafe { libc::kill(vm as i32, libc::SIGKILL) }, 0);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let exit = tokio::select! {
+        result = wait => result.unwrap(),
+        () = async {
+            while Instant::now() < deadline {
+                tokio::task::yield_now().await;
+            }
+        } => panic!("exit event did not wake the VM wait while Tokio time was paused"),
+    };
+    assert_eq!(exit, shared_types::microvm::GuestExit::Signal { signal: libc::SIGKILL });
+    handle.stop(Duration::ZERO).unwrap();
+}
+
+#[test]
+fn recovery_waits_for_non_child_and_accepts_echild() {
+    use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
+    use std::os::fd::AsFd;
+
+    let pid = orphan_process();
+    let fd = pidfd_open(Pid::from_raw(pid as i32).unwrap(), PidfdFlags::empty()).unwrap();
+    agents::microvm::linux::recover_process_for_test(
+        pid,
+        &SESSION_ID.to_owned().try_into().unwrap(),
+        Instant::now() + Duration::from_secs(2),
+    )
+    .unwrap();
+    assert!(matches!(
+        waitid(WaitId::PidFd(fd.as_fd()), WaitIdOptions::EXITED | WaitIdOptions::NOHANG),
+        Err(rustix::io::Errno::CHILD)
+    ));
+}
+
+#[test]
+fn recovery_wait_keeps_expired_deadline() {
+    let pid = orphan_process();
+    let result = agents::microvm::linux::recover_process_for_test(
+        pid,
+        &SESSION_ID.to_owned().try_into().unwrap(),
+        Instant::now(),
+    );
+    assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Reconcile, .. })));
+}
+
+fn orphan_process() -> u32 {
+    let output = Command::new("python3")
+        .args([
+            "-c",
+            "import os,time
+if os.fork():
+ os.wait(); os._exit(0)
+if os.fork(): os._exit(0)
+print(os.getpid(),flush=True)
+os.close(1); os.close(2)
+time.sleep(30)",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().parse().unwrap()
+}
+
+#[test]
+fn reaped_child_does_not_signal_surviving_process_group() {
+    use std::io::BufRead;
+    use std::process::Stdio;
+
+    let mut child = Command::new("sh")
+        .args(["-c", "sleep 30 & echo $!; exit 0"])
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let survivor: i32 = line.trim().parse().unwrap();
+    let fd = rustix::process::pidfd_open(
+        rustix::process::Pid::from_raw(survivor).unwrap(),
+        rustix::process::PidfdFlags::empty(),
+    )
+    .unwrap();
+    child.wait().unwrap();
+    let result = agents::microvm::linux::reap_child_for_test(child);
+    let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let live = unsafe { libc::poll(&mut poll, 1, 100) } == 0;
+    let _ = rustix::process::pidfd_send_signal(&fd, rustix::process::Signal::KILL);
+    assert!(result);
+    assert!(live);
+}
+
 #[cfg(target_arch = "x86_64")]
 const SECOND_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
 const KERNEL: &[u8] = b"linux kernel fixture";

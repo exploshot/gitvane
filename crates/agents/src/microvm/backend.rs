@@ -1626,6 +1626,7 @@ pub fn macos_stop_virtual_machine_for_test(
     state: impl FnMut() -> Result<objc2_virtualization::VZVirtualMachineState>,
     request_stop: impl FnOnce() -> Result<bool>,
     force_stop: impl FnOnce(Instant) -> Result<()>,
+    wait_terminal: impl FnMut(Instant) -> Result<bool>,
 ) -> Result<GuestExit> {
     super::macos::stop_virtual_machine(
         session_id,
@@ -1634,6 +1635,7 @@ pub fn macos_stop_virtual_machine_for_test(
         state,
         request_stop,
         force_stop,
+        wait_terminal,
     )
 }
 

@@ -441,12 +441,8 @@ fn worker_vm_stop_waits_for_stopping_after_rejected_shutdown_request() {
     use agents::microvm::backend::macos_stop_virtual_machine_for_test;
     use objc2_virtualization::VZVirtualMachineState;
 
-    let mut states = VecDeque::from([
-        VZVirtualMachineState::Running,
-        VZVirtualMachineState::Stopping,
-        VZVirtualMachineState::Stopping,
-        VZVirtualMachineState::Stopped,
-    ]);
+    let mut states =
+        VecDeque::from([VZVirtualMachineState::Running, VZVirtualMachineState::Stopping]);
     let mut observed = 0;
     let result = macos_stop_virtual_machine_for_test(
         &session_id(),
@@ -458,9 +454,10 @@ fn worker_vm_stop_waits_for_stopping_after_rejected_shutdown_request() {
         },
         || Ok(false),
         |_| panic!("a stopping VM must not be force stopped"),
+        |_| Ok(true),
     );
 
-    assert!(observed >= 4);
+    assert_eq!(observed, 2);
     assert!(states.is_empty());
     assert_eq!(result.expect("wait for terminal VM state"), GuestExit::Lost);
 }
@@ -471,14 +468,10 @@ fn worker_vm_stop_waits_after_grace_expires_while_stopping() {
     use agents::microvm::backend::macos_stop_virtual_machine_for_test;
     use objc2_virtualization::VZVirtualMachineState;
 
-    let mut states = VecDeque::from([
-        VZVirtualMachineState::Running,
-        VZVirtualMachineState::Stopping,
-        VZVirtualMachineState::Stopping,
-        VZVirtualMachineState::Stopping,
-        VZVirtualMachineState::Stopped,
-    ]);
+    let mut states =
+        VecDeque::from([VZVirtualMachineState::Running, VZVirtualMachineState::Stopping]);
     let mut observed = 0;
+    let mut waits = 0;
     let result = macos_stop_virtual_machine_for_test(
         &session_id(),
         Duration::ZERO,
@@ -489,9 +482,14 @@ fn worker_vm_stop_waits_after_grace_expires_while_stopping() {
         },
         || Ok(true),
         |_| panic!("a stopping VM must not be force stopped"),
+        |_| {
+            waits += 1;
+            Ok(waits == 2)
+        },
     );
 
-    assert!(observed >= 5);
+    assert_eq!(observed, 2);
+    assert_eq!(waits, 2);
     assert!(states.is_empty());
     assert_eq!(result.expect("wait beyond shutdown grace"), GuestExit::Lost);
 }
@@ -502,12 +500,8 @@ fn worker_vm_stop_waits_for_terminal_state_after_force_callback() {
     use agents::microvm::backend::macos_stop_virtual_machine_for_test;
     use objc2_virtualization::VZVirtualMachineState;
 
-    let mut states = VecDeque::from([
-        VZVirtualMachineState::Running,
-        VZVirtualMachineState::Running,
-        VZVirtualMachineState::Stopping,
-        VZVirtualMachineState::Stopped,
-    ]);
+    let mut states =
+        VecDeque::from([VZVirtualMachineState::Running, VZVirtualMachineState::Running]);
     let mut observed = 0;
     let mut forced = 0;
     let result = macos_stop_virtual_machine_for_test(
@@ -523,9 +517,10 @@ fn worker_vm_stop_waits_for_terminal_state_after_force_callback() {
             forced += 1;
             Ok(())
         },
+        |_| Ok(true),
     );
 
-    assert!(observed >= 4);
+    assert_eq!(observed, 2);
     assert!(states.is_empty());
     assert_eq!(forced, 1);
     assert_eq!(result.expect("wait after force completion"), GuestExit::Lost);
@@ -549,9 +544,10 @@ fn worker_vm_stop_timeout_keeps_typed_process_residue() {
         },
         || Ok(false),
         |_| panic!("a stopping VM must not be force stopped"),
+        |_| Ok(false),
     );
 
-    assert!(observed >= 3);
+    assert_eq!(observed, 2);
     let Error::MicroVmTeardown { session_id: stopped, residue } =
         result.expect_err("bounded wait refuses live VM")
     else {

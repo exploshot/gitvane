@@ -56,7 +56,10 @@ impl SessionBackend for NativeSessionBackend {
         #[cfg(target_os = "macos")]
         crate::microvm::macos::check_virtualization_entitlement()?;
         #[cfg(target_os = "linux")]
-        crate::microvm::linux::LinuxHost::check_kvm(&crate::microvm::linux::RealLinuxHost)?;
+        {
+            crate::microvm::linux::check_pidfd_support()?;
+            crate::microvm::linux::LinuxHost::check_kvm(&crate::microvm::linux::RealLinuxHost)?;
+        }
         Ok(())
     }
 

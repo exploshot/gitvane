@@ -454,7 +454,8 @@ async fn reapprove_changed(fixture: &mut Fixture) {
     fixture.gate.approved_content_hash = hash;
 }
 
-async fn stale_idle_checkpoint_can_rebuild(waiting_delivery: bool) {
+#[tokio::test]
+async fn reapproved_waiting_delivery_retires_stale_execution() {
     let mut fixture = Fixture::new().await;
     let service = FlowService::new(
         Arc::clone(&fixture.store),
@@ -464,19 +465,8 @@ async fn stale_idle_checkpoint_can_rebuild(waiting_delivery: bool) {
         .start(flows::BUILTIN_FLOW_ID.to_owned(), 1, fixture.package().await)
         .await
         .expect("start");
-    let old = if waiting_delivery {
-        service.approve(first.id, first.revision).await.expect("delivery")
-    } else {
-        first
-    };
-    assert_eq!(
-        old.state,
-        if waiting_delivery {
-            FlowExecutionState::WaitingDelivery
-        } else {
-            FlowExecutionState::WaitingReview
-        }
-    );
+    let old = service.approve(first.id, first.revision).await.expect("delivery");
+    assert_eq!(old.state, FlowExecutionState::WaitingDelivery);
     reapprove_changed(&mut fixture).await;
     let next = FlowService::new(
         Arc::clone(&fixture.store),
@@ -498,11 +488,6 @@ async fn stale_idle_checkpoint_can_rebuild(waiting_delivery: bool) {
             .len(),
         2
     );
-}
-
-#[tokio::test]
-async fn reapproved_waiting_review_retires_stale_execution() {
-    stale_idle_checkpoint_can_rebuild(false).await;
 }
 
 #[tokio::test]

@@ -267,7 +267,14 @@ fn a_card_offers_only_an_order_without_a_cycle_and_submits_what_was_typed() {
     let changed = analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "a2").unwrap();
     changed.estimated_minutes = Some(20);
     analysis.snapshot.multiplan.revision += 1;
-    tab.set_analysis(&analysis.into()).unwrap();
+    tab.set_analysis(&analysis.clone().into()).unwrap();
     assert_eq!(tab.typed_request().unwrap(), expected(opened_at));
     assert_eq!(tab.plan.text, " 45 ");
+
+    tab.accept_change();
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 2));
+    analysis.snapshot.prs.iter_mut().find(|pr| pr.id == "a2").unwrap().estimated_minutes = Some(30);
+    analysis.snapshot.multiplan.revision += 1;
+    tab.set_analysis(&analysis.into()).unwrap();
+    assert_eq!(tab.typed_request().unwrap(), expected(opened_at + 2));
 }

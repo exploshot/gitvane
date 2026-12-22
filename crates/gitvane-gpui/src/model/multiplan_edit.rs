@@ -97,7 +97,7 @@ pub(super) fn named_group<'a>(
         .map(|group| (group.id.as_str(), group.label.as_str()))
 }
 
-fn building(pr: &MultiplanPr) -> bool {
+pub(super) fn building(pr: &MultiplanPr) -> bool {
     pr.status == MultiplanPrStatus::InProgress
 }
 
@@ -229,10 +229,6 @@ impl PlanInput {
         self.text.clear();
     }
 
-    pub fn accept_change(&mut self) {
-        self.opened = None;
-    }
-
     pub fn finish(&mut self) {
         match self.field() {
             Some(PlanField::NewStep(_)) => self.text.clear(),
@@ -247,10 +243,8 @@ impl MultiplanTab {
         Ok((snapshot.multiplan.revision, field.saved(snapshot)?))
     }
 
-    pub(super) fn hold_open_field(&mut self) {
-        if self.plan.opened.is_none() {
-            self.plan.opened = self.plan.field().and_then(|field| self.saved_field(field).ok());
-        }
+    pub fn accept_change(&mut self) {
+        self.plan.opened = self.plan.field().and_then(|field| self.saved_field(field).ok());
     }
 
     pub fn open_plan(&mut self, open: PlanOpen) -> Result<()> {

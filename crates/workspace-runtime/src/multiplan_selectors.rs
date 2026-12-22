@@ -122,7 +122,11 @@ pub(crate) fn attach(
     withdraw_selector_proposals(snapshot, &pr_id);
 }
 
-fn apply_selectors(snapshot: &mut MultiplanSnapshot, scan: &OpenPullRequestScan) -> Result<()> {
+async fn apply_selectors(
+    store: &SqlStore,
+    snapshot: &mut MultiplanSnapshot,
+    scan: &OpenPullRequestScan,
+) -> Result<()> {
     for index in 0..snapshot.prs.len() {
         let pr = &snapshot.prs[index];
         if !has_selectors(pr)
@@ -131,6 +135,9 @@ fn apply_selectors(snapshot: &mut MultiplanSnapshot, scan: &OpenPullRequestScan)
             continue;
         }
         let pr_id = pr.id.clone();
+        if store.is_multiplan_pr_building(snapshot.multiplan.id.clone(), pr_id.clone()).await? {
+            continue;
+        }
         let candidates = matching_candidates(snapshot, pr, &scan.open);
         if candidates.len() > MAX_PROPOSAL_CANDIDATES {
             return Err(rejected(MultiplanRejection::SelectorTooBroad));
@@ -166,7 +173,7 @@ pub async fn refresh(
     let mut snapshot = stored.clone();
     if snapshot.prs.iter().any(has_selectors) {
         let scan = open_provider_pull_requests(store, &snapshot).await?;
-        apply_selectors(&mut snapshot, &scan)?;
+        apply_selectors(store, &mut snapshot, &scan).await?;
     }
     let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
     let observed = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;

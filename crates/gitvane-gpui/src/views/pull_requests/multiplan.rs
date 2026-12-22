@@ -1240,7 +1240,7 @@ impl PullRequestPanel {
                     let conflict = failure == copy::MULTIPLAN_EDIT_FAILED
                         && matches!(error, Error::MultiplanRevisionStale { .. });
                     if conflict {
-                        panel.multiplan.plan.accept_change();
+                        panel.multiplan.accept_change();
                     }
                     let summary = if conflict { copy::MULTIPLAN_EDIT_CONFLICT } else { failure };
                     panel.report_error(summary, &error, cx);

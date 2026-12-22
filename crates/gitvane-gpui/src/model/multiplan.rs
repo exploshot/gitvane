@@ -1868,7 +1868,6 @@ impl MultiplanTab {
         self.load = MultiplanLoad::Loaded;
         self.summary_load = MultiplanLoad::Loaded;
         self.prune_nearby();
-        self.hold_open_field();
         self.retain_open_drafts(current, advanced);
         self.rebuild_approval()
     }

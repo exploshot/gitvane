@@ -1672,27 +1672,10 @@ pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<
     Ok(revisions)
 }
 
-pub(crate) async fn is_building(
-    store: &store::SqlStore,
-    multiplan_id: &str,
-    pr_id: &str,
-) -> Result<bool> {
-    let executions =
-        store.list_multiplan_flow_executions(multiplan_id.to_owned(), pr_id.to_owned()).await?;
-    Ok(executions.iter().any(|execution| {
-        matches!(
-            execution.state,
-            FlowExecutionState::Running
-                | FlowExecutionState::WaitingReview
-                | FlowExecutionState::WaitingGateRetry
-        )
-    }))
-}
-
 pub async fn delete_multiplan(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
     let snapshot = snapshot(store, multiplan_id)?;
     for pr in &snapshot.prs {
-        if is_building(store, multiplan_id, &pr.id).await? {
+        if store.is_multiplan_pr_building(multiplan_id.to_owned(), pr.id.clone()).await? {
             return Err(rejected(MultiplanRejection::BuildsActive));
         }
     }

@@ -23,6 +23,7 @@ use crate::engine::{
     MULTIPLANS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
+use crate::sql::multiplan_flow_executions::is_building;
 use crate::sql::repositories::{provider_repository, repository, repository_provider_link};
 use crate::sql::types::RecordId;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
@@ -1404,6 +1405,25 @@ fn stored_from(snapshot: MultiplanSnapshot) -> Result<StoredMultiplan> {
     })
 }
 
+fn refuse_building_changes(
+    snapshot: &Snapshot,
+    held: &StoredMultiplan,
+    next: &StoredMultiplan,
+) -> Result<()> {
+    let kept: HashSet<(&str, &str)> =
+        next.prs.iter().map(|pr| (pr.id.as_str(), pr.content_hash.as_str())).collect();
+    for pr in &held.prs {
+        if !kept.contains(&(pr.id.as_str(), pr.content_hash.as_str()))
+            && is_building(snapshot, &held.multiplan.id, &pr.id)?
+        {
+            return Err(Error::Multiplan {
+                reason: MultiplanRejection::PullRequestBuilding { pr_key: pr.key.clone() },
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn save_multiplan_at_revision(
     store: &SqlStore,
     snapshot: MultiplanSnapshot,
@@ -1438,6 +1458,9 @@ pub fn save_multiplan_observing_heads(
                     expected_revision,
                     actual_revision,
                 });
+            }
+            if let Some(held) = &previous {
+                refuse_building_changes(engine_snapshot, &held.stored, &stored)?;
             }
             let mut writes = WriteSet::new();
             stage_entity_owners(engine_snapshot, &mut writes, previous.as_ref(), &stored)?;

@@ -1477,7 +1477,9 @@ impl Render for PullRequestPanel {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     this.saved.release_list();
-                    if !this.graph_focus.is_focused(window) {
+                    let on_canvas = this.graph_focus.is_focused(window)
+                        && this.focus.contains_focused(window, cx);
+                    if !on_canvas {
                         window.focus(&this.focus, cx);
                     }
                     cx.notify();

@@ -10,7 +10,7 @@ use shared_types::multiplan::{
 use store::{LocalDirectoryPath, RecordId, SqlStore};
 use team_docs::{MAX_PLAN_MINUTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_TEXT_BYTES};
 
-use crate::multiplan::{analyse_multiplan, is_building, multiplan_history, rejected};
+use crate::multiplan::{analyse_multiplan, multiplan_history, rejected};
 use crate::multiplan_actions::{checked_analysis, commit};
 use crate::multiplan_imports::{
     current_analysis, ensure_group, group_id, included, nearby, stable_id,
@@ -322,15 +322,13 @@ pub async fn edit(
     if edits.is_empty() {
         return Err(rejected(MultiplanRejection::InvalidState));
     }
-    let current = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
-    let mut snapshot = current.clone();
+    let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
     for change in edits {
         apply_edit(store, &mut snapshot, change, now_ms).await?;
     }
     if analyse_multiplan(&snapshot, None)?.graph.blocking_cycle.is_some() {
         return Err(rejected(MultiplanRejection::DependencyCycle));
     }
-    refuse_building_changes(store, &current, &snapshot).await?;
     commit(store, snapshot, expected_revision, now_ms)
 }
 
@@ -385,27 +383,6 @@ fn plan_content(snapshot: &MultiplanSnapshot) -> PlanContent<'_> {
             })
             .collect(),
     }
-}
-
-async fn refuse_building_changes(
-    store: &SqlStore,
-    current: &MultiplanSnapshot,
-    next: &MultiplanSnapshot,
-) -> Result<()> {
-    let (held, wanted) = (plan_content(current), plan_content(next));
-    let ordered: BTreeSet<&str> = held
-        .dependencies
-        .symmetric_difference(&wanted.dependencies)
-        .flat_map(|(from, to, _)| [*from, *to])
-        .collect();
-    for (id, pr) in &held.prs {
-        let changed = ordered.contains(id) || wanted.prs.get(id) != Some(pr);
-        if changed && is_building(store, &current.multiplan.id, id).await? {
-            let pr_key = pr.key.to_owned();
-            return Err(rejected(MultiplanRejection::PullRequestBuilding { pr_key }));
-        }
-    }
-    Ok(())
 }
 
 fn restored_pr(planned: MultiplanPr, live: Option<&MultiplanPr>) -> MultiplanPr {
@@ -528,7 +505,5 @@ pub async fn undo(
     let current = current_analysis(store, multiplan_id, None).await?.snapshot;
     let earlier = before_edit(store, &current, edited_revision)?;
     let revision = current.multiplan.revision;
-    let next = restored(current.clone(), earlier);
-    refuse_building_changes(store, &current, &next).await?;
-    commit(store, next, revision, now_ms)
+    commit(store, restored(current, earlier), revision, now_ms)
 }

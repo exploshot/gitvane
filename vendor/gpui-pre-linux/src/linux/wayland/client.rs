@@ -2076,7 +2076,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         return;
                     }
                 };
-                let keymap = unsafe {
+                let Some(keymap) = (unsafe {
                     xkb::Keymap::new_from_fd(
                         &xkb_context,
                         fd,
@@ -2086,7 +2086,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     )
                     .log_err()
                     .flatten()
-                    .expect("Failed to create keymap")
+                }) else {
+                    log::error!("Failed to compile the Wayland keymap");
+                    return;
                 };
                 state.keymap_state = Some(xkb::State::new(&keymap));
                 state.compose_state = get_xkb_compose_state(&xkb_context);

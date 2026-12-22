@@ -2968,7 +2968,8 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
     request.required_isolation = IsolationClass::MicroVm;
     request.input = request
         .input
-        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
+        .with_account_pin(AccountId::try_from(FALLBACK_ACCOUNT_ID.to_owned()).expect("pin"));
     let result = fixture.services.submit(request).await;
     assert!(matches!(
         result,

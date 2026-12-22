@@ -86,6 +86,10 @@ allow = ["Apache-2.0 WITH LLVM-exception"]
 crate = "target-lexicon@0.13.5"
 allow = ["Apache-2.0 WITH LLVM-exception"]
 
+[[licenses.exceptions]]
+crate = "target-lexicon@0.13.6"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"

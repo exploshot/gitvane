@@ -114,7 +114,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle companion-ios-lib
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -643,5 +643,27 @@ gpui-bundle:
 	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \
 	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"; \
 	echo "GPUI $(GPUI_BUNDLE_TARGET) bundle exported to dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"
+
+COMPANION_IOS_PACKAGE ?= companion-client-ffi
+
+.PHONY: companion-ios-lib
+companion-ios-lib:
+	@set -eu; \
+	$(GATE_PRECOMMAND) xcodebuild -version > /dev/null || { echo 'companion-ios-lib: needs a Mac with Xcode' >&2; exit 1; }; \
+	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || revision="$$revision-dirty"; \
+	$(GATE_PRECOMMAND) mkdir -p dist; \
+	work=$$($(GATE_PRECOMMAND) mktemp -d dist/.companion-ios.XXXXXX); \
+	$(DAGGER_RUN) companion-ios-lib --source=. --package-name=$(call shell-quote,$(COMPANION_IOS_PACKAGE)) export --path="$$work/build"; \
+	$(GATE_PRECOMMAND) mkdir "$$work/bundle"; \
+	$(GATE_PRECOMMAND) xcodebuild -create-xcframework \
+		-library "$$work/build/aarch64-apple-ios/libcompanion_client.a" -headers "$$work/build/headers" \
+		-library "$$work/build/aarch64-apple-ios-sim/libcompanion_client.a" -headers "$$work/build/headers" \
+		-output "$$work/bundle/GitVaneCompanionClient.xcframework"; \
+	$(GATE_PRECOMMAND) cp "$$work/build/companion_client.swift" THIRD_PARTY_NOTICES.txt "$$work/bundle/"; \
+	echo "$$revision" > "$$work/bundle/VERSION"; \
+	if [ -e dist/companion-ios ]; then $(GATE_PRECOMMAND) mv dist/companion-ios "$$work/previous"; fi; \
+	$(GATE_PRECOMMAND) mv "$$work/bundle" dist/companion-ios; \
+	echo "iPhone library exported to dist/companion-ios, work files left in $$work"
 
 endif

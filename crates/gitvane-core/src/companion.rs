@@ -18,10 +18,11 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDevice, CompanionFile, CompanionOutcome, CompanionReply, CompanionRepository,
-    CompanionRequest, CompanionReview, CompanionReviewComment, CompanionReviewDecision,
-    CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
-    CompanionToolCall, CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
+    CompanionDevice, CompanionDeviceInfo, CompanionFile, CompanionOutcome, CompanionReply,
+    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
+    CompanionReviewDecision, CompanionReviewFile, CompanionReviewSummary, CompanionRun,
+    CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{
@@ -69,7 +70,6 @@ const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
 const PAIRING_SECRET_BYTES: usize = 32;
 const PAIRING_LIFETIME: Duration = Duration::from_secs(120);
-const MAX_PAIRING_ADDRESSES: usize = 4;
 const MAX_STATUS_PATH_BYTES: usize = 64 * 1024;
 const MAX_STATUS_FILES: usize = 1_000;
 const MAX_REVIEWS: usize = 50;
@@ -98,6 +98,12 @@ const SESSION_ENDED: &str = "companion session ended";
 type Work = BoxFuture<'static, Result<()>>;
 
 pub type RunServicesSource = Arc<dyn Fn() -> Result<Arc<RunServices>> + Send + Sync>;
+
+pub type DeviceRoutesSource = Arc<
+    dyn Fn() -> BoxFuture<'static, Result<(DeviceId, Option<String>, Vec<SocketAddr>)>>
+        + Send
+        + Sync,
+>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingStage {
@@ -184,6 +190,7 @@ pub struct CompanionHost {
     session: Arc<DashboardSession>,
     runs: RunServicesSource,
     providers: Arc<ProviderEnvironment>,
+    routes: DeviceRoutesSource,
     pairing: watch::Sender<Option<Pairing>>,
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
@@ -291,6 +298,7 @@ impl CompanionHost {
         session: Arc<DashboardSession>,
         runs: RunServicesSource,
         providers: Arc<ProviderEnvironment>,
+        routes: DeviceRoutesSource,
     ) -> Self {
         let acted = broadcast::Sender::new(ACTION_NOTICES);
         let pairing = watch::Sender::new(None);
@@ -299,6 +307,7 @@ impl CompanionHost {
             session,
             runs,
             providers,
+            routes,
             pairing,
             acted,
             owners,
@@ -348,11 +357,7 @@ impl CompanionHost {
         relay: Option<String>,
         addresses: Vec<SocketAddr>,
     ) -> Result<PairingLink> {
-        let addresses = addresses
-            .into_iter()
-            .filter(|address| !address.ip().is_loopback())
-            .take(MAX_PAIRING_ADDRESSES)
-            .collect::<Vec<_>>();
+        let addresses = bounded_host_addresses(addresses);
         if relay.is_none() && addresses.is_empty() {
             return Err(rejected(CompanionRejection::NoAddress));
         }
@@ -1087,6 +1092,21 @@ impl CompanionHost {
         .await
     }
 
+    async fn device(&self, device: &DeviceId) -> Result<CompanionReply> {
+        let phone = self.require(device)?;
+        let (own, relay, addresses) = (self.routes)().await?;
+        let relay = relay.filter(|relay| valid_relay_scheme(relay));
+        let addresses = bounded_host_addresses(addresses);
+        Ok(CompanionReply::Device {
+            device: CompanionDeviceInfo {
+                host: format!("{HOST_NAME_PREFIX}{}", own.fingerprint()),
+                capabilities: phone.capabilities,
+                relay,
+                addresses,
+            },
+        })
+    }
+
     async fn actions(&self, device: String) -> Result<Vec<CompanionActionRecord>> {
         let store = self.session.store();
         let mut actions = run_blocking(COMPANION_OPERATION, move || {
@@ -1123,6 +1143,7 @@ impl CompanionHost {
             }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
+            CompanionRequest::Device => self.device(&device).await?,
             CompanionRequest::WatchRun { run_id } => {
                 return self.watch(&device, run_id, &replies).await;
             }
@@ -1147,11 +1168,6 @@ impl CompanionService for CompanionHost {
             Some(PairingStage::Scan(_)) => CompanionAdmission::Pairing,
             Some(PairingStage::Confirm(_)) | None => CompanionAdmission::Refused,
         })
-    }
-
-    fn idle(&self) -> Result<bool> {
-        Ok(self.pairing().is_none()
-            && store::list_companion_devices(&self.session.store())?.is_empty())
     }
 
     fn answer(

@@ -14,7 +14,7 @@ GitVane is a desktop Git client and pull request review suite, with workspace to
 
 ## Architecture
 
-The Rust workspace contains these 16 members, listed from the workspace manifest:
+The Rust workspace contains these 17 members, listed from the workspace manifest:
 
 | Workspace member | Role |
 | --- | --- |
@@ -23,6 +23,7 @@ The Rust workspace contains these 16 members, listed from the workspace manifest
 | `crates/shared-types` | Shared data transfer types |
 | `crates/git-engine` | Git graph, repository operations, diffs, stacks, and worktrees |
 | `crates/gitvane-core` | Shared provider, pull request, review, stack, and branch workflows |
+| `crates/companion-client` | Client half of the phone companion protocol |
 | `crates/review-analysis` | Review graph analysis and stack reconciliation |
 | `crates/dependency-insights` | Dependency manifest and version analysis |
 | `crates/store` | Local caches and durable application data |

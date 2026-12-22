@@ -121,6 +121,17 @@ const RUSTC_TOKENS_WRAPPER = '/src/tools/ci/rustc_tokens.py'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const MACOS_RELEASE_VOLUME = `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
 const GPUI_LINUX_RELEASE_VOLUME = `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`
+const IOS_DEVICE_TARGET = 'aarch64-apple-ios'
+const IOS_TARGETS = [IOS_DEVICE_TARGET, 'aarch64-apple-ios-sim']
+const IOS_DEPLOYMENT_TARGET = '18.0'
+const IOS_HEADER_ROOT = '/opt/darwin-headers'
+const IOS_ZIG_HEADERS = '/zig/ziglang/lib/libc/include/any-darwin-any'
+const IOS_DISCARDED_LINK = '/opt/discarded-link'
+const IOS_BINDGEN_FEATURE ='bindgen'
+const IOS_BINDGEN_BINARY = 'uniffi-bindgen-swift'
+const COMPANION_IOS_OUTPUT = '/companion-ios-output'
+const COMPANION_IOS_MODULE = 'companion_client'
+const COMPANION_IOS_VOLUME = `${CARGO_CACHE_PREFIX}-companion-ios`
 const EXCLUSIVE_CARGO_VOLUMES = [CARGO_SHARDED_TEST_VOLUME, MACOS_RELEASE_VOLUME, GPUI_LINUX_RELEASE_VOLUME]
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
@@ -1948,6 +1959,39 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withDirectory(bundle, installed.directory(`${output}/${bundle}`))
       .withNewFile(GPUI_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)
       .withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  @func()
+  async companionIosLib(@argument({ ignore: SOURCE_IGNORE }) source: Directory, packageName: string): Promise<Directory> {
+    if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('iPhone library package must be a package name')
+    await this.fetchCargoRegistry(source)
+    const library = `lib${packageName.replaceAll('-', '_')}.a`
+    const headers = dag.container().from(YOUTRACK_IMAGE)
+      .withExec(['pip', 'install', '--target', '/zig', `ziglang==${CLI_ZIG_VERSION}`])
+      .directory(IOS_ZIG_HEADERS)
+    const build = [
+      ...IOS_TARGETS.flatMap((target) => [
+        `cargo rustc --locked --release -p ${packageName} --lib --crate-type staticlib --target ${target}`,
+        `install -D -m 0644 target/${target}/release/${library} ${COMPANION_IOS_OUTPUT}/${target}/lib${COMPANION_IOS_MODULE}.a`,
+      ]),
+      `cargo run --locked -p ${packageName} --features ${IOS_BINDGEN_FEATURE} --bin ${IOS_BINDGEN_BINARY} -- target/${IOS_DEVICE_TARGET}/release/${library} /bindings --swift-sources --headers --modulemap --modulemap-filename module.modulemap`,
+      `install -D -m 0644 -t ${COMPANION_IOS_OUTPUT}/headers /bindings/*.h /bindings/module.modulemap`,
+      `install -m 0644 -T /bindings/*.swift ${COMPANION_IOS_OUTPUT}/${COMPANION_IOS_MODULE}.swift`,
+    ].join('\n')
+    // iroh-relay also declares a cdylib; cargo builds it and nothing uses it. NGG-315
+    const builder = IOS_TARGETS.reduce(
+      (container, target) => container.withEnvVariable(`CARGO_TARGET_${target.replaceAll('-', '_').toUpperCase()}_LINKER`, IOS_DISCARDED_LINK),
+      this.rustToolchainContainer(source, await this.probedReleaseCargoJobs(source), COMPANION_IOS_VOLUME),
+    )
+    return builder
+      .withNewFile(IOS_DISCARDED_LINK, '#!/bin/sh\nset -e\nwhile [ "$1" != -o ]; do shift; done\n: > "$2"\n', { permissions: 0o755 })
+      .withExec(['rustup', 'target', 'add', ...IOS_TARGETS])
+      .withDirectory(`${IOS_HEADER_ROOT}/usr/include`, headers)
+      .withEnvVariable('SDKROOT', IOS_HEADER_ROOT)
+      .withEnvVariable('TARGET_CC', 'clang')
+      .withEnvVariable('IPHONEOS_DEPLOYMENT_TARGET', IOS_DEPLOYMENT_TARGET)
+      .withExec(['sh', '-ec', build])
+      .directory(COMPANION_IOS_OUTPUT)
   }
 
   @func()

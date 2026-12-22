@@ -1635,6 +1635,7 @@ pub const CONTEXT_SLUG_CREATE_ANNOTATED_TAG: &str = "create-annotated-tag";
 pub const CONTEXT_SLUG_EDIT_MESSAGE: &str = "edit-message";
 pub const CONTEXT_SLUG_DROP_COMMIT: &str = "drop-commit";
 pub const CONTEXT_SLUG_MOVE_DOWN: &str = "move-down";
+pub const CONTEXT_SLUG_MOVE_UP: &str = "move-up";
 pub const CONTEXT_SLUG_APPLY_STASH: &str = "apply-stash";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
 pub const CONTEXT_SLUG_DROP_STASH: &str = "drop-stash";
@@ -1653,6 +1654,7 @@ pub const CONTEXT_SLUG_SHOW_REF: &str = "show-ref";
 pub const CONTEXT_SLUG_SOLO_REF: &str = "solo-ref";
 pub const CONTEXT_SLUG_UNSOLO_REF: &str = "unsolo-ref";
 pub const CONTEXT_SLUG_APPLY_PATCH: &str = "apply-patch";
+pub const CONTEXT_SLUG_PASTE_PATCH: &str = "paste-patch";
 pub const CONTEXT_SLUG_START_PULL_REQUEST: &str = "start-pull-request";
 pub const CONTEXT_SLUG_VIEW_PULL_REQUEST: &str = "view-pull-request";
 pub const CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES: &str = "view-pull-request-changes";
@@ -2187,6 +2189,7 @@ const THREAD_CONTROL_CANCEL: &str = "cancel";
 const THREAD_CONTROL_REACT: &str = "react-";
 const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
 const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
+const THREAD_CONTROL_SEND_TO_AGENT: &str = "send-to-agent";
 const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
 const DIFF_THREAD_FULL_PREFIX: &str = "diff-thread-full-";
 const REVIEW_PENDING_BODY_PREFIX: &str = "review-pending-body-";
@@ -2222,6 +2225,7 @@ crate::model::enum_metadata! {
         React(slot: usize) => (format!("{THREAD_CONTROL_REACT}{slot}"),),
         AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
         Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
+        SendToAgent => (THREAD_CONTROL_SEND_TO_AGENT.to_owned(),),
     }
     suffix: String = 0;
 }

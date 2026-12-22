@@ -4,6 +4,8 @@
 pub enum CompanionRejection {
     #[error("this device is not paired with GitVane")]
     NotPaired,
+    #[error("no connection to the computer is open now")]
+    NotConnected,
     #[error("the pairing code is wrong, expired or already used")]
     PairingRefused,
     #[error("too many companion devices are paired; revoke one first")]
@@ -36,4 +38,16 @@ pub enum CompanionRejection {
     NoAddress,
     #[error("the pairing code could not be drawn")]
     CodeUnavailable,
+    #[error("this is not a GitVane pairing code")]
+    LinkInvalid,
+    #[error("this pairing code needs a newer version of the app")]
+    LinkUnsupported,
+    #[error("too many phones are connected to this computer; try again later")]
+    Busy,
+    #[error("the computer has an internal error; try again later")]
+    HostUnavailable,
+    #[error("the connection was lost before the computer confirmed the action; look again first")]
+    ActionUnconfirmed,
+    #[error("the computer refused the request for a reason this app does not know")]
+    HostRefused,
 }

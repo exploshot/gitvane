@@ -1,13 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gitvane_core::dashboard_pull_requests::{
     DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestCounts,
     DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
     DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
+use gitvane_core::pull_request_deferrals::deferral_until;
 use gitvane_gpui::atoms::pull_request_state_visual;
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{PullRequestCardState, PullRequestRowView, is_browsable};
+use gitvane_gpui::model::{Deferrals, PullRequestCardState, PullRequestRowView, is_browsable};
+use gitvane_gpui::organisms::browser_groups;
 use gitvane_gpui::theme;
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderKind;
@@ -21,6 +23,7 @@ const PULL_REQUEST_NUMBER: u64 = 7;
 const UPDATED_SECONDS_AGO: i64 = 7_200;
 const CONNECTION: &str = "connection";
 const PULL_REQUEST_ID: &str = "pr-7";
+const DEFER_MINUTES: u64 = 60;
 
 fn group(
     bucket: PrInboxBucket,
@@ -80,6 +83,17 @@ fn row(
             repository_full_path: "octo/repo".to_owned(),
         },
     }
+}
+
+fn connected_row(id: &str, stack: Option<&str>) -> DashboardPullRequestRow {
+    let account = DashboardPullRequestAccount::Connected {
+        login: LOGIN.to_owned(),
+        web_url: WEB_URL.to_owned(),
+    };
+    let mut row = row(account, false, None, None);
+    row.inbox_row.pull_request.id = id.to_owned();
+    row.inbox_row.pull_request.display.stack_name = stack.map(str::to_owned);
+    row
 }
 
 fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullRequestRowView {
@@ -148,6 +162,50 @@ fn filters_select_the_matching_groups() {
     }
 }
 
+fn authored_card(rows: Vec<DashboardPullRequestRow>) -> PullRequestCardState {
+    let mut source = pull_requests(true);
+    source.groups[1].rows = rows;
+    PullRequestCardState::from_pull_requests(
+        &source,
+        DashboardPullRequestFilter::All,
+        &HashMap::new(),
+        NOW,
+    )
+}
+
+#[test]
+fn a_deferred_pull_request_stays_reachable_without_an_active_filter() {
+    let state = authored_card(vec![connected_row(PULL_REQUEST_ID, None)]);
+    let PullRequestCardState::Ready(view) = &state else {
+        panic!("card must be ready when accounts exist");
+    };
+    assert!(!view.has_filter_line());
+    let key = view.groups[1].rows[0].key.clone();
+    let deferral = deferral_until(&key, NOW, DEFER_MINUTES).expect("deferral");
+    let deferrals = Deferrals::from([(key, deferral)]);
+    let PullRequestCardState::Ready(view) = state.with_deferrals(&deferrals, NOW, false) else {
+        panic!("card must stay ready");
+    };
+    assert!(view.groups[1].rows.is_empty() && view.chips.is_empty());
+    assert!(view.has_filter_line());
+}
+
+#[test]
+fn a_collapsed_stack_shows_only_its_first_pull_request_in_the_dashboard() {
+    let rows = ["pr-1", "pr-2", "pr-3"].map(|id| connected_row(id, (id != "pr-3").then_some("s")));
+    let PullRequestCardState::Ready(view) = authored_card(rows.into()) else {
+        panic!("card must be ready when accounts exist");
+    };
+    let shown = |collapsed: &HashSet<String>| -> Vec<usize> {
+        browser_groups(&view, "", collapsed).iter().map(|group| group.rows.len()).collect()
+    };
+    let all = &view.groups[1].rows;
+    let key = all[0].stack_led_after(None).expect("the first stacked row leads its stack");
+    assert!(all[1].stack_led_after(Some(&all[0])).is_none());
+    assert_eq!(shown(&HashSet::new()), [3]);
+    assert_eq!(shown(&HashSet::from([key])), [2]);
+}
+
 #[test]
 fn only_http_and_https_urls_are_browsable() {
     let cases = [
@@ -178,11 +236,9 @@ fn unavailable_account_row_keeps_the_derived_web_url() {
 
 #[test]
 fn draft_dashboard_row_uses_the_muted_state_icon() {
-    let account = DashboardPullRequestAccount::Connected {
-        login: LOGIN.to_owned(),
-        web_url: WEB_URL.to_owned(),
-    };
-    let view = row_view_of(row(account, true, None, None), true);
+    let mut draft = connected_row(PULL_REQUEST_ID, None);
+    draft.inbox_row.is_draft = true;
+    let view = row_view_of(draft, true);
     let state = view.detail.state.as_ref().expect("state");
     let (_, color) = pull_request_state_visual(state, view.detail.draft);
     assert_eq!(color, theme::palette().text_muted);

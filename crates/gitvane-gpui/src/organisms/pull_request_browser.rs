@@ -1,15 +1,18 @@
+use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
-use crate::atoms::{ClickHandler, caps_title, scrollbar_frame, viewport_rows};
+use crate::atoms::{ClickHandler, action_click, caps_title, scrollbar_frame, viewport_rows};
 use crate::element_ids::{PR_BROWSER_ID, PR_BROWSER_LIST_ID};
 use crate::model::{
-    PrDensity, PullRequestRowView, RepositoryOfflineMarks, reveal_span, row_offline_texts,
-    row_review_pending,
+    PrDensity, PullRequestRowView, RepositoryOfflineMarks, SavedAction, reveal_span,
+    row_offline_texts, row_review_pending,
 };
-use crate::molecules::{PullRequestRowOptions, pull_request_row};
+use crate::molecules::{PullRequestRowOptions, StackDisclosure, pull_request_row};
+use crate::organisms::SavedHandler;
 use crate::theme;
 
 pub struct BrowserGroup<'a> {
@@ -17,16 +20,25 @@ pub struct BrowserGroup<'a> {
     pub rows: Vec<&'a PullRequestRowView>,
 }
 
+pub struct PullRequestRows<'a> {
+    pub offline: &'a RepositoryOfflineMarks,
+    pub now_seconds: i64,
+    pub query: &'a str,
+    pub collapsed_stacks: &'a HashSet<String>,
+    pub selected: Option<&'a str>,
+    pub scroll: &'a ScrollHandle,
+}
+
 enum Entry<'a> {
     Caption(&'static str),
-    Row(&'a PullRequestRowView),
+    Row { row: &'a PullRequestRowView, previous: Option<&'a PullRequestRowView> },
 }
 
 impl Entry<'_> {
     fn height(&self, row_px: f32) -> f32 {
         match self {
             Self::Caption(_) => theme::CAPTION_H_PX,
-            Self::Row(_) => row_px,
+            Self::Row { .. } => row_px,
         }
     }
 }
@@ -65,11 +77,12 @@ fn entries<'a>(groups: &[BrowserGroup<'a>]) -> Vec<Entry<'a>> {
     groups
         .iter()
         .flat_map(|group| {
-            group
-                .caption
-                .map(Entry::Caption)
-                .into_iter()
-                .chain(group.rows.iter().map(|row| Entry::Row(row)))
+            group.caption.map(Entry::Caption).into_iter().chain(group.rows.iter().enumerate().map(
+                move |(index, row)| Entry::Row {
+                    row,
+                    previous: index.checked_sub(1).map(|index| group.rows[index]),
+                },
+            ))
         })
         .collect()
 }
@@ -78,7 +91,7 @@ pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle)
     let row_px = PrDensity::current().row_height_px();
     let mut top_px = 0.0;
     for entry in entries(groups) {
-        if matches!(&entry, Entry::Row(row) if row.key == key) {
+        if matches!(&entry, Entry::Row { row, .. } if row.key == key) {
             let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
             let height_px = entry.height(row_px);
             let offset_px =
@@ -92,13 +105,11 @@ pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle)
 
 pub fn pull_request_browser(
     groups: &[BrowserGroup<'_>],
-    selected: Option<&str>,
-    shows_repository: bool,
-    offline: &RepositoryOfflineMarks,
-    now_seconds: i64,
-    scroll: &ScrollHandle,
+    inputs: &PullRequestRows<'_>,
+    on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Stateful<Div> {
+    let PullRequestRows { offline, now_seconds, collapsed_stacks, selected, scroll, .. } = *inputs;
     let entries = entries(groups);
     let density = PrDensity::current();
     let row_px = density.row_height_px();
@@ -112,14 +123,21 @@ pub fn pull_request_browser(
         .children(entries[shown.range].iter().map(|entry| -> AnyElement {
             match entry {
                 Entry::Caption(text) => caption(text).into_any_element(),
-                Entry::Row(row) => {
+                Entry::Row { row, previous } => {
                     let handler = on_row(row);
                     pull_request_row(
                         row,
                         PullRequestRowOptions {
                             offline: row_offline_texts(offline, row, now_seconds),
                             review_pending: row_review_pending(offline, row),
-                            ..PullRequestRowOptions::dashboard(shows_repository, density)
+                            stack: row.stack_led_after(*previous).map(|key| StackDisclosure {
+                                collapsed: collapsed_stacks.contains(&key),
+                                on_toggle: Rc::new(action_click(
+                                    on_action,
+                                    SavedAction::ToggleStack(key),
+                                )),
+                            }),
+                            ..PullRequestRowOptions::dashboard(density)
                         },
                         selected == Some(row.key.as_str()),
                         move |event, window, cx| handler(event, window, cx),

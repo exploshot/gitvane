@@ -488,9 +488,9 @@ pub use pull_requests::{
     PullRequestBarAction, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
     PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
     RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals,
-    ci_status_kind, filter_label, is_browsable, notice_text, open_offline_synced_at,
-    pull_request_notices, row_has_conflicts, row_offline_texts, row_review_pending, state_pill,
-    sync_failure_detail, updated_ago,
+    ci_status_kind, collapse_stacks, filter_label, is_browsable, notice_text,
+    open_offline_synced_at, pull_request_notices, row_has_conflicts, row_offline_texts,
+    row_review_pending, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

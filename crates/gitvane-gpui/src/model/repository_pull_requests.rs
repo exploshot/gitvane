@@ -40,8 +40,8 @@ use super::pull_request_preview::{
 };
 use super::pull_requests::{
     OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
-    TeamScope, ViewerSignals, author_picture, author_text, change_pill, open_offline_synced_at,
-    row_detail, row_head, updated_ago,
+    TeamScope, ViewerSignals, author_picture, author_text, change_pill, collapse_stacks,
+    open_offline_synced_at, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use super::review_actions::ReviewVerdict;
@@ -401,12 +401,8 @@ impl LinkedView {
         filter: &PullRequestFilter,
         collapsed: &HashSet<String>,
     ) -> Vec<&PullRequestRowView> {
-        let mut leaders = HashSet::new();
         let mut rows = self.visible(filter);
-        rows.retain(|row| match row.stack_key() {
-            Some(key) if collapsed.contains(&key) => leaders.insert(key),
-            _ => true,
-        });
+        collapse_stacks(&mut rows, collapsed);
         rows
     }
 }

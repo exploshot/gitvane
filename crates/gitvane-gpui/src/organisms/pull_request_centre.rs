@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
@@ -16,7 +18,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
-    PullRequestRowView, PullRequestStateFilter, RepositoryOfflineMarks, SavedAction, filter_label,
+    PullRequestRowView, PullRequestStateFilter, SavedAction, collapse_stacks, filter_label,
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
@@ -25,7 +27,7 @@ use crate::molecules::{
 use crate::organisms::repository_pull_request_header::states;
 use crate::organisms::{
     BrowserGroup, HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader,
-    SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
+    PullRequestRows, SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -41,14 +43,6 @@ pub struct PullRequestCentreHandlers<'a> {
     pub search: &'a Entity<InputState>,
     pub programme_scroll: &'a ScrollHandle,
     pub multiplan_body: Option<AnyElement>,
-}
-
-pub struct PullRequestRows<'a> {
-    pub offline: &'a RepositoryOfflineMarks,
-    pub now_seconds: i64,
-    pub query: &'a str,
-    pub selected: Option<&'a str>,
-    pub scroll: &'a ScrollHandle,
 }
 
 fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
@@ -83,33 +77,33 @@ fn chips(view: &PullRequestCardView, on_action: &SavedHandler) -> Div {
         }))
 }
 
+pub fn browser_groups<'a>(
+    view: &'a PullRequestCardView,
+    query: &str,
+    collapsed_stacks: &HashSet<String>,
+) -> Vec<BrowserGroup<'a>> {
+    let query = PrListQuery::parse(query);
+    view.groups
+        .iter()
+        .map(|group| {
+            let mut rows: Vec<&PullRequestRowView> =
+                group.rows.iter().filter(|row| query.admits(row)).collect();
+            collapse_stacks(&mut rows, collapsed_stacks);
+            BrowserGroup { caption: Some(group.heading), rows }
+        })
+        .filter(|group| !group.rows.is_empty())
+        .collect()
+}
+
 pub fn pull_request_list(
     view: &PullRequestCardView,
     inputs: &PullRequestRows<'_>,
     on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> AnyElement {
-    let query = PrListQuery::parse(inputs.query);
-    let groups: Vec<BrowserGroup<'_>> = view
-        .groups
-        .iter()
-        .map(|group| BrowserGroup {
-            caption: Some(group.heading),
-            rows: group.rows.iter().filter(|row| query.admits(row)).collect(),
-        })
-        .filter(|group| !group.rows.is_empty())
-        .collect();
+    let groups = browser_groups(view, inputs.query, inputs.collapsed_stacks);
     if !groups.is_empty() {
-        return pull_request_browser(
-            &groups,
-            inputs.selected,
-            true,
-            inputs.offline,
-            inputs.now_seconds,
-            inputs.scroll,
-            on_row,
-        )
-        .into_any_element();
+        return pull_request_browser(&groups, inputs, on_action, on_row).into_any_element();
     }
     if !inputs.query.is_empty() {
         return empty_state(copy::REPO_PR_NO_MATCH, None, PR_EMPTY_SELECTOR).into_any_element();
@@ -132,7 +126,7 @@ fn ready(view: &PullRequestCardView, rows: AnyElement, on_action: &SavedHandler)
         .flex_1()
         .min_h_0()
         .gap_3()
-        .children((!view.chips.is_empty()).then(|| chips(view, on_action)))
+        .children(view.has_filter_line().then(|| chips(view, on_action)))
         .children(view.team_lines.iter().map(muted_text))
         .child(rows)
 }

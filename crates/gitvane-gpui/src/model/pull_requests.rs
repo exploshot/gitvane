@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
@@ -513,12 +513,27 @@ impl ViewerSignals {
 
 impl PullRequestRowView {
     pub fn stack_key(&self) -> Option<String> {
-        self.detail.stack_name.as_ref().map(|name| format!("{}/{name}", self.repository))
+        self.detail
+            .stack_name
+            .as_ref()
+            .map(|name| format!("{}/{}/{name}", self.connection_id, self.repository))
+    }
+
+    pub fn stack_led_after(&self, previous: Option<&Self>) -> Option<String> {
+        self.stack_key().filter(|key| previous.and_then(Self::stack_key).as_ref() != Some(key))
     }
 
     pub fn is_open(&self) -> bool {
         self.detail.state == Some(PrQueryState::Open)
     }
+}
+
+pub fn collapse_stacks(rows: &mut Vec<&PullRequestRowView>, collapsed: &HashSet<String>) {
+    let mut leaders = HashSet::new();
+    rows.retain(|row| match row.stack_key() {
+        Some(key) if collapsed.contains(&key) => leaders.insert(key),
+        _ => true,
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -663,6 +678,12 @@ pub struct PullRequestCardView {
     pub deferred: usize,
     pub deferred_shown: bool,
     pub team_lines: Vec<String>,
+}
+
+impl PullRequestCardView {
+    pub fn has_filter_line(&self) -> bool {
+        !self.chips.is_empty() || self.deferred > 0 || self.hidden.is_some_and(|count| count > 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

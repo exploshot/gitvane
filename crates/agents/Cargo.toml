@@ -47,6 +47,7 @@ reqwest = { workspace = true }
 store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["time", "macros", "test-util"] }
 tempfile = { workspace = true }
+git-fixtures = { package = "test-support", path = "../test-support" }
 
 [[test]]
 name = "agents_integration"

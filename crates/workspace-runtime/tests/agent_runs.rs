@@ -1813,14 +1813,7 @@ impl AgentRunner for CompletedAuthorRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 fn commit_author_change(context: &RunContext) {
@@ -1886,14 +1879,7 @@ impl AgentRunner for RecordedExitAuthorRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl DoorbellRunner {
@@ -1948,14 +1934,7 @@ impl AgentRunner for DoorbellRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for PlanDoorbellRunner {
@@ -2023,14 +2002,7 @@ impl AgentRunner for ValidationFailureRunner {
         Box::pin(async { Err(Error::Validation { reason: VALIDATION_FAILURE_REASON.to_owned() }) })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct EnvironmentDecisionRunner {
@@ -2072,14 +2044,7 @@ impl AgentRunner for EnvironmentDecisionRunner {
         Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for SetupFailureRunner {
@@ -2109,14 +2074,7 @@ impl AgentRunner for SetupFailureRunner {
         Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for OsSandboxOptInRunner {
@@ -2142,14 +2100,7 @@ impl AgentRunner for OsSandboxOptInRunner {
         Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 type LaneDispatch = (bool, Option<AccountId>, Option<AccountId>);
@@ -2355,14 +2306,7 @@ impl AgentRunner for WakeRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for AccountSwitchRunner {
@@ -2459,14 +2403,7 @@ impl AgentRunner for AccountSwitchRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct RecordingMcpHost(Mutex<Vec<(RunToolGrant, AgentRole, String)>>, bool);
@@ -2639,14 +2576,7 @@ impl AgentRunner for AdmissionProbeRunner {
         })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for RecordingLaneRunner {
@@ -2678,14 +2608,7 @@ impl AgentRunner for RecordingLaneRunner {
         Box::pin(async { Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }) })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: shared_types::agent_runtime::RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 impl AgentRunner for ProvenDeadRunner {
@@ -16100,14 +16023,7 @@ impl AgentRunner for IdleAuthorRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 struct IdleAuthorFlowRunner {

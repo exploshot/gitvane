@@ -2,7 +2,7 @@ use crate::common;
 
 use std::path::Path;
 
-use common::{enum_variant_count, scratch_repo_path, test_signature};
+use common::{ScratchRepo, commit_with_files, enum_variant_count, init_repo, test_signature};
 use git_engine::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
     delete_branch_if_tip, remove_branch_and_worktree, remove_branch_and_worktree_with,
@@ -74,30 +74,6 @@ const GONE_REACHABLE_BRANCH: &str = "wip/gone-reachable";
 const GONE_REACHABLE_MIRROR_BRANCH: &str = "wip/gone-reachable-mirror";
 const ADVANCED_BRANCH: &str = "wip/advanced-after-backup";
 
-struct ScratchRepo {
-    repo: Repository,
-    path: std::path::PathBuf,
-}
-
-impl Drop for ScratchRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-impl ScratchRepo {
-    fn path(&self) -> &str {
-        self.path.to_str().unwrap()
-    }
-}
-
-fn init_repo(name: &str) -> ScratchRepo {
-    let path = scratch_repo_path(name);
-    std::fs::create_dir_all(&path).unwrap();
-    let repo = Repository::init(&path).unwrap();
-    ScratchRepo { repo, path }
-}
-
 fn root_commit(repo: &Repository) -> Oid {
     let blob = repo.blob(BASE_CONTENT.as_bytes()).unwrap();
     let mut builder = repo.treebuilder(None).unwrap();
@@ -105,18 +81,6 @@ fn root_commit(repo: &Repository) -> Oid {
     let tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = test_signature();
     repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
-}
-
-fn commit_with_files(repo: &Repository, parent: Oid, message: &str, files: &[(&str, &str)]) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
-    for (path, content) in files {
-        let blob = repo.blob(content.as_bytes()).unwrap();
-        builder.insert(*path, blob, FILE_MODE).unwrap();
-    }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
 }
 
 struct History {

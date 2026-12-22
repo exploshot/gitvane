@@ -1,11 +1,10 @@
-use std::path::Path;
-use std::process::Command;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
+use git_fixtures::git;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::GitScheduler;
@@ -18,11 +17,6 @@ const CONCURRENT_READERS: usize = 4;
 const SINCE: i64 = 0;
 const SETTLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
-
-fn git(path: &Path, arguments: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(arguments).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_and_repeated_hotspot_reads_analyse_history_once() {

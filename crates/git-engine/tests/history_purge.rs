@@ -8,12 +8,7 @@ use git_engine::history_purge::{
 };
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
-
-fn git(path: &Path, args: &[&str]) -> String {
-    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use test_support::git;
 
 const DEEP_LINEAR_HISTORY: usize = 8_192;
 const DEEP_PURGE_STACK_BYTES: &str = "262144";

@@ -12,8 +12,7 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
-    RunState,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind, RunState,
 };
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::microvm::{GuestExit, ScratchUsage, SessionEvent, TeardownReport};
@@ -157,14 +156,7 @@ impl AgentRunner for FakeVmRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    test_support::recover_nothing!();
 }
 
 type SandboxStart = (Option<ModelField>, bool, bool);
@@ -199,14 +191,7 @@ impl AgentRunner for RecordingSandboxRunner {
         Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    test_support::recover_nothing!();
 }
 
 struct ZeroAccountStartup {

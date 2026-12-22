@@ -1,6 +1,7 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, gv_in, json_in};
+use crate::common::signature;
+use common::{gv_in, json_in};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -32,10 +33,6 @@ struct ConflictFixture {
     _temp: tempfile::TempDir,
     path: std::path::PathBuf,
     repo: git2::Repository,
-}
-
-fn signature() -> git2::Signature<'static> {
-    git2::Signature::now(AUTHOR, EMAIL).unwrap()
 }
 
 fn commit_file(

@@ -6,6 +6,7 @@ use rusqlite::Connection;
 use shared_types::{STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance};
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
+pub use crate::common::commit_file;
 use crate::stack_interop_support::{
     branch_commit, commit_on, git_dir, install_capture, install_graphite_ref_capture, main_tip,
     set_branch,
@@ -19,7 +20,6 @@ pub const REPOSITORY_IDENTITY: &str = "directory:stack-acceptance";
 pub const NOW_UNIX_MS: i64 = 1_760_000_000_000;
 const STACK_ID: &str = "acceptance-stack";
 const REF_LOG: &str = "acceptance fixture";
-const FILE_MODE: i32 = 0o100644;
 const GH_CAPTURED_REFS: &str = include_str!("../fixtures/stack_interop/gh_stack/captured_refs.txt");
 const GH_CAPTURED_DOCUMENT: &str = include_str!("../fixtures/stack_interop/gh_stack/captured.json");
 const GH_CAPTURED_REF_COUNT: usize = 3;
@@ -135,22 +135,6 @@ pub fn merge_commit(repo: &Repository, primary: Oid, secondary: Oid) -> Oid {
 pub fn commit_tree(repo: &Repository, parent: Oid, tree_source: Oid, message: &str) -> Oid {
     let parent = repo.find_commit(parent).unwrap();
     let tree = repo.find_commit(tree_source).unwrap().tree().unwrap();
-    let signature = crate::common::test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap()
-}
-
-pub fn commit_file(
-    repo: &Repository,
-    parent: Oid,
-    path: &str,
-    content: &str,
-    message: &str,
-) -> Oid {
-    let parent = repo.find_commit(parent).unwrap();
-    let blob = repo.blob(content.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
-    builder.insert(path, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = crate::common::test_signature();
     repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap()
 }

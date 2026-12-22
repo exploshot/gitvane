@@ -1,8 +1,8 @@
+use crate::common::commit_path;
 use crate::common::{self, Fixture, TRACKED, json_in};
 use clap::{CommandFactory, Parser, error::ErrorKind};
 use gitvane_cli::{Cli, Command};
 use std::fs;
-use std::path::Path;
 
 const SOURCE_BRANCH: &str = "refs/heads/cherry-pick-source";
 const AFTER_PATH: &str = "after.txt";
@@ -18,14 +18,7 @@ const EXPECTED_REJECTED_ARGUMENT_CASES: usize = 14;
 const SPACED_REVISION: &str = ":/first pick ";
 
 fn commit(fixture: &Fixture, file: &str, content: &str, message: &str) -> git2::Oid {
-    fs::write(fixture.path.join(file), content).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(file)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    commit_path(&fixture.repo, file, content, message)
 }
 
 fn sequence(conflict: bool) -> (Fixture, [git2::Oid; 2], git2::Oid) {

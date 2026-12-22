@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::process::Command;
 use std::sync::Once;
 
 use git2::{ConfigLevel, IndexAddOption, Oid, Repository, Signature, Time};
@@ -151,4 +152,24 @@ pub fn commit_worktree(repo: &Repository, message: &str) -> String {
     index.write().unwrap();
     let signature = signature(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL);
     commit_index(repo, message, &signature).to_string()
+}
+
+pub fn git(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[macro_export]
+macro_rules! recover_nothing {
+    () => {
+        fn recover_lost(
+            &self,
+            _run_id: shared_types::agent_runtime::AgentRunId,
+            _attempt: shared_types::agent_runtime::RunAttempt,
+            _fence: agents::RepositoryLeaseFence,
+        ) -> agents::AgentRunFuture<Option<agents::RunnerStopProof>> {
+            Box::pin(async { Ok(None) })
+        }
+    };
 }

@@ -16,8 +16,8 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
-    RunFailure, RunKind, RunState,
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunFailure, RunKind,
+    RunState,
 };
 use shared_types::microvm::{
     GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
@@ -207,14 +207,7 @@ impl AgentRunner for FakeVmRunner {
         handle.stop_micro_vm()
     }
 
-    fn recover_lost(
-        &self,
-        _run_id: AgentRunId,
-        _attempt: RunAttempt,
-        _fence: agents::RepositoryLeaseFence,
-    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        Box::pin(async { Ok(None) })
-    }
+    git_fixtures::recover_nothing!();
 }
 
 fn trusted_profile() -> RunLaunchConfig {

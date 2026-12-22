@@ -1,6 +1,7 @@
 use crate::common;
 
-use common::{AUTHOR, EMAIL, gv_in, repository};
+use crate::common::configure_identity;
+use common::{gv_in, repository};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -32,12 +33,6 @@ const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post
 
 fn git(repository: &Path, args: &[&str]) -> Output {
     Command::new("git").arg("-C").arg(repository).args(args).output().unwrap()
-}
-
-fn configure_identity(repo: &git2::Repository) {
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
 }
 
 fn add_second_commit(repository: &Path) {

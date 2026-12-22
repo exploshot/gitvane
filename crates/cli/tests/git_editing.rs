@@ -1,3 +1,4 @@
+use crate::common::commit_path;
 use crate::common::{self, gv_in, json_in};
 use clap::Parser;
 use gitvane_cli::{Cli, Command};
@@ -30,14 +31,7 @@ fn json_from_directory(directory: &Path, arguments: &[&str]) -> (i32, Value) {
 }
 
 fn commit(fixture: &common::Fixture, content: &str, message: &str) -> git2::Oid {
-    fs::write(fixture.path.join(TRACKED), content).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    commit_path(&fixture.repo, TRACKED, content, message)
 }
 
 fn configure_committer(fixture: &common::Fixture) {

@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 #[cfg(unix)]
 use std::sync::{Arc, Mutex};
 
+use crate::common::signature;
 #[cfg(unix)]
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 #[cfg(unix)]
@@ -168,13 +169,8 @@ impl ReadHandler for SubprojectHandler {
 }
 
 fn commit(repository: &Repository, path: &str, message: &str) -> Oid {
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = repository.head().unwrap().peel_to_commit().unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    test_support::stage(repository, path);
+    test_support::commit_index(repository, message, &signature())
 }
 
 fn remote_repository() -> common::Fixture {

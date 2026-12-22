@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{scratch_repo_path, test_signature};
+use common::{ScratchRepo, commit_with_files as squash_commit, init_repo, test_signature};
 use git_engine::{
     STACK_MERGE_DETECTION_MAX_COMMITS, StackMergeDetector, reparent_onto_merged_upstream,
 };
@@ -23,24 +23,6 @@ const MERGED_UPSTREAM_BRANCH: &str = "stack/upstream-merged";
 const MISSING_BRANCH: &str = "stack/missing";
 const OTHER_AUTHOR_NAME: &str = "Other Contributor";
 const OTHER_AUTHOR_EMAIL: &str = "other@example.test";
-
-struct ScratchRepo {
-    repo: Repository,
-    path: std::path::PathBuf,
-}
-
-impl Drop for ScratchRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn init_repo(name: &str) -> ScratchRepo {
-    let path = scratch_repo_path(name);
-    std::fs::create_dir_all(&path).unwrap();
-    let repo = Repository::init(&path).unwrap();
-    ScratchRepo { repo, path }
-}
 
 fn detector(scratch: &ScratchRepo) -> StackMergeDetector {
     StackMergeDetector::open(scratch.path.to_str().unwrap(), WALK_BOUND).unwrap()
@@ -126,18 +108,6 @@ fn merge_commit_with_files(
     let tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = test_signature();
     repo.commit(None, &signature, &signature, message, &tree, &[&first, &second]).unwrap()
-}
-
-fn squash_commit(repo: &Repository, parent: Oid, message: &str, files: &[(&str, &str)]) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
-    for (path, content) in files {
-        let blob = repo.blob(content.as_bytes()).unwrap();
-        builder.insert(*path, blob, FILE_MODE).unwrap();
-    }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
 }
 
 fn oid_of(matched: &[StackMergePatchPairing], index: usize) -> &str {

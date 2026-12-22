@@ -434,6 +434,7 @@ pub struct RepositoryView {
     sidebar_focus: SidebarFocus,
     sidebar_focus_handle: FocusHandle,
     stack_focus_handle: FocusHandle,
+    stack_badge_focus: FocusRing,
     section_states: SectionStates,
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<String>,
@@ -488,6 +489,7 @@ pub struct RepositoryView {
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
     list_keys: PullRequestKeys,
+    working_keys: PullRequestKeys,
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     submodule_modal: modal_focus::ModalFocus,
@@ -649,6 +651,7 @@ impl RepositoryView {
             sidebar_focus: SidebarFocus::default(),
             sidebar_focus_handle: cx.focus_handle().tab_stop(true),
             stack_focus_handle: cx.focus_handle().tab_stop(true),
+            stack_badge_focus: FocusRing::default(),
             section_states: SectionStates::new(),
             collapsed_folders: HashSet::new(),
             confirming_stash: None,
@@ -703,6 +706,7 @@ impl RepositoryView {
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
             list_keys: PullRequestKeys::default(),
+            working_keys: PullRequestKeys::default(),
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
@@ -3329,12 +3333,15 @@ impl RepositoryView {
     }
 
     fn working_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(PullRequestKey::Move(movement)) = self.list_keys.resolve(&event.keystroke) else {
+        let Some(PullRequestKey::Move(movement)) = self.working_keys.resolve(&event.keystroke)
+        else {
             return;
         };
         if let Some(index) = self.shown().move_target(movement) {
             self.select_working(index, cx);
-            if let Some((slot, position)) = self.shown().section_position(index) {
+            if self.shown().is_selected(index)
+                && let Some((slot, position)) = self.shown().section_position(index)
+            {
                 reveal_row(&self.working_scrolls[slot], position, theme::COMMIT_ROW_HEIGHT_PX);
             }
             cx.stop_propagation();

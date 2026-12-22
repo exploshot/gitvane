@@ -7,7 +7,7 @@ use super::common::{ci_word, entry_rows, pull_request_trigger, stack_button, sta
 use super::{StackCards, StackHandler};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, IconSize, ScrollRegion, action_click, caps_title,
-    count_badge, icon_button, icon_sized, meta_text, muted_text, press,
+    count_badge, focus_ring, icon_button, icon_sized, meta_text, muted_text, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -56,7 +56,7 @@ fn draft_row(on_action: &StackHandler) -> Stateful<Div> {
 fn rail_list(
     sections: &StackSections,
     draft: bool,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Scrollable<Div> {
     gpui_base::v_flex()
@@ -76,19 +76,21 @@ fn rail_list(
 fn stack_row(
     index: usize,
     card: &StackCard,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Stateful<Div> {
     let shown = card.pull_requests.iter().take(theme::STACK_RAIL_BADGE_LIMIT);
     let rest = card.pull_requests.len().saturating_sub(theme::STACK_RAIL_BADGE_LIMIT);
+    let row_id = stack_row_id(index);
+    let row_focus = cards.row_focus(&row_id);
     let footer = layout::inline(layout::NORMAL)
         .children(card.sync.as_ref().map(status_word))
-        .children(shown.map(|row| pull_request_trigger(row, cards)))
+        .children(shown.map(|row| pull_request_trigger(row, &row_id, cards)))
         .children((rest > 0).then(|| meta_text(copy::stack_more_pull_requests(rest))))
         .children(card.ci.as_ref().map(ci_word));
-    flow_rail_row_with_footer(
+    let body = flow_rail_row_with_footer(
         RailRowView {
-            selector: stack_row_id(index).into(),
+            selector: row_id.into(),
             label: SharedString::from(card.name.clone()),
             meta: Some(SharedString::from(card.detail.clone())),
             detail: None,
@@ -97,13 +99,14 @@ fn stack_row(
         icon_sized(IconName::Layers, IconSize::Row, BadgeTone::Neutral.color()),
         Some(footer),
         action_click(on_action, card.action),
-    )
+    );
+    focus_ring(body, &row_focus)
 }
 
 pub fn stack_rail(
     sections: &StackSections,
     draft: bool,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Div {
     div()

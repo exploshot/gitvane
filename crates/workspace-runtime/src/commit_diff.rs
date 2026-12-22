@@ -18,3 +18,12 @@ pub fn stash_diff_targets(
         untracked_oid.map(|new_sha| DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_owned() });
     std::iter::once(tracked).chain(untracked).collect()
 }
+
+pub fn diff_path_matches(old: Option<&str>, new: Option<&str>, path: &str) -> bool {
+    let requested = path.trim_end_matches('/');
+    let descendant = |candidate: &str| {
+        candidate.strip_prefix(requested).is_some_and(|suffix| suffix.starts_with('/'))
+    };
+    old.is_some_and(|old| descendant(old) || (!path.ends_with('/') && old == requested))
+        || new.is_some_and(|new| descendant(new) || (!path.ends_with('/') && new == requested))
+}

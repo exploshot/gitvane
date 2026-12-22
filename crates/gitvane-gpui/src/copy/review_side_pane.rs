@@ -187,7 +187,6 @@ pub const DIAGRAM_UNSUPPORTED_NOTICE: &str =
     "This diagram type or syntax cannot be drawn yet; showing its source";
 pub const DIAGRAM_EXPAND: &str = "Open diagram full size";
 pub const DIAGRAM_CLOSE: &str = "Close diagram";
-pub const DIAGRAM_NOTICE_SEPARATOR: &str = " - ";
 pub fn diagram_too_large_notice(bytes: usize, cap: usize) -> String {
     format!("This diagram source is {bytes} bytes, above the {cap} byte limit; showing its source")
 }

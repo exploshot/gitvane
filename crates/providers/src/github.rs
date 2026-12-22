@@ -27,6 +27,7 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::probe_cache::ProbeCache;
+use crate::provider_issues::checked_issue_url;
 use crate::transport::{
     ApiClient, GuardedPage,
     conditional::ConditionalFetch,
@@ -60,7 +61,6 @@ const GITHUB_ISSUE_STATE_OPEN: &str = "open";
 const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
-const GITHUB_ISSUE_WEB_SEGMENT: &str = "issues";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
@@ -523,15 +523,15 @@ impl GithubAdapter {
                 }
                 let origin = self.scope().instance().web_origin();
                 let raw_url = wire::text(&value, "html_url")?;
-                let url = reqwest::Url::parse(&raw_url).map_err(|_| wire::rejected("html_url"))?;
-                let issue_url =
-                    origin.resolve(&[owner, name, GITHUB_ISSUE_WEB_SEGMENT, &issue_number], &[])?;
-                let pull_url =
-                    origin.resolve(&[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number], &[])?;
-                if !origin.contains(&url)
-                    || (url.path() != issue_url.path() && url.path() != pull_url.path())
-                {
-                    return Err(wire::rejected("html_url"));
+                let pull_path = [owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number];
+                if web_url_within(&raw_url, origin, "html_url", &pull_path).is_err() {
+                    checked_issue_url(
+                        self.scope().instance(),
+                        repository.locator(),
+                        number,
+                        &raw_url,
+                        "html_url",
+                    )?;
                 }
                 let marker = wire::object(&value, "pull_request")?;
                 if marker.get("html_url").is_some() {
@@ -539,7 +539,7 @@ impl GithubAdapter {
                         &wire::text(marker, "html_url")?,
                         origin,
                         "pull_request.html_url",
-                        &[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number],
+                        &pull_path,
                     )?;
                 }
                 Ok(None)
@@ -988,7 +988,7 @@ impl GithubAdapter {
                         .copied()
                 }
             };
-            if errors.is_empty() {
+            if errors.iter().all(|(failed, _)| *failed != run_id) {
                 let mut cache = self.run_enrichment.lock().await;
                 if cache.len() >= MAX_RUN_ENRICHMENTS {
                     cache.clear();

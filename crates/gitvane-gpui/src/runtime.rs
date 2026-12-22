@@ -158,7 +158,7 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
-use workspace_runtime::commit_diff::commit_diff_target;
+use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{
@@ -3355,7 +3355,9 @@ impl RepositoryRuntime {
             let mut files = files?.into_diff_files()?;
             let old_is_ancestor = old_is_ancestor.and_then(|read| read.into_is_ancestor());
             if let Some(limit) = limit {
-                files.retain(|file| within_path(file, &limit));
+                files.retain(|file| {
+                    diff_path_matches(file.old_path.as_deref(), file.new_path.as_deref(), &limit)
+                });
             }
             Ok(RangeSummary { target, files, old_is_ancestor })
         })
@@ -3774,9 +3776,10 @@ impl RepositoryRuntime {
     ) -> ReadFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
-            let mut progress = session.index_progress();
+            let mut wake = index_ready::IndexWake::new(session.index_progress(), &path)?;
             let mut idle_waits = 0;
             loop {
+                wake.mark();
                 let insights = session
                     .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
@@ -3786,18 +3789,7 @@ impl RepositoryRuntime {
                 {
                     return Ok(insights);
                 }
-                let woken = match progress.as_mut() {
-                    Some(receiver) => tokio::time::timeout(
-                        crate::theme::MESSAGE_INSIGHTS_RETRY,
-                        receiver.changed(),
-                    )
-                    .await
-                    .is_ok(),
-                    None => {
-                        tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
-                        false
-                    }
-                };
+                let woken = wake.wait(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
                 idle_waits = if woken { 0 } else { idle_waits + 1 };
             }
         })
@@ -4499,12 +4491,6 @@ impl RepositoryRuntime {
             run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
         })
     }
-}
-
-fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
-    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| {
-        path.strip_prefix(limit).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    })
 }
 
 async fn resolve_revision(

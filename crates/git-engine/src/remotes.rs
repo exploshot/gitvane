@@ -545,56 +545,44 @@ fn requested_credential(
     into_cred(request.allowed(), credential)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteUrlViews {
+    pub effective: Vec<RemoteEntry>,
+    pub configured: Vec<RemoteEntry>,
+}
+
 pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
-    list_remotes_viewed(repo_path, RemoteUrlView::Effective)
+    Ok(list_remote_url_views(repo_path)?.effective)
 }
 
-pub fn list_configured_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
-    list_remotes_viewed(repo_path, RemoteUrlView::Configured)
-}
-
-fn list_remotes_viewed(repo_path: &str, view: RemoteUrlView) -> Result<Vec<RemoteEntry>, Error> {
+pub fn list_remote_url_views(repo_path: &str) -> Result<RemoteUrlViews, Error> {
     let repo = open_repository(repo_path)?;
-    let config = repo.config().map_err(|error| git_err(OP_REMOTES, error))?;
-    remotes_in_config(&config, view)
+    let config = repo
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OP_REMOTES, error))?;
+    remotes_in_config(&config)
 }
 
 pub fn list_remotes_pinned(directory: &std::fs::File) -> Result<Vec<RemoteEntry>, Error> {
-    list_remotes_pinned_viewed(directory, RemoteUrlView::Effective)
+    Ok(list_remote_url_views_pinned(directory)?.effective)
 }
 
-pub fn list_configured_remotes_pinned(
-    directory: &std::fs::File,
-) -> Result<Vec<RemoteEntry>, Error> {
-    list_remotes_pinned_viewed(directory, RemoteUrlView::Configured)
-}
-
-fn list_remotes_pinned_viewed(
-    directory: &std::fs::File,
-    view: RemoteUrlView,
-) -> Result<Vec<RemoteEntry>, Error> {
+pub fn list_remote_url_views_pinned(directory: &std::fs::File) -> Result<RemoteUrlViews, Error> {
     #[cfg(target_os = "macos")]
-    return crate::repository::with_pinned_repository_config(directory, |config| {
-        remotes_in_config(config, view)
-    });
+    return crate::repository::with_pinned_repository_config(directory, remotes_in_config);
     #[cfg(not(target_os = "macos"))]
     {
         let repo = crate::repository::open_pinned_repository(directory)?;
-        let config = repo.config().map_err(|error| git_err(OP_REMOTES, error))?;
-        remotes_in_config(&config, view)
+        let config = repo
+            .config()
+            .and_then(|mut config| config.snapshot())
+            .map_err(|error| git_err(OP_REMOTES, error))?;
+        remotes_in_config(&config)
     }
 }
 
-#[derive(Clone, Copy)]
-enum RemoteUrlView {
-    Effective,
-    Configured,
-}
-
-fn remotes_in_config(
-    config: &git2::Config,
-    view: RemoteUrlView,
-) -> Result<Vec<RemoteEntry>, Error> {
+fn remotes_in_config(config: &git2::Config) -> Result<RemoteUrlViews, Error> {
     let mut names = BTreeSet::new();
     let mut rewrites = Vec::new();
     let mut entries = config.entries(None).map_err(|error| git_err(OP_REMOTES, error))?;
@@ -623,7 +611,8 @@ fn remotes_in_config(
             rewrites.push((base.to_owned(), prefix.to_owned()));
         }
     }
-    let mut remotes = Vec::with_capacity(names.len());
+    let mut effective = Vec::with_capacity(names.len());
+    let mut configured = Vec::with_capacity(names.len());
     for name in names {
         let key = format!("{REMOTE_CONFIG_PREFIX}{name}{REMOTE_CONFIG_URL_SUFFIX}");
         let url = match config.get_string(&key) {
@@ -631,13 +620,15 @@ fn remotes_in_config(
             Err(error) if error.code() == ErrorCode::NotFound => String::new(),
             Err(error) => return Err(git_err(OP_FIND_REMOTE, error)),
         };
-        let url = match view {
-            RemoteUrlView::Effective if !url.is_empty() => rewrite_remote_url(&rewrites, &url),
-            _ => url,
-        };
-        remotes.push(RemoteEntry { name, sanitized_url: url_without_userinfo(&url) });
+        let rewritten =
+            if url.is_empty() { String::new() } else { rewrite_remote_url(&rewrites, &url) };
+        effective.push(RemoteEntry {
+            name: name.clone(),
+            sanitized_url: url_without_userinfo(&rewritten),
+        });
+        configured.push(RemoteEntry { name, sanitized_url: url_without_userinfo(&url) });
     }
-    Ok(remotes)
+    Ok(RemoteUrlViews { effective, configured })
 }
 
 fn rewrite_remote_url(rewrites: &[(String, String)], url: &str) -> String {
@@ -1676,7 +1667,10 @@ fn resolve_push_source(
     {
         return Err(Error::Validation { reason: INVALID_PUSH_SOURCE.to_owned() });
     }
-    if allow_non_branch_source && source.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+    if allow_non_branch_source
+        && source.starts_with(LOCAL_BRANCH_REF_PREFIX)
+        && git2::Reference::is_valid_name(source)
+    {
         match repo.find_reference(source) {
             Ok(reference) => {
                 let oid = reference.target().ok_or_else(|| Error::Validation {

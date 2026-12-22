@@ -1,3 +1,7 @@
+#[path = "../../providers/tests/fixtures/repository_issues_page.rs"]
+mod repository_issues_page;
+use repository_issues_page::{repository_issue_node, repository_issues_page};
+
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -170,21 +174,10 @@ impl HttpTransport for OAuthHttp {
                 } else {
                     (7, "OPEN", "Signed-in issue")
                 };
-                serde_json::json!({"data": {
-                    "repository": {"databaseId": 42, "hasIssuesEnabled": true, "issues": {
-                        "nodes": [{
-                            "number": number, "state": state, "title": title, "body": "",
-                            "url": format!("https://github.com/team/repo/issues/{number}"),
-                            "updatedAt": "2026-10-07T09:30:00Z",
-                            "author": {"__typename": "User", "login": "author"},
-                            "assignedActors": {"nodes": [], "pageInfo": {"hasNextPage": false}},
-                            "labels": {"nodes": [], "pageInfo": {"hasNextPage": false}},
-                            "comments": {"totalCount": 0}
-                        }],
-                        "pageInfo": {"hasNextPage": false, "endCursor": null}
-                    }},
-                    "rateLimit": {"cost": 1}
-                }})
+                repository_issues_page(
+                    &[repository_issue_node("https://github.com/team/repo", number, state, title)],
+                    None,
+                )
             } else if path == "/repositories/42/issues/7/comments"
                 || path == "/repositories/42/issues/7/timeline"
             {

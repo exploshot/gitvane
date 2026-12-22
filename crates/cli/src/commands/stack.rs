@@ -23,14 +23,14 @@ use shared_types::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::transport::TransportOperation;
 
 const LIST_ABOUT: &str = "List stacks in the repository";
-const ADOPT_ABOUT: &str = "Adopt a discovered local stack candidate";
+const ADOPT_ABOUT: &str = "Adopt a discovered stack candidate, local or remote-only";
 const CANDIDATES_ABOUT: &str =
     "List remote-only stack candidates discovered from open pull requests";
-const ADOPT_REMOTE_ABOUT: &str = "Adopt a stack candidate that exists only as open pull requests";
 const ADOPT_REMOTE_BRANCH_HELP: &str = "Branch in the remote-only candidate, trunk to tip";
 const DISCOVER_LOCAL_ABOUT: &str = "Discover stacks from local branches";
 const DISCOVER_PROVIDER_ABOUT: &str = "Discover stacks from provider branch links";
@@ -82,7 +82,6 @@ const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded 
 const LIST_COMMAND: &str = "stack.list";
 const ADOPT_COMMAND: &str = "stack.adopt";
 const CANDIDATES_COMMAND: &str = "stack.candidates";
-const ADOPT_REMOTE_COMMAND: &str = "stack.adopt-remote";
 const DISCOVER_LOCAL_COMMAND: &str = "stack.discover-local";
 const DISCOVER_PROVIDER_COMMAND: &str = "stack.discover-provider";
 const SHOW_COMMAND: &str = "stack.show";
@@ -190,7 +189,6 @@ const INVALID_PROVIDER_LINKS_JSON: &str = "invalid provider links JSON payload";
 const AMBIGUOUS_STACK_PARENT: &str = "the branch has more than one stack parent; pass --base";
 const NO_REMOTE_STACK_CANDIDATES: &str =
     "no remote-only stack candidates are linked to this repository";
-const ADOPT_REMOTE_BRANCHES_REQUIRED: &str = "at least one --branch is required";
 const BLOCKING_TASK_FAILED: &str = "background task did not complete";
 const SUBMIT_TOKEN_INVALID: &str = "stack submission confirmation token is invalid";
 const SUBMIT_TOKEN_MISMATCH: &str = "stack submission confirmation token names another stack";
@@ -210,22 +208,19 @@ pub enum StackCommand {
     List,
     #[command(about = ADOPT_ABOUT)]
     Adopt {
-        #[arg(help = "Discovered candidate to adopt", value_parser = crate::parse_text)]
-        candidate_id: String,
-        #[arg(long, help = "Saved stack to extend", value_parser = crate::parse_text)]
+        #[arg(help = "Discovered candidate to adopt", value_parser = crate::parse_text, required_unless_present = "branches", conflicts_with_all = ["branches", "token_env", "token_file"])]
+        candidate_id: Option<String>,
+        #[arg(long, help = "Saved stack to extend", value_parser = crate::parse_text, conflicts_with = "branches")]
         into_stack: Option<String>,
-        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
+        #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text, conflicts_with = "branches")]
         trunk_branch: Option<String>,
-    },
-    #[command(about = CANDIDATES_ABOUT)]
-    Candidates,
-    #[command(about = ADOPT_REMOTE_ABOUT)]
-    AdoptRemote {
         #[arg(long = "branch", value_name = "BRANCH", help = ADOPT_REMOTE_BRANCH_HELP, value_parser = crate::parse_text)]
         branches: Vec<String>,
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = CANDIDATES_ABOUT)]
+    Candidates,
     #[command(about = DISCOVER_LOCAL_ABOUT)]
     DiscoverLocal {
         #[arg(long, help = TRUNK_BRANCH_HELP, value_parser = crate::parse_text)]
@@ -621,11 +616,13 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
     let local = target.local()?;
     match command {
         StackCommand::List => list(local).await,
-        StackCommand::Adopt { candidate_id, into_stack, trunk_branch } => {
-            adopt(local, candidate_id, into_stack, trunk_branch).await
+        StackCommand::Adopt {
+            candidate_id: Some(candidate_id), into_stack, trunk_branch, ..
+        } => adopt(local, candidate_id, into_stack, trunk_branch).await,
+        StackCommand::Adopt { candidate_id: None, branches, token, .. } => {
+            adopt_remote(local, branches, token).await
         }
         StackCommand::Candidates => candidates(local).await,
-        StackCommand::AdoptRemote { branches, token } => adopt_remote(local, branches, token).await,
         StackCommand::DiscoverLocal { trunk_branch } => {
             discover(local, trunk_branch, None, DISCOVER_LOCAL_COMMAND).await
         }
@@ -934,62 +931,36 @@ async fn adopt_remote(
     branches: Vec<String>,
     token: TokenArgs,
 ) -> Result<Output, Failure> {
-    if branches.is_empty() {
-        return Err(Error::Validation { reason: ADOPT_REMOTE_BRANCHES_REQUIRED.to_owned() }.into());
-    }
     let store = open_store().await?;
-    let readout = remote_readout(local, &store).await?;
+    let session =
+        DashboardSession::open_admitted(Arc::clone(&store), local.scope(), local.mutation_gate())?;
+    let path = local.path().to_path_buf();
+    let readout = session
+        .with_repository_lease(path.clone(), || async { Ok(remote_readout(local, &store).await) })
+        .await??;
     let remote_name = readout
         .remote_name
         .ok_or_else(|| Error::Validation { reason: NO_REMOTE_STACK_CANDIDATES.to_owned() })?;
-    let repo_path = repo_path_string(local)?;
-    {
-        let (repo_path, remote_name, branches) =
-            (repo_path.clone(), remote_name.clone(), branches.clone());
-        blocking(move || {
-            remote_stacks::drop_stale_tracking_refs(&repo_path, &remote_name, &branches)
-        })
-        .await?;
-    }
-    let fetch = remote_stacks::member_fetch_request(&remote_name, &branches)?;
-    local.transport(TransportOperation::Fetch { request: fetch }, &token).await?;
-    let operations = {
-        let repo_path = repo_path.clone();
-        let remote_name = remote_name.clone();
-        let branches = branches.clone();
-        blocking(move || remote_stacks::adoption_mutations(&repo_path, &remote_name, &branches))
-            .await?
-    };
-    for operation in operations {
-        local.mutate(operation).await?;
-    }
-    let identity = identity_path(local)?;
-    let refreshed = stack_commands::list_stacks_for_repository_impl(
-        &STACK_SERVICES,
-        &store,
-        identity,
-        repo_path.clone(),
+    let request = remote_stacks::member_fetch_request(&remote_name, &branches)?;
+    let source = local.transport_credentials(&TransportOperation::Fetch { request }, &token)?;
+    let warnings: CredentialWarningSink =
+        Arc::new(|warning| eprintln!("{CREDENTIAL_WARNING_PREFIX}{warning}"));
+    let adopted = remote_stacks::adopt_remote_stack_with(
+        &session,
+        path,
+        remote_name,
+        branches,
+        Arc::new(SingleSourceCredentials(source)),
+        Box::new(move |profile| match token.provider_token(profile) {
+            Ok(api_token) => Ok(api_token),
+            Err(Failure::Local(error)) => Err(error),
+            Err(failure) => Err(Error::Ipc { detail: failure.message() }),
+        }),
+        warnings,
     )
     .await?;
-    let candidate_id = remote_stacks::find_remote_stack_candidate_id(&refreshed, &branches)?;
-    let adopted = local
-        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
-            stack_commands::adopt_stack_candidate_impl(
-                &STACK_SERVICES,
-                store,
-                repo_path,
-                stack_commands::StackAdoptionRequest {
-                    candidate_id,
-                    into_stack_id: None,
-                    trunk_branch: None,
-                },
-                canonical,
-                &job_context,
-            )
-        })
-        .await?;
     let text = views::stack::create(&adopted);
-    Output::new(ADOPT_REMOTE_COMMAND, &StackResult::Adopt(adopted), text)
+    Output::new(ADOPT_COMMAND, &StackResult::Adopt(adopted), text)
 }
 
 async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {

@@ -741,6 +741,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.performance.refreshIntervalMs" => ("20000", json!(20000)),
         "app.performance.reconciliationIntervalMs" => ("90000", json!(90000)),
         "app.performance.offlineQuotaBytes" => ("8589934592", json!(8589934592u64)),
+        "app.performance.showEngineMetrics" => ("true", json!(true)),
         "keyboard.repo-fetch" => ("Mod+Alt+KeyK", json!("Mod+Alt+KeyK")),
         "keyboard.resetAll" => ("true", json!({})),
         "app.agents.reviewerCli" => ("claudeCode", json!("claudeCode")),

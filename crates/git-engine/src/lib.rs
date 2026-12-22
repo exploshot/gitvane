@@ -305,11 +305,12 @@ pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
     PushOutcome, PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemoteMutationOutcome,
     RemotePushUrl, RemoteShowOutcome, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome,
-    ReviewCommitFetch, TransportCheckpointPhase, add_remote, capture_remote_tracking_snapshot,
-    configured_fetch_refspecs, configured_remote_credential_identity, delete_remote_branch,
+    RemoteUrlViews, ReviewCommitFetch, TransportCheckpointPhase, add_remote,
+    capture_remote_tracking_snapshot, configured_fetch_refspecs,
+    configured_remote_credential_identity, delete_remote_branch,
     delete_remote_branch_with_checkpoint, fetch_missing_review_commits,
     fetch_preserves_local_branches, fetch_remote, fetch_remote_with_checkpoint,
-    list_configured_remotes, list_configured_remotes_pinned, list_remote_push_urls, list_remotes,
+    list_remote_push_urls, list_remote_url_views, list_remote_url_views_pinned, list_remotes,
     list_remotes_pinned, missing_review_commits, push_branch, push_branch_with_checkpoint,
     push_refspec_with_checkpoint, remote_credential_identity, remote_tip, remove_remote,
     rename_remote, show_remote, ssh_login_user,
@@ -508,8 +509,8 @@ pub use stack_view::read_stack_branch_summaries;
 mod branch_hygiene;
 pub use branch_hygiene::{
     BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
-    BranchHygieneLimits, branch_divergences, branch_tip_activity, classify_local_branch,
-    classify_local_branches, linked_worktree_admin_is_fresh,
+    BranchHygieneLimits, LocalBranchScan, branch_divergences, branch_tip_activity,
+    classify_local_branch, linked_worktree_admin_is_fresh, scan_local_branches,
 };
 mod branch_removal;
 pub use branch_removal::{

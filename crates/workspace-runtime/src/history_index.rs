@@ -205,7 +205,7 @@ struct AdmissionReady {
 struct WorkerRelease {
     finished: Arc<AtomicBool>,
     ready: Arc<AdmissionReady>,
-    progress: watch::Sender<Option<String>>,
+    progress: watch::Sender<HashMap<String, u64>>,
     repo: String,
 }
 
@@ -215,8 +215,12 @@ impl Drop for WorkerRelease {
         self.ready.generation.fetch_add(1, Ordering::AcqRel);
         drop(self.ready.lock.lock());
         self.ready.changed.notify_all();
-        self.progress.send_replace(Some(self.repo.clone()));
+        advance_generation(&self.progress, self.repo.clone());
     }
+}
+
+fn advance_generation(progress: &watch::Sender<HashMap<String, u64>>, repository: String) {
+    progress.send_modify(|generations| *generations.entry(repository).or_default() += 1);
 }
 
 struct PinWorker {
@@ -270,7 +274,7 @@ type HotspotSlot = Arc<Mutex<Option<crate::file_hotspots::FileHotspots>>>;
 pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
-    progress_changes: watch::Sender<Option<String>>,
+    progress_changes: watch::Sender<HashMap<String, u64>>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     validated_layouts: Arc<Mutex<HashSet<String>>>,
@@ -1733,13 +1737,13 @@ impl HistoryIndexService {
         runtime: tokio::runtime::Handle,
         observer: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     ) -> Self {
-        let (progress_changes, _) = watch::channel(None);
+        let (progress_changes, _) = watch::channel(HashMap::<String, u64>::new());
         let notifier = progress_changes.clone();
         let progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync> =
             Arc::new(move |event| {
-                let repo = event.repo_path.clone();
+                let repository = event.repo_path.clone();
                 let outcome = observer(event);
-                notifier.send_replace(Some(repo));
+                advance_generation(&notifier, repository);
                 outcome
             });
         Self {
@@ -1771,7 +1775,7 @@ impl HistoryIndexService {
         self.scheduler.clone()
     }
 
-    pub fn subscribe_progress(&self) -> watch::Receiver<Option<String>> {
+    pub fn subscribe_progress(&self) -> watch::Receiver<HashMap<String, u64>> {
         self.progress_changes.subscribe()
     }
 

@@ -91,7 +91,10 @@ impl RepositoryView {
             }
             StackAction::ReparentUpstream => self.run_stack(self.stack.reparent_plan(), cx),
             StackAction::DismissUpstream => self.stack.dismiss_upstream(),
-            StackAction::SetMode(mode) => self.stack.set_mode(mode),
+            StackAction::SetMode(mode) => {
+                self.stack_pr_card.dismiss();
+                self.stack.set_mode(mode)
+            }
             StackAction::SelectBranch(index) => match self.stack.focus_branch(index) {
                 Ok(()) => self.select_focused_stack_pull_request(cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -537,14 +540,23 @@ impl RepositoryView {
             subject: self.stack.form_subject(),
             input: self.search_field(STACK_INPUT_ID),
         });
+        let linked = matches!(
+            self.repository_pull_requests.body(),
+            Some(RepositoryPullRequestsBody::Linked(_))
+        );
+        let body =
+            self.stack.body(epoch_seconds(SystemTime::now()), self.stack_pull_requests(), linked);
+        let plan = self.plan_surface(cx);
+        let confirmation = self.stack.confirmation().map(|text| (text, self.stack.cancel_label()));
+        let on_action = self.stack_handler(cx);
         stack_panel(
-            &self.stack.body(epoch_seconds(SystemTime::now()), self.stack_pull_requests()),
+            &body,
             form,
-            self.plan_surface(cx),
+            plan,
             self.stack_plan.has_draft(),
-            self.stack.confirmation().map(|text| (text, self.stack.cancel_label())),
+            confirmation,
             self.stack_side(cx),
-            &self.stack_handler(cx),
+            &on_action,
         )
     }
 
@@ -637,7 +649,7 @@ impl RepositoryView {
         self.load_outbox(cx);
     }
 
-    fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {
+    fn stack_side<'a>(&'a self, cx: &'a mut Context<Self>) -> StackSide<'a> {
         let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
         let handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
@@ -652,17 +664,17 @@ impl RepositoryView {
                 cx.notify();
             })
         });
+        let on_hover = Self::stack_pull_request_hover(&cx.entity());
+        let card_host = self.stack_pull_request_host(cx);
+        let pull_request = self.focused_pull_request_detail(cx);
         StackSide {
-            cards: StackCards {
-                on_hover: Self::stack_pull_request_hover(&cx.entity()),
-                on_dismiss,
-            },
-            card_host: self.stack_pull_request_host(cx),
+            cards: StackCards { on_hover, on_dismiss, focus: (&self.stack_badge_focus, &**cx) },
+            card_host,
             tree: StackTree { handle: self.stack_focus_handle.clone(), on_key },
             layout: &self.inspector,
             on_intent,
             handle,
-            pull_request: self.focused_pull_request_detail(cx),
+            pull_request,
         }
     }
 

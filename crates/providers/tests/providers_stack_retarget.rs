@@ -189,7 +189,7 @@ async fn gitlab_issue_rejects_a_different_issue_number() {
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
 
     assert!(matches!(
-        adapter.issue(&identity(&scope), REQUESTED_NUMBER).await,
+        adapter.reference_issue(&identity(&scope), REQUESTED_NUMBER).await,
         Err(Error::Validation { .. })
     ));
     transport.assert_exhausted(1);

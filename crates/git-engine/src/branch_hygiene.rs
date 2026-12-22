@@ -6,11 +6,12 @@ use std::time::{Duration, SystemTime};
 use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
-    BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
-    BranchGoneUniqueContentEvidence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
-    BranchLandedEvidence, BranchScanLimitEvidence, BranchSupersededEvidence,
-    BranchTipUnresolvedCause, BranchUnclassifiedReason, BranchWorktreeBinding,
-    BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
+    BranchClassification, BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict,
+    BranchDivergedEvidence, BranchGoneUniqueContentEvidence, BranchHygieneEntry,
+    BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence, BranchScanLimitEvidence,
+    BranchSupersededEvidence, BranchTipUnresolvedCause, BranchUnclassifiedReason,
+    BranchWorktreeBinding, BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind,
+    StackMergeProviderHint,
 };
 
 use crate::checkout::reason_text;
@@ -33,6 +34,8 @@ pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
 pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
+const CLASSIFIER_REVISION: u32 = 1;
+const GRAFTS_PATH: &str = "info/grafts";
 const WORKTREE_ADMIN_TIME_OPERATION: &str = "worktree_admin_time";
 const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
 const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKTREES;
@@ -231,60 +234,200 @@ enum DetectionOutcome {
     Exceeded(BranchScanLimitEvidence),
 }
 
-pub fn classify_local_branches(
+struct ScannedBranch {
+    branch: ListedBranch,
+    upstream: Result<Option<UpstreamBinding>, Error>,
+    linked_at_base: bool,
+}
+
+pub struct LocalBranchScan {
+    repo_path: String,
+    repository: Repository,
+    base_ref: String,
+    base_ref_name: String,
+    base_tip: Oid,
+    branches: Vec<ScannedBranch>,
+    unresolved: Vec<UnresolvedBranch>,
+    bindings: BTreeMap<String, Vec<BranchWorktreeBinding>>,
+    limits: BranchHygieneLimits,
+}
+
+pub fn scan_local_branches(
     repo_path: &str,
     base_ref: &str,
     limits: BranchHygieneLimits,
-) -> Result<BranchHygieneReport, Error> {
+) -> Result<LocalBranchScan, Error> {
     validate_base_ref(base_ref)?;
     let repository = open_repository(repo_path)?;
     let base_reference = resolve_base_reference(&repository, base_ref)?;
     let base_ref_name = reference_name(&base_reference)?;
     let base_tip = base_reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
+    drop(base_reference);
 
     let (listed, unresolved) = listed_branches(&repository, &base_ref_name, &limits)?;
     let bindings = worktree_bindings(repo_path, &limits)?;
-    let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
+    let branches = listed
+        .into_iter()
+        .map(|branch| {
+            let linked_at_base = branch.tip == base_tip
+                && bindings
+                    .get(&branch.branch_name)
+                    .is_some_and(|worktrees| worktrees.iter().any(|worktree| !worktree.is_main));
+            let upstream = upstream_binding(&repository, &branch);
+            ScannedBranch { branch, upstream, linked_at_base }
+        })
+        .collect();
 
-    let mut entries = Vec::with_capacity(listed.len() + unresolved.len());
-    for branch in unresolved {
-        entries.push(unresolved_hygiene_entry(branch, &bindings));
-    }
-    for branch in listed {
-        let linked_at_base = branch.tip == base_tip
-            && bindings
-                .get(&branch.branch_name)
-                .is_some_and(|worktrees| worktrees.iter().any(|worktree| !worktree.is_main));
-        let classified = if linked_at_base {
-            ClassifiedBranch { upstream_ref: None, verdict: BranchHygieneVerdict::Fresh }
-        } else {
-            classify_listed_branch(&repository, &detector, &branch, base_tip)
-        };
-        let commits_since_fork = since_fork_count(
-            &repository,
-            base_tip,
-            &branch.full_ref,
-            branch.tip,
-            &classified.verdict,
-            limits.max_walk_commits,
-        )?;
-        entries.push(hygiene_entry(
-            branch,
-            classified.upstream_ref,
-            classified.verdict,
-            commits_since_fork,
-            &bindings,
-        ));
-    }
-    entries.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
-
-    Ok(BranchHygieneReport {
-        base_ref: base_ref.to_string(),
+    Ok(LocalBranchScan {
+        repo_path: repo_path.to_owned(),
+        repository,
+        base_ref: base_ref.to_owned(),
         base_ref_name,
-        base_tip_oid: base_tip.to_string(),
-        entries,
-        health: None,
+        base_tip,
+        branches,
+        unresolved,
+        bindings,
+        limits,
     })
+}
+
+impl LocalBranchScan {
+    pub fn cache_material(&self) -> Result<Option<BTreeMap<String, Vec<u8>>>, Error> {
+        let grafted = self
+            .repository
+            .commondir()
+            .join(GRAFTS_PATH)
+            .try_exists()
+            .map_err(|error| Error::Validation { reason: format!("{OPERATION}: {error}") })?;
+        if grafted || self.repository.is_shallow() {
+            return Ok(None);
+        }
+        let mut all_refs = None;
+        let mut material = BTreeMap::new();
+        for ScannedBranch { branch, upstream, linked_at_base } in &self.branches {
+            let gone = matches!(upstream, Ok(Some(binding)) if !binding.present);
+            if gone && all_refs.is_none() {
+                all_refs = Some(self.reference_targets()?);
+            }
+            let upstream = upstream
+                .as_ref()
+                .map(|binding| binding.as_ref().map(|binding| (&binding.ref_name, binding.present)))
+                .map_err(ToString::to_string);
+            let creation = branch_creation(&self.repository, &branch.full_ref)
+                .map(|creation| creation.map(|oid| oid.to_string()))
+                .map_err(|error| error.to_string());
+            let bytes = serde_json::to_vec(&(
+                CLASSIFIER_REVISION,
+                &branch.branch_name,
+                branch.tip.to_string(),
+                self.base_tip.to_string(),
+                self.limits.max_walk_commits,
+                upstream,
+                linked_at_base,
+                creation,
+                all_refs.as_ref().filter(|_| gone),
+            ))
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            material.insert(branch.branch_name.clone(), bytes);
+        }
+        Ok(Some(material))
+    }
+
+    fn reference_targets(&self) -> Result<Vec<(Vec<u8>, Option<String>)>, Error> {
+        let mut targets = Vec::new();
+        for reference in self.repository.references().map_err(|err| git_err(OPERATION, err))? {
+            let reference = reference.map_err(|err| git_err(OPERATION, err))?;
+            targets.push((
+                reference.name_bytes().to_vec(),
+                reference.target().map(|target| target.to_string()),
+            ));
+        }
+        targets.sort();
+        Ok(targets)
+    }
+
+    pub fn classify(
+        self,
+        mut known: BTreeMap<String, BranchClassification>,
+    ) -> Result<(BranchHygieneReport, Vec<BranchClassification>), Error> {
+        let mut detector = None;
+        let mut computed = Vec::new();
+        let mut entries = Vec::with_capacity(self.branches.len() + self.unresolved.len());
+        for branch in self.unresolved {
+            entries.push(unresolved_hygiene_entry(branch, &self.bindings));
+        }
+        for ScannedBranch { branch, upstream, linked_at_base } in self.branches {
+            let upstream_ref = match &upstream {
+                Ok(Some(binding)) if !linked_at_base => Some(binding.ref_name.clone()),
+                _ => None,
+            };
+            let classification = match known.remove(&branch.branch_name) {
+                Some(classification) => classification,
+                None => {
+                    let open = match detector.take() {
+                        Some(open) => open,
+                        None => {
+                            StackMergeDetector::open(&self.repo_path, self.limits.max_walk_commits)?
+                        }
+                    };
+                    let verdict = if linked_at_base {
+                        BranchHygieneVerdict::Fresh
+                    } else {
+                        classify_listed_branch(
+                            &self.repository,
+                            &open,
+                            &branch,
+                            upstream,
+                            self.base_tip,
+                        )
+                    };
+                    detector = Some(open);
+                    let commits_since_fork = since_fork_count(
+                        &self.repository,
+                        self.base_tip,
+                        &branch.full_ref,
+                        branch.tip,
+                        &verdict,
+                        self.limits.max_walk_commits,
+                    )?;
+                    let classification = BranchClassification {
+                        branch_name: branch.branch_name.clone(),
+                        verdict,
+                        commits_since_fork,
+                    };
+                    if !is_refused(&classification.verdict) {
+                        computed.push(classification.clone());
+                    }
+                    classification
+                }
+            };
+            entries.push(hygiene_entry(branch, upstream_ref, classification, &self.bindings));
+        }
+        entries.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
+
+        let report = BranchHygieneReport {
+            base_ref: self.base_ref,
+            base_ref_name: self.base_ref_name,
+            base_tip_oid: self.base_tip.to_string(),
+            entries,
+            health: None,
+        };
+        Ok((report, computed))
+    }
+}
+
+fn is_refused(verdict: &BranchHygieneVerdict) -> bool {
+    matches!(
+        verdict,
+        BranchHygieneVerdict::Unclassified {
+            reason: BranchUnclassifiedReason::ClassificationRefused { .. }
+        } | BranchHygieneVerdict::Gone {
+            content: BranchContentVerdict::Unclassified {
+                reason: BranchUnclassifiedReason::ClassificationRefused { .. }
+            },
+            ..
+        }
+    )
 }
 
 pub fn branch_divergences(
@@ -353,7 +496,8 @@ pub fn classify_local_branch(
                 }
             }
             let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
-            Ok(classify_listed_branch(&repository, &detector, &current_branch, base_tip).verdict)
+            let upstream = upstream_binding(&repository, &current_branch);
+            Ok(classify_listed_branch(&repository, &detector, &current_branch, upstream, base_tip))
         }
     }
 }
@@ -378,43 +522,31 @@ pub fn linked_worktree_admin_is_fresh(path: &str, grace: Duration) -> Result<boo
     Ok(age < grace)
 }
 
-struct ClassifiedBranch {
-    upstream_ref: Option<String>,
-    verdict: BranchHygieneVerdict,
-}
-
 fn classify_listed_branch(
     repository: &Repository,
     detector: &StackMergeDetector,
     branch: &ListedBranch,
+    upstream: Result<Option<UpstreamBinding>, Error>,
     base_tip: Oid,
-) -> ClassifiedBranch {
-    let upstream = match upstream_binding(repository, branch) {
+) -> BranchHygieneVerdict {
+    let upstream = match upstream {
         Ok(upstream) => upstream,
-        Err(error) => {
-            return ClassifiedBranch { upstream_ref: None, verdict: refused(&error) };
-        }
+        Err(error) => return refused(&error),
     };
-    let upstream_ref = upstream.as_ref().map(|binding| binding.ref_name.clone());
     let content = match branch_content(repository, detector, branch, base_tip) {
         Ok(content) => content,
-        Err(error) => return ClassifiedBranch { upstream_ref, verdict: refused(&error) },
+        Err(error) => return refused(&error),
     };
-    let verdict = match &upstream {
+    match upstream {
         Some(binding) if !binding.present => {
             let unique_content = match gone_unique_content(repository, branch, &content) {
                 Ok(evidence) => evidence,
-                Err(error) => return ClassifiedBranch { upstream_ref, verdict: refused(&error) },
+                Err(error) => return refused(&error),
             };
-            BranchHygieneVerdict::Gone {
-                upstream_ref: binding.ref_name.clone(),
-                content,
-                unique_content,
-            }
+            BranchHygieneVerdict::Gone { upstream_ref: binding.ref_name, content, unique_content }
         }
         _ => present_verdict(content),
-    };
-    ClassifiedBranch { upstream_ref, verdict }
+    }
 }
 
 fn is_diverged_from_base(content: &BranchContentVerdict) -> bool {
@@ -592,8 +724,7 @@ fn unresolved_hygiene_entry(
 fn hygiene_entry(
     branch: ListedBranch,
     upstream_ref: Option<String>,
-    verdict: BranchHygieneVerdict,
-    commits_since_fork: Option<usize>,
+    classification: BranchClassification,
     bindings: &BTreeMap<String, Vec<BranchWorktreeBinding>>,
 ) -> BranchHygieneEntry {
     let worktrees = branch_worktrees(bindings, &branch.branch_name);
@@ -610,11 +741,11 @@ fn hygiene_entry(
         is_head: branch.is_head,
         upstream_ref,
         last_activity_unix_seconds,
-        verdict,
+        verdict: classification.verdict,
         worktree_path,
         worktree_paths,
         worktree_dirty,
-        commits_since_fork,
+        commits_since_fork: classification.commits_since_fork,
     }
 }
 
@@ -789,11 +920,7 @@ fn descendants_of_tip(
     Ok(DescendantScan::Complete(descendants))
 }
 
-fn since_branch_creation_count(
-    repository: &Repository,
-    branch_ref: &str,
-    branch_tip: Oid,
-) -> Result<Option<usize>, Error> {
+fn branch_creation(repository: &Repository, branch_ref: &str) -> Result<Option<Oid>, Error> {
     let reflog = match repository.reflog(branch_ref) {
         Ok(reflog) => reflog,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
@@ -802,10 +929,20 @@ fn since_branch_creation_count(
     let Some(created) = reflog.len().checked_sub(1).and_then(|index| reflog.get(index)) else {
         return Ok(None);
     };
-    if !created.id_old().is_zero() || created.id_new() == branch_tip {
+    Ok(created.id_old().is_zero().then(|| created.id_new()))
+}
+
+fn since_branch_creation_count(
+    repository: &Repository,
+    branch_ref: &str,
+    branch_tip: Oid,
+) -> Result<Option<usize>, Error> {
+    let Some(creation) = branch_creation(repository, branch_ref)? else {
+        return Ok(None);
+    };
+    if creation == branch_tip {
         return Ok(None);
     }
-    let creation = created.id_new();
     let descended = match repository.graph_descendant_of(branch_tip, creation) {
         Ok(descended) => descended,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),

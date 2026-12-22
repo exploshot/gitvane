@@ -19,8 +19,8 @@ use git_engine::{
     CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, FetchRequest, GitCredential,
     PushRefspecRequest, PushRequest, RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
-    fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
-    push_branch_with_checkpoint, push_refspec_with_checkpoint,
+    fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remote_url_views,
+    list_remotes, push_branch, push_branch_with_checkpoint, push_refspec_with_checkpoint,
 };
 #[cfg(unix)]
 use git_engine::{list_remotes_pinned, repository_metadata, with_repository_binding};
@@ -2072,4 +2072,23 @@ fn delete_remote_branch_selects_explicit_remote_despite_overlapping_names() {
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), oid);
     assert!(fixture.remote.find_reference(OVERLAPPING_REF).is_err());
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn one_read_returns_the_rewritten_and_the_configured_remote_url() {
+    let directory = tempfile::tempdir().expect("directory");
+    let repository = git2::Repository::init(directory.path()).expect("repository");
+    repository.remote("origin", "https://forge.example.test/team/project.git").expect("remote");
+    repository
+        .config()
+        .expect("config")
+        .set_str("url.https://mirror.example.test/.insteadOf", "https://forge.example.test/")
+        .expect("rewrite");
+
+    let views = list_remote_url_views(directory.path().to_str().expect("path")).expect("views");
+
+    assert_eq!(views.effective.len(), 1);
+    assert_eq!(views.effective[0].sanitized_url, "https://mirror.example.test/team/project.git");
+    assert_eq!(views.configured.len(), 1);
+    assert_eq!(views.configured[0].sanitized_url, "https://forge.example.test/team/project.git");
 }

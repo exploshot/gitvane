@@ -83,6 +83,7 @@ pub struct StatusFooter {
     jobs: Entity<BackgroundJobs>,
     profile_writer: Option<ProfileWriterState>,
     engine_metrics: Option<MetricsSnapshot>,
+    show_engine_metrics: bool,
     messages_popover: Popover,
     jobs_popover: Popover,
     jobs_tick: Option<Task<()>>,
@@ -113,6 +114,7 @@ impl StatusFooter {
             jobs,
             profile_writer: None,
             engine_metrics: None,
+            show_engine_metrics: false,
             messages_popover: Popover::new(cx),
             jobs_popover: Popover::new(cx),
             jobs_tick: None,
@@ -345,6 +347,9 @@ impl StatusFooter {
         refreshed: Result<Option<MetricsSnapshot>>,
         cx: &mut Context<Self>,
     ) {
+        if !self.show_engine_metrics {
+            return;
+        }
         match refreshed {
             Ok(metrics) => {
                 self.messages.update(cx, |messages, cx| {
@@ -371,6 +376,45 @@ impl StatusFooter {
         cx.notify();
     }
 
+    pub fn set_show_engine_metrics(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_engine_metrics == show {
+            return;
+        }
+        self.show_engine_metrics = show;
+        if show {
+            self.refresh_engine_metrics(cx);
+            return;
+        }
+        self.engine_metrics = None;
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(ENGINE_METRICS_REFRESH_GROUP, cx);
+        });
+        cx.notify();
+    }
+
+    fn refresh_engine_metrics(&self, cx: &mut Context<Self>) {
+        if !self.show_engine_metrics {
+            return;
+        }
+        let handle = self.dashboard.read(cx).runtime_handle();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let metrics = run_on(&handle, async {
+                tokio::task::spawn_blocking(|| {
+                    store::cache_engine_metrics(&workspace_runtime::app_data::app_data_dir()?)
+                })
+                .await
+                .map_err(|error| Error::Ipc {
+                    detail: format!("{}: {error}", copy::MANAGED_TASK_FAILED),
+                })?
+            })
+            .await;
+            if let Some(footer) = this.upgrade() {
+                footer.update(cx, |footer, cx| footer.apply_engine_metrics(metrics, cx));
+            }
+        })
+        .detach();
+    }
+
     pub fn watch_profile_writer(&mut self, cx: &mut Context<Self>) {
         let handle = self.dashboard.read(cx).runtime_handle();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -381,17 +425,7 @@ impl StatusFooter {
                     return;
                 };
                 footer.update(cx, |footer, cx| footer.apply_profile_writer(refreshed, cx));
-                let metrics = run_on(&handle, async {
-                    tokio::task::spawn_blocking(|| {
-                        store::cache_engine_metrics(&workspace_runtime::app_data::app_data_dir()?)
-                    })
-                    .await
-                    .map_err(|error| Error::Ipc {
-                        detail: format!("{}: {error}", copy::MANAGED_TASK_FAILED),
-                    })?
-                })
-                .await;
-                footer.update(cx, |footer, cx| footer.apply_engine_metrics(metrics, cx));
+                footer.update(cx, |footer, cx| footer.refresh_engine_metrics(cx));
                 cx.background_executor().timer(theme::PROFILE_WRITER_POLL_INTERVAL).await;
             }
         })

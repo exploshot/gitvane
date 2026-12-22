@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
@@ -29,8 +30,57 @@ pub fn subscribed<T: Send + 'static>(
     (cancel, work)
 }
 
+pub struct IndexWake {
+    changes: Option<watch::Receiver<HashMap<String, u64>>>,
+    repository: Option<String>,
+    seen: Option<u64>,
+}
+
+impl IndexWake {
+    pub fn new(
+        changes: Option<watch::Receiver<HashMap<String, u64>>>,
+        path: &Path,
+    ) -> Result<Self> {
+        let repository = if is_remote_path(path) {
+            None
+        } else {
+            let canonical = path
+                .canonicalize()
+                .map_err(|_| Error::RepositoryPathUnavailable { path: path.to_owned() })?;
+            canonical.to_str().map(str::to_owned)
+        };
+        Ok(Self { changes, repository, seen: None })
+    }
+
+    pub fn mark(&mut self) {
+        self.seen = self
+            .changes
+            .as_ref()
+            .zip(self.repository.as_ref())
+            .and_then(|(changes, key)| changes.borrow().get(key).copied());
+    }
+
+    pub async fn wait(&mut self, budget: Duration) -> bool {
+        let Self { changes, repository, seen } = self;
+        let Some(changes) = changes else {
+            tokio::time::sleep(budget).await;
+            return false;
+        };
+        tokio::time::timeout(budget, async {
+            changes
+                .wait_for(|generations| {
+                    repository.as_ref().and_then(|key| generations.get(key).copied()) != *seen
+                })
+                .await
+                .map(drop)
+        })
+        .await
+        .is_ok()
+    }
+}
+
 pub async fn read_indexed<T, F: Future<Output = Result<T>>>(
-    mut progress: Option<watch::Receiver<Option<String>>>,
+    mut progress: Option<watch::Receiver<HashMap<String, u64>>>,
     path: &Path,
     mut read: impl FnMut() -> F,
     waiting: impl Fn(&T) -> bool,

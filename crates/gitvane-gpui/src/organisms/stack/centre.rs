@@ -236,7 +236,7 @@ fn restack_alert(sections: &StackSections, on_action: &StackHandler) -> Option<D
 pub fn centre_column(
     sections: &StackSections,
     tree: &StackTree,
-    cards: &StackCards,
+    cards: &StackCards<'_>,
     on_action: &StackHandler,
 ) -> Scrollable<Div> {
     let table = matches!(sections.mode, StackMode::Native);

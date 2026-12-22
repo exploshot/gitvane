@@ -2570,7 +2570,12 @@ impl StackModel {
         Ok(())
     }
 
-    pub fn body(&self, now: i64, pull_requests: &[PullRequestRowView]) -> StackBody {
+    pub fn body(
+        &self,
+        now: i64,
+        pull_requests: &[PullRequestRowView],
+        pull_requests_linked: bool,
+    ) -> StackBody {
         let Some(data) = &self.data else {
             return StackBody::Idle;
         };
@@ -2680,9 +2685,20 @@ impl StackModel {
             sections.menu_open = self.menu_open;
             sections.out_of_sync = out_of_sync(data);
             sections.title = Some(self.title(selected, now));
-            sections.table = self.table_rows(data, selected, &self.collapsed, pull_requests);
-            sections.overview =
-                overview_groups(&self.table_rows(data, selected, &[], pull_requests));
+            sections.table = self.table_rows(
+                data,
+                selected,
+                &self.collapsed,
+                pull_requests,
+                pull_requests_linked,
+            );
+            sections.overview = overview_groups(&self.table_rows(
+                data,
+                selected,
+                &[],
+                pull_requests,
+                pull_requests_linked,
+            ));
             sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
@@ -2737,6 +2753,7 @@ impl StackModel {
         selected: &Stack,
         collapsed: &[String],
         pull_requests: &[PullRequestRowView],
+        pull_requests_linked: bool,
     ) -> Vec<StackTableRow> {
         let focused = self.focused_index(selected);
         let paused: Vec<&str> = data
@@ -2772,7 +2789,7 @@ impl StackModel {
                     here: summary.is_some_and(|summary| summary.checked_out),
                     pull_request: pull_request_pill(node, summary),
                     linked: linked.cloned(),
-                    preview_submission: (!pull_requests.is_empty()
+                    preview_submission: (pull_requests_linked
                         && linked.is_none()
                         && node.provider_binding.is_none())
                     .then_some(StackAction::PreviewSubmission),

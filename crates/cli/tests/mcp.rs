@@ -409,6 +409,20 @@ fn mcp_hides_pr_browser_commands() {
 }
 
 #[test]
+fn mcp_subtree_add_reports_an_unsupported_remote_scheme_as_invalid_input() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = call_tool(
+        &mut server,
+        3710,
+        "subtree.add",
+        json!({"prefix": "vendor", "remote_url": "ftp://example.invalid/x.git", "git_ref": "main"}),
+    );
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+}
+
+#[test]
 fn mcp_review_tab_bind_refuses_a_repository_outside_the_selected_scope() {
     let selected = common::repository();
     let other = common::repository();

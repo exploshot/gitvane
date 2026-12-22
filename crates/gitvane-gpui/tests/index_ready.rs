@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::future::{Future, ready};
 use std::path::Path;
 use std::pin::pin;
@@ -15,9 +16,15 @@ const REPOSITORY: &str = "/own";
 const OTHER_REPOSITORY: &str = "/other";
 const REMOTE_REPOSITORY: &str = "remote://host/repository";
 
+fn advance_generation(progress: &watch::Sender<HashMap<String, u64>>, repository: &str) {
+    progress.send_modify(|generations| {
+        *generations.entry(repository.to_owned()).or_default() += 1;
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn progress_wait_delivers_once_and_drops_its_subscription() {
-    let (progress, receiver) = watch::channel(None);
+    let (progress, receiver) = watch::channel(HashMap::new());
     let reads = Cell::new(0);
     let complete = Cell::new(false);
     let mut work = pin!(read_indexed(
@@ -33,7 +40,7 @@ async fn progress_wait_delivers_once_and_drops_its_subscription() {
     let mut cx = Context::from_waker(Waker::noop());
     assert!(work.as_mut().poll(&mut cx).is_pending());
     assert_eq!(reads.get(), 1);
-    progress.send_replace(Some(OTHER_REPOSITORY.to_owned()));
+    advance_generation(&progress, OTHER_REPOSITORY);
     assert!(work.as_mut().poll(&mut cx).is_pending());
     assert_eq!(reads.get(), 1);
     tokio::time::advance(INDEX_READ_INTERVAL).await;
@@ -41,7 +48,7 @@ async fn progress_wait_delivers_once_and_drops_its_subscription() {
     assert_eq!(reads.get(), 2);
     complete.set(true);
     for _ in 0..10 {
-        progress.send_replace(Some(REPOSITORY.to_owned()));
+        advance_generation(&progress, REPOSITORY);
     }
     assert!(work.as_mut().poll(&mut cx).is_pending());
     assert_eq!(reads.get(), 2);
@@ -53,7 +60,7 @@ async fn progress_wait_delivers_once_and_drops_its_subscription() {
 
 #[tokio::test(start_paused = true)]
 async fn completion_during_the_read_is_not_lost() {
-    let (progress, receiver) = watch::channel(None);
+    let (progress, receiver) = watch::channel(HashMap::new());
     let reads = Cell::new(0);
     let published = Cell::new(0);
     let mut work = pin!(read_indexed(
@@ -61,7 +68,7 @@ async fn completion_during_the_read_is_not_lost() {
         Path::new(REPOSITORY),
         || {
             reads.set(reads.get() + 1);
-            progress.send_replace(Some(REPOSITORY.to_owned()));
+            advance_generation(&progress, REPOSITORY);
             ready(Ok(reads.get() > 1))
         },
         |complete| !complete,
@@ -81,7 +88,7 @@ async fn completion_during_the_read_is_not_lost() {
 
 #[tokio::test(start_paused = true)]
 async fn cancelling_a_wait_releases_the_receiver() {
-    let (progress, receiver) = watch::channel(None);
+    let (progress, receiver) = watch::channel(HashMap::new());
     let mut work = Box::pin(read_indexed(
         Some(receiver),
         Path::new(REPOSITORY),
@@ -99,7 +106,7 @@ async fn cancelling_a_wait_releases_the_receiver() {
 #[tokio::test]
 async fn dropping_the_view_subscription_cancels_the_runtime_wait() {
     for (path, refused) in [(REPOSITORY, false), (REPOSITORY, true), (REMOTE_REPOSITORY, false)] {
-        let (progress, receiver) = watch::channel(None);
+        let (progress, receiver) = watch::channel(HashMap::new());
         let started = std::sync::Arc::new(tokio::sync::Notify::new());
         let reading = started.clone();
         let (subscription, work) = subscribed(&tokio::runtime::Handle::current(), async move {
@@ -135,7 +142,7 @@ async fn missing_or_closed_progress_and_read_errors_are_reported() {
         read_indexed(None, Path::new(REPOSITORY), || ready(Ok(false)), |ready| !ready, |_| Ok(()))
             .await;
     assert!(matches!(missing, Err(Error::HistoryIndexServiceStopped)));
-    let (progress, receiver) = watch::channel(None);
+    let (progress, receiver) = watch::channel(HashMap::new());
     drop(progress);
     let closed = read_indexed(
         Some(receiver),
@@ -163,7 +170,7 @@ async fn missing_or_closed_progress_and_read_errors_are_reported() {
 
 #[tokio::test(start_paused = true)]
 async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
-    let (_progress, receiver) = watch::channel(None);
+    let (_progress, receiver) = watch::channel(HashMap::new());
     let reads = Cell::new(0);
     let started = tokio::time::Instant::now();
     let outcome = read_indexed(
@@ -188,7 +195,7 @@ async fn remote_wait_retries_without_local_progress_and_has_a_deadline() {
 
 #[tokio::test(start_paused = true)]
 async fn remote_wait_with_receiver_retries_and_completes_without_events() {
-    let (_progress, receiver) = watch::channel(None);
+    let (_progress, receiver) = watch::channel(HashMap::new());
     let reads = Cell::new(0);
     let started = tokio::time::Instant::now();
     let outcome = read_indexed(
@@ -216,7 +223,7 @@ async fn remote_wait_with_receiver_retries_and_completes_without_events() {
 
 #[tokio::test(start_paused = true)]
 async fn local_wait_has_no_deadline_or_periodic_reads() {
-    let (progress, receiver) = watch::channel(None);
+    let (progress, receiver) = watch::channel(HashMap::new());
     let reads = Cell::new(0);
     let mut work = pin!(read_indexed(
         Some(receiver),
@@ -233,7 +240,7 @@ async fn local_wait_has_no_deadline_or_periodic_reads() {
     tokio::time::advance(INDEX_WAIT_LIMIT + INDEX_RETRY_INTERVAL).await;
     assert!(work.as_mut().poll(&mut cx).is_pending());
     assert_eq!(reads.get(), 1);
-    progress.send_replace(Some(REPOSITORY.to_owned()));
+    advance_generation(&progress, REPOSITORY);
     assert!(matches!(work.as_mut().poll(&mut cx), Poll::Ready(Ok(true))));
     assert_eq!(reads.get(), 2);
 }
@@ -246,7 +253,7 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
         Ok(OwnershipGaps::IndexBuilding),
         Ok(OwnershipGaps::SnapshotReplaced),
     ] {
-        let (progress, receiver) = watch::channel(None);
+        let (progress, receiver) = watch::channel(HashMap::new());
         let reads = Cell::new(0);
         let available = Cell::new(false);
         let mut work = pin!(read_indexed(
@@ -269,7 +276,7 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
         assert!(work.as_mut().poll(&mut cx).is_pending());
         assert_eq!(reads.get(), 1);
         available.set(true);
-        progress.send_replace(Some(OTHER_REPOSITORY.to_owned()));
+        advance_generation(&progress, OTHER_REPOSITORY);
         assert!(matches!(
             work.as_mut().poll(&mut cx),
             Poll::Ready(Ok(OwnershipGaps::Unavailable { .. }))
@@ -280,7 +287,7 @@ async fn refused_admission_with_receiver_retries_on_other_repository_progress() 
 
 #[tokio::test(start_paused = true)]
 async fn refused_admission_ends_when_progress_closes() {
-    let (progress, receiver) = watch::channel(None);
+    let (progress, receiver) = watch::channel(HashMap::new());
     let mut work = pin!(read_indexed(
         Some(receiver),
         Path::new(REPOSITORY),

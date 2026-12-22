@@ -383,7 +383,7 @@ fn replace_entry(
     );
 }
 
-fn reading_value(reading: ValidatorReading) -> Option<String> {
+pub(crate) fn reading_value(reading: ValidatorReading) -> Option<String> {
     match reading {
         ValidatorReading::Valid(value) => Some(value),
         ValidatorReading::Absent | ValidatorReading::Malformed => None,

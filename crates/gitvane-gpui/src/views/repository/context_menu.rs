@@ -618,24 +618,26 @@ impl RepositoryView {
     }
 
     pub(super) fn settle_context_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.context.is_open();
-        match (&self.context_return, open) {
+        if matches!(&self.context_return, ContextReturn::Holding { viewport, .. }
+            if *viewport != window.viewport_size())
+        {
+            self.context.close();
+        }
+        match (&self.context_return, self.context.is_open()) {
             (ContextReturn::Idle, true) => {
                 self.context_return = ContextReturn::Holding {
                     previous: window.focused(cx),
                     viewport: window.viewport_size(),
                 };
             }
-            (ContextReturn::Holding { viewport, .. }, true)
-                if *viewport != window.viewport_size() =>
-            {
-                self.context.close();
-            }
             (ContextReturn::Holding { .. }, false) => {
-                if let ContextReturn::Holding { previous: Some(previous), .. } =
+                if let ContextReturn::Holding { previous, .. } =
                     std::mem::take(&mut self.context_return)
                 {
-                    window.focus(&previous, cx);
+                    match previous {
+                        Some(previous) => window.focus(&previous, cx),
+                        None => window.focus(&self.root_focus, cx),
+                    }
                 }
                 self.surface_was_open = false;
             }

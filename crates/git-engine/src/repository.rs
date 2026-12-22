@@ -1797,7 +1797,9 @@ fn pinned_repository_config_after_pin<T>(
             ConfigLevel::Worktree,
         )?;
     }
-    operation(&config)
+    let snapshot =
+        config.snapshot().map_err(|error| git_err(REPOSITORY_METADATA_OPERATION, error))?;
+    operation(&snapshot)
 }
 
 #[cfg(target_os = "macos")]

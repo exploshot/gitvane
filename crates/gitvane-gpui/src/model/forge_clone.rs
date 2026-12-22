@@ -172,6 +172,7 @@ impl ForgeBrowser {
         if !more {
             self.generation += 1;
             self.rows.clear();
+            self.selected.clear();
         }
         self.loading = true;
         self.failed = false;

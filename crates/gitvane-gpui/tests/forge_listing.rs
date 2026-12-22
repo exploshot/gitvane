@@ -1,6 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gitvane_gpui::element_ids::{
+    FORGE_EMPTY_SELECTOR, FORGE_FAILED_SELECTOR, FORGE_LOADING_SELECTOR, FORGE_RETRY_ID,
+};
 use gitvane_gpui::model::{ForgeAction, ForgeBrowser};
 use gitvane_gpui::organisms::{ForgeHandler, ForgeRowMode, forge_repositories};
 use gpui::{Context, IntoElement, Render, ScrollHandle, TestAppContext, Window};
@@ -62,16 +65,16 @@ fn forge_listing_shows_loading_failure_retry_and_then_empty_results() {
     cx.update(gpui_component::init);
     let (host, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
-    assert!(window.debug_bounds("forge-loading").is_some());
-    assert!(window.debug_bounds("forge-empty").is_none());
+    assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_some());
+    assert!(window.debug_bounds(FORGE_EMPTY_SELECTOR).is_none());
     host.update(window, |host, cx| {
         host.browser.fail(generation);
         cx.notify();
     });
     support::redraw(window);
-    assert!(window.debug_bounds("forge-loading").is_none());
-    assert!(window.debug_bounds("forge-failed").is_some());
-    click_support::click(window, "forge-retry".to_owned());
+    assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_none());
+    assert!(window.debug_bounds(FORGE_FAILED_SELECTOR).is_some());
+    click_support::click(window, FORGE_RETRY_ID.to_owned());
     assert_eq!(actions.borrow().len(), 1);
     let (retry, query) = host.update(window, |host, cx| {
         let query = host.browser.begin_query(false).unwrap().unwrap();
@@ -84,17 +87,17 @@ fn forge_listing_shows_loading_failure_retry_and_then_empty_results() {
         cx.notify();
     });
     support::redraw(window);
-    assert!(window.debug_bounds("forge-loading").is_some());
-    assert!(window.debug_bounds("forge-failed").is_none());
+    assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_some());
+    assert!(window.debug_bounds(FORGE_FAILED_SELECTOR).is_none());
     host.update(window, |host, cx| {
         host.browser
             .apply(retry, ForgeRepositoryPage { items: Vec::new(), page: 1, has_more: false });
         cx.notify();
     });
     support::redraw(window);
-    assert!(window.debug_bounds("forge-loading").is_none());
-    assert!(window.debug_bounds("forge-failed").is_none());
-    assert!(window.debug_bounds("forge-empty").is_some());
+    assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_none());
+    assert!(window.debug_bounds(FORGE_FAILED_SELECTOR).is_none());
+    assert!(window.debug_bounds(FORGE_EMPTY_SELECTOR).is_some());
 }
 
 #[test]
@@ -105,6 +108,8 @@ fn a_failed_second_page_keeps_the_loaded_rows_and_a_new_query_drops_them() {
         generation,
         ForgeRepositoryPage { items: vec![repository("first")], page: 1, has_more: true },
     );
+    browser.toggle(0);
+    assert_eq!(browser.selected_count(), 1);
     let (generation, query) = browser.begin_query(true).unwrap().unwrap();
     assert_eq!(query.page(), 2);
     browser.fail(generation);
@@ -114,20 +119,22 @@ fn a_failed_second_page_keeps_the_loaded_rows_and_a_new_query_drops_them() {
     cx.update(gpui_component::init);
     let (host, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
-    assert!(window.debug_bounds("forge-failed").is_none());
+    assert!(window.debug_bounds(FORGE_FAILED_SELECTOR).is_none());
     host.update(window, |host, cx| {
         assert_eq!(host.browser.rows().len(), 1);
+        assert_eq!(host.browser.selected_count(), 1);
         let (_, query) = host.browser.begin_query(true).unwrap().unwrap();
         assert_eq!(query.page(), 2);
         cx.notify();
     });
     support::redraw(window);
-    assert!(window.debug_bounds("forge-loading").is_none());
+    assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_none());
     host.update(window, |host, cx| {
         host.browser.begin_query(false).unwrap().unwrap();
         assert!(host.browser.rows().is_empty());
+        assert_eq!(host.browser.selected_count(), 0);
         cx.notify();
     });
     support::redraw(window);
-    assert!(window.debug_bounds("forge-loading").is_some());
+    assert!(window.debug_bounds(FORGE_LOADING_SELECTOR).is_some());
 }

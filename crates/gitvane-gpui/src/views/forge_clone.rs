@@ -76,7 +76,7 @@ impl ForgeCloneView {
                     view.browser.set_accounts(accounts);
                     view.query(false, cx);
                 }
-                Err(error) => view.report(copy::FORGE_LIST_FAILED, &error, cx),
+                Err(error) => view.report(copy::FORGE_CLONE_INVALID, &error, cx),
             }
         });
     }

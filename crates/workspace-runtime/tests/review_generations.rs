@@ -261,21 +261,22 @@ async fn edits_of_a_device_that_missed_the_move_arrive_once() {
     away.trust(&[&one, &two]);
     let (first, next) = (one.first(), one.later(1));
     away.comment(1, "offline").await;
+    one.comment(1, "seen").await;
     overgrow(&one.store, &first);
     one.sync(&two, &first).await.expect("synced");
     one.sync(&two, &next).await.expect("synced");
     assert!(!generation(&one.store, &first).expect("generation").retired);
-    assert_eq!(one.bodies(&next), ["body"]);
+    assert_eq!(one.bodies(&next), ["body", "seen"]);
 
     for _ in 0..2 {
         away.sync(&one, &first).await.expect("synced");
-        assert_eq!(one.bodies(&next), ["body", "offline"]);
+        assert_eq!(one.bodies(&next), ["body", "offline", "seen"]);
     }
     away.sync(&one, &next).await.expect("synced");
     assert!(generation(&one.store, &first).expect("generation").retired);
     assert_eq!(size(&one.store, &first), 0);
     for peer in [&one, &away] {
-        assert_eq!(peer.bodies(&next), ["body", "offline"]);
+        assert_eq!(peer.bodies(&next), ["body", "offline", "seen"]);
     }
 }
 

@@ -1,4 +1,4 @@
-use gpui::{Context, Div, ParentElement};
+use gpui::{Context, Div, ParentElement, Task};
 
 use super::SettingsView;
 use crate::model::{ConsequenceView, ManagedCommand, ManagementConfirmation};
@@ -7,6 +7,7 @@ use crate::organisms::confirmation_card;
 #[derive(Default)]
 pub(super) struct EngineState {
     revoking: Option<(ManagementConfirmation, ManagedCommand)>,
+    pairing: Option<Task<()>>,
 }
 
 impl EngineState {
@@ -20,6 +21,10 @@ impl EngineState {
         command: ManagedCommand,
     ) {
         self.revoking = Some((confirmation, command));
+    }
+
+    pub(super) fn follow_pairing(&mut self, task: Task<()>) {
+        self.pairing = Some(task);
     }
 }
 

@@ -9,9 +9,23 @@ pub const COMPANION_PAIR_HINT: &str =
 pub const COMPANION_PAIR: &str = "Show pairing code";
 pub const COMPANION_SCAN_TITLE: &str = "Scan this code with the phone";
 pub const COMPANION_SCAN_HINT: &str = "The code works once and expires after two minutes.";
+pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new phone";
+pub const COMPANION_CONFIRM_HINT: &str =
+    "Confirm only if the phone shows the same fingerprint. Until then it cannot read anything.";
+pub const COMPANION_CONFIRM: &str = "Confirm phone";
+pub const COMPANION_DECLINE: &str = "Reject";
+pub const COMPANION_FINGERPRINT: &str = "Fingerprint";
+pub const COMPANION_LAST_ACTIVE: &str = "Last active";
+pub const COMPANION_ENDPOINT_TITLE: &str = "Connection of this computer";
+pub const COMPANION_ENDPOINT_OFF: &str = "Off. It starts when you pair a phone.";
+pub const COMPANION_ADDRESSES: &str = "Addresses";
+pub const COMPANION_RELAY: &str = "Relay";
+pub const COMPANION_NO_RELAY: &str = "none, phones must share a network with this computer";
+pub const COMPANION_LIST_SEPARATOR: &str = ", ";
 pub const COMPANION_PAIR_AGAIN: &str = "New code";
 pub const COMPANION_PAIRED: &str = "Paired";
-pub const COMPANION_READS: &str = "Can read repositories, agent runs and approvals";
+pub const COMPANION_READS: &str =
+    "Can read repositories, stored reviews, agent runs with their output, and approvals";
 pub const COMPANION_REVOKE_TITLE: &str = "Revoke access for";
 pub const COMPANION_REVOKE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
@@ -42,4 +56,13 @@ pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'sta
         (CompanionCapability::CancelRuns, false) => "Allow cancelling runs",
         (CompanionCapability::CancelRuns, true) => "Stop cancelling runs",
     }
+}
+
+pub fn companion_subject(name: &str, fingerprint: &str) -> String {
+    format!("{name} ({fingerprint})")
+}
+
+pub fn companion_relay(url: &str, connected: bool) -> String {
+    let state = if connected { "connected" } else { "not connected" };
+    format!("{url} ({state})")
 }

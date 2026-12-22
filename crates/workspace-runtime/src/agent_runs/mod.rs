@@ -341,6 +341,7 @@ struct OutputSlot {
     output_cause_artifact_kind: String,
     transport_cause: Arc<AsyncMutex<Option<Vec<u8>>>>,
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
+    live: AsyncMutex<LiveTail>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,

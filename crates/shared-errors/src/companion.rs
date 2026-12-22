@@ -14,6 +14,8 @@ pub enum CompanionRejection {
     MalformedRequest,
     #[error("the repository is not open in GitVane")]
     RepositoryUnknown,
+    #[error("the review is not stored on this computer; open it in GitVane first")]
+    ReviewUnknown,
     #[error("the approval is no longer waiting for a decision")]
     ApprovalSettled,
     #[error("this computer has no network address a phone can reach")]

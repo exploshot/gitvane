@@ -8,6 +8,8 @@ use url::Url;
 
 use crate::agent_runtime::{AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
 use crate::flow::FlowExecutionState;
+use crate::pr_query::PrQueryState;
+use crate::{DiffFileStatus, PrReviewDecision};
 
 pub const MAX_COMPANION_TEXT_CHARACTERS: usize = 200;
 const PAIRING_URL: &str = "gitvane://pair";
@@ -28,8 +30,10 @@ impl CompanionCapability {
 #[serde(rename_all = "camelCase")]
 pub struct CompanionDevice {
     pub id: String,
+    pub fingerprint: String,
     pub name: String,
     pub paired_at_ms: i64,
+    pub last_active_ms: Option<i64>,
     pub capabilities: BTreeSet<CompanionCapability>,
 }
 
@@ -41,6 +45,8 @@ pub enum CompanionRequest {
     Status { repository: String },
     Worktrees { repository: String },
     Runs { repository: String },
+    Reviews { repository: String },
+    ReviewSummary { repository: String, number: u64 },
     Approvals,
     WatchRun { run_id: AgentRunId },
     Decide { execution: String, revision: u64, approve: bool },
@@ -50,14 +56,18 @@ pub enum CompanionRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionReply {
+    Waiting,
     Paired { host: String, capabilities: BTreeSet<CompanionCapability> },
     Repositories { repositories: Vec<CompanionRepository> },
     Status { status: CompanionStatus },
     Worktrees { worktrees: Vec<CompanionWorktree> },
     Runs { runs: Vec<CompanionRun> },
+    Reviews { reviews: Vec<CompanionReview> },
+    ReviewSummary { summary: CompanionReviewSummary },
     Approvals { approvals: Vec<CompanionApproval> },
     Run { run: CompanionRun },
     Step { step: CompanionRunStep },
+    LiveOutput { text: String },
     Output { text: String },
     Accepted,
     Refused { code: String },
@@ -75,8 +85,12 @@ pub struct CompanionRepository {
 pub struct CompanionStatus {
     pub branch: Option<String>,
     pub head: Option<String>,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
     pub changed: usize,
     pub conflicted: usize,
+    pub staged: usize,
+    pub unstaged: usize,
     pub files: Vec<CompanionFile>,
 }
 
@@ -85,6 +99,8 @@ pub struct CompanionStatus {
 pub struct CompanionFile {
     pub path: String,
     pub conflicted: bool,
+    pub staged: bool,
+    pub unstaged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +145,49 @@ pub struct CompanionApproval {
     pub title: String,
     pub target_branch: String,
     pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionReview {
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub state: PrQueryState,
+    pub decision: Option<PrReviewDecision>,
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionReviewSummary {
+    pub review: CompanionReview,
+    pub head: String,
+    pub file_count: usize,
+    pub files: Vec<CompanionReviewFile>,
+    pub comment_count: usize,
+    pub comments: Vec<CompanionReviewComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionReviewFile {
+    pub path: String,
+    pub kind: DiffFileStatus,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionReviewComment {
+    pub author: String,
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub thread: Option<String>,
+    pub resolved: Option<bool>,
+    pub created_at: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]

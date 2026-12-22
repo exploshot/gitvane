@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::companion::{CompanionCapability, CompanionDevice};
 
@@ -12,34 +10,36 @@ fn device_key(device: &str) -> RecordKey {
     RecordKey::new().text(device)
 }
 
-pub fn pair_companion_device(
-    store: &SqlStore,
-    device: &str,
-    name: &str,
-    paired_at_ms: i64,
-) -> Result<CompanionDevice> {
-    let key = device_key(device);
+pub fn pair_companion_device(store: &SqlStore, phone: &CompanionDevice) -> Result<CompanionDevice> {
+    let key = device_key(&phone.id);
     store.durable().commit_optimistic(|snapshot| {
         let version = snapshot.version(&COMPANION_DEVICES, &key)?;
-        let capabilities = match snapshot.get(&COMPANION_DEVICES, &key)? {
-            Some(held) => held.value.capabilities,
+        let mut paired = phone.clone();
+        match snapshot.get(&COMPANION_DEVICES, &key)? {
+            Some(held) => paired.capabilities = held.value.capabilities,
             None => {
                 let held = snapshot.scan_prefix(&COMPANION_DEVICES, &RecordKey::new())?.len();
                 if held >= MAX_COMPANION_DEVICES {
                     return Err(Error::Companion { reason: CompanionRejection::DeviceLimit });
                 }
-                BTreeSet::new()
             }
-        };
-        let paired = CompanionDevice {
-            id: device.to_owned(),
-            name: name.to_owned(),
-            paired_at_ms,
-            capabilities,
-        };
+        }
         let mut writes = WriteSet::new();
         writes.put_if(&COMPANION_DEVICES, &key, version, &paired)?;
         Ok((writes, paired))
+    })
+}
+
+pub fn record_companion_activity(store: &SqlStore, device: &str, at_ms: i64) -> Result<()> {
+    let key = device_key(device);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if let Some(held) = snapshot.get(&COMPANION_DEVICES, &key)? {
+            let mut active = held.value;
+            active.last_active_ms = Some(at_ms);
+            writes.put_if(&COMPANION_DEVICES, &key, held.version, &active)?;
+        }
+        Ok((writes, ()))
     })
 }
 

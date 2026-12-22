@@ -162,6 +162,10 @@ impl TeamDocumentRuntime {
         Ok((Arc::clone(&session.endpoint), session.host.hub().own()))
     }
 
+    pub(super) fn opened(&self) -> Option<Arc<TeamDocumentEndpoint>> {
+        self.session.get().map(|session| Arc::clone(&session.endpoint))
+    }
+
     async fn supervise_serve(&self, session: &Session) -> Option<TeamDocumentFailure> {
         let mut serving = session.serving.lock().await;
         if serving.task.as_ref().is_some_and(JoinHandle::is_finished)

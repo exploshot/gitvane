@@ -2,11 +2,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use iroh::Endpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::companion::{CompanionReply, CompanionRequest};
 use team_docs::DeviceId;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Mutex, Semaphore, mpsc};
 use tokio::task::JoinSet;
 
 use crate::team_document_iroh::HANDSHAKE_TIMEOUT;
@@ -16,7 +17,9 @@ pub const MAX_COMPANION_REQUEST_BYTES: usize = 4 * 1024;
 pub const MAX_COMPANION_REPLY_BYTES: usize = 512 * 1024;
 const FRAME_LENGTH_BYTES: usize = size_of::<u32>();
 const MAX_COMPANION_SESSIONS: usize = 8;
+const MAX_PAIRING_SESSIONS: usize = 2;
 const MAX_REQUESTS_PER_SESSION: u32 = 16;
+const SESSION_RECEIVE_WINDOW: u32 = 128 * 1024;
 const REPLY_QUEUE: usize = 16;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const ADMISSION_INTERVAL: Duration = Duration::from_secs(1);
@@ -37,6 +40,8 @@ pub enum CompanionAdmission {
 pub trait CompanionService: Send + Sync + 'static {
     fn admission(&self, device: &DeviceId) -> Result<CompanionAdmission>;
 
+    fn idle(&self) -> Result<bool>;
+
     fn answer(
         &self,
         device: DeviceId,
@@ -48,11 +53,37 @@ pub trait CompanionService: Send + Sync + 'static {
 pub(crate) struct CompanionGate {
     service: Arc<dyn CompanionService>,
     sessions: Semaphore,
+    pairings: Semaphore,
+    listening: Mutex<()>,
+    resting: Vec<Vec<u8>>,
 }
 
 impl CompanionGate {
-    pub(crate) fn new(service: Arc<dyn CompanionService>) -> Self {
-        Self { service, sessions: Semaphore::new(MAX_COMPANION_SESSIONS) }
+    pub(crate) fn new(service: Arc<dyn CompanionService>, resting: Vec<Vec<u8>>) -> Self {
+        Self {
+            service,
+            sessions: Semaphore::new(MAX_COMPANION_SESSIONS),
+            pairings: Semaphore::new(MAX_PAIRING_SESSIONS),
+            listening: Mutex::new(()),
+            resting,
+        }
+    }
+
+    pub(crate) async fn listen(&self, endpoint: &Endpoint) {
+        let _listening = self.listening.lock().await;
+        let mut alpns = self.resting.clone();
+        if !alpns.iter().any(|alpn| alpn == COMPANION_ALPN) {
+            alpns.push(COMPANION_ALPN.to_vec());
+        }
+        endpoint.set_alpns(alpns);
+    }
+
+    pub(crate) async fn rest(&self, endpoint: &Endpoint) -> Result<()> {
+        let _listening = self.listening.lock().await;
+        if self.service.idle()? {
+            endpoint.set_alpns(self.resting.clone());
+        }
+        Ok(())
     }
 
     pub(crate) async fn serve(&self, connection: Connection) {
@@ -68,19 +99,21 @@ impl CompanionGate {
     }
 
     async fn session(&self, connection: &Connection, device: DeviceId) -> Result<()> {
-        let admission = self.service.admission(&device)?;
-        if admission == CompanionAdmission::Refused {
-            return Err(rejected(CompanionRejection::NotPaired));
+        match self.service.admission(&device)? {
+            CompanionAdmission::Paired => {}
+            CompanionAdmission::Refused => return Err(rejected(CompanionRejection::NotPaired)),
+            CompanionAdmission::Pairing => {
+                let Ok(_pairing) = self.pairings.try_acquire() else {
+                    return refuse_busy(connection);
+                };
+                self.pair(connection, device).await?;
+            }
         }
         let Ok(_session) = self.sessions.try_acquire() else {
-            connection.close(VarInt::from_u32(CLOSE_BUSY), CLOSE_REASON_BUSY);
-            return Ok(());
+            return refuse_busy(connection);
         };
+        connection.set_receive_window(VarInt::from_u32(SESSION_RECEIVE_WINDOW));
         connection.set_max_concurrent_bi_streams(VarInt::from_u32(MAX_REQUESTS_PER_SESSION));
-        connection.set_max_concurrent_uni_streams(VarInt::from_u32(0));
-        if admission == CompanionAdmission::Pairing {
-            self.pair(connection, device).await?;
-        }
         let mut requests = JoinSet::new();
         let mut admitted = tokio::time::interval(ADMISSION_INTERVAL);
         loop {
@@ -108,7 +141,10 @@ impl CompanionGate {
             .await
             .map_err(|_| transport(&device, TransportCause::TimedOut))?
             .map_err(|_| transport(&device, TransportCause::Protocol))?;
-        answer(Arc::clone(&self.service), device, send, recv).await?;
+        tokio::select! {
+            answered = answer(Arc::clone(&self.service), device, send, recv) => answered?,
+            _ = connection.closed() => return Err(transport(&device, TransportCause::Protocol)),
+        }
         let paired = require_paired(self.service.as_ref(), &device);
         if paired.is_err() {
             tokio::select! {
@@ -118,6 +154,11 @@ impl CompanionGate {
         }
         paired
     }
+}
+
+fn refuse_busy(connection: &Connection) -> Result<()> {
+    connection.close(VarInt::from_u32(CLOSE_BUSY), CLOSE_REASON_BUSY);
+    Ok(())
 }
 
 fn require_paired(service: &dyn CompanionService, device: &DeviceId) -> Result<()> {

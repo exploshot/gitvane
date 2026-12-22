@@ -134,6 +134,10 @@ pub enum ManagedCommand {
     },
     RevokeConsent(String),
     PairCompanion,
+    SettleCompanion {
+        device: String,
+        confirmed: bool,
+    },
     AllowCompanion {
         device: String,
         capability: CompanionCapability,

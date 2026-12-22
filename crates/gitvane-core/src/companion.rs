@@ -1,30 +1,36 @@
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use providers::companion_iroh::{CompanionAdmission, CompanionService};
+use providers_remote::HostPaths;
 use qrcodegen::{QrCode, QrCodeEcc};
 use sha2::{Digest, Sha256};
 use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::companion::{
     CompanionApproval, CompanionCapability, CompanionDevice, CompanionFile, CompanionReply,
-    CompanionRepository, CompanionRequest, CompanionRun, CompanionRunStep, CompanionStatus,
+    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
+    CompanionReviewFile, CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus,
     CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, PairingLink,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
-use shared_types::text_safety::bounded_line;
-use shared_types::{RepositoryStatus, Worktree};
+use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
+use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use shared_types::text_safety::{bounded_line, bounded_passage};
+use shared_types::{BranchRef, RepositoryStatus, StatusEntry, WorkingTreeStatus, Worktree};
 use team_docs::{DeviceId, encode_hex};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard::summarize;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::flow_service::{self, FlowService};
 use workspace_runtime::jobs::JobLane;
@@ -33,6 +39,8 @@ use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
+use crate::pull_requests::map_store_pr_state_to_filter;
+use crate::repository_pull_requests::{RepositorySource, stored_repository};
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -40,26 +48,45 @@ const PAIRING_SECRET_BYTES: usize = 32;
 const PAIRING_LIFETIME: Duration = Duration::from_secs(120);
 const MAX_PAIRING_ADDRESSES: usize = 4;
 const MAX_STATUS_PATH_BYTES: usize = 64 * 1024;
+const MAX_REVIEWS: usize = 50;
+const MAX_REVIEW_FILES: usize = 300;
+const MAX_REVIEW_COMMENTS: usize = 200;
+const MAX_REVIEW_FILE_BYTES: usize = 64 * 1024;
+const MAX_REVIEW_COMMENT_BYTES: usize = 96 * 1024;
+const MAX_REVIEW_PATH_CHARACTERS: usize = 1024;
+const MAX_COMMENT_CHARACTERS: usize = 4000;
+const GIT_DIRECTORY: &str = ".git";
 const MAX_WORKTREES: usize = 100;
 const MAX_APPROVALS: usize = 50;
 const RUN_PAGE: u32 = 50;
 const STEP_PAGE: u32 = 100;
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+const ACTIVITY_INTERVAL_MS: i64 = 60_000;
 const ACTION_SETTLE: Duration = Duration::from_secs(5);
-const OFFER_LOCK_POISONED: &str = "companion pairing lock is poisoned";
 const SESSION_ENDED: &str = "companion session ended";
 
 pub type RunServicesSource = Arc<dyn Fn() -> Result<Arc<RunServices>> + Send + Sync>;
 
-struct PairingOffer {
-    link: PairingLink,
-    secret: [u8; 32],
-    expires: Instant,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingStage {
+    Scan(PairingLink),
+    Confirm(CompanionDevice),
 }
 
-impl PairingOffer {
+struct Pairing {
+    stage: PairingStage,
+    secret: [u8; 32],
+    expires: Instant,
+    confirm: Option<oneshot::Sender<BTreeSet<CompanionCapability>>>,
+}
+
+impl Pairing {
     fn open(&self) -> bool {
         Instant::now() < self.expires
+    }
+
+    fn waits_for(&self, device: &str) -> bool {
+        self.open() && matches!(&self.stage, PairingStage::Confirm(phone) if phone.id == device)
     }
 }
 
@@ -72,13 +99,12 @@ struct OpenRepository {
 pub struct CompanionHost {
     session: Arc<DashboardSession>,
     runs: RunServicesSource,
-    offer: Mutex<Option<PairingOffer>>,
-    paired: watch::Sender<()>,
+    pairing: watch::Sender<Option<Pairing>>,
 }
 
 impl CompanionHost {
     pub fn new(session: Arc<DashboardSession>, runs: RunServicesSource) -> Self {
-        Self { session, runs, offer: Mutex::new(None), paired: watch::Sender::new(()) }
+        Self { session, runs, pairing: watch::Sender::new(None) }
     }
 
     pub fn open_pairing(
@@ -105,61 +131,158 @@ impl CompanionHost {
             addresses,
             secret: secret.clone(),
         };
-        *self.offer()? = Some(PairingOffer {
-            link: link.clone(),
+        self.pairing.send_replace(Some(Pairing {
+            stage: PairingStage::Scan(link.clone()),
             secret: digest(secret.as_bytes()),
             expires: Instant::now() + PAIRING_LIFETIME,
-        });
+            confirm: None,
+        }));
         Ok(link)
     }
 
-    pub fn pairing(&self) -> Result<Option<PairingLink>> {
-        Ok(self.offer()?.as_ref().filter(|offer| offer.open()).map(|offer| offer.link.clone()))
+    pub fn pairing(&self) -> Option<PairingStage> {
+        self.pairing.borrow().as_ref().filter(|held| held.open()).map(|held| held.stage.clone())
     }
 
-    pub async fn pairing_settled(&self) -> Result<()> {
-        let mut paired = self.paired.subscribe();
-        let expires = self.offer()?.as_ref().map(|offer| offer.expires);
-        if let Some(expires) = expires {
+    pub async fn next_pairing(&self, seen: Option<&PairingStage>) -> Option<PairingStage> {
+        let mut changes = self.pairing.subscribe();
+        loop {
+            let held = changes
+                .borrow_and_update()
+                .as_ref()
+                .filter(|held| held.open())
+                .map(|held| (held.expires, held.stage.clone()));
+            let (expires, stage) = held?;
+            if Some(&stage) != seen {
+                return Some(stage);
+            }
             tokio::select! {
-                _ = paired.changed() => {}
-                () = tokio::time::sleep_until(expires) => {}
+                _ = changes.changed() => {}
+                () = tokio::time::sleep_until(expires) => return None,
             }
         }
-        Ok(())
     }
 
-    fn offer(&self) -> Result<MutexGuard<'_, Option<PairingOffer>>> {
-        self.offer.lock().map_err(|_| Error::Ipc { detail: OFFER_LOCK_POISONED.to_owned() })
+    pub async fn confirm_pairing(&self, device: &str) -> Result<CompanionDevice> {
+        let (phone, confirm) = self.take_waiting(device)?;
+        if confirm.is_closed() {
+            return Err(rejected(CompanionRejection::PairingRefused));
+        }
+        let store = self.session.store();
+        let paired =
+            run_blocking(COMPANION_OPERATION, move || store::pair_companion_device(&store, &phone))
+                .await?;
+        tracing::info!(device = %paired.fingerprint, "companion device paired");
+        if confirm.send(paired.capabilities.clone()).is_err() {
+            tracing::debug!(device = %paired.fingerprint, "companion left before it was confirmed");
+        }
+        Ok(paired)
     }
 
-    async fn pair(&self, device: DeviceId, secret: &str, name: &str) -> Result<CompanionReply> {
-        let name = bounded_line(name, MAX_COMPANION_TEXT_CHARACTERS);
+    pub fn decline_pairing(&self, device: &str) -> Result<()> {
+        self.take_waiting(device).map(drop)
+    }
+
+    fn take_waiting(
+        &self,
+        device: &str,
+    ) -> Result<(CompanionDevice, oneshot::Sender<BTreeSet<CompanionCapability>>)> {
+        let mut taken = None;
+        self.pairing.send_if_modified(|held| {
+            let waits = held.as_ref().is_some_and(|held| held.waits_for(device));
+            if waits {
+                taken = held.take();
+            }
+            waits
+        });
+        match taken {
+            Some(Pairing {
+                stage: PairingStage::Confirm(phone), confirm: Some(confirm), ..
+            }) => Ok((phone, confirm)),
+            _ => Err(rejected(CompanionRejection::PairingRefused)),
+        }
+    }
+
+    fn take_offer(
+        &self,
+        secret: [u8; 32],
+        phone: CompanionDevice,
+        confirm: oneshot::Sender<BTreeSet<CompanionCapability>>,
+    ) -> Option<(Instant, String)> {
+        let mut taken = None;
+        self.pairing.send_if_modified(|held| {
+            let Some(held) = held.as_mut().filter(|held| held.open() && held.secret == secret)
+            else {
+                return false;
+            };
+            let PairingStage::Scan(link) = &held.stage else {
+                return false;
+            };
+            taken = Some((held.expires, link.host.clone()));
+            held.stage = PairingStage::Confirm(phone);
+            held.confirm = Some(confirm);
+            true
+        });
+        taken
+    }
+
+    async fn pair(
+        &self,
+        device: DeviceId,
+        secret: &str,
+        name: &str,
+        replies: &mpsc::Sender<CompanionReply>,
+    ) -> Result<()> {
+        let name = text(name);
         if name.is_empty() {
             return Err(rejected(CompanionRejection::MalformedRequest));
         }
-        let secret = digest(secret.as_bytes());
-        let taken = self.offer()?.take_if(|offer| offer.open() && offer.secret == secret);
-        let offer = taken.ok_or_else(|| rejected(CompanionRejection::PairingRefused))?;
-        let store = self.session.store();
-        let paired = run_blocking(COMPANION_OPERATION, move || {
-            store::pair_companion_device(&store, &device.to_hex(), &name, now_ms()?)
-        })
-        .await?;
-        self.paired.send_replace(());
-        tracing::info!(device = %device.fingerprint(), "companion device paired");
-        Ok(CompanionReply::Paired { host: offer.link.host, capabilities: paired.capabilities })
+        let now = now_ms()?;
+        let phone = CompanionDevice {
+            id: device.to_hex(),
+            fingerprint: device.fingerprint(),
+            name,
+            paired_at_ms: now,
+            last_active_ms: Some(now),
+            capabilities: BTreeSet::new(),
+        };
+        let refused = || rejected(CompanionRejection::PairingRefused);
+        let (confirm, confirmed) = oneshot::channel();
+        let (expires, host) =
+            self.take_offer(digest(secret.as_bytes()), phone, confirm).ok_or_else(refused)?;
+        deliver(replies, CompanionReply::Waiting).await?;
+        let capabilities = tokio::time::timeout_at(expires, confirmed)
+            .await
+            .map_err(|_| refused())?
+            .map_err(|_| refused())?;
+        deliver(replies, CompanionReply::Paired { host, capabilities }).await
     }
 
-    fn require(&self, device: &DeviceId, capability: Option<CompanionCapability>) -> Result<()> {
+    fn require(
+        &self,
+        device: &DeviceId,
+        capability: Option<CompanionCapability>,
+    ) -> Result<CompanionDevice> {
         let paired = store::companion_device(&self.session.store(), &device.to_hex())?
             .ok_or_else(|| rejected(CompanionRejection::NotPaired))?;
         match capability {
             Some(capability) if !paired.capabilities.contains(&capability) => {
                 Err(rejected(CompanionRejection::CapabilityMissing))
             }
-            _ => Ok(()),
+            _ => Ok(paired),
         }
+    }
+
+    async fn record_activity(&self, phone: CompanionDevice) -> Result<()> {
+        let now = now_ms()?;
+        if phone.last_active_ms.is_some_and(|at| now.saturating_sub(at) < ACTIVITY_INTERVAL_MS) {
+            return Ok(());
+        }
+        let store = self.session.store();
+        run_blocking(COMPANION_OPERATION, move || {
+            store::record_companion_activity(&store, &phone.id, now)
+        })
+        .await
     }
 
     fn repositories(&self) -> Result<Vec<OpenRepository>> {
@@ -189,8 +312,11 @@ impl CompanionHost {
 
     async fn status(&self, repository: &str) -> Result<CompanionReply> {
         let path = self.repository(repository)?.path;
-        let status = self.session.read_status(path, JobLane::Interactive).await?;
-        Ok(CompanionReply::Status { status: status_summary(status) })
+        let (status, branches) = tokio::try_join!(
+            self.session.read_status(path.clone(), JobLane::Interactive),
+            self.session.read(path, ReadOperation::Branches {}),
+        )?;
+        Ok(CompanionReply::Status { status: status_summary(status, &branches.into_branches()?) })
     }
 
     async fn worktrees(&self, repository: &str) -> Result<CompanionReply> {
@@ -210,6 +336,63 @@ impl CompanionHost {
         let id = common.to_str().ok_or_else(|| rejected(CompanionRejection::RepositoryUnknown))?;
         let page = self.session.store().list_agent_runs(id.to_owned(), None, RUN_PAGE).await?;
         Ok(CompanionReply::Runs { runs: page.into_parts().0.iter().map(run_summary).collect() })
+    }
+
+    async fn review(
+        &self,
+        repository: &store::RecordId,
+        number: u64,
+    ) -> Result<Option<CompanionReview>> {
+        let stored =
+            i32::try_from(number).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
+        let record = self
+            .session
+            .store()
+            .find_pull_request_by_provider_repository_and_number(repository.clone(), stored)
+            .await?;
+        Ok(record.map(|record| CompanionReview {
+            number,
+            title: text(&record.title),
+            author: record.author.as_deref().map(text),
+            decision: record.shared_review_decision(),
+            state: map_store_pr_state_to_filter(record.state),
+            updated_at: record.provider_updated_at,
+        }))
+    }
+
+    async fn reviews(&self, repository: &str) -> Result<CompanionReply> {
+        let source = RepositorySource::from(self.repository(repository)?.path);
+        let store = self.session.store();
+        let mut reviews = Vec::new();
+        if let Some(stored) = stored_repository(&store, &source).await? {
+            let mut held = store.list_pull_request_snapshots(stored.id.as_str().to_owned()).await?;
+            held.sort_by_key(|snapshot| Reverse(snapshot.opened_at));
+            for snapshot in held.into_iter().take(MAX_REVIEWS) {
+                reviews.extend(self.review(&stored.id, snapshot.key.number).await?);
+            }
+        }
+        Ok(CompanionReply::Reviews { reviews })
+    }
+
+    async fn review_summary(&self, repository: &str, number: u64) -> Result<CompanionReply> {
+        let unknown = || rejected(CompanionRejection::ReviewUnknown);
+        let source = RepositorySource::from(self.repository(repository)?.path);
+        let store = self.session.store();
+        let stored = stored_repository(&store, &source).await?.ok_or_else(unknown)?;
+        let review = self.review(&stored.id, number).await?.ok_or_else(unknown)?;
+        let key = PullRequestSnapshotKey {
+            provider_repository_id: stored.id.as_str().to_owned(),
+            number,
+        };
+        let head =
+            store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(unknown)?.head_oid;
+        let files: Vec<ProviderChangedFile> =
+            store.read_pull_request_snapshot_bodies(key.clone()).await?;
+        let comments: Vec<ProviderReviewComment> =
+            store.read_pull_request_snapshot_bodies(key).await?;
+        Ok(CompanionReply::ReviewSummary {
+            summary: review_summary(review, head, &files, comments),
+        })
     }
 
     async fn approvals(&self) -> Result<CompanionReply> {
@@ -247,10 +430,15 @@ impl CompanionHost {
         run_id: AgentRunId,
         replies: &mpsc::Sender<CompanionReply>,
     ) -> Result<()> {
-        self.require_run(run_id).await?;
         let history = AgentHistoryService::new(self.session.store(), app_data_dir()?);
-        let (mut shown, mut after) = (None, None);
+        let services = (self.runs)()
+            .inspect_err(|error| {
+                tracing::warn!(code = error.code(), "live run output is unavailable");
+            })
+            .ok();
+        let (mut shown, mut after, mut attempt, mut read) = (None, None, None, 0);
         loop {
+            self.require_run(run_id).await?;
             let detail = history.detail(run_id, after, None, STEP_PAGE).await?;
             for step in &detail.steps {
                 after = Some(step.sequence);
@@ -261,17 +449,42 @@ impl CompanionHost {
                 let run = run_summary(&detail.run);
                 deliver(replies, CompanionReply::Run { run }).await?;
             }
+            if attempt.replace(detail.run.attempt) != Some(detail.run.attempt) {
+                read = 0;
+            }
+            if let Some(services) = &services
+                && let Some(live) = services.live_output(run_id, read).await?
+            {
+                read = live.end;
+                let text = self.without_host_paths(&detail.run, &live.text)?;
+                deliver(replies, CompanionReply::LiveOutput { text }).await?;
+            }
             if detail.next_step_sequence.is_some() {
                 continue;
             }
             if is_terminal(detail.run.state) {
                 return match history.run_output_text(run_id).await? {
-                    Some(text) => deliver(replies, CompanionReply::Output { text }).await,
+                    Some(text) => {
+                        let text = self.without_host_paths(&detail.run, &text)?;
+                        deliver(replies, CompanionReply::Output { text }).await
+                    }
                     None => Ok(()),
                 };
             }
             tokio::time::sleep(WATCH_INTERVAL).await;
         }
+    }
+
+    fn without_host_paths(&self, run: &AgentRun, text: &str) -> Result<String> {
+        let mut roots = Vec::new();
+        for repository in self.repositories()? {
+            if repository.common.file_name().is_some_and(|name| name == GIT_DIRECTORY) {
+                roots.extend(repository.common.parent().map(Path::to_path_buf));
+            }
+            roots.extend([repository.path, repository.common]);
+        }
+        let known = roots.iter().filter_map(|root| root.to_str());
+        Ok(HostPaths::for_roots(known.chain(run.worktree_path.as_deref()))?.redact(text))
     }
 
     async fn decide(&self, execution: String, revision: u64, approve: bool) -> Result<()> {
@@ -313,15 +526,15 @@ impl CompanionHost {
         replies: mpsc::Sender<CompanionReply>,
     ) -> Result<()> {
         if let CompanionRequest::Pair { secret, name } = &request {
-            let paired = self.pair(device, secret, name).await?;
-            return deliver(&replies, paired).await;
+            return self.pair(device, secret, name, &replies).await;
         }
         let action = match &request {
             CompanionRequest::Decide { .. } => Some(CompanionCapability::DecideApprovals),
             CompanionRequest::CancelRun { .. } => Some(CompanionCapability::CancelRuns),
             _ => None,
         };
-        self.require(&device, action)?;
+        let phone = self.require(&device, action)?;
+        self.record_activity(phone).await?;
         if let Some(action) = action {
             tracing::info!(device = %device.fingerprint(), ?action, "companion action requested");
         }
@@ -335,6 +548,10 @@ impl CompanionHost {
             CompanionRequest::Status { repository } => self.status(&repository).await?,
             CompanionRequest::Worktrees { repository } => self.worktrees(&repository).await?,
             CompanionRequest::Runs { repository } => self.runs(&repository).await?,
+            CompanionRequest::Reviews { repository } => self.reviews(&repository).await?,
+            CompanionRequest::ReviewSummary { repository, number } => {
+                self.review_summary(&repository, number).await?
+            }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::WatchRun { run_id } => return self.watch(run_id, &replies).await,
             CompanionRequest::Decide { execution, revision, approve } => {
@@ -355,10 +572,15 @@ impl CompanionService for CompanionHost {
         if store::companion_device(&self.session.store(), &device.to_hex())?.is_some() {
             return Ok(CompanionAdmission::Paired);
         }
-        Ok(match self.pairing()? {
-            Some(_) => CompanionAdmission::Pairing,
-            None => CompanionAdmission::Refused,
+        Ok(match self.pairing() {
+            Some(PairingStage::Scan(_)) => CompanionAdmission::Pairing,
+            Some(PairingStage::Confirm(_)) | None => CompanionAdmission::Refused,
         })
+    }
+
+    fn idle(&self) -> Result<bool> {
+        Ok(self.pairing().is_none()
+            && store::list_companion_devices(&self.session.store())?.is_empty())
     }
 
     fn answer(
@@ -454,24 +676,99 @@ fn repository_summary(repository: &OpenRepository) -> CompanionRepository {
     CompanionRepository { id: repository.id.clone(), name: file_name(&repository.path) }
 }
 
-fn status_summary(status: RepositoryStatus) -> CompanionStatus {
-    let changed = status.entries.len();
-    let conflicted = status.entries.iter().filter(|entry| entry.is_conflicted()).count();
+fn is_staged(entry: &StatusEntry) -> bool {
+    use WorkingTreeStatus::{Ignored, Unmodified, Untracked};
+    !entry.is_conflicted() && !matches!(entry.index_status, Unmodified | Ignored | Untracked)
+}
+
+fn is_unstaged(entry: &StatusEntry) -> bool {
+    use WorkingTreeStatus::{Ignored, Unmodified};
+    !entry.is_conflicted() && !matches!(entry.worktree_status, Unmodified | Ignored)
+}
+
+fn status_summary(status: RepositoryStatus, branches: &[BranchRef]) -> CompanionStatus {
+    let summary = summarize(&status, Some(branches), None);
+    let staged = status.entries.iter().filter(|entry| is_staged(entry)).count();
+    let unstaged = status.entries.iter().filter(|entry| is_unstaged(entry)).count();
     let mut remaining = MAX_STATUS_PATH_BYTES;
     let files = status
         .entries
         .into_iter()
-        .map_while(|entry| {
-            remaining = remaining.checked_sub(entry.path.len())?;
-            Some(CompanionFile { conflicted: entry.is_conflicted(), path: entry.path })
+        .map(|entry| CompanionFile {
+            conflicted: entry.is_conflicted(),
+            staged: is_staged(&entry),
+            unstaged: is_unstaged(&entry),
+            path: entry.path,
         })
+        .filter(|file| file.conflicted || file.staged || file.unstaged)
+        .take_while(|file| take_budget(&mut remaining, file.path.len()))
         .collect();
     CompanionStatus {
         branch: status.head.as_deref().map(text),
         head: status.head_sha,
-        changed,
-        conflicted,
+        ahead: summary.ahead,
+        behind: summary.behind,
+        changed: summary.dirty,
+        conflicted: summary.conflicts,
+        staged,
+        unstaged,
         files,
+    }
+}
+
+fn take_budget(remaining: &mut usize, wanted: usize) -> bool {
+    match remaining.checked_sub(wanted) {
+        Some(left) => {
+            *remaining = left;
+            true
+        }
+        None => false,
+    }
+}
+
+fn review_summary(
+    review: CompanionReview,
+    head: String,
+    files: &[ProviderChangedFile],
+    mut comments: Vec<ProviderReviewComment>,
+) -> CompanionReviewSummary {
+    let path = |path: &str| bounded_line(path, MAX_REVIEW_PATH_CHARACTERS);
+    let (mut file_bytes, mut comment_bytes) = (MAX_REVIEW_FILE_BYTES, MAX_REVIEW_COMMENT_BYTES);
+    comments.retain(|comment| !comment.body.trim().is_empty());
+    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    CompanionReviewSummary {
+        review,
+        head,
+        file_count: files.len(),
+        files: files
+            .iter()
+            .take(MAX_REVIEW_FILES)
+            .map(|file| CompanionReviewFile {
+                path: path(&file.path),
+                kind: file.kind,
+                additions: file.additions,
+                deletions: file.deletions,
+            })
+            .take_while(|file| take_budget(&mut file_bytes, file.path.len()))
+            .collect(),
+        comment_count: comments.len(),
+        comments: comments
+            .iter()
+            .take(MAX_REVIEW_COMMENTS)
+            .map(|comment| CompanionReviewComment {
+                author: text(&comment.author.login),
+                body: bounded_passage(&comment.body, MAX_COMMENT_CHARACTERS),
+                path: comment.path.as_deref().map(path),
+                line: comment.line,
+                thread: comment.thread_id.as_deref().map(text),
+                resolved: comment.resolved,
+                created_at: text(&comment.created_at),
+            })
+            .take_while(|comment| {
+                let path = comment.path.as_ref().map_or(0, String::len);
+                take_budget(&mut comment_bytes, comment.body.len() + path)
+            })
+            .collect(),
     }
 }
 

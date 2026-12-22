@@ -412,6 +412,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::CapabilityMissing } => "companion_capability_missing", Refused,
     Error::Companion { reason: CompanionRejection::MalformedRequest } => "companion_malformed_request", InvalidInput,
     Error::Companion { reason: CompanionRejection::RepositoryUnknown } => "companion_repository_unknown", NotFound,
+    Error::Companion { reason: CompanionRejection::ReviewUnknown } => "companion_review_unknown", NotFound,
     Error::Companion { reason: CompanionRejection::ApprovalSettled } => "companion_approval_settled", Conflict,
     Error::Companion { reason: CompanionRejection::NoAddress } => "companion_no_address", Unavailable,
     Error::Companion { reason: CompanionRejection::CodeUnavailable } => "companion_code_unavailable", Internal,

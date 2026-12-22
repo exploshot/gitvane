@@ -1,8 +1,8 @@
 use git_engine::{
     MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef, validated_team_document_identifier,
 };
-use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey};
+use iroh::endpoint::{Connection, Incoming, QuicTransportConfig, VarInt, presets::Minimal};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, Watcher};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
 use shared_types::MAX_TEAM_DOCUMENT_BYTES;
 use std::future::Future;
@@ -33,6 +33,8 @@ const STATUS_DECLINED: u8 = 1;
 const MAX_RESPONSE_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_BYTES;
 const MAX_PENDING_HANDSHAKES: usize = 64;
 const EXCHANGE_FAILURE_QUEUE: usize = 32;
+const UNADMITTED_BIDIRECTIONAL_STREAMS: u32 = 1;
+const RECEIVE_WINDOW_BYTES: u32 = 1024 * 1024;
 const ROUTE_ATTEMPTS: usize = 20;
 const ROUTE_POLL: Duration = Duration::from_millis(100);
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
@@ -72,6 +74,13 @@ pub struct PeerSyncOutcome {
     pub result: Result<Vec<SkippedTeamDocumentRef>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointStatus {
+    pub fingerprint: String,
+    pub relays: Vec<(String, bool)>,
+    pub addresses: Vec<SocketAddr>,
+}
+
 pub struct TeamDocumentEndpoint {
     endpoint: Endpoint,
     relay: Option<RelayUrl>,
@@ -92,7 +101,13 @@ impl TeamDocumentEndpoint {
             Some(url) => RelayMode::Custom(RelayMap::from(url.clone())),
             None => RelayMode::Disabled,
         };
+        let transport_config = QuicTransportConfig::builder()
+            .max_concurrent_bidi_streams(VarInt::from_u32(UNADMITTED_BIDIRECTIONAL_STREAMS))
+            .max_concurrent_uni_streams(VarInt::from_u32(0))
+            .receive_window(VarInt::from_u32(RECEIVE_WINDOW_BYTES))
+            .build();
         let endpoint = Endpoint::builder(Minimal)
+            .transport_config(transport_config)
             .secret_key(SecretKey::from_bytes(key.secret_bytes()))
             .alpns(vec![ALPN.to_vec(), PRESENCE_ALPN.to_vec()])
             .relay_mode(relay_mode)
@@ -109,24 +124,43 @@ impl TeamDocumentEndpoint {
         })
     }
 
-    pub fn accept_companions(&self, service: Arc<dyn CompanionService>) {
-        self.companion.get_or_init(|| CompanionGate::new(service));
-        self.endpoint.set_alpns(vec![
-            ALPN.to_vec(),
-            PRESENCE_ALPN.to_vec(),
-            COMPANION_ALPN.to_vec(),
-        ]);
+    pub async fn accept_companions(&self, service: Arc<dyn CompanionService>) {
+        let resting = vec![ALPN.to_vec(), PRESENCE_ALPN.to_vec()];
+        let gate = self.companion.get_or_init(|| CompanionGate::new(service, resting));
+        gate.listen(&self.endpoint).await;
+    }
+
+    pub async fn rest_companions(&self) -> Result<()> {
+        match self.companion.get() {
+            Some(gate) => gate.rest(&self.endpoint).await,
+            None => Ok(()),
+        }
     }
 
     pub async fn serve_companions(&self, service: Arc<dyn CompanionService>) -> Result<()> {
-        self.companion.get_or_init(|| CompanionGate::new(service));
-        self.endpoint.set_alpns(vec![COMPANION_ALPN.to_vec()]);
+        let resting = vec![COMPANION_ALPN.to_vec()];
+        let gate = self.companion.get_or_init(|| CompanionGate::new(service, resting));
+        gate.listen(&self.endpoint).await;
         self.accept_loop(|incoming, _, handshake| async move {
             let connected = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect(incoming)).await;
             drop(handshake);
             connected.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))?.map(Some)
         })
         .await
+    }
+
+    pub fn status(&self) -> EndpointStatus {
+        EndpointStatus {
+            fingerprint: DeviceId::from_bytes(*self.endpoint.id().as_bytes()).fingerprint(),
+            relays: self
+                .endpoint
+                .home_relay_status()
+                .get()
+                .iter()
+                .map(|relay| (relay.url().to_string(), relay.is_connected()))
+                .collect(),
+            addresses: self.endpoint.addr().ip_addrs().copied().collect(),
+        }
     }
 
     pub async fn companion_routes(&self) -> (Option<String>, Vec<SocketAddr>) {
@@ -291,11 +325,17 @@ impl TeamDocumentEndpoint {
             let exchange = handler(incoming, Arc::clone(&permits), handshake);
             let failures = failures.clone();
             let companion = Arc::clone(&self.companion);
+            let endpoint = self.endpoint.clone();
             tokio::spawn(async move {
                 match exchange.await {
                     Ok(None) => {}
                     Ok(Some(connection)) => match companion.get() {
-                        Some(gate) => gate.serve(connection).await,
+                        Some(gate) => {
+                            gate.serve(connection).await;
+                            if let Err(error) = gate.rest(&endpoint).await {
+                                tracing::warn!(code = error.code(), "companion listener failed");
+                            }
+                        }
                         None => refuse(&connection),
                     },
                     Err(error) => {

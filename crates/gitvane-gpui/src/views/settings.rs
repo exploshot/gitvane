@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::companion::PairingStage;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -600,7 +601,7 @@ impl SettingsView {
                         cx.emit(ProviderAccountsChanged);
                     }
                     if command == ManagedCommand::PairCompanion {
-                        view.await_companion_pairing(cx);
+                        view.follow_companion_pairing(cx);
                     }
                     if command.builds_layer() {
                         view.layers.form.clear();
@@ -626,32 +627,66 @@ impl SettingsView {
         .detach();
     }
 
-    fn await_companion_pairing(&mut self, cx: &mut Context<Self>) {
+    fn follow_companion_pairing(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let settled = backend.companion_pairing_settled().await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| match settled {
-                Ok(()) if view.managed_page() == Some(ManagedPage::Companion) => {
-                    view.load_managed(ManagedPage::Companion, cx)
+        let followed = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut seen = None;
+            loop {
+                let next = backend.next_companion_pairing(seen).await;
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                seen = view.update(cx, |view, cx| view.show_companion_pairing(next, cx));
+                if seen.is_none() {
+                    return;
                 }
-                Ok(()) => {}
-                Err(error) => report_to(
-                    &view.messages,
+            }
+        });
+        self.engine.follow_pairing(followed);
+    }
+
+    fn show_companion_pairing(
+        &mut self,
+        next: Result<Option<PairingStage>>,
+        cx: &mut Context<Self>,
+    ) -> Option<PairingStage> {
+        let shown = self.managed_page() == Some(ManagedPage::Companion);
+        if shown {
+            self.load_managed(ManagedPage::Companion, cx);
+        }
+        match next {
+            Ok(stage) => {
+                if let Some(PairingStage::Confirm(phone)) = &stage
+                    && !shown
+                {
+                    let phone = copy::companion_subject(&phone.name, &phone.fingerprint);
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Info,
+                            copy::COMPANION_CONFIRM_TITLE,
+                            Some(phone),
+                            None,
+                            cx,
+                        )
+                    });
+                }
+                stage
+            }
+            Err(error) => {
+                report_to(
+                    &self.messages,
                     copy::MANAGED_LOAD_GROUP,
                     MessageKind::SettingsFailed,
                     Some(copy::page_label(ManagedPage::Companion).to_owned()),
                     copy::MANAGED_LOAD_FAILED,
                     error.to_string(),
                     cx,
-                ),
-            });
-        })
-        .detach();
+                );
+                None
+            }
+        }
     }
 
     fn show_engine_outcome(&mut self, engine: EngineOutcome, cx: &mut Context<Self>) {

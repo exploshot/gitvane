@@ -98,7 +98,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                 expected_plan_fingerprint: None,
             };
             if !dry_run && !yes {
-                require_terminal()?;
+                require_terminal(CONFIRM_REQUIRED)?;
                 let mut preview = request.clone();
                 preview.dry_run = true;
                 let result =
@@ -121,7 +121,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
         }
         HistoryCommand::PurgeFinalize { purge_id, yes } => {
             if !yes {
-                require_terminal()?;
+                require_terminal(CONFIRM_REQUIRED)?;
                 confirm(&finalize_prompt(&purge_id))?;
             }
             let result = target
@@ -209,7 +209,7 @@ fn patterns(path: &Path) -> Result<Vec<SecretPattern>, Failure> {
 }
 
 fn confirm(summary: &str) -> Result<(), Failure> {
-    require_terminal()?;
+    require_terminal(CONFIRM_REQUIRED)?;
     let mut stderr = io::stderr().lock();
     stderr.write_all(summary.as_bytes()).map_err(prompt_error)?;
     stderr.write_all(CONFIRM_PROMPT.as_bytes()).map_err(prompt_error)?;
@@ -234,9 +234,9 @@ pub fn read_confirmation<R: BufRead>(reader: R) -> Result<(), Failure> {
     Ok(())
 }
 
-fn require_terminal() -> Result<(), Failure> {
+pub(crate) fn require_terminal(reason: &str) -> Result<(), Failure> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into());
+        return Err(Error::Validation { reason: reason.to_owned() }.into());
     }
     Ok(())
 }

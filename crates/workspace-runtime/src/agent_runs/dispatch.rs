@@ -393,6 +393,7 @@ impl RunServices {
                     ),
                     transport_cause,
                     stderr_tail,
+                    live: AsyncMutex::default(),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -423,6 +424,7 @@ impl RunServices {
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
                             },
                             OutputCapture {
+                                live: Some(&slot.live),
                                 stderr_tail: Some(slot.stderr_tail.as_ref()),
                                 diagnostic_signal: Some(&diagnostic_signal),
                             },

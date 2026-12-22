@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::companion::{allow_companion, revoke_companion};
+use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::gitvane_account::account_service;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
@@ -279,9 +279,12 @@ impl ManagedBackend {
         run_on(&self.handle, async move { companion?.resume().await })
     }
 
-    pub fn companion_pairing_settled(&self) -> RuntimeFuture<()> {
+    pub fn next_companion_pairing(
+        &self,
+        seen: Option<PairingStage>,
+    ) -> RuntimeFuture<Option<PairingStage>> {
         let companion = companion_runtime(self.companion.clone());
-        run_on(&self.handle, async move { companion?.pairing_settled().await })
+        run_on(&self.handle, async move { Ok(companion?.next_pairing(seen).await) })
     }
 
     pub fn with_cache(mut self, cache: Arc<StoreHandle>) -> Self {
@@ -671,8 +674,7 @@ impl ManagedBackend {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
                 }
                 ManagedPage::Companion => {
-                    let (pairing, devices) = companion_runtime(companion)?.readout().await?;
-                    companion_rows(pairing.as_ref(), &devices)
+                    companion_rows(&companion_runtime(companion)?.readout().await?)
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;
@@ -823,8 +825,11 @@ impl ManagedBackend {
                         .await
                         .map(|_| None)
                 }
+                ManagedCommand::SettleCompanion { device, confirmed } => {
+                    companion_runtime(companion)?.settle(&device, confirmed).await.map(|()| None)
+                }
                 ManagedCommand::RevokeCompanion(device) => {
-                    blocking(move || revoke_companion(&store, &device)).await.map(|()| None)
+                    companion_runtime(companion)?.revoke(device).await.map(|()| None)
                 }
                 ManagedCommand::Fetch(remote) => {
                     transport(engine, repository, CommandKind::Fetch, move |options| {

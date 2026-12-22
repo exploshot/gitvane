@@ -1,21 +1,35 @@
 use std::sync::Arc;
 
-use gitvane_core::companion::pairing_code;
+use gitvane_core::companion::{PairingStage, pairing_code};
+use providers::team_document_iroh::EndpointStatus;
 use shared_errors::Result;
-use shared_types::companion::{CompanionCapability, CompanionDevice, PairingLink};
+use shared_types::companion::{CompanionCapability, CompanionDevice};
 
 use super::managed::{action, row};
 use super::times::absolute_label;
-use super::{ManagedCommand, ManagedRow};
+use super::{ManagedAction, ManagedCommand, ManagedRow};
 use crate::copy;
 
 const PAIR_ROW_ID: &str = "companion-pair";
+const ENDPOINT_ROW_ID: &str = "companion-endpoint";
 const DEVICE_ROW_PREFIX: &str = "companion-device-";
 
+pub struct CompanionReadout {
+    pub pairing: Option<PairingStage>,
+    pub devices: Vec<CompanionDevice>,
+    pub endpoint: Option<EndpointStatus>,
+}
+
+fn fingerprint_line(fingerprint: &str) -> String {
+    copy::labelled(copy::COMPANION_FINGERPRINT, fingerprint)
+}
+
 fn device_row(device: &CompanionDevice) -> ManagedRow {
-    let paired = absolute_label(device.paired_at_ms)
-        .map(|label| copy::labelled(copy::COMPANION_PAIRED, label));
-    let lines = paired.into_iter().chain([copy::companion_rights(&device.capabilities)]);
+    let time = |label: &str, at: i64| absolute_label(at).map(|at| copy::labelled(label, at));
+    let lines = std::iter::once(fingerprint_line(&device.fingerprint))
+        .chain(time(copy::COMPANION_PAIRED, device.paired_at_ms))
+        .chain(device.last_active_ms.and_then(|at| time(copy::COMPANION_LAST_ACTIVE, at)))
+        .chain([copy::companion_rights(&device.capabilities)]);
     let mut actions = CompanionCapability::ALL
         .into_iter()
         .map(|capability| {
@@ -34,7 +48,7 @@ fn device_row(device: &CompanionDevice) -> ManagedRow {
         copy::ACTION_REVOKE,
         ManagedCommand::BeginRevokeCompanion {
             device: device.id.clone(),
-            name: device.name.clone(),
+            name: copy::companion_subject(&device.name, &device.fingerprint),
         },
     ));
     row(
@@ -45,18 +59,82 @@ fn device_row(device: &CompanionDevice) -> ManagedRow {
     )
 }
 
-pub fn companion_rows(
-    pairing: Option<&PairingLink>,
-    devices: &[CompanionDevice],
-) -> Result<Vec<ManagedRow>> {
-    let code = pairing.map(pairing_code).transpose()?.map(Arc::new);
-    let (title, hint, label) = match code {
-        Some(_) => {
-            (copy::COMPANION_SCAN_TITLE, copy::COMPANION_SCAN_HINT, copy::COMPANION_PAIR_AGAIN)
-        }
-        None => (copy::COMPANION_PAIR_TITLE, copy::COMPANION_PAIR_HINT, copy::COMPANION_PAIR),
+fn confirm_row(phone: &CompanionDevice) -> ManagedRow {
+    let settle = |label: &str, confirmed: bool| {
+        action(label, ManagedCommand::SettleCompanion { device: phone.id.clone(), confirmed })
     };
-    let pair = action(label, ManagedCommand::PairCompanion);
-    let first = ManagedRow { code, ..row(PAIR_ROW_ID, title, hint, vec![pair]) };
-    Ok(std::iter::once(first).chain(devices.iter().map(device_row)).collect())
+    let lines = [
+        phone.name.clone(),
+        fingerprint_line(&phone.fingerprint),
+        copy::COMPANION_CONFIRM_HINT.to_owned(),
+    ];
+    row(
+        PAIR_ROW_ID,
+        copy::COMPANION_CONFIRM_TITLE,
+        lines.join(copy::ENGINE_DETAIL_SEPARATOR),
+        vec![
+            ManagedAction { primary: true, ..settle(copy::COMPANION_CONFIRM, true) },
+            settle(copy::COMPANION_DECLINE, false),
+        ],
+    )
+}
+
+fn pairing_row(pairing: Option<&PairingStage>) -> Result<ManagedRow> {
+    let pair = |label: &str| vec![action(label, ManagedCommand::PairCompanion)];
+    Ok(match pairing {
+        Some(PairingStage::Confirm(phone)) => confirm_row(phone),
+        Some(PairingStage::Scan(link)) => ManagedRow {
+            code: Some(Arc::new(pairing_code(link)?)),
+            ..row(
+                PAIR_ROW_ID,
+                copy::COMPANION_SCAN_TITLE,
+                copy::COMPANION_SCAN_HINT,
+                pair(copy::COMPANION_PAIR_AGAIN),
+            )
+        },
+        None => row(
+            PAIR_ROW_ID,
+            copy::COMPANION_PAIR_TITLE,
+            copy::COMPANION_PAIR_HINT,
+            pair(copy::COMPANION_PAIR),
+        ),
+    })
+}
+
+fn endpoint_row(endpoint: Option<&EndpointStatus>) -> ManagedRow {
+    let Some(endpoint) = endpoint else {
+        return row(
+            ENDPOINT_ROW_ID,
+            copy::COMPANION_ENDPOINT_TITLE,
+            copy::COMPANION_ENDPOINT_OFF,
+            Vec::new(),
+        );
+    };
+    let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let relays = match endpoint.relays.as_slice() {
+        [] => copy::COMPANION_NO_RELAY.to_owned(),
+        relays => relays
+            .iter()
+            .map(|(url, connected)| copy::companion_relay(url, *connected))
+            .collect::<Vec<_>>()
+            .join(copy::COMPANION_LIST_SEPARATOR),
+    };
+    let lines = [
+        fingerprint_line(&endpoint.fingerprint),
+        copy::labelled(copy::COMPANION_ADDRESSES, addresses.join(copy::COMPANION_LIST_SEPARATOR)),
+        copy::labelled(copy::COMPANION_RELAY, relays),
+    ];
+    row(
+        ENDPOINT_ROW_ID,
+        copy::COMPANION_ENDPOINT_TITLE,
+        lines.join(copy::ENGINE_DETAIL_SEPARATOR),
+        Vec::new(),
+    )
+}
+
+pub fn companion_rows(readout: &CompanionReadout) -> Result<Vec<ManagedRow>> {
+    Ok(std::iter::once(pairing_row(readout.pairing.as_ref())?)
+        .chain(readout.devices.iter().map(device_row))
+        .chain([endpoint_row(readout.endpoint.as_ref())])
+        .collect())
 }

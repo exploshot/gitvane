@@ -1065,6 +1065,18 @@ impl RunServices {
         self.cancel(run_id, record.run.revision).await
     }
 
+    pub async fn live_output(
+        &self,
+        run_id: AgentRunId,
+        seen: u64,
+    ) -> Result<Option<LiveRunOutput>> {
+        let slot = self.outputs.lock().await.get(&run_id).cloned();
+        match slot {
+            Some(slot) => live_lines(run_id, &slot.live.lock().await, seen),
+            None => Ok(None),
+        }
+    }
+
     pub async fn cancel(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let run = Box::pin(self.control(run_id, revision, Control::Cancel)).await?;
         if matches!(run.state, RunState::Cancelled | RunState::Failed) {

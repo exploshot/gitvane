@@ -1,16 +1,21 @@
+use std::io;
 use std::sync::Arc;
 
 use clap::{Subcommand, ValueEnum};
-use gitvane_core::companion::{CompanionHost, allow_companion, pairing_code, revoke_companion};
+use gitvane_core::companion::{
+    CompanionHost, PairingStage, allow_companion, pairing_code, revoke_companion,
+};
 use gitvane_core::team_document_endpoint::{bind_team_endpoint, local_key_vault};
 use providers::companion_iroh::CompanionService;
+use providers::team_document_iroh::EndpointStatus;
 use shared_errors::Error;
 use shared_types::companion::{CompanionCapability, CompanionDevice, PairingLink};
+use tokio::sync::oneshot;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::team_identity::local_device;
 
 use crate::GlobalArgs;
-use crate::commands::review_local;
+use crate::commands::{history, review_local};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -26,8 +31,14 @@ const DENY_ABOUT: &str = "Stop allowing a paired phone one kind of action";
 const REVOKE_ABOUT: &str = "Revoke a paired phone and disconnect it";
 const SERVE_ABOUT: &str = "Serve this repository to paired phones until interrupted";
 const DEVICE_HELP: &str = "Phone identity as 64 hex characters";
-const PAIR_HELP: &str = "Print a pairing code that one new phone may use";
+const PAIR_HELP: &str = "Print a pairing code for one new phone and ask before it is paired";
 const SERVING: &str = "serving paired phones as ";
+const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
+const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
+const PAIR_CONFIRM: &str = "y";
+const PAIR_CONFIRMED: &str = "phone paired";
+const PAIR_DECLINED: &str = "phone rejected";
+const PAIR_ENDED: &str = "the pairing code expired or the phone left";
 const QUIET_MODULES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -116,10 +127,63 @@ fn device_line(device: &CompanionDevice) -> String {
             CompanionCapability::CancelRuns => " cancel-runs",
         })
         .collect::<String>();
-    format!("{} {} read{allowed}\n", device.id, device.name)
+    let active = device.last_active_ms.map_or_else(String::new, |at| format!(" active={at}"));
+    format!("{} {} {} read{allowed}{active}\n", device.id, device.fingerprint, device.name)
+}
+
+fn endpoint_lines(endpoint: &EndpointStatus) -> String {
+    let addresses = endpoint.addresses.iter().map(|address| format!("address {address}\n"));
+    let relays = endpoint.relays.iter().map(|(url, connected)| {
+        format!("relay {url} {}\n", if *connected { "connected" } else { "disconnected" })
+    });
+    std::iter::once(format!("{SERVING}{}\n", endpoint.fingerprint))
+        .chain(addresses)
+        .chain(relays)
+        .collect()
+}
+
+async fn read_answer() -> Result<String, Error> {
+    let (answered, answer) = oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = io::stdin().read_line(&mut line).map(|_| line);
+        if answered.send(read).is_err() {
+            tracing::debug!("the pairing prompt ended before it was answered");
+        }
+    });
+    let failed = |detail: String| Error::Ipc { detail };
+    answer
+        .await
+        .map_err(|error| failed(error.to_string()))?
+        .map_err(|error| failed(error.to_string()))
+}
+
+async fn confirm_phone(host: &CompanionHost) -> Result<&'static str, Error> {
+    let mut stage = host.pairing();
+    while let Some(PairingStage::Scan(_)) = &stage {
+        stage = host.next_pairing(stage.as_ref()).await;
+    }
+    let Some(PairingStage::Confirm(phone)) = stage else {
+        return Ok(PAIR_ENDED);
+    };
+    eprint!("{}\nfingerprint {}\n{PAIR_PROMPT}", phone.name, phone.fingerprint);
+    let asked = PairingStage::Confirm(phone.clone());
+    let answer = tokio::select! {
+        answer = read_answer() => answer?,
+        _ = host.next_pairing(Some(&asked)) => return Ok(PAIR_ENDED),
+    };
+    if answer.trim().eq_ignore_ascii_case(PAIR_CONFIRM) {
+        host.confirm_pairing(&phone.id).await?;
+        return Ok(PAIR_CONFIRMED);
+    }
+    host.decline_pairing(&phone.id)?;
+    Ok(PAIR_DECLINED)
 }
 
 async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
+    if pair {
+        history::require_terminal(PAIR_NEEDS_TERMINAL)?;
+    }
     let store = Arc::new(local_store()?);
     let services = review_local::services(local, Arc::clone(&store), None);
     let session = DashboardSession::open_admitted(store, local.scope(), local.mutation_gate())?;
@@ -132,10 +196,20 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
             let link = host.open_pairing(&key.device_id(), relay, addresses)?;
             eprintln!("{}", pairing_text(&link)?);
         }
-        eprintln!("{SERVING}{}", endpoint.id());
+        eprint!("{}", endpoint_lines(&endpoint.status()));
         let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&host);
+        let asked = async {
+            if pair {
+                match confirm_phone(&host).await {
+                    Ok(outcome) => eprintln!("{outcome}"),
+                    Err(error) => eprintln!("{error}"),
+                }
+            }
+            std::future::pending::<Result<(), Error>>().await
+        };
         tokio::select! {
             served = endpoint.serve_companions(service) => served,
+            asked = asked => asked,
             interrupt = tokio::signal::ctrl_c() => {
                 interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })
             }

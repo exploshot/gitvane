@@ -19,11 +19,11 @@ use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
 use crate::model::{
-    ContextAction, ContextItem, ContextMenu, ContextTarget, HighlightStep, ManagementConfirmation,
-    Picker,
+    ConsequenceView, ContextAction, ContextItem, ContextMenu, ContextTarget, HighlightStep,
+    ManagementConfirmation, Picker,
 };
 use crate::molecules::{FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row};
-use crate::organisms::{discard_confirmation, modal_frame};
+use crate::organisms::{consequence_confirmation, modal_frame};
 use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
 use crate::theme;
 use gpui_base::v_flex;
@@ -251,18 +251,17 @@ pub fn reword_modal(
 
 pub fn confirmation_modal(
     text: &ManagementConfirmation,
+    consequence: &ConsequenceView,
     focus: &FocusHandle,
     on_action: &ContextHandler,
 ) -> AnyElement {
     let confirm = Rc::clone(on_action);
     let cancel = Rc::clone(on_action);
     let escape = Rc::clone(on_action);
-    let panel = discard_confirmation(
+    let panel = consequence_confirmation(
         CONTEXT_CONFIRMATION,
-        text.title,
-        &text.subject,
-        text.warning,
-        text.confirm,
+        text,
+        consequence,
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );

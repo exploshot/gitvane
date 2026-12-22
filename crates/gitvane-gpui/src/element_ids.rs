@@ -658,6 +658,7 @@ pub const STASH_SHOW_BASE_ID: &str = "stash-page-show-base";
 pub const HISTORY_ACTIONS_ID: &str = "history-actions";
 pub const HISTORY_COMPARE_ID: &str = "history-compare";
 pub const HISTORY_COMPARE_FORM_MENU_ID: &str = "history-compare-form-menu";
+pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
 pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";
 pub const COMPARE_NEW_INPUT_ID: &str = "compare-new-input";
 pub const COMPARE_PATH_INPUT_ID: &str = "compare-path-input";

@@ -1,12 +1,13 @@
 use shared_types::{
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutRequest,
-    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, HistoryEdit,
-    PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
-    TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
+    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, DestructiveOperation,
+    HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest,
+    StashEntry, TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::agent_task_draft::TaskBase;
+use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::management::{
     ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
     drop_stash_plan, pop_stash_plan,
@@ -1549,6 +1550,7 @@ struct Prompt {
 struct Open {
     target: ContextTarget,
     confirm: Option<Confirmation>,
+    consequence: Option<ConsequenceRead>,
     choosing_mainline: bool,
     choosing_reset: bool,
     prompt: Option<Prompt>,
@@ -1652,6 +1654,7 @@ impl ContextMenu {
         self.open = Some(Open {
             target,
             confirm: None,
+            consequence: None,
             choosing_mainline: false,
             choosing_reset: false,
             prompt: None,
@@ -1706,6 +1709,44 @@ impl ContextMenu {
             confirm: copy::CONFIRM_ACTION,
             subject,
         })
+    }
+
+    pub fn preview_request(
+        &mut self,
+        head: Option<&BranchRef>,
+    ) -> Option<(u64, DestructiveOperation)> {
+        let open = self.open.as_mut()?;
+        let confirm = open.confirm?;
+        let operation = match confirm.command {
+            C::ResetHard => DestructiveOperation::ResetHard {
+                branch_name: head?.name.clone(),
+                target_oid: tip_oid(&open.target)?.to_owned(),
+            },
+            C::DropCommit => {
+                DestructiveOperation::DropCommit { commit_oid: tip(&open.target)?.sha.to_owned() }
+            }
+            C::Revert => DestructiveOperation::RevertCommit {
+                commit_oid: tip(&open.target)?.sha.to_owned(),
+                mainline_parent_index: confirm.mainline,
+            },
+            _ => return None,
+        };
+        open.consequence = Some(ConsequenceRead::Pending);
+        Some((self.generation, operation))
+    }
+
+    pub fn set_consequence(&mut self, generation: u64, read: ConsequenceRead) {
+        let current = self.generation;
+        if let Some(open) = self.open.as_mut().filter(|_| generation == current) {
+            open.consequence = Some(read);
+        }
+    }
+
+    pub fn consequence_view(&self) -> ConsequenceView {
+        match self.open.as_ref().and_then(|open| open.consequence.as_ref()) {
+            Some(read) => ConsequenceView::of(read),
+            None => ConsequenceView::none(),
+        }
     }
 
     pub fn picker(&self) -> Option<Picker<'_>> {

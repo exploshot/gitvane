@@ -2618,15 +2618,19 @@ impl RepositoryRuntime {
         run_started_on(&self.handle, async move {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
-            let branches = read_retried(
-                &session,
-                &path,
-                ReadOperation::BranchRefs {},
-                ReadResult::into_branches,
-            )
-            .await?;
-            clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
-            let (remotes, stashes, progress) = tokio::join!(
+            let branches = async {
+                let branches = read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::BranchRefs {},
+                    ReadResult::into_branches,
+                )
+                .await;
+                clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
+                branches
+            };
+            let (branches, remotes, stashes, progress) = tokio::join!(
+                branches,
                 read_retried(
                     &session,
                     &path,
@@ -2647,6 +2651,7 @@ impl RepositoryRuntime {
                 ),
             );
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
+            let branches = branches?;
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;
@@ -2686,19 +2691,9 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load_listings(
-        &self,
-        path: PathBuf,
-        known_worktrees: Option<Listing<Vec<Worktree>>>,
-    ) -> ReadFuture<DeferredListings> {
+    pub fn load_listings(&self, path: PathBuf) -> ReadFuture<DeferredListings> {
         let session = Arc::clone(&self.session);
         run_started_on(&self.handle, async move {
-            let worktrees = async {
-                match known_worktrees {
-                    Some(known) => known,
-                    None => read_worktree_listing(&session, &path).await,
-                }
-            };
             let (tags, worktrees, submodules) = tokio::join!(
                 in_background_lane(read_listing(
                     &session,
@@ -2706,7 +2701,7 @@ impl RepositoryRuntime {
                     ReadOperation::Tags {},
                     ReadResult::into_tags
                 )),
-                worktrees,
+                read_worktree_listing(&session, &path),
                 in_background_lane(read_listing(
                     &session,
                     &path,
@@ -3228,18 +3223,14 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
-    pub fn graph_page_with_baseline(
+    pub fn graph_page(
         &self,
         path: PathBuf,
         request: PageRequest,
         clock: Option<StartupClock>,
-    ) -> RuntimeFuture<(GraphPage, Option<Listing<Vec<Worktree>>>)> {
+    ) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let baseline = match request.cursor {
-                None => Some(read_worktree_listing(&session, &path).await),
-                Some(_) => None,
-            };
             let read = |operation: ReadOperation| {
                 let name = operation.command_name();
                 let loading = session.load(path.clone(), operation);
@@ -3262,7 +3253,7 @@ impl RepositoryRuntime {
             if let Some(clock) = clock {
                 clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
             }
-            Ok((page, baseline))
+            Ok(page)
         })
     }
 

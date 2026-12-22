@@ -298,19 +298,17 @@ impl Fixture {
 
     fn first_page(&self) -> shared_errors::Result<GraphPage> {
         let (_dashboard, runtime, canonical) = self.open(self.root.path());
-        self.tokio
-            .block_on(runtime.graph_page_with_baseline(
-                canonical,
-                PageRequest {
-                    generation: 0,
-                    cursor: None,
-                    limit: 500,
-                    pinned_sha: None,
-                    seed_filter: None,
-                },
-                None,
-            ))
-            .map(|(page, _)| page)
+        self.tokio.block_on(runtime.graph_page(
+            canonical,
+            PageRequest {
+                generation: 0,
+                cursor: None,
+                limit: 500,
+                pinned_sha: None,
+                seed_filter: None,
+            },
+            None,
+        ))
     }
 }
 

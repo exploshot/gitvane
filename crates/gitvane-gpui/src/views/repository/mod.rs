@@ -334,6 +334,8 @@ pub struct RepositoryView {
     open_deferred: bool,
     head_follow: Option<String>,
     history_worktrees: Listing<Vec<Worktree>>,
+    reload_everything: bool,
+    working_unread: bool,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     divergence_requested: Vec<DivergenceKey<String>>,
@@ -550,6 +552,8 @@ impl RepositoryView {
             open_deferred: true,
             head_follow: None,
             history_worktrees: Listing::Pending,
+            reload_everything: false,
+            working_unread: false,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
@@ -759,6 +763,8 @@ impl RepositoryView {
         if !self.open_deferred && matches!(self.state, RepositoryState::Ready(_)) {
             self.refresh_working(cx);
         }
+        self.reload_everything = true;
+        self.working_unread = false;
         self.start_reload(cx);
     }
 
@@ -835,7 +841,12 @@ impl RepositoryView {
                 let opening = !matches!(self.state, RepositoryState::Ready(_));
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                let everything = std::mem::take(&mut self.reload_everything) || opening;
+                let unread = self.working_unread;
+                self.working_unread &= self.pending.contains(&LoadKind::Repository);
+                let mut head_moved = false;
                 if let RepositoryState::Ready(previous) = &self.state {
+                    head_moved = data.moves_head(previous);
                     data.keep_listings(previous);
                     data.adopt_divergence(&previous.branches, &previous.uncounted);
                 }
@@ -850,10 +861,17 @@ impl RepositoryView {
                     self.load_stacks(wanted, cx);
                 }
                 if !self.open_deferred {
-                    if opening {
+                    if opening || (unread && head_moved) {
                         self.refresh_working(cx);
                     }
-                    self.load_deferred_open(cx);
+                    if everything {
+                        self.load_deferred_open(cx);
+                    } else if head_moved {
+                        self.load_commit_prefix(cx);
+                    }
+                    if everything || head_moved {
+                        self.load_subtrees(cx);
+                    }
                     self.load_listings(cx);
                 }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
@@ -924,13 +942,8 @@ impl RepositoryView {
         };
         self.sync_graph_worktrees();
         self.sync_operation_job(cx);
-        if matches!(self.state, RepositoryState::Ready(_)) {
-            if !self.open_deferred {
-                self.load_subtrees(cx);
-            }
-            if !self.graph.in_flight() {
-                self.finish_first_page(cx);
-            }
+        if matches!(self.state, RepositoryState::Ready(_)) && !self.graph.in_flight() {
+            self.finish_first_page(cx);
         }
         if !self.open_deferred {
             self.load_divergence(cx);
@@ -975,18 +988,10 @@ impl RepositoryView {
     }
 
     fn load_listings(&mut self, cx: &mut Context<Self>) {
-        self.load_listings_known(None, cx);
-    }
-
-    fn load_listings_known(
-        &mut self,
-        known_worktrees: Option<Listing<Vec<Worktree>>>,
-        cx: &mut Context<Self>,
-    ) {
         if self.coalesced(LoadKind::Listings) {
             return;
         }
-        let loading = self.runtime.load_listings(self.path.clone(), known_worktrees);
+        let loading = self.runtime.load_listings(self.path.clone());
         self.spawn_single_flight(
             LoadKind::Listings,
             copy::JOB_LOADING_LISTINGS,
@@ -1041,11 +1046,13 @@ impl RepositoryView {
         if !submodules.superseded() {
             data.submodules = submodules;
         }
-        let replaced = !worktrees.superseded() && data.replace_worktrees(worktrees);
-        let outdated = data.worktrees.heads_differ_from(&self.history_worktrees);
-        let moved = replaced || outdated;
-        if moved {
-            self.history_worktrees = data.worktrees.clone();
+        let mut moved = false;
+        if !worktrees.superseded() {
+            moved = history_misses_heads(&self.graph, &self.history_worktrees, &worktrees);
+            if worktrees.listed().is_some() {
+                self.history_worktrees = worktrees.clone();
+            }
+            data.worktrees = worktrees;
         }
         let (tags, worktrees, submodules) =
             (data.tags.clone(), data.worktrees.clone(), data.submodules.clone());
@@ -1094,9 +1101,7 @@ impl RepositoryView {
                 self.refresh_working(cx);
             }
             self.load_deferred_open(cx);
-            let baseline =
-                self.history_worktrees.listed().is_some().then(|| self.history_worktrees.clone());
-            self.load_listings_known(baseline, cx);
+            self.load_listings(cx);
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
@@ -1174,8 +1179,7 @@ impl RepositoryView {
         self.open_probe.page_dispatched();
         let first_page_clock = self.open_probe.first_page_clock();
         let generation = request.generation;
-        let loading =
-            self.runtime.graph_page_with_baseline(self.path.clone(), request, first_page_clock);
+        let loading = self.runtime.graph_page(self.path.clone(), request, first_page_clock);
         self.history_job_id(cx);
         let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
@@ -1187,36 +1191,12 @@ impl RepositoryView {
             }
             match this.upgrade() {
                 Some(view) => {
-                    view.update(cx, |view, cx| {
-                        let page = outcome.map(|(page, baseline)| {
-                            if let Some(baseline) = baseline {
-                                view.adopt_history_baseline(generation, baseline, cx);
-                            }
-                            page
-                        });
-                        view.apply_page(generation, page, cx)
-                    });
+                    view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
                 }
                 None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }
         })
         .detach();
-    }
-
-    fn adopt_history_baseline(
-        &mut self,
-        generation: u64,
-        baseline: Listing<Vec<Worktree>>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.graph.admits(generation) {
-            return;
-        }
-        if baseline.listed().is_some() {
-            self.history_worktrees = baseline;
-        } else if let Some(error) = baseline.failure().filter(|error| !is_superseded(error)) {
-            self.report_operation_error(copy::WORKTREES_LOAD_FAILED, error, cx);
-        }
     }
 
     fn drop_retired_rows(&mut self, cx: &mut Context<Self>) {
@@ -1640,13 +1620,18 @@ impl RepositoryView {
             ),
             _ => (true, false),
         };
-        if stale {
+        if stale && impact.every_checkout {
             self.reload(cx);
+        } else if stale {
+            if !impact.current {
+                self.working_unread = true;
+            } else if !self.open_deferred && matches!(self.state, RepositoryState::Ready(_)) {
+                self.refresh_current(cx);
+            }
+            self.start_reload(cx);
         } else {
-            if impact.current && self.inspected.is_some() {
-                self.load_working(WorkingTarget::Current, cx);
-            } else if impact.current {
-                self.refresh_working(cx);
+            if impact.current {
+                self.refresh_current(cx);
             }
             if impact.current && submodules {
                 self.load_listings(cx);
@@ -1655,6 +1640,14 @@ impl RepositoryView {
         }
         if impact.touches_checkout() {
             cx.emit(RepositoryEvent::WorkingTreeChanged);
+        }
+    }
+
+    fn refresh_current(&mut self, cx: &mut Context<Self>) {
+        if self.inspected.is_some() {
+            self.load_working(WorkingTarget::Current, cx);
+        } else {
+            self.refresh_working(cx);
         }
     }
 
@@ -6089,6 +6082,24 @@ fn finish_orphaned_history_job(
     };
     if let Err(error) = jobs.update(cx, |jobs, cx| jobs.discard(job, cx)) {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
+}
+
+fn history_misses_heads(
+    graph: &GraphModel,
+    built_from: &Listing<Vec<Worktree>>,
+    listed: &Listing<Vec<Worktree>>,
+) -> bool {
+    let Some(heads) = listed.detached_heads() else {
+        return false;
+    };
+    match built_from.detached_heads() {
+        Some(built_from) => heads != built_from,
+        None => {
+            !graph.is_empty()
+                && graph.seed_filter().is_none()
+                && heads.iter().any(|head| graph.index_of(head).is_none())
+        }
     }
 }
 

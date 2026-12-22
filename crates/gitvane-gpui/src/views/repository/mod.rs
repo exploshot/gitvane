@@ -253,6 +253,7 @@ struct HistoryScopes {
     sidebar: Option<Entity<HistorySidebar>>,
     detail: Option<Entity<HistoryDetail>>,
     working: Entity<ScopedView<RepositoryView>>,
+    diff: Entity<ScopedView<RepositoryView>>,
     issues: Entity<ScopedView<RepositoryView>>,
     pull_requests: Entity<ScopedView<RepositoryView>>,
     pull_request_detail: Entity<ScopedView<RepositoryView>>,
@@ -270,6 +271,7 @@ impl HistoryScopes {
             sidebar: None,
             detail: None,
             working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
+            diff: ScopedView::new(parent, messages, RepositoryView::diff_scope, cx),
             issues: ScopedView::probed(
                 parent,
                 messages,
@@ -417,6 +419,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     flights: BTreeMap<LoadKind, (u64, Task<()>)>,
+    background_loads: BTreeMap<u64, Task<()>>,
     pending: BTreeSet<LoadKind>,
     watch_settled: bool,
     worktree_queue: VecDeque<String>,
@@ -638,6 +641,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             flights: BTreeMap::new(),
+            background_loads: BTreeMap::new(),
             pending: BTreeSet::new(),
             watch_settled: remote,
             worktree_queue: VecDeque::new(),
@@ -1111,11 +1115,14 @@ impl RepositoryView {
             self.reorder_due = true;
             if self.watch_settled {
                 self.refresh_working(cx);
+                let baseline = self
+                    .history_worktrees
+                    .listed()
+                    .is_some()
+                    .then(|| self.history_worktrees.clone());
+                self.load_listings_known(baseline, cx);
             }
             self.load_deferred_open(cx);
-            let baseline =
-                self.history_worktrees.listed().is_some().then(|| self.history_worktrees.clone());
-            self.load_listings_known(baseline, cx);
             self.load_divergence(cx);
             self.load_subtrees(cx);
             self.load_recoverable(cx);
@@ -4559,7 +4566,7 @@ impl RepositoryView {
             Rc::new(move |index: usize, entered: bool, cx: &mut App| {
                 entity.update(cx, |view, cx| {
                     if view.shown_mut().set_hover(index, entered) {
-                        cx.notify();
+                        view.history_scopes.working.update(cx, |_, working| working.notify());
                     }
                 });
             })
@@ -5792,18 +5799,16 @@ impl RepositoryView {
             .min_h_0()
             .children(code_panel)
             .children(compare_panel)
-            .child(self.history_scopes.rows.clone());
+            .child(
+                self.history_scopes
+                    .rows
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+            );
         let bar = self.centre_bar(find_panel, cx);
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        let expanded = self.diff_pane.is_expanded();
-        let dock = if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
-            DiffDock::Closed
-        } else if expanded {
-            DiffDock::Focused
-        } else {
-            DiffDock::Docked(self.diff_height)
-        };
+        let dock = self.diff_dock();
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let sidebar = self
@@ -6002,7 +6007,27 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        Some(rows.into_any_element())
+        Some(rows.size_full().into_any_element())
+    }
+
+    fn diff_dock(&self) -> DiffDock {
+        let expanded = self.diff_pane.is_expanded();
+        if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
+            DiffDock::Closed
+        } else if expanded {
+            DiffDock::Focused
+        } else {
+            DiffDock::Docked(self.diff_height)
+        }
+    }
+
+    fn diff_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let surface = self.diff_surface(cx);
+        let surface = match self.diff_dock() {
+            DiffDock::Docked(height) => surface.flex_initial().min_h_0().h(px(height)),
+            DiffDock::Closed | DiffDock::Focused => surface,
+        };
+        Some(surface.into_any_element())
     }
 
     fn page_history(&mut self, cx: &mut Context<Self>) {
@@ -6153,16 +6178,11 @@ impl RepositoryView {
             .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
             .flex_1();
         match dock {
-            DiffDock::Focused => column.child(self.diff_surface(cx)),
+            DiffDock::Focused => column.child(self.history_scopes.diff.clone()),
             DiffDock::Closed => column.child(bar).child(body),
-            DiffDock::Docked(height) => {
-                let diff = self.diff_surface(cx);
+            DiffDock::Docked(_) => {
                 let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
-                column
-                    .child(bar)
-                    .child(body)
-                    .child(handle)
-                    .child(diff.flex_initial().min_h_0().h(px(height)))
+                column.child(bar).child(body).child(handle).child(self.history_scopes.diff.clone())
             }
         }
     }

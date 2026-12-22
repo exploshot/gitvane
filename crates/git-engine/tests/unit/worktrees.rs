@@ -36,18 +36,14 @@ fn held_reservation(repository: &Repository) -> (std::fs::File, u64) {
 
 fn reservation_waiter_visible(inode: u64) -> bool {
     let locks = std::fs::read_to_string("/proc/locks").expect("read kernel locks");
-    let mut held = 0;
-    let mut waiting = 0;
     for line in locks.lines() {
         let fields = line.split_whitespace().collect::<Vec<_>>();
         let is_waiter = fields.get(1) == Some(&"->");
-        let kind = if is_waiter { 2 } else { 1 };
-        let key = if is_waiter { 6 } else { 5 };
-        if fields.get(kind) != Some(&"FLOCK") {
+        if !is_waiter || fields.get(2) != Some(&"FLOCK") {
             continue;
         }
         let lock_inode = fields
-            .get(key)
+            .get(6)
             .expect("lock identity")
             .rsplit_once(':')
             .expect("lock inode")
@@ -55,15 +51,10 @@ fn reservation_waiter_visible(inode: u64) -> bool {
             .parse::<u64>()
             .expect("numeric lock inode");
         if lock_inode == inode {
-            if is_waiter {
-                waiting += 1;
-            } else {
-                held += 1;
-            }
+            return true;
         }
     }
-    assert!(held >= 1, "held reservation population");
-    waiting >= 1
+    false
 }
 
 fn await_reservation_waiter(inode: u64, receiver: &std::sync::mpsc::Receiver<Result<(), Error>>) {

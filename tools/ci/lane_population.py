@@ -105,12 +105,10 @@ SERIAL_BUDGET_TESTS = {
         'lease_gate::idle_runtime_admission_does_not_block_a_second_runtime_mutation',
     ),
     'agents/agents_integration': (
-        'linux_backend::child_exit_wait_keeps_deadline_and_can_be_retried',
         'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
         'session::native_handshake_reader_rejects_silent_guest_within_deadline',
         'session::native_task_close_still_requires_peer_eof_before_deadline',
         'session::guest_mcp_exchange_times_out_and_closes_session',
-        'session::stop_during_worktree_scan_confirms_teardown_and_ends_checks',
         'preview_poll::hangup_releases_wait_and_shutdown_interrupts_idle_accept',
     ),
     'agents/worker': (
@@ -129,7 +127,6 @@ SERIAL_BUDGET_TESTS = {
         'capture_rejects_oversized_output_without_waiting_for_exit',
     ),
     'agents/agents': (
-        'child_io::tests::missing_process_descriptor_bounds_exit_probes',
         'child_io::tests::native_exit_descriptors_close_on_exec',
     ),
 }
@@ -284,7 +281,6 @@ ADDED_TEST_NAMES = {
         'write_set_staging::a_delete_after_a_put_wins',
         'write_set_staging::a_prefix_delete_after_a_put_removes_the_staged_put',
         'write_set_staging::a_put_after_a_prefix_delete_is_staged',
-        'write_set_staging::a_repository_of_an_account_deleted_in_the_same_write_set_is_rejected',
     ),
     'providers': (
         'jira::adf_link_parentheses_cannot_break_markdown_target',

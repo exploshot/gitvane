@@ -18,6 +18,7 @@ pub(super) enum LoadKind {
     Inspection,
     Blame,
     Diff { review: bool },
+    Highlight { review: bool },
     Subtrees,
     Working,
     Stats,
@@ -101,7 +102,8 @@ impl RepositoryView {
                     self.refresh_working_diff(side, cx);
                 }
             }
-            LoadKind::Coupling
+            LoadKind::Highlight { .. }
+            | LoadKind::Coupling
             | LoadKind::Divergence
             | LoadKind::Inspection
             | LoadKind::Blame

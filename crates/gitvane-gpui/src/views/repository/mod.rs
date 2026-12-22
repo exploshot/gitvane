@@ -2818,14 +2818,19 @@ impl RepositoryView {
         if requests.is_empty() {
             return;
         }
-        let loading = self.runtime.diff_sources(self.path.clone(), requests);
-        let label = copy::JOB_LOADING_HIGHLIGHTING;
-        self.spawn_tracked(label, loading, cx, move |view, outcome, cx| {
-            if let DiffEffect::Failed(detail) = view.slot_diff_mut(slot).apply_sources(outcome) {
-                push_note(&view.messages, copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx);
-            }
-            cx.notify();
-        });
+        let loading = self.runtime.diff_sources(self.shown_path(), requests);
+        self.spawn_single_flight(
+            LoadKind::Highlight { review: slot == DiffSlot::Review },
+            copy::JOB_LOADING_HIGHLIGHTING,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let DiffEffect::Failed(detail) = view.slot_diff_mut(slot).apply_sources(outcome)
+                {
+                    push_note(&view.messages, copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx);
+                }
+            },
+        );
     }
 
     fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {

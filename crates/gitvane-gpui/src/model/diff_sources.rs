@@ -76,16 +76,7 @@ impl SourceColors {
             .take(theme::SYNTAX_SOURCES_CAPACITY)
             .collect();
         self.held.protect(wanted.iter().map(|entry| entry.key.clone()).collect());
-        wanted
-            .into_iter()
-            .filter(|entry| {
-                let missing = self.held.get(&entry.key).is_none();
-                if missing {
-                    self.held.admit(entry.key.clone(), None);
-                }
-                missing
-            })
-            .collect()
+        wanted.into_iter().filter(|entry| self.held.get(&entry.key).is_none()).collect()
     }
 
     pub(super) fn admit(&mut self, parsed: ParsedSources) -> Result<()> {

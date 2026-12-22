@@ -230,6 +230,7 @@ const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const PROVIDER_REFERENCE_OPERATION: &str = "provider_reference";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
@@ -605,7 +606,10 @@ async fn source_text(
     Ok(match origin {
         SourceOrigin::Blob(object) => {
             let read = ReadOperation::ReadObject { object, content: true };
-            Some(session.load(path, read).await?.into_read_object()?.pretty)
+            match session.load(path, read).await {
+                Err(Error::FileInspectionRefused { .. }) => None,
+                read => Some(read?.into_read_object()?.pretty),
+            }
         }
         SourceOrigin::WorkingFile(file) => {
             let read = ReadOperation::WorkingFile { path: file };
@@ -4472,14 +4476,19 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<ParsedSources> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let mut parsed = Vec::with_capacity(requests.len());
+            let mut texts = Vec::with_capacity(requests.len());
             for SourceRequest { key, language, origin } in requests {
-                let text = source_text(&session, path.clone(), origin).await;
-                let source =
-                    text.map(|text| text.and_then(|text| SourceSyntax::parse(language, &text)));
-                parsed.push((key, source));
+                texts.push((key, language, source_text(&session, path.clone(), origin).await));
             }
-            Ok(parsed)
+            run_blocking(HIGHLIGHT_OPERATION, move || {
+                let parse = |(key, language, text): (String, _, Result<Option<String>>)| {
+                    let source =
+                        text.map(|text| text.and_then(|text| SourceSyntax::parse(language, &text)));
+                    (key, source)
+                };
+                Ok(texts.into_iter().map(parse).collect())
+            })
+            .await
         })
     }
 

@@ -7,9 +7,10 @@ use git2::Repository;
 use review_analysis::{MAX_REVIEW_ANALYSIS_INVENTORY_FILES, validate_review_analysis};
 use shared_errors::Error;
 use shared_types::{
-    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewOrderRuleTable, provider::ProviderKind,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewChangeKind,
+    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, ReviewOrderRuleTable,
+    provider::ProviderKind,
 };
 use tempfile::TempDir;
 use test_support::{commit_worktree as commit, write_files};
@@ -185,8 +186,7 @@ fn analyze(
     directory: &Path,
     inventory: &ReviewAnalysisInventory,
     table: &ReviewOrderRuleTable,
-) -> Result<(review_analysis::ReviewAnalysis, review_analysis::ReviewAnalysisPhaseDurations), Error>
-{
+) -> Result<(ReviewAnalysis, review_analysis::ReviewAnalysisPhaseDurations), Error> {
     review_analysis::analyze_pull_request_with_rules_and_hotspots(
         directory.to_str().expect("fixture path is UTF-8"),
         inventory,

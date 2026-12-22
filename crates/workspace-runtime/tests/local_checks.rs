@@ -617,10 +617,6 @@ impl FakeGuest {
             staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
     }
-
-    pub(super) fn passing() -> Self {
-        Self::new(Some(GUEST_PROGRAM), Mode::Exit)
-    }
 }
 
 impl LocalCheckGuest for FakeGuest {

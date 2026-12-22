@@ -1,15 +1,11 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{
-    EffectInputs, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
-};
-
+use gitvane_gpui::model::{RepositoryTarget, SettingsModel, SettingsState};
 use gitvane_gpui::views::SettingsView;
 use gpui::TestAppContext;
 use gpui::prelude::*;
-use shared_types::AgentSettingsStatus;
-use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
+use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
 use workspace_runtime::settings_document::{
     Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument, SettingsWrite,
@@ -22,8 +18,6 @@ const DENSITY_KEY: &str = "appearance.density";
 const DESCRIPTOR_FLOOR: usize = 30;
 const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
-
-const SHORTCUT_COUNT: usize = 7;
 
 fn effective() -> EffectiveSettings {
     EffectiveSettings {
@@ -168,21 +162,4 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
             .count()
     });
     assert_eq!(remaining, 0);
-}
-
-fn effect_inputs<'a>(
-    model: &'a SettingsModel,
-    selected: Option<SettingCategory>,
-    managed: Option<(ManagedPage, &'a ManagedState)>,
-    agent_status: Option<&'a AgentSettingsStatus>,
-) -> EffectInputs<'a> {
-    EffectInputs {
-        model,
-        selected,
-        managed,
-        agent_status,
-        repository: None,
-        shortcuts: SHORTCUT_COUNT,
-        saved_tabs: None,
-    }
 }

@@ -477,11 +477,7 @@ impl ManagementModel {
         match tab {
             ManagementTab::Submodules => self.inspection = None,
             ManagementTab::Worktrees => self.leases = None,
-            ManagementTab::Stashes
-            | ManagementTab::BranchHealth
-            | ManagementTab::Subtrees
-            | ManagementTab::Remotes
-            | ManagementTab::TeamDocuments => {}
+            _ => {}
         }
     }
 
@@ -963,13 +959,7 @@ impl ManagementModel {
             }
             Pending::Prune => !self.leases_confirmed(),
             Pending::BreakLease(index) => self.pending_worktree(index).is_none(),
-            Pending::DropStash(_)
-            | Pending::RemoveBranch(_)
-            | Pending::RemoveSelectedBranches
-            | Pending::RemoveSubmodule(_)
-            | Pending::CheckoutSubmoduleCommit(_)
-            | Pending::RemoveRemote(_)
-            | Pending::RebindTeamDocuments => false,
+            _ => false,
         }
     }
 
@@ -1037,116 +1027,115 @@ impl ManagementModel {
     }
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
-        match self.pending? {
+        let (title, warning, confirm, subject) = match self.pending? {
             Pending::RemoveWorktree(index) => {
                 let worktree = self.pending_worktree(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::REMOVE_WORKTREE_TITLE,
-                    warning: copy::REMOVE_WORKTREE_WARNING,
-                    confirm: copy::ACTION_REMOVE,
-                    subject: copy::remove_subject(&worktree.path),
-                })
+                (
+                    copy::REMOVE_WORKTREE_TITLE,
+                    copy::REMOVE_WORKTREE_WARNING,
+                    copy::ACTION_REMOVE,
+                    copy::remove_subject(&worktree.path),
+                )
             }
             Pending::ForceRemoveWorktree(index) => {
                 let worktree = self.pending_worktree(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::FORCE_REMOVE_WORKTREE_TITLE,
-                    warning: copy::FORCE_REMOVE_WORKTREE_WARNING,
-                    confirm: copy::WORKTREE_FORCE_REMOVE,
-                    subject: copy::remove_subject(&worktree.path),
-                })
+                (
+                    copy::FORCE_REMOVE_WORKTREE_TITLE,
+                    copy::FORCE_REMOVE_WORKTREE_WARNING,
+                    copy::WORKTREE_FORCE_REMOVE,
+                    copy::remove_subject(&worktree.path),
+                )
             }
             Pending::RemoveWorktreeWithBranch(index) => {
                 let worktree = self.pending_worktree(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::REMOVE_WORKTREE_BRANCH_TITLE,
-                    warning: copy::REMOVE_WORKTREE_BRANCH_WARNING,
-                    confirm: copy::WORKTREE_REMOVE_WITH_BRANCH,
-                    subject: copy::remove_subject(&worktree.path),
-                })
+                (
+                    copy::REMOVE_WORKTREE_BRANCH_TITLE,
+                    copy::REMOVE_WORKTREE_BRANCH_WARNING,
+                    copy::WORKTREE_REMOVE_WITH_BRANCH,
+                    copy::remove_subject(&worktree.path),
+                )
             }
             Pending::Prune => {
                 let paths = self.prunable_paths();
-                (!paths.is_empty()).then(|| ManagementConfirmation {
-                    title: copy::PRUNE_TITLE,
-                    warning: copy::PRUNE_WARNING,
-                    confirm: copy::WORKTREES_PRUNE,
-                    subject: join(paths),
-                })
+                if paths.is_empty() {
+                    return None;
+                }
+                (copy::PRUNE_TITLE, copy::PRUNE_WARNING, copy::WORKTREES_PRUNE, join(paths))
             }
             Pending::BreakLease(index) => {
                 self.pending_worktree(index)?;
                 let lease = self.live_lease(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::LEASE_BREAK_TITLE,
-                    warning: copy::LEASE_BREAK_WARNING,
-                    confirm: copy::LEASE_BREAK,
-                    subject: copy::lease_detail(&lease.owner, &lease.task_id),
-                })
+                (
+                    copy::LEASE_BREAK_TITLE,
+                    copy::LEASE_BREAK_WARNING,
+                    copy::LEASE_BREAK,
+                    copy::lease_detail(&lease.owner, &lease.task_id),
+                )
             }
             Pending::DropStash(index) => {
                 let stash = stashes.get(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::DROP_STASH_TITLE,
-                    warning: copy::DROP_STASH_WARNING,
-                    confirm: copy::STASH_DROP,
-                    subject: copy::drop_subject(&stash_label(stash)),
-                })
+                (
+                    copy::DROP_STASH_TITLE,
+                    copy::DROP_STASH_WARNING,
+                    copy::STASH_DROP,
+                    copy::drop_subject(&stash_label(stash)),
+                )
             }
-            Pending::RemoveSubmodule(index) => Some(ManagementConfirmation {
-                title: copy::REMOVE_SUBMODULE_TITLE,
-                warning: copy::REMOVE_SUBMODULE_WARNING,
-                confirm: copy::ACTION_REMOVE,
-                subject: copy::remove_submodule_subject(&self.submodule_path(index)?),
-            }),
-            Pending::CheckoutSubmoduleCommit(index) => Some(ManagementConfirmation {
-                title: copy::CHECKOUT_SUBMODULE_TITLE,
-                warning: copy::CHECKOUT_SUBMODULE_WARNING,
-                confirm: copy::SUBMODULE_CHECKOUT_COMMIT,
-                subject: copy::checkout_submodule_subject(
+            Pending::RemoveSubmodule(index) => (
+                copy::REMOVE_SUBMODULE_TITLE,
+                copy::REMOVE_SUBMODULE_WARNING,
+                copy::ACTION_REMOVE,
+                copy::remove_submodule_subject(&self.submodule_path(index)?),
+            ),
+            Pending::CheckoutSubmoduleCommit(index) => (
+                copy::CHECKOUT_SUBMODULE_TITLE,
+                copy::CHECKOUT_SUBMODULE_WARNING,
+                copy::SUBMODULE_CHECKOUT_COMMIT,
+                copy::checkout_submodule_subject(
                     &self.submodule_path(index)?,
                     &short_oid(&self.checkout_target(index)?),
                 ),
-            }),
+            ),
             Pending::RemoveRemote(index) => {
                 let remote = self.remotes.get(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::REMOVE_REMOTE_TITLE,
-                    warning: copy::REMOVE_REMOTE_WARNING,
-                    confirm: copy::ACTION_REMOVE,
-                    subject: copy::remove_remote_subject(&remote.name),
-                })
+                (
+                    copy::REMOVE_REMOTE_TITLE,
+                    copy::REMOVE_REMOTE_WARNING,
+                    copy::ACTION_REMOVE,
+                    copy::remove_remote_subject(&remote.name),
+                )
             }
             Pending::RebindTeamDocuments => {
                 let plan = self.rebind.as_ref()?;
-                Some(ManagementConfirmation {
-                    title: copy::REBIND_TITLE,
-                    warning: copy::REBIND_WARNING,
-                    confirm: copy::REBIND_CONFIRM,
-                    subject: copy::rebind_subject(
+                (
+                    copy::REBIND_TITLE,
+                    copy::REBIND_WARNING,
+                    copy::REBIND_CONFIRM,
+                    copy::rebind_subject(
                         plan.documents,
                         plan.trusted_devices,
                         &plan.unreachable,
                         &plan.repository,
                     ),
-                })
+                )
             }
             Pending::RemoveBranch(index) => {
                 let row = self.health_row_at(index)?;
-                Some(ManagementConfirmation {
-                    title: copy::REMOVE_BRANCH_TITLE,
-                    warning: copy::REMOVE_BRANCH_WARNING,
-                    confirm: copy::HEALTH_REMOVE,
-                    subject: copy::remove_branch_subject(&row.branch_name),
-                })
+                (
+                    copy::REMOVE_BRANCH_TITLE,
+                    copy::REMOVE_BRANCH_WARNING,
+                    copy::HEALTH_REMOVE,
+                    copy::remove_branch_subject(&row.branch_name),
+                )
             }
-            Pending::RemoveSelectedBranches => Some(ManagementConfirmation {
-                title: copy::REMOVE_BRANCHES_TITLE,
-                warning: copy::REMOVE_BRANCH_WARNING,
-                confirm: copy::HEALTH_REMOVE_SELECTED,
-                subject: copy::remove_branches_subject(self.health.selected.len()),
-            }),
-        }
+            Pending::RemoveSelectedBranches => (
+                copy::REMOVE_BRANCHES_TITLE,
+                copy::REMOVE_BRANCH_WARNING,
+                copy::HEALTH_REMOVE_SELECTED,
+                copy::remove_branches_subject(self.health.selected.len()),
+            ),
+        };
+        Some(ManagementConfirmation { title, warning, confirm, subject })
     }
 
     pub fn confirm(&mut self, stashes: &[StashEntry]) -> Option<ManagementPlan> {
@@ -1313,97 +1302,40 @@ impl ManagementModel {
     }
 
     pub fn submodule_plan(&self, action: ManagementAction) -> Option<ManagementPlan> {
-        match action {
-            ManagementAction::InitSubmodule(index) => {
-                let submodule_path = self.submodule_path(index)?;
-                Some(ManagementPlan {
-                    operation: MutationOperation::InitSubmodule { submodule_path },
-                    job: copy::JOB_INITIALISING_SUBMODULE,
-                    failure: copy::SUBMODULE_INIT_FAILED,
-                })
-            }
-            ManagementAction::SyncSubmoduleUrl(index) => {
-                let submodule_path = self.submodule_path(index)?;
-                Some(ManagementPlan {
-                    operation: MutationOperation::SyncSubmoduleUrl { submodule_path },
-                    job: copy::JOB_SYNCING_SUBMODULE_URL,
-                    failure: copy::SUBMODULE_SYNC_URL_FAILED,
-                })
-            }
-            ManagementAction::UpdateSubmodule(index) => {
-                let submodule_path = self.submodule_path(index)?;
-                Some(ManagementPlan {
-                    operation: MutationOperation::UpdateSubmoduleToRecordedCommit {
-                        submodule_path,
-                    },
-                    job: copy::JOB_UPDATING_SUBMODULE,
-                    failure: copy::SUBMODULE_UPDATE_FAILED,
-                })
-            }
-            ManagementAction::RemoveSubmodule(index) => {
-                let submodule_path = self.submodule_path(index)?;
-                Some(ManagementPlan {
-                    operation: MutationOperation::RemoveSubmodule { submodule_path },
-                    job: copy::JOB_REMOVING_SUBMODULE,
-                    failure: copy::SUBMODULE_REMOVE_FAILED,
-                })
-            }
-            ManagementAction::CheckoutSubmoduleCommit(index) => {
-                let submodule_path = self.submodule_path(index)?;
-                let commit_oid = self.checkout_target(index)?;
-                Some(ManagementPlan {
-                    operation: MutationOperation::CheckoutSubmoduleCommit {
-                        submodule_path,
-                        commit_oid,
-                    },
-                    job: copy::JOB_CHECKING_OUT_SUBMODULE,
-                    failure: copy::SUBMODULE_CHECKOUT_FAILED,
-                })
-            }
-            ManagementAction::Open(_)
-            | ManagementAction::Close
-            | ManagementAction::ToggleOption
-            | ManagementAction::OpenWorktree(_)
-            | ManagementAction::WorktreeMenu(..)
-            | ManagementAction::SaveStash
-            | ManagementAction::CreateBranch
-            | ManagementAction::DismissBranchForm
-            | ManagementAction::AddRemote
-            | ManagementAction::SyncTeamDocument
-            | ManagementAction::CreateTeamDocument
-            | ManagementAction::RebindTeamDocument
-            | ManagementAction::RenameRemote(_)
-            | ManagementAction::RemoveRemote(_)
-            | ManagementAction::RemoveWorktree(_)
-            | ManagementAction::ForceRemoveWorktree(_)
-            | ManagementAction::RemoveWorktreeWithBranch(_)
-            | ManagementAction::PruneWorktrees
-            | ManagementAction::BreakLease(_)
-            | ManagementAction::ApplyStash(_)
-            | ManagementAction::PopStash(_)
-            | ManagementAction::DropStash(_)
-            | ManagementAction::RemoveBranch(_)
-            | ManagementAction::ToggleHealthSelection(_)
-            | ManagementAction::SetHealthBaseMenu(_)
-            | ManagementAction::PickHealthBase(_)
-            | ManagementAction::OpenHealthGraph(_)
-            | ManagementAction::SetStaleDays
-            | ManagementAction::RemoveSelected
-            | ManagementAction::InspectSubmodule(_)
-            | ManagementAction::OpenSubmodule(_)
-            | ManagementAction::CloseInspection
-            | ManagementAction::CopyOid(_)
-            | ManagementAction::PullSubtree(_)
-            | ManagementAction::PushSubtree(_)
-            | ManagementAction::SubmitSubtree
-            | ManagementAction::RefreshSubmodules
-            | ManagementAction::AddSubtree
-            | ManagementAction::ToggleSubtreeForm
-            | ManagementAction::CopySubtreeSplit(_)
-            | ManagementAction::CopySubtreeLastSync(_)
-            | ManagementAction::Confirm
-            | ManagementAction::Cancel => None,
-        }
+        let (operation, job, failure) = match action {
+            ManagementAction::InitSubmodule(index) => (
+                MutationOperation::InitSubmodule { submodule_path: self.submodule_path(index)? },
+                copy::JOB_INITIALISING_SUBMODULE,
+                copy::SUBMODULE_INIT_FAILED,
+            ),
+            ManagementAction::SyncSubmoduleUrl(index) => (
+                MutationOperation::SyncSubmoduleUrl { submodule_path: self.submodule_path(index)? },
+                copy::JOB_SYNCING_SUBMODULE_URL,
+                copy::SUBMODULE_SYNC_URL_FAILED,
+            ),
+            ManagementAction::UpdateSubmodule(index) => (
+                MutationOperation::UpdateSubmoduleToRecordedCommit {
+                    submodule_path: self.submodule_path(index)?,
+                },
+                copy::JOB_UPDATING_SUBMODULE,
+                copy::SUBMODULE_UPDATE_FAILED,
+            ),
+            ManagementAction::RemoveSubmodule(index) => (
+                MutationOperation::RemoveSubmodule { submodule_path: self.submodule_path(index)? },
+                copy::JOB_REMOVING_SUBMODULE,
+                copy::SUBMODULE_REMOVE_FAILED,
+            ),
+            ManagementAction::CheckoutSubmoduleCommit(index) => (
+                MutationOperation::CheckoutSubmoduleCommit {
+                    submodule_path: self.submodule_path(index)?,
+                    commit_oid: self.checkout_target(index)?,
+                },
+                copy::JOB_CHECKING_OUT_SUBMODULE,
+                copy::SUBMODULE_CHECKOUT_FAILED,
+            ),
+            _ => return None,
+        };
+        Some(ManagementPlan { operation, job, failure })
     }
 
     fn listed_subtree(&self, index: usize) -> Result<&SubtreeEntry, ManagementRefusal> {
@@ -1581,51 +1513,6 @@ impl ManagementModel {
         self.submodules.as_ref()?.listed()?.entries.get(index).map(|entry| entry.path.clone())
     }
 
-    pub fn submodules_body(&self) -> ManagementBody {
-        match &self.submodules {
-            None | Some(Listing::Pending) => ManagementBody::Loading,
-            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULE_EMPTY),
-            Some(Listing::Listed(listing)) => {
-                let entries = listing
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .map(|(index, entry)| submodule_row(index, entry));
-                let issues = listing.issues.iter().map(|issue| ManagementRow {
-                    label: copy::SUBMODULE_ISSUE.to_owned(),
-                    detail: issue.path.clone().into_iter().collect(),
-                    actions: Vec::new(),
-                });
-                let truncated = listing.truncation.iter().map(|_| ManagementRow {
-                    label: copy::SUBMODULE_TRUNCATED.to_owned(),
-                    detail: String::new(),
-                    actions: Vec::new(),
-                });
-                let rows: Vec<ManagementRow> = entries.chain(issues).chain(truncated).collect();
-                if rows.is_empty() {
-                    ManagementBody::Notice(copy::SUBMODULE_EMPTY)
-                } else {
-                    ManagementBody::Rows(rows)
-                }
-            }
-        }
-    }
-
-    pub fn subtrees_body(&self) -> ManagementBody {
-        match &self.subtrees {
-            None | Some(Listing::Pending) => ManagementBody::Loading,
-            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREE_EMPTY),
-            Some(Listing::Listed(listing)) => {
-                let entries = listing.entries.iter().enumerate().map(subtree_row);
-                if listing.complete {
-                    rows_or(entries, copy::SUBTREE_EMPTY)
-                } else {
-                    ManagementBody::Incomplete(entries.collect())
-                }
-            }
-        }
-    }
-
     fn health_controls_row(&self, report: &BranchHygieneReport) -> ManagementRow {
         let rows = report.health.iter().flat_map(|health| health.rows.iter());
         let eligible = rows.filter(|row| removable_entry(report, row).is_some()).count();
@@ -1662,8 +1549,40 @@ impl ManagementModel {
             Some(ManagementTab::Stashes) => {
                 rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
             }
-            Some(ManagementTab::Submodules) => self.submodules_body(),
-            Some(ManagementTab::Subtrees) => self.subtrees_body(),
+            Some(ManagementTab::Submodules) => match &self.submodules {
+                None | Some(Listing::Pending) => ManagementBody::Loading,
+                Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULE_EMPTY),
+                Some(Listing::Listed(listing)) => {
+                    let entries = listing
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .map(|(index, entry)| submodule_row(index, entry));
+                    let issues = listing.issues.iter().map(|issue| ManagementRow {
+                        label: copy::SUBMODULE_ISSUE.to_owned(),
+                        detail: issue.path.clone().into_iter().collect(),
+                        actions: Vec::new(),
+                    });
+                    let truncated = listing.truncation.iter().map(|_| ManagementRow {
+                        label: copy::SUBMODULE_TRUNCATED.to_owned(),
+                        detail: String::new(),
+                        actions: Vec::new(),
+                    });
+                    rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
+                }
+            },
+            Some(ManagementTab::Subtrees) => match &self.subtrees {
+                None | Some(Listing::Pending) => ManagementBody::Loading,
+                Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREE_EMPTY),
+                Some(Listing::Listed(listing)) => {
+                    let entries = listing.entries.iter().enumerate().map(subtree_row);
+                    if listing.complete {
+                        rows_or(entries, copy::SUBTREE_EMPTY)
+                    } else {
+                        ManagementBody::Incomplete(entries.collect())
+                    }
+                }
+            },
             Some(ManagementTab::Remotes) => {
                 rows_or(self.remotes.iter().enumerate().map(remote_row), copy::REMOTES_EMPTY)
             }
@@ -2065,10 +1984,7 @@ fn checkout_fields(checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
             answer_field(copy::SUBMODULE_FIELD_MATCHES_INDEX, *matches_index_pin),
             plain_field(copy::SUBMODULE_FIELD_DIRTY, dirty_line(dirty)),
         ],
-        SubmoduleCheckout::Missing
-        | SubmoduleCheckout::NotARepository
-        | SubmoduleCheckout::Refused { .. }
-        | SubmoduleCheckout::Unreadable { .. } => vec![state],
+        _ => vec![state],
     }
 }
 
@@ -2213,9 +2129,7 @@ fn safe_verdict(verdict: &BranchHygieneVerdict) -> bool {
         BranchHygieneVerdict::Gone { content, unique_content, .. } => {
             unique_content.is_none() && matches!(content, BranchContentVerdict::Landed { .. })
         }
-        BranchHygieneVerdict::Fresh
-        | BranchHygieneVerdict::Diverged { .. }
-        | BranchHygieneVerdict::Unclassified { .. } => false,
+        _ => false,
     }
 }
 

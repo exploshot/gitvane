@@ -977,10 +977,6 @@ impl MultiplanTab {
     }
 
     pub fn analysis(&self) -> Option<&MultiplanAnalysisView> {
-        self.shown()
-    }
-
-    fn shown(&self) -> Option<&MultiplanAnalysisView> {
         shown_view(&self.past, &self.analysis)
     }
 
@@ -1116,7 +1112,7 @@ impl MultiplanTab {
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
-        let before = self.shown().map(|shown| shown.graph.clone());
+        let before = self.analysis().map(|shown| shown.graph.clone());
         self.past = Some(PastRevision { revision: analysis.snapshot.multiplan.revision, view });
         self.approval_pr = None;
         self.begin_motion(before);
@@ -1128,7 +1124,7 @@ impl MultiplanTab {
         if self.past.is_none() {
             return;
         }
-        let before = self.shown().map(|shown| shown.graph.clone());
+        let before = self.analysis().map(|shown| shown.graph.clone());
         self.past = None;
         self.begin_motion(before);
         self.revalidate_graph_focus();
@@ -1136,7 +1132,8 @@ impl MultiplanTab {
 
     fn begin_motion(&mut self, before: Option<MultiplanGraphView>) {
         self.motion = None;
-        let (Some(before), Some(after)) = (before, self.shown().map(|shown| shown.graph.clone()))
+        let (Some(before), Some(after)) =
+            (before, self.analysis().map(|shown| shown.graph.clone()))
         else {
             return;
         };
@@ -1158,7 +1155,7 @@ impl MultiplanTab {
     }
 
     pub fn motion_frame(&self) -> Option<MultiplanGraphView> {
-        let graph = &self.shown()?.graph;
+        let graph = &self.analysis()?.graph;
         let motion = self.motion.as_ref().filter(|_| self.animating())?;
         let progress = motion.started.elapsed().as_secs_f32() / MOTION.as_secs_f32();
         Some(graph.blended(&motion.from, progress.clamp(0.0, 1.0)))
@@ -1218,7 +1215,7 @@ impl MultiplanTab {
     }
 
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
-        let Some(view) = self.shown() else {
+        let Some(view) = self.analysis() else {
             return;
         };
         let next = match self.graph_focus() {
@@ -1246,7 +1243,7 @@ impl MultiplanTab {
 
     pub fn presence_marks(&self) -> Option<Vec<PresenceMark>> {
         let drawn = self.selected && self.load == MultiplanLoad::Loaded;
-        let graph = &self.shown().filter(|_| drawn)?.graph;
+        let graph = &self.analysis().filter(|_| drawn)?.graph;
         graph.plans().next()?;
         Some(match self.motion_frame() {
             Some(frame) => self.presence.marks(&frame),
@@ -1284,7 +1281,7 @@ impl MultiplanTab {
 
     pub fn focus_graph(&mut self, id: &str) -> Result<()> {
         let rect = self
-            .shown()
+            .analysis()
             .and_then(|view| view.graph.rect_of(id))
             .ok_or_else(|| missing_pr_for(id))?;
         self.canvas.reveal(rect);
@@ -1295,7 +1292,7 @@ impl MultiplanTab {
     pub fn set_lens(&mut self, lens: MultiplanLens) {
         self.graph_focus = None;
         self.lens = lens;
-        if let Some(extent) = self.shown().and_then(|view| view.graph.extent(&self.lens)) {
+        if let Some(extent) = self.analysis().and_then(|view| view.graph.extent(&self.lens)) {
             self.canvas.frame(extent);
         }
     }
@@ -1309,7 +1306,7 @@ impl MultiplanTab {
 
     pub fn end_graph_drag(&mut self) -> Option<String> {
         let click = self.canvas.end_drag()?;
-        let graph = &self.shown()?.graph;
+        let graph = &self.analysis()?.graph;
         let world = self.canvas.viewport().to_world(click);
         let hit = hit_test(&graph.scene().nodes, world).and_then(|slot| graph.id_at(slot));
         let opens = self.graph_focus() == hit.as_deref();
@@ -1669,7 +1666,7 @@ impl MultiplanTab {
 
     pub fn neighbours(&self) -> Option<[(String, bool); 2]> {
         let ids: Vec<&String> = self
-            .shown()
+            .analysis()
             .into_iter()
             .flat_map(|view| view.graph.nodes())
             .map(|node| &node.id)

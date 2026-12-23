@@ -497,7 +497,7 @@ pub fn replay_held(report: ReplayReport) -> Result<()> {
     }
 }
 
-pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
+fn needs_sync(freshness: &PrCacheFreshness) -> bool {
     match freshness {
         PrCacheFreshness::Fresh { .. } => false,
         PrCacheFreshness::Offline => true,

@@ -313,7 +313,7 @@ pub use dependency_insights::{
     DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
     DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
     RiskGroup, SeverityBand, StatusNote, TokenReleaseLoad, ecosystem_tone, read_notices,
-    read_omission, severity_style,
+    severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
@@ -578,7 +578,7 @@ pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
     RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
-    local_listing_error, needs_sync, not_linked_line, replay_held, sync_outcome,
+    local_listing_error, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,

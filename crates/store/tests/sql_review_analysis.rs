@@ -966,3 +966,42 @@ async fn v2_analysis_round_trips_relations_cohesion_ranking_and_order_rule_diges
         ranking(0)
     );
 }
+
+#[tokio::test]
+async fn v5_analysis_is_absent_and_rebuilt_in_the_same_row() {
+    use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, REVIEW_ANALYSES, RecordKey, WriteSet};
+
+    let directory = scratch();
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("b2")).await;
+    let current = analysis();
+    save_review_analysis(&store, &current, &inventory(), &capture("main"), BASE_TIMESTAMP)
+        .await
+        .expect("save current analysis");
+    assert!(get_review_analysis(&store, &scope()).await.expect("read current").is_some());
+    let engine = Engine::open(store.database_path(), DEFAULT_COMMIT_LIMITS).expect("open engine");
+    let snapshot = engine.snapshot().expect("snapshot");
+    let rows = snapshot.scan_prefix(&REVIEW_ANALYSES, &RecordKey::new()).expect("analysis rows");
+    assert_eq!(rows.len(), 1);
+    let (key, row) = &rows[0];
+    let mut value = serde_json::to_value(&row.value).expect("encode row");
+    value["schema_version"] = serde_json::json!("pr-review-analysis/v5");
+    let legacy = serde_json::from_value(value).expect("decode legacy row");
+    let mut writes = WriteSet::new();
+    writes.put(&REVIEW_ANALYSES, key, &legacy).expect("stage legacy row");
+    engine.submit(writes).expect("submit legacy row").wait().expect("write legacy row");
+    drop(snapshot);
+    assert!(get_review_analysis(&store, &scope()).await.expect("read legacy analysis").is_none());
+    save_review_analysis(&store, &current, &inventory(), &capture("main"), BASE_TIMESTAMP + 1)
+        .await
+        .expect("rebuild analysis");
+    assert_eq!(get_review_analysis(&store, &scope()).await.expect("read rebuilt"), Some(current));
+    let rebuilt = engine
+        .snapshot()
+        .expect("rebuilt snapshot")
+        .scan_prefix(&REVIEW_ANALYSES, &RecordKey::new())
+        .expect("rebuilt rows");
+    assert_eq!(rebuilt.len(), rows.len());
+    assert_eq!(&rebuilt[0].0, key);
+    engine.close().expect("close engine");
+}

@@ -581,7 +581,7 @@ fn symbol_relations(
         else {
             continue;
         };
-        for symbol in &section.tokens.definitions {
+        for symbol in section.tokens.definitions.keys() {
             definitions.entry(symbol.as_str()).or_default().push(offset);
         }
         for symbol in &section.tokens.references {

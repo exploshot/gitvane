@@ -1284,6 +1284,7 @@ fn fetch_review_analysis_header(
                 && row.effective_base_oid == owned.base_oid
                 && row.head_oid == owned.head_oid
                 && row.is_valid
+                && row.schema_version == REVIEW_ANALYSIS_SCHEMA_VERSION
         });
     let Some(row) = row else { return Ok(None) };
     if row.payload.len() > MAX_REVIEW_ANALYSIS_JSON_BYTES {
@@ -1291,7 +1292,6 @@ fn fetch_review_analysis_header(
     }
     if row.id.as_str().is_empty()
         || row.saved_at < 0
-        || row.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION
         || row.invalidated_at.is_some()
         || row.pull_request_id != owned.pull_request_id
         || row.reconciliation_digest != comparison.reconciliation_digest

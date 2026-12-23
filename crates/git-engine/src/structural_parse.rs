@@ -3,7 +3,7 @@ use std::ops::{ControlFlow, Range};
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
-use tree_sitter::{Language, Node, ParseOptions, Parser, Point};
+use tree_sitter::{Language, Node, ParseOptions, Parser, Point, Tree};
 
 pub const MAX_STRUCTURAL_BLOB_BYTES: usize = 1024 * 1024;
 pub const MAX_STRUCTURAL_NODES: usize = 64_000;
@@ -33,16 +33,6 @@ pub enum BlobSide {
     Base,
     Ours,
     Theirs,
-}
-
-impl BlobSide {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Base => "the base blob",
-            Self::Ours => "our blob",
-            Self::Theirs => "their blob",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,15 +112,15 @@ pub fn parse_structural_triplet_with_cancel<F: Fn() -> bool>(
         Some(language) => language,
         None => return Ok(decline(None, StructuralDeclineReason::UnsupportedPath)),
     };
-    let base = match parse_source(language, BlobSide::Base, base, is_cancelled)? {
+    let base = match parse_source(language, base, is_cancelled)? {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(decline(Some(BlobSide::Base), reason)),
     };
-    let ours = match parse_source(language, BlobSide::Ours, ours, is_cancelled)? {
+    let ours = match parse_source(language, ours, is_cancelled)? {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(decline(Some(BlobSide::Ours), reason)),
     };
-    let theirs = match parse_source(language, BlobSide::Theirs, theirs, is_cancelled)? {
+    let theirs = match parse_source(language, theirs, is_cancelled)? {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(decline(Some(BlobSide::Theirs), reason)),
     };
@@ -176,7 +166,6 @@ pub(crate) fn language_for_path(path: &str) -> Option<StructuralLanguage> {
 
 fn parse_source<F: Fn() -> bool>(
     language: StructuralLanguage,
-    side: BlobSide,
     source: &[u8],
     is_cancelled: &F,
 ) -> Result<std::result::Result<ParsedSource, StructuralDeclineReason>> {
@@ -201,45 +190,12 @@ fn parse_source<F: Fn() -> bool>(
     } else {
         (0..source.len(), language)
     };
-    let mut parser = Parser::new();
-    let grammar = grammar_for(effective_language);
-    parser.set_language(&grammar).map_err(|error| Error::Git {
-        operation: "set_structural_language",
-        detail: error.to_string(),
-    })?;
     let parsed_bytes = &source[parse_span.clone()];
-    let started = Instant::now();
-    let mut interrupted = None;
-    let mut on_progress = |_: &tree_sitter::ParseState| {
-        if is_cancelled() {
-            interrupted = Some(StructuralDeclineReason::Cancelled);
-            ControlFlow::Break(())
-        } else if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
-            interrupted = Some(StructuralDeclineReason::ParseTimeout);
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
-    };
-    let mut read = |offset: usize, _: Point| &parsed_bytes[offset..];
-    let tree = parser.parse_with_options(
-        &mut read,
-        None,
-        Some(ParseOptions::new().progress_callback(&mut on_progress)),
-    );
-    if let Some(reason) = interrupted {
-        return Ok(Err(reason));
-    }
-    if is_cancelled() {
-        return Ok(Err(StructuralDeclineReason::Cancelled));
-    }
-    if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
-        return Ok(Err(StructuralDeclineReason::ParseTimeout));
-    }
-    let tree = tree.ok_or_else(|| Error::Git {
-        operation: "parse_structural_blob",
-        detail: format!("parser returned no tree for {}", side.label()),
-    })?;
+    let (tree, started) =
+        match parse_tree(grammar_for(effective_language), parsed_bytes, is_cancelled)? {
+            Parsed::Tree { tree, started } => (tree, started),
+            Parsed::Declined(reason) => return Ok(Err(reason)),
+        };
     let root = tree.root_node();
     if root.has_error() || root.is_missing() {
         return Ok(Err(StructuralDeclineReason::MalformedSyntax));
@@ -263,6 +219,74 @@ fn parse_source<F: Fn() -> bool>(
         blob: ParsedBlob { source: source.to_vec(), parse_span, nodes },
         language: effective_language,
     }))
+}
+
+pub(crate) enum Parsed {
+    Tree { tree: Tree, started: Instant },
+    Declined(StructuralDeclineReason),
+}
+
+pub(crate) fn parse_tree<F: Fn() -> bool>(
+    grammar: Language,
+    source: &[u8],
+    cancelled: &F,
+) -> Result<Parsed> {
+    if cancelled() {
+        return Ok(Parsed::Declined(StructuralDeclineReason::Cancelled));
+    }
+    if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
+        return Ok(Parsed::Declined(StructuralDeclineReason::Oversize));
+    }
+    if source.contains(&0) {
+        return Ok(Parsed::Declined(StructuralDeclineReason::Binary));
+    }
+    if std::str::from_utf8(source).is_err() {
+        return Ok(Parsed::Declined(StructuralDeclineReason::InvalidUtf8));
+    }
+    let mut parser = Parser::new();
+    parser.set_language(&grammar).map_err(|error| Error::Git {
+        operation: "set_syntax_language",
+        detail: error.to_string(),
+    })?;
+    let started = Instant::now();
+    let mut interrupted = None;
+    let mut on_progress = |_: &tree_sitter::ParseState| {
+        interrupted = interruption(started, cancelled);
+        if interrupted.is_some() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    };
+    let mut read = |offset: usize, _: Point| &source[offset..];
+    let tree = parser.parse_with_options(
+        &mut read,
+        None,
+        Some(ParseOptions::new().progress_callback(&mut on_progress)),
+    );
+    if let Some(reason) = interrupted.or_else(|| interruption(started, cancelled)) {
+        return Ok(Parsed::Declined(reason));
+    }
+    let tree = tree.ok_or_else(|| Error::CodeIndexSkipped {
+        reason: shared_errors::CodeIndexSkip::TreeInconsistent,
+    })?;
+    Ok(Parsed::Tree { tree, started })
+}
+
+pub(crate) fn syntax_declined(reason: StructuralDeclineReason, bytes: usize) -> Error {
+    use shared_errors::CodeIndexSkip;
+    let reason = match reason {
+        StructuralDeclineReason::Oversize => {
+            CodeIndexSkip::Oversize { bytes, limit: MAX_STRUCTURAL_BLOB_BYTES }
+        }
+        StructuralDeclineReason::Binary => CodeIndexSkip::Binary,
+        StructuralDeclineReason::InvalidUtf8 => CodeIndexSkip::NotUtf8,
+        StructuralDeclineReason::ParseTimeout => CodeIndexSkip::ParseTimeout,
+        StructuralDeclineReason::NodeBudget => CodeIndexSkip::NodeBudget,
+        _ => {
+            return Error::Git {
+                operation: "parse_syntax_tree",
+                detail: format!("unexpected parse decline: {reason:?}"),
+            };
+        }
+    };
+    Error::CodeIndexSkipped { reason }
 }
 
 fn interruption<F: Fn() -> bool>(

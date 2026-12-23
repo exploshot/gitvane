@@ -68,7 +68,7 @@ pub fn behind_arrow(count: u32) -> String {
     format!("{}{count}", super::BEHIND_PREFIX)
 }
 
-pub const SEARCH_PLACEHOLDER: &str = "Filter repositories by name or path";
+pub const SEARCH_PLACEHOLDER: &str = "Filter by name or path";
 pub const COLUMN_BRANCH: &str = "Branch";
 pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
 pub const CHECKED_FORMAT: &str = "%-I:%M %p";

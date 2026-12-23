@@ -67,6 +67,7 @@ pub fn layer_build(
                 })
                 .chain([div()
                     .py_3()
+                    .flex()
                     .child(button(
                         ButtonKind::Primary,
                         LAYER_BUILD_ID,

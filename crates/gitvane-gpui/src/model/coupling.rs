@@ -36,14 +36,6 @@ fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
     )]
 }
 
-fn unobserved(paths: &[String]) -> Notice {
-    let noun = if paths.len() == 1 { copy::COUPLING_FILE_ONE } else { copy::COUPLING_FILE_MANY };
-    Notice::warning(
-        format!("{}{}{noun}", copy::COUPLING_UNOBSERVED_LEAD, paths.len()),
-        paths.to_vec(),
-    )
-}
-
 pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice> {
     match report {
         CouplingReport::Unavailable {
@@ -71,7 +63,6 @@ pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice
                         ),
                     )
                 })
-                .chain((!unobserved_paths.is_empty()).then(|| unobserved(unobserved_paths)))
                 .collect()
         }
     }

@@ -2,10 +2,9 @@ use gitvane_gpui::copy;
 use std::path::Path;
 
 use git_engine::OpenSequence;
-use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    Listing, LoadEffect, LoadGate, Notice, OperationAction, OperationKind, RefRowKind,
-    RefSectionKind, RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,
+    Listing, LoadEffect, LoadGate, OperationAction, OperationKind, RefRowKind, RefSectionKind,
+    RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,
     unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -348,23 +347,15 @@ fn ready_report(
 }
 
 #[test]
-fn coupling_notices_name_each_missing_companion_and_unobserved_files() {
+fn coupling_notices_name_each_missing_companion_but_no_new_file() {
     let paths = vec!["a.rs".to_owned(), "b.rs".to_owned()];
     let missing = vec![relation("a.rs", "c.rs"), relation("a.rs", "d.rs")];
-    let expected = missing.len() + 1;
+    let expected = missing.len();
     let notices = coupling_notices(&paths, &ready_report(&["a.rs"], &["b.rs"], missing));
     assert_eq!(notices.len(), expected);
     assert_eq!(
         notices[0].summary,
         "a.rs usually changes with c.rs, which is not staged for this commit."
-    );
-    assert_eq!(
-        notices[2],
-        Notice {
-            severity: MessageSeverity::Warning,
-            summary: "Coupling unavailable for 1 file".to_owned(),
-            detail: vec!["b.rs".to_owned()],
-        }
     );
 }
 

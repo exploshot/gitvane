@@ -76,8 +76,8 @@ pub fn sync(palette: &Palette, cx: &mut App) {
         colors.muted = hsla(palette.surface_sunken);
         colors.muted_foreground = hsla(palette.text_muted);
         colors.border = hsla(palette.border);
-        colors.input = hsla(palette.surface);
-        colors.ring = hsla(palette.text_muted);
+        colors.input = hsla(palette.control_border);
+        colors.ring = hsla(palette.accent);
         colors.caret = hsla(palette.text);
         colors.selection = hsla(palette.accent).opacity(SELECTION_ALPHA);
         colors.search_match = hsla(palette.accent).opacity(SEARCH_MATCH_ALPHA);

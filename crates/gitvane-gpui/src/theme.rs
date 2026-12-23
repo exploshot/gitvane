@@ -787,7 +787,7 @@ pub const SPINNER_PERIOD_MS: u64 = 900;
 pub const COMMAND_PANEL_WIDTH_PX: f32 = 520.0;
 pub const RADIO_SIZE_PX: f32 = 14.0;
 pub const RADIO_DOT_PX: f32 = 6.0;
-pub const TOOLBAR_MENU_WIDTH_PX: f32 = 220.0;
+pub const TOOLBAR_MENU_WIDTH_PX: f32 = 250.0;
 pub const MENU_PADDING_PX: f32 = 4.0;
 const NO_SHADOW_COLOR: u32 = 0x0000_0000;
 

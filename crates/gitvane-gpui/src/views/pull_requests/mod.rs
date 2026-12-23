@@ -566,6 +566,7 @@ impl PullRequestPanel {
                 messages.dismiss_key(key, cx);
             }
             for (key, notice) in fresh {
+                tracing::warn!(reason = ?notice.reason, "{}", notice.text);
                 let detail = notice.detail();
                 messages.push_keyed_severity(
                     key,

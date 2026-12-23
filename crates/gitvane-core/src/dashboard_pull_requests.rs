@@ -268,15 +268,7 @@ pub fn status_notice(
     match &status.state {
         PrInboxAccountState::ReconnectRequired => Some(DashboardPullRequestNotice::Reconnect),
         PrInboxAccountState::NeverSynced => Some(DashboardPullRequestNotice::NeverSynced),
-        PrInboxAccountState::Failed { reason } => {
-            tracing::warn!(
-                connection_id = %status.connection_id,
-                bucket = ?bucket,
-                reason = ?reason,
-                "pull request inbox sync failed"
-            );
-            Some(stale_notice(reason))
-        }
+        PrInboxAccountState::Failed { reason } => Some(stale_notice(reason)),
         PrInboxAccountState::Truncated => Some(DashboardPullRequestNotice::Truncated),
         PrInboxAccountState::Complete
         | PrInboxAccountState::Partial

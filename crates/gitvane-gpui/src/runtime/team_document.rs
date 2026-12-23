@@ -402,10 +402,11 @@ impl TeamDocumentRuntime {
         repository: PathBuf,
         dashboard: Arc<DashboardSession>,
     ) -> Result<SyncTick> {
-        if store::list_all_trusted_devices(&self.store)?.is_empty() {
+        let session = self.session().await?;
+        let own = session.host.hub().own().to_hex();
+        if store::list_all_trusted_devices(&self.store)?.iter().all(|device| *device == own) {
             return Ok(SyncTick::default());
         }
-        let session = self.session().await?;
         let document = programme_document(&programme);
         let (store, scope) = (Arc::clone(&self.store), dashboard.repository_scope());
         let name = document.clone();

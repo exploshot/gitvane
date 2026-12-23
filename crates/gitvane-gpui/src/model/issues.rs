@@ -419,23 +419,20 @@ pub struct IssuesModel {
 }
 
 fn failure_line(failure: &TrackerIssueListFailure) -> String {
-    match failure {
-        TrackerIssueListFailure::SignInRequired => copy::ISSUES_FAILURE_SIGN_IN.to_owned(),
-        TrackerIssueListFailure::PermissionDenied => copy::ISSUES_FAILURE_PERMISSION.to_owned(),
-        TrackerIssueListFailure::Network => copy::ISSUES_FAILURE_NETWORK.to_owned(),
+    let label = match failure {
+        TrackerIssueListFailure::SignInRequired => copy::ISSUES_FAILURE_SIGN_IN,
+        TrackerIssueListFailure::PermissionDenied => copy::ISSUES_FAILURE_PERMISSION,
+        TrackerIssueListFailure::Network => copy::ISSUES_FAILURE_NETWORK,
         TrackerIssueListFailure::RateLimited { retry_after_seconds } => {
-            copy::issues_failure_rate_limited(*retry_after_seconds)
+            return copy::issues_failure_rate_limited(*retry_after_seconds);
         }
-        TrackerIssueListFailure::InvalidResponse => {
-            copy::ISSUES_FAILURE_INVALID_RESPONSE.to_owned()
-        }
+        TrackerIssueListFailure::InvalidResponse => copy::ISSUES_FAILURE_INVALID_RESPONSE,
         TrackerIssueListFailure::InvalidResponseField { field_path } => {
-            copy::issues_failure_field(field_path)
+            return copy::issues_failure_field(field_path);
         }
-        TrackerIssueListFailure::ConnectionUnavailable => {
-            copy::ISSUES_FAILURE_CONNECTION.to_owned()
-        }
-    }
+        TrackerIssueListFailure::ConnectionUnavailable => copy::ISSUES_FAILURE_CONNECTION,
+    };
+    label.to_owned()
 }
 
 fn connection_label_in<'a>(

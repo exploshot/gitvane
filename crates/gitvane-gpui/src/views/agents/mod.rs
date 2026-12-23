@@ -1388,19 +1388,7 @@ impl AgentsView {
                     edit = self.model.delete_selected();
                 }
             }
-            CanvasAction::Analyse
-            | CanvasAction::OpenRepository
-            | CanvasAction::ToggleFold(_)
-            | CanvasAction::ToggleHunk(_)
-            | CanvasAction::ToggleReviewed(_)
-            | CanvasAction::ToggleReviewedFold(_)
-            | CanvasAction::Thread(_)
-            | CanvasAction::RevealNotes(_)
-            | CanvasAction::Range(_)
-            | CanvasAction::Resize { .. }
-            | CanvasAction::ResetSize(_)
-            | CanvasAction::OpenFile(_)
-            | CanvasAction::FitWidth => {}
+            _ => {}
         }
         self.report_edit(edit, cx);
         let step = picked.and_then(|slot| self.model.node_id(slot));

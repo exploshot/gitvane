@@ -18,6 +18,7 @@ mod published;
 mod pull_request_conflict_attempts_migration;
 mod pull_request_refresh_facts_migration;
 mod pull_request_snapshot_body_bytes_migration;
+mod pull_request_snapshot_checks_migration;
 mod pull_request_snapshot_manifest_migration;
 mod read_set;
 mod registry;

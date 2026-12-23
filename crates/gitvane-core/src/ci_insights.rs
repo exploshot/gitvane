@@ -11,7 +11,7 @@ use shared_types::{
     CiCheckAttempt, CiInsightDiagnostic, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
 };
 
-use crate::provider_adapter::{Adapter, source_repository};
+use crate::provider_adapter::Adapter;
 use crate::provider_commands::resolve_provider_review_read_target;
 use crate::provider_service::ProviderService;
 
@@ -57,37 +57,11 @@ async fn repository_missing(
 async fn classify_missing_read(
     service: &ProviderService,
     repository: &ProviderRepository,
-    read_target: Option<&ProviderRepository>,
 ) -> Result<CiInsights, Error> {
     if repository_missing(service, repository).await? {
         return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
     }
-    if let Some(target) = read_target
-        && target.remote_id != repository.remote_id
-        && repository_missing(service, target).await?
-    {
-        return Ok(unavailable(CiInsightsUnavailableReason::RepositoryUnavailable));
-    }
     Ok(unavailable(CiInsightsUnavailableReason::HistoryIncomplete))
-}
-
-fn source_target(
-    adapter: &Adapter,
-    identity: &identity::RepositoryIdentity,
-    request: &domain::ChangeRequest,
-    repository: &ProviderRepository,
-) -> Result<ProviderRepository, Error> {
-    if !request.from_fork || !matches!(adapter, Adapter::GitHub(_)) {
-        return Ok(repository.clone());
-    }
-    let source = source_repository(adapter.scope(), identity, request)?;
-    Ok(ProviderRepository {
-        connection_id: repository.connection_id.clone(),
-        remote_id: source.remote_id().as_str().to_owned(),
-        full_path: source.locator().full_path(),
-        web_url: String::new(),
-        can_write: false,
-    })
 }
 
 fn attempt(check: domain::CheckRun) -> CiCheckAttempt {
@@ -152,15 +126,7 @@ pub async fn head_attempts(
         },
         Adapter::Forgejo(_) => HeadAttempts { attempts: Vec::new(), diagnostics: Vec::new() },
     };
-    let statuses = match adapter {
-        Adapter::GitHub(github) => {
-            let source = source_repository(github.scope(), repository, request)?;
-            status_attempts(adapter, &source, &request.head_oid).await?
-        }
-        Adapter::GitLab(_) | Adapter::Forgejo(_) => {
-            status_attempts(adapter, repository, &request.head_oid).await?
-        }
-    };
+    let statuses = status_attempts(adapter, repository, &request.head_oid).await?;
     if attempts.len() + statuses.len() > CI_INSIGHT_MAX_ATTEMPTS {
         return Err(CiInsightReadFailure::Unavailable(
             CiInsightsUnavailableReason::HistoryIncomplete,
@@ -187,7 +153,7 @@ pub async fn collect(
     let request = match connection.request(&identity, number).await {
         Ok(request) => request,
         Err(Error::ProviderResponse { status_code: PROVIDER_NOT_FOUND_STATUS, .. }) => {
-            return classify_missing_read(service, &repository, None).await;
+            return classify_missing_read(service, &repository).await;
         }
         Err(error) => return Err(error),
     };
@@ -202,7 +168,7 @@ pub async fn collect(
         Err(CiInsightReadFailure::Error(Error::ProviderResponse {
             status_code: PROVIDER_NOT_FOUND_STATUS,
             ..
-        })) => return classify_missing_read(service, &repository, None).await,
+        })) => return classify_missing_read(service, &repository).await,
         Err(CiInsightReadFailure::Error(error)) => return Err(error),
     };
     let repository_id = format!(
@@ -238,10 +204,7 @@ pub async fn collect(
             Err(CiInsightReadFailure::Error(Error::ProviderResponse {
                 status_code: PROVIDER_NOT_FOUND_STATUS,
                 ..
-            })) => {
-                let target = source_target(&concrete.adapter, &identity, &request, &repository)?;
-                return classify_missing_read(service, &repository, Some(&target)).await;
-            }
+            })) => return classify_missing_read(service, &repository).await,
             Err(CiInsightReadFailure::Error(error)) => return Err(error),
         };
         if attempts.len() + collected.attempts.len() > CI_INSIGHT_MAX_ATTEMPTS {
@@ -332,13 +295,12 @@ async fn github_attempts(
     repository: &identity::RepositoryIdentity,
     request: &domain::ChangeRequest,
 ) -> Result<HeadAttempts, CiInsightReadFailure> {
-    let source = source_repository(adapter.scope(), repository, request)?;
     let mut diagnostics = Vec::new();
     let checks =
         read_pages(
             MAX_CHECK_PAGES,
             Some(CI_INSIGHT_MAX_ATTEMPTS),
-            |cursor| adapter.check_run_attempts(&source, &request.head_oid, cursor),
+            |cursor| adapter.check_run_attempts(repository, &request.head_oid, cursor),
             |response| {
                 diagnostics.extend(response.errors.into_iter().map(|(run_id, error)| {
                     CiInsightDiagnostic { run_id, message: error.to_string() }
@@ -364,6 +326,7 @@ async fn gitlab_attempts(
                 adapter
                     .merge_request_pipelines(repository, request.number, &request.head_oid, cursor)
                     .await
+                    .map(|read| read.page)
             } else {
                 adapter.pipelines(repository, &request.head_oid, cursor).await
             }

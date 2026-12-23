@@ -12,9 +12,9 @@ test('one and four broker slots divide gate and release budgets and reject inval
   assert.throws(() => sizeGate({ cpu_count: capacity.cpu_count, memory_bytes: capacity.memory_bytes }))
   assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 7), /budget/)
   assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)
-  assert.equal(sizeReleaseBuild(capacity), 7)
-  assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }), 1)
-  assert.equal(sizeReleaseBuild({ ...capacity, cpu_count: 2, lease_slots: 4 }), 1)
+  assert.equal(sizeReleaseBuild(capacity).cargoJobs, 7)
+  assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }).cargoJobs, 1)
+  assert.equal(sizeReleaseBuild({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)
   assert.throws(() => sizeReleaseBuild({ ...capacity, memory_bytes: 4 * GIB, lease_slots: 4 }), /budget/)
   for (const lease_slots of [0, -1, 1.5, Number.NaN, Infinity, null]) {
     assert.throws(() => sizeGate({ ...capacity, lease_slots }))
@@ -145,13 +145,13 @@ test('release LTO sizing fits fat-LTO link memory and fails closed', () => {
     { capacity: { lease_slots: 1, cpu_count: 64, memory_bytes: 128 * GIB } },
     { capacity: { lease_slots: 1, cpu_count: 2, memory_bytes: 128 * GIB } },
   ]
-  const expectedJobs = [2, 1, 31, 1]
+  const expectedJobs = [[2, 8], [1, 2], [31, 62], [1, 1]].map(([cargoJobs, linkJobs]) => ({ cargoJobs, linkJobs }))
   assert.ok(expectedJobs.length >= 3)
   const results = cases.map(({ capacity }) => sizeReleaseBuild(capacity))
   assert.equal(results.length, expectedJobs.length)
   assert.deepEqual(results, expectedJobs)
-  assert.ok(results.every(Number.isSafeInteger))
-  assert.ok(sizeReleaseBuild(measured) < sizeGate(measured).cargoJobs)
+  assert.ok(results.flatMap(Object.values).every(Number.isSafeInteger))
+  assert.ok(sizeReleaseBuild(measured).cargoJobs < sizeGate(measured).cargoJobs)
 })
 
 test('release LTO sizing rejects impossible capacity', () => {
@@ -197,7 +197,7 @@ for (const [name, capacity, concurrency, jobs] of [
     assert.equal(sizing.cargoJobs, jobs)
     assert.ok(sizing.cargoConcurrency * sizing.cargoJobs <= cpuBudget)
     assert.ok(sizing.cargoConcurrency * (2 * sizing.cargoJobs + 1) * GIB <= memoryBudget)
-    assert.ok(sizeReleaseBuild(capacity) * 4 * GIB + GIB <= memoryBudget)
+    assert.ok(sizeReleaseBuild(capacity).cargoJobs * 4 * GIB + GIB <= memoryBudget)
     assert.doesNotThrow(() => sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES,
       new Map([['rust', processes - 1]])))
     assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 3 }, 0, 1,

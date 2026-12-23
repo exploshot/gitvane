@@ -338,9 +338,7 @@ fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
         || count > MAX_ADVISORY_ARCHIVE_ENTRIES
         || word(ZIP_DISK_OFFSET) != 0
         || word(ZIP_CENTRAL_DISK_OFFSET) != 0
-        || (count < u16::MAX as usize
-            && usize::from(word(ZIP_DISK_ENTRIES_OFFSET)) != count
-            && word(ZIP_DISK_ENTRIES_OFFSET) != u16::MAX)
+        || word(ZIP_DISK_ENTRIES_OFFSET) != word(ZIP_TOTAL_ENTRIES_OFFSET)
         || central_size > MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES
         || directory_end != expected_end
         || ZIP_END_BYTES + usize::from(word(ZIP_COMMENT_LENGTH_OFFSET)) != footer.len()

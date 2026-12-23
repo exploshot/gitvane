@@ -1002,7 +1002,7 @@ pub fn cli_gate(
         (Some(true), false) => Some(copy::AGENT_CLI_INSTALLED),
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
-        (None, _) => Some(copy::MODEL_CLI_CHECK_FAILED),
+        (None, _) => Some(copy::AGENT_CLI_UNKNOWN),
     };
     CliGate { enabled: installed != Some(false), status: label }
 }

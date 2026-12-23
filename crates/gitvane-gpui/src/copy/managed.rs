@@ -110,6 +110,7 @@ pub const SNAPSHOT_USAGE_ID: &str = "snapshot-usage";
 pub const SNAPSHOT_USAGE_TITLE: &str = "Offline storage used";
 pub const AGENT_CLI_INSTALLED: &str = "installed";
 pub const AGENT_CLI_MISSING: &str = "missing";
+pub const AGENT_CLI_UNKNOWN: &str = "not checked";
 pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";
 pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
 pub const AGENT_BACKEND_ID: &str = "agents-backend";

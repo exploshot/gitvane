@@ -208,7 +208,7 @@ enum SupervisorState {
     Running(
         tokio::task::JoinHandle<(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child)>,
     ),
-    Finished(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child),
+    Finished(Result<TeardownReport>, ProcessGroupGuard, Box<tokio::process::Child>),
     Lost,
 }
 
@@ -305,7 +305,9 @@ impl HostSession {
         let mut state = self.supervisor.lock().await;
         if let SupervisorState::Running(handle) = &mut *state {
             *state = match handle.await {
-                Ok((result, guard, child)) => SupervisorState::Finished(result, guard, child),
+                Ok((result, guard, child)) => {
+                    SupervisorState::Finished(result, guard, Box::new(child))
+                }
                 Err(_) => SupervisorState::Lost,
             };
         }

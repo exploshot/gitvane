@@ -861,7 +861,7 @@ impl OperationsModel {
     }
 
     pub fn close_all_keeping_choices(&mut self) {
-        if self.conflicts.as_ref().is_some_and(|shown| !shown.has_choices()) {
+        if self.conflicts.as_ref().is_none_or(|shown| !shown.has_choices()) {
             self.close_conflicts();
         }
         self.close_others();

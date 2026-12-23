@@ -845,4 +845,11 @@ fn opening_another_surface_closes_a_conflict_panel_without_choices() {
     ));
     operations.close_all_keeping_choices();
     assert!(operations.conflicts.is_none());
+    let running = operations.begin_conflicts_load();
+    operations.close_all_keeping_choices();
+    assert!(!operations.finish_conflicts_load(
+        running,
+        ConflictScope::Repository,
+        &[editable_conflict()]
+    ));
 }

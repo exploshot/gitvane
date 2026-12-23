@@ -174,6 +174,7 @@ pub const CANCEL: &str = "Cancel";
 pub const ARROW: &str = "→";
 pub const SPACED_ARROW: &str = " → ";
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+fn plural(count: impl std::fmt::Display, one: &str, many: &str) -> String {
+    let count = count.to_string();
+    format!("{count} {}", if count == "1" { one } else { many })
 }

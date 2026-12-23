@@ -53,7 +53,11 @@ pub const AGENT_MODEL_POOL_WINDOW: &str = "Account, last hour";
 pub const AGENT_MODEL_POOL_CAPACITY: &str = "Model slots";
 
 pub fn agent_model_pool_window(account: &str, runs: u32, limits: u32) -> String {
-    format!("{account}, {runs} runs, {limits} limits hit")
+    format!(
+        "{account}, {}, {}",
+        super::plural(runs, "run", "runs"),
+        super::plural(limits, "limit hit", "limits hit")
+    )
 }
 
 pub fn agent_model_pool_capacity(free: u32, cooling: u32) -> String {
@@ -77,5 +81,5 @@ pub fn agent_metrics_throughput_range(days: usize) -> String {
 }
 
 pub fn agent_map_run_count(count: usize) -> String {
-    format!("{count} runs")
+    super::plural(count, "run", "runs")
 }

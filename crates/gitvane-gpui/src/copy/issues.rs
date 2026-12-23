@@ -12,7 +12,10 @@ pub fn issues_shown(total: usize) -> String {
 }
 
 pub fn issues_filtered_detail(total: usize) -> String {
-    format!("{total} loaded issues are hidden by the state, scope or source filter or the search.")
+    format!(
+        "{} by the state, scope or source filter or the search.",
+        super::plural(total, "loaded issue is hidden", "loaded issues are hidden")
+    )
 }
 pub const ISSUES_LINK_HINT: &str =
     "Not linked to a tracker: enter the issue key prefix, then link a connection";
@@ -296,7 +299,10 @@ pub const JIRA_QUEUE_AUTO_OFF: &str = "Manual";
 pub fn jira_queue_title(count: usize, attention: usize, automatic: bool) -> String {
     let mode = if automatic { JIRA_QUEUE_AUTO_ON } else { JIRA_QUEUE_AUTO_OFF };
     if attention > 0 {
-        format!("{count} pending · {attention} need review · {mode}")
+        format!(
+            "{count} pending · {} · {mode}",
+            super::plural(attention, "needs review", "need review")
+        )
     } else {
         format!("{count} pending · {mode}")
     }
@@ -334,7 +340,10 @@ pub fn triage_more(next: usize) -> String {
     format!("Increase to {next} · M")
 }
 pub fn triage_limited(loaded: usize) -> String {
-    format!("Showing the first {loaded} issues. More match this filter.")
+    format!(
+        "Showing the first {}. More match this filter.",
+        super::plural(loaded, "issue", "issues")
+    )
 }
 pub const TRIAGE_CUSTOM_LIMIT: &str = "Set limit…";
 

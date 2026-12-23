@@ -44,7 +44,7 @@ pub const CONSTELLATION_REVIEWED_EXPAND: &str = "\u{25b8} Expand";
 pub const CONSTELLATION_FOLD_OPEN: &str = "\u{25be} Collapse";
 
 pub fn constellation_fold_closed(total: usize) -> String {
-    format!("\u{25b8} Show all {total} hunks")
+    format!("\u{25b8} Show all {}", super::plural(total, "hunk", "hunks"))
 }
 
 pub fn constellation_stack_caption(hunks: usize) -> String {
@@ -93,6 +93,6 @@ pub fn constellation_changes(additions: u32, deletions: u32) -> String {
 }
 
 pub fn constellation_linked(hunks: usize) -> String {
-    format!("{hunks} linked hunks")
+    super::plural(hunks, "linked hunk", "linked hunks")
 }
 pub const CONSTELLATION_NOTE_PENDING: &str = "Pending";

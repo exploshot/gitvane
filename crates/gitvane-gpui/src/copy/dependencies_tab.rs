@@ -148,8 +148,9 @@ pub fn dependency_release_batch_failed(batch: (usize, usize)) -> String {
 
 pub fn dependency_releases_failed(batch: (usize, usize), failed: usize, unstable: usize) -> String {
     format!(
-        "{}: {failed} lookups failed, {unstable} without a stable release",
-        dependency_release_batch_failed(batch)
+        "{}: {}, {unstable} without a stable release",
+        dependency_release_batch_failed(batch),
+        super::plural(failed, "lookup failed", "lookups failed")
     )
 }
 
@@ -162,7 +163,7 @@ pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> Str
 }
 
 pub fn dependency_data_manifests(count: usize) -> String {
-    format!("{count} manifests")
+    super::plural(count, "manifest", "manifests")
 }
 
 pub fn dependency_footer_count(shown: usize, total: usize) -> String {
@@ -213,10 +214,7 @@ pub const DEPENDENCY_CONFIG_TOOL_DEPENDABOT: &str = "Dependabot";
 pub const DEPENDENCY_CONFIG_TOOL_WAIVERS: &str = "Advisory waivers";
 
 pub fn dependency_config_written(count: usize) -> String {
-    match count {
-        1 => "Wrote 1 project config file".to_owned(),
-        count => format!("Wrote {count} project config files"),
-    }
+    format!("Wrote {}", super::plural(count, "project config file", "project config files"))
 }
 
 pub const DEPENDENCY_COLUMN_PACKAGE: &str = "Package";
@@ -385,5 +383,5 @@ pub fn dependency_bump_applied(name: &str, from: &str, to: &str) -> String {
 }
 
 pub fn dependency_tree_advisories(count: u32) -> String {
-    format!("{count} advisories")
+    super::plural(count, "advisory", "advisories")
 }

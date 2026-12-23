@@ -70,8 +70,6 @@ pub const PR_NOTICE_REASON_OTHER: &str = "The provider refused or could not comp
 pub const PR_NOTICE_DETAIL_SEPARATOR: &str = ": ";
 pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown.";
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";
-const PR_TEAM_SINGULAR: &str = "team";
-const PR_TEAM_PLURAL: &str = "teams";
 pub const OFFLINE_READY: &str = "offline-ready";
 pub const OFFLINE_REVIEW_SUBMITTING: &str = "review submitting";
 pub const OFFLINE_LOAD_FAILED: &str = "Could not read offline pull request state";
@@ -85,7 +83,7 @@ pub fn offline_queued(count: usize) -> String {
 }
 
 pub fn offline_conflicts(count: usize) -> String {
-    format!("{count} {}", if count == 1 { "conflict" } else { "conflicts" })
+    super::plural(count, "conflict", "conflicts")
 }
 
 pub const AGO_NOW: &str = "just now";
@@ -197,16 +195,14 @@ pub fn saved_preview(matched: u32, truncated: bool) -> String {
 const PR_SYNC_SKIPPED_REASON: &str = "because the provider sent data GitVane cannot store.";
 
 pub fn pr_sync_skipped(count: usize) -> String {
-    if count == 1 {
-        format!("1 pull request was skipped {PR_SYNC_SKIPPED_REASON}")
-    } else {
-        format!("{count} pull requests were skipped {PR_SYNC_SKIPPED_REASON}")
-    }
+    format!(
+        "{} {PR_SYNC_SKIPPED_REASON}",
+        super::plural(count, "pull request was skipped", "pull requests were skipped")
+    )
 }
 
 fn pr_team_count(teams: usize) -> String {
-    let noun = if teams == 1 { PR_TEAM_SINGULAR } else { PR_TEAM_PLURAL };
-    format!("{teams} {noun}")
+    super::plural(teams, "team", "teams")
 }
 
 pub fn pr_notice_rate_limited_at(time: &str) -> String {
@@ -233,7 +229,7 @@ pub fn pr_number(number: impl std::fmt::Display) -> String {
 }
 
 pub fn pr_file_count(count: i64) -> String {
-    format!("{count} {} changed", if count == 1 { "file" } else { "files" })
+    super::plural(count, "file changed", "files changed")
 }
 
 pub fn pr_additions(additions: i64) -> String {

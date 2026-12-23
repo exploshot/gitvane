@@ -507,10 +507,7 @@ pub const APPEARANCE_PREVIEW_TEXT: &str =
 pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
 pub fn overridden_settings(count: usize) -> String {
-    match count {
-        1 => "1 overridden setting".to_owned(),
-        _ => format!("{count} overridden settings"),
-    }
+    super::plural(count, "overridden setting", "overridden settings")
 }
 
 pub fn breadcrumb(root: &str, group: &str, page: &str) -> String {

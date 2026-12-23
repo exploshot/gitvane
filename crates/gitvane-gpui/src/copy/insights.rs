@@ -50,7 +50,6 @@ pub const INSIGHTS_CI_SLOWEST: &str = "Slowest CI jobs";
 pub const INSIGHTS_DEPENDENCIES_SECTION: &str = "Dependencies";
 pub const INSIGHTS_CI_EMPTY: &str = "No CI data loaded. Open pull requests to load CI trends.";
 pub const INSIGHTS_DEPENDENCIES_EMPTY: &str = "No dependency changes in the loaded history.";
-pub const INSIGHTS_COMMITS_UNIT: &str = "commits";
 pub const INSIGHTS_SELECTED_DAYS_MID: &str = " to ";
 pub const INSIGHTS_SELECTED_WEEKDAY_LEAD: &str = " \u{b7} ";
 pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
@@ -58,7 +57,7 @@ pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
 pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
 
 pub fn insights_volume_summary(count: &str) -> String {
-    format!("{count} commits in this range")
+    format!("{} in this range", super::plural(count, "commit", "commits"))
 }
 
 pub fn insights_churn_summary(added: &str, deleted: &str) -> String {
@@ -66,7 +65,7 @@ pub fn insights_churn_summary(added: &str, deleted: &str) -> String {
 }
 
 pub fn insights_day_tooltip(day: &str, count: &str) -> String {
-    format!("{day}: {count} commits")
+    format!("{day}: {}", super::plural(count, "commit", "commits"))
 }
 
 pub fn insights_selected_days(from: &str, through: &str) -> String {
@@ -85,7 +84,7 @@ pub fn insights_byline(author: &str, date: Option<&str>) -> String {
 }
 
 pub fn insights_period_commits_tooltip(date: &str, count: &str) -> String {
-    format!("{date}: {count} {INSIGHTS_COMMITS_UNIT}")
+    insights_day_tooltip(date, count)
 }
 
 pub fn insights_period_churn_tooltip(date: &str, added: &str, deleted: &str) -> String {
@@ -93,7 +92,10 @@ pub fn insights_period_churn_tooltip(date: &str, added: &str, deleted: &str) -> 
 }
 
 pub fn insights_slot_tooltip(weekday: &str, hour: u8, count: &str) -> String {
-    format!("{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}: {count} {INSIGHTS_COMMITS_UNIT}")
+    format!(
+        "{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}: {}",
+        super::plural(count, "commit", "commits")
+    )
 }
 
 pub fn insights_more_rows(count: usize) -> String {

@@ -37,7 +37,7 @@ pub const FORCE_REMOVE_WORKTREE_WARNING: &str =
 pub const WORKTREE_FORCE_REMOVE: &str = "Force remove";
 
 pub fn worktrees_total(count: usize) -> String {
-    format!("{count} worktrees")
+    super::plural(count, "worktree", "worktrees")
 }
 
 pub fn worktrees_with_changes(count: usize) -> String {

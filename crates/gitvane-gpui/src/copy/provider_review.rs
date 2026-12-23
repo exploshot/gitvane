@@ -9,7 +9,7 @@ pub const REVIEW_HOTSPOTS_LOAD_FAILED: &str = "Could not load file hotspots";
 pub const REVIEW_MARKS_LOAD_FAILED: &str = "Could not load review marks";
 
 pub fn review_hotspot_badge(commit_count: u32) -> String {
-    format!("{commit_count} commits")
+    super::plural(commit_count, "commit", "commits")
 }
 
 pub fn review_file_unresolved(count: usize) -> String {
@@ -35,12 +35,11 @@ pub const REVIEW_LIST_SYNC_FAILED: &str = "Could not check pull requests for upd
 pub fn review_list_item_name(number: u64) -> String {
     format!("#{number}")
 }
-pub const REVIEW_SYNC_NOTICE_MISSED_ONE: &str = "1 pull request sync notice was missed";
 pub fn review_sync_notices_missed(count: u64) -> String {
-    match count {
-        1 => REVIEW_SYNC_NOTICE_MISSED_ONE.to_owned(),
-        count => format!("{count} pull request sync notices were missed"),
-    }
+    format!(
+        "{} missed",
+        super::plural(count, "pull request sync notice was", "pull request sync notices were")
+    )
 }
 pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
@@ -104,7 +103,8 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     match missing {
         Some(missing) => {
             format!(
-                "{missing} changed files are not shown because at most {limit} files are loaded."
+                "{} because at most {limit} files are loaded.",
+                super::plural(missing, "changed file is not shown", "changed files are not shown")
             )
         }
         None => {

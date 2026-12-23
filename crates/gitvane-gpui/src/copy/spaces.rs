@@ -310,7 +310,11 @@ pub fn space_version_taken(taken: &TakenVersion) -> String {
         format!("Still refused: conflicting edits of device {}", device.fingerprint())
     }));
     if taken.dropped > 0 {
-        lines.push(format!("{} earlier entries are not part of this version", taken.dropped));
+        lines.push(super::plural(
+            taken.dropped,
+            "earlier entry is not part of this version",
+            "earlier entries are not part of this version",
+        ));
     }
     lines.join("\n")
 }
@@ -419,10 +423,12 @@ pub fn space_pull_lines(pulled: &PullOutcome) -> Vec<String> {
         lines.push("The relay lost entries; they were sent again".to_owned());
     }
     if pulled.unsaved_entries > 0 {
-        lines.push(format!(
-            "{} entries were removed from the space without being in the copy that replaced them. \
+        lines.push(super::plural(
+            pulled.unsaved_entries,
+            "entry was removed from the space without being in the copy that replaced it. \
+            This device sends its content again",
+            "entries were removed from the space without being in the copy that replaced them. \
             This device sends their content again",
-            pulled.unsaved_entries
         ));
     }
     let overdue = pulled.overdue_records + pulled.overdue_gaps;

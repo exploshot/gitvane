@@ -90,7 +90,9 @@ pub fn rebind_subject(
         format!("{REBIND_FROM_UNREACHABLE}{}", unreachable.join(TEAM_DOCUMENTS_SEPARATOR))
     };
     format!(
-        "Move {documents} document(s) and {trusted_devices} trusted device(s) to {repository}. {from}"
+        "Move {} and {} to {repository}. {from}",
+        super::plural(documents, "document", "documents"),
+        super::plural(trusted_devices, "trusted device", "trusted devices")
     )
 }
 

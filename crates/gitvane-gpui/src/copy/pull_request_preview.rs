@@ -181,5 +181,5 @@ pub fn preview_components_limited(limit: usize) -> String {
 }
 
 pub fn preview_comparison_hidden(count: usize) -> String {
-    format!("{count} more changed paths")
+    super::plural(count, "more changed path", "more changed paths")
 }

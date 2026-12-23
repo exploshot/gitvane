@@ -51,5 +51,5 @@ pub fn consent_scope(destination: &str, host_key_read: bool) -> String {
 }
 
 pub fn consent_bytes(length: u64) -> String {
-    format!("{length} bytes")
+    super::plural(length, "byte", "bytes")
 }

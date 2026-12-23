@@ -490,6 +490,7 @@ ipc_refusal!(IpcStackRefusal, StackRejection {
     RestackExternalSecondaryUnresolved { .. },
     RestackPreviewStale { .. },
     CheckedOutBranchDirty { .. },
+    CheckedOutBranchMarkedChanges { .. },
     CheckedOutBranchMissing { .. },
     RestackNodeNotPaused { .. },
     RestackResolutionUnfinished { .. },
@@ -567,6 +568,7 @@ ipc_refusal!(IpcStashRefusal, StashMutationRefusal {
     IntentToAddEntry { .. },
     MarkedFilesChanged { .. },
     UnsavedFilesInUntrackedFolder { .. },
+    UntrackedFilesReplaced { .. },
     MissingIdentity,
     EntryMoved { .. },
 });

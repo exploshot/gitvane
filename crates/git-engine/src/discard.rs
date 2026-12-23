@@ -40,6 +40,7 @@ const DISCARD_MESSAGE_VERSION: u32 = 1;
 
 const MARKER_DIRECTORY: &str = "gitvane/discards";
 const OBJECTS_DIRECTORY: &str = "objects";
+const FULL_SYNC_UNSUPPORTED: [i32; 3] = [libc::ENOTSUP, libc::EINVAL, libc::ENOTTY];
 const OBJECT_FOLDER_LENGTH: usize = 2;
 const SYMLINKS_KEY: &str = "core.symlinks";
 const OPERATION: &str = "discard";
@@ -143,8 +144,22 @@ fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
     fs::write(&marker, b"").map_err(|error| io_error(&marker, error))
 }
 
+fn sync_file(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        Err(error)
+            if cfg!(target_os = "macos")
+                && error
+                    .raw_os_error()
+                    .is_some_and(|code| FULL_SYNC_UNSUPPORTED.contains(&code)) =>
+        {
+            rustix::fs::fsync(file).map_err(io::Error::from)
+        }
+        synced => synced,
+    }
+}
+
 fn sync(path: &Path) -> Result<(), Error> {
-    match File::open(path).and_then(|file| file.sync_all()) {
+    match File::open(path).and_then(|file| sync_file(&file)) {
         Err(error) if !is_absent(&error) => Err(io_error(path, error)),
         _ => Ok(()),
     }
@@ -187,7 +202,7 @@ fn remove_entry(
     }
 }
 
-fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
+pub(crate) fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
     IndexEntry {
         ctime: IndexTime::new(0, 0),
         mtime: IndexTime::new(0, 0),
@@ -259,11 +274,19 @@ pub(crate) fn standing(repo: &Repository, path: &[u8]) -> Result<BTreeSet<Vec<u8
 }
 
 pub(crate) fn marked_changes(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let marked = index.iter().filter(|entry| is_hidden(entry) && entry.mode != GITLINK_MODE);
+    changed_from(repo, marked.collect())
+}
+
+pub(crate) fn changed_from(
+    repo: &Repository,
+    expected: Vec<IndexEntry>,
+) -> Result<BTreeSet<Vec<u8>>, Error> {
     let root = workdir(repo)?;
     let mut compared = Index::new_ext(repo.object_format()).map_err(git_error)?;
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).update_index(false);
-    for entry in index.iter().filter(|entry| is_hidden(entry) && entry.mode != GITLINK_MODE) {
+    for entry in expected {
         let relative = Path::new(OsStr::from_bytes(&entry.path));
         if occupant(root, relative)?.is_some_and(|(found, _)| found == relative) {
             options.pathspec(entry.path.as_slice()).map_err(git_error)?;

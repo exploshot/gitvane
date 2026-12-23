@@ -13,7 +13,7 @@ use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
-use super::{RepositoryEvent, RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryView};
 
 use crate::atoms::{
     ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,

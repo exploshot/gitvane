@@ -402,7 +402,7 @@ fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
 
 fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
     let branch = panel.repository.current_branch()?;
-    let color = |name| Some(panel.repository.branch_color(name));
+    let color = |name: &str| Some(panel.repository.branch_color(name));
     let target = match panel.kind {
         CommandKind::Fetch => None,
         CommandKind::Pull => panel.repository.current_upstream().map(str::to_owned),

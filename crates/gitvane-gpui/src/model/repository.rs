@@ -864,7 +864,7 @@ fn branch_row(
     let (ahead, behind, tooltip) = branch_tracking(trackers, branch);
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
-        color: (branch.kind != RefKind::Tag).then(|| data.branch_color(&branch.full_name)),
+        color: (kind != RefRowKind::Tag).then(|| data.branch_color(&branch.full_name)),
         kind,
         label,
         current: branch.is_head,

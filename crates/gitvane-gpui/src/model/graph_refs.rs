@@ -107,7 +107,7 @@ impl GraphRefView {
         let tracking = RefTracking::of(branch, trackers);
         Self {
             id: branch.full_name.clone(),
-            color: (branch.kind != RefKind::Tag)
+            color: (kind != RefRowKind::Tag)
                 .then(|| theme::branch_color_index(&branch.full_name, default_branch)),
             name: branch.name.clone(),
             kind,

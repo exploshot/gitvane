@@ -88,3 +88,33 @@ pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<Isol
     }
     Err(run_error(AgentRunError::ChoiceRequired { repository_id }))
 }
+
+const FORK_COMMIT_NOT_FULL_OID: &str = "fork commit id must be a full hexadecimal object id";
+
+pub fn show_repository_choice(
+    store: &SqlStore,
+    common: &Path,
+) -> Result<Option<RepositoryAgentChoice>> {
+    let identity = repository_identity_from_directory(common)?;
+    let repository_id = repository_id(common)?;
+    store::get_repository_agent_choice(store, &repository_id, &identity)
+}
+
+pub fn set_repository_choice(
+    store: &SqlStore,
+    common: &Path,
+    choice: RepositoryAgentChoice,
+) -> Result<()> {
+    let identity = repository_identity_from_directory(common)?;
+    let repository_id = repository_id(common)?;
+    store::set_repository_agent_choice(store, &repository_id, &identity, choice, now_ms()?)
+}
+
+pub fn confirm_fork_commit(store: &SqlStore, common: &Path, head_commit: &str) -> Result<()> {
+    if !git_engine::is_full_oid_hex(head_commit) {
+        return Err(Error::Validation { reason: FORK_COMMIT_NOT_FULL_OID.to_owned() });
+    }
+    let identity = repository_identity_from_directory(common)?;
+    let repository_id = repository_id(common)?;
+    store::confirm_fork_run(store, &repository_id, &identity, head_commit, now_ms()?)
+}

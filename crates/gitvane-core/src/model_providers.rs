@@ -135,6 +135,7 @@ pub struct ModelProviderAccount {
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
     pub automatic_use: bool,
+    pub key_account_use: KeyAccountUse,
     pub run_limit: Option<RunSpendingLimit>,
     pub service_url: Option<String>,
     pub model: Option<String>,
@@ -580,6 +581,7 @@ fn account_view(
             profile.key_account_use,
             KeyAccountUse::WhenNeeded | KeyAccountUse::First
         ),
+        key_account_use: profile.key_account_use,
         run_limit: profile
             .run_spending_limit()
             .map_err(|reason| Error::AccountRegistry { reason })?,

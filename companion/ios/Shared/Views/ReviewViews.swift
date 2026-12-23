@@ -67,6 +67,12 @@ struct ReviewView: View {
             if let shown {
                 if !isCurrent { StaleSection(current: true) { self.shown = latest } }
                 overview(shown)
+                Section {
+                    NavigationLink(value: Destination.pullRequest(reference)) {
+                        Label { Text(.pullChecks) } icon: { Image(systemName: "checklist") }
+                    }
+                }
+                .surfaceRow()
                 files(shown)
                 if shown.pendingCount > 0 {
                     PendingSection(host: host, reference: reference, summary: shown) { writing = $0 }

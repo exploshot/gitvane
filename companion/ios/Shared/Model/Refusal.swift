@@ -19,6 +19,8 @@ enum Refusal {
         "companion_approval_settled": .refusedApprovalSettled,
         stateChanged: .refusedStateChanged,
         "companion_files_loading": .filesLoading,
+        "companion_checks_not_green": .refusedChecksNotGreen,
+        "companion_auto_merge_on": .refusedAutoMergeOn,
         actionReplayed: .refusedActionReplayed,
         actionLimit: .refusedActionLimit,
         "companion_run_not_listening": .refusedRunNotListening,

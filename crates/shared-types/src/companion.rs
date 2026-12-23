@@ -9,9 +9,11 @@ use url::{Url, form_urlencoded};
 
 use crate::agent_runtime::{AgentRunId, RunKind, RunState, RunStepKind, RunStepState};
 use crate::agent_tooling::GitVaneTool;
+use crate::check_outcome::CheckOutcome;
 use crate::daemon_artifact::valid_sha256_hex;
 use crate::flow::FlowExecutionState;
 use crate::pr_query::PrQueryState;
+use crate::provider::{ProviderMergeMethod, ProviderReviewerCandidate};
 use crate::text_safety::bounded_line;
 use crate::{DiffFileStatus, PrReviewDecision};
 
@@ -61,10 +63,12 @@ pub enum CompanionCapability {
     ReadToolOutput,
     DecideToolCalls,
     WriteReviews,
+    ManagePullRequests,
+    MergePullRequests,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
@@ -72,6 +76,8 @@ impl CompanionCapability {
         Self::ReadToolOutput,
         Self::DecideToolCalls,
         Self::WriteReviews,
+        Self::ManagePullRequests,
+        Self::MergePullRequests,
     ];
     pub const UNANNOUNCED: [Self; 6] = [
         Self::DecideApprovals,
@@ -272,6 +278,18 @@ pub enum CompanionRequest {
         file: String,
         from: u64,
     },
+    PullRequest {
+        repository: String,
+        number: u64,
+    },
+    JobLog {
+        repository: String,
+        check: String,
+    },
+    ReviewerCandidates {
+        repository: String,
+        query: String,
+    },
     Approvals,
     PendingToolCalls,
     Device {
@@ -296,6 +314,7 @@ pub enum CompanionAction {
     TriggerAgentStep { run_id: AgentRunId, revision: u64, text: String },
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
     Review(CompanionReviewWrite),
+    PullRequest(CompanionPullRequestWrite),
 }
 
 impl CompanionAction {
@@ -310,6 +329,11 @@ impl CompanionAction {
                 ..
             }) if verdict.approves().is_some() => CompanionCapability::SubmitReviews,
             Self::Review(_) => CompanionCapability::WriteReviews,
+            Self::PullRequest(CompanionPullRequestWrite {
+                change: CompanionChange::Merge { .. },
+                ..
+            }) => CompanionCapability::MergePullRequests,
+            Self::PullRequest(_) => CompanionCapability::ManagePullRequests,
         }
     }
 
@@ -320,9 +344,82 @@ impl CompanionAction {
                 write: CompanionWrite::Submit { verdict, .. },
                 ..
             }) => verdict.approves(),
-            Self::CancelRun { .. } | Self::TriggerAgentStep { .. } | Self::Review(_) => None,
+            Self::CancelRun { .. }
+            | Self::TriggerAgentStep { .. }
+            | Self::Review(_)
+            | Self::PullRequest(_) => None,
         }
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionPullRequestWrite {
+    pub repository: String,
+    pub number: u64,
+    pub head: String,
+    pub change: CompanionChange,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionChange {
+    RerunFailed,
+    SetDraft { draft: bool },
+    AddReviewer { login: String },
+    RemoveReviewer { login: String },
+    AddLabel { label: String },
+    RemoveLabel { label: String },
+    Merge { method: ProviderMergeMethod, target_branch: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionPullRequest {
+    pub head: String,
+    pub state: PrQueryState,
+    pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub auto_merge: bool,
+    pub may_manage: bool,
+    pub may_merge: bool,
+    pub can_rerun: bool,
+    pub checks_green: bool,
+    pub check_count: usize,
+    pub checks: Vec<CompanionCheck>,
+    pub reviewers: Vec<String>,
+    pub labels: Vec<String>,
+    pub merge_methods: Vec<ProviderMergeMethod>,
+    pub merge_blocker: Option<CompanionMergeBlocker>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionCheck {
+    pub name: String,
+    pub state: CheckOutcome,
+    pub seconds: Option<u64>,
+    pub log: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionMergeBlocker {
+    NotOpen,
+    Draft,
+    HeadChanged,
+    FilesNotLoaded,
+    ChecksNotGreen,
+    Provider,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionJobLog {
+    pub lines: Vec<String>,
+    pub missing_before: bool,
+    pub missing_after: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,15 +434,45 @@ pub struct CompanionReviewWrite {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionWrite {
-    Reply { thread: String, body: String },
-    Resolve { thread: String, resolved: bool },
-    Edit { comment: String, body: String },
-    Delete { comment: String },
-    Comment { anchor: CompanionAnchor, body: String },
-    AddDraft { anchor: CompanionAnchor, body: String },
-    EditDraft { comment: String, body: String, revision: String },
-    RemoveDraft { comment: String, revision: String },
-    Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
+    Reply {
+        thread: String,
+        body: String,
+    },
+    Resolve {
+        thread: String,
+        resolved: bool,
+    },
+    Edit {
+        comment: String,
+        body: String,
+    },
+    Delete {
+        comment: String,
+    },
+    Comment {
+        anchor: CompanionAnchor,
+        body: String,
+    },
+    AddDraft {
+        anchor: CompanionAnchor,
+        body: String,
+    },
+    EditDraft {
+        comment: String,
+        body: String,
+        revision: String,
+    },
+    RemoveDraft {
+        comment: String,
+        revision: String,
+    },
+    Submit {
+        verdict: CompanionVerdict,
+        body: String,
+        revision: Option<String>,
+        #[serde(default)]
+        merge_shown: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,6 +582,15 @@ pub enum CompanionReply {
     },
     ReviewFile {
         file: CompanionFileDiff,
+    },
+    PullRequest {
+        pull_request: CompanionPullRequest,
+    },
+    JobLog {
+        log: CompanionJobLog,
+    },
+    ReviewerCandidates {
+        candidates: Vec<ProviderReviewerCandidate>,
     },
     Approvals {
         approvals: Vec<CompanionApproval>,

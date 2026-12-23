@@ -46,6 +46,10 @@ pub enum CompanionRejection {
     DraftOutdated,
     #[error("a pending comment cannot be shown whole on the phone; submit on the computer")]
     DraftUnshown,
+    #[error("a merge is scheduled for this pull request, change it on the computer")]
+    AutoMergeOn,
+    #[error("the checks of this commit are not all green")]
+    ChecksNotGreen,
     #[error("the computer does not know whether this was carried out")]
     OutcomeUnknown,
     #[error("this computer has no network address a phone can reach")]

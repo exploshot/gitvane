@@ -424,6 +424,7 @@ pub enum RunFailure {
     ToolStreamRejected,
     ToolServerActivationRejected,
     ToolServerLaunchRejected,
+    KeyAccountAnswerRequired,
     InvalidRequest,
     InvalidRequestAt(InvalidRequestSite),
     Validation {

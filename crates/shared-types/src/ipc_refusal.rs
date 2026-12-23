@@ -293,6 +293,7 @@ ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
     ServerActivationRejected => "agent_tooling_server_activation_rejected",
     ServerLaunchRejected => "agent_tooling_server_launch_rejected",
     CallNotWaiting => "agent_tooling_call_not_waiting",
+    KeyAccountAnswerRequired => "agent_tooling_key_account_answer_required",
 });
 
 // mirrors DependencyInsightsRejection variant-for-variant.

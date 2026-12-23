@@ -919,6 +919,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
         | AgentToolingRejection::HostKeyConfigurationRejected => {
             RunFailure::EnvironmentConfigurationInvalid
         }
+        AgentToolingRejection::KeyAccountAnswerRequired => RunFailure::KeyAccountAnswerRequired,
     }
 }
 

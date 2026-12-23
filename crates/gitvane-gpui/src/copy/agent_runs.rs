@@ -276,6 +276,9 @@ pub const AGENT_RUN_FAILURE_MODEL_UNAVAILABLE: &str = "Model unavailable";
 pub const AGENT_RUN_FAILURE_SIGN_IN_EXPIRED: &str = "The model account sign-in expired and could \
     not be renewed. Sign in again in Settings, Model providers.";
 pub const AGENT_RUN_FAILURE_MODEL_REJECTED: &str = "Model rejected the request";
+pub const AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED: &str = "The only account for this model is \
+    paid by API key and agents may not use it on their own. Allow it in Settings, Model providers, \
+    or choose the account for this run.";
 pub const AGENT_RUN_FAILURE_TOOL_DENIED: &str = "Tool use denied";
 pub const AGENT_RUN_FAILURE_TOOL_STOPPED: &str = "Tool call stopped";
 pub const AGENT_RUN_FAILURE_TOOL_REJECTED: &str = "Tool result rejected";

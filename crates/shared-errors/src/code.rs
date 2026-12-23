@@ -371,6 +371,7 @@ define_error_codes! {
     Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected } => "agent_tooling_server_activation_rejected", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected } => "agent_tooling_server_launch_rejected", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting } => "agent_tooling_call_not_waiting", Conflict,
+    Error::AgentTooling { reason: AgentToolingRejection::KeyAccountAnswerRequired } => "agent_tooling_key_account_answer_required", Refused,
     Error::AgentBus { reason: AgentBusRejection::UnknownPrincipal } => "agent_bus_unknown_principal", NotFound,
     Error::AgentBus { reason: AgentBusRejection::UnknownThread } => "agent_bus_unknown_thread", NotFound,
     Error::AgentBus { reason: AgentBusRejection::GrantDenied } => "agent_bus_grant_denied", Refused,

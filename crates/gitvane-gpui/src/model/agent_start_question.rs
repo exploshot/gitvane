@@ -49,17 +49,24 @@ fn question_for(error: &Error) -> Option<AgentStartQuestion> {
 #[derive(Debug, Default)]
 pub struct AgentStartQuestionModel {
     pending: Option<(PendingAgentStart, AgentStartQuestion)>,
+    last_answered: Option<(PathBuf, AgentStartQuestion)>,
 }
 
 impl AgentStartQuestionModel {
     pub fn offer(&mut self, start: PendingAgentStart, error: &Error) -> bool {
-        match question_for(error) {
-            Some(question) => {
-                self.pending = Some((start, question));
-                true
-            }
-            None => false,
+        let Some(question) = question_for(error) else {
+            return false;
+        };
+        if self
+            .last_answered
+            .as_ref()
+            .is_some_and(|(path, answered)| path.as_path() == start.path() && answered == &question)
+        {
+            self.last_answered = None;
+            return false;
         }
+        self.pending = Some((start, question));
+        true
     }
 
     pub fn open_choice(&mut self, path: PathBuf) {
@@ -87,10 +94,12 @@ impl AgentStartQuestionModel {
     }
 
     pub fn cancel(&mut self) {
-        self.pending = None;
+        *self = Self::default();
     }
 
     pub fn take_retry(&mut self) -> Option<PendingAgentStart> {
-        self.pending.take().map(|(start, _)| start)
+        let (start, question) = self.pending.take()?;
+        self.last_answered = Some((start.path().to_path_buf(), question));
+        Some(start)
     }
 }

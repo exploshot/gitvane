@@ -21,15 +21,13 @@ impl AgentsView {
             return;
         }
         self.rerun_pending = true;
-        self.perform_rerun(run_id, true, cx);
+        self.start_question.cancel();
+        self.perform_rerun(run_id, cx);
     }
 
-    pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, ask: bool, cx: &mut Context<Self>) {
+    pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         let work = self.runs_backend.rerun(run_id);
-        let start = ask
-            .then(|| self.repository.clone())
-            .flatten()
-            .map(|path| PendingAgentStart::Rerun { path, run_id });
+        let start = self.repository.clone().map(|path| PendingAgentStart::Rerun { path, run_id });
         self.begin_agent_run(
             work,
             start,
@@ -92,7 +90,21 @@ impl AgentsView {
             return;
         };
         draft.set_pending(true);
-        self.check_account_preference(path, submission, cx);
+        self.start_question.cancel();
+        self.continue_submit(path, submission, cx);
+    }
+
+    pub(super) fn continue_submit(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        if submission.account.is_some() || !self.runs.repository_choice_known() {
+            self.perform_submit(path, submission, cx);
+        } else {
+            self.check_account_preference(path, submission, cx);
+        }
     }
 
     fn check_account_preference(
@@ -111,7 +123,7 @@ impl AgentsView {
                     view.start_question.open_account_preference(path, submission, question);
                     view.release_task();
                 }
-                None => view.perform_submit(path, submission, true, cx),
+                None => view.perform_submit(path, submission, cx),
             },
             cx,
         );
@@ -121,11 +133,10 @@ impl AgentsView {
         &mut self,
         path: PathBuf,
         submission: TaskSubmission,
-        ask: bool,
         cx: &mut Context<Self>,
     ) {
         let work = self.runs_backend.submit(path.clone(), submission.clone());
-        let start = ask.then_some(PendingAgentStart::Submit { path, submission });
+        let start = Some(PendingAgentStart::Submit { path, submission });
         self.begin_agent_run(work, start, |view| view.task = None, Self::release_task, cx);
     }
 

@@ -47,6 +47,10 @@ pub enum AgentToolingRejection {
     ServerLaunchRejected,
     #[error("the tool call no longer waits for an answer, or it is not the call that was shown")]
     CallNotWaiting,
+    #[error(
+        "the only account for this model is paid by API key and agents may not use it on their own"
+    )]
+    KeyAccountAnswerRequired,
 }
 
 #[derive(

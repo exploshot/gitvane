@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_gpui::agent_run_backend::AgentRunBackend;
-use gitvane_gpui::model::{AgentStartQuestionModel, PendingAgentStart};
+use gitvane_gpui::model::{AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart};
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
 use shared_types::account_registry::{
@@ -26,6 +26,17 @@ fn pending() -> PendingAgentStart {
 
 fn choice_required() -> Error {
     Error::AgentRun { reason: AgentRunError::ChoiceRequired { repository_id: "repo".to_owned() } }
+}
+
+const FORK_HEAD_COMMIT: &str = "abc123";
+
+fn fork_required() -> Error {
+    Error::AgentRun {
+        reason: AgentRunError::ForkConfirmationRequired {
+            repository_id: "repo".to_owned(),
+            head_commit: FORK_HEAD_COMMIT.to_owned(),
+        },
+    }
 }
 
 #[test]
@@ -55,6 +66,28 @@ fn pending_path_stays_the_refused_starts_path() {
     assert_ne!(model.pending_path(), Some(other));
 }
 
+#[test]
+fn a_retry_can_still_be_asked_the_next_different_question() {
+    let mut model = AgentStartQuestionModel::default();
+    assert!(model.offer(pending(), &choice_required()));
+    let retry = model.take_retry().expect("choice answered");
+    assert!(model.offer(retry, &fork_required()));
+    assert_eq!(
+        model.question(),
+        Some(&AgentStartQuestion::Fork { head_commit: FORK_HEAD_COMMIT.to_owned() })
+    );
+}
+
+#[test]
+fn the_same_question_never_loops_after_it_was_just_answered() {
+    let mut model = AgentStartQuestionModel::default();
+    assert!(model.offer(pending(), &choice_required()));
+    let retry = model.take_retry().expect("choice answered");
+    assert!(!model.offer(retry.clone(), &choice_required()));
+    assert_eq!(model.question(), None);
+    assert!(model.offer(retry, &choice_required()));
+}
+
 const SUBSCRIPTION_ACCOUNT_ID: &str = "00000000-0000-0000-0000-0000000000a1";
 const KEY_ACCOUNT_ID: &str = "00000000-0000-0000-0000-0000000000a2";
 const ACCOUNT_TIMESTAMP: i64 = 1;
@@ -66,7 +99,7 @@ fn account_id(value: &str) -> AccountId {
 fn profile(id: AccountId, credential: AccountCredentialReference) -> AccountProfile {
     AccountProfile {
         id,
-        tool: AccountToolKind::Codex,
+        tool: AccountToolKind::ClaudeCode,
         label: "account".to_owned(),
         credential,
         enabled: true,

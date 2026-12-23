@@ -705,6 +705,10 @@ impl AgentRunsModel {
         self.repository_choice
     }
 
+    pub fn repository_choice_loaded(&self) -> bool {
+        self.repository_choice_loaded
+    }
+
     pub fn agents_allowed(&self) -> bool {
         self.repository_choice.is_some_and(|choice| choice != RepositoryAgentChoice::NotAllowed)
     }

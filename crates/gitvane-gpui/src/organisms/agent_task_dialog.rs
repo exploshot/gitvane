@@ -3,11 +3,11 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred, div, px};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, action_click, button, dialog_actions, dialog_panel,
-    edit_action, muted_text, press_if, secondary_button, section_title, text_input,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text,
+    press_if, secondary_button, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +24,7 @@ use crate::molecules::{
     FocusTrap, SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row,
     select_row,
 };
-use crate::organisms::modal_frame_sized;
+use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::theme;
 
 fn kind_row(
@@ -107,6 +107,7 @@ fn review_target_picker(
 }
 
 fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
+    let enabled = !draft.branches().is_empty();
     let value = match draft.base_branch() {
         Some(branch) => branch,
         None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
@@ -115,7 +116,7 @@ fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRun
         AGENT_TASK_BASE_BRANCH_ID,
         copy::AGENT_TASK_BASE_BRANCH_LABEL,
         value.to_owned(),
-        SelectState { open: draft.branch_menu(), enabled: true },
+        SelectState { open: draft.branch_menu(), enabled },
         AgentRunAction::SetTaskBranchMenu,
         draft
             .branches()
@@ -157,13 +158,13 @@ fn blocker_row(blocker: Option<&'static str>) -> Div {
         .children(blocker.map(muted_text))
 }
 
-fn task_panel(
+fn task_body(
     draft: &AgentTaskDraft,
     accounts: &[RunAccount],
     repository: &Path,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
-    let body = layout::column(layout::NORMAL)
+    let fields = layout::column(layout::NORMAL)
         .child(inspector_field_row(
             copy::AGENT_RUN_FACT_REPOSITORY,
             copy::home_relative(repository),
@@ -180,7 +181,7 @@ fn task_panel(
                 )),
             )
         }))
-        .children((!draft.branches().is_empty()).then(|| base_branch_select(draft, on_action)))
+        .child(base_branch_select(draft, on_action))
         .child(account_select(draft, accounts, on_action))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
         .children(match draft.kind() {
@@ -193,29 +194,23 @@ fn task_panel(
         )
         .child(muted_text(copy::AGENT_TASK_NOTE))
         .child(blocker_row(draft.blocker()));
-    dialog_panel(theme::palette().border)
-        .debug_selector(|| AGENT_TASK_DIALOG_SELECTOR.to_owned())
-        .max_h_full()
-        .overflow_hidden()
-        .child(section_title(copy::AGENT_TASK_TITLE))
-        .child(
-            body.min_h_0()
-                .max_h(px(theme::FORM_DIALOG_BODY_MAX_HEIGHT_PX))
-                .scroll_y_fit(AGENT_TASK_DIALOG_BODY_ID),
-        )
-        .child(dialog_actions(
-            button(
-                ButtonKind::Secondary,
-                AGENT_TASK_CANCEL_ID,
-                copy::CANCEL,
-                press_if(!draft.is_pending(), action_click(on_action, AgentRunAction::CloseTask)),
-            ),
-            button(
-                ButtonKind::Primary,
-                AGENT_TASK_START_ID,
-                copy::AGENT_TASK_START,
-                press_if(draft.can_start(), action_click(on_action, AgentRunAction::SubmitTask)),
-            ),
+    div().flex_1().min_h_0().p_3().child(fields.scroll_y_fit(AGENT_TASK_DIALOG_BODY_ID))
+}
+
+fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
+    modal_footer()
+        .child(div().flex_1())
+        .child(button(
+            ButtonKind::Secondary,
+            AGENT_TASK_CANCEL_ID,
+            copy::CANCEL,
+            press_if(!draft.is_pending(), action_click(on_action, AgentRunAction::CloseTask)),
+        ))
+        .child(button(
+            ButtonKind::Primary,
+            AGENT_TASK_START_ID,
+            copy::AGENT_TASK_START,
+            press_if(draft.can_start(), action_click(on_action, AgentRunAction::SubmitTask)),
         ))
 }
 
@@ -227,16 +222,20 @@ pub fn agent_task_dialog(
 ) -> Option<AnyElement> {
     task.map(|(draft, repository)| {
         let dismiss = Rc::clone(on_action);
-        deferred(
-            modal_frame_sized(
-                task_panel(draft, accounts, repository, on_action),
-                theme::AGENT_TASK_MODAL_WIDTH_PX,
-            )
-            .bg(theme::MODAL_SCRIM.rgba())
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| dismiss(AgentRunAction::CloseTask, cx)),
+        modal_shell(
+            &ModalShell {
+                selector: AGENT_TASK_DIALOG_SELECTOR,
+                width_px: theme::AGENT_TASK_MODAL_WIDTH_PX,
+                height_px: theme::AGENT_TASK_MODAL_HEIGHT_PX,
+                focus,
+            },
+            ModalSections {
+                header: modal_bar().child(section_title(copy::AGENT_TASK_TITLE)),
+                toolbar: div(),
+                body: task_body(draft, accounts, repository, on_action),
+                footer: task_footer(draft, on_action),
+            },
+            move |_: &KeyDownEvent, _, cx| dismiss(AgentRunAction::CloseTask, cx),
         )
-        .with_priority(1)
-        .into_any_element()
     })
 }

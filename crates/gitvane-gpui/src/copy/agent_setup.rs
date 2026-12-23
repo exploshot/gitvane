@@ -31,7 +31,7 @@ pub const AGENT_SETUP_GAP_PROVIDER: &str = "No model provider is connected and e
 pub const AGENT_SETUP_GAP_IMAGE: &str = "The guest image is not installed or cannot boot.";
 pub const AGENT_SETUP_GAP_LAYER: &str = "No guest layer provides Codex or Claude Code.";
 pub const AGENT_SETUP_GAP_HOST_CLI: &str =
-    "Codex and Claude Code are not installed on this computer.";
+    "The command line tool for your connected account is not installed on this computer.";
 
 pub const AGENT_SETUP_STEP_DONE: &str = "Done";
 pub const AGENT_SETUP_STEP_TODO: &str = "To do";

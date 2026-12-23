@@ -765,7 +765,16 @@ pub enum AgentSetupGap {
     HostCli,
 }
 
-pub fn agent_setup_gaps(
+async fn host_cli_availability(
+    status: &AgentSettingsStatus,
+) -> Result<(Option<bool>, Option<bool>)> {
+    if status.effective_backend == Some(IsolationClass::MicroVm) {
+        return blocking_account_task(cli_availability_for_settings).await;
+    }
+    Ok((status.claude_code_installed, status.codex_installed))
+}
+
+pub async fn agent_setup_gaps(
     registry: &AccountRegistry,
     status: &AgentSettingsStatus,
     repository_choice: Option<RepositoryAgentChoice>,
@@ -773,14 +782,18 @@ pub fn agent_setup_gaps(
     if repository_choice == Some(RepositoryAgentChoice::NotAllowed) {
         return Ok(Vec::new());
     }
-    let provider = registry.accounts().iter().any(|account| {
-        account.enabled
-            && account_usable(account)
-            && account.tool != AccountToolKind::Antigravity
-            && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
-    });
+    let usable: Vec<&AccountProfile> = registry
+        .accounts()
+        .iter()
+        .filter(|account| {
+            account.enabled
+                && account_usable(account)
+                && account.tool != AccountToolKind::Antigravity
+                && !matches!(account.credential, AccountCredentialReference::Endpoint { .. })
+        })
+        .collect();
     let mut gaps = Vec::new();
-    if !provider {
+    if usable.is_empty() {
         gaps.push(AgentSetupGap::ModelProvider);
     }
     match repository_choice {
@@ -795,9 +808,16 @@ pub fn agent_setup_gaps(
             }
         }
         Some(RepositoryAgentChoice::OnThisComputer) => {
-            let (claude, codex) = cli_availability_for_settings()?;
-            if ![claude, codex].contains(&Some(true)) {
-                gaps.push(AgentSetupGap::HostCli);
+            if !usable.is_empty() {
+                let (claude, codex) = host_cli_availability(status).await?;
+                let installed = |tool: AccountToolKind| match tool {
+                    AccountToolKind::ClaudeCode => claude == Some(true),
+                    AccountToolKind::Codex => codex == Some(true),
+                    AccountToolKind::Antigravity => false,
+                };
+                if !usable.iter().any(|account| installed(account.tool)) {
+                    gaps.push(AgentSetupGap::HostCli);
+                }
             }
         }
         Some(RepositoryAgentChoice::NotAllowed) | None => {}

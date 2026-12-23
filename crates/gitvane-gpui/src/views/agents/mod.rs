@@ -218,6 +218,7 @@ impl AgentsView {
             self.runs.set_repository(self.repository.as_deref());
             self.environment = AgentEnvironmentModel::default();
             self.channels.model = AgentChannelsModel::default();
+            self.setup = AgentSetupModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
             self.reload_repository_choice(cx);

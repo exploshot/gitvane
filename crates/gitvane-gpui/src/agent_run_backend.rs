@@ -641,7 +641,7 @@ impl AgentRunBackend {
         run_on(&self.handle, async move {
             let (registry, _) = backend.pool().await?;
             let status = agent_settings_status(&store, &app_data_dir()?).await?;
-            agent_setup_gaps(&registry, &status, repository_choice)
+            agent_setup_gaps(&registry, &status, repository_choice).await
         })
     }
 }

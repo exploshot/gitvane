@@ -73,6 +73,7 @@ fn explanation_lines(repository_choice: Option<RepositoryAgentChoice>) -> Option
 
 pub fn agent_setup_guide(
     model: &AgentSetupModel,
+    repository_choice_loaded: bool,
     repository_choice: Option<RepositoryAgentChoice>,
     on_action: &ActionHandler<AgentSetupAction>,
 ) -> Div {
@@ -80,6 +81,15 @@ pub fn agent_setup_guide(
         .debug_selector(|| AGENT_SETUP_SELECTOR.to_owned())
         .size_full()
         .p(px(theme::SPACE_16_PX));
+    if !repository_choice_loaded {
+        return frame.child(
+            layout::column(layout::WIDE)
+                .max_w(px(theme::AGENT_SETUP_MAX_WIDTH_PX))
+                .child(section_title(copy::AGENT_SETUP_TITLE))
+                .child(meta_text(copy::AGENT_SETUP_CHECKING))
+                .child(layout::row(layout::NORMAL).child(close_button(on_action))),
+        );
+    }
     if repository_choice == Some(RepositoryAgentChoice::NotAllowed) {
         return frame.child(
             layout::column(layout::WIDE)

@@ -35,28 +35,44 @@ fn connected_account() -> AccountProfile {
     }
 }
 
-#[test]
-fn not_allowed_choice_reports_no_gaps_even_without_a_provider() {
+#[tokio::test]
+async fn not_allowed_choice_reports_no_gaps_even_without_a_provider() {
     let registry = AccountRegistry::empty();
     let gaps = agent_setup_gaps(
         &registry,
         &status_without_guest(),
         Some(RepositoryAgentChoice::NotAllowed),
     )
+    .await
     .expect("the not-allowed choice never looks up the host CLI");
     assert_eq!(gaps, Vec::new());
 }
 
-#[test]
-fn unset_choice_only_checks_the_model_provider() {
+#[tokio::test]
+async fn unset_choice_only_checks_the_model_provider() {
     let empty = AccountRegistry::empty();
     let missing = agent_setup_gaps(&empty, &status_without_guest(), None)
+        .await
         .expect("the unset choice never looks up the host CLI");
     assert_eq!(missing, vec![AgentSetupGap::ModelProvider]);
 
     let connected =
         AccountRegistry::new(vec![connected_account()], Vec::new(), Vec::new()).expect("registry");
     let ready = agent_setup_gaps(&connected, &status_without_guest(), None)
+        .await
         .expect("the unset choice never looks up the host CLI");
     assert_eq!(ready, Vec::new());
+}
+
+#[tokio::test]
+async fn host_choice_needs_the_connected_accounts_own_tool() {
+    let connected =
+        AccountRegistry::new(vec![connected_account()], Vec::new(), Vec::new()).expect("registry");
+    let mut status = status_without_guest();
+    status.claude_code_installed = Some(true);
+    status.codex_installed = Some(false);
+    let gaps = agent_setup_gaps(&connected, &status, Some(RepositoryAgentChoice::OnThisComputer))
+        .await
+        .expect("the host choice looks up the connected account's tool");
+    assert_eq!(gaps, vec![AgentSetupGap::HostCli]);
 }

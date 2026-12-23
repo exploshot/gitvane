@@ -1,9 +1,13 @@
+use std::path::PathBuf;
+
 use gitvane_core::model_providers::AgentSetupGap;
 use shared_types::RepositoryAgentChoice;
 
 use super::load_gate::PanelGate;
 use super::managed::ManagedPage;
 use crate::copy;
+
+pub type SetupKey = (Option<PathBuf>, Option<RepositoryAgentChoice>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentSetupAction {
@@ -40,7 +44,7 @@ const IMAGE_PAGES: &[(ManagedPage, &str, &str)] = &[
 
 #[derive(Debug, Default)]
 pub struct AgentSetupModel {
-    pub gaps: PanelGate<Vec<AgentSetupGap>, ()>,
+    pub gaps: PanelGate<Vec<AgentSetupGap>, SetupKey>,
     requested: bool,
     dismissed: bool,
 }

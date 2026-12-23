@@ -6,7 +6,7 @@ use super::reload_state::RunsJob;
 use super::{AgentSetupSettingsRequested, AgentsView};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::model::{AgentSetupAction, Begin};
+use crate::model::{AgentSetupAction, Begin, SetupKey};
 use crate::organisms::agent_setup_guide;
 
 impl AgentsView {
@@ -27,18 +27,35 @@ impl AgentsView {
         }
     }
 
+    fn setup_key(&self) -> SetupKey {
+        (self.repository.clone(), self.runs.repository_choice())
+    }
+
     fn load_setup(&mut self, cx: &mut Context<Self>) {
-        if self.setup.gaps.start() == Begin::Deferred {
+        if !self.runs.repository_choice_loaded() {
             return;
         }
-        let work = self.runs_backend.setup_gaps(self.runs.repository_choice());
+        let key = self.setup_key();
+        if self.setup.gaps.begin(key.clone()) == Begin::Deferred {
+            return;
+        }
+        let work = self.runs_backend.setup_gaps(key.1);
         let job = RunsJob::new(
             Some(copy::JOB_CHECKING_AGENT_SETUP),
             copy::AGENT_SETUP_LOAD_FAILED,
             copy::AGENT_SETUP_LOAD_GROUP,
         )
-        .failing(|view| view.setup.gaps.abort());
-        self.runs_job(job, work, |view, gaps, _| view.setup.gaps.finish(gaps), cx);
+        .failing(|view| view.setup.gaps.fail(Some(view.setup_key())));
+        self.runs_job(
+            job,
+            work,
+            move |view, gaps, cx| {
+                if view.setup.gaps.apply(Some(view.setup_key()), key, gaps) {
+                    view.load_setup(cx);
+                }
+            },
+            cx,
+        );
     }
 
     fn setup_action(&mut self, action: AgentSetupAction, cx: &mut Context<Self>) {
@@ -55,8 +72,13 @@ impl AgentsView {
         let entity = cx.entity();
         let on_action: ActionHandler<AgentSetupAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.setup_action(action, cx)));
-        self.setup
-            .visible(no_runs)
-            .then(|| agent_setup_guide(&self.setup, self.runs.repository_choice(), &on_action))
+        self.setup.visible(no_runs).then(|| {
+            agent_setup_guide(
+                &self.setup,
+                self.runs.repository_choice_loaded(),
+                self.runs.repository_choice(),
+                &on_action,
+            )
+        })
     }
 }

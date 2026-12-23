@@ -25,6 +25,7 @@ enum Refusal {
         "companion_issue_change_refused": .refusedIssueChangeRefused,
         "companion_approval_settled": .refusedApprovalSettled,
         stateChanged: .refusedStateChanged,
+        readTimedOut: .readingSlow,
         "companion_files_loading": .filesLoading,
         "companion_checks_not_green": .refusedChecksNotGreen,
         "companion_auto_merge_on": .refusedAutoMergeOn,
@@ -63,7 +64,6 @@ enum Refusal {
         switch error {
         case CompanionError.Refused(code: actionLimit): String(localized: .readingLimit)
         case CompanionError.Refused(code: stateChanged): String(localized: .readingOutdated)
-        case CompanionError.Refused(code: readTimedOut): String(localized: .readingSlow)
         default: text(of: error)
         }
     }

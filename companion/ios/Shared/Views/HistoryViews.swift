@@ -27,7 +27,7 @@ struct HistoryView: View {
             try await host.connection.history(repository: repository.id, reference: reference, after: nil)
         }
         .overlay {
-            if reading.value?.commits.isEmpty == true {
+            if let history = reading.value, history.commits.isEmpty, !history.cut {
                 EmptyNote(title: .historyEmpty, symbol: "clock", detail: .historyEmptyDetail)
             }
         }
@@ -271,6 +271,14 @@ private struct ChangedFileRow: View {
 private struct BranchRow: View {
     let branch: CompanionBranch
 
+    private var divergence: LocalizedStringResource {
+        if let ahead = branch.ahead, let behind = branch.behind {
+            .aheadBehind(Int(ahead), Int(behind))
+        } else {
+            .branchNotCounted
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             Text(verbatim: HostText.revealed(branch.name)).font(.callout.monospaced())
@@ -278,7 +286,7 @@ private struct BranchRow: View {
                 Text(.branchWorktree(HostText.line(worktree))).font(.caption).foregroundStyle(Palette.muted)
             }
             if branch.upstream != nil {
-                Text(.aheadBehind(Int(branch.ahead), Int(branch.behind)))
+                Text(divergence)
                     .font(.caption)
                     .foregroundStyle(Palette.muted)
             }

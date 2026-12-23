@@ -5441,7 +5441,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The computer took too long to read this. Try again."
+            "value" : "The computer took too long to read this. Check on the computer that the repository's disk answers."
           }
         }
       }
@@ -5453,6 +5453,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The list is cut here. Older commits are on the computer."
+          }
+        }
+      }
+    },
+    "branchNotCounted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahead and behind not counted"
           }
         }
       }

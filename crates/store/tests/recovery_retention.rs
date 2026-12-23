@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const CRASH_CHILD_PATH: &str = "NGG55_RECOVERY_RETENTION_CRASH_CHILD_PATH";
+const CRASH_CHILD_PATH: &str = "GITVANE_TEST_RECOVERY_RETENTION_CRASH_CHILD_PATH";
 const CRASH_TEST: &str = "recovery_retention::interrupted_write_leaves_no_partial_cache_entry";
 const CRASH_ACKNOWLEDGED: &str = "recovery-retention-crash-child-wrote";
 
@@ -17,7 +17,7 @@ impl FixtureDirectory {
         let timestamp =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "ngg-55-{}-{timestamp}-{}",
+            "proj-55-{}-{timestamp}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));

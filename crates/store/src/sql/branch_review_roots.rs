@@ -1,4 +1,3 @@
-// see NGG-3884
 use std::collections::BTreeSet;
 
 use shared_errors::Result;

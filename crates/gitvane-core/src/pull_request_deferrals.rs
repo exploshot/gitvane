@@ -1,4 +1,3 @@
-// see NGG-4162
 use shared_errors::{Error, Result};
 use store::{SqlStore, StoredPullRequestDeferral};
 

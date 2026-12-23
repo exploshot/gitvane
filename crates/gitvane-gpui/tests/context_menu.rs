@@ -63,6 +63,7 @@ fn stash() -> StashEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        trunk: Listing::Listed("main".to_owned()),
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),
@@ -118,6 +119,7 @@ fn tipped_context() -> BranchContext {
                 branch_merged: None,
                 branch_merge_target: None,
                 branch_checked_out: None,
+                on_remote: None,
             }),
         }),
         review: ReviewLookup::Open(Box::new(ReviewTarget {
@@ -158,6 +160,7 @@ fn commit(parents: usize) -> ContextTarget {
             branch_merged: None,
             branch_merge_target: None,
             branch_checked_out: None,
+            on_remote: None,
         }),
     }
 }

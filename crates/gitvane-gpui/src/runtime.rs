@@ -2828,6 +2828,15 @@ impl RepositoryRuntime {
     }
 
     pub fn load(&self, path: PathBuf, clock: StartupClock) -> ReadFuture<RepositoryData> {
+        let trunk_path = path.clone();
+        let trunk = self.blocking(STACK_PLAN_TRUNK_OPERATION, move || {
+            let repo_path = repository_text(&trunk_path)?;
+            let repository = git_engine::StackRepository::open(
+                repo_path,
+                git_engine::STACK_ANCESTRY_MAX_COMMITS,
+            )?;
+            repository.default_trunk_branch()
+        });
         self.on_session_started(move |session| async move {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
@@ -2842,7 +2851,7 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, stashes, progress) = tokio::join!(
+            let (branches, remotes, stashes, progress, trunk) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
@@ -2862,6 +2871,7 @@ impl RepositoryRuntime {
                     ReadOperation::InProgressOperations {},
                     ReadResult::into_in_progress_operations
                 ),
+                trunk,
             );
             clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
             let branches = branches?;
@@ -2870,6 +2880,7 @@ impl RepositoryRuntime {
             let progress = progress?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
+                trunk: Listing::from_read(trunk),
                 branches,
                 tags: Listing::Pending,
                 remotes,
@@ -2981,17 +2992,6 @@ impl RepositoryRuntime {
         self.on_session(
             move |session| async move { stack_panel::load_stack_plan(&session, path).await },
         )
-    }
-
-    pub fn read_stack_trunk(&self, path: PathBuf) -> RuntimeFuture<String> {
-        self.blocking(STACK_PLAN_TRUNK_OPERATION, move || {
-            let repo_path = repository_text(&path)?;
-            let repository = git_engine::StackRepository::open(
-                repo_path,
-                git_engine::STACK_ANCESTRY_MAX_COMMITS,
-            )?;
-            repository.default_trunk_branch()
-        })
     }
 
     pub fn save_stack_plan(

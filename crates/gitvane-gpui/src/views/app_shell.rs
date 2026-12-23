@@ -3260,11 +3260,11 @@ impl Render for AppShell {
                 cx,
             ))
             .on_action(Self::review_listener::<ReviewNextStack>(
-                ReviewAction::StackNeighbour(1),
+                ReviewAction::StackNeighbour(-1),
                 cx,
             ))
             .on_action(Self::review_listener::<ReviewPreviousStack>(
-                ReviewAction::StackNeighbour(-1),
+                ReviewAction::StackNeighbour(1),
                 cx,
             ))
             .on_action(Self::review_listener::<ReviewToggleNode>(ReviewAction::ToggleNode, cx))

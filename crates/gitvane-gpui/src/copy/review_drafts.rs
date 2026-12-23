@@ -23,11 +23,9 @@ pub const REVIEW_DRAFT_SAVE: &str = "Save comment";
 pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
 pub const REVIEW_DRAFT_PLACEHOLDER: &str = "Write the comment";
 pub const REVIEW_DRAFT_BODY_REQUIRED: &str = "Write a comment before saving";
-pub const REVIEW_DRAFT_HEAD_MOVED: &str =
-    "The pull request head moved since the pending comments were written";
-pub const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base commit";
-pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
-pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
+pub use gitvane_core::review_drafts::{
+    REVIEW_DRAFT_HEAD_MOVED, REVIEW_DRAFT_LINE_INVALID, REVIEW_DRAFT_LOCKED,
+};
 pub fn review_pending_count(count: usize) -> String {
     super::plural(count, "pending comment", "pending comments")
 }
@@ -48,8 +46,6 @@ pub fn review_draft_composer_title(location: &str) -> String {
 }
 pub const REVIEW_DRAFT_RECONCILED: &str = "Checked the submission with the provider";
 pub const REVIEW_DRAFT_RECOVERY_FAILED: &str = "Could not update the pending review comments";
-pub const REVIEW_DRAFT_LOCKED: &str =
-    "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
 pub const REVIEW_DRAFT_NOTHING_TO_SAVE: &str = "There is no pending comment to save";
 pub const REVIEW_DRAFT_COMMENT_MISSING: &str = "The pending comment no longer exists";
 pub const REVIEW_DRAFT_BUSY: &str = "Wait for the pending comment update to finish";

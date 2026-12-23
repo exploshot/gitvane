@@ -179,7 +179,6 @@ pub type StoreOpener = Box<dyn Fn() -> Result<Arc<store::SqlStore>> + Send + Syn
 struct ProviderFirstSource {
     open_store: StoreOpener,
     helper: Arc<dyn git_engine::CredentialSource>,
-    // see NGG-4270
     bound_account: Option<AccountScope>,
     linked_directory: Option<PathBuf>,
     selected: std::sync::Mutex<

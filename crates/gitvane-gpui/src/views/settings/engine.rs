@@ -1,4 +1,4 @@
-use gpui::{Context, Div, ParentElement, Task};
+use gpui::{Context, Div, Task};
 
 use super::SettingsView;
 use crate::model::{ConsequenceView, ManagedCommand, ManagementConfirmation};
@@ -29,8 +29,8 @@ impl EngineState {
 }
 
 impl SettingsView {
-    pub(super) fn revoke_section(&self, cx: &mut Context<Self>) -> Div {
-        let confirmation = self.engine.revoking.as_ref().map(|(confirmation, _)| {
+    pub(super) fn revoke_question(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.engine.revoking.as_ref().map(|(confirmation, _)| {
             let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
             confirmation_card(
                 confirmation,
@@ -39,22 +39,16 @@ impl SettingsView {
                     confirm_entity.update(cx, |view, cx| view.confirm_revoke(cx))
                 }),
                 Box::new(move |_, _, cx| {
-                    cancel_entity.update(cx, |view, cx| view.cancel_revoke(cx))
+                    cancel_entity.update(cx, |view, cx| view.cancel_question(cx))
                 }),
             )
-        });
-        gpui::div().children(confirmation)
+        })
     }
 
     fn confirm_revoke(&mut self, cx: &mut Context<Self>) {
         if let Some((_, command)) = self.engine.revoking.take() {
             self.run_managed(command, cx);
         }
-        cx.notify();
-    }
-
-    fn cancel_revoke(&mut self, cx: &mut Context<Self>) {
-        self.engine.clear_revoke();
         cx.notify();
     }
 }

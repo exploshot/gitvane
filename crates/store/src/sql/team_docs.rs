@@ -73,7 +73,9 @@ fn head_in(snapshot: &Snapshot, document: &str) -> Result<TeamLogHead> {
 
 pub(super) fn identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDENTIFIER_BYTES {
-        return Err(Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier });
+        return Err(Error::TeamDocument {
+            reason: TeamDocumentRejection::invalid_identifier(value),
+        });
     }
     Ok(())
 }

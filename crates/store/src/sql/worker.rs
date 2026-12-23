@@ -2425,6 +2425,20 @@ impl SqlStore {
     ) -> Result<usize> {
         self.write_durable(payload_bytes_of(&(&draft, &comments))?, move |durable| {
             store::save_review_draft(durable, &draft, &comments, expected_revision.as_deref())
+                .map(|(count, _)| count)
+        })
+        .await
+    }
+
+    pub async fn save_review_draft_for_revision(
+        &self,
+        draft: ReviewDraftRecord,
+        comments: Vec<DraftCommentRecord>,
+        expected_revision: Option<String>,
+    ) -> Result<String> {
+        self.write_durable(payload_bytes_of(&(&draft, &comments))?, move |durable| {
+            store::save_review_draft(durable, &draft, &comments, expected_revision.as_deref())
+                .map(|(_, revision)| revision)
         })
         .await
     }
@@ -2524,6 +2538,7 @@ impl SqlStore {
         expected_pull_request_id: RecordId,
         updated_at: i64,
         server_started_at: Option<i64>,
+        expected_revision: Option<String>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>, ReviewSubmissionGuard)> {
         let durable = self.durable_handle();
         self.with_writer_state(move |state| {
@@ -2534,6 +2549,7 @@ impl SqlStore {
                 &expected_pull_request_id,
                 updated_at,
                 server_started_at,
+                expected_revision.as_deref(),
             )?;
             Ok((result.0, result.1, ReviewSubmissionGuard { _lock: lock }))
         })

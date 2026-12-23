@@ -211,7 +211,7 @@ impl GraphDocument {
 
     fn require_identifier(identifier: &str) -> Result<()> {
         if identifier.is_empty() || identifier.contains(EDGE_SEPARATOR) {
-            return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+            return Err(rejected(TeamDocumentRejection::invalid_identifier(identifier)));
         }
         Ok(())
     }

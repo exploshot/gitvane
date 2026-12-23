@@ -17,7 +17,7 @@ LIST_PREFIX = 'list_'
 SCROLL_ATOM_PATH = 'crates/gitvane-gpui/src/atoms/scroll_area.rs'
 SCROLL_ATOM_FUNCTIONS = ('scroll_column', 'scrollbar_frame', 'scrollbar_frame_x', 'scroll_y', 'scroll_x', 'scroll_y_fit')
 BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_x_scroll', 'overflow_scroll', 'track_scroll')
-CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist_ngg3932_followup.json'
+CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist.json'
 RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 

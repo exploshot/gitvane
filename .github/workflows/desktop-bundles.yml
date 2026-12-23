@@ -19,7 +19,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DAGGER_BROKER_URL: http://engine-broker.example:8480
   DAGGER_VERSION: 0.21.12
   DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
   DAGGER_DOWNLOAD_RETRIES: 3
@@ -31,7 +30,7 @@ env:
 jobs:
   bundle:
     name: GPUI ${{ matrix.target }}
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +38,10 @@ jobs:
           - target: linux
           - target: macos
     timeout-minutes: 30
+    environment: ci
+    env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
+      GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -110,9 +113,11 @@ jobs:
     name: Draft GitHub Release
     needs: [bundle]
     if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' && inputs.publish
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 30
     environment: release
+    env:
+      GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
     permissions:
       contents: write
     steps:

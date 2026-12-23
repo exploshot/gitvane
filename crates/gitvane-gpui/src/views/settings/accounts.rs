@@ -25,8 +25,8 @@ use crate::model::{
 };
 use crate::molecules::settings_groups;
 use crate::organisms::{
-    account_connect, account_dialog, confirmation_card, gitvane_account_row, tracker_connect,
-    tracker_empty_line,
+    GitVaneSignInModal, account_connect, account_dialog, confirmation_card, gitvane_account_row,
+    gitvane_sign_in_modal, tracker_connect, tracker_empty_line,
 };
 use crate::runtime::RuntimeFuture;
 use crate::views::SpacesView;
@@ -141,21 +141,42 @@ impl SettingsView {
         })
     }
 
+    pub(super) fn gitvane_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let open = self.gitvane_enrollment().is_some()
+            && self.managed_page() == Some(ManagedPage::GitAccounts)
+            && !SpacesView::is_open(self.spaces.as_ref(), cx);
+        self.gitvane_focus.follow_inside(open, window, cx);
+        open.then(|| self.gitvane_enrollment()).flatten().map(|enrollment| {
+            gitvane_sign_in_modal(
+                &GitVaneSignInModal {
+                    enrollment,
+                    calling: self.accounts.gitvane.calling,
+                    focus: &self.gitvane_focus.trap,
+                },
+                &Self::account_handler(cx),
+            )
+        })
+    }
+
+    pub(super) fn tracker_removal_question(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let tracker = self.accounts.removing_tracker.as_ref()?;
+        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
+        Some(confirmation_card(
+            &ManagementConfirmation::remove_tracker(tracker.label.clone()),
+            &ConsequenceView::none(),
+            Box::new(move |_, _, cx| {
+                confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
+            }),
+            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+        ))
+    }
+
     pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
         let on_action = Self::account_handler(cx);
-        let confirmation = self.accounts.removing_tracker.as_ref().map(|tracker| {
-            let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-            confirmation_card(
-                &ManagementConfirmation::remove_tracker(tracker.label.clone()),
-                &ConsequenceView::none(),
-                Box::new(move |_, _, cx| {
-                    confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
-                }),
-                Box::new(move |_, _, cx| {
-                    cancel_entity.update(cx, |view, cx| view.cancel_tracker_removal(cx))
-                }),
-            )
-        });
         let empty_line = matches!(
             self.managed_state(),
             Some(ManagedState::Loaded(rows)) if !has_trackers(rows)
@@ -180,36 +201,26 @@ impl SettingsView {
         );
         let progress = &self.accounts.gitvane;
         let gitvane = progress.status.as_ref().map(|status| {
-            gitvane_account_row(
-                status,
-                progress.job.is_some() || progress.calling,
-                progress.calling,
-                &on_action,
-            )
+            gitvane_account_row(status, progress.job.is_some() || progress.calling, &on_action)
         });
         let accounts = account_connect(
             gitvane.into_iter().chain(connected),
             (&self.account_focus.openers, cx),
             &on_action,
         );
-        settings_groups([accounts.into_any_element(), trackers.into_any_element()])
-            .children(confirmation)
-            .child(div().flex().child(secondary_button(
+        settings_groups([accounts.into_any_element(), trackers.into_any_element()]).child(
+            div().flex().child(secondary_button(
                 SETTINGS_WIZARD_ID,
                 copy::WIZARD_REOPEN,
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ForgeWizardRequested)),
-            )))
+            )),
+        )
     }
 
     fn confirm_tracker_removal(&mut self, cx: &mut Context<Self>) {
         if let Some(tracker) = self.accounts.removing_tracker.take() {
             self.run_managed(ManagedCommand::RemoveTracker(tracker), cx);
         }
-        cx.notify();
-    }
-
-    fn cancel_tracker_removal(&mut self, cx: &mut Context<Self>) {
-        self.accounts.clear_tracker_removal();
         cx.notify();
     }
 

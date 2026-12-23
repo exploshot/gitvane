@@ -64,11 +64,11 @@ const LOCK_ID: &str = "migration_lock";
 const UNLOCKED: i64 = 0;
 const LOCKED: i64 = 1;
 const EXPECTED_BRANCH_ROWS: usize = 8;
-const CAPTURED_PARENT: &str = "CI_add_report_generation";
-const CAPTURED_CHILD: &str = "dependencies_try_overrides";
-const CAPTURED_FIRST_ROOT: &str = "ABC-102-services-missing-from-report";
-const CAPTURED_THIRD_ROOT: &str = "ABC-101-nested-report-hierarchy";
-const CAPTURED_FOURTH_ROOT: &str = "fix-ci-with-package-feed";
+const CAPTURED_PARENT: &str = "CI_add_lint_step";
+const CAPTURED_CHILD: &str = "dependencies_try_the_newer_parser";
+const CAPTURED_FIRST_ROOT: &str = "XY-102-rename-the-login-page";
+const CAPTURED_THIRD_ROOT: &str = "XY-101-split-the-settings-form";
+const CAPTURED_FOURTH_ROOT: &str = "fix-ci-with-a-cache";
 const CAPTURED_REF_COUNT: usize = 6;
 const CAPTURED_STACK_COUNT: usize = 4;
 const FAN_OUT_STACK: usize = 0;
@@ -357,8 +357,8 @@ fn children_disagreeing_with_parents_and_malformed_files_are_rejected() {
 }
 
 #[test]
-fn real_graphite_ref_corpus_imports_parent_chain_in_recorded_order() {
-    let fixture = BareRemoteFixture::new("interop-graphite-real-refs");
+fn graphite_ref_corpus_imports_parent_chain_in_recorded_order() {
+    let fixture = BareRemoteFixture::new("interop-graphite-refs");
     let metadata_paths = install_graphite_ref_capture(&fixture);
     assert_eq!(metadata_paths.len(), CAPTURED_REF_COUNT + 1);
     let files = file_states(&metadata_paths);
@@ -500,7 +500,7 @@ fn graphite_ref_parent_and_child_names_are_validated_during_parsing() {
 }
 
 #[test]
-fn ngg_926_reoffer_preserves_rejected_existing_branches_without_membership_choices() {
+fn reoffer_preserves_rejected_existing_branches_without_membership_choices() {
     let fixture = BareRemoteFixture::new("interop-graphite-reoffer-rejected");
     write_tree(&fixture);
     let request = request(&fixture, TOOL);

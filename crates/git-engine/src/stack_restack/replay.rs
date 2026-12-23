@@ -829,14 +829,14 @@ fn join(
     Ok(Join::Diverged(diverged_paths))
 }
 
-// see NGG-500: a re-pause recovered after a crash rebuilds the cause the
+// A re-pause recovered after a crash rebuilds the cause the
 // interrupted replay found, so the journal records the same pause reason.
 pub(super) struct RecoveredHalt {
     pub cause: HaltCause,
     pub conflicted_paths: Vec<String>,
 }
 
-// see NGG-407: recomputed from the recorded pick and base, never from the
+// Recomputed from the recorded pick and base, never from the
 // pause index, which the user may already have staged.
 pub(super) fn recovered_halt(
     repository: &Repository,

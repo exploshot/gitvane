@@ -711,7 +711,6 @@ fn authenticated_upload_pack(repository: &Path) -> Reply {
     })
 }
 
-// see NGG-2705
 #[test]
 fn an_https_clone_authenticates_and_keeps_the_credential_off_disk() {
     if !ca_case_is_child("an_https_clone_authenticates_and_keeps_the_credential_off_disk") {
@@ -742,7 +741,6 @@ fn an_https_clone_authenticates_and_keeps_the_credential_off_disk() {
     assert!(!config.contains(TOKEN));
 }
 
-// see NGG-2705
 #[test]
 fn an_https_clone_refuses_a_redirect_and_leaves_nothing_behind() {
     if !ca_case_is_child("an_https_clone_refuses_a_redirect_and_leaves_nothing_behind") {

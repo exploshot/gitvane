@@ -30,7 +30,8 @@ use crate::ordering::{
     OrderedNode, kind_order, order_group, priority_for, ranking_for, score_node,
 };
 use crate::phase::{PhaseTimer, PhaseTotal};
-use crate::tokens::{LanguageFamily, language_family, rust_module_scopes, tokenize_hunk};
+use crate::tokens::tokenize_hunk;
+use git_engine::syntax_facts::{SyntaxBudget, SyntaxFacts, syntax_facts, syntax_facts_supported};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
 use shared_types::pull_request_inbox::PrInboxStaleReason;
@@ -45,6 +46,7 @@ use shared_types::{
     ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackCohesion, ReviewStackTree,
     ReviewTree, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE, compare_ranked_inbox_rows,
 };
+use std::ops::RangeInclusive;
 
 const FIRST_PUBLICATION_BATCH: usize = 1;
 const MAX_PUBLICATION_BATCH: usize = 128;
@@ -66,8 +68,13 @@ const STACK_ORDERING_PHASE: &str = "analyze-stack-ordering";
 const PAGE_MATERIALIZATION_PHASE: &str = "analyze-page-materialization";
 const PUBLICATION_PHASE: &str = "analyze-publication";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
+const SYNTAX_LIMIT_NOTICE: &str =
+    "Review syntax limit reached; connections come from a plain word scan";
+const OLD_SYNTAX_LIMIT_NOTICE: &str =
+    "Review syntax limit reached; removed blank lines were not checked";
+const UNREADABLE_IMPORT_NOTICE: &str = "Rust import contains incomplete syntax";
+const MORE_FILES_ONE: &str = " and 1 more file";
 const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
-const UNREADABLE_IMPORT_SUMMARY: &str = "Some imports could not be read for relations in";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
@@ -82,6 +89,7 @@ pub const MAX_INBOX_ROW_BYTES: usize = 1024 * 1024;
 pub const MAX_INBOX_LABELS_PER_ROW: usize = 256;
 pub const MAX_INBOX_LABEL_ALLOCATION_BYTES: usize = 512 * 1024;
 pub const MAX_REVIEW_ANALYSIS_INVENTORY_FILES: usize = 10_000;
+pub const MAX_REVIEW_SYNTAX_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnchorVerification {
@@ -495,20 +503,20 @@ fn formatting_line(old: &str, new: &str) -> bool {
 
 fn blank_change_inside_multiline_string(
     hunk: &DiffHunk,
-    old_states: Option<&tokens::CommentLineStates>,
-    new_states: Option<&tokens::CommentLineStates>,
+    old_states: Option<&SyntaxFacts>,
+    new_states: Option<&SyntaxFacts>,
 ) -> bool {
     hunk.lines.iter().any(|line| {
         line.content.trim().is_empty()
             && match line.origin {
                 DiffLineOrigin::Deletion => {
                     old_states.zip(line.old_lineno).is_some_and(|(states, line_number)| {
-                        states.is_multiline_string_line(line_number)
+                        states.multiline_text.iter().any(|range| range.contains(&line_number))
                     })
                 }
                 DiffLineOrigin::Addition => {
                     new_states.zip(line.new_lineno).is_some_and(|(states, line_number)| {
-                        states.is_multiline_string_line(line_number)
+                        states.multiline_text.iter().any(|range| range.contains(&line_number))
                     })
                 }
                 DiffLineOrigin::Context => false,
@@ -544,14 +552,14 @@ fn classify_hunk(
     path_classification: Option<ReviewChangeKind>,
     stylesheet: bool,
     hunk: &DiffHunk,
-    old_comment_states: Option<&tokens::CommentLineStates>,
-    new_comment_states: Option<&tokens::CommentLineStates>,
+    old_syntax_facts: Option<&SyntaxFacts>,
+    new_syntax_facts: Option<&SyntaxFacts>,
 ) -> ReviewChangeKind {
     if let Some(kind) = path_classification {
         return kind;
     }
     let blank_inside_multiline_string =
-        blank_change_inside_multiline_string(hunk, old_comment_states, new_comment_states);
+        blank_change_inside_multiline_string(hunk, old_syntax_facts, new_syntax_facts);
     let mut has_changed = false;
     let mut any_import = false;
     let mut all_import_or_blank = true;
@@ -702,7 +710,7 @@ fn ranges_for_hunk(
 }
 
 struct FileDraft {
-    unreadable_import: Option<String>,
+    notices: Vec<String>,
     previous_path: Option<String>,
     line_coverage: ReviewFileLineCoverage,
     section_anchors: Vec<Vec<ReviewAnchor>>,
@@ -758,67 +766,107 @@ fn section_fingerprints(path: &str, hunk: &DiffHunk) -> (String, String) {
     (id, format!("{:x}", content.finalize()))
 }
 
+fn review_syntax_facts(
+    path: &str,
+    source: Option<&str>,
+    lines: &[RangeInclusive<u32>],
+    budget: &mut SyntaxBudget,
+    limit_notice: &str,
+    notices: &mut Vec<String>,
+) -> Result<Option<SyntaxFacts>> {
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    if source.len() > MAX_REVIEW_SYNTAX_BYTES - budget.source_bytes {
+        budget.source_bytes = MAX_REVIEW_SYNTAX_BYTES;
+        notices.push(limit_notice.to_owned());
+        return Ok(None);
+    }
+    let (facts, reason) = match syntax_facts(path, source, lines, budget) {
+        Ok(facts) => {
+            let reason = facts.word_scan;
+            (Some(facts), reason)
+        }
+        Err(Error::CodeIndexSkipped { reason }) => (None, Some(reason)),
+        Err(error) => return Err(error),
+    };
+    if !matches!(reason, Some(shared_errors::CodeIndexSkip::Oversize { .. })) {
+        budget.source_bytes += source.len();
+    }
+    if reason.is_some() {
+        notices.push(limit_notice.to_owned());
+    }
+    Ok(facts)
+}
+
 fn build_file(
     base_reader: &RevisionBlobReader<'_>,
     head_reader: &RevisionBlobReader<'_>,
     inventory_file: &shared_types::ReviewInventoryFile,
     diff_file: Option<&DiffFile>,
+    syntax_budget: &mut SyntaxBudget,
 ) -> Result<FileDraft> {
     let path_classification = path_kind(&inventory_file.path);
     let stylesheet = stylesheet_path(&inventory_file.path);
-    let section_anchors = Vec::new();
     let mut sections = Vec::new();
-    let mut unreadable_import = None;
+    let mut notices = Vec::new();
     if inventory_file.line_coverage == ReviewFileLineCoverage::Complete {
         let diff_file = diff_file
             .ok_or_else(|| invalid("complete review coverage local patch is unavailable"))?;
         if diff_file.binary || diff_file.hunks.is_empty() {
             return Err(invalid("complete review coverage has no textual hunks"));
         }
-        let family = language_family(&inventory_file.path);
-        let source = if family == LanguageFamily::Unknown {
-            None
-        } else {
+        let source = if syntax_facts_supported(&inventory_file.path) {
             head_reader.read_blob_text(&inventory_file.path)?
+        } else {
+            None
         };
-        let old_source = if matches!(
-            family,
-            LanguageFamily::Python | LanguageFamily::Script | LanguageFamily::Go
-        ) {
+        let changed_lines = diff_file
+            .hunks
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .filter(|line| line.origin == DiffLineOrigin::Addition)
+            .filter_map(|line| line.new_lineno)
+            .map(|line| line..=line)
+            .collect::<Vec<_>>();
+        let facts = review_syntax_facts(
+            &inventory_file.path,
+            source.as_deref(),
+            &changed_lines,
+            syntax_budget,
+            SYNTAX_LIMIT_NOTICE,
+            &mut notices,
+        )?;
+        if facts.as_ref().is_some_and(|facts| !facts.unreadable_import_lines.is_empty()) {
+            notices.push(UNREADABLE_IMPORT_NOTICE.to_owned());
+        }
+        let old_lines = diff_file
+            .hunks
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .filter(|line| {
+                line.origin == DiffLineOrigin::Deletion && line.content.trim().is_empty()
+            })
+            .filter_map(|line| line.old_lineno)
+            .map(|line| line..=line)
+            .collect::<Vec<_>>();
+        let old_facts = if syntax_facts_supported(&inventory_file.path) && !old_lines.is_empty() {
             let old_path = match inventory_file.previous_path.as_deref() {
                 Some(path) => path,
                 None => &inventory_file.path,
             };
-            base_reader.read_blob_text(old_path)?
+            let old_source = base_reader.read_blob_text(old_path)?;
+            review_syntax_facts(
+                old_path,
+                old_source.as_deref(),
+                &old_lines,
+                syntax_budget,
+                OLD_SYNTAX_LIMIT_NOTICE,
+                &mut notices,
+            )?
         } else {
             None
         };
-        let module_scopes = if family == LanguageFamily::Rust {
-            match source.as_deref() {
-                Some(source) => rust_module_scopes(source)?,
-                None => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-        unreadable_import = module_scopes.iter().find_map(|scope| scope.unreadable_import.clone());
-        let mut remaining_comment_state_bytes = tokens::MAX_COMMENT_LINE_STATE_BYTES;
-        let comment_states = if family == LanguageFamily::Rust {
-            None
-        } else {
-            source
-                .as_deref()
-                .map(|source| {
-                    tokens::comment_line_states(family, source, &mut remaining_comment_state_bytes)
-                })
-                .transpose()?
-        };
-        let old_comment_states = old_source
-            .as_deref()
-            .map(|source| {
-                tokens::comment_line_states(family, source, &mut remaining_comment_state_bytes)
-            })
-            .transpose()?;
         let mut section_id_occurrences = BTreeMap::new();
         for hunk in &diff_file.hunks {
             let (fingerprint, content_anchor) = section_fingerprints(&inventory_file.path, hunk);
@@ -837,24 +885,19 @@ fn build_file(
                     path_classification,
                     stylesheet,
                     hunk,
-                    old_comment_states.as_ref(),
-                    comment_states.as_ref(),
+                    old_facts.as_ref(),
+                    facts.as_ref(),
                 ),
-                tokens: tokenize_hunk(
-                    &inventory_file.path,
-                    hunk,
-                    &module_scopes,
-                    comment_states.as_ref(),
-                )?,
+                tokens: tokenize_hunk(&inventory_file.path, hunk, facts.as_ref()),
             });
         }
     }
     let change_kind = file_change_kind(path_classification, &sections);
     Ok(FileDraft {
-        unreadable_import,
+        notices,
         previous_path: inventory_file.previous_path.clone(),
         line_coverage: inventory_file.line_coverage,
-        section_anchors,
+        section_anchors: Vec::new(),
         facts: FileFacts {
             id: inventory_file.id.clone(),
             path: inventory_file.path.clone(),
@@ -1009,19 +1052,6 @@ struct AssemblyContext<'a, 'source> {
     progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
 }
 
-fn unreadable_import_notice(drafts: &[FileDraft]) -> String {
-    let mut unreadable = drafts.iter().filter_map(|draft| {
-        draft.unreadable_import.as_deref().map(|cause| (draft.facts.path.as_str(), cause))
-    });
-    let Some((path, cause)) = unreadable.next() else {
-        return String::new();
-    };
-    match unreadable.count() {
-        0 => format!(" {UNREADABLE_IMPORT_SUMMARY} {path} ({cause})."),
-        more => format!(" {UNREADABLE_IMPORT_SUMMARY} {path} ({cause}) and {more} more files."),
-    }
-}
-
 fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Result<ReviewAnalysis> {
     let AssemblyContext {
         graph,
@@ -1096,7 +1126,24 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         Some(reason) => format!(" {HOTSPOT_UNAVAILABLE_SUMMARY} {reason}."),
         None => String::new(),
     };
-    let import_notice = unreadable_import_notice(drafts);
+    let mut noticed = BTreeMap::new();
+    for draft in drafts.iter() {
+        for notice in &draft.notices {
+            noticed
+                .entry(notice.as_str())
+                .and_modify(|(_, more)| *more += 1)
+                .or_insert((draft.facts.path.as_str(), 0_usize));
+        }
+    }
+    let mut syntax_notice = String::new();
+    for (notice, (path, more)) in noticed {
+        let more = match more {
+            0 => String::new(),
+            1 => MORE_FILES_ONE.to_owned(),
+            more => format!(" and {more} more files"),
+        };
+        syntax_notice.push_str(&format!(" {path}{more} ({notice})."));
+    }
     let mut analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         scope: inventory.scope.clone(),
@@ -1104,7 +1151,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             .to_string(),
         summary: format!(
             "Review {file_count} changed files across {stack_count} stacks linked by \
-             {relation_count} relations.{truncation_notice}{hotspot_notice}{import_notice}"
+             {relation_count} relations.{truncation_notice}{hotspot_notice}{syntax_notice}"
         ),
         confidence: None,
         stacks,
@@ -1195,13 +1242,17 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
                 .breakdowns
                 .get(index)
                 .ok_or_else(|| invalid("review file score breakdown is unavailable"))?;
+            let mut explanation = titles::node_explanation(graph, *index)?;
+            for notice in &draft.notices {
+                explanation.push_str(&format!(" {notice}."));
+            }
             stack_files.push(ReviewFile {
                 id: draft.facts.id.clone(),
                 path: draft.facts.path.clone(),
                 previous_path: draft.previous_path.clone(),
                 review_priority: priority_for(score, table),
                 change_kind: draft.facts.change_kind,
-                explanation: titles::node_explanation(graph, *index)?,
+                explanation,
                 line_coverage: draft.line_coverage,
                 section_tree,
                 ranking: ranking_for(
@@ -1315,7 +1366,10 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     let authoritative_diff_duration = diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
-    for inventory_file in &inventory.files {
+    let mut syntax_budget = SyntaxBudget::default();
+    let mut ordered_files = inventory.files.iter().collect::<Vec<_>>();
+    ordered_files.sort_by(|left, right| left.path.cmp(&right.path));
+    for inventory_file in ordered_files {
         let diff_file = diff.get(&inventory_file.path).ok_or_else(|| {
             invalid("review inventory file is absent from the authoritative diff")
         })?;
@@ -1324,16 +1378,16 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
             &head_reader,
             inventory_file,
             diff_file.compatible.as_ref(),
+            &mut syntax_budget,
         )?);
         progress(drafts.len(), inventory.files.len(), None, None)?;
     }
     if diff.len() != drafts.len() {
         return Err(invalid("authoritative diff contains unconsumed files"));
     }
-    drafts.sort_by(|left, right| left.facts.path.cmp(&right.facts.path));
     let file_build_duration = build_phase.finish(FILE_BUILD_PHASE, drafts.len());
 
-    let facts = drafts.iter().map(|draft| draft.facts.clone()).collect::<Vec<_>>();
+    let facts = drafts.iter().map(|draft| &draft.facts).collect::<Vec<_>>();
     let graph_phase = PhaseTimer::start();
     let graph = graph::build(&facts, rule_table)?;
     let relation_graph_duration = graph_phase.finish(RELATION_GRAPH_PHASE, graph.nodes.len());

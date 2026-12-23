@@ -16,7 +16,7 @@ use crate::scan_checkpoint::{SCAN_TIME_BUDGET, is_budget_exhausted, with_deadlin
 use crate::subtrees::trailers::parse_subtree_trailers;
 
 const SUBTREE_DISCOVERY_OPERATION: &str = "list_subtrees";
-// see NGG-193: bounds history walk cost on large repositories.
+// Bounds history walk cost on large repositories.
 const MAX_SUBTREE_WALK_COMMITS: usize = 5_000;
 const SCAN_OPERATION: &str = "subtree scan";
 
@@ -63,10 +63,10 @@ fn scan_subtrees(
         let commit =
             repository.find_commit(oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
         let commit_oid = oid.to_string();
-        // see NGG-193: one malformed trailer must not abort the 5,000-commit walk.
+        // One malformed trailer must not abort the 5,000-commit walk.
         match parse_subtree_trailers(&commit_oid, commit.message_bytes()) {
             Ok(Some(parsed)) => {
-                // see NGG-193: only surface a remote hint when the split
+                // Only surface a remote hint when the split
                 // commit it names still resolves in this repository.
                 let split_resolves =
                     match parsed.split_commit.as_deref().and_then(|oid| {

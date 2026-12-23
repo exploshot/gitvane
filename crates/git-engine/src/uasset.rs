@@ -467,7 +467,24 @@ pub fn read_uasset_summary(repo_path: &str, source: &DiffBlob) -> Result<UassetS
         return Ok(UassetSummaryRead::TooLarge { size: size as u64 });
     }
     let blob = repo.find_blob(oid).map_err(|error| git_err(UASSET_READ_OPERATION, error))?;
-    Ok(uasset_summary_from_bytes(blob.content()))
+    match crate::lfs_pointer::resolve_pointer_content(&repo, blob.content(), MAX_UASSET_BLOB_BYTES)?
+    {
+        crate::lfs_pointer::PointerContent::NotAPointer => {
+            Ok(uasset_summary_from_bytes(blob.content()))
+        }
+        crate::lfs_pointer::PointerContent::Found { bytes, .. } => {
+            Ok(uasset_summary_from_bytes(&bytes))
+        }
+        crate::lfs_pointer::PointerContent::NotOnComputer { size } => {
+            Ok(UassetSummaryRead::LfsNotDownloaded { size })
+        }
+        crate::lfs_pointer::PointerContent::Damaged { size } => {
+            Ok(UassetSummaryRead::LfsDamaged { size })
+        }
+        crate::lfs_pointer::PointerContent::TooLarge { size } => {
+            Ok(UassetSummaryRead::TooLarge { size })
+        }
+    }
 }
 
 #[cfg(test)]

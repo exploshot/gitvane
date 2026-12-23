@@ -173,7 +173,7 @@ impl ProviderCapability {
             Self::ServerVersionReport => "server version report",
             Self::JobLogs => "job logs",
             Self::TeamMembership => "viewer team membership",
-            // see NGG-377: GitHub native Stacks REST API (public preview).
+            // GitHub native Stacks REST API (public preview).
             Self::NativeStacks => "native stacked pull request API",
             Self::ReviewCommentReply => "review comment reply",
             Self::ReviewThreadResolve => "review thread resolution",

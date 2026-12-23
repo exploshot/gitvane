@@ -27,7 +27,7 @@ pub const MAX_ACCOUNTS: usize = 64;
 pub const MAX_FALLBACKS: usize = 16;
 pub const MAX_TOOL_SELECTIONS: usize = 8;
 pub const MAX_REPOSITORY_OVERRIDES: usize = 512;
-// see NGG-291: the store's persisted record envelope adds one encoding-
+// The store's persisted record envelope adds one encoding-
 // version byte on top of this JSON payload; see ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES.
 pub const MAX_ENCODED_REGISTRY_BYTES: usize = 256 * 1024 - 1;
 pub const MAX_LABEL_BYTES: usize = 128;
@@ -930,7 +930,7 @@ fn validate_global_selections(
     Ok(())
 }
 
-// see NGG-291: static per-field caps alone admit a registry whose encoding
+// Static per-field caps alone admit a registry whose encoding
 // exceeds the store's persisted budget; this closes that gap directly.
 fn validate_encoded_budget(registry: &AccountRegistry) -> Result<()> {
     let encoded = serde_json::to_vec(registry).map_err(|_| Rejection::EncodingUnavailable)?;

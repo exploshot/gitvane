@@ -54,6 +54,7 @@ pub struct CommitDetail<'a> {
     pub scroll: &'a ScrollHandle,
     pub layout: &'a SplitLayout,
     pub issue_binding: ReferenceBinding<'a>,
+    pub now: i64,
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {
@@ -219,6 +220,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
                 .children(props.model.header().map(|header| {
                     commit_header(&CommitHeaderProps {
                         header,
+                        now: props.now,
                         copied: props.model.copied(),
                         on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
                         on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),

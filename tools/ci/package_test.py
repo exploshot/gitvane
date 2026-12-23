@@ -41,7 +41,6 @@ RAN_MESSAGE = 'package tests: {package}/{target} ran {count} tests'
 INNER_CFG = '#![cfg('
 CARGO_SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 ALL_TESTS = '--tests'
-# NGG-4238
 MESSAGE_FORMAT = '--message-format=json-render-diagnostics'
 TARGET_DIRECTORY_VARIABLE = 'CARGO_TARGET_DIR'
 DEFAULT_TARGET_DIRECTORY = 'target'
@@ -208,7 +207,7 @@ def build(packages):
     path = binaries_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(binaries))
-    # Cargo builds the binaries of a package with its integration tests, NGG-4143
+    # Cargo builds the binaries of a package with its integration tests
     if cargo_snapshot.STRUCTURAL_HELPER_PACKAGE not in packages:
         helper = subprocess.call([sys.executable, str(CARGO_SNAPSHOT), 'build', '--locked',
                                   '-p', cargo_snapshot.STRUCTURAL_HELPER_PACKAGE,

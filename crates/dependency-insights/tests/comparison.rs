@@ -201,7 +201,7 @@ fn npm_osv_boundaries_include_prereleases_and_ignore_build_metadata() {
 }
 
 #[test]
-fn git_57_pnpm_packages_without_a_declared_registry_still_get_advisories() {
+fn pnpm_packages_without_a_declared_registry_still_get_advisories() {
     let manifest = br#"{"dependencies":{"example":"^1.0.0"}}"#;
     let lock = b"lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      example:\n        specifier: ^1.0.0\n        version: 1.0.0\n";
     let rows = parse_manifest(
@@ -220,7 +220,7 @@ fn git_57_pnpm_packages_without_a_declared_registry_still_get_advisories() {
 }
 
 #[test]
-fn ngg_4159_a_pnpm_bump_to_a_vulnerable_version_is_introduced() {
+fn a_pnpm_bump_to_a_vulnerable_version_is_introduced() {
     let records = [finding(INTRODUCED_ID, HEAD_VERSION, None)];
     let side = |version: &str| {
         let manifest = format!(r#"{{"dependencies":{{"{PACKAGE}":"{version}"}}}}"#);
@@ -401,7 +401,7 @@ fn rejected_range_shape_fails_only_its_record_and_keeps_the_valid_match() {
 }
 
 #[test]
-fn ngg_4159_aliased_records_with_different_licences_match_one_row() {
+fn aliased_records_with_different_licences_match_one_row() {
     let mut ghsa = finding("GHSA-q7v9-x93c-xqv3", "1.3.0", Some("9.0.0"));
     ghsa.identifier.aliases = vec!["CVE-2026-115909".into(), "RUSTSEC-2026-0429".into()];
     ghsa.source_licence = "CC-BY-4.0 OR MIT".into();

@@ -336,7 +336,7 @@ async fn an_unconfirmed_draft_can_be_reopened_to_drafting_for_a_deliberate_resub
         .expect("reopened draft can be resubmitted deliberately");
 }
 
-// NGG-343: append is the ninth draft-content writer; without this guard a
+// Append is the ninth draft-content writer; without this guard a
 // comment can be appended to a draft the provider already has a receipt for.
 #[tokio::test]
 async fn appending_a_comment_to_a_submitting_draft_is_refused() {
@@ -388,6 +388,7 @@ async fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_i
             draft.pull_request_id.clone(),
             DISCARDED_AT,
             Some(SERVER_STARTED_AT),
+            None,
         )
         .await
         .expect("submission begun");
@@ -418,6 +419,7 @@ async fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_i
             draft.pull_request_id.clone(),
             DISCARDED_AT + 3,
             Some(SERVER_STARTED_AT + 7),
+            None,
         )
         .await
         .expect("second submission begun");
@@ -428,4 +430,28 @@ async fn beginning_a_submission_records_its_start_and_a_later_attempt_replaces_i
             .expect("start lookup after second attempt"),
         Some(SERVER_STARTED_AT + 7)
     );
+}
+
+#[tokio::test]
+async fn a_submission_of_a_draft_that_changed_since_it_was_seen_never_begins() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let head = seeded_oid(HEAD_SEED);
+    seed_chain(&store, &head).await;
+    let draft = review_draft(&head, OutboxState::Queued);
+    store.save_review_draft(draft.clone(), Vec::new(), None).await.expect("draft written");
+
+    let refused = store
+        .begin_review_draft_submission(
+            draft.id.clone(),
+            draft.pull_request_id.clone(),
+            DISCARDED_AT,
+            Some(SERVER_STARTED_AT),
+            Some("an earlier revision".to_owned()),
+        )
+        .await;
+
+    assert!(refused.is_err());
+    let held = store.find_review_draft(draft.id.clone()).await.expect("draft read");
+    assert_eq!(held.map(|held| held.state), Some(OutboxState::Queued));
 }

@@ -69,7 +69,7 @@ fn original() -> Files {
     Files::from([(SOURCE.to_string(), content(0)), (OTHER.to_string(), content(1))])
 }
 
-// see NGG-406: None already requests rename detection in vendored libgit2.
+// None already requests rename detection in vendored libgit2.
 #[test]
 fn default_and_explicit_detection_transport_edit_to_renamed_file() {
     let fixture = Fixture::new();

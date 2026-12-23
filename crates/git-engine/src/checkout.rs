@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorCode, Oid, ReferenceType,
-    Repository, build::CheckoutBuilder,
+    Branch, BranchType, CheckoutNotificationType, Commit, ConfigLevel, ErrorCode, Oid,
+    ReferenceType, Repository, build::CheckoutBuilder,
 };
 use shared_errors::{CheckoutFilterRefusal::Libgit2Checkout, Error};
 use shared_types::{
@@ -216,7 +216,6 @@ pub fn create_branch(
     )
 }
 
-// see NGG-590
 pub(crate) fn create_branch_at_revision(
     repo_path: &str,
     repo: &Repository,
@@ -505,6 +504,7 @@ pub fn inspect_context_target(
     } else {
         None
     };
+    let on_remote = move_target_on_remote(repo_path, &repo, oid, parent.as_ref().map(Commit::id))?;
     Ok(ContextTargetState {
         rewrite_reachable,
         interactive_rebase_range,
@@ -514,7 +514,36 @@ pub fn inspect_context_target(
         branch_merged,
         branch_merge_target,
         branch_checked_out,
+        on_remote,
     })
+}
+
+fn move_target_on_remote(
+    repo_path: &str,
+    repo: &Repository,
+    commit_oid: Oid,
+    parent_oid: Option<Oid>,
+) -> Result<Option<bool>, Error> {
+    let mut refs = crate::branches::list_branch_refs(repo_path)?;
+    let mut incomplete = false;
+    refs.retain(|branch| {
+        if !matches!(branch.kind, shared_types::RefKind::RemoteBranch) {
+            return false;
+        }
+        let resolved = crate::validation::parse_repository_oid(repo, &branch.target_sha)
+            .ok()
+            .is_some_and(|oid| repo.find_commit(oid).is_ok());
+        incomplete |= !resolved;
+        resolved
+    });
+    if refs.is_empty() {
+        return Ok((!incomplete).then_some(false));
+    }
+    let unpublished =
+        crate::branch_containment::unpublished_commits(repo_path, &refs, &commit_oid.to_string())?;
+    let published =
+        std::iter::once(commit_oid).chain(parent_oid).any(|oid| !unpublished.contains(&oid));
+    Ok(if published { Some(true) } else { (!incomplete).then_some(false) })
 }
 
 fn local_branch<'repo>(

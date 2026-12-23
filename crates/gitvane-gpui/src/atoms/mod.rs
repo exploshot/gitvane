@@ -64,9 +64,12 @@ pub use input_field::{
     name_input_field, search_counter, search_key, search_state,
 };
 pub use label::{caps_title, heading, meta_text, mono_text, muted_text, section_title};
-pub use lane_canvas::{EdgeTone, Stroke, diamond_layer, edge_layer, lane_canvas};
+pub use lane_canvas::{
+    EdgeTone, Stroke, canvas_background, diamond_layer, edge_layer, edge_layer_scaled, lane_canvas,
+    lane_tail,
+};
 pub use log_row::log_row;
-pub use markdown_text::{OpenMarkdownLink, markdown_text};
+pub use markdown_text::{OpenMarkdownLink, markdown_text, written_markdown};
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
     SharedClickHandler, action_click, action_press, action_press_if, control_chrome, focus_ring,
@@ -76,7 +79,7 @@ pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
 pub use qr_code::qr_code;
 pub use rail_item::rail_item;
-pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
+pub use ref_chip::{ref_chip, ref_glyph};
 pub use reveal::{hover_reveal, reveal_spring};
 pub use review_cards::{highlight_card, order_circle, side_card};
 pub use row_state::{edge_bar, hover_wash, selected_row, selected_wash};

@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px, rgb};
 
 use crate::atoms::{
     ButtonKind, ClickHandler, ConfirmHint, ConfirmKeys, KeyAction, ScrollRegion,
@@ -12,6 +12,35 @@ use crate::copy;
 use crate::element_ids::ConfirmationIds;
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::theme::{self, ThemeStyle};
+
+pub(super) fn warning_slot(id: &'static str, lines: impl IntoIterator<Item = AnyElement>) -> Div {
+    let suffix = crate::element_ids::REWRITE_WARNING_SUFFIX;
+    div().h(px(theme::REWRITE_WARNING_HEIGHT_PX)).flex_shrink_0().child(
+        layout::column(layout::NORMAL)
+            .h_full()
+            .scroll_y(SharedString::from(format!("{id}-{suffix}")))
+            .children(lines),
+    )
+}
+
+fn consequence_text(consequence: &ConsequenceView) -> Vec<AnyElement> {
+    let danger = rgb(theme::palette().danger);
+    let mut lines: Vec<AnyElement> =
+        consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()).collect();
+    if !consequence.blockers.is_empty() {
+        lines.push(
+            muted_text(copy::CONSEQUENCE_BLOCKERS_HEADING).text_color(danger).into_any_element(),
+        );
+        lines.extend(
+            consequence
+                .blockers
+                .iter()
+                .cloned()
+                .map(|blocker| muted_text(blocker).text_color(danger).into_any_element()),
+        );
+    }
+    lines
+}
 
 pub fn danger_panel() -> Div {
     danger_surface().border_1().border_color(rgb(theme::palette().danger))
@@ -73,10 +102,10 @@ pub fn labelled_confirmation(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    let danger = rgb(theme::palette().danger);
     let on_confirm: SharedClickHandler = Rc::from(on_confirm);
     let on_cancel: SharedClickHandler = Rc::from(on_cancel);
-    let confirm_key: Option<KeyAction> = (consequence.confirmable && shortcut_enabled).then(|| {
+    let confirmable = consequence.confirmable;
+    let confirm_key: Option<KeyAction> = (confirmable && shortcut_enabled).then(|| {
         let on_confirm = Rc::clone(&on_confirm);
         Rc::new(move |window: &mut Window, cx: &mut App| {
             on_confirm(&ClickEvent::default(), window, cx)
@@ -86,33 +115,27 @@ pub fn labelled_confirmation(
         let on_cancel = Rc::clone(&on_cancel);
         Rc::new(move |window, cx| on_cancel(&ClickEvent::default(), window, cx))
     };
-    let has_consequence_lines = !consequence.lines.is_empty() || !consequence.blockers.is_empty();
-    let consequence_lines = has_consequence_lines.then(|| {
-        layout::column(layout::NORMAL)
-            .max_h(px(theme::CONFIRMATION_LINES_MAX_HEIGHT_PX))
-            .scroll_y_fit(format!("{}-lines", ids.selector))
-            .children(consequence.lines.iter().cloned().map(muted_text))
-            .children(
-                (!consequence.blockers.is_empty())
-                    .then(|| muted_text(copy::CONSEQUENCE_BLOCKERS_HEADING).text_color(danger)),
-            )
-            .children(
-                consequence
-                    .blockers
-                    .iter()
-                    .cloned()
-                    .map(|blocker| muted_text(blocker).text_color(danger)),
-            )
-    });
     let panel = danger_panel()
         .debug_selector(|| ids.selector.to_owned())
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
         .child(muted_text(text.warning))
-        .children(consequence_lines);
+        .map(|panel| {
+            let lines = consequence_text(consequence);
+            if consequence.reserves_space {
+                panel.child(warning_slot(ids.selector, lines))
+            } else {
+                panel.children((!lines.is_empty()).then(|| {
+                    layout::column(layout::NORMAL)
+                        .max_h(px(theme::CONFIRMATION_LINES_MAX_HEIGHT_PX))
+                        .scroll_y_fit(format!("{}-lines", ids.selector))
+                        .children(lines)
+                }))
+            }
+        });
+
     let confirm_label = text.confirm;
-    let confirmable = consequence.confirmable;
     div().child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key, move |focus| {
         panel
             .child(

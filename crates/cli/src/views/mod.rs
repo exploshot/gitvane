@@ -69,8 +69,8 @@ pub use pr::{merge_options, merge_state, provider_review, provider_timeline};
 pub use pr::{pull_request_list, pull_request_show};
 pub use provider_compatibility::render as provider_compatibility;
 pub use rebase::{
-    abort as rebase_abort, availability as rebase_availability, execution as rebase_execution,
-    plan as rebase_plan, recoveries as rebase_recoveries,
+    REWRITE_CONFIRM_HELP, abort as rebase_abort, availability as rebase_availability,
+    execution as rebase_execution, plan as rebase_plan, recoveries as rebase_recoveries,
 };
 pub use refs::{deleted as ref_deleted, set as ref_set};
 pub use remote::render as remotes;

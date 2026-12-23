@@ -45,6 +45,7 @@ fn file(hunks: Vec<DiffHunk>) -> DiffFile {
         new_blob: None,
         encoding: None,
         hunks,
+        content_unchanged: false,
     }
 }
 
@@ -290,6 +291,7 @@ fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
             working: Some(WorkingBlob { path: path.into(), modified: (1, 0) }),
             oid: None,
             bytes: size,
+            lfs: None,
         }),
         ..file(Vec::new())
     };

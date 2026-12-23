@@ -72,7 +72,7 @@ impl std::fmt::Display for StderrTail {
     }
 }
 
-fn is_invisible(character: char) -> bool {
+pub(crate) fn is_invisible(character: char) -> bool {
     let code = u32::from(character);
     character.is_control()
         || FORMAT_CHARACTER_RANGES.iter().any(|(low, high)| (*low..=*high).contains(&code))

@@ -12,7 +12,6 @@ fn missing_current_pin_tables_report_zero_coverage_after_resume() {
     let coverage_dropped = write
         .delete_table(TableDefinition::<(&[u8], &[u8]), u64>::new("commit_index_pin_coverage_v2"))
         .expect("drop pin coverage");
-    // see NGG-1934
     assert!(layout_dropped && coverage_dropped);
     write.commit().expect("commit");
     let pin = "a".repeat(40);

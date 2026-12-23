@@ -15,7 +15,7 @@ const DESCRIPTION_BODY_STALE: &str =
 const DESCRIPTION_BODY_FIELD: &str = "body";
 const EXPECTED_HEAD_FIELD: &str = "expected_head";
 
-// see NGG-378: shared by GitLab's PUT-based description update.
+// Shared by GitLab's PUT-based description update.
 pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {
     let checked = wire::prose_str(body, DESCRIPTION_BODY_FIELD)?;
     crate::stack_markers::assert_markers_well_formed(&checked)?;

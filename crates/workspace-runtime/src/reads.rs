@@ -1992,7 +1992,7 @@ fn dispatch_read(
             Ok(ReadResult::Changelog(crate::changelog::group_commits(&from_ref, &to_ref, commits)))
         }
         ReadOperation::DestructivePreview { operation } => {
-            git_engine::preview_destructive_operation(path, &operation)
+            git_engine::preview_destructive_operation(path, &operation, checkpoint)
                 .map(ReadResult::DestructivePreview)
         }
         ReadOperation::ContextTarget { commit_oid, branch_name } => {

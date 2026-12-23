@@ -51,7 +51,7 @@ fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
     Ok(())
 }
 const FOREIGN_CONTROL_BYTES: &[u8] = b"foreign replacement";
-const CHILD_PATH: &str = "NGG474_REPOSITORY_LEASE_CHILD_PATH";
+const CHILD_PATH: &str = "GITVANE_TEST_REPOSITORY_LEASE_CHILD_PATH";
 
 struct ChildGuard {
     child: Child,

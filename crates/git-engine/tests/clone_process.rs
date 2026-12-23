@@ -33,7 +33,6 @@ const NO_CHECKOUT_FLAG: &str = "--no-checkout";
 const PROGRESS_FLAG: &str = "--progress";
 const ARGUMENT_TERMINATOR: &str = "--";
 const CANCEL_DEADLINE: Duration = Duration::from_secs(10);
-// see NGG-291
 const STDERR_DRAIN_HANG_GUARD: Duration = Duration::from_secs(15);
 const CHILD_EXITED_MARKER: &str = "child-exited";
 const MARKER_POLL_INTERVAL: Duration = Duration::from_millis(1);
@@ -287,7 +286,6 @@ fn clone_process_cancel_terminates_the_child_and_removes_the_partial_destination
     }
 }
 
-// see NGG-285 (F6)
 #[test]
 fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
     if !isolated_case("clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone") {
@@ -300,7 +298,7 @@ fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
     let cancel = process.cancel_handle();
     let started = Instant::now();
     let deadline = started + CANCEL_DEADLINE;
-    // see NGG-285 (F6): the shim writes the marker only after its own pid
+    // The shim writes the marker only after its own pid
     // is reaped, so it appears strictly after drive() records a success;
     // a watcher thread cancels so on_progress never blocks that reap.
     let watcher = std::thread::spawn(move || {
@@ -316,7 +314,6 @@ fn clone_process_cancel_observed_after_a_successful_exit_keeps_the_clone() {
     assert!(stages.contains(&CloneStage::Counting));
 }
 
-// see NGG-291
 #[test]
 fn clone_process_returns_once_the_child_exits_even_if_a_grandchild_holds_stderr_open() {
     if !isolated_case(
@@ -352,7 +349,6 @@ fn clone_process_refuses_an_existing_destination_before_staging() {
         Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
     ));
     assert_eq!(std::fs::read(&foreign).unwrap(), b"keep");
-    // see NGG-1926
     assert!(updates.is_empty());
     assert!(!fixture.root_path().join("argv").exists());
     assert!(fixture.staging_directories().is_empty());
@@ -407,7 +403,6 @@ fn clone_process_cleanup_does_not_follow_a_staging_symlink() {
     assert!(!fixture.destination_path().exists());
 }
 
-// see NGG-2705
 #[test]
 fn clone_process_keeps_the_repository_when_a_required_filter_fails_the_checkout() {
     if !isolated_case(

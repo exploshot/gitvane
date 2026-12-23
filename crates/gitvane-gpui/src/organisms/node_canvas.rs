@@ -25,9 +25,10 @@ use crate::model::{
     arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels, rounded_polyline,
     route_bounds, visible_indices,
 };
-use crate::molecules::{
+use crate::molecules::{TicketLinks, empty_state};
+use crate::organisms::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
-    TicketLinks, constellation_card, empty_state,
+    constellation_card,
 };
 use crate::theme::{self, ThemeStyle};
 use review_analysis::WalkUnit;
@@ -103,7 +104,7 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
     )
 }
 
-fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
+pub(super) fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
     let cell = bounds.clone();
     canvas(
         |area, _, _| area,

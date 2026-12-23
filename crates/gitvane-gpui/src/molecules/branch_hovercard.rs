@@ -18,7 +18,7 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         .flex_col()
         .items_start()
         .gap(px(theme::SPACE_8_PX))
-        .child(ref_chip(SharedString::from(entry.name.clone()), entry.tone, entry.kind))
+        .child(ref_chip(SharedString::from(entry.name.clone()), entry.color, entry.kind))
         .child(
             div()
                 .flex_none()

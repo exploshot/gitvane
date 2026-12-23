@@ -13,7 +13,7 @@ const SIGNAL_PAGE_SIZE: &str = "1";
 const MALFORMED_NOTIFICATIONS: &str = "the provider notifications response is not a list";
 
 impl GithubAdapter {
-    // see NGG-336: participating notifications as a cheap conditional signal.
+    // Participating notifications as a cheap conditional signal.
     pub async fn poll_inbox_signal(&self) -> Result<InboxSignalPoll> {
         let query = [
             (PARTICIPATING_PARAMETER, PARTICIPATING_ONLY.to_owned()),
@@ -42,7 +42,6 @@ impl GithubAdapter {
         }
     }
 
-    // see NGG-3539
     async fn force_inbox_probes(&self) {
         self.inbox_pages.force_probe_where(|_| true).await;
     }

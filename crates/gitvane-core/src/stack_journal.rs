@@ -1,4 +1,4 @@
-// see NGG-374: SqlStore-backed StackOperationJournal for git-engine restack.
+// SqlStore-backed StackOperationJournal for git-engine restack.
 use std::future::Future;
 use std::sync::Arc;
 

@@ -159,3 +159,56 @@ fn listing_unstaged_uassets_writes_no_snapshots() {
     assert_eq!(files[0].new_blob.as_ref().unwrap().working.as_ref().unwrap().path, "asset.uasset");
     assert_no_snapshots();
 }
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn write_lfs_object(repo: &git2::Repository, content: &[u8]) -> String {
+    let oid = sha256_hex(content);
+    let object_path = repo.path().join("lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(&oid);
+    std::fs::create_dir_all(object_path.parent().expect("lfs object parent"))
+        .expect("lfs object directories");
+    std::fs::write(&object_path, content).expect("lfs object bytes");
+    oid
+}
+
+fn commit_pointer(repo: &git2::Repository, oid_hex: &str, size: u64) -> git2::Oid {
+    let text =
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid_hex}\nsize {size}\n");
+    repo.blob(text.as_bytes()).expect("pointer blob")
+}
+
+#[test]
+fn commit_with_pointer_to_small_png_in_the_local_store_shows_the_picture() {
+    let (directory, repo) = test_support::repository();
+    let path = directory.path().to_str().expect("repository path");
+    let content = image_bytes(0, SMALL_IMAGE_BYTES);
+    let oid_hex = write_lfs_object(&repo, &content);
+    let pointer_oid = commit_pointer(&repo, &oid_hex, content.len() as u64);
+    let store = new_store();
+    match read_image_blob_in(&store, path, &pointer_oid.to_string()).expect("image read") {
+        ImageBlobRead::Ready { mime_type, bytes, size } => {
+            assert_eq!(mime_type, "image/png");
+            assert_eq!(bytes, content);
+            assert_eq!(size, content.len() as u64);
+        }
+        _ => panic!("pointer to a present LFS object must show the picture"),
+    }
+}
+
+#[test]
+fn empty_lfs_store_gives_the_not_downloaded_notice() {
+    let (directory, repo) = test_support::repository();
+    let path = directory.path().to_str().expect("repository path");
+    let content = image_bytes(0, SMALL_IMAGE_BYTES);
+    let missing_oid = sha256_hex(&content);
+    let pointer_oid = commit_pointer(&repo, &missing_oid, content.len() as u64);
+    let store = new_store();
+    assert!(matches!(
+        read_image_blob_in(&store, path, &pointer_oid.to_string()).expect("image read"),
+        ImageBlobRead::LfsNotDownloaded { size } if size == content.len() as u64
+    ));
+}

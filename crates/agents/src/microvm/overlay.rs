@@ -107,7 +107,7 @@ impl BaseImage {
     }
 }
 
-// see NGG-4220: headroom is bounded process-wide, not per filesystem
+// Headroom is bounded process-wide, not per filesystem
 static OUTSTANDING_UNRESERVED_BYTES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

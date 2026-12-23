@@ -1,4 +1,3 @@
-// see NGG-329
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxFilter, PrQuery};

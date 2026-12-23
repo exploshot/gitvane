@@ -62,6 +62,12 @@ def env_files(files):
     return [main / file for file in files] + files
 
 
+def tracked(path):
+    listing = subprocess.run(['git', '-C', str(path.parent), 'ls-files', '--', f':(icase){path.name}'],
+                             capture_output=True, check=False, timeout=GIT_SECONDS)
+    return bool(listing.stdout)
+
+
 def read_variable(name, files):
     if NAME.fullmatch(name) is None:
         return INVALID
@@ -108,6 +114,13 @@ def main(arguments):
     files = env_files(requested)
     if files in ([INVALID], [MISSING_MAIN_WORKTREE], [GIT_TIMEOUT]):
         return files[0]
+    try:
+        refused = [str(path) for path in map(Path, files) if path.is_file() and tracked(path)]
+    except (OSError, subprocess.TimeoutExpired):
+        return INVALID
+    if refused:
+        print(f'refusing settings files that git tracks: {", ".join(refused)}', file=sys.stderr)
+        return INVALID
     if names is None:
         return read_variable(arguments[0], files)
     return read_settings(names, files)

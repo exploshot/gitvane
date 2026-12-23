@@ -82,8 +82,8 @@ fn tracker_bindings_isolate_repository_account_and_host() {
     second_connection.base_url = "https://other.example/youtrack/".into();
     put_tracker_connection(&sql, &first_connection).unwrap();
     put_tracker_connection(&sql, &second_connection).unwrap();
-    put_repository_tracker_binding(&sql, &binding(&first, "first-account", &["NGG"])).unwrap();
-    put_repository_tracker_binding(&sql, &binding(&second, "second-account", &["NGG"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&first, "first-account", &["PROJ"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&second, "second-account", &["PROJ"])).unwrap();
     let first_bindings = get_repository_tracker_bindings(&sql, &first).unwrap();
     let second_bindings = get_repository_tracker_bindings(&sql, &second).unwrap();
     assert_eq!(first_bindings.len(), 1);
@@ -174,7 +174,7 @@ fn connection_capacity_updates_existing_but_refuses_new_and_cascade_is_atomic() 
     let sql = sql_store(root.path());
     put_tracker_connection(&sql, &connection("removed")).unwrap();
     put_tracker_connection(&sql, &connection("retained")).unwrap();
-    put_repository_tracker_binding(&sql, &binding(&first, "removed", &["NGG"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&first, "removed", &["PROJ"])).unwrap();
     put_repository_tracker_binding(&sql, &binding(&second, "retained", &["OTHER"])).unwrap();
     remove_tracker_connection(&sql, "removed").unwrap();
     assert!(get_tracker_connection(&sql, "removed").unwrap().is_none());

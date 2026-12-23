@@ -7,6 +7,7 @@ protocol CompanionConnection: AnyObject, Sendable {
     func start()
     func nextState() async -> ConnectionState?
     func nextAddress() async -> CompanionDeviceInfo?
+    func networkChanged()
     func suspend()
     func resume()
     func close()
@@ -19,6 +20,8 @@ protocol CompanionConnection: AnyObject, Sendable {
     func pendingToolCalls() async throws -> [CompanionToolCall]
     func reviews(repository: String) async throws -> [CompanionReview]
     func reviewSummary(repository: String, number: UInt64) async throws -> CompanionReviewSummary
+    func reviewFile(repository: String, number: UInt64, head: String, file: String, from: UInt64)
+        async throws -> CompanionFileDiff
     func actions() async throws -> [CompanionActionRecord]
     func act(sequence: UInt64, action: CompanionAction) async throws
 
@@ -28,3 +31,5 @@ protocol CompanionConnection: AnyObject, Sendable {
 }
 
 typealias OpenConnection = @MainActor (Data, ComputerAddress) throws -> any CompanionConnection
+
+extension CompanionClient: CompanionConnection {}

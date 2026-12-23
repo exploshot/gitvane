@@ -1,5 +1,3 @@
-// see NGG-329
-
 use shared_types::ConditionalValidatorRecord;
 
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};

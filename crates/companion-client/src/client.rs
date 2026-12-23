@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, VarInt};
@@ -10,9 +10,9 @@ use shared_errors::{CompanionRejection, Error, Result, TransportCause};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDeviceInfo, CompanionReply, CompanionRepository, CompanionRequest, CompanionReview,
-    CompanionReviewSummary, CompanionRun, CompanionStatus, CompanionToolCall, CompanionWorktree,
-    MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
+    CompanionDeviceInfo, CompanionFileDiff, CompanionReply, CompanionRepository, CompanionRequest,
+    CompanionReview, CompanionReviewSummary, CompanionRun, CompanionStatus, CompanionToolCall,
+    CompanionWorktree, MAX_COMPANION_TEXT_CHARACTERS, bounded_host_addresses, valid_relay_scheme,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex, Notify, watch};
@@ -23,6 +23,7 @@ use crate::wire::{Answers, RunEvent, RunWatch, accepted, encode, failure};
 
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(30);
+const PROBE_LIMIT: Duration = Duration::from_secs(2);
 const REPLY_LIMIT: Duration = Duration::from_secs(30);
 const CLIENT_CLOSE: u32 = 0;
 
@@ -103,8 +104,10 @@ struct Link {
     phase: watch::Sender<Phase>,
     address: watch::Sender<Option<CompanionDeviceInfo>>,
     wake: Notify,
+    network: watch::Sender<()>,
     running: AtomicBool,
     closed: AtomicBool,
+    open_requests: AtomicUsize,
     driver_started: AtomicBool,
 }
 
@@ -116,6 +119,40 @@ enum DialOutcome {
 enum HoldOutcome {
     Suspended,
     Lost(Phase),
+    Moved,
+}
+
+struct OpenRequest(Arc<Link>);
+
+impl OpenRequest {
+    fn new(link: &Arc<Link>) -> Self {
+        link.open_requests.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(link))
+    }
+}
+
+impl Drop for OpenRequest {
+    fn drop(&mut self) {
+        self.0.open_requests.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+async fn following_network<T>(
+    endpoint: &Endpoint,
+    network: &mut watch::Receiver<()>,
+    moved: &mut bool,
+    work: impl Future<Output = T>,
+) -> T {
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            Ok(()) = network.changed() => {
+                *moved = true;
+                endpoint.network_change().await;
+            }
+        }
+    }
 }
 
 impl Link {
@@ -156,7 +193,10 @@ impl Link {
         }
     }
 
-    async fn dial(&self) -> std::result::Result<(Endpoint, Connection), DialOutcome> {
+    async fn dial(
+        &self,
+        network: &mut watch::Receiver<()>,
+    ) -> std::result::Result<(Endpoint, Connection), DialOutcome> {
         let host = self.host.lock().await.clone();
         let route =
             Route::new(&host).map_err(|error| DialOutcome::Failed(after_dial_failure(&error)))?;
@@ -168,20 +208,23 @@ impl Link {
             endpoint.close().await;
             return Err(DialOutcome::Suspended);
         }
-        let connection = match route.dial(&endpoint).await {
-            Ok(connection) => connection,
+        let mut moved = false;
+        let dialed = following_network(&endpoint, network, &mut moved, async {
+            let connection = route.dial(&endpoint).await?;
+            self.exchange(&connection, &CompanionRequest::Repositories, LOST_AFTER).await?;
+            Ok::<_, Error>(connection)
+        })
+        .await;
+        if moved {
+            network.mark_changed();
+        }
+        match dialed {
+            Ok(connection) => Ok((endpoint, connection)),
             Err(error) => {
                 endpoint.close().await;
-                return Err(DialOutcome::Failed(after_dial_failure(&error)));
+                Err(DialOutcome::Failed(after_dial_failure(&error)))
             }
-        };
-        if let Err(error) =
-            self.exchange(&connection, &CompanionRequest::Repositories, LOST_AFTER).await
-        {
-            endpoint.close().await;
-            return Err(DialOutcome::Failed(after_dial_failure(&error)));
         }
-        Ok((endpoint, connection))
     }
 
     async fn exchange(
@@ -201,8 +244,19 @@ impl Link {
         accepted(reply)
     }
 
+    async fn probe(&self, connection: &Connection) -> Result<CompanionReply> {
+        let request = CompanionRequest::Repositories;
+        match self.exchange(connection, &request, PROBE_LIMIT).await {
+            Err(Error::Transport { .. }) if self.open_requests.load(Ordering::Acquire) > 0 => {
+                self.exchange(connection, &request, LOST_AFTER).await
+            }
+            answer => answer,
+        }
+    }
+
     async fn learn_device(&self, connection: &Connection) -> Result<()> {
-        match self.exchange(connection, &CompanionRequest::Device, REPLY_LIMIT).await {
+        let request = CompanionRequest::Device { knows: CompanionCapability::ALL.into() };
+        match self.exchange(connection, &request, REPLY_LIMIT).await {
             Ok(CompanionReply::Device { device }) => {
                 self.apply_device(device).await;
                 Ok(())
@@ -213,7 +267,12 @@ impl Link {
         }
     }
 
-    async fn hold(&self, connection: &Connection) -> HoldOutcome {
+    async fn hold(
+        &self,
+        endpoint: &Endpoint,
+        connection: &Connection,
+        network: &mut watch::Receiver<()>,
+    ) -> HoldOutcome {
         if !self.publish(Phase::Connected(connection.clone())) {
             connection.close(VarInt::from_u32(CLIENT_CLOSE), &[]);
             return HoldOutcome::Suspended;
@@ -237,6 +296,17 @@ impl Link {
                         return HoldOutcome::Suspended;
                     }
                 }
+                Ok(()) = network.changed() => {
+                    endpoint.network_change().await;
+                    match self.probe(connection).await {
+                        Ok(_) => {}
+                        Err(Error::Transport { .. }) => {
+                            connection.close(VarInt::from_u32(CLIENT_CLOSE), &[]);
+                            return HoldOutcome::Moved;
+                        }
+                        Err(error) => return HoldOutcome::Lost(after_hold_loss(&error)),
+                    }
+                }
             }
         }
     }
@@ -250,25 +320,35 @@ impl Link {
 
     async fn run(self: Arc<Self>) {
         let mut retry = FIRST_RETRY;
+        let mut network = self.network.subscribe();
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return;
             }
             if !self.running.load(Ordering::Acquire) {
                 self.wake.notified().await;
+                network.mark_unchanged();
                 continue;
             }
             if !self.publish(Phase::Connecting) {
                 continue;
             }
-            match self.dial().await {
+            match self.dial(&mut network).await {
                 Ok((endpoint, connection)) => {
                     retry = FIRST_RETRY;
-                    let outcome = self.hold(&connection).await;
-                    endpoint.close().await;
-                    match outcome {
-                        HoldOutcome::Suspended => continue,
-                        HoldOutcome::Lost(phase) => self.settle(phase),
+                    match self.hold(&endpoint, &connection, &mut network).await {
+                        HoldOutcome::Suspended => {
+                            endpoint.close().await;
+                            continue;
+                        }
+                        HoldOutcome::Lost(phase) => {
+                            endpoint.close().await;
+                            self.settle(phase);
+                        }
+                        HoldOutcome::Moved => {
+                            tokio::spawn(async move { endpoint.close().await });
+                            continue;
+                        }
                     }
                 }
                 Err(DialOutcome::Suspended) => continue,
@@ -280,6 +360,7 @@ impl Link {
             tokio::select! {
                 () = tokio::time::sleep(retry) => retry = LAST_RETRY.min(retry * 2),
                 () = self.wake.notified() => retry = FIRST_RETRY,
+                Ok(()) = network.changed() => retry = FIRST_RETRY,
             }
         }
     }
@@ -325,8 +406,10 @@ impl CompanionClient {
             phase: watch::Sender::new(Phase::Connecting),
             address: watch::Sender::new(None),
             wake: Notify::new(),
+            network: watch::Sender::new(()),
             running: AtomicBool::new(false),
             closed: AtomicBool::new(false),
+            open_requests: AtomicUsize::new(0),
             driver_started: AtomicBool::new(false),
         });
         Ok(Self {
@@ -407,6 +490,10 @@ impl CompanionClient {
 
     pub fn resume(&self) {
         self.link.activate();
+    }
+
+    pub fn network_changed(&self) {
+        self.link.network.send_replace(());
     }
 
     pub fn suspend(&self) {
@@ -492,6 +579,7 @@ impl CompanionClient {
     async fn request(&self, request: CompanionRequest) -> Result<CompanionReply> {
         self.link.ensure_driver();
         let connection = self.live_connection()?;
+        let _open = OpenRequest::new(&self.link);
         self.link.exchange(&connection, &request, REPLY_LIMIT).await
     }
 
@@ -559,6 +647,21 @@ impl CompanionClient {
         }
     }
 
+    pub async fn review_file(
+        &self,
+        repository: String,
+        number: u64,
+        head: String,
+        file: String,
+        from: u64,
+    ) -> Result<CompanionFileDiff> {
+        let request = CompanionRequest::ReviewFile { repository, number, head, file, from };
+        match self.request(request).await? {
+            CompanionReply::ReviewFile { file } => Ok(file),
+            _ => self.unexpected(),
+        }
+    }
+
     pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>> {
         match self.request(CompanionRequest::Actions).await? {
             CompanionReply::Actions { actions } => Ok(actions),
@@ -570,6 +673,7 @@ impl CompanionClient {
         self.link.ensure_driver();
         let connection = self.live_connection()?;
         let frame = encode(&CompanionRequest::Act { sequence, action })?;
+        let _open = OpenRequest::new(&self.link);
         let (send, answers) = Answers::open(&connection, &self.link.fingerprint).await?;
         answers.send(send, &frame).await?;
         match tokio::time::timeout(REPLY_LIMIT, answers.one()).await {

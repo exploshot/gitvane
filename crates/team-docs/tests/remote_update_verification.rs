@@ -390,10 +390,18 @@ fn oversized_or_malformed_programme_is_refused_and_document_unchanged() -> Resul
 #[test]
 fn malformed_graph_content_is_refused_without_changing_live_document() -> Result<()> {
     for (container, key, reason) in [
-        ("nodes", "", TeamDocumentRejection::InvalidIdentifier),
-        ("nodes", "a->b", TeamDocumentRejection::InvalidIdentifier),
+        ("nodes", "", TeamDocumentRejection::InvalidIdentifier { identifier: "".to_owned() }),
+        (
+            "nodes",
+            "a->b",
+            TeamDocumentRejection::InvalidIdentifier { identifier: "a->b".to_owned() },
+        ),
         ("edges", "a->a", TeamDocumentRejection::SelfEdge),
-        ("edges", "a->b->c", TeamDocumentRejection::InvalidIdentifier),
+        (
+            "edges",
+            "a->b->c",
+            TeamDocumentRejection::InvalidIdentifier { identifier: "b->c".to_owned() },
+        ),
         ("edges", "a", TeamDocumentRejection::MalformedEdge),
     ] {
         let local = team_docs::GraphDocument::new(LOCAL_PEER)?;

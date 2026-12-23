@@ -564,8 +564,8 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     }
 }
 
-// see NGG-500: a pause site outlives a lost Paused journal write; its refs
-// rebuild the pause that write would have recorded (NGG-407: not the index).
+// A pause site outlives a lost Paused journal write; its refs
+// rebuild the pause that write would have recorded (not the index).
 pub(super) fn recover_site(
     repository: &Repository,
     worktree_root: &Path,
@@ -583,7 +583,7 @@ pub(super) fn recover_site(
     recovered_halt(repository, line, picked, base, secondary_tip).map(Some)
 }
 
-// see NGG-500: an armed intent whose base HEAD already reached means a halt
+// An armed intent whose base HEAD already reached means a halt
 // was interrupted; finish it and re-pause. The caller journals this pause
 // and deletes the intent only once that write commits.
 fn recover_repause<J: StackOperationJournal + ?Sized>(
@@ -647,7 +647,7 @@ fn repick<J: StackOperationJournal + ?Sized>(
     Ok(conflicted_paths)
 }
 
-// see NGG-500: the intent stays armed here; the caller deletes it only
+// The intent stays armed here; the caller deletes it only
 // after journaling this pause, so a crash mid-journal can still recover.
 fn settle_repause(
     repository: &RestackRepository,

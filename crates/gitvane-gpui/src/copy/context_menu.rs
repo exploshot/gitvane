@@ -174,6 +174,8 @@ pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes th
 pub const CONFIRM_WARNING_RESTORE_FILE: &str = "Working-tree changes to this file are discarded. You can bring this back: discarded \
     changes are kept for 14 days or 500 MB per repository, whichever comes first.";
 pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
+pub const CONFIRM_WARNING_MOVE_COMMIT: &str =
+    "This commit may already be on a remote. Moving it rewrites published history.";
 
 pub fn parent_choice(number: usize, short_sha: &str, summary: Option<&str>) -> String {
     match summary {

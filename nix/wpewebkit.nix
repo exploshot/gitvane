@@ -1,4 +1,4 @@
-# NGG-4155: WPE port from wpewebkit.org; webkitgtk.org tarballs lack
+# WPE port from wpewebkit.org; webkitgtk.org tarballs lack
 # Source/cmake/OptionsWPE.cmake.
 { pkgs }:
 

@@ -241,19 +241,19 @@ async fn project_short_names_are_fetched_in_one_bounded_page() {
     let projects: Vec<_> =
         (0..16).map(|index| json!({ "shortName": format!("A{index}") })).collect();
     let mut projects = projects;
-    projects.push(json!({ "shortName": "NGG" }));
+    projects.push(json!({ "shortName": "PROJ" }));
     let server = Server::new(vec![Reply::json(200, json!(projects))]);
     let found = server.client(true).list_project_short_names().await.unwrap().unwrap();
     assert_eq!(found.len(), 17);
-    assert!(found.contains("NGG"));
+    assert!(found.contains("PROJ"));
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].contains("/youtrack/api/admin/projects?"));
 }
 
 fn issue() -> serde_json::Value {
-    json!({"idReadable": "NGG-303", "summary": "Preview", "resolved": null,
-        "project": {"shortName": "NGG", "name": "Project"}, "customFields": []})
+    json!({"idReadable": "PROJ-303", "summary": "Preview", "resolved": null,
+        "project": {"shortName": "PROJ", "name": "Project"}, "customFields": []})
 }
 
 fn assert_request(request: &str, path: &str, fields: &str) {
@@ -284,7 +284,7 @@ async fn issue_preview_fetches_all_paginated_comment_bodies() {
         Reply::json(200, json!(&rows[ISSUE_COMMENT_PAGE_SIZE..])),
     ]);
     let TrackerIssueOutcome::Found { issue } =
-        server.client(true).issue_preview("NGG-303").await.unwrap()
+        server.client(true).issue_preview("PROJ-303").await.unwrap()
     else {
         panic!("issue detail unavailable");
     };
@@ -299,7 +299,7 @@ async fn issue_preview_fetches_all_paginated_comment_bodies() {
         let line = requests[index + 1].lines().next().unwrap();
         let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
         let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
-        assert_eq!(url.path(), "/youtrack/api/issues/NGG-303/comments");
+        assert_eq!(url.path(), "/youtrack/api/issues/PROJ-303/comments");
         let query: Vec<_> = url.query_pairs().collect();
         assert_eq!(query.len(), 3);
         assert!(query.contains(&("fields".into(), ISSUE_COMMENT_FIELDS.into())));
@@ -316,7 +316,7 @@ async fn issue_preview_fetches_all_paginated_comment_bodies() {
 #[tokio::test]
 async fn youtrack_issue_preview_rejects_a_different_valid_response_id() {
     let payload = json!({
-        "idReadable": "NGG-238",
+        "idReadable": "PROJ-238",
         "summary": "Preview",
         "resolved": null,
         "customFields": [
@@ -325,7 +325,7 @@ async fn youtrack_issue_preview_rejects_a_different_valid_response_id() {
         ]
     });
     let mut matching = payload.clone();
-    matching["idReadable"] = json!("NGG-239");
+    matching["idReadable"] = json!("PROJ-239");
     let server = Server::new(vec![Reply::json(200, payload), Reply::json(200, matching)]);
     let certificate = reqwest::Certificate::from_pem(&tls().certificate).unwrap();
     let origin =
@@ -333,14 +333,14 @@ async fn youtrack_issue_preview_rejects_a_different_valid_response_id() {
     let token = ApiToken::new(TOKEN).unwrap();
     let client = YoutrackIssueClient::with_origin(token, origin, Some(certificate)).unwrap();
 
-    assert!(matches!(client.issue_preview("NGG-239").await, Err(Error::Validation { .. })));
-    let preview = client.issue_preview("NGG-239").await.unwrap();
-    assert_eq!(preview.id, "NGG-239");
+    assert!(matches!(client.issue_preview("PROJ-239").await, Err(Error::Validation { .. })));
+    let preview = client.issue_preview("PROJ-239").await.unwrap();
+    assert_eq!(preview.id, "PROJ-239");
     let requests = server.captured();
     assert_eq!(requests.len(), 2);
     assert_request(
         &requests[0],
-        "/api/issues/NGG-239",
+        "/api/issues/PROJ-239",
         "idReadable,summary,resolved,customFields(name,value(name,login))",
     );
 }
@@ -349,12 +349,12 @@ async fn youtrack_issue_preview_rejects_a_different_valid_response_id() {
 async fn actual_client_rejects_untrusted_localhost_certificate_and_keys_before_network() {
     let server = Server::untrusted(vec![Reply::json(200, issue())]);
     assert!(matches!(
-        server.client(false).issue_preview("NGG-303").await.unwrap(),
+        server.client(false).issue_preview("PROJ-303").await.unwrap(),
         TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::Network, .. }
     ));
     assert!(server.captured().is_empty());
     assert!(matches!(
-        server.client_for_host("localhost", true).issue_preview("NGG-303").await.unwrap(),
+        server.client_for_host("localhost", true).issue_preview("PROJ-303").await.unwrap(),
         TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::Network, .. }
     ));
     assert!(server.client(true).issue_preview("../secret").await.is_err());
@@ -365,7 +365,7 @@ async fn actual_client_rejects_untrusted_localhost_certificate_and_keys_before_n
 async fn actual_client_rejects_trusted_certificate_with_wrong_hostname() {
     let server = Server::new(vec![Reply::json(200, issue())]);
     assert!(matches!(
-        server.client_for_host("127.0.0.1", true).issue_preview("NGG-303").await.unwrap(),
+        server.client_for_host("127.0.0.1", true).issue_preview("PROJ-303").await.unwrap(),
         TrackerIssueOutcome::Unavailable { reason: TrackerUnavailableReason::Network, .. }
     ));
     assert!(server.captured().is_empty());
@@ -379,7 +379,7 @@ async fn actual_client_preserves_typed_status_outcomes() {
         Server::new(statuses.iter().map(|status| Reply::json(*status, json!({}))).collect());
     let client = server.client(true);
     for status in statuses {
-        let outcome = client.issue_preview("NGG-303").await.unwrap();
+        let outcome = client.issue_preview("PROJ-303").await.unwrap();
         match status {
             401 | 403 => assert!(matches!(outcome, TrackerIssueOutcome::SignInRequired { .. })),
             404 => assert!(matches!(outcome, TrackerIssueOutcome::NotFound { .. })),
@@ -416,7 +416,7 @@ async fn actual_client_never_follows_same_or_other_origin_redirects() {
             content_type: None,
         }]);
         assert!(matches!(
-            server.client(true).issue_preview("NGG-303").await.unwrap(),
+            server.client(true).issue_preview("PROJ-303").await.unwrap(),
             TrackerIssueOutcome::Unavailable {
                 reason: TrackerUnavailableReason::ConnectionUnavailable,
                 ..
@@ -452,14 +452,14 @@ async fn actual_client_rejects_oversized_and_malformed_http_payloads() {
             redirect_host: None,
             content_type: Some("application/json"),
         },
-        Reply::json(200, json!({"idReadable": "NGG-404"})),
+        Reply::json(200, json!({"idReadable": "PROJ-404"})),
     ];
     assert_eq!(replies.len(), 4);
     let server = Server::new(replies);
     let client = server.client(true);
     for _ in 0..4 {
         assert!(matches!(
-            client.issue_preview("NGG-303").await.unwrap(),
+            client.issue_preview("PROJ-303").await.unwrap(),
             TrackerIssueOutcome::Unavailable {
                 reason: TrackerUnavailableReason::InvalidResponse,
                 ..
@@ -474,12 +474,12 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     let rows: Vec<_> = (0..=ISSUE_PAGE_SIZE)
         .map(|index| {
             let mut row = issue();
-            row["idReadable"] = json!(format!("NGG-{}", index + 1));
+            row["idReadable"] = json!(format!("PROJ-{}", index + 1));
             row
         })
         .collect();
     let server = Server::new(vec![Reply::json(200, json!(rows))]);
-    let result = server.client(true).assigned_open_issues("NGG", 20).await.unwrap();
+    let result = server.client(true).assigned_open_issues("PROJ", 20).await.unwrap();
     assert!(
         matches!(result, TrackerIssueFetch::Page { issues, has_more: true } if issues.len() == ISSUE_PAGE_SIZE)
     );
@@ -491,7 +491,7 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     let parameters: std::collections::HashMap<_, _> = url.query_pairs().collect();
     assert_eq!(
         parameters.get("query").map(|value| value.as_ref()),
-        Some("in: NGG for: me #Unresolved")
+        Some("in: PROJ for: me #Unresolved")
     );
     assert_eq!(parameters.get("$top").map(|value| value.as_ref()), Some("21"));
     assert_eq!(parameters.get("$skip").map(|value| value.as_ref()), Some("20"));
@@ -500,8 +500,8 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
             && fields.contains("summary,updated,resolved")
             && fields.contains("value(id,isResolved")
     }));
-    assert!(server.client(true).assigned_open_issues("NGG OR project: OTHER", 0).await.is_err());
-    assert!(server.client(true).assigned_open_issues("NGG", 1).await.is_err());
+    assert!(server.client(true).assigned_open_issues("PROJ OR project: OTHER", 0).await.is_err());
+    assert!(server.client(true).assigned_open_issues("PROJ", 1).await.is_err());
     assert_eq!(server.captured().len(), 1);
 }
 
@@ -521,16 +521,16 @@ async fn assigned_open_list_rejects_foreign_or_resolved_rows_and_denied_access()
     let client = server.client(true);
     for _ in 0..2 {
         assert!(matches!(
-            client.assigned_open_issues("NGG", 0).await.unwrap(),
+            client.assigned_open_issues("PROJ", 0).await.unwrap(),
             TrackerIssueFetch::Failed(TrackerIssueListFailure::InvalidResponse)
         ));
     }
     assert!(matches!(
-        client.assigned_open_issues("NGG", 0).await.unwrap(),
+        client.assigned_open_issues("PROJ", 0).await.unwrap(),
         TrackerIssueFetch::Failed(TrackerIssueListFailure::PermissionDenied)
     ));
     assert!(matches!(
-        client.assigned_open_issues("NGG", 0).await.unwrap(),
+        client.assigned_open_issues("PROJ", 0).await.unwrap(),
         TrackerIssueFetch::Failed(TrackerIssueListFailure::SignInRequired)
     ));
     assert_eq!(server.captured().len(), 4);
@@ -566,22 +566,22 @@ async fn actual_asset_request_returns_only_normalized_png_and_cache_is_fenced_on
     ]);
     let assets = Arc::new(TrackerAssets::default());
     let client = server.client(true).with_assets(assets.clone()).unwrap();
-    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+    let TrackerIssueOutcome::Found { issue } = client.issue_preview("PROJ-303").await.unwrap()
     else {
         panic!("issue missing")
     };
     let id = issue.project.icon.unwrap().asset_id;
     assert_eq!(id.len(), 32);
-    let bytes = client.asset("NGG-303", &id).await.unwrap();
+    let bytes = client.asset("PROJ-303", &id).await.unwrap();
     assert_eq!(image::guess_format(&bytes).unwrap(), image::ImageFormat::Png);
-    assert_eq!(client.asset("NGG-303", &id).await.unwrap(), bytes);
+    assert_eq!(client.asset("PROJ-303", &id).await.unwrap(), bytes);
     let requests = server.captured();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].starts_with("GET /youtrack/avatar.png HTTP/1.1\r\n"));
     assert!(requests[1].to_ascii_lowercase().contains(&format!("authorization: bearer {TOKEN}")));
-    assert!(client.asset("NGG-404", &id).await.is_err());
+    assert!(client.asset("PROJ-404", &id).await.is_err());
     assets.invalidate_connection("test-tracker").unwrap();
-    assert!(client.asset("NGG-303", &id).await.is_err());
+    assert!(client.asset("PROJ-303", &id).await.is_err());
     assert_eq!(server.captured().len(), 2);
 }
 
@@ -614,7 +614,7 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
         metadata["project"]["iconUrl"] = json!(url);
         let server = Server::new(vec![Reply::json(200, metadata)]);
         let TrackerIssueOutcome::Found { issue } =
-            server.client(true).issue_preview("NGG-303").await.unwrap()
+            server.client(true).issue_preview("PROJ-303").await.unwrap()
         else {
             panic!("issue missing")
         };
@@ -641,11 +641,11 @@ async fn asset_urls_allow_only_same_https_origin_and_context() {
             },
         ]);
         let client = server.client(true);
-        let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+        let TrackerIssueOutcome::Found { issue } = client.issue_preview("PROJ-303").await.unwrap()
         else {
             panic!("issue missing")
         };
-        client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
+        client.asset("PROJ-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
         let requests = server.captured();
         assert_eq!(requests.len(), 2);
         assert!(requests[1].starts_with(request));
@@ -678,11 +678,11 @@ async fn raster_normalization_removes_trailing_payload_and_enforces_dimensions_a
             Reply { status: 200, body, chunked: false, redirect_host: None, content_type },
         ]);
         let client = server.client(true);
-        let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+        let TrackerIssueOutcome::Found { issue } = client.issue_preview("PROJ-303").await.unwrap()
         else {
             panic!("issue missing")
         };
-        let result = client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await;
+        let result = client.asset("PROJ-303", &issue.project.icon.unwrap().asset_id).await;
         if valid {
             let normalized = result.unwrap();
             assert_eq!(image::guess_format(&normalized).unwrap(), image::ImageFormat::Png);
@@ -705,10 +705,10 @@ async fn raster_normalization_removes_trailing_payload_and_enforces_dimensions_a
         },
     ]);
     let client = server.client(true);
-    let TrackerIssueOutcome::Found { issue } = client.issue_preview("NGG-303").await.unwrap()
+    let TrackerIssueOutcome::Found { issue } = client.issue_preview("PROJ-303").await.unwrap()
     else {
         panic!("issue missing")
     };
-    let normalized = client.asset("NGG-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
+    let normalized = client.asset("PROJ-303", &issue.project.icon.unwrap().asset_id).await.unwrap();
     assert_eq!(image::guess_format(&normalized).unwrap(), image::ImageFormat::Png);
 }

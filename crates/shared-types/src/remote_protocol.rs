@@ -162,7 +162,7 @@ pub enum RpcMethod {
     RepositoryConflictDispatch,
 }
 
-// Generic transports register launches by projection, never by output; NGG-243.
+// Generic transports register launches by projection, never by output.
 pub trait RpcOperation {
     fn method(&self) -> RpcMethod;
     fn expected_response_bytes(&self) -> Option<usize> {

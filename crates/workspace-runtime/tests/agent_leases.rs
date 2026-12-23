@@ -65,7 +65,7 @@ async fn break_lease_refuses_a_valid_id_scoped_to_a_different_repository() {
         Ok(leases) => leases,
         Err(error) => panic!("failed to construct lease service: {error}"),
     };
-    let session = match leases.open_session("AgentQ") {
+    let session = match leases.open_session("worker-one") {
         Ok(session) => session,
         Err(error) => panic!("failed to open lease session: {error}"),
     };

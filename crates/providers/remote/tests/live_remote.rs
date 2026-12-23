@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-// Live-host acceptance for NGG-241/NGG-242 (guest fixture: NGG-267).
+// Live-host acceptance against a prepared guest.
 
 use providers_remote::{
     RemoteClient, RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,
@@ -224,7 +224,7 @@ async fn ssh_git(env: &LiveEnv, ssh_binary: &Path, args: &str) -> String {
     ssh_exec(env, ssh_binary, &remote).await
 }
 
-// NGG-241 (M9): populates a modified-tracked, staged, and untracked path so
+// Populates a modified-tracked, staged, and untracked path so
 // the status ground-truth comparison exercises a non-empty set.
 async fn dirty_status_fixture(env: &LiveEnv, ssh_binary: &Path) {
     let command = format!(
@@ -343,7 +343,7 @@ fn connect_config(
     }
 }
 
-// NGG-241: serializes the tests that read or mutate the shared fixture repo
+// Serializes the tests that read or mutate the shared fixture repo
 // (production_connect_path_*, external_git_commit_*, burst_of_*) so they can
 // never interleave, however the suite is invoked.
 static FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -353,7 +353,7 @@ fn parse_show_ref(output: &str) -> BTreeMap<String, String> {
     for line in output.lines() {
         let Some((sha, name)) = line.split_once(' ') else { continue };
         // `show-ref -d` peels an annotated tag onto a trailing `^{}` line;
-        // a commit-graph node is a commit, so the peeled sha wins. NGG-241.
+        // a commit-graph node is a commit, so the peeled sha wins.
         let name = name.strip_suffix("^{}").unwrap_or(name);
         refs.insert(name.to_owned(), sha.to_owned());
     }
@@ -536,7 +536,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
     assert_tailscale_latency("get_commit_graph", &graph_samples);
     println!(
         "live_remote: get_commit_graph latency samples={RPC_SAMPLES} values={graph_samples:?} \
-         average={graph_average:?} target={RPC_TARGET_MS}ms (NGG-241, unproven for this VM)"
+         average={graph_average:?} target={RPC_TARGET_MS}ms (unproven for this VM)"
     );
     let expected_node_population = expected_count.min(5_000);
     assert_eq!(
@@ -568,7 +568,7 @@ async fn production_connect_path_reaches_typed_rpc_and_matches_independent_ssh_g
     assert_tailscale_latency("get_repository_status", &status_samples);
     println!(
         "live_remote: get_repository_status latency samples={RPC_SAMPLES} values={status_samples:?} \
-         average={status_average:?} target={RPC_TARGET_MS}ms (NGG-241, unproven for this VM)"
+         average={status_average:?} target={RPC_TARGET_MS}ms (unproven for this VM)"
     );
     let Some(status) = status else { panic!("live_remote: status never sampled") };
     assert_eq!(

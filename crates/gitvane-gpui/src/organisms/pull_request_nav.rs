@@ -233,8 +233,8 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         .filter(|_| !view.local_only);
     let PullRequestNavHandlers { on_multiplan, on_local, on_compose, on_programme, .. } = handlers;
     let local = local_bucket(&view, on_local);
-    let programme_list =
-        (!view.local_only).then(|| programmes(&view, on_multiplan, on_compose, on_programme));
+    let programme_list = (!view.local_only || !view.programmes.is_empty())
+        .then(|| programmes(&view, on_multiplan, on_compose, on_programme));
     surface(SurfaceVariant::Island)
         .flex_none()
         .h_full()

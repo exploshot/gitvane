@@ -1339,8 +1339,7 @@ impl PullRequestPanel {
         _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let covered =
-            matches!(self.state, PullRequestCardState::Loading | PullRequestCardState::Hidden);
+        let covered = matches!(self.state, PullRequestCardState::Loading);
         let Some(marks) = self.multiplan.presence_marks().filter(|_| !covered) else {
             return Some(Empty.into_any_element());
         };

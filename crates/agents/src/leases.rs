@@ -562,8 +562,7 @@ fn nanos(time: Duration) -> LeaseResult<u64> {
 fn unavailable(error: Error) -> LeaseError {
     match error {
         Error::StoreBusy { .. } => LeaseError::LedgerBusy,
-        error @ Error::Migration { .. } => LeaseError::Storage { detail: error.to_string() },
-        _ => LeaseError::StateUnavailable,
+        error => LeaseError::Storage { detail: error.to_string() },
     }
 }
 fn occupied_by(lease: &LedgerLease) -> LeaseError {

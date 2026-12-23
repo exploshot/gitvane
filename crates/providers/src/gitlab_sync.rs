@@ -715,9 +715,13 @@ fn parse_gitlab_record(
     let ci_status = match value.get("head_pipeline") {
         Some(pipeline @ Value::Object(_)) => {
             let status = wire::text(pipeline, "status")?;
+            let project =
+                wire::optional_count(pipeline, "project_id")?.map(RemoteRepositoryId::from_number);
+            let ran_in_fork = source_id != target_id && project.as_ref() != Some(&target_id);
             match status.as_str() {
-                "failed" => Some("failure".to_string()),
-                "created"
+                "failed" if !ran_in_fork => Some("failure".to_string()),
+                "failed"
+                | "created"
                 | "waiting_for_resource"
                 | "preparing"
                 | "pending"
@@ -726,7 +730,7 @@ fn parse_gitlab_record(
                 | "canceled"
                 | "skipped"
                 | "manual"
-                | "scheduled" => Some(status),
+                | "scheduled" => (!ran_in_fork).then_some(status),
                 _ => return Err(wire::rejected("head_pipeline.status").into()),
             }
         }

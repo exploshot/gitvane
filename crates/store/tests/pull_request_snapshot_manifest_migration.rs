@@ -1,6 +1,7 @@
+use crate::engine_format;
 use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use serde::Serialize;
-use shared_types::provider::ProviderReviewComment;
+use shared_types::provider::{ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
     SnapshotResource, SnapshotResourceState, SnapshotUpsert,
@@ -15,6 +16,7 @@ use crate::sql_support::{open_store, scratch};
 
 const BEFORE_MANIFEST_FLAGS_FORMAT: u32 = 16;
 const BEFORE_BODY_TOTALS_FORMAT: u32 = 17;
+const BEFORE_CHECKS_RESET_FORMAT: u32 = 23;
 const LEGACY_VALUE_FORMAT: u8 = 1;
 const RECORD_VERSION_BYTES: usize = 8;
 const HEAD: &str = "aaaa";
@@ -217,4 +219,69 @@ async fn format_seventeen_snapshots_gain_a_body_total_matching_their_bodies() {
         records_with_prefix(&path, PULL_REQUEST_SNAPSHOT_BODY_BYTES.prefix().bytes).len(),
         1
     );
+}
+
+#[tokio::test]
+async fn format_twenty_three_checks_are_dropped_and_read_again() {
+    let directory = scratch();
+    let without_checks = {
+        let store = open_store(directory.path());
+        let mut stored = manifest(NUMBERS[0]);
+        stored.resources.push(SnapshotResourceState::pending(SnapshotResource::CiChecks));
+        let key = store.cache_pull_request_snapshot(stored).await.expect("cache").key;
+        store
+            .commit_snapshot_delta(key.clone(), comment_delta(&["c1"]), None)
+            .await
+            .expect("comments");
+        let without_checks =
+            store.pull_request_snapshot_body_bytes(key.clone()).await.expect("bytes");
+        let check: ProviderCheck = serde_json::from_value(serde_json::json!({
+            "id": "1", "name": "build", "status": "completed", "conclusion": "success",
+            "headOid": HEAD, "webUrl": null
+        }))
+        .expect("check");
+        let delta = SnapshotDelta {
+            resource: SnapshotResource::CiChecks,
+            synced_head: HEAD.to_owned(),
+            mark: SnapshotMark {
+                validator: Some(VALIDATOR.to_owned()),
+                cursor: None,
+                server_at: FETCHED_AT,
+            },
+            upserts: vec![SnapshotUpsert {
+                id: "1".to_owned(),
+                provider_version: None,
+                body: check,
+            }],
+            deletes: Vec::new(),
+            replace: true,
+        };
+        store.commit_snapshot_delta(key.clone(), delta, None).await.expect("checks");
+        let checks: Vec<ProviderCheck> =
+            store.read_pull_request_snapshot_bodies(key).await.expect("checks");
+        assert_eq!(checks.len(), 1);
+        without_checks
+    };
+    engine_format::set_format(
+        &directory.path().join(DURABLE_ENGINE_FILE_NAME),
+        BEFORE_CHECKS_RESET_FORMAT,
+    );
+
+    let store = open_store(directory.path());
+
+    let key = key(NUMBERS[0]);
+    let checks: Vec<ProviderCheck> =
+        store.read_pull_request_snapshot_bodies(key.clone()).await.expect("checks");
+    assert!(checks.is_empty());
+    assert_eq!(
+        store.pull_request_snapshot_body_bytes(key.clone()).await.expect("bytes"),
+        without_checks
+    );
+    let resources = store
+        .read_pull_request_snapshot(key)
+        .await
+        .expect("read")
+        .expect("manifest survives")
+        .resources;
+    assert!(resources.contains(&SnapshotResourceState::pending(SnapshotResource::CiChecks)));
 }

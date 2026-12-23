@@ -1268,10 +1268,16 @@ impl GitlabAdapter {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "pipelines".into()]);
-        map_pipeline_page(
-            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
-            &expected_head,
-        )
+        let mut page = self.client.page(&borrow_path(&path), &page_query(), cursor).await?;
+        let mut receiving = Vec::with_capacity(page.items.len());
+        for pipeline in page.items {
+            let project = RemoteRepositoryId::from_number(wire::count(&pipeline, "project_id")?);
+            if project == *repository.remote_id() {
+                receiving.push(pipeline);
+            }
+        }
+        page.items = receiving;
+        map_pipeline_page(page, &expected_head)
     }
 
     pub async fn jobs(

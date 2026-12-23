@@ -663,6 +663,7 @@ async fn gitlab_fork_source_branch_is_not_a_same_project_stack_parent() {
     fork["source_project_id"] = json!(99);
     fork["source_branch"] = json!("feature-parent");
     fork["target_branch"] = json!("main");
+    fork["head_pipeline"] = json!({ "project_id": 99, "status": "success" });
     let transport = ScriptedTransport::new(vec![gitlab_ok_response(json!([fork]), None, &[])]);
     let adapter = test_gitlab_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
@@ -670,6 +671,8 @@ async fn gitlab_fork_source_branch_is_not_a_same_project_stack_parent() {
     let population = page.items.len();
     assert_eq!(population, 1);
     assert_eq!(page.items[0].facts.head_ref_name, None);
+    assert_eq!(page.items[0].facts.ci_status, None);
+    assert!(page.items[0].facts.presence.ci_status);
     assert_eq!(page.items[0].facts.base_ref_name.as_deref(), Some("main"));
     transport.assert_exhausted(1);
 }

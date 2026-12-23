@@ -101,8 +101,6 @@ const GITLAB_VERDICT_UNSUPPORTED: &str =
     "This GitLab adapter does not support that review verdict.";
 const GITLAB_EMPTY_REVIEW: &str = "A GitLab review needs a comment";
 const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate capability";
-const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
-const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
 const REVIEW_HEAD_CHANGED: &str = "The review head changed. Refresh before replying.";
 const COMMENT_NOT_IN_PULL_REQUEST: &str =
     "The comment or thread does not belong to this pull request.";
@@ -707,12 +705,11 @@ impl Adapter {
     ) -> Result<ConditionalFetch<ProviderCheckPages>, Error> {
         match self {
             Self::GitHub(adapter) => {
-                let source = source_repository(self.scope(), repository, request)?;
                 let (runs_tag, statuses_tag) = split_check_validator(validator)?;
                 let runs =
-                    adapter.check_runs_if_changed(&source, &request.head_oid, runs_tag).await?;
+                    adapter.check_runs_if_changed(repository, &request.head_oid, runs_tag).await?;
                 let statuses = adapter
-                    .commit_statuses_if_changed(&source, &request.head_oid, statuses_tag)
+                    .commit_statuses_if_changed(repository, &request.head_oid, statuses_tag)
                     .await?;
                 if let (
                     ConditionalFetch::NotModified { server_at: runs_at },
@@ -725,12 +722,12 @@ impl Adapter {
                 }
                 let (runs, runs_tag, runs_at) = refreshed_check_value(
                     runs,
-                    adapter.check_runs_if_changed(&source, &request.head_oid, None),
+                    adapter.check_runs_if_changed(repository, &request.head_oid, None),
                 )
                 .await?;
                 let (statuses, statuses_tag, statuses_at) = refreshed_check_value(
                     statuses,
-                    adapter.commit_statuses_if_changed(&source, &request.head_oid, None),
+                    adapter.commit_statuses_if_changed(repository, &request.head_oid, None),
                 )
                 .await?;
                 Ok(ConditionalFetch::Fresh {
@@ -770,11 +767,13 @@ impl Adapter {
                 Vec::new(),
             ),
             Self::GitHub(adapter) => {
-                let source = source_repository(self.scope(), repository, request)?;
                 if statuses {
-                    (adapter.commit_statuses(&source, &request.head_oid, cursor).await?, Vec::new())
+                    (
+                        adapter.commit_statuses(repository, &request.head_oid, cursor).await?,
+                        Vec::new(),
+                    )
                 } else {
-                    let checks = adapter.check_runs(&source, &request.head_oid, cursor).await?;
+                    let checks = adapter.check_runs(repository, &request.head_oid, cursor).await?;
                     (checks.page, checks.errors)
                 }
             }
@@ -841,25 +840,6 @@ fn unsupported(kind: identity::ProviderKind) -> Error {
         detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
     }
     .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
-}
-
-pub(crate) fn source_repository(
-    scope: &identity::AccountScope,
-    repository: &identity::RepositoryIdentity,
-    request: &domain::ChangeRequest,
-) -> Result<identity::RepositoryIdentity, Error> {
-    if !request.from_fork {
-        return Ok(repository.clone());
-    }
-    let remote_id =
-        request.source.repository_id.clone().ok_or_else(|| invalid(FORK_SOURCE_UNAVAILABLE))?;
-    let path =
-        request.source.full_path.as_deref().ok_or_else(|| invalid(FORK_SOURCE_PATH_UNAVAILABLE))?;
-    Ok(identity::RepositoryIdentity::new(
-        scope.clone(),
-        remote_id,
-        identity::RepositoryLocator::parse(path)?,
-    ))
 }
 
 fn diff_status(kind: domain::FileChangeKind) -> shared_types::DiffFileStatus {

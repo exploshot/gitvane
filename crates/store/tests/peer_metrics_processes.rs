@@ -5,6 +5,7 @@ use std::sync::mpsc;
 
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 
+const CHILD_LINE_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 const CHILD_ROOT: &str = "GITVANE_TEST_PEER_ROOT";
 const CHILD_ROLE: &str = "GITVANE_TEST_PEER_ROLE";
 const ANCHOR_ROLE: &str = "anchor";
@@ -56,7 +57,7 @@ impl ChildGuard {
 
     fn line_with_prefix(&self, prefix: &str) -> String {
         loop {
-            let line = self.lines.recv().expect("child line before exit");
+            let line = self.lines.recv_timeout(CHILD_LINE_LIMIT).expect("child line in time");
             if line.starts_with(prefix) {
                 return line;
             }

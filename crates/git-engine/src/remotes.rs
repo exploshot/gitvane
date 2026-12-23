@@ -41,7 +41,7 @@ mod ssh_identity;
 mod ssh_session;
 
 pub(crate) use remote_urls::is_ssh;
-pub use ssh_identity::{ssh_login_user, uses_interactive_agent};
+pub use ssh_identity::ssh_login_user;
 pub(crate) use ssh_session::SshContext;
 use ssh_session::SshSession;
 
@@ -1101,6 +1101,9 @@ pub fn automatic_fetch_status(
         .map_err(|error| git_err(OP_AUTOMATIC_FETCH_STATUS, error))?;
     let mut remotes = Vec::new();
     for entry in remotes_in_config(&config)?.effective {
+        if is_filesystem_url(&entry.sanitized_url) {
+            continue;
+        }
         let mut skipped = false;
         for suffix in SKIP_FETCH_SUFFIXES {
             let key = format!("{REMOTE_CONFIG_PREFIX}{}{suffix}", entry.name);

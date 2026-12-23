@@ -99,7 +99,6 @@ use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
-use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::dependency_policy::DependencyPolicyState;
 use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
@@ -1204,7 +1203,7 @@ impl RepositoryRuntime {
         run_started_on(&self.handle, body(Arc::clone(&self.session)))
     }
 
-    fn read_operation<T: Send + 'static>(
+    pub(crate) fn read_operation<T: Send + 'static>(
         &self,
         path: PathBuf,
         operation: ReadOperation,
@@ -2843,19 +2842,13 @@ impl RepositoryRuntime {
                 clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
                 branches
             };
-            let (branches, remotes, fetch_status, stashes, progress) = tokio::join!(
+            let (branches, remotes, stashes, progress) = tokio::join!(
                 branches,
                 read_retried(
                     &session,
                     &path,
                     ReadOperation::Remotes {},
                     ReadResult::into_list_remotes
-                ),
-                read_listing(
-                    &session,
-                    &path,
-                    ReadOperation::AutomaticFetchStatus {},
-                    ReadResult::into_automatic_fetch_status
                 ),
                 read_retried(
                     &session,
@@ -2885,7 +2878,7 @@ impl RepositoryRuntime {
                 branches,
                 tags: Listing::Pending,
                 remotes,
-                fetch_status,
+                fetch_status: Listing::Pending,
                 stashes: stashes.entries,
                 worktrees: Listing::Pending,
                 submodules: Listing::Pending,
@@ -3426,14 +3419,6 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         let credentials = Arc::new(GitConfigCredentialSource::unattended(path.clone()));
         self.transport_with(path, TransportOperation::Fetch { request }, credentials, None)
-    }
-
-    pub fn automatic_fetch_status(&self, path: PathBuf) -> RuntimeFuture<AutomaticFetchStatus> {
-        self.read_operation(
-            path,
-            ReadOperation::AutomaticFetchStatus {},
-            ReadResult::into_automatic_fetch_status,
-        )
     }
 
     pub fn transport(

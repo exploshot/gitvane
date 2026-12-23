@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::ffi::{CString, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::process::Command;
 use std::time::Duration;
 
 use git2::{Config, Repository, SshExec, SshExecMonitor};
@@ -10,7 +11,9 @@ use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
-use super::ssh_identity::{command_timeout, prepare, repository_directory, ssh_url_options};
+use super::ssh_identity::{
+    command_timeout, prepare, repository_directory, ssh_config, ssh_url_options,
+};
 use crate::GitEnvironmentPolicy;
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
@@ -29,7 +32,11 @@ use terminal_resume::{
 };
 
 const SSH: &str = "ssh";
-const UNATTENDED_SSH_OPTIONS: &str = " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none -o SecurityKeyProvider=none -o 'PubkeyAcceptedKeyTypes=-*sk-*'";
+const SHELL: &str = "sh";
+const SHELL_COMMAND_FLAG: &str = "-c";
+const SHELL_ARGUMENTS: &str = " \"$@\"";
+const UNATTENDED_SSH_OPTIONS: &str =
+    " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none";
 const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";
 const GIT_SSH: &str = "GIT_SSH";
@@ -130,7 +137,11 @@ impl<'a> SshSession<'a> {
         .map_err(|error| crate::repository::git_err(SSH, error))?;
         let mut command = ssh_command(&policy, &config)?;
         if source.unattended() {
-            command = unattended_ssh_command(command);
+            let directory = match context.repo {
+                Some(repo) => repository_directory(repo)?.to_path_buf(),
+                None => std::env::current_dir().map_err(|_| transport_failed())?,
+            };
+            command = unattended_ssh_command(command, url, &directory, context.environment)?;
         }
         if let (SshTransport::UserConfig, Some(repo)) = (&policy, context.repo) {
             prepare(repo, &config, url)?;
@@ -320,17 +331,37 @@ fn ssh_command(policy: &SshTransport, config: &Config) -> Result<SshCommand, Err
     Ok(SshCommand { line: SSH.into(), shell: false })
 }
 
-fn unattended_ssh_command(command: SshCommand) -> SshCommand {
-    if command.shell {
-        let mut line = command.line;
-        line.push(UNATTENDED_SSH_OPTIONS);
-        return SshCommand { line, shell: true };
+fn unattended_ssh_command(
+    command: SshCommand,
+    url: &str,
+    directory: &std::path::Path,
+    environment: GitEnvironmentPolicy,
+) -> Result<SshCommand, Error> {
+    let mut line = if command.shell {
+        command.line
+    } else {
+        let mut quoted = OsString::from("'");
+        for (index, part) in command.line.as_bytes().split(|byte| *byte == b'\'').enumerate() {
+            if index > 0 {
+                quoted.push("'\\''");
+            }
+            quoted.push(std::ffi::OsStr::from_bytes(part));
+        }
+        quoted.push("'");
+        quoted
+    };
+    let mut query = Command::new(SHELL);
+    let mut query_line = line.clone();
+    query_line.push(SHELL_ARGUMENTS);
+    query.arg(SHELL_COMMAND_FLAG).arg(query_line).arg(SSH);
+    for key in REPOSITORY_ENVIRONMENT.into_iter().chain(inherited_config_variables(environment)) {
+        query.env_remove(key);
     }
-    let mut line = std::ffi::OsString::from("'");
-    line.push(&command.line);
-    line.push("'");
+    query.current_dir(directory).envs(UNATTENDED_ENVIRONMENT);
+    let options = ssh_config(&mut query, url)?.unattended_options(url, directory)?;
     line.push(UNATTENDED_SSH_OPTIONS);
-    SshCommand { line, shell: true }
+    line.push(options);
+    Ok(SshCommand { line, shell: true })
 }
 
 fn server_command(

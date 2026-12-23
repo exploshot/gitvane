@@ -172,14 +172,10 @@ impl GitConfigCredentialSource {
         let action = if authenticated { APPROVE_ACTION } else { REJECT_ACTION };
         let mut input = filled.attributes.clone();
         input.push(b'\n');
-        let result = run_helper(
-            &self.repository,
+        let result = self.run_helper(
             action,
             &input,
             if self.interactive { None } else { Some(STORE_TIMEOUT) },
-            self.interactive,
-            false,
-            &self.cancelled,
         );
         input.fill(0);
         *self.pending.lock().map_err(|_| state_error())? = None;
@@ -187,6 +183,98 @@ impl GitConfigCredentialSource {
             output.fill(0);
         }
         Ok(())
+    }
+
+    fn run_helper(
+        &self,
+        action: &str,
+        input: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<Option<Vec<u8>>> {
+        if input.len() > MAX_HELPER_INPUT_BYTES {
+            return Err(invalid());
+        }
+        let mut command = Command::new(GIT_PROGRAM);
+        command
+            .arg(GIT_DIRECTORY_FLAG)
+            .arg(&self.repository)
+            .arg(CREDENTIAL_COMMAND)
+            .arg(action)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if self.interactive {
+            command.stderr(Stdio::inherit());
+        } else {
+            command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
+        }
+        if self.unattended {
+            command.envs(shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT);
+        }
+        #[cfg(unix)]
+        let isolated_group =
+            !self.interactive || std::fs::File::open(CONTROLLING_TERMINAL).is_err();
+        #[cfg(unix)]
+        if isolated_group {
+            command.process_group(0);
+        }
+        #[cfg(not(unix))]
+        let isolated_group = false;
+        let mut child = command.spawn().map_err(|error| Error::Repo {
+            operation: CREDENTIAL_COMMAND,
+            path: None,
+            detail: if error.kind() == std::io::ErrorKind::NotFound {
+                GIT_NOT_FOUND.to_owned()
+            } else {
+                HELPER_IO.to_owned()
+            },
+        })?;
+        let captured = capture_child(
+            &mut child,
+            ChildCaptureOptions {
+                input: Some(input),
+                max_output_bytes: MAX_HELPER_OUTPUT_BYTES as usize,
+                truncate: false,
+                timeout,
+                drain_timeout: HELPER_OUTPUT_WAIT,
+                cancelled: Some(&self.cancelled),
+            },
+        );
+        let mut capture = match captured {
+            Ok(capture) => capture,
+            Err(error) => {
+                terminate(&mut child, isolated_group)?;
+                return Err(match error {
+                    ChildCaptureError::Cancelled => {
+                        Error::Validation { reason: HELPER_CANCELLED.to_owned() }
+                    }
+                    ChildCaptureError::TimedOut => Error::Git {
+                        operation: CREDENTIAL_COMMAND,
+                        detail: HELPER_TIMEOUT_REASON.to_owned(),
+                    },
+                    ChildCaptureError::OutputLimit => {
+                        Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() }
+                    }
+                    ChildCaptureError::DrainExpired | ChildCaptureError::Io(_) => helper_io(),
+                });
+            }
+        };
+        let status = capture.status;
+        let mut output = std::mem::take(&mut capture.stdout.bytes);
+        if action == FILL_ACTION && status.code() == Some(GIT_MISSING_CREDENTIAL_EXIT) {
+            output.fill(0);
+            return Ok(None);
+        }
+        if !status.success() {
+            output.fill(0);
+            return Err(Error::Git {
+                operation: CREDENTIAL_COMMAND,
+                detail: HELPER_EXIT.to_owned(),
+            });
+        }
+        if action == FILL_ACTION && output.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(output))
     }
 
     pub fn record_warning(&self, error: Error) {
@@ -200,15 +288,7 @@ impl GitConfigCredentialSource {
         let mut input = credential_input(request.url());
         let limit =
             if self.unattended { UNATTENDED_FILL_TIMEOUT } else { NONINTERACTIVE_FILL_TIMEOUT };
-        let result = run_helper(
-            &self.repository,
-            FILL_ACTION,
-            &input,
-            (!self.interactive).then_some(limit),
-            self.interactive,
-            self.unattended,
-            &self.cancelled,
-        );
+        let result = self.run_helper(FILL_ACTION, &input, (!self.interactive).then_some(limit));
         input.fill(0);
         let result = match result {
             Err(Error::Git { detail, .. })
@@ -249,10 +329,7 @@ impl CredentialSource for GitConfigCredentialSource {
         self.unattended
     }
 
-    fn ssh_transport(&self, request: &CredentialRequest) -> Result<git_engine::SshTransport> {
-        if self.unattended && git_engine::uses_interactive_agent(request.url())? {
-            return Err(missing(request));
-        }
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {
         Ok(git_engine::SshTransport::UserConfig)
     }
 
@@ -401,97 +478,6 @@ fn parse_fill(output: &[u8], request: &CredentialRequest) -> Result<FilledCreden
         password: password.as_bytes().to_vec(),
         attributes: output.to_vec(),
     })
-}
-
-fn run_helper(
-    repository: &Path,
-    action: &str,
-    input: &[u8],
-    timeout: Option<Duration>,
-    interactive: bool,
-    unattended: bool,
-    cancelled: &AtomicBool,
-) -> Result<Option<Vec<u8>>> {
-    if input.len() > MAX_HELPER_INPUT_BYTES {
-        return Err(invalid());
-    }
-    let mut command = Command::new(GIT_PROGRAM);
-    command
-        .arg(GIT_DIRECTORY_FLAG)
-        .arg(repository)
-        .arg(CREDENTIAL_COMMAND)
-        .arg(action)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    if interactive {
-        command.stderr(Stdio::inherit());
-    } else {
-        command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
-    }
-    if unattended {
-        command.envs(shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT);
-    }
-    #[cfg(unix)]
-    let isolated_group = !interactive || std::fs::File::open(CONTROLLING_TERMINAL).is_err();
-    #[cfg(unix)]
-    if isolated_group {
-        command.process_group(0);
-    }
-    #[cfg(not(unix))]
-    let isolated_group = false;
-    let mut child = command.spawn().map_err(|error| Error::Repo {
-        operation: CREDENTIAL_COMMAND,
-        path: None,
-        detail: if error.kind() == std::io::ErrorKind::NotFound {
-            GIT_NOT_FOUND.to_owned()
-        } else {
-            HELPER_IO.to_owned()
-        },
-    })?;
-    let captured = capture_child(
-        &mut child,
-        ChildCaptureOptions {
-            input: Some(input),
-            max_output_bytes: MAX_HELPER_OUTPUT_BYTES as usize,
-            truncate: false,
-            timeout,
-            drain_timeout: HELPER_OUTPUT_WAIT,
-            cancelled: Some(cancelled),
-        },
-    );
-    let mut capture = match captured {
-        Ok(capture) => capture,
-        Err(error) => {
-            terminate(&mut child, isolated_group)?;
-            return Err(match error {
-                ChildCaptureError::Cancelled => {
-                    Error::Validation { reason: HELPER_CANCELLED.to_owned() }
-                }
-                ChildCaptureError::TimedOut => Error::Git {
-                    operation: CREDENTIAL_COMMAND,
-                    detail: HELPER_TIMEOUT_REASON.to_owned(),
-                },
-                ChildCaptureError::OutputLimit => {
-                    Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() }
-                }
-                ChildCaptureError::DrainExpired | ChildCaptureError::Io(_) => helper_io(),
-            });
-        }
-    };
-    let status = capture.status;
-    let mut output = std::mem::take(&mut capture.stdout.bytes);
-    if action == FILL_ACTION && status.code() == Some(GIT_MISSING_CREDENTIAL_EXIT) {
-        output.fill(0);
-        return Ok(None);
-    }
-    if !status.success() {
-        output.fill(0);
-        return Err(Error::Git { operation: CREDENTIAL_COMMAND, detail: HELPER_EXIT.to_owned() });
-    }
-    if action == FILL_ACTION && output.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(output))
 }
 
 fn terminate(child: &mut std::process::Child, isolated_group: bool) -> Result<()> {

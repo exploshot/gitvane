@@ -142,10 +142,3 @@ pub fn relative_long(now_seconds: i64, timestamp: i64) -> String {
         (amount, _) => copy::relative_plural(amount, unit.plural),
     }
 }
-
-pub fn fetch_time_label(seconds: Option<i64>) -> String {
-    match seconds.and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0)) {
-        Some(at) => local_label(at),
-        None => copy::FETCHED_UNAVAILABLE.to_owned(),
-    }
-}

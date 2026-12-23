@@ -362,6 +362,7 @@ impl RepositoryData {
     }
 
     pub fn keep_listings(&mut self, previous: &Self) {
+        self.fetch_status = previous.fetch_status.clone();
         self.tags = previous.tags.clone();
         self.worktrees = previous.worktrees.clone();
         self.submodules = previous.submodules.clone();

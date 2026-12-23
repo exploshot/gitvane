@@ -6,7 +6,6 @@ use std::time::SystemTime;
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
@@ -26,15 +25,13 @@ use crate::runtime::RepositoryRuntime;
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
-    pub fn automatic_fetch_status(&self) -> Option<(&PathBuf, &AutomaticFetchStatus)> {
-        let RepositoryState::Ready(data) = &self.state else {
-            return None;
-        };
-        data.common_directory.as_ref().zip(data.fetch_status.listed())
-    }
-
     pub fn automatic_fetch_remotes(&self) -> Vec<(PathBuf, String)> {
-        self.automatic_fetch_status()
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        data.common_directory
+            .as_ref()
+            .zip(data.fetch_status.listed())
             .into_iter()
             .flat_map(|(common, status)| {
                 status.remotes.iter().map(|remote| (common.clone(), remote.clone()))
@@ -43,7 +40,11 @@ impl RepositoryView {
     }
 
     pub fn refresh_fetch_status(&mut self, cx: &mut Context<Self>) {
-        let reading = self.runtime.automatic_fetch_status(self.path.clone());
+        let reading = self.runtime.read_operation(
+            self.path.clone(),
+            workspace_runtime::reads::ReadOperation::AutomaticFetchStatus {},
+            workspace_runtime::reads::ReadResult::into_automatic_fetch_status,
+        );
         self.spawn_restore(reading, cx, |view, outcome, cx| {
             if outcome.as_ref().is_err_and(is_superseded) {
                 return;
@@ -109,6 +110,7 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.refresh_fetch_status(cx);
+                    cx.notify();
                     if result.is_ok_and(|outcome| !outcome.updates.is_empty()) {
                         view.reload(cx);
                     }

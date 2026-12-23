@@ -1619,3 +1619,112 @@ fn an_ssh_clone_uses_the_ssh_program_and_keeps_the_typed_url_as_origin() {
     let origin = cloned.config().unwrap().get_string("remote.origin.url").unwrap();
     assert_eq!(origin, typed);
 }
+
+#[test]
+fn unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command() {
+    if isolated_ssh_test(
+        "ssh_transport::unattended_ssh_preserves_effective_algorithms_and_queries_the_fetch_command",
+    ) {
+        return;
+    }
+    struct Unattended;
+    impl CredentialSource for Unattended {
+        fn unattended(&self) -> bool {
+            true
+        }
+        fn credential(&self, _: &CredentialRequest) -> Result<GitCredential, Error> {
+            panic!("unattended SSH requested a credential")
+        }
+        fn ssh_transport(&self, _: &CredentialRequest) -> Result<SshTransport, Error> {
+            Ok(SshTransport::UserConfig)
+        }
+    }
+    let (temp, _environment) = isolated_environment();
+    let repo = repository(temp.path());
+    let log = temp.path().join("unattended-arguments");
+    let command = script(
+        &temp.path().join("configured ssh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\ncase \" $* \" in *' -G '*) cat \"$1\"; exit 0 ;; esac\nexit 1\n",
+            log.display()
+        ),
+    );
+    let config_file = temp.path().join("effective-config");
+    let global = temp.path().join("global.gitconfig");
+    for key in ["pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"] {
+        for provider in ["", "securitykeyprovider internal\n"] {
+            for agent in ["none", "${OP_SOCK}", "%x", "/agent/1password.sock"] {
+                std::fs::write(&config_file, format!("hostname example.test\nuser git\nport 22\nidentityagent {agent}\n{key} ssh-ed25519,sk-ssh-ed25519@openssh.com,ssh-rsa,sk-ecdsa-sha2-nistp256@openssh.com\n{provider}")).unwrap();
+                std::fs::write(
+                    &global,
+                    format!(
+                        "[core]\n sshCommand = \"'{}' '{}'\"\n",
+                        command.display(),
+                        config_file.display()
+                    ),
+                )
+                .unwrap();
+                for from_environment in [false, true] {
+                    unsafe {
+                        if from_environment {
+                            std::env::set_var(
+                                "GIT_SSH_COMMAND",
+                                format!("'{}' '{}'", command.display(), config_file.display()),
+                            );
+                        } else {
+                            std::env::remove_var("GIT_SSH_COMMAND");
+                        }
+                    }
+                    std::fs::write(&log, "").unwrap();
+                    let result = fetch_remote(
+                        repo.workdir().unwrap().to_str().unwrap(),
+                        &request(),
+                        &Unattended,
+                        git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    );
+                    let arguments = std::fs::read_to_string(&log).unwrap();
+                    assert!(
+                        arguments.starts_with(&format!(
+                            "{}\n-l\ngit\n-G\nexample.test\n",
+                            config_file.display()
+                        )),
+                        "{arguments}"
+                    );
+                    if agent == "none" {
+                        assert!(result.is_err());
+                        assert!(
+                            arguments.contains(&format!("{key}=ssh-ed25519,ssh-rsa\n")),
+                            "{arguments}"
+                        );
+                        assert_eq!(
+                            arguments.contains("SecurityKeyProvider=none"),
+                            !provider.is_empty()
+                        );
+                        assert!(arguments.contains("BatchMode=yes\n"));
+                        assert!(arguments.contains("StrictHostKeyChecking=yes\n"));
+                        assert!(arguments.contains("PKCS11Provider=none\n"));
+                        assert!(!arguments.contains("-*sk-*"));
+                    } else {
+                        assert!(
+                            matches!(result, Err(Error::MissingCredential { .. })),
+                            "{result:?}"
+                        );
+                        assert!(!arguments.contains("git-upload-pack"), "{arguments}");
+                    }
+                }
+            }
+        }
+    }
+    std::fs::write(&config_file, "not an SSH configuration\n").unwrap();
+    std::fs::write(&log, "").unwrap();
+    let result = fetch_remote(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &request(),
+        &Unattended,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(result, Err(Error::RemoteTransport { .. })));
+    let arguments = std::fs::read_to_string(&log).unwrap();
+    assert!(arguments.contains("-G\n"));
+    assert!(!arguments.contains("git-upload-pack"));
+}

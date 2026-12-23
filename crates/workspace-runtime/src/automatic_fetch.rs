@@ -13,6 +13,7 @@ pub struct RemoteFetchState {
     pub last_start: Option<i64>,
     pub last_success: Option<i64>,
     pub last_failure: Option<i64>,
+    pub last_error: Option<String>,
     pub failures: u32,
     pub blocked: bool,
     pub running: bool,
@@ -22,6 +23,8 @@ pub struct RemoteFetchState {
 impl RemoteFetchState {
     pub fn succeed(&mut self, at: i64) {
         self.last_success = Some(at);
+        self.last_error = None;
+        self.refused = None;
         self.failures = 0;
         self.blocked = false;
     }
@@ -30,34 +33,21 @@ impl RemoteFetchState {
         let was_blocked = self.blocked;
         self.running = false;
         match result {
-            Ok(_) => {
-                self.succeed(now);
-                self.refused = None;
-            }
-            Err(Error::AutomaticFetchRefused { reason, .. }) => {
-                self.last_failure = Some(now);
-                return self.refused.replace(*reason) != Some(*reason);
-            }
-            Err(error) if error.class() == ErrorClass::Busy => self.last_failure = Some(now),
+            Ok(_) => self.succeed(now),
             Err(error) => {
                 self.last_failure = Some(now);
-                self.failures = self.failures.saturating_add(1);
-                self.blocked |=
-                    error.class() == ErrorClass::Credential || error.code() == HOST_KEY_ERROR;
+                self.last_error = Some(error.to_string());
+                if let Error::AutomaticFetchRefused { reason, .. } = error {
+                    return self.refused.replace(*reason) != Some(*reason);
+                }
+                if error.class() != ErrorClass::Busy {
+                    self.failures = self.failures.saturating_add(1);
+                    self.blocked |=
+                        error.class() == ErrorClass::Credential || error.code() == HOST_KEY_ERROR;
+                }
             }
         }
         self.blocked && !was_blocked
-    }
-}
-
-pub fn adopt_outside_fetch(now: i64, fetched_at: i64, states: &mut [&mut RemoteFetchState]) {
-    if fetched_at > now
-        || states.iter().any(|state| state.running || state.last_success >= Some(fetched_at))
-    {
-        return;
-    }
-    for state in states {
-        state.succeed(fetched_at);
     }
 }
 

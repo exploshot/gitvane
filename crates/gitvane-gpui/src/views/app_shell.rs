@@ -1766,13 +1766,6 @@ impl AppShell {
         }
         let live: Vec<_> =
             views.iter().flat_map(|view| view.read(cx).automatic_fetch_remotes()).collect();
-        let fetched: Vec<_> = views
-            .iter()
-            .filter_map(|view| {
-                let (common, status) = view.read(cx).automatic_fetch_status()?;
-                Some((common.clone(), status.fetched_at?))
-            })
-            .collect();
         let now = crate::model::times::epoch_seconds(std::time::SystemTime::now());
         let open_tabs: Vec<_> = live.iter().map(|(common, _)| common.clone()).collect();
         let active = (self.navigation.underlying() == ShellPage::Workspace)
@@ -1785,15 +1778,6 @@ impl AppShell {
         });
         for key in &live {
             history.0.entry(key.clone()).or_default();
-        }
-        for (common, at) in fetched {
-            let mut states: Vec<_> = history
-                .0
-                .iter_mut()
-                .filter(|((path, _), _)| *path == common)
-                .map(|(_, state)| state)
-                .collect();
-            workspace_runtime::automatic_fetch::adopt_outside_fetch(now, at, &mut states);
         }
         let remotes: Vec<_> = history
             .0

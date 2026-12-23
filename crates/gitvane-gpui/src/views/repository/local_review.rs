@@ -18,7 +18,8 @@ use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
 use crate::model::{
     DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
-    RepositoryPullRequestsBody, SplitSide, times::fetch_time_label,
+    RepositoryPullRequestsBody, SplitSide,
+    times::{MILLIS_PER_SECOND, fetched_label},
 };
 use crate::molecules::RowContext;
 use crate::organisms::{LocalReviewWorkspace, ReviewGutters, local_review_workspace};
@@ -49,23 +50,30 @@ impl RepositoryView {
         };
         branch.fetch_hint = match data.fetch_status.failure() {
             Some(error) => error.to_string(),
-            None => fetch_time_label(status.and_then(|status| status.fetched_at)),
+            None => fetched_label(
+                status
+                    .and_then(|status| status.fetched_at)
+                    .and_then(|at| at.checked_mul(MILLIS_PER_SECOND)),
+            ),
         };
-        let upstream = data.head_branch().and_then(|head| head.upstream.as_deref());
-        branch.fetch_failed = upstream
+        let state = data
+            .common_directory
+            .as_ref()
             .zip(cx.try_global::<crate::model::FetchHistory>())
-            .and_then(|(upstream, history)| {
-                data.remotes
+            .and_then(|(common, history)| {
+                let upstream = data.head_branch()?.upstream.as_deref()?;
+                let remote = data
+                    .remotes
                     .iter()
                     .filter(|remote| upstream.starts_with(&format!("{}/", remote.name)))
-                    .max_by_key(|remote| remote.name.len())
-                    .and_then(|remote| {
-                        data.common_directory.as_ref().and_then(|common| {
-                            history.0.get(&(common.clone(), remote.name.clone()))
-                        })
-                    })
-            })
-            .is_some_and(|state| state.failures > 0);
+                    .max_by_key(|remote| remote.name.len())?;
+                history.0.get(&(common.clone(), remote.name.clone()))
+            });
+        branch.fetch_failed = state.is_some_and(|state| state.failures > 0);
+        if let Some(error) = state.and_then(|state| state.last_error.as_deref()) {
+            branch.fetch_hint.push('\n');
+            branch.fetch_hint.push_str(error);
+        }
         Some(branch)
     }
 

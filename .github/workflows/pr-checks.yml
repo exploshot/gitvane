@@ -54,6 +54,9 @@ jobs:
           submodules: true
           persist-credentials: false
 
+      - name: Refuse tracked private paths
+        run: python3 tools/ci/approved_commit.py tracked
+
       - name: Make room on the disk
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
 

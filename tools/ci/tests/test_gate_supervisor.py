@@ -332,7 +332,8 @@ class GateSupervisorTests(unittest.TestCase):
             environment = {'PATH': str(root) + os.pathsep + os.environ['PATH'],
                            'GATE_PROBE_SECONDS': str(outlasting(HANG_SILENCE_SECONDS))}
             with mock.patch.dict(os.environ, environment):
-                with mock.patch.object(gate, 'nix_check', return_value=None):
+                with mock.patch.object(gate, 'private_paths_check', return_value=None), \
+                        mock.patch.object(gate, 'nix_check', return_value=None):
                     with mock.patch.object(gate, 'dagger_variable', return_value=''):
                         started = time.monotonic()
                         self.assertEqual(gate.run(args), 1)
@@ -389,7 +390,8 @@ class GateSupervisorTests(unittest.TestCase):
                 killpg(group, signum)
 
             with mock.patch.dict(os.environ, environment):
-                with mock.patch.object(gate, 'nix_check', return_value=None):
+                with mock.patch.object(gate, 'private_paths_check', return_value=None), \
+                        mock.patch.object(gate, 'nix_check', return_value=None):
                     with mock.patch.object(gate, 'dagger_variable', return_value=''):
                         with mock.patch.object(gate.os, 'killpg', side_effect=observe_killpg):
                             started = time.monotonic()
@@ -419,7 +421,8 @@ class GateSupervisorTests(unittest.TestCase):
                 raise OSError('resolver stalled')
 
             try:
-                with mock.patch.object(gate, 'nix_check', return_value=None):
+                with mock.patch.object(gate, 'private_paths_check', return_value=None), \
+                        mock.patch.object(gate, 'nix_check', return_value=None):
                     with mock.patch.object(gate, 'dagger_variable', return_value=''):
                         with mock.patch.object(gate.socket, 'create_connection',
                                                side_effect=stalled_resolver):
@@ -561,7 +564,8 @@ class GateSupervisorTests(unittest.TestCase):
                                  docker_host='')
                 shell = mock.Mock(returncode=0, stdout=b'KEY=value\0')
                 with mock.patch.object(gate, 'routed_engine', return_value=(args.engine, '')):
-                    with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
+                    with mock.patch.object(gate, 'private_paths_check', return_value=None), \
+                            mock.patch.object(gate, 'nix_check', return_value=None) as nix:
                         with mock.patch.object(gate, 'engine_check', return_value=None) as engine:
                             with mock.patch.object(gate, 'probe_command', return_value=shell) as probe:
                                 environment = gate.managed_environment(args)
@@ -1455,7 +1459,8 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             log = Path(temporary) / 'gate.log'
             args = Arguments(engine='docker-image://engine', docker_host='', log=log)
-            with mock.patch.object(gate, 'nix_check', return_value='Nix daemon absent; recover: restart'):
+            with mock.patch.object(gate, 'private_paths_check', return_value=None), \
+                    mock.patch.object(gate, 'nix_check', return_value='Nix daemon absent; recover: restart'):
                 self.assertEqual(gate.preflight(args), 1)
             self.assertEqual(log.read_text().splitlines()[0], gate.RED)
 
@@ -1518,7 +1523,8 @@ class GateSupervisorTests(unittest.TestCase):
     def test_empty_engine_probes_local_docker_after_nix(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = Arguments(engine='', docker_host='', log=Path(temporary) / 'gate.log')
-            with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
+            with mock.patch.object(gate, 'private_paths_check', return_value=None), \
+                    mock.patch.object(gate, 'nix_check', return_value=None) as nix:
                 with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
                     with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)) as run:
                         self.assertEqual(gate.preflight(args), 0)

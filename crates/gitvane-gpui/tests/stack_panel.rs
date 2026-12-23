@@ -35,6 +35,8 @@ const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const WINDOW_WIDTH_PX: f32 = 1920.0;
 const WINDOW_HEIGHT_PX: f32 = 1080.0;
+const STACK_CENTRE_SCROLL_WINDOW_HEIGHT_PX: f32 = 380.0;
+const DETAILS_EDGE_PX: f32 = 8.0;
 const STACK_DETAILS_SCROLL_WINDOW_HEIGHT_PX: f32 = 600.0;
 const STACK_DETAILS_SCROLL_LINES: f32 = -200.0;
 const CHAIN: [&str; 3] = ["feat-a", "feat-b", "feat-c"];
@@ -270,7 +272,7 @@ fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
     let detail_before = mounted.bounds(&detail_selector).expect("detail field before scroll");
     let details = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("details column");
     mounted.cx.simulate_event(ScrollEvent {
-        position: details.center(),
+        position: details.origin + point(px(DETAILS_EDGE_PX), px(DETAILS_EDGE_PX)),
         delta: ScrollDelta::Lines(point(0.0, STACK_DETAILS_SCROLL_LINES)),
         ..Default::default()
     });
@@ -286,16 +288,19 @@ fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
         detail_after.origin.y, detail_before.origin.y,
         "scrolling the details column did not move its own content"
     );
-    mounted.click(&stack_table_row_id(0));
+    mounted.click(&centre_selector);
     let other_branch = mounted.bounds(&detail_selector).expect("detail field of another branch");
     assert_eq!(
         other_branch.origin.y, detail_before.origin.y,
         "the details did not start at the top"
     );
+    mounted.cx.simulate_resize(size(px(WINDOW_WIDTH_PX), px(STACK_CENTRE_SCROLL_WINDOW_HEIGHT_PX)));
+    mounted.redraw();
     let title = mounted.bounds(STACK_TITLE_SELECTOR).expect("stack title");
+    let first_row = mounted.bounds(&stack_table_row_id(0)).expect("first centre row");
     let centre_row = mounted.bounds(&centre_selector).expect("centre row before its own scroll");
     mounted.cx.simulate_event(ScrollEvent {
-        position: centre_row.center(),
+        position: first_row.center(),
         delta: ScrollDelta::Lines(point(0.0, STACK_DETAILS_SCROLL_LINES)),
         ..Default::default()
     });

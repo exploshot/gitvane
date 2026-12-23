@@ -78,11 +78,8 @@ pub fn save_required_plan(
     path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
     let (paths, reason) = save_required(error)?;
-    let retry = OperationPlan {
-        operations: retry_without_backup(operations, &paths),
-        job,
-        failure,
-    };
+    let retry =
+        OperationPlan { operations: retry_without_backup(operations, &paths), job, failure };
     Some(DiscardSaveRequired { paths, reason, path, retry: DiscardRetry::Plan(retry) })
 }
 

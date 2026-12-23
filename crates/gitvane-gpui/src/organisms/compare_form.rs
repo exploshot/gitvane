@@ -43,7 +43,7 @@ pub fn compare_form_panel(
             COMPARE_CLOSE_ID,
             IconName::X,
             copy::COMPARE_CLOSE,
-            IconButtonKind::Toggle { pressed: false },
+            IconButtonKind::Compact,
             press_if(true, move |_, _, cx| close(cx)),
         ))
 }

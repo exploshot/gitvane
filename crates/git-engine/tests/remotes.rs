@@ -39,24 +39,16 @@ const SCP_REMOTE: &str = "scp";
 const PROVIDER_REMOTE_CASES: [(&str, &str, &str); 4] = [
     (
         ORIGIN,
-        "https://github.com/exploshot/next-git-gui.git",
-        "https://github.com/exploshot/next-git-gui.git",
+        "https://github.com/exploshot/gitvane.git",
+        "https://github.com/exploshot/gitvane.git",
     ),
-    (
-        GITLAB_REMOTE,
-        "gitlab.com:exploshot/next-git-gui.git",
-        "gitlab.com:exploshot/next-git-gui.git",
-    ),
+    (GITLAB_REMOTE, "gitlab.com:exploshot/gitvane.git", "gitlab.com:exploshot/gitvane.git"),
     (
         SSH_REMOTE,
-        "ssh://git@github.com/exploshot/next-git-gui.git",
-        "ssh://github.com/exploshot/next-git-gui.git",
+        "ssh://git@github.com/exploshot/gitvane.git",
+        "ssh://github.com/exploshot/gitvane.git",
     ),
-    (
-        SCP_REMOTE,
-        "git@gitlab.com:exploshot/next-git-gui.git",
-        "gitlab.com:exploshot/next-git-gui.git",
-    ),
+    (SCP_REMOTE, "git@gitlab.com:exploshot/gitvane.git", "gitlab.com:exploshot/gitvane.git"),
 ];
 const FETCH_FIXTURE: &str = "remotes-fetch";
 const PUSH_FIXTURE: &str = "remotes-push";
@@ -358,7 +350,7 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
 
 const STUDIO_TRACKING_REF: &str = "refs/remotes/studio/NAME";
 
-// NGG-3710: a destination starting with refs/ outside heads/tags is pushed
+// A destination starting with refs/ outside heads/tags is pushed
 // as the literal full ref, like real git push, with no local tracking ref.
 #[test]
 fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {

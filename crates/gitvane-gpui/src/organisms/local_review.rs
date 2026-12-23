@@ -32,9 +32,10 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, RowContext, centre_tab, empty_state, file_selector, labeled_input,
-    open_run_control, plain_comment_body, tab_track,
+    open_run_control, tab_track,
 };
 use crate::organisms::discard_confirmation;
+use crate::organisms::plain_comment_body;
 use crate::theme;
 use gpui_base::v_flex;
 use gpui_component::scroll::Scrollable;

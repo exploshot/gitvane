@@ -1,5 +1,3 @@
-// see NGG-329
-
 use shared_errors::Error;
 use shared_types::{PrInboxFilter, PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, RecordKey, SAVED_PR_INBOX_FILTERS, WriteSet};

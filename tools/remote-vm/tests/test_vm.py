@@ -219,7 +219,7 @@ class PortOwnershipTest(unittest.TestCase):
 
 class AuthorizedKeyValidationTest(unittest.TestCase):
     VALID_LINES = [
-        'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJv1234567890abcdefghijklmnop marc@laptop',
+        'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJv1234567890abcdefghijklmnop ada@laptop',
         'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC1234567890/+abc==',
         'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB',
     ]

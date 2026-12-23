@@ -34,6 +34,7 @@ fn file(lines: u32) -> DiffFile {
                 })
                 .collect(),
         }],
+        content_unchanged: false,
     }
 }
 

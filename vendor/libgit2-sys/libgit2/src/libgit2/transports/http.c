@@ -244,7 +244,6 @@ static int handle_response(
 	*complete = false;
 
 	if (allow_replay && git_http_response_is_redirect(response)) {
-		/* NGG-143, NGG-144, NGG-145 */
 		if (transport->owner->connect_opts.follow_redirects == GIT_REMOTE_REDIRECT_NONE) {
 			git_error_set(GIT_ERROR_HTTP, "redirects are disabled");
 			return -1;

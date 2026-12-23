@@ -640,7 +640,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     for (branch_name, original) in &originals {
         require_tip(&session.repository, branch_name, *original)?;
     }
-    // see NGG-500: the journal records Aborted before any backup is deleted,
+    // The journal records Aborted before any backup is deleted,
     // so a crash during cleanup leaves residue that a retry clears.
     let applied: Vec<u32> = session
         .operation
@@ -717,7 +717,7 @@ pub fn require_consumable_restore_point(
             operation_id: operation.id.as_str().to_string(),
         }));
     }
-    // see NGG-418: Failed still carries a consumable restore point because
+    // Failed still carries a consumable restore point because
     // finish() always settles every step before writing one; restore_plan
     // below refuses on any missing/unsettled entry regardless of state.
     if !matches!(
@@ -748,7 +748,7 @@ pub fn restore_stack_backup(
     let repository = RestackRepository::open(repo_path, environment)?;
     let plan = restore_plan(&repository, validated, operation)?;
     let moves = restore_moves(&plan);
-    // see NGG-426: only the branches this restore actually moves must be
+    // Only the branches this restore actually moves must be
     // clean; a sibling node's local edits are none of its business.
     let moving = checked_out_branches(repo_path, &move_names(&moves))?;
     require_clean_checkouts(&moving)?;
@@ -772,7 +772,7 @@ pub fn restore_stack_backup(
     })
 }
 
-// see NGG-426: the explicit, confirmed way out of a partly applied restore —
+// The explicit, confirmed way out of a partly applied restore —
 // discards a linked worktree's stale tree after checking the caller's path.
 pub fn refresh_stack_restore_checkouts(
     repo_path: &str,
@@ -797,7 +797,7 @@ pub fn refresh_stack_restore_checkouts(
     })
 }
 
-// see NGG-417: refuses rather than silently skipping a restore point that
+// Refuses rather than silently skipping a restore point that
 // fails to delete; callers decide which operation ids are prune-eligible.
 pub fn delete_restore_points(
     repo_path: &str,
@@ -1009,7 +1009,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         self.pauses.as_slice()
     }
 
-    // see NGG-500: a crash after journaling Running but before re-journaling
+    // A crash after journaling Running but before re-journaling
     // Paused loses the pause list; durable pause refs rebuild it.
     fn recovered_pauses(&self) -> Result<Vec<StackPause>, Error> {
         let mut pauses = Vec::new();
@@ -1743,7 +1743,7 @@ pub(crate) struct RestoreEntry {
     restacked: Oid,
 }
 
-// see NGG-426: a node whose ref a partly applied restore already returned to
+// A node whose ref a partly applied restore already returned to
 // its restore point, whose worktree may still hold the restacked tree.
 fn stale_restore_tips(plan: &[RestoreEntry]) -> BTreeMap<&str, Oid> {
     plan.iter()
@@ -1772,7 +1772,7 @@ fn restore_moves(plan: &[RestoreEntry]) -> Vec<BranchMove> {
         .collect()
 }
 
-// see NGG-501: listing must refuse the same locked-missing checkouts that
+// Listing must refuse the same locked-missing checkouts that
 // restoring would, instead of reporting the point restorable and failing.
 pub(crate) fn require_restore_checkouts_present(
     repo_path: &str,
@@ -1939,7 +1939,7 @@ fn require_backups(
         let original_expected = first_expected_oid(operation, &step.branch_name)?;
         let backup = backup_ref(&operation.id, &step.branch_name);
         let Some(observed) = ref_tip(repository, &backup)? else {
-            // see NGG-500: an abort that deleted backups before journaling
+            // An abort that deleted backups before journaling
             // Aborted left the branch restored; nothing remains to roll back.
             if resumption == Resumption::Abort
                 && branch_tip(repository, &step.branch_name)?.to_string() == original_expected
@@ -2118,7 +2118,7 @@ fn build_preview(
                 StackNodePreviewVerdict::Clean
             }
             Outcome::Rewritten { tier: StackResolutionTier::SyntheticAnchor, .. }
-            // see NGG-549/550: structural outcomes use the auto-resolved verdict.
+            // Structural outcomes use the auto-resolved verdict.
             | Outcome::Rewritten { tier: StackResolutionTier::Structural, .. } => {
                 StackNodePreviewVerdict::AutoResolved
             }
@@ -2321,7 +2321,7 @@ fn ref_update_steps(
                 },
                 state,
                 resolution: tiers.get(&branch_move.branch_name).copied(),
-                // see NGG-550: detail is recorded only for accepted trees.
+                // Detail is recorded only for accepted trees.
                 resolution_detail: match tiers.get(&branch_move.branch_name) {
                     Some(StackResolutionTier::Structural) => Some(StackResolutionDetail {
                         engine_version: crate::structural_merge::STRUCTURAL_MERGE_VERSION,

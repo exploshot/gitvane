@@ -48,6 +48,14 @@ impl DialogFocus {
             window.focus(&previous, cx);
         }
     }
+
+    pub fn follow_inside(&mut self, open: bool, window: &mut Window, cx: &mut App) {
+        let opening = open && self.returning.is_none();
+        self.follow(open, window, cx);
+        if opening {
+            window.focus(&self.trap, cx);
+        }
+    }
 }
 
 fn cycle_within(

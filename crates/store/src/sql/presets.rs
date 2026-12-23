@@ -51,7 +51,7 @@ pub struct DefaultPresetSeed {
     pub skipped: Vec<SavedPrViewRecord>,
 }
 
-// see NGG-324: seeding is a recorded per-account fact, never inferred from an
+// Seeding is a recorded per-account fact, never inferred from an
 // empty listing, so deleting every view does not resurrect the presets.
 #[derive(Debug)]
 pub enum PresetSeedOutcome {
@@ -142,7 +142,7 @@ fn stage_seed_within_limit(
     writes: &mut WriteSet,
     account: &ProviderAccountRecord,
 ) -> Result<(DefaultPresetSeed, bool)> {
-    // see NGG-339: without a login the identity presets cannot match, so the
+    // Without a login the identity presets cannot match, so the
     // seed defers unrecorded and retries once a reconnect stores the login.
     if account.login.is_none() {
         return Ok((DefaultPresetSeed { seeded: Vec::new(), skipped: Vec::new() }, true));

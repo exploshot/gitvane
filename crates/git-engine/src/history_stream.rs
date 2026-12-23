@@ -1,6 +1,6 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use git2::{ObjectType, Oid, Repository};
+use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
@@ -117,6 +117,11 @@ pub fn preserved_tip_history(
         })
         .transpose()?;
     for removed in old.difference(&current) {
+        match repository.find_commit(*removed) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(git_err(OPERATION, error)),
+        }
         checks += 1;
         if checks > MAX_TIP_REACHABILITY_CHECKS {
             return Ok(false);

@@ -71,7 +71,7 @@ pub fn ref_row(
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
         .when(highlighted, |element| element.bg(palette.accent_bg.rgba()))
-        .when(row.current, |element| {
+        .when_some(row.color, |element, index| {
             element.child(
                 div()
                     .absolute()
@@ -79,7 +79,7 @@ pub fn ref_row(
                     .top_0()
                     .bottom_0()
                     .w(px(theme::REF_ROW_HEAD_BAR_PX))
-                    .bg(rgb(palette.teal)),
+                    .bg(rgb(theme::GRAPH_LANE_COLORS[index])),
             )
         })
         .child(icon_sized(ref_glyph(row.kind), IconSize::Nav, label_color))

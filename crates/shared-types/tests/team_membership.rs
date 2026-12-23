@@ -1,4 +1,3 @@
-// see NGG-359
 use shared_types::{MAX_TEAM_IDENTIFIER_BYTES, ViewerTeam};
 
 const ORGANIZATION: &str = "Exploshot";

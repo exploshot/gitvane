@@ -9,6 +9,7 @@ use tempfile::TempDir;
 use test_support::{commit_worktree as commit, write_file};
 
 const PLAIN_FILE_COUNT: usize = 1_999;
+const PLAIN_CSHARP_FILE_COUNT: usize = 100;
 const PLAIN_FILE_LINES: usize = 50;
 const DENSE_PATH: &str = "src/dense/hot.rs";
 const DENSE_HUNK_COUNT: usize = 1_000;
@@ -61,6 +62,10 @@ fn plain_path(index: usize) -> String {
     format!("src/plain/file-{index:04}.rs")
 }
 
+fn plain_csharp_path(index: usize) -> String {
+    format!("src/plain/file-{index:04}.cs")
+}
+
 fn plain_content(index: usize, changed: bool) -> String {
     let marker = if changed { "new" } else { "old" };
     let mut content = String::new();
@@ -85,7 +90,7 @@ fn dense_content(changed: bool) -> String {
 
 fn scale_fixture() -> Fixture {
     let (directory, repository) = test_support::repository();
-    let mut paths = Vec::with_capacity(PLAIN_FILE_COUNT + 1);
+    let mut paths = Vec::with_capacity(PLAIN_FILE_COUNT + PLAIN_CSHARP_FILE_COUNT + 1);
     write_file(directory.path(), DENSE_PATH, dense_content(false));
     paths.push(DENSE_PATH.to_string());
     for index in 0..PLAIN_FILE_COUNT {
@@ -93,10 +98,18 @@ fn scale_fixture() -> Fixture {
         write_file(directory.path(), &path, plain_content(index, false));
         paths.push(path);
     }
+    for index in 0..PLAIN_CSHARP_FILE_COUNT {
+        let path = plain_csharp_path(index);
+        write_file(directory.path(), &path, plain_content(index, false));
+        paths.push(path);
+    }
     let base_oid = commit(&repository, "base");
     write_file(directory.path(), DENSE_PATH, dense_content(true));
     for index in 0..PLAIN_FILE_COUNT {
         write_file(directory.path(), &plain_path(index), plain_content(index, true));
+    }
+    for index in 0..PLAIN_CSHARP_FILE_COUNT {
+        write_file(directory.path(), &plain_csharp_path(index), plain_content(index, true));
     }
     let head_oid = commit(&repository, "head");
     let inventory = review_inventory(review_scope(base_oid, head_oid), &paths);
@@ -108,6 +121,9 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
     let fixture = scale_fixture();
     let population = fixture.inventory.files.len();
     assert!(population >= MIN_SCALE_FILES);
+    let csharp_files =
+        fixture.inventory.files.iter().filter(|file| file.path.ends_with(".cs")).count();
+    assert_eq!(csharp_files, PLAIN_CSHARP_FILE_COUNT);
     let local_diff_started = Instant::now();
     let evidence = git_engine::exact_tree_to_tree_review_evidence(
         fixture.repo_path(),
@@ -116,7 +132,7 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
     )
     .expect("local review evidence");
     let local_diff_duration = local_diff_started.elapsed();
-    let (_, mut durations) = review_analysis::analyze_pull_request_with_rules_and_hotspots(
+    let (analysis, mut durations) = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.repo_path(),
         &fixture.inventory,
         review_analysis::ReviewOrderRuleInput {
@@ -137,6 +153,8 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
         "{AUTHORITATIVE_DIFF_METRIC}={} files={population}",
         durations.authoritative_diff.as_millis()
     );
+    assert_eq!(analysis.files.len(), population);
+    assert!(!analysis.files.iter().any(|file| file.explanation.contains("plain word scan")));
     assert!(
         durations.authoritative_diff <= SCALE_AUTHORITATIVE_DIFF_CEILING,
         "authoritative diff took {:?} for {population} files; ceiling is {:?}",

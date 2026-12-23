@@ -6,13 +6,13 @@ fn conventional_and_mixed_commits_group_by_type_and_scope_with_breaking_tickets(
         ChangelogCommit {
             oid: "first".to_owned(),
             message:
-                "feat(ui)!: release view\n\nBREAKING CHANGE: old layout removed\nRefs NGG-1702"
+                "feat(ui)!: release view\n\nBREAKING CHANGE: old layout removed\nRefs PROJ-1702"
                     .to_owned(),
             is_merge: false,
         },
         ChangelogCommit {
             oid: "second".to_owned(),
-            message: "fix(ui): render issue links (NGG-1702, ABC-42)".to_owned(),
+            message: "fix(ui): render issue links (PROJ-1702, ABC-42)".to_owned(),
             is_merge: false,
         },
         ChangelogCommit {
@@ -36,7 +36,7 @@ fn conventional_and_mixed_commits_group_by_type_and_scope_with_breaking_tickets(
     assert_eq!(report.breaking_changes[0].breaking_note.as_deref(), Some("old layout removed"));
     let fixes = report.groups.iter().find(|group| group.kind == "fix").unwrap();
     assert_eq!(fixes.scope.as_deref(), Some("ui"));
-    assert_eq!(fixes.commits[0].ticket_keys, ["NGG-1702", "ABC-42"]);
+    assert_eq!(fixes.commits[0].ticket_keys, ["PROJ-1702", "ABC-42"]);
     assert!(report.markdown.contains("## Breaking changes"));
     assert!(report.markdown.contains("## merge"));
     assert!(report.markdown.contains("## other"));

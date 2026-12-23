@@ -35,6 +35,7 @@ use gpui_base::v_flex;
 pub type RepositoryPullRequestsHandler = ActionHandler<RepositoryPullRequestsAction>;
 
 pub struct RepositoryPullRequestsView<'a> {
+    pub repository: Option<&'a crate::model::RepositoryData>,
     pub body: Option<&'a RepositoryPullRequestsBody>,
     pub syncing: bool,
     pub selected: Option<&'a str>,
@@ -66,14 +67,17 @@ fn repository_list(
         offline,
         ..
     } = *panel;
+    let trunk = panel.repository.and_then(|data| data.trunk());
     let row_height_px = density.row_height_px();
     let window = scrolled_rows(scroll, rows.len(), row_height_px);
     let shown = rows[window.clone()]
         .iter()
         .map(|row| {
+            let branch = row.head.as_ref().and_then(|head| head.branch.as_deref());
             pull_request_row(
                 row,
                 PullRequestRowOptions {
+                    branch_color: branch.map(|branch| theme::branch_color_index(branch, trunk)),
                     shows_repository: false,
                     density,
                     shows_updated: filter.parsed.sort == PrListSort::Updated,

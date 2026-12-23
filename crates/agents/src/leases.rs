@@ -114,7 +114,7 @@ pub enum LeaseStatus {
 pub struct LeaseSnapshot {
     pub lease_id: LeaseId,
     pub worktree_path: PathBuf,
-    /// Shared `.git` common directory; scopes a lease to a repo. NGG-243.
+    /// Shared `.git` common directory; scopes a lease to a repo.
     pub common: PathBuf,
     pub owner: String,
     pub task_id: String,
@@ -582,7 +582,6 @@ fn occupant(ledger: &LeaseLedgerStore, path: &Path) -> LeaseError {
     }
 }
 
-// see NGG-4252
 struct DirectoryLock(File);
 impl Drop for DirectoryLock {
     fn drop(&mut self) {

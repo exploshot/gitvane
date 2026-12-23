@@ -1,4 +1,4 @@
-// see NGG-374: shared_types::stack <-> store::stack_records conversions.
+// shared_types::stack <-> store::stack_records conversions.
 use shared_errors::{Error, Result};
 use shared_types::Stack as DtoStack;
 use shared_types::provider::{ProviderKind, ProviderRequestState};

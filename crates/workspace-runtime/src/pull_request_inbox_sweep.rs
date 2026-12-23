@@ -91,7 +91,7 @@ pub struct InboxSweepResult {
     pub team_memberships: HashMap<String, PrTeamMembershipStatus>,
 }
 
-// see NGG-336: one lock per account serializes sweep, poll and commit.
+// One lock per account serializes sweep, poll and commit.
 #[derive(Default)]
 pub struct PullRequestInboxGate {
     accounts: Mutex<HashMap<String, Weak<Mutex<()>>>>,
@@ -169,7 +169,7 @@ const CAPABILITY_UNAVAILABLE_CODE: &str = "capability_unavailable";
 const CAPABILITY_UNAVAILABLE_MESSAGE: &str = "Provider inbox capability is unavailable";
 const CAPABILITY_DETAIL_SEPARATOR: &str = ": ";
 
-// see NGG-329: only provider faults become a failed sweep; store and clock
+// Only provider faults become a failed sweep; store and clock
 // faults propagate instead of being reported as provider failures.
 async fn walk_bucket<S: InboxPageSource>(
     store: &SqlStore,

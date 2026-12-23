@@ -1535,7 +1535,7 @@ static int drop_agent_capabilities(int diagnostic)
         .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0
     };
     struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3] = {0};
-    // see NGG-2158: bwrap maps uid 0 into its user namespace only with CAP_SETFCAP
+    // Bwrap maps uid 0 into its user namespace only with CAP_SETFCAP
     data[CAP_TO_INDEX(CAP_SETFCAP)].effective = CAP_TO_MASK(CAP_SETFCAP);
     data[CAP_TO_INDEX(CAP_SETFCAP)].permitted = CAP_TO_MASK(CAP_SETFCAP);
     data[CAP_TO_INDEX(CAP_SETFCAP)].inheritable = CAP_TO_MASK(CAP_SETFCAP);

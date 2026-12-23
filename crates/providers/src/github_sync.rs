@@ -404,7 +404,7 @@ impl GithubAdapter {
             .transpose()
     }
 
-    // see NGG-226: cloud-only pull request sync page via fixed GraphQL query.
+    // cloud-only pull request sync page via fixed GraphQL query.
     pub async fn sync_pull_requests(
         &self,
         repository: &RepositoryIdentity,
@@ -584,7 +584,7 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
     })
 }
 
-// see NGG-339: reviewRequests wins over latestReviews, so a re-request after a
+// reviewRequests wins over latestReviews, so a re-request after a
 // submitted review reads as outstanding rather than as the stale verdict.
 fn collect_reviewers(
     latest: Option<Page<Latest>>,

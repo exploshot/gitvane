@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -17,7 +18,7 @@ use crate::element_ids::{
     FORGE_NEXT_ID, FORGE_SKIP_ID,
 };
 use crate::jobs::{BackgroundJobs, tracked_view};
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{ForgeAction, ForgeBrowser, WizardStep};
 use crate::organisms::{ForgeRowMode, forge_repositories};
 use crate::picker::{directory_options, picked_paths};
@@ -39,6 +40,7 @@ pub struct ForgeCloneView {
     folder: String,
     scroll: ScrollHandle,
     debounce: Option<Task<()>>,
+    reported_paths: BTreeSet<String>,
 }
 
 tracked_view!(ForgeCloneView);
@@ -63,6 +65,7 @@ impl ForgeCloneView {
             folder,
             scroll: ScrollHandle::new(),
             debounce: None,
+            reported_paths: BTreeSet::new(),
         };
         view.refresh_accounts(cx);
         view
@@ -100,7 +103,23 @@ impl ForgeCloneView {
                     listing,
                     cx,
                     move |view, outcome, cx| match outcome {
-                        Ok(page) => view.browser.apply(generation, page),
+                        Ok(page) => {
+                            for failure in &page.unavailable_local_repositories {
+                                if !view.reported_paths.insert(failure.path.clone()) {
+                                    continue;
+                                }
+                                view.messages.update(cx, |messages, cx| {
+                                    messages.push_severity(
+                                        MessageSeverity::Warning,
+                                        copy::FORGE_LOCAL_REPOSITORY_UNAVAILABLE,
+                                        Some(format!("{}: {}", failure.path, failure.reason)),
+                                        None,
+                                        cx,
+                                    )
+                                });
+                            }
+                            view.browser.apply(generation, page);
+                        }
                         Err(error) => {
                             view.browser.fail(generation);
                             view.report(copy::FORGE_LIST_FAILED, &error, cx);

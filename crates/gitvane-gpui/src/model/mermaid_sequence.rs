@@ -183,13 +183,16 @@ pub(super) fn checked_label(text: &str) -> Result<String, MermaidError> {
 }
 
 pub(super) fn wrapped_label(text: &str) -> Result<String, MermaidError> {
-    let label = checked_label(text)?;
+    Ok(wrap_at(&checked_label(text)?, theme::DIAGRAM_WRAP_CHARS))
+}
+
+pub(super) fn wrap_at(label: &str, width: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
     for line in label.lines() {
         let mut current = String::new();
         for word in line.split_whitespace() {
             let length = current.chars().count() + word.chars().count();
-            if !current.is_empty() && length >= theme::DIAGRAM_WRAP_CHARS {
+            if !current.is_empty() && length >= width {
                 lines.push(std::mem::take(&mut current));
             }
             if !current.is_empty() {
@@ -199,7 +202,7 @@ pub(super) fn wrapped_label(text: &str) -> Result<String, MermaidError> {
         }
         lines.push(current);
     }
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 pub(super) fn trailing_label(rest: &str) -> Result<String, MermaidError> {

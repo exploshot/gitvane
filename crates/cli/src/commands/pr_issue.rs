@@ -14,14 +14,14 @@ pub enum PrIssueCommand {
     Link {
         #[arg(value_parser = crate::parse_text, help = "Local pull request ID")]
         id: String,
-        #[arg(value_parser = crate::parse_text, help = "Issue key such as NGG-12")]
+        #[arg(value_parser = crate::parse_text, help = "Issue key such as PROJ-12")]
         issue_key: String,
     },
     #[command(about = "Remove a local issue link from a pull request")]
     Unlink {
         #[arg(value_parser = crate::parse_text, help = "Local pull request ID")]
         id: String,
-        #[arg(value_parser = crate::parse_text, help = "Issue key such as NGG-12")]
+        #[arg(value_parser = crate::parse_text, help = "Issue key such as PROJ-12")]
         issue_key: String,
     },
     #[command(about = "List issue keys linked locally to a pull request")]

@@ -18,7 +18,7 @@ pub struct UnrecognizedRemote {
     pub reason: String,
 }
 
-// see NGG-344: no Option/fallback outcomes; each variant is a distinct,
+// no Option/fallback outcomes; each variant is a distinct,
 // caller-visible resolution so a miss never silently picks an account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -45,7 +45,7 @@ pub enum ForwardRepositoryLinkResolution {
     ProviderRepositoryAlreadyLinked {
         repository: LinkedProviderRepository,
     },
-    // see NGG-347: single candidate with no cached provider-repository row to
+    // Single candidate with no cached provider-repository row to
     // confirm it; refuses to resolve rather than trust an unverified folding.
     Unverified {
         repository: LinkedProviderRepository,
@@ -70,7 +70,7 @@ pub struct MappedProviderRepository {
     pub stale_remote_url: Option<StaleRemoteUrl>,
 }
 
-// see NGG-344: the failures travel with every resolution, success included, so
+// The failures travel with every resolution, success included, so
 // an unreadable remote or an unconnected host is never dropped or recounted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

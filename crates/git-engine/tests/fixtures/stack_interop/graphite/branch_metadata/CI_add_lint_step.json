@@ -1,0 +1,14 @@
+{
+  "children": [
+    "dependencies_try_the_newer_parser"
+  ],
+  "parentBranchName": "main",
+  "branchRevision": "66329a8fcbf2e72855202fdcb4ca0298155f4b9c",
+  "parentBranchRevision": "6c167c4f8d654e1ad84bb7014bcdd1fc8a34a756",
+  "lastSubmittedVersion": {
+    "headSha": "561c0035be1d77e45a7d88ecc1e73e6a4f784e96",
+    "baseSha": "8cbfd3412f38b58b57b34fff7ab6675dbca990d7",
+    "baseName": "main"
+  },
+  "validationResult": "VALID"
+}

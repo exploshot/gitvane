@@ -249,7 +249,9 @@ async fn show(
 
 fn stat_path(entry: &DiffFileStats) -> Option<&str> {
     match entry {
-        DiffFileStats::Ready { path, .. } | DiffFileStats::Unavailable { path, .. } => Some(path),
+        DiffFileStats::Ready { path, .. }
+        | DiffFileStats::Unavailable { path, .. }
+        | DiffFileStats::Lfs { path, .. } => Some(path),
         DiffFileStats::Truncated { .. } => None,
     }
 }

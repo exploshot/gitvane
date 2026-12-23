@@ -1,0 +1,86 @@
+name: Pull request checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  DAGGER_VERSION: 0.21.12
+  DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
+  DAGGER_DOWNLOAD_RETRIES: 3
+  DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+  DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
+
+jobs:
+  check:
+    name: Informational check (${{ matrix.name }})
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: musl clippy
+            lanes: muslClippy
+          - name: credential attributes
+            lanes: gitCredentialAttributes
+          - name: format, tool tests, licences
+            lanes: rust,ciTests,licenseAudit
+          - name: app
+            lanes: rust
+            packages: gitvane-gpui
+          - name: command line and daemon
+            lanes: rust
+            packages: gitvane-cli gitvane-daemon daemon-binding agent-mcp
+          - name: runtime and agents
+            lanes: rust
+            packages: workspace-runtime agents
+          - name: Git and storage
+            lanes: rust
+            packages: git-engine store review-analysis dependency-insights shared-errors shared-types test-support
+          - name: providers, core and companion
+            lanes: rust
+            packages: providers providers-remote gitvane-core team-docs companion-client companion-client-ffi
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Refuse tracked private paths
+        run: python3 tools/ci/approved_commit.py tracked
+
+      - name: Make room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
+
+      - name: Run the lanes
+        env:
+          LANES: ${{ matrix.lanes }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          targets=''
+          if [ -n "$PACKAGES" ]; then
+            read -r -a packages <<< "$PACKAGES"
+            targets="$(python3 tools/ci/touched_lanes.py --packages "${packages[@]}")"
+          fi
+          dagger --mod ci call --engine-slots=1 verify --source=. --tests=false --outside-minutes=90 --cargo-jobs=2 --lanes="$LANES" --lane-targets="$targets" --progress plain

@@ -286,7 +286,7 @@ fn crate_index(name: &str, releases: &[(&str, bool)]) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn ngg_4159_wanted_is_the_highest_stable_release_inside_the_range() {
+async fn wanted_is_the_highest_stable_release_inside_the_range() {
     let identity = identities()
         .into_iter()
         .find(|identity| {

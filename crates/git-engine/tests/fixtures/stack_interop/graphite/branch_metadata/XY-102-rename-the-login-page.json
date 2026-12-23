@@ -1,0 +1,12 @@
+{
+  "children": [],
+  "branchRevision": "3eb6719b08010216e2b3a46e0e8ccabe2d121af1",
+  "lastSubmittedVersion": {
+    "headSha": "3eb6719b08010216e2b3a46e0e8ccabe2d121af1",
+    "baseSha": "6c167c4f8d654e1ad84bb7014bcdd1fc8a34a756",
+    "baseName": "main"
+  },
+  "validationResult": "VALID",
+  "parentBranchName": "main",
+  "parentBranchRevision": "6c167c4f8d654e1ad84bb7014bcdd1fc8a34a756"
+}

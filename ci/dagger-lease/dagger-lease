@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dagger-lease: lease a Dagger engine from the CL-810 broker, run a command against it, release.
+"""dagger-lease: lease a Dagger engine from the broker, run a command against it, release.
 
     dagger-lease [--repo OWNER/NAME] [--job-id ID] [--wait SECONDS] [--platform P] [--profile P] [--require] -- COMMAND [ARG...]
 
@@ -20,7 +20,7 @@ Environment (nothing secret on the command line):
                             if this is set, equals the required platform and DAGGER_TRUST=trusted; otherwise
                             the client exits 75 (with or without --require) instead of running on a wrong engine
   DAGGER_LEASE_WAIT         seconds to wait for a slot (default 120)
-  DAGGER_LEASE_PROFILE      same as --profile P (NGG-4236): sent as the X-Lease-Profile header on POST /lease only, so the
+  DAGGER_LEASE_PROFILE      same as --profile P: sent as the X-Lease-Profile header on POST /lease only, so the
                             broker can prefer warm engines. [a-z0-9-]{1,32}; an invalid value is ignored (never echoed)
   DAGGER_LEASE_PROXY        optional proxy for the broker calls AND the engine: socks5://host:port (SOCKS5, name
                             resolved by the proxy) or http://host:port (HTTP CONNECT), e.g. the userspace
@@ -28,7 +28,7 @@ Environment (nothing secret on the command line):
                             No credentials in the URL. Unset: ALL_PROXY / all_proxy is honoured only when it is
                             socks5://; HTTP_PROXY and friends are never read. Unset and no ALL_PROXY: direct.
 
-Lease loss (CL-844): the wrapper announces "fenced": true. A broker that supports it answers with "fencing": true and the TTL of such
+Lease loss: the wrapper announces "fenced": true. A broker that supports it answers with "fencing": true and the TTL of such
 a lease (the client takes the TTL from the reply, never from a constant); only then is the lease fenced. When that broker answers a
 heartbeat with 404 (the lease is gone, and the broker keeps its leases across its own restarts), or no heartbeat succeeded for the TTL
 minus a margin of min(10, TTL/10) s (a persistent 401, 5xx or network error is "no successful heartbeat", not a lost lease), the
@@ -38,12 +38,12 @@ kill on a 404, no early release on a signal. On SIGINT/SIGTERM/SIGHUP the signal
 (also when the group leader has exited already); a fenced lease is released at once with X-Release-Reason: signal (the broker holds the
 slot for the grace). The final release only happens once the process group is empty (leftovers of a command that exited are killed too,
 as the next job on this slot must not share it with them); if it cannot be emptied the release says so and the broker holds the slot.
-The wrapped gate reports through DAGGER_LEASE_CACHE_STATE_FILE (NGG-4236): warm, cold or lost go out as X-Cache-State on the release,
+The wrapped gate reports through DAGGER_LEASE_CACHE_STATE_FILE: warm, cold or lost go out as X-Cache-State on the release,
 time-limit releases a fenced lease with X-Release-Reason: signal.
 A small watchdog process (own session, holds a pipe to the wrapper) kills the group when the wrapper dies without releasing (SIGKILL).
 
-Engine identity (NGG-4131): the wrapped command gets the leased engine's stable name and id in its environment:
-  DAGGER_ENGINE_NAME        e.g. macbook, engine-broker, dagger-engine (absent without a lease)
+Engine identity: the wrapped command gets the leased engine's stable name and id in its environment:
+  DAGGER_ENGINE_NAME        e.g. build-engine-a (absent without a lease)
   DAGGER_ENGINE_ID          the broker's stable engine id (equals the name unless the broker configures another)
   DAGGER_ENGINE_SLOTS       positive engine capacity: /lease reply overrides an operator value.
                             No lease: remote engines (ssh Docker, tcp fallback) require an explicit
@@ -110,7 +110,7 @@ import urllib.parse
 
 RUNNER_VAR = "_EXPERIMENTAL_DAGGER_RUNNER_HOST"
 EX_TEMPFAIL = 75
-EX_FENCED = 76  # CL-844: the lease was lost while the command ran; the command was terminated
+EX_FENCED = 76  # The lease was lost while the command ran; the command was terminated
 KILL_GRACE = 5.0  # seconds between SIGTERM and SIGKILL of the command's process group when the lease is lost
 SIGNAL_KILL_GRACE = 10.0  # seconds between a SIGINT/SIGTERM/SIGHUP forwarded to the group and the SIGKILL of what is left
 GROUP_SETTLE = 5.0  # seconds after the SIGKILL in which the group must be gone before the release says it is not
@@ -130,7 +130,7 @@ CACHE_STATE_HEADER = "X-Cache-State"
 CACHE_STATE_FILE_VAR = "DAGGER_LEASE_CACHE_STATE_FILE"
 CACHE_STATES = ("warm", "cold", "lost")
 TIME_LIMIT_STATE = "time-limit"
-RETRYABLE_STATUSES = (429, 503)  # NGG-4260
+RETRYABLE_STATUSES = (429, 503)
 CACHE_STATE_READ_BYTES = 32
 CACHE_STATE_DIR_NAME = "dagger-lease"
 CACHE_STATE_FILE_PREFIX = "cache-state-"
@@ -175,7 +175,7 @@ def apply_timing(env):
 
 def log(msg):
     """stderr may be closed, full or gone (a reader that left, a closed descriptor): a log line must never stop what the caller does next,
-    least of all the kill of a command whose lease is lost (CL-844 F1)."""
+    least of all the kill of a command whose lease is lost."""
     if sys.stderr is None:  # started with stderr closed: print(file=None) would write the line to stdout
         return
     try:
@@ -229,7 +229,7 @@ def _recv_exact(s, n):
 
 def open_conn(host, port, proxy=None, timeout=10.0):
     """Connected socket to host:port, directly or through the proxy (the proxy resolves host). OSError on failure.
-    The socket keeps `timeout` (B1): a stalled tunnel must not block a broker call or hide a signal. Only the
+    The socket keeps `timeout`: a stalled tunnel must not block a broker call or hide a signal. Only the
     engine relay clears it, after the connect."""
     if not proxy:
         return socket.create_connection((host, port), timeout=timeout)
@@ -453,7 +453,7 @@ def cache_state_dir():
 
 
 class Lease:
-    """A lease and its keep-alive. CL-844 fencing (only when the broker said "fencing": true in its reply): the lease is lost when the
+    """A lease and its keep-alive. Fencing (only when the broker said "fencing": true in its reply): the lease is lost when the
     broker answers a heartbeat 404 (it keeps its leases across restarts, so that is final) or when no heartbeat has succeeded for ttl
     minus a margin, measured with the monotonic clock from the START of the last successful heartbeat request (the broker extends the
     lease from the moment it processes that request, which is later), so this client always gives up before the broker does. 401, 5xx and
@@ -575,7 +575,7 @@ class Lease:
             self.done = True
             states = self.reported_states()
             hdrs = {CACHE_STATE_HEADER: state for state in states if state in CACHE_STATES}
-            if self.fenced and (hold or TIME_LIMIT_STATE in states):  # NGG-4236
+            if self.fenced and (hold or TIME_LIMIT_STATE in states):
                 hdrs["X-Release-Reason"] = "signal"
             self.broker.call("DELETE", f"/lease/{self.id}", headers=hdrs or None)
         if self.state_file:
@@ -608,7 +608,7 @@ class Group:
     """The command's process group (it leads its own session). Signals go to the whole group whether or not the leader still runs."""
 
     def __init__(self, pgid):
-        # CL-844: killpg(1, sig) is kill(-1, sig) and killpg(0, sig) signals our own group: a pgid that is not a real
+        # killpg(1, sig) is kill(-1, sig) and killpg(0, sig) signals our own group: a pgid that is not a real
         # process group id (a mock, a bool, 0, 1, a negative number) must fail here, before any signal can be sent.
         if type(pgid) is not int or pgid <= 1:
             raise ValueError(f"refusing to signal a process group: pgid is not an int greater than 1 (got {type(pgid).__name__})")
@@ -670,7 +670,7 @@ class Group:
 
 def watchdog(rfd, wfd):
     """The wrapper's dead man switch (runs in its own session). It first writes one byte "R" to `wfd`: the wrapper starts nothing before it
-    has seen it (F2). Then it reads `rfd`, the pipe whose write end only the wrapper holds: "G<pgid>;" = the command's process group (sent
+    has seen it. Then it reads `rfd`, the pipe whose write end only the wrapper holds: "G<pgid>;" = the command's process group (sent
     right after the command was started), byte "0" = the wrapper released the slot and the group is empty: do nothing. End of file without
     "0" = the wrapper died (SIGKILL, OOM): SIGKILL the command's group, so that the slot the broker will hand out again is not used by two
     jobs. Residual risk: the wrapper dying between "group empty" and the disarm lets a reused process group id be killed, up to the time the
@@ -770,12 +770,11 @@ def stop_watchdog(w, disarm):
 
 
 def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15, platform=None, profile=None, fenced=True):
-    """Returns (Lease, None) or (None, reason). A 429 or 503 is retried after its Retry-After (5 s without one) until the wait is spent
-    (NGG-4260); a Retry-After longer than what is left of the wait ends it at once. A 503 with a Retry-After comes from a broker in
-    its quiet period after a start, or one that could not save the lease state (F7): up to 600 s are honoured, a 429 gets at most 30.
-    fenced: False when the watchdog that backs the fencing is not running: then the broker is not told this client fences (F2)."""
+    """Returns (Lease, None) or (None, reason). A 429 or 503 is retried after its Retry-After (5 s without one) until the wait is spent; a Retry-After longer than what is left of the wait ends it at once. A 503 with a Retry-After comes from a broker in
+    its quiet period after a start, or one that could not save the lease state: up to 600 s are honoured, a 429 gets at most 30.
+    fenced: False when the watchdog that backs the fencing is not running: then the broker is not told this client fences."""
     deadline = time.monotonic() + wait
-    body = {"repo": repo, "job_id": job_id, "runner": runner, "fenced": bool(fenced)}  # CL-844: this client terminates its command when the lease is lost
+    body = {"repo": repo, "job_id": job_id, "runner": runner, "fenced": bool(fenced)}  # This client terminates its command when the lease is lost
     if trust:
         body["trust"] = trust
     if platform:
@@ -914,7 +913,7 @@ def main(argv, env=os.environ):
     child_env.pop("DAGGER_LEASE_PROFILE", None)
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
     for v in IDENT_VARS:
-        if v != SLOT_VAR:  # an inherited slot survives unless the lease supplies one (next-git-gui)
+        if v != SLOT_VAR:  # an inherited slot survives unless the lease supplies one (gitvane)
             child_env.pop(v, None)
     proc = group = wd = None
     relay = None
@@ -926,7 +925,7 @@ def main(argv, env=os.environ):
             raise SystemExit(128 + signum)
         # the group gets the signal whether or not its leader still runs, and SIGKILL after SIGNAL_KILL_GRACE if anything ignores it (B3, B4)
         (group or Group(proc.pid)).escalate(signum, SIGNAL_KILL_GRACE)
-        # CL-844: release now, marked as signal-caused, instead of after the command has ended: a runner that cancels a job
+        # Release now, marked as signal-caused, instead of after the command has ended: a runner that cancels a job
         # escalates to SIGKILL within seconds and the wrapper would never get to its release. The broker holds the slot for a
         # short grace; the normal release below frees it at once when the group is really empty.
         for l in list(LIVE):
@@ -1064,7 +1063,7 @@ def main(argv, env=os.environ):
 
 
 def fill_std_fds():
-    """Started with descriptor 0, 1 or 2 closed: put /dev/null there (CL-844 G1). Otherwise a pipe or socket of this process gets that
+    """Started with descriptor 0, 1 or 2 closed: put /dev/null there. Otherwise a pipe or socket of this process gets that
     number, and a child whose own streams are set up overwrites it (the watchdog then never answers). Close-on-exec, so the command
     still sees the descriptor as the caller left it: closed."""
     while True:

@@ -3,7 +3,6 @@ use std::path::Path;
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_types::{BranchWorktreeCleanliness, WorktreeUnavailableReason};
 
-// see NGG-172
 const TRACKED: &str = "tracked.txt";
 const TRACKED_IGNORED: &str = "target/retained.txt";
 const INITIAL: &[u8] = b"base\n";

@@ -2397,6 +2397,7 @@ fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {
         new_blob: None,
         encoding: None,
         hunks,
+        content_unchanged: false,
     })
 }
 

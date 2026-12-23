@@ -174,7 +174,7 @@ macro_rules! define_error_codes {
                     | Error::DiscardInterrupted { primary, .. } => primary.code(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
-                        Error::TeamDocument { reason: *reason }.code()
+                        Error::TeamDocument { reason: reason.clone() }.code()
                     }
                     $($pattern => $code,)+
                 }
@@ -188,7 +188,7 @@ macro_rules! define_error_codes {
                     | Error::DiscardInterrupted { primary, .. } => primary.class(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
-                        Error::TeamDocument { reason: *reason }.class()
+                        Error::TeamDocument { reason: reason.clone() }.class()
                     }
                     $($pattern => ErrorClass::$class,)+
                 }
@@ -438,6 +438,7 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::MalformedRequest } => "companion_malformed_request", InvalidInput,
     Error::Companion { reason: CompanionRejection::RepositoryUnknown } => "companion_repository_unknown", NotFound,
     Error::Companion { reason: CompanionRejection::ReviewUnknown } => "companion_review_unknown", NotFound,
+    Error::Companion { reason: CompanionRejection::FilesNotLoaded } => "companion_files_loading", Conflict,
     Error::Companion { reason: CompanionRejection::ApprovalSettled } => "companion_approval_settled", Conflict,
     Error::Companion { reason: CompanionRejection::StateChanged } => "companion_state_changed", Conflict,
     Error::Companion { reason: CompanionRejection::ActionReplayed } => "companion_action_replayed", Conflict,
@@ -446,6 +447,12 @@ define_error_codes! {
     Error::Companion { reason: CompanionRejection::ReviewActionUnavailable } => "companion_review_action_unavailable", Refused,
     Error::Companion { reason: CompanionRejection::ReviewStarted } => "companion_review_started", Conflict,
     Error::Companion { reason: CompanionRejection::ReviewUnconfirmed } => "companion_review_unconfirmed", Conflict,
+    Error::Companion { reason: CompanionRejection::CommentNotYours } => "companion_comment_not_yours", Refused,
+    Error::Companion { reason: CompanionRejection::CommitsMissing } => "companion_commits_missing", Conflict,
+    Error::Companion { reason: CompanionRejection::DraftLocked } => "companion_draft_locked", Conflict,
+    Error::Companion { reason: CompanionRejection::DraftOutdated } => "companion_draft_outdated", Conflict,
+    Error::Companion { reason: CompanionRejection::DraftUnshown } => "companion_draft_unshown", Conflict,
+    Error::Companion { reason: CompanionRejection::OutcomeUnknown } => "companion_outcome_unknown", Conflict,
     Error::Companion { reason: CompanionRejection::NoAddress } => "companion_no_address", Unavailable,
     Error::Companion { reason: CompanionRejection::CodeUnavailable } => "companion_code_unavailable", Internal,
     Error::Companion { reason: CompanionRejection::LinkInvalid } => "companion_link_invalid", InvalidInput,
@@ -457,7 +464,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,
-    Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier } => "team_document_invalid_identifier", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier { .. } } => "team_document_invalid_identifier", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::OutdatedUpdate } => "team_document_outdated_update", Conflict,
     Error::TeamDocument { reason: TeamDocumentRejection::NoTrustedPeer } => "team_document_no_trusted_peer", Unavailable,
     Error::TeamDocument { reason: TeamDocumentRejection::PeerAddressUnavailable } => "team_document_peer_address_unavailable", Unavailable,

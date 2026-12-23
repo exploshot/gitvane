@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use store::AccountRegistryMutation;
 
 const SESSION: &str = "20852085208520852085208520852085";
-const REPOSITORY_ID: &str = "ngg-2085-regression";
+const REPOSITORY_ID: &str = "proj-2085-regression";
 const NONCE: [u8; 32] = [9; 32];
 const EGRESS_REVISION: u64 = 1;
 const ACCOUNT_ID: &str = "b13f8562-8239-44d1-8140-b2833c69bdb4";

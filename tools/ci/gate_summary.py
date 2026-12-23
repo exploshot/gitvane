@@ -1,4 +1,4 @@
-"""NGG-104: bounded evidence for an unsuccessful gate invocation."""
+"""Bounded evidence for an unsuccessful gate invocation."""
 
 import argparse
 from collections import OrderedDict
@@ -34,7 +34,7 @@ ENGINE_STALE_REFERENCE = re.compile(r'^engine stale reference: ([a-z0-9]{25})$')
 ENGINE_IDENTITY = re.compile(r'\bconnected (?:name=(\S+) )?client-version=\S+ server-version=(\S+)')
 ENGINE_CACHE_SLOT = re.compile(r'\bci\(cacheSlot: "([a-z0-9]{1,8})"\)')
 ENGINE_CACHE_RECOVERY = ('if it recurs on a rerun, drain every slot on that engine and '
-                         'prune its local cache; see NGG-2096')
+                         'prune its local cache')
 STEP = re.compile(r'^(?:withExec\b|Container\.withExec\b|\$\s+|RUN\s+|(?:cargo|python3?|make|npx)\s+)')
 
 

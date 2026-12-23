@@ -119,10 +119,11 @@ pub(crate) fn stage_replace_for_draft(
     review_draft_id: &RecordId,
     draft_head: &CommitOid,
     comments: &[DraftCommentRecord],
-) -> Result<usize> {
+) -> Result<Vec<StoredDraftComment>> {
     enforce_ceiling(comments.len())?;
     stage_delete_for_draft(snapshot, writes, review_draft_id)?;
     let mut seen = BTreeSet::new();
+    let mut staged = Vec::with_capacity(comments.len());
     for comment in comments {
         comment.validated()?;
         if comment.review_draft_id != *review_draft_id {
@@ -141,9 +142,11 @@ pub(crate) fn stage_replace_for_draft(
             });
         }
         let anchor_state = comment.derived_anchor_state(draft_head);
-        stage_put(writes, &StoredDraftComment { comment: comment.clone(), anchor_state }, true)?;
+        let stored = StoredDraftComment { comment: comment.clone(), anchor_state };
+        stage_put(writes, &stored, true)?;
+        staged.push(stored);
     }
-    Ok(comments.len())
+    Ok(staged)
 }
 
 pub(crate) fn stage_delete_by_id(

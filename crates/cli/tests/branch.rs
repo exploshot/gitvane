@@ -728,7 +728,6 @@ fn branch_hygiene_cleanup_reports_dirty_and_locked_worktrees_as_skipped() {
     assert!(locked_path.exists());
 }
 
-// NGG-597
 #[test]
 fn branch_delete_force_matches_git_branch_capital_d_for_an_unmerged_branch() {
     let stock = common::repository();

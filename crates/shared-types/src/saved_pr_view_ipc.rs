@@ -31,7 +31,7 @@ pub enum SavedPrViewRejectionReason {
     Undecodable { detail: String },
 }
 
-// see NGG-324: a rejected row is still owned and orderable, so it carries the
+// A rejected row is still owned and orderable, so it carries the
 // identity and position a reorder has to name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -50,7 +50,7 @@ pub struct SavedPrViewPage {
     pub views: Vec<SavedPrViewDto>,
     pub rejected: Vec<SavedPrViewRejectionDto>,
     pub limit: u32,
-    // see NGG-324: owned rows exceeded SAVED_PR_VIEW_LIST_LIMIT
+    // Owned rows exceeded SAVED_PR_VIEW_LIST_LIMIT
     pub truncated: bool,
 }
 
@@ -67,7 +67,7 @@ pub struct SavedPrViewInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrViewMatchPreview {
     pub matched: u32,
-    // see NGG-324: more rows match than the shared page bound can return
+    // More rows match than the shared page bound can return
     pub truncated: bool,
     pub limit: u32,
 }

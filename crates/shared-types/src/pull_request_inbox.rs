@@ -7,9 +7,7 @@ use crate::{
     team_membership::PrTeamMembershipStatus,
 };
 
-// see NGG-3539
 pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 17;
-// see NGG-2755
 pub const DASHBOARD_RECENT_PR_WINDOW_DAYS: i64 = 30;
 pub const DASHBOARD_RECENT_PR_MAX_PAGES: u32 = 4;
 pub const MIN_PR_INBOX_LIST_LIMIT: u32 = 1;
@@ -110,7 +108,6 @@ pub enum PrInboxStaleReason {
     PageCap,
 }
 
-// see NGG-329
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxAccountStatus {
@@ -164,7 +161,6 @@ pub struct PrInboxAccountPollInterval {
     pub seconds: u32,
 }
 
-// see NGG-336
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxPollOutcome {
@@ -234,7 +230,7 @@ pub struct SavedPrInboxFilterPage {
     pub truncated: bool,
 }
 
-// see NGG-336: latest validator per (account scope, request key); no history
+// Latest validator per (account scope, request key); no history
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireConditionalValidatorRecord")]
 pub struct ConditionalValidatorRecord {

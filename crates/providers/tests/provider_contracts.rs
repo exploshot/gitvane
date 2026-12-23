@@ -211,19 +211,19 @@ fn github_pull(instance: &ProviderInstance) -> Value {
 
 #[tokio::test]
 async fn github_created_pull_response_confirms_a_real_shaped_201() {
-    const REPOSITORY_ID: u64 = 1_356_496_887;
+    const REPOSITORY_ID: u64 = 1_001;
     const PULL_NUMBER: u64 = 16;
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let repository = RepositoryIdentity::new(
         scope.clone(),
         RemoteRepositoryId::from_number(REPOSITORY_ID),
-        RepositoryLocator::parse("exploshot/next-git-gui").unwrap(),
+        RepositoryLocator::parse("example-owner/example-repo").unwrap(),
     );
     let mut repository_response = github_repository(scope.instance());
     repository_response["id"] = json!(REPOSITORY_ID);
-    repository_response["full_name"] = json!("exploshot/next-git-gui");
+    repository_response["full_name"] = json!("example-owner/example-repo");
     repository_response["html_url"] =
-        json!(format!("{}/exploshot/next-git-gui", scope.instance().web_origin().canonical()));
+        json!(format!("{}/example-owner/example-repo", scope.instance().web_origin().canonical()));
     let recorded = include_bytes!("fixtures/github/created_pulls/pull-16.json");
     assert!(recorded.len() < MAX_RESPONSE_BYTES);
     let transport = ScriptedTransport::new(vec![
@@ -238,9 +238,9 @@ async fn github_created_pull_response_confirms_a_real_shaped_201() {
     let outcome = adapter
         .create_change_request(
             &repository,
-            "p4/ngg-1422-startup-resilience",
-            "phase4",
-            "p4/ngg-1422-startup-resilience",
+            "topic/startup",
+            "release-base",
+            "topic/startup",
             "",
             false,
         )
@@ -250,9 +250,9 @@ async fn github_created_pull_response_confirms_a_real_shaped_201() {
         panic!("the recorded creation response must confirm the write");
     };
     assert_eq!(request.number, PULL_NUMBER);
-    assert_eq!(request.source.ref_name, "p4/ngg-1422-startup-resilience");
-    assert_eq!(request.target.ref_name, "phase4");
-    assert_eq!(request.head_oid, "a19f7b3d6a09d84368855879b660eece2ceca819");
+    assert_eq!(request.source.ref_name, "topic/startup");
+    assert_eq!(request.target.ref_name, "release-base");
+    assert_eq!(request.head_oid, "12e3b1f5b44f2b8745f978d25447a8a288839686");
     assert_eq!(request.state, ChangeRequestState::Open);
     assert_eq!(request.source.repository_id.as_ref(), Some(repository.remote_id()));
     assert_eq!(request.target.repository_id.as_ref(), Some(repository.remote_id()));
@@ -1548,7 +1548,7 @@ async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
     transport.assert_exhausted(1);
 }
 
-// NGG-57: GitLab repeats path identity and the unidiff default in Link headers.
+// GitLab repeats path identity and the unidiff default in Link headers.
 #[tokio::test]
 async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_is_not_followed() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");

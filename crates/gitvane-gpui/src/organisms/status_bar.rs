@@ -5,11 +5,12 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 use crate::atoms::{ClickHandler, pressable};
 use crate::copy;
 use crate::element_ids::{
-    FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID,
-    FOOTER_SHORTCUTS_SELECTOR, FOOTER_UNAVAILABLE_SELECTOR, STATUS_BAR_SELECTOR,
+    FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR,
+    FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID, FOOTER_SHORTCUTS_SELECTOR,
+    FOOTER_UNAVAILABLE_SELECTOR, STATUS_BAR_SELECTOR,
 };
 use crate::model::{FooterBranch, FooterHead};
-use crate::molecules::{ahead_behind, branch_chip};
+use crate::molecules::{ahead_behind, identified_branch_chip};
 use crate::theme;
 
 pub struct StatusBarState {
@@ -37,17 +38,18 @@ pub fn repository_label(current: Option<&str>) -> SharedString {
 
 fn branch_location(branch: &FooterBranch) -> Div {
     let head = match &branch.head {
-        FooterHead::Branch(name) => Some(branch_chip(name.clone()).into_any_element()),
-        FooterHead::Detached => Some(
-            div()
-                .debug_selector(|| FOOTER_DETACHED_SELECTOR.to_owned())
-                .child(copy::DETACHED_HEAD)
-                .into_any_element(),
-        ),
+        FooterHead::Branch(name, color) => {
+            identified_branch_chip(FOOTER_BRANCH_SELECTOR.to_owned(), (name.clone(), *color))
+                .into_any_element()
+        }
+        FooterHead::Detached => div()
+            .debug_selector(|| FOOTER_DETACHED_SELECTOR.to_owned())
+            .child(copy::DETACHED_HEAD)
+            .into_any_element(),
     };
     layout::inline(px(theme::SPACE_14_PX))
         .min_w_0()
-        .children(head)
+        .child(head)
         .child(ahead_behind(branch))
         .children(branch.diverged().then(|| {
             div()
@@ -75,7 +77,6 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
             div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository)
         }
     };
-    // see NGG-2313
     let shortcuts = pressable(
         div().debug_selector(|| FOOTER_SHORTCUTS_SELECTOR.to_owned()).flex_none(),
         FOOTER_SHORTCUTS_ID,

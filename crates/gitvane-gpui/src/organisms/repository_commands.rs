@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, MouseButton, SharedString, Stateful, Window, div,
     px,
 };
-use shared_types::{RemoteEntry, RepositoryCommandOptions};
+use shared_types::RepositoryCommandOptions;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click,
@@ -21,8 +21,8 @@ use crate::element_ids::{
     command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, RefTone, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, default_remote_name, policy_hint, policy_label,
+    CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, default_remote_name, policy_hint, policy_label,
 };
 use crate::molecules::{
     DropdownAlign, dropdown_host, ghost_split, option_row, radio_row, reason_menu_row, recovery_row,
@@ -42,9 +42,7 @@ pub type MenuHandler = ActionHandler<MenuAction>;
 pub struct CommandPanelState<'a> {
     pub kind: CommandKind,
     pub draft: &'a RepositoryCommandOptions,
-    pub remotes: &'a [RemoteEntry],
-    pub branch: Option<&'a str>,
-    pub upstream: Option<&'a str>,
+    pub repository: &'a crate::model::RepositoryData,
     pub no_verify: bool,
     pub pull_outcome: &'a [SharedString],
 }
@@ -298,7 +296,7 @@ fn command_panel(
         CommandKind::Push => draft.push_remote.as_deref(),
         CommandKind::Pull => None,
     };
-    let chosen = default_remote_name(panel.remotes, remembered);
+    let chosen = default_remote_name(&panel.repository.remotes, remembered);
     let groups: Vec<Div> = match kind {
         CommandKind::Fetch => vec![
             remote_group(panel, chosen, state, handlers),
@@ -395,7 +393,7 @@ fn command_panel(
 }
 
 fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
-    match (panel.branch, panel.kind) {
+    match (panel.repository.current_branch(), panel.kind) {
         (Some(_), _) | (None, CommandKind::Fetch) => None,
         (None, CommandKind::Pull) => Some(copy::PULL_DETACHED),
         (None, CommandKind::Push) => Some(copy::PUSH_DETACHED),
@@ -403,20 +401,26 @@ fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
 }
 
 fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
-    let branch = panel.branch?;
+    let branch = panel.repository.current_branch()?;
+    let color = |name: &str| Some(panel.repository.branch_color(name));
     let target = match panel.kind {
         CommandKind::Fetch => None,
-        CommandKind::Pull => panel.upstream.map(str::to_owned),
+        CommandKind::Pull => panel.repository.current_upstream().map(str::to_owned),
         CommandKind::Push => chosen.map(|remote| copy::remote_ref(remote, branch)),
     };
     Some(
         layout::inline(px(theme::SPACE_8_PX))
             .min_w_0()
-            .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
+            .child(ref_chip(branch.to_owned(), color(branch), RefRowKind::LocalBranch))
             .children(target.into_iter().flat_map(|target| {
                 [
                     muted_text(copy::ARROW).into_any_element(),
-                    ref_chip(target, RefTone::Remote, RefRowKind::RemoteBranch).into_any_element(),
+                    ref_chip(
+                        target.clone(),
+                        color(&format!("{}{target}", theme::REMOTE_BRANCH_PREFIX)),
+                        RefRowKind::RemoteBranch,
+                    )
+                    .into_any_element(),
                 ]
             })),
     )
@@ -432,7 +436,7 @@ fn remote_group(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
 ) -> Div {
-    if panel.remotes.is_empty() {
+    if panel.repository.remotes.is_empty() {
         return recovery_row(
             copy::COMMAND_NO_REMOTE,
             vec![
@@ -451,7 +455,7 @@ fn remote_group(
     }
     option_group(
         copy::COMMAND_REMOTE_LABEL,
-        panel.remotes.iter().enumerate().map(|(index, remote)| {
+        panel.repository.remotes.iter().enumerate().map(|(index, remote)| {
             let id = command_choice_id(COMMAND_REMOTE_ID, index);
             state.focusable(
                 radio_row(

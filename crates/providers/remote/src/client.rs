@@ -280,7 +280,6 @@ impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned +
         self.workers.take()
     }
 
-    // see NGG-291
     pub async fn clone_progress_disconnected(&self) {
         self.progress_disconnected.cancelled().await
     }
@@ -737,7 +736,6 @@ fn lease_break<P: RpcOperation>(request: &RpcRequest<P>) -> bool {
     matches!(request.params.lease_control(), Some(LeaseControlOperation::Break { .. }))
 }
 
-// see NGG-243
 fn register_launch<P: RpcOperation, R: 'static>(
     order: &mut WorkerOutputOrder,
     request: &RpcRequest<P>,

@@ -1,4 +1,4 @@
-// see NGG-398: typed refusals for removing a branch and its bound worktree
+// Typed refusals for removing a branch and its bound worktree
 // together as one action; each reason names the exact precondition that
 // failed so a caller can distinguish them instead of a generic refusal.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -26,7 +26,6 @@ pub enum BranchRemovalRejection {
     VerdictDiverged { branch_name: String },
     #[error("branch '{branch_name}' is unclassified and cannot be removed")]
     VerdictUnclassified { branch_name: String },
-    // see NGG-445
     #[error(
         "branch '{branch_name}' upstream is gone but commit {commit_oid} is reachable from no \
          other ref; reclassify or push a new upstream before removing"

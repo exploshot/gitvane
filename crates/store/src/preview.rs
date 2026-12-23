@@ -1,4 +1,3 @@
-// see NGG-2353
 use std::collections::BTreeMap;
 use std::path::Path;
 

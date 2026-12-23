@@ -33,10 +33,11 @@ use crate::model::{
     ReviewVerdict,
 };
 use crate::molecules::{
-    DropdownAlign, IssueOpen, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
+    DropdownAlign, IssueOpen, ReviewHeaderControls, changed_file_row, directory_row,
     disabled_reason, dropdown_host, empty_state, keyed_hover, menu_highlight, menu_row, mode_pill,
     review_header_controls, untitled_panel_header,
 };
+use crate::organisms::ThreadIntent;
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
 use gpui_base::v_flex;
@@ -459,7 +460,7 @@ fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 
 fn stack_position(props: &ReviewWorkspace<'_>) -> Option<(usize, usize)> {
     let index = props.stack.iter().position(ReviewStackLayer::is_current)?;
-    Some((index + 1, props.stack.len()))
+    Some((props.stack.len() - index, props.stack.len()))
 }
 
 fn stack_strip(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {

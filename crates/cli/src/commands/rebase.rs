@@ -1,3 +1,4 @@
+use super::git::warn_rewrite;
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
@@ -6,7 +7,7 @@ use crate::views;
 use clap::Subcommand;
 use git_engine::InProgressOperations;
 use shared_errors::Error;
-use shared_types::{RebasePause, RebaseRecoveryEntry};
+use shared_types::{DestructiveOperation, RebasePause, RebaseRecoveryEntry};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -55,6 +56,8 @@ pub enum RebaseCommand {
         upstream: String,
         #[arg(long, value_name = "NEWBASE", help = ONTO_HELP, value_parser = parse_text)]
         onto: Option<String>,
+        #[arg(long, help = views::REWRITE_CONFIRM_HELP)]
+        yes: bool,
     },
     #[command(about = CONTINUE_ABOUT)]
     Continue,
@@ -70,8 +73,8 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
     match command {
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
         RebaseCommand::Availability { upstream } => availability(target, &upstream).await,
-        RebaseCommand::Run { upstream, onto } => {
-            run_rebase(target, &upstream, onto.as_deref()).await
+        RebaseCommand::Run { upstream, onto, yes } => {
+            run_rebase(target, &upstream, onto.as_deref(), yes).await
         }
         RebaseCommand::Continue => continue_rebase(target).await,
         RebaseCommand::Skip => skip_rebase(target).await,
@@ -102,6 +105,7 @@ async fn run_rebase(
     target: &Target,
     upstream: &str,
     onto: Option<&str>,
+    yes: bool,
 ) -> Result<Output, Failure> {
     let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
     let newbase_oid = match onto {
@@ -109,6 +113,11 @@ async fn run_rebase(
         None => None,
     };
     let expected_head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
+    let operation = DestructiveOperation::RewriteRange {
+        upstream_oid: Some(upstream_oid.clone()),
+        head_oid: expected_head_oid.clone(),
+    };
+    warn_rewrite(target, operation, yes).await?;
     let result = target
         .mutate(MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid })
         .await?;

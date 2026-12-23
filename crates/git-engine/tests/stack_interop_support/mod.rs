@@ -20,48 +20,46 @@ const GRAPHITE_CONFIG: &[u8] =
     include_bytes!("../fixtures/stack_interop/graphite/repo_config.json");
 const GRAPHITE_BLOBS: [(&str, &[u8], &str); 6] = [
     (
-        "CI_add_report_generation",
-        include_bytes!(
-            "../fixtures/stack_interop/graphite/branch_metadata/CI_add_report_generation.json"
-        ),
-        "0000000000000000000000000000000000000008",
+        "CI_add_lint_step",
+        include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/CI_add_lint_step.json"),
+        "9ee058736ed79e4f224a55e08583add007a05286",
     ),
     (
-        "ABC-101-nested-report-hierarchy",
+        "XY-101-split-the-settings-form",
         include_bytes!(
-            "../fixtures/stack_interop/graphite/branch_metadata/ABC-101-nested-report-hierarchy.json"
+            "../fixtures/stack_interop/graphite/branch_metadata/XY-101-split-the-settings-form.json"
         ),
-        "000000000000000000000000000000000000000f",
+        "f83ebae8b740b1b672144c992ff3f20049344171",
     ),
     (
-        "ABC-102-services-missing-from-report",
+        "XY-102-rename-the-login-page",
         include_bytes!(
-            "../fixtures/stack_interop/graphite/branch_metadata/ABC-102-services-missing-from-report.json"
+            "../fixtures/stack_interop/graphite/branch_metadata/XY-102-rename-the-login-page.json"
         ),
-        "0000000000000000000000000000000000000002",
+        "e93af0b9ebc11ade91bee8cca09d134fb986b8e7",
     ),
     (
-        "dependencies_try_overrides",
+        "dependencies_try_the_newer_parser",
         include_bytes!(
-            "../fixtures/stack_interop/graphite/branch_metadata/dependencies_try_overrides.json"
+            "../fixtures/stack_interop/graphite/branch_metadata/dependencies_try_the_newer_parser.json"
         ),
-        "0000000000000000000000000000000000000005",
+        "1551eff6f060dc804ee3b9273b79f4e32cd8ed18",
     ),
     (
-        "fix-ci-with-package-feed",
+        "fix-ci-with-a-cache",
         include_bytes!(
-            "../fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-package-feed.json"
+            "../fixtures/stack_interop/graphite/branch_metadata/fix-ci-with-a-cache.json"
         ),
-        "000000000000000000000000000000000000000d",
+        "96321fafd5fa839644f1bce91a296fcaa41defd0",
     ),
     (
         "main",
         include_bytes!("../fixtures/stack_interop/graphite/branch_metadata/main.json"),
-        "0000000000000000000000000000000000000015",
+        "1d1a8135ad6eca56e038d925ee2e027d6ce01e55",
     ),
 ];
-const GRAPHITE_CHILD: &str = "dependencies_try_overrides";
-const GRAPHITE_PARENT: &str = "CI_add_report_generation";
+const GRAPHITE_CHILD: &str = "dependencies_try_the_newer_parser";
+const GRAPHITE_PARENT: &str = "CI_add_lint_step";
 const GRAPHITE_REF_LOG: &str = "Graphite fixture";
 
 type EdgeTriple = (String, String, String);

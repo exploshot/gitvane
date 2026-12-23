@@ -6,7 +6,7 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
 removed_dirs = ["benches/", "tests/"]
-local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills (NGG-3240, NGG-3299). Markdown supports image click handlers and responsive screenshot columns."
+local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns. MarkdownExtensions gains preserve_hard_wraps, off by default, keeping a soft line break as a rendered break instead of collapsing it to a space (NGG-4283)."
 
 [crate.patched_files]
 "Cargo.toml" = "185320fbe4eeaf2a4deac6cbcd4c957ccac2b498019018a8799bf89821009ddc"
@@ -14,7 +14,9 @@ local_patch = "search_match and search_match_active editor colours paint search 
 "src/input/base/element.rs" = "e32231bef9621751ee6677ee78dc8f7001fe5e1f8f50a7fb5b67419c0f77d46d"
 "src/input/editor/highlighting.rs" = "f20e41738b704487de3f8e695bddf2e3a16bf17f262f35b86c7b90b3050a36c4"
 "src/scroll_bounce.rs" = "03ad8bbf788818550036591c0f2ae2d6dc2e3bbafea1e5edc6e1c99672080ed5"
+"src/text/format/markdown.rs" = "ae0c9b960aef17f209f1ff2d1d15057258436668cc35fed79f7828834e0cd1e7"
 "src/text/inline_flow.rs" = "4ed9103d78eb3e01ff5bbf35baafa2a90e94023f90168e6a98a66061cf91e8ce"
+"src/text/markdown_ext.rs" = "d6636e08f18012534391e3671a6c0f6cb73a39a83cd19e0fadc1984c4f932c87"
 "src/text/node.rs" = "476765ceaff619eb84f3a1adc70f834e63f7ca07d3f87ff1b305aadfdef24c25"
 "src/text/state.rs" = "ecadeb2fe5bf592dfbab78689a146506dac60719cbd024ad48b38c2b7dbca033"
 "src/text/text_view.rs" = "82ada423dbe48ef06fcef7705a5fbcf4b2350e563bded205769fc061eec8eadd"
@@ -27,7 +29,7 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
 removed_dirs = ["tests/"]
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin (NGG-3206); search_match and search_match_active theme colours (NGG-3240, NGG-3299); Input drops the focus_ring_style glow and keeps the 1px focused border (NGG-3757); highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str! (NGG-4027); highlighter, C# query, Input and editor carry per-language syntax themes and fresh per-side captures (NGG-4024); JavaScript and TSX append a vendored JSX tag, attribute and fragment query (NGG-4024); a specific capture replaces a plain variable or locals capture of the same node, and the JavaScript, TypeScript and C# queries name constants, types, properties and query keywords (NGG-4024)"
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin; search_match and search_match_active theme colours; Input drops the focus_ring_style glow and keeps the 1px focused border; highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str!; highlighter, C# query, Input and editor carry per-language syntax themes and fresh per-side captures; JavaScript and TSX append a vendored JSX tag, attribute and fragment query; a specific capture replaces a plain variable or locals capture of the same node, and the JavaScript, TypeScript and C# queries name constants, types, properties and query keywords"
 
 [crate.patched_files]
 "Cargo.toml" = "0e7ecfeec142ad7aa75713244ba86266bcddf3d35692e5415d6d2d0c58066fc9"
@@ -62,7 +64,7 @@ licence = "Apache-2.0"
 registry_sha256 = "956a9864880e1f230e274a74cea8006e5018b8af383ad7bbd30b6b18254a97a9"
 removed_dirs = ["examples/", "tests/"]
 bundled_licence = "ISC"
-local_patch = "gitlab provider icon added for the settings accounts view (NGG-2744)"
+local_patch = "gitlab provider icon added for the settings accounts view"
 
 [crate.patched_files]
 "Cargo.toml" = "ad84a73880f7940a10e60916a17cba80ae37a7d6fba03a4d51dab79633a9cb9c"
@@ -76,7 +78,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269); one page script with a one-slot message channel and run_script (NGG-4152); pending tooltips are cancelled on mouse down and scroll (NGG-3719); ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers (NGG-4360)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture; App::has_asset compiled outside test-support for the release build; web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend; the SVG renderer loads no file or address an image element names, only data URLs; one page script with a one-slot message channel and run_script; pending tooltips are cancelled on mouse down and scroll; ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
@@ -97,7 +99,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "8c0bea8ffa563d3a1ada533e148bb55be7fb873c178979e889a3d1204f8e1b91"
-local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders (NGG-3206); render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918)"
+local_patch = "build script selects Apple targets from CARGO_CFG_TARGET_OS, not the host cfg, so Linux cross-builds stitch the Metal shaders; render_to_image compiled outside test-support so a release window can capture its last frame"
 
 [crate.patched_files]
 "Cargo.toml" = "fbb18da78fd8ff392ed0ea78a39560027a6ce1857ac42981e6b91243a39000d8"
@@ -135,7 +137,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "79cac5cbd3485c1e3db8eafd5dc69019188f5cb0a39846946af772efa386f624"
-local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756); a Wayland key or modifier event before the keymap is ignored and a keymap that does not compile is logged (NGG-4356); Wayland and X11 clipboard writes offer x-kde-passwordManagerHint=secret for a concealed ClipboardItem (NGG-4360)"
+local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added; a Wayland key or modifier event before the keymap is ignored and a keymap that does not compile is logged; Wayland and X11 clipboard writes offer x-kde-passwordManagerHint=secret for a concealed ClipboardItem"
 
 [crate.patched_files]
 "Cargo.toml" = "cc55907012ddcaf27254208ead242f8e70952025ddae148fdb9a496aa8130c5a"
@@ -153,7 +155,7 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918); WKWebView child view limited to one loopback origin with a non-persistent data store (NGG-4153); user script and size-limited message handler for the main frame (NGG-4152); the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem (NGG-4360)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; WKWebView child view limited to one loopback origin with a non-persistent data store; user script and size-limited message handler for the main frame; the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem"
 
 [crate.patched_files]
 "Cargo.toml" = "d1cbd26aaa6ff82f6ca8611bc3e8f4d9983dec4a008cb5e297fed0e399d2e3df"
@@ -170,7 +172,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "ee1c52959baa6834db3183e86affe70242ca90b4fc64ed2ae6dd689a799ce78e"
 removed_dirs = ["tests/"]
-local_patch = "[[bench]], [[test]] and [[example]] targets removed with their trimmed directories (NGG-2278)"
+local_patch = "[[bench]], [[test]] and [[example]] targets removed with their trimmed directories"
 
 [crate.patched_files]
 "Cargo.toml" = "e683e0291067cdd707ba903e2e968d9da8d82455ab824b99a6d9573e42035948"
@@ -183,7 +185,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "175f55bd6a80ea3bb0cf44d9ba454a3312381d66e702b3b5e99f73a7ca1738ee"
 removed_dirs = ["benches/"]
-local_patch = "rustfmt.toml pins edition 2024 so workspace formatting leaves the vendored sources untouched (NGG-2274)"
+local_patch = "rustfmt.toml pins edition 2024 so workspace formatting leaves the vendored sources untouched"
 
 [crate.patched_files]
 "Cargo.toml" = "a3ce2bfb6f538980b7ff76b1c3c0d57a4a8cf33bed55ae5a38ab650289d02878"
@@ -237,7 +239,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "211cf352de1a0b0c9bea3f105df5572ce1d2c899389b924a888e5af36b50f93d"
 removed_dirs = ["benches/"]
-local_patch = "read_texture_to_image shared readback and WgpuRenderer::render_to_image compiled outside test-support, image dependency no longer optional (NGG-3756)"
+local_patch = "read_texture_to_image shared readback and WgpuRenderer::render_to_image compiled outside test-support, image dependency no longer optional"
 
 [crate.patched_files]
 "Cargo.toml" = "03ac5880ed1925950b70a81c6215c9d3936d1d010f28aabd7810738a5ba0c2b5"
@@ -266,15 +268,15 @@ repository = "https://github.com/rust-lang/git2-rs"
 rev = "01e6cc65017dbef34141004194b5a1b277d9a8c7"
 licence = "MIT OR Apache-2.0"
 registry_sha256 = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
-local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes (NGG-143, NGG-144, NGG-145, NGG-807); build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md (NGG-4257); per-operation ssh exec options and monitor (NGG-4301); ; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits (NGG-4310); CheckoutBuilder::checkout_probe copies the options as a dry run (NGG-4309); caller config overlay: parse and expand config from memory, identity config [NGG-4314]; NGG-4314 round b; remote handshake cancellation shared by fetch, push and remote show [NGG-4313]; NGG-4313 round c; scoped external clean filter with working-tree-encoding for workdir comparisons and Time::parse_seconds (NGG-4248)"
+local_patch = "Transport redirect policy, UTF-8 safe callbacks and RemoteHead::name_bytes; build baseline and dry run, config file with repository, filters, Odb::open_ext with an objects directory and the macOS config context; see vendor/TRANSPORT.md; per-operation ssh exec options and monitor; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits; CheckoutBuilder::checkout_probe copies the options as a dry run; caller config overlay: parse and expand config from memory, identity config; remote handshake cancellation shared by fetch, push and remote show; scoped external clean filter with working-tree-encoding for workdir comparisons and Time::parse_seconds"
 
 [crate.patched_files]
-"src/build.rs" = "d8f1b64b8c1d43600d39147fe1e17fb1234d3bec2171f82f8ffdece62e00b3d1"
+"src/build.rs" = "14b3f5be53133870fdfeac166e6276e4b5834212e2f53bba8551b11cc4174368"
 "src/config.rs" = "6d5bdd9f120830ed42e1a5113574a4be59d6c6c25cb97bb53557624c11713ae5"
 "src/filter.rs" = "e045d30cc474f5f28381625ff8d39df9562a9bebed1db57c4813def79072d6cf"
 "src/lib.rs" = "7ed765fbfc8eb9ee187dcbf92dd63be510099c86f84aaeaccecdab52214c10b9"
 "src/odb.rs" = "1db8c6dbeaaba20006ee1b8b9edfe9efc68367abb8eded38196d9ecb7abae9ed"
-"src/remote.rs" = "c8d369b5d4fb03547ed54b133715eefed5192aae7fefce56bf62efed6ee93465"
+"src/remote.rs" = "430ea4e8237030a264cd08c69c632ed987e04a666cf9b9efef011ec72dcd18a0"
 "src/remote_callbacks.rs" = "378fdbc8a0bcbc06b759794a9b113222c889a2806fac4c2f9f6f930e993514da"
 "src/repo.rs" = "c9dc36207ed9eab671af8a47af8e03865e2b9c8b0bcec0bd9dd9a060cd169100"
 "src/time.rs" = "3266fe19e7a8b73e3c621b5dfbd84dd6aea0a0e708da6c9b525b344f67d23297"
@@ -286,7 +288,7 @@ repository = "https://github.com/rust-lang/git2-rs"
 rev = "01e6cc65017dbef34141004194b5a1b277d9a8c7"
 licence = "MIT OR Apache-2.0"
 registry_sha256 = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
-local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip redirect policy and negative refspec tip filtering (NGG-143, NGG-144, NGG-807); repository config context with onbranch and the matching FFI declarations; see vendor/TRANSPORT.md; loose ref deletion resolves per-worktree refs such as CHERRY_PICK_HEAD in the worktree gitdir (NGG-4257); per-connection http.sslCAInfo/http.sslCAPath trust with query-free request-path lookup and GIT_SSL_CAINFO/GIT_SSL_CAPATH precedence; errors name the selected environment variables or config keys; sslVerify remains ignored (NGG-4311); a removal patch must match the whole file and applying never overwrites an ignored file or a file in place of a parent directory (NGG-4351); ssh through the exec backend with explicit command, environment, cancel, stderr and exit status, without libssh2 (NGG-4301); subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits (NGG-4310); socket.c retries poll on EINTR and closes cleanly on cancellation (NGG-4310); caller config overlay: parse and expand config from memory, identity config [NGG-4314]; NGG-4314 round b; remote handshake cancellation shared by fetch, push and remote show [NGG-4313]; NGG-4313 round c; keep the SSH pipe write error across the child shutdown (NGG-4301); ssh_exec writes after the session ended report end of file; match http.* keys without regard to case in git_remote__http_config [NGG-4311]; filter registration and git_date_parse declarations, shallow roots read from the common directory, worktree .gitignore and .gitattributes links not followed (NGG-4248)"
+local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip redirect policy and negative refspec tip filtering; repository config context with onbranch and the matching FFI declarations; see vendor/TRANSPORT.md; loose ref deletion resolves per-worktree refs such as CHERRY_PICK_HEAD in the worktree gitdir; per-connection http.sslCAInfo/http.sslCAPath trust with query-free request-path lookup and GIT_SSL_CAINFO/GIT_SSL_CAPATH precedence; errors name the selected environment variables or config keys; sslVerify remains ignored; a removal patch must match the whole file and applying never overwrites an ignored file or a file in place of a parent directory; ssh through the exec backend with explicit command, environment, cancel, stderr and exit status, without libssh2; subtree fetch: configured proxy lookup and a checkpointed fetch with bounded DNS and socket waits; socket.c retries poll on EINTR and closes cleanly on cancellation; caller config overlay: parse and expand config from memory, identity config; remote handshake cancellation shared by fetch, push and remote show; keep the SSH pipe write error across the child shutdown; ssh_exec writes after the session ended report end of file; match http.* keys without regard to case in git_remote__http_config; filter registration and git_date_parse declarations, shallow roots read from the common directory, worktree .gitignore and .gitattributes links not followed"
 
 [crate.patched_files]
 "Cargo.toml" = "fabf26b651ee0116d246465a8ae5f29c9073ab24e21d1076cb4d64c220fe37f0"
@@ -303,12 +305,12 @@ local_patch = "libgit2 redirect rejection in HTTP and WinHTTP, advertised-tip re
 "libgit2/src/libgit2/attr_file.c" = "40d2a9bed1b93e9afaeb2cffab45b380ca85d9aa75041c5a48ea084e66ec6b27"
 "libgit2/src/libgit2/repository.c" = "e535cdaf6ea7995894158e66ce280f1ae3cd790f70743998f868d9ec9ab3a5ba"
 "libgit2/src/libgit2/repository.h" = "39ba9d8e9f2e9061d7bcab9d3d1dbf07f4c1484621b883dc09be35a5e723b55a"
-"libgit2/src/libgit2/transports/http.c" = "f691a0729e2484b55e83a75d8b2d53cc7f62ab2cd6f5599a9783e9c5c9e4f961"
+"libgit2/src/libgit2/transports/http.c" = "fd3952be41da69f1054b7a606d423b9aee4827605a3f36137243a5ec8d5d443b"
 "libgit2/src/libgit2/transports/smart.c" = "f23f777854c76b7d99acf293c643b677140d345665950f1cb503e149b7954c11"
 "libgit2/src/libgit2/transports/smart.h" = "f50d72901b9d542c0fa6aaafca799a8f8611adabf7175e2acfabf6adace41b1d"
 "libgit2/src/libgit2/transports/smart_protocol.c" = "fc24a90fc82c6b90dc99d1065db09944c349d39bb67b914b1f9cfc4d970e0128"
 "libgit2/src/libgit2/transports/ssh_exec.c" = "a2136c24baa257ab0ca929e316578019d468c1dadc47e954e22cbc9c67585f00"
-"libgit2/src/libgit2/transports/winhttp.c" = "a1fb160d1bdd78418a5810f9a1d9f38ed5aec492b5b93917af9d444e1461f4a4"
+"libgit2/src/libgit2/transports/winhttp.c" = "fc6e9a1d0a4dfbeba31f0dc2bd62a600ffbb15372cf39c40cfcf64e90aff8345"
 "libgit2/src/libgit2/streams/openssl.c" = "f8ba70123d99c0559ffb439701bfd292b56608c1ad8a91703d9607f08cecadfb"
 "libgit2/src/libgit2/streams/openssl.h" = "e526a8530892be6e443f7b218772e6a89659fd034865664e7ec9d0eb548679cc"
 "libgit2/src/libgit2/streams/tls.c" = "0ba9d8edd782a44f166a07556a1c1ff33a416b28e281d04b550284bb41f9030e"

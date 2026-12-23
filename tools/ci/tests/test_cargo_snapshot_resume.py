@@ -1,4 +1,4 @@
-"""NGG-4143: a gate run continues where an aborted run stopped (per-unit finished markers)."""
+"""A gate run continues where an aborted run stopped (per-unit finished markers)."""
 import hashlib
 import json
 import os

@@ -1,24 +1,23 @@
 name: CI
 
 on:
-  pull_request:
-    branches:
-      - main
   push:
     branches:
       - main
-      - verify/**
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Full id of the commit you have read and approve to run with our secrets
+        type: string
+      pull_request:
+        description: Number of the pull request it comes from
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: ngg-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
-  DAGGER_BROKER_URL: http://engine-broker.example:8480
+  COMMIT: ${{ inputs.commit || github.sha }}
   DAGGER_VERSION: 0.21.12
   DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
   DAGGER_DOWNLOAD_RETRIES: 3
@@ -26,9 +25,31 @@ env:
   DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
 
 jobs:
+  approved-commit:
+    name: Approved commit
+    if: inputs.commit != ''
+    runs-on: [arc-gitvane]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check that the pull request still ends here and is signed off
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+        run: python3 tools/ci/approved_commit.py admit
+
   verify-shard:
     name: Dagger verification shard (${{ matrix.shard }})
-    runs-on: [arc-next-git-gui]
+    needs: [approved-commit]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: [arc-gitvane]
+    environment: ci
+    env:
+      DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -39,11 +60,12 @@ jobs:
           - shard: musl
             lanes: muslDaemonTests,muslClippy
           - shard: light
-            lanes: gitCredentialAttributes,licenseAudit,youtrackTests,hookTests,ciTests
+            lanes: gitCredentialAttributes,licenseAudit,ciTests
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ env.COMMIT }}
           submodules: true
           fetch-depth: 0
 
@@ -51,14 +73,6 @@ jobs:
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
         run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ matrix.shard }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}"
-
-      - name: Load Dagger Cloud token
-        uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8
-        with:
-          export-env: true
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          DAGGER_CLOUD_TOKEN: op://cyuwl4sk724lywoel2dyr6vrem/mjmzwcmdml6bav2d6644okscnm/token
 
       - name: Install Dagger
         run: |
@@ -88,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           # exec: a cancelled step signals only this process, which then releases
-          # the engine lease. NGG-4143
+          # the engine lease.
           exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}" --require -- python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b verify --source=. --lanes=${{ matrix.lanes }} --verify-minutes=30 --progress plain
 
       - name: Leave tailnet
@@ -97,12 +111,22 @@ jobs:
 
   verify:
     name: Dagger verification
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     needs: [verify-shard]
     if: ${{ always() }}
     timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: write
     steps:
       - name: Require every shard to succeed
         env:
           SHARD_RESULT: ${{ needs.verify-shard.result }}
         run: test "$SHARD_RESULT" = success
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Record the commit as verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/approved_commit.py record

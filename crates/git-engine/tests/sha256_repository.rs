@@ -5,7 +5,6 @@ use git_engine::{
 use git2::{ObjectFormat, Repository, RepositoryInitOptions, Signature};
 use tempfile::TempDir;
 
-// see NGG-4257
 const TRACKED: &str = "tracked.txt";
 const UNTRACKED: &str = "untracked.txt";
 const CONTENT: &[u8] = b"sha256\n";

@@ -113,7 +113,7 @@ impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica 
 
 fn refused_for(outcome: &PeerSyncOutcome) -> Option<TeamDocumentRejection> {
     match &outcome.result {
-        Err(Error::TeamDocument { reason }) => Some(*reason),
+        Err(Error::TeamDocument { reason }) => Some(reason.clone()),
         _ => None,
     }
 }

@@ -1,5 +1,3 @@
-// see NGG-3984
-
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::provider_adapter::{Adapter, ReviewSubmission, submit_review};

@@ -1,6 +1,5 @@
 use crate::record_seed::SeedStore;
 
-// see NGG-226
 use std::future::Future;
 use std::task::Poll;
 

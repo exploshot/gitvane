@@ -23,7 +23,7 @@ const TERMINAL_PUBLISH_ATTEMPTS: u32 = 5;
 const TERMINAL_PUBLISH_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 const CLONE_JOB_THREAD_PANICKED_DURING_SHUTDOWN: &str =
     "clone job thread panicked during shutdown join";
-// see NGG-346 (G8): total shutdown join budget, not per-job, so quitting
+// Total shutdown join budget, not per-job, so quitting
 // with several active clone jobs cannot block exit for multiples of this.
 const CLONE_JOB_SHUTDOWN_JOIN_BUDGET: Duration = Duration::from_secs(5);
 
@@ -61,7 +61,6 @@ impl CloneResult {
     }
 }
 
-// see NGG-285
 pub trait CloneProgressPublisher: Send + Sync + 'static {
     fn publish(&self, job_id: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()>;
 }
@@ -181,7 +180,7 @@ impl CloneJobRegistry {
         Ok(())
     }
 
-    // see NGG-346 (G8): waits at most CLONE_JOB_SHUTDOWN_JOIN_BUDGET in
+    // Waits at most CLONE_JOB_SHUTDOWN_JOIN_BUDGET in
     // total; a joiner still running past the budget is abandoned to the
     // process exit that follows this call, never blocking it further.
     pub fn cancel_all_and_join(&self) -> Result<()> {
@@ -260,7 +259,6 @@ fn normalize_destination(destination: &CloneDestination) -> Result<PathBuf> {
     Err(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })
 }
 
-// see NGG-285
 fn new_clone_process(
     request: &RemoteCloneRequest,
     destination: CloneDestination,
@@ -320,7 +318,6 @@ fn run_clone_job<F>(
             CloneCompletion::Failed { failure, detail }
         }
     };
-    // see NGG-291
     publish_terminal_update(&*publisher, &job_id, completion);
 }
 

@@ -59,7 +59,6 @@ impl LocalCloneRegistry {
         self.start_inner(request, publisher, consent, Some((sql_store, grantee)))
     }
 
-    // see NGG-346 (G1)
     fn start_inner(
         &self,
         request: RemoteCloneRequest,
@@ -93,7 +92,6 @@ impl LocalCloneRegistry {
         })
     }
 
-    // see NGG-346
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
         self.jobs.cancel(job_id)
     }
@@ -107,7 +105,6 @@ impl LocalCloneRegistry {
     }
 }
 
-// see NGG-346
 fn next_local_clone_job_id() -> Result<RemoteCloneJobId> {
     let mut bytes = [0u8; LOCAL_CLONE_JOB_ID_RANDOM_BYTES];
     getrandom::fill(&mut bytes)
@@ -120,14 +117,12 @@ fn next_local_clone_job_id() -> Result<RemoteCloneJobId> {
     RemoteCloneJobId::try_from(format!("{LOCAL_CLONE_JOB_ID_PREFIX}{suffix}"))
 }
 
-// see NGG-346
 fn canonicalize_destination(destination: &CloneDestination) -> Result<PathBuf> {
     let canonical_parent =
         Path::new(destination.parent()).canonicalize().map_err(|_| invalid_destination())?;
     Ok(canonical_parent.join(destination.final_segment()))
 }
 
-// see NGG-346
 fn destination_overlaps_granted_checkout(
     scope: &RepositoryScope,
     destination: &CloneDestination,

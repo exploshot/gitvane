@@ -1,4 +1,3 @@
-// see NGG-359
 use std::future::Future;
 use std::pin::Pin;
 

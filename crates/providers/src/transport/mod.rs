@@ -344,7 +344,7 @@ pub fn is_cloud_github_api(origin: &crate::transport::origin::InstanceOrigin) ->
     origin.canonical() == CLOUD_GITHUB_API_ORIGIN
 }
 
-// see NGG-226: unforgeable parameters for fixed GraphQL PR sync.
+// Unforgeable parameters for fixed GraphQL PR sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubSyncRequest {
     owner: String,
@@ -533,7 +533,7 @@ impl GitHubSyncRequest {
     }
 }
 
-// see NGG-329: fixed GraphQL search for one inbox bucket; no caller text.
+// fixed GraphQL search for one inbox bucket; no caller text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubInboxRequest {
     bucket: PrInboxBucket,
@@ -645,7 +645,6 @@ fn to_graphql_int(value: usize) -> Result<i64> {
 const GITHUB_GRAPHQL_REQUESTS_PER_POINT: usize = 100;
 const INBOX_SEARCH_REQUESTS: usize = 1;
 const INBOX_NESTED_CONNECTIONS: usize = 4;
-// see NGG-3539
 pub(crate) const INBOX_GRAPHQL_PAGE_SIZE: usize =
     (GITHUB_GRAPHQL_REQUESTS_PER_POINT - INBOX_SEARCH_REQUESTS) / INBOX_NESTED_CONNECTIONS;
 
@@ -982,7 +981,7 @@ impl ApiClient {
         Ok(self)
     }
 
-    // see NGG-336: seed from store records; persist `validator_records`.
+    // Seed from store records; persist `validator_records`.
     pub fn with_validators(self, records: &[ConditionalValidatorRecord]) -> Result<Self> {
         self.validators.seed(&self.scope().id(), records)?;
         Ok(self)
@@ -992,7 +991,7 @@ impl ApiClient {
         self.validators.records(&self.scope().id())
     }
 
-    // see NGG-336: commit a signal's pending captures after its sweep succeeds.
+    // Commit a signal's pending captures after its sweep succeeds.
     pub fn commit_validators(&self, pending: &[ValidatorCapture]) -> Result<()> {
         self.validators.commit(&self.scope().id(), pending)
     }
@@ -1173,7 +1172,7 @@ impl ApiClient {
         Ok(ConditionalExchange::Modified { response, poll_interval })
     }
 
-    // see NGG-336: an unconditional probe compared by a caller fingerprint.
+    // An unconditional probe compared by a caller fingerprint.
     pub async fn fingerprint_get(
         &self,
         segments: &[&str],
@@ -1468,7 +1467,7 @@ impl ApiClient {
         if endpoint_absent(response.status) {
             return Ok(CapabilityOutcome::unavailable(capability));
         }
-        // see NGG-202: GitHub job logs 302 to a signed, non-origin-fixed URL.
+        // GitHub job logs 302 to a signed, non-origin-fixed URL.
         if response.status.is_redirection() {
             let target = redirect_target(self.scope().instance(), &response.headers)?;
             let redirected = self
@@ -1652,7 +1651,7 @@ impl ApiClient {
         Ok(page)
     }
 
-    // see NGG-359: a 403 without rate-limit signals is an unauthorized scope.
+    // a 403 without rate-limit signals is an unauthorized scope.
     pub async fn guarded_page(
         &self,
         segments: &[&str],
@@ -1773,7 +1772,7 @@ impl ApiClient {
         })
     }
 
-    // see NGG-4333: GitLab links echo every default and rewrite typed filters.
+    // GitLab links echo every default and rewrite typed filters.
     fn following_url(
         &self,
         endpoint: &Url,
@@ -1809,7 +1808,7 @@ impl ApiClient {
         self.write(Method::DELETE, segments, Some(payload)).await
     }
 
-    // see NGG-377: base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
+    // Base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
     pub async fn patch(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
         self.write(Method::PATCH, segments, Some(payload)).await
     }
@@ -1858,7 +1857,6 @@ impl ApiClient {
         }
     }
 
-    // see NGG-377, NGG-390
     pub async fn get_stack_capability(
         &self,
         segments: &[&str],
@@ -1871,7 +1869,7 @@ impl ApiClient {
         self.capability_outcome(&url, &response, capability, absent)
     }
 
-    // see NGG-377: paginated stacks list with the same 404/422 probe rule.
+    // Paginated stacks list with the same 404/422 probe rule.
     pub async fn stacks_page(
         &self,
         segments: &[&str],
@@ -1899,7 +1897,7 @@ impl ApiClient {
         )?))
     }
 
-    // see NGG-226: narrow fixed query seam for cloud GitHub PR sync.
+    // Narrow fixed query seam for cloud GitHub PR sync.
     pub(crate) async fn execute_github_sync(
         &self,
         request: &GitHubSyncRequest,
@@ -1927,7 +1925,7 @@ impl ApiClient {
         }
     }
 
-    // see NGG-329: closed set of read-only GraphQL queries, retried like GET.
+    // Closed set of read-only GraphQL queries, retried like GET.
     pub async fn execute_github_graphql(
         &self,
         request: &GitHubGraphQlRequest,
@@ -2158,7 +2156,7 @@ impl ApiClient {
         self.attempt_classified(method, plan, url, body, &HeaderMap::new(), expectation).await
     }
 
-    // see NGG-226: classify drives retry safety (backoff::idempotent_method);
+    // Classify drives retry safety (backoff::idempotent_method);
     // wire method stays POST while read queries retry like GET.
     async fn attempt_classified(
         &self,

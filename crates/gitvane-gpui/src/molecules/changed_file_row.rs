@@ -9,6 +9,7 @@ use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
 use crate::theme::{self, Tint};
+use shared_types::LfsBlobStatus;
 
 const ACTION_REVEAL_ANIMATION: &str = "changed-file-action-reveal";
 const STATS_FADE_ANIMATION: &str = "changed-file-stats-fade";
@@ -30,6 +31,14 @@ pub fn file_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
         FileStats::Pending => vec![(copy::STATS_PENDING.to_owned(), palette.text_muted)],
         FileStats::Unavailable => vec![(copy::STATS_UNAVAILABLE.to_owned(), palette.text_muted)],
         FileStats::Binary => vec![(copy::STATS_BINARY.to_owned(), palette.text_muted)],
+        FileStats::Lfs(status) => {
+            let (size, color) = match status {
+                LfsBlobStatus::Found { size } => (size, palette.text_muted),
+                LfsBlobStatus::NotDownloaded { size } => (size, palette.text_muted),
+                LfsBlobStatus::Damaged { size } => (size, palette.danger),
+            };
+            vec![(copy::stat_lfs(size), color)]
+        }
         FileStats::Ready(counts) => vec![
             (copy::stat_additions(counts.additions), palette.success),
             (copy::stat_deletions(counts.deletions), palette.danger),
@@ -45,7 +54,16 @@ fn stats_tooltip(file: &FileEntry) -> Option<SharedString> {
     match file.stats {
         FileStats::Pending => Some(SharedString::from(copy::STATS_PENDING_REASON)),
         FileStats::Unavailable => file.stats_reason.clone(),
-        FileStats::Absent | FileStats::Ready(_) | FileStats::Binary => None,
+        FileStats::Lfs(LfsBlobStatus::NotDownloaded { .. }) => {
+            Some(SharedString::from(copy::IMAGE_LFS_NOT_DOWNLOADED))
+        }
+        FileStats::Lfs(LfsBlobStatus::Damaged { .. }) => {
+            Some(SharedString::from(copy::IMAGE_LFS_DAMAGED))
+        }
+        FileStats::Absent
+        | FileStats::Ready(_)
+        | FileStats::Binary
+        | FileStats::Lfs(LfsBlobStatus::Found { .. }) => None,
     }
 }
 

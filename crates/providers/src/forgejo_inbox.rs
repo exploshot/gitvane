@@ -94,7 +94,7 @@ impl ForgejoAdapter {
         Ok(query)
     }
 
-    // see NGG-4244: the search rows carry no head, base or reviewers.
+    // The search rows carry no head, base or reviewers.
     async fn inbox_item(
         &self,
         found: &Value,

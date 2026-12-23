@@ -154,11 +154,7 @@ pub fn dependency_releases_failed(batch: (usize, usize), failed: usize, unstable
 }
 
 pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {
-    if truncated {
-        format!("or before {oid} {summary}")
-    } else {
-        format!("{oid} {summary}")
-    }
+    if truncated { format!("or before {oid} {summary}") } else { format!("{oid} {summary}") }
 }
 
 pub fn dependency_data_manifests(count: usize) -> String {

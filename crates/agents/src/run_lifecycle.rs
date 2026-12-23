@@ -38,6 +38,7 @@ pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerControlFrame {
     OutputTruncated { dropped_bytes: u64 },
+    OutputCutOff,
     OutputFrameLimitExceeded,
     EgressDenied { host: EgressHost, reason: EgressDenyReason },
     EgressAllowed { host: EgressHost, status: u16, elapsed_ms: u64 },
@@ -142,6 +143,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
         SessionEvent::Stderr { bytes, .. } => RunnerOutputFrame::Stderr(bytes),
         SessionEvent::OutputTruncated { dropped_bytes, .. } => {
             RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes })
+        }
+        SessionEvent::OutputCutOff { .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputCutOff)
         }
         SessionEvent::OutputFrameLimitExceeded { .. } => {
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded)
@@ -1132,7 +1136,7 @@ fn persistence() -> Error {
     run_error(AgentRunError::Persistence)
 }
 
-fn runner_lost(run_id: AgentRunId) -> Error {
+pub(crate) fn runner_lost(run_id: AgentRunId) -> Error {
     run_error(AgentRunError::RunnerLost { run_id: run_id.to_hex() })
 }
 

@@ -820,6 +820,10 @@ fn contained_events(
                 output.finish()?;
                 output.send(WorkerOutputUpdate::Truncated { dropped_bytes })?;
             }
+            SessionEvent::OutputCutOff { .. } => {
+                output.finish()?;
+                output.send(WorkerOutputUpdate::OutputCutOff {})?;
+            }
             SessionEvent::OutputFrameLimitExceeded { .. } => {
                 output.finish()?;
                 output.send(WorkerOutputUpdate::FrameLimitExceeded {})?;

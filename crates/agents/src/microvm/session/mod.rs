@@ -215,7 +215,7 @@ mod artifacts;
 mod egress;
 mod events;
 mod handle;
-mod helpers;
+pub(crate) mod helpers;
 mod install_egress;
 mod mcp;
 mod monitor;

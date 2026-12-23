@@ -172,7 +172,7 @@ where
         .into_iter()
         .filter_map(|capability| match capability {
             Announced::Known(capability) => Some(capability),
-            Announced::Newer(_) => None,
+            Announced::Newer(IgnoredAny) => None,
         })
         .collect())
 }

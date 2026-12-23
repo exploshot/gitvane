@@ -210,6 +210,17 @@ fn worktree_path(fixture: &Fixture, relative_path: &str) -> PathBuf {
     fixture.path.join(relative_path)
 }
 
+fn add_feature_worktree(fixture: &Fixture) -> shared_types::WorktreeState {
+    git_engine::add_worktree(
+        repo_path(fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created")
+}
+
 #[cfg(unix)]
 fn create_directory_symlink(source: &Path, destination: &Path) {
     std::os::unix::fs::symlink(source, destination).expect("directory symlink must be creatable");
@@ -232,14 +243,7 @@ fn assert_population_and_count(actual: usize, expected: usize, minimum_populatio
 #[test]
 fn add_list_and_get_state_report_the_created_worktree() {
     let fixture = build_fixture("add-list-state");
-    let state = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let state = add_feature_worktree(&fixture);
 
     assert_eq!(state.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     let expected_head_oid = fixture
@@ -274,14 +278,7 @@ fn add_list_and_get_state_report_the_created_worktree() {
 #[test]
 fn added_worktree_index_records_checked_out_file_stats() {
     let fixture = build_fixture("add-index-stats");
-    let state = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let state = add_feature_worktree(&fixture);
     let linked = git2::Repository::open(&state.worktree.path).expect("linked worktree must open");
     let tree = linked.head().expect("head").peel_to_tree().expect("head tree");
     let mut tracked = 0_usize;
@@ -312,16 +309,7 @@ fn added_worktree_index_records_checked_out_file_stats() {
 #[test]
 fn listing_marks_only_the_opened_worktree_as_current() {
     let fixture = build_fixture("current-flag");
-    let linked = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created")
-    .worktree
-    .path;
+    let linked = add_feature_worktree(&fixture).worktree.path;
     let main = repo_path(&fixture).to_owned();
 
     let from_main = git_engine::list_worktrees(&main).expect("main listing");
@@ -450,14 +438,7 @@ fn remove_worktree_uses_registration_name_when_checkout_directory_has_a_differen
 #[test]
 fn remove_worktree_with_missing_checkout_removes_only_registration() {
     let fixture = build_fixture("remove-missing-checkout");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let checkout = Path::new(&added.worktree.path);
     let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
     std::fs::remove_dir_all(checkout).expect("checkout must be removable");
@@ -482,14 +463,7 @@ fn remove_worktree_with_missing_checkout_removes_only_registration() {
 #[test]
 fn remove_worktree_clears_checkout_registration_and_staging_directories() {
     let fixture = build_fixture("remove-complete");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let checkout = Path::new(&added.worktree.path);
     let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
     assert!(checkout.exists());
@@ -637,14 +611,7 @@ fn prune_recorded_staging_refuses_same_name_directory_replacement() {
 #[test]
 fn remove_worktree_waits_for_repository_lease() {
     let fixture = build_fixture("remove-waits-for-lease");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let added = add_feature_worktree(&fixture);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -1085,14 +1052,7 @@ fn branch_cleanup_keeps_a_file_that_was_written_after_the_checkout_was_verified(
         [(false, LATE_FILE), (true, LATE_FILE), (false, README_FILE), (true, README_FILE)]
     {
         let fixture = build_fixture(&format!("late-write-{interrupted}-{late_file}"));
-        let added = git_engine::add_worktree(
-            repo_path(&fixture),
-            FEATURE_WORKTREE_NAME,
-            FEATURE_WORKTREE_PATH,
-            FEATURE_BRANCH,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .expect("worktree must be added");
+        let added = add_feature_worktree(&fixture);
         let open_folder =
             std::fs::File::open(&added.worktree.path).expect("folder opened before the cleanup");
         let candidate =
@@ -1304,14 +1264,7 @@ fn remove_worktree_requires_repository_record_before_staging_checkout_or_admin()
     assert_eq!(checkout_states.len(), 2);
     for checkout_exists in checkout_states {
         let fixture = build_fixture(&format!("record-required-{checkout_exists}"));
-        let added = git_engine::add_worktree(
-            repo_path(&fixture),
-            FEATURE_WORKTREE_NAME,
-            FEATURE_WORKTREE_PATH,
-            FEATURE_BRANCH,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .expect("linked worktree must be created");
+        let added = add_feature_worktree(&fixture);
         let checkout = PathBuf::from(added.worktree.path);
         let admin =
             fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
@@ -1405,14 +1358,7 @@ fn prune_preserves_forged_quarantine_with_actual_token_and_sidecar_identities() 
 #[test]
 fn remove_worktree_refuses_a_mismatched_gitlink_without_changes() {
     let fixture = build_fixture("remove-mismatched-gitlink");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let checkout = Path::new(&added.worktree.path);
     let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
     std::fs::write(
@@ -1438,14 +1384,7 @@ fn remove_worktree_refuses_a_mismatched_gitlink_without_changes() {
 #[cfg(unix)]
 fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
     let fixture = build_fixture("remove-symlinked-root");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let checkout = Path::new(&added.worktree.path);
     let actual = checkout.with_extension(ACTUAL_CHECKOUT_EXTENSION);
     std::fs::rename(checkout, &actual).expect("checkout must be movable");
@@ -1472,14 +1411,7 @@ fn remove_worktree_refuses_symlinked_registered_root_without_changes() {
 #[test]
 fn remove_worktree_rejects_dirty_files_and_preserves_them() {
     let fixture = build_fixture("remove-dirty");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let linked_path = worktree_path(&fixture, FEATURE_WORKTREE_PATH);
     std::fs::write(linked_path.join("README.md"), "changed\n")
         .expect("tracked file must be writable");
@@ -1538,14 +1470,7 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
 #[test]
 fn remove_worktree_allows_ignored_tree_without_force() {
     let fixture = build_fixture("remove-ignored-only");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let added = add_feature_worktree(&fixture);
     std::fs::write(fixture.repo.path().join("info/exclude"), "build/\n").unwrap();
     let ignored = Path::new(&added.worktree.path).join("build/deep/output");
     std::fs::create_dir_all(ignored.parent().unwrap()).unwrap();
@@ -1559,14 +1484,7 @@ fn remove_worktree_allows_ignored_tree_without_force() {
 #[test]
 fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
     let fixture = build_fixture("remove-admin-modules");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let added = add_feature_worktree(&fixture);
     let admin = fixture.repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(FEATURE_WORKTREE_NAME);
     let module_file = admin.join(MODULES_DIRECTORY).join(SUBMODULE_DIRECTORY).join(SUBMODULE_FILE);
     std::fs::create_dir_all(module_file.parent().unwrap()).unwrap();
@@ -1600,14 +1518,7 @@ fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
 #[test]
 fn remove_worktree_refuses_untracked_nested_repository() {
     let fixture = build_fixture("remove-untracked-repository");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let added = add_feature_worktree(&fixture);
     let nested = Path::new(&added.worktree.path).join("nested");
     Repository::init(&nested).unwrap();
     let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
@@ -1619,61 +1530,43 @@ fn remove_worktree_refuses_untracked_nested_repository() {
 }
 
 #[test]
-fn remove_worktree_still_refuses_a_locked_worktree_with_force() {
-    let fixture = build_fixture("remove-locked-forced");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
-    git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &WorktreeLockRequest {
-            worktree_path: added.worktree.path.clone(),
-            locked: true,
-            reason: None,
-        },
-    )
-    .expect("worktree lock must succeed");
+fn remove_worktree_force_level_versus_a_locked_worktree() {
+    for (force, name) in [(1, "remove-locked-forced"), (2, "remove-locked-double-forced")] {
+        let fixture = build_fixture(name);
+        let added = add_feature_worktree(&fixture);
+        git_engine::set_worktree_lock(
+            repo_path(&fixture),
+            &WorktreeLockRequest {
+                worktree_path: added.worktree.path.clone(),
+                locked: true,
+                reason: None,
+            },
+        )
+        .expect("worktree lock must succeed");
 
-    let expected_worktree_path = added.worktree.path.clone();
-    let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
-        .expect_err("a single force must not override a locked worktree");
-    assert!(matches!(
-        &err,
-        Error::WorktreeRemoveLocked { worktree_path } if worktree_path == &expected_worktree_path
-    ));
-    assert!(worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
-}
-
-#[test]
-fn remove_worktree_double_force_overrides_a_locked_worktree_like_git() {
-    let fixture = build_fixture("remove-locked-double-forced");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
-    git_engine::set_worktree_lock(
-        repo_path(&fixture),
-        &WorktreeLockRequest {
-            worktree_path: added.worktree.path.clone(),
-            locked: true,
-            reason: None,
-        },
-    )
-    .expect("worktree lock must succeed");
-
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 2)
-        .expect("a doubled force must override a locked worktree, matching git's -f -f");
-    assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
-    assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+        match force {
+            1 => {
+                let expected_worktree_path = added.worktree.path.clone();
+                let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 1)
+                    .expect_err("a single force must not override a locked worktree");
+                assert!(matches!(
+                    &err,
+                    Error::WorktreeRemoveLocked { worktree_path }
+                        if worktree_path == &expected_worktree_path
+                ));
+                assert!(worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+            }
+            _ => {
+                let removed =
+                    git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 2)
+                        .expect(
+                            "a doubled force must override a locked worktree, matching git's -f -f",
+                        );
+                assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
+                assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+            }
+        }
+    }
 }
 
 #[test]
@@ -1718,14 +1611,7 @@ fn list_worktrees_from_bare_repository_includes_linked_worktree() {
 #[test]
 fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() {
     let fixture = build_fixture("batch-states");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let paths = vec![
         added.worktree.path.clone(),
         repo_path(&fixture).to_owned(),
@@ -2183,14 +2069,7 @@ fn staging_leftovers(fixture: &Fixture) -> Vec<String> {
 #[cfg(unix)]
 fn remove_read_only_scenario() {
     let fixture = build_fixture("remove-read-only");
-    let added = git_engine::add_worktree(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        FEATURE_WORKTREE_PATH,
-        FEATURE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("worktree must be created");
+    let added = add_feature_worktree(&fixture);
     let checkout = Path::new(&added.worktree.path);
     let locked = create_read_only_tree(checkout);
     assert!(locked.is_dir());

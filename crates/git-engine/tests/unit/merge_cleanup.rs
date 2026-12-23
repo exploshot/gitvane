@@ -58,6 +58,17 @@ fn record_entries(root: &std::path::Path, entries: &mut [SnapshotEntry]) {
     }
 }
 
+fn prune_feature_worktree(repo: &git2::Repository) {
+    repo.find_worktree("feature").expect("registration").prune(None).expect("prune registration");
+}
+
+fn delete_feature_branch(repo: &git2::Repository) {
+    repo.find_branch("feature", git2::BranchType::Local)
+        .expect("branch")
+        .delete()
+        .expect("delete branch");
+}
+
 #[cfg(unix)]
 struct DetachedReplayFixture {
     _repository_root: tempfile::TempDir,
@@ -930,14 +941,8 @@ fn merge_cleanup_replay_preserves_late_child_after_backup_restore() {
 #[test]
 fn merge_cleanup_replay_preserves_child_added_to_backup_after_snapshot() {
     let fixture = linked_replay_fixture();
-    let registration = fixture.repo.find_worktree("feature").expect("registration");
-    registration.prune(None).expect("prune registration");
-    fixture
-        .repo
-        .find_branch("feature", git2::BranchType::Local)
-        .expect("feature branch")
-        .delete()
-        .expect("delete feature branch");
+    prune_feature_worktree(&fixture.repo);
+    delete_feature_branch(&fixture.repo);
     let late = fixture.backup_staging.join("recovery/late");
     std::fs::write(&late, b"late file").expect("late backup child");
 
@@ -1021,18 +1026,8 @@ fn merge_cleanup_retries_partially_removed_backup_after_registration_prune() {
         let fixture = linked_replay_fixture();
         let population = fixture.repo.worktrees().expect("registrations").len();
         assert_eq!(population, 1);
-        fixture
-            .repo
-            .find_worktree("feature")
-            .expect("registration")
-            .prune(None)
-            .expect("prune registration");
-        fixture
-            .repo
-            .find_branch("feature", git2::BranchType::Local)
-            .expect("branch")
-            .delete()
-            .expect("delete branch");
+        prune_feature_worktree(&fixture.repo);
+        delete_feature_branch(&fixture.repo);
         let backup = fixture.backup_staging.join("recovery");
         if phase == "parent-removed" {
             std::fs::create_dir(backup.join("nested")).expect("backup parent");
@@ -1094,18 +1089,8 @@ fn merge_cleanup_completes_when_checkout_registration_and_branch_are_gone_withou
         .expect("clear quarantine record");
     let population = fixture.repo.worktrees().expect("registrations").len();
     assert_eq!(population, 1);
-    fixture
-        .repo
-        .find_worktree("feature")
-        .expect("registration")
-        .prune(None)
-        .expect("prune registration");
-    fixture
-        .repo
-        .find_branch("feature", git2::BranchType::Local)
-        .expect("branch")
-        .delete()
-        .expect("delete branch");
+    prune_feature_worktree(&fixture.repo);
+    delete_feature_branch(&fixture.repo);
     assert!(!fixture.checkout.exists());
 
     let result = git_engine::prune_worktrees(
@@ -1131,20 +1116,10 @@ fn merge_cleanup_recovery_resolves_observed_stale_states_without_losing_copies()
         let fixture = linked_replay_fixture_with_quarantine(state == "replaced-recovery");
         let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
         assert_eq!(fixture.repo.worktrees().expect("registrations").len(), 1);
-        fixture
-            .repo
-            .find_worktree("feature")
-            .expect("registration")
-            .prune(None)
-            .expect("prune missing checkout registration");
+        prune_feature_worktree(&fixture.repo);
         let backup = fixture.backup_staging.join("recovery");
         if state != "missing-registration" {
-            fixture
-                .repo
-                .find_branch("feature", git2::BranchType::Local)
-                .expect("branch")
-                .delete()
-                .expect("delete landed branch");
+            delete_feature_branch(&fixture.repo);
         }
         if state == "gitlink-less-backup" {
             std::fs::remove_file(backup.join(".git")).expect("gitlink already removed");

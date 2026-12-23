@@ -2470,13 +2470,7 @@ fn a_pending_step_whose_ref_already_moved_is_settled_by_continue() {
 
 #[test]
 fn continue_re_pauses_on_a_later_commit_of_a_multi_commit_branch() {
-    let scenario = scenario("restack-multi-commit", &TREE_BRANCHES, |repo, base| {
-        let a = branch_commit(repo, BRANCH_A, base);
-        let first = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
-        let b = branch_file_commit(repo, BRANCH_B, first, TRACKED_FILE, SECOND_CONTENT);
-        branch_commit(repo, BRANCH_C, a);
-        branch_commit(repo, BRANCH_D, b);
-    });
+    let scenario = multi_commit_scenario("restack-multi-commit");
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
     resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
@@ -2515,22 +2509,16 @@ fn a_torn_pause_site_write_recovers_without_replaying_a_commit_twice() {
 
 // see NGG-500: a crash after CHERRY_PICK_HEAD but before the index write must
 // re-pick rather than commit the parent tree and drop the change.
-#[test]
-fn a_repause_interrupted_after_cherry_pick_head_re_picks_the_conflict() {
-    interrupted_repick_recovers_the_conflict(
-        "restack-repause-cherry-pick-head",
-        PickCrash::AfterCherryPickHead,
-    );
-}
-
 // see NGG-500: the armed intent lets a retry finish the interrupted re-pause,
 // so it pauses on the next commit instead of refusing on the moved HEAD.
 #[test]
-fn a_repause_interrupted_before_the_pick_re_picks_from_a_clean_state() {
-    interrupted_repick_recovers_the_conflict(
-        "restack-repause-clean-state",
-        PickCrash::BeforeCherryPickHead,
-    );
+fn a_repause_interrupted_near_cherry_pick_head_re_picks_the_conflict() {
+    for (name, crash) in [
+        ("restack-repause-cherry-pick-head", PickCrash::AfterCherryPickHead),
+        ("restack-repause-clean-state", PickCrash::BeforeCherryPickHead),
+    ] {
+        interrupted_repick_recovers_the_conflict(name, crash);
+    }
 }
 
 // see NGG-500: the armed intent lets a retry finish the interrupted re-pause,
@@ -3240,13 +3228,10 @@ fn restore_finishes_a_partially_written_restore_instead_of_refusing_it() {
 // see NGG-426: the stuck retry resolves through an explicit refresh, never by
 // the restore silently discarding the worktree itself.
 #[test]
-fn refresh_rejects_replaced_worktree_directory() {
-    run_refresh_directory_swap(false);
-}
-
-#[test]
-fn refresh_rejects_replaced_admin_directory() {
-    run_refresh_directory_swap(true);
+fn refresh_rejects_replaced_checkout_or_admin_directory() {
+    for swap_admin in [false, true] {
+        run_refresh_directory_swap(swap_admin);
+    }
 }
 
 fn run_refresh_directory_swap(swap_admin: bool) {
@@ -3703,27 +3688,20 @@ fn complete_carried_owner(fixture: &mut CarriedOwner) {
 }
 
 #[test]
-fn abort_refuses_to_discard_the_commit_of_a_carried_branch_that_became_a_pause_owner() {
-    let mut fixture = carried_owner_paused("restack-carried-owner-abort");
-    let CarriedOwner { scenario, journal, owner, carried, user } = &mut fixture;
+fn abort_and_skip_refuse_to_discard_the_commit_of_a_carried_pause_owner() {
+    for case in ["abort", "skip"] {
+        let mut fixture = carried_owner_paused(&format!("restack-carried-owner-{case}"));
+        let CarriedOwner { scenario, journal, owner, carried, user } = &mut fixture;
 
-    let refused = run_abort(scenario, owner, journal).unwrap_err();
+        let refused = match case {
+            "abort" => run_abort(scenario, owner, journal).unwrap_err(),
+            _ => run_skip(scenario, owner, BRANCH_D, journal).unwrap_err(),
+        };
 
-    assert_carried_refusal(refused, *carried, *user);
-    assert_nothing_reset(scenario, journal, owner, *user);
-    complete_carried_owner(&mut fixture);
-}
-
-#[test]
-fn skip_refuses_to_discard_the_commit_of_a_carried_pause_owner() {
-    let mut fixture = carried_owner_paused("restack-carried-owner-skip");
-    let CarriedOwner { scenario, journal, owner, carried, user } = &mut fixture;
-
-    let refused = run_skip(scenario, owner, BRANCH_D, journal).unwrap_err();
-
-    assert_carried_refusal(refused, *carried, *user);
-    assert_nothing_reset(scenario, journal, owner, *user);
-    complete_carried_owner(&mut fixture);
+        assert_carried_refusal(refused, *carried, *user);
+        assert_nothing_reset(scenario, journal, owner, *user);
+        complete_carried_owner(&mut fixture);
+    }
 }
 
 fn source_conflict_scenario(

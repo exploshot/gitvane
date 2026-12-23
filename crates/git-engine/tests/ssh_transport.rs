@@ -139,6 +139,12 @@ impl Drop for Environment {
     }
 }
 
+fn isolated_environment() -> (tempfile::TempDir, Environment) {
+    let temp = tempfile::tempdir().unwrap();
+    let environment = Environment::new(temp.path());
+    (temp, environment)
+}
+
 struct NoCredential;
 
 impl RepositoryCredentials for NoCredential {
@@ -291,8 +297,7 @@ fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-fetch-success");
     local_transport(&fixture);
     let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
@@ -347,8 +352,7 @@ fn ssh_child_does_not_inherit_repository_config_environment() {
     {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-config-env-scrub");
     local_transport(&fixture);
     let leaked = temp.path().join("leaked");
@@ -396,8 +400,7 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-push-delete-success");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -494,8 +497,7 @@ fn ssh_delete_refuses_stale_expected_remote_oid() {
     if isolated_ssh_test("ssh_transport::ssh_delete_refuses_stale_expected_remote_oid") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-delete-stale-lease");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -523,8 +525,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
     if isolated_ssh_test("ssh_transport::expected_oid_lease_refuses_a_remote_move_before_upload") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-lease-race");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -562,8 +563,7 @@ fn ssh_push_reports_remote_hook_rejection() {
     if isolated_ssh_test("ssh_transport::ssh_push_reports_remote_hook_rejection") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-push-rejected");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -590,8 +590,7 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
     {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-hook-stderr");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -620,8 +619,7 @@ fn stalled_ssh_fetch_times_out_and_kills_its_process_group() {
     if isolated_ssh_test("ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let invoked = temp.path().join("invoked");
     let heartbeat = temp.path().join("heartbeat");
@@ -653,8 +651,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
     if isolated_ssh_test("ssh_transport::ssh_pull_cancellation_stops_an_active_transfer") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-pull-cancel");
     fixture.local.remote_set_url("origin", REMOTE_URL).unwrap();
     fixture.advance_remote();
@@ -696,8 +693,7 @@ fn unusable_configured_identity_is_skipped_for_the_next_key() {
     {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let directory = temp.path().join("directory-identity");
     std::fs::create_dir(&directory).unwrap();
@@ -745,8 +741,7 @@ fn git_ssh_command_precedes_core_ssh_command() {
     if isolated_ssh_test("ssh_transport::git_ssh_command_precedes_core_ssh_command") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let environment_log = temp.path().join("environment-log");
     let config_log = temp.path().join("config-log");
@@ -781,8 +776,7 @@ fn team_document_push_honours_the_callers_ssh_command() {
     if isolated_ssh_test("ssh_transport::team_document_push_honours_the_callers_ssh_command") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let path = repo.workdir().unwrap().to_str().unwrap();
     let invoked = temp.path().join("caller-ssh-log");
@@ -815,8 +809,7 @@ fn encrypted_key_uses_ssh_askpass_without_copying_git_askpass() {
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let key = temp.path().join("encrypted-identity");
     let generated = std::process::Command::new("ssh-keygen")
@@ -857,8 +850,7 @@ fn credential_source_can_veto_ssh_before_the_cli_runs() {
     if isolated_ssh_test("ssh_transport::credential_source_can_veto_ssh_before_the_cli_runs") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let invoked = temp.path().join("invoked");
     let ssh = script(
@@ -888,8 +880,7 @@ fn agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_com
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-agent-policy");
     fixture.local.remote_set_url("origin", REMOTE_URL).unwrap();
     let blocked = temp.path().join("blocked-command");
@@ -927,8 +918,7 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     if isolated_ssh_test("ssh_transport::multiple_push_urls_are_refused_before_any_upload") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-multiple-pushurls");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -970,8 +960,7 @@ fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
     if isolated_ssh_test("ssh_transport::caller_remote_url_selects_ssh_for_fetch_push_and_delete") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-caller-remote-url");
     unsafe { std::env::set_var("GIT_CONFIG_COUNT", "1") };
     unsafe {
@@ -1024,8 +1013,7 @@ fn push_authorizes_the_push_instead_of_url() {
     if isolated_ssh_test("ssh_transport::push_authorizes_the_push_instead_of_url") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-rewritten-push-url");
     local_transport(&fixture);
     fixture.local.remote_set_url("origin", "alias:repository.git").unwrap();
@@ -1064,8 +1052,7 @@ fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-no-verify-fence");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -1118,8 +1105,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-tag-refused");
     local_transport(&fixture);
     let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -1162,8 +1148,7 @@ fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
     {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let prompted = temp.path().join("prompted");
     let ssh = script(
@@ -1191,8 +1176,7 @@ fn interactive_ssh_prompt_is_not_killed_by_the_idle_timeout() {
 }
 
 fn assert_ssh_transport_cause(script_body: &str, expected_code: &str) {
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let ssh = script(&temp.path().join("failure-ssh"), script_body);
     unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
@@ -1341,8 +1325,7 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
         assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let child_root = temp.path().join("child");
     std::fs::create_dir(&child_root).unwrap();
     let _events = job_control_events(&child_root, &["prompted", "answered", "release"]);
@@ -1465,8 +1448,7 @@ fn core_ssh_command_keeps_its_arguments() {
     if isolated_ssh_test("ssh_transport::core_ssh_command_keeps_its_arguments") {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let repo = repository(temp.path());
     let log = temp.path().join("arguments");
     let command = script(
@@ -1489,8 +1471,7 @@ fn ssh_push_runs_the_user_hook_once_with_the_update_and_stops_on_failure() {
     ) {
         return;
     }
-    let temp = tempfile::tempdir().unwrap();
-    let _environment = Environment::new(temp.path());
+    let (temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-hook-input");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();

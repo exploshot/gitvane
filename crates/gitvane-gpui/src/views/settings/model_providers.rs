@@ -13,7 +13,7 @@ use shared_types::settings_schema::SettingScope;
 use super::{SettingsView, report_row_failures, report_to};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::jobs::{JobOutcome, track};
+use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageKind, deliver_from_task};
 use crate::model::{
@@ -310,21 +310,17 @@ impl SettingsView {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let cancelling = backend.model_login_cancel(account);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CANCELLING_MODEL_SIGN_IN, cancelling, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            if let Err(error) = outcome {
-                view.update(cx, |view, cx| {
-                    view.report_model_login(copy::MODEL_LOGIN_CANCEL_FAILED, error.to_string(), cx)
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_CANCELLING_MODEL_SIGN_IN,
+            cancelling,
+            cx,
+            |view, outcome, cx| {
+                if let Err(error) = outcome {
+                    view.report_model_login(copy::MODEL_LOGIN_CANCEL_FAILED, error.to_string(), cx);
+                }
+            },
+        );
     }
 
     pub(super) fn restart_model_refresh(&mut self, cx: &mut Context<Self>) {

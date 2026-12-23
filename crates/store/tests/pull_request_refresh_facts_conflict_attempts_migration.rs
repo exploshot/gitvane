@@ -1,4 +1,4 @@
-use crate::raw_records::{RawRecord, legacy_engine, records_with_prefix};
+use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use crate::sql_support::{
     BASE_TIMESTAMP, open_store, provider_account, pull_request, scratch, seed_chain, seeded_oid,
 };

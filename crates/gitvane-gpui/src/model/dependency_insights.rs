@@ -1699,7 +1699,7 @@ pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
     .collect()
 }
 
-pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
+fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
     match read.incomplete {
         Some(limit) => Some(limit_omission(limit)),
         None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),

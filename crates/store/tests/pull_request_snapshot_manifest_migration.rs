@@ -1,4 +1,4 @@
-use crate::raw_records::{RawRecord, legacy_engine, records_with_prefix};
+use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use serde::Serialize;
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::{

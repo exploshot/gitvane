@@ -1,4 +1,4 @@
-use crate::raw_records::{RawRecord, legacy_engine, records_with_prefix};
+use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use crate::sql_support::{open_store, scratch, seed_chain, seeded_oid};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS};
 use store::{DURABLE_ENGINE_FILE_NAME, SqlStore};

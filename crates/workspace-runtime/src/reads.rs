@@ -180,6 +180,10 @@ pub enum ReadOperation {
     Remotes {},
     AutomaticFetchStatus {},
     ResolveRepositoryProviderLink {},
+    RejectedPush {
+        request: shared_types::PushRefspecRequest,
+        list_limit: usize,
+    },
     RemoteShow {
         name: String,
     },
@@ -503,6 +507,7 @@ pub enum ReadResult {
     Remotes(Vec<RemoteEntry>),
     AutomaticFetchStatus(AutomaticFetchStatus),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
+    RejectedPush(shared_types::RejectedPush),
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
@@ -621,6 +626,7 @@ impl ReadOperation {
             Self::Remotes { .. } => "list_remotes",
             Self::AutomaticFetchStatus {} => "automatic_fetch_status",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
+            Self::RejectedPush { .. } => "rejected_push",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
@@ -739,9 +745,10 @@ impl ReadOperation {
             Self::Remotes { .. }
             | Self::AutomaticFetchStatus {}
             | Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
+            Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
-            | Self::ConfiguredPullPolicy {}
+            | Self::ConfiguredPullPolicy { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. } => GitOperationKind::Read,
@@ -860,6 +867,8 @@ impl ReadResult {
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_automatic_fetch_status => AutomaticFetchStatus: AutomaticFetchStatus,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
+        into_rejected_push => RejectedPush: shared_types::RejectedPush,
+        into_configured_pull_policy => ConfiguredPullPolicy: Option<shared_types::PullPolicy>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
@@ -989,9 +998,10 @@ impl ReadResult {
                     Self::ResolveRepositoryProviderLink(_),
                     ReadOperation::ResolveRepositoryProviderLink {},
                 )
+                | (Self::RejectedPush(_), ReadOperation::RejectedPush { .. })
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
-                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
+                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy { .. })
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::PublishPushTarget(_), ReadOperation::PublishPushTarget { .. })
                 | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
@@ -1670,6 +1680,13 @@ fn dispatch_read(
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
+        ReadOperation::RejectedPush { request, list_limit } => {
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::rejected_push(path, &request, list_limit, source, environment)
+                .map(ReadResult::RejectedPush)
+        }
         ReadOperation::RemoteShow { name } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
                 reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
@@ -1682,7 +1699,7 @@ fn dispatch_read(
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path, environment)
+            git_engine::configured_pull_policy(path, None, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::ConfiguredPushTarget {} => {

@@ -224,6 +224,16 @@ impl ReadOperation {
 
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
+            Self::ConfiguredPullPolicy {} => true,
+            Self::RejectedPush { request, list_limit } => {
+                (git_engine::PUSH_LOSS_LIST_LIMIT..=git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+                    .contains(list_limit)
+                    && [&request.remote_name, &request.source_branch, &request.destination_branch]
+                        .iter()
+                        .all(|value| optional_revision(Some(value.as_str())))
+                    && request.expected_remote_oid.as_deref().is_none_or(sha)
+                    && request.expected_local_oid.as_deref().is_none_or(sha)
+            }
             Self::MessageInsights { message } => message
                 .as_ref()
                 .is_none_or(|value| value.len() <= crate::message_insights::MESSAGE_MAX_BYTES),
@@ -323,7 +333,6 @@ impl ReadOperation {
             | Self::ResolveRepositoryProviderLink { .. }
             | Self::RemoteShow { .. }
             | Self::ConfiguredFetchRefspecs { .. }
-            | Self::ConfiguredPullPolicy {}
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. }
@@ -759,6 +768,30 @@ impl ReadResult {
                         .collect::<std::collections::HashSet<_>>()
                         .len()
                         == page.refs.len()
+            }
+            (Self::RejectedPush(value), ReadOperation::RejectedPush { request, list_limit }) => {
+                sha(&value.local_oid)
+                    && (request.destination_branch == value.branch_name
+                        || request.destination_branch.strip_prefix(LOCAL_REF_PREFIX)
+                            == Some(value.branch_name.as_str()))
+                    && !value.remote_url.is_empty()
+                    && value.remote_oid.as_deref().is_none_or(sha)
+                    && match &value.comparison {
+                        shared_types::RemoteCommitLoss::Unknown => true,
+                        shared_types::RemoteCommitLoss::Known { commits, total, lost_total } => {
+                            value.remote_oid.is_some()
+                                && commits.len() == (*total).min(*list_limit)
+                                && *total <= git_engine::PUSH_LOSS_MAX_COMMITS
+                                && lost_total <= total
+                                && commits.iter().all(|commit| {
+                                    sha(&commit.oid)
+                                        && commit.subject.len() <= SUBJECT_BYTES
+                                        && commit.author.len() <= SUBJECT_BYTES
+                                })
+                                && commits.iter().filter(|commit| commit.would_be_lost).count()
+                                    <= *lost_total
+                        }
+                    }
             }
             (Self::ResolveHeadCommit(oid), ReadOperation::ResolveHeadCommit {}) => {
                 oid.as_deref().is_none_or(sha)

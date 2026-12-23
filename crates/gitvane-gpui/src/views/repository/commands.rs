@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::{FetchRequest, JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
@@ -18,7 +18,9 @@ use crate::jobs::{
     settle, track,
 };
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
-use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
+use crate::model::{
+    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, command_unavailable,
+};
 use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
 
@@ -159,7 +161,7 @@ impl RepositoryView {
         });
     }
 
-    fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
+    pub(super) fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {
         match &self.state {
             RepositoryState::Ready(data) => {
                 Some((data.remotes.clone(), data.current_branch().map(str::to_owned)))
@@ -286,7 +288,7 @@ impl RepositoryView {
         self.spawn_command_at(self.path.clone(), plans, save, cx);
     }
 
-    fn spawn_command_at(
+    pub(super) fn spawn_command_at(
         &mut self,
         path: PathBuf,
         plans: Vec<CommandPlan>,
@@ -298,12 +300,15 @@ impl RepositoryView {
         let scheduler_job = match plans
             .iter()
             .any(|plan| plan.kind == CommandKind::Pull)
-            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &self.path))
+            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &path))
             .transpose()
         {
             Ok(job) => job,
             Err(error) => {
                 self.commands.finish();
+                if let Some(pull_plan) = plans.iter().find(|plan| plan.kind == CommandKind::Pull) {
+                    self.finish_rejected_pull(pull_plan, &Err(error.clone()), true, false, cx);
+                }
                 self.report_command_error(CommandKind::Pull.failure(&error), &error, cx);
                 return;
             }
@@ -349,24 +354,40 @@ impl RepositoryView {
                     scheduler_job: scheduler_job.as_ref(),
                 };
                 let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
-                let stop = outcome.is_err() && plan.kind != CommandKind::Fetch;
+                let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
+                    || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
+                        PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased));
+                let remote_changed = matches!(&outcome, Ok(TransportResult::Pull(pull))
+                    if pull.refusal_reason == Some(shared_types::PullRefusalReason::RemoteChanged));
+                let outcome = outcome.and_then(|result| plan.report(result));
+                let stop = stop || (plan.kind == CommandKind::Pull && outcome.is_err());
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.finish_rejected_pull(&plan, &outcome, stop, remote_changed, cx)
+                    });
+                }
                 settled.push((plan, outcome, warning));
                 if stop {
                     break;
                 }
             }
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.finish_commands(settled, cx));
+                view.update(cx, |view, cx| view.finish_commands(&path, settled, cx));
             }
         })
         .detach();
     }
 
-    fn finish_commands(&mut self, settled: Vec<SettledCommand>, cx: &mut Context<Self>) {
+    fn finish_commands(
+        &mut self,
+        path: &Path,
+        settled: Vec<SettledCommand>,
+        cx: &mut Context<Self>,
+    ) {
         self.commands.finish();
         let mut reload = false;
         for (plan, outcome, credential_warning) in settled {
-            reload |= self.finish_command(&plan, outcome, credential_warning, cx);
+            reload |= self.finish_command(path, &plan, outcome, credential_warning, cx);
         }
         if reload {
             self.reload(cx);
@@ -376,8 +397,9 @@ impl RepositoryView {
 
     fn finish_command(
         &mut self,
+        path: &Path,
         plan: &CommandPlan,
-        outcome: Result<TransportResult>,
+        outcome: Result<CommandReport>,
         credential_warning: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -404,7 +426,7 @@ impl RepositoryView {
                 .or_default()
                 .succeed(epoch_seconds(SystemTime::now()));
         }
-        match outcome.and_then(|result| plan.report(result)) {
+        match outcome {
             Ok(report) => {
                 if plan.kind == CommandKind::Pull {
                     self.commands.record_pull_outcome(plan.branch(), &report);
@@ -415,6 +437,17 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
+                if plan.kind == CommandKind::Push
+                    && matches!(
+                        error,
+                        Error::PushNonFastForward { .. }
+                            | Error::PushOverwriteRefused { .. }
+                            | Error::Stack { reason: StackRejection::ExpectedTipMismatch { .. } }
+                    )
+                {
+                    self.explain_rejected_push(path.to_path_buf(), plan.clone(), cx);
+                    return false;
+                }
                 let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
                 self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 false
@@ -440,7 +473,7 @@ impl RepositoryView {
     }
 }
 
-type SettledCommand = (CommandPlan, Result<TransportResult>, Option<String>);
+type SettledCommand = (CommandPlan, Result<CommandReport>, Option<String>);
 
 struct TransportStep<'a> {
     runtime: &'a RepositoryRuntime,
@@ -462,9 +495,11 @@ impl TransportStep<'_> {
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
         let scheduler_job = self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull).cloned();
-        let settlement =
-            self.runtime.transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job);
-        let (outcome, warning) = match settlement.await {
+        let settlement = self
+            .runtime
+            .transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job)
+            .await;
+        let (outcome, warning) = match settlement {
             Ok(settlement) => (settlement.result, settlement.warning),
             Err(error) => (Err(error), None),
         };

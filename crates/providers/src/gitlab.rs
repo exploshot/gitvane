@@ -545,6 +545,17 @@ impl GitlabAdapter {
             .collect::<Result<Vec<_>>>()?;
         Ok(ForgeRepositoryListing { items, has_more })
     }
+    pub async fn branch_protected(
+        &self,
+        repository: &RepositoryIdentity,
+        branch: &str,
+    ) -> Result<bool> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["repository".to_owned(), "branches".to_owned(), branch.to_owned()]);
+        let value = self.client.get(&borrow_path(&path)).await?;
+        wire::flag(&value, "protected")
+    }
+
     pub async fn repository(&self, locator: &RepositoryLocator) -> Result<RepositorySummary> {
         parse_repository(
             &self.client.get(&["projects", &locator.full_path()]).await?,

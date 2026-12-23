@@ -36,8 +36,7 @@ pub const POLICY_FAST_FORWARD_ONLY_HINT: &str =
     "Refuse to pull unless the branch can fast-forward.";
 pub const POLICY_MERGE_HINT: &str = "Merge the upstream into your branch, creating a merge commit.";
 pub const PULL_HINT: &str = "Fetch and integrate the current branch's configured upstream.";
-pub const PUSH_HINT: &str =
-    "Push the current local branch to the same branch name on this remote. Force push is disabled.";
+pub const PUSH_HINT: &str = "Push the current local branch to the same branch name on this remote.";
 pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
@@ -152,3 +151,84 @@ pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
 pub const NO_BRANCHES: &str = "No branches";
+
+pub const REJECTED_PUSH_TITLE: &str = "Push needs your attention";
+pub const REJECTED_PUSH_LOADING: &str = "Comparing the remote branch…";
+pub const REJECTED_PUSH_UNKNOWN: &str = "The remote branch could not be compared.";
+pub const REJECTED_PUSH_OWN: &str =
+    "The remote commits are only older versions of your own commits. No commits would be lost.";
+pub const REJECTED_PUSH_PULL: &str = "Pull and push again";
+pub const REJECTED_PUSH_OVERWRITE: &str = "Overwrite the remote branch";
+
+pub fn rejected_push_count(remote: &str, branch: &str, total: usize, lost: usize) -> String {
+    format!(
+        "{remote}/{branch} has {} that you do not have. {} will be lost on the remote.",
+        super::plural(total, "commit", "commits"),
+        super::plural(lost, "commit", "commits")
+    )
+}
+
+pub fn rejected_push_commit(oid: &str, commit: &shared_types::RemoteOnlyCommit) -> String {
+    let author = &commit.author;
+    let subject = &commit.subject;
+    if commit.would_be_lost {
+        format!("{oid}  {subject} · {author} · would be lost")
+    } else {
+        format!("{oid}  {subject} · {author}")
+    }
+}
+
+pub const REJECTED_PUSH_PULL_OWN: &str = "This brings the older versions of your commits back.";
+
+pub fn rejected_push_deleted(remote: &str, branch: &str) -> String {
+    format!("{remote}/{branch} does not exist any more.")
+}
+
+pub fn rejected_push_protected(remote: &str, branch: &str) -> String {
+    format!("{remote} protects {branch}. Use a pull request instead.")
+}
+
+pub fn rejected_push_default_branch(remote: &str, branch: &str) -> String {
+    format!("{branch} is the default branch on {remote}. Use a pull request instead.")
+}
+
+pub const REJECTED_PUSH_DEFAULT_BRANCH_UNKNOWN: &str =
+    "GitVane could not tell whether this is the default branch, so overwrite is unavailable.";
+
+pub const REJECTED_PUSH_EXPAND_FIRST: &str =
+    "More commits would be lost than are listed below. Expand the list first.";
+
+pub const REJECTED_PUSH_PROTECTION_UNKNOWN: &str =
+    "GitVane could not check whether this branch is protected";
+pub const REJECTED_PUSH_NO_PROVIDER: &str = "No provider is available";
+pub const REJECTED_PUSH_NOT_LINKED: &str = "Signed out or no linked provider repository";
+pub const REJECTED_PUSH_NO_TARGET: &str =
+    "Pull is unavailable: the remote branch and commit could not be determined.";
+
+pub fn rejected_push_protection_unknown(reason: &str) -> String {
+    format!("{REJECTED_PUSH_PROTECTION_UNKNOWN}: {reason}")
+}
+
+pub fn rejected_push_more(count: usize) -> String {
+    super::plural(count, "more commit", "more commits")
+}
+
+pub const REJECTED_PUSH_UNSUPPORTED: &str =
+    "This provider does not support branch protection checks";
+
+pub const REJECTED_PUSH_MERGE: &str = "Merge";
+pub const REJECTED_PUSH_REBASE: &str = "Rebase";
+pub const REJECTED_PUSH_REMOTE_CHANGED: &str =
+    "The remote branch changed again. Review the updated commits before retrying.";
+pub const REJECTED_PUSH_FF_ONLY: &str =
+    "Git is configured with pull.ff=only. Diverged branches cannot be pulled with this policy.";
+
+pub fn rejected_push_policy(policy: &str) -> String {
+    format!("Git pull policy: {policy}")
+}
+
+pub fn rejected_push_limit(limit: usize) -> String {
+    format!(
+        "GitVane overwrites only when it can list every commit that would be lost. More than {limit} commits are too many; use Git on the command line."
+    )
+}

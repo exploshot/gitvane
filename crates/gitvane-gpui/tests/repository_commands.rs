@@ -1,4 +1,3 @@
-use gitvane_gpui::copy;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,

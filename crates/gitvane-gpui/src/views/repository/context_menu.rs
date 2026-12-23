@@ -16,7 +16,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::push_failure;
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::text_input;
+use crate::atoms::{name_input_field, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -843,7 +843,7 @@ impl RepositoryView {
             let label = label?;
             if !multiline {
                 return Some(
-                    self.search_field(CONTEXT_PROMPT_ID)
+                    self.search_field_with(CONTEXT_PROMPT_ID, name_input_field)
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                             if event.keystroke.key == KEY_ENTER {
                                 this.context_action(ContextAction::Submit, cx);

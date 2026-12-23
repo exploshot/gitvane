@@ -2508,7 +2508,6 @@ impl RepositoryView {
 
     fn leave_stash(&mut self) {
         self.selected = None;
-        self.confirming_stash = None;
         self.clear_selection();
     }
 
@@ -2516,6 +2515,7 @@ impl RepositoryView {
         self.supersede_reveal();
         self.context.close();
         self.shown_stash = None;
+        self.confirming_stash = None;
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail_mut().reset();

@@ -35,6 +35,10 @@ pub const AGENT_SETUP_GAP_HOST_CLI: &str =
 
 pub const AGENT_SETUP_STEP_DONE: &str = "Done";
 pub const AGENT_SETUP_STEP_TODO: &str = "To do";
+pub const AGENT_SETUP_STEP_CHECKING: &str = "Checking";
+pub const AGENT_SETUP_STEP_UNKNOWN: &str = "Not checked";
+pub const AGENT_SETUP_NOT_CHECKED: &str =
+    "This could not be checked. The message center shows the reason. Use Check again to retry.";
 
 pub const JOB_CHECKING_AGENT_SETUP: &str = "Checking agent setup";
 pub const AGENT_SETUP_LOAD_FAILED: &str = "The agent setup could not be checked";

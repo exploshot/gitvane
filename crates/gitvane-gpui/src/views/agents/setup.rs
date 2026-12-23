@@ -21,6 +21,11 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub(super) fn repository_choice_changed(&mut self, cx: &mut Context<Self>) {
+        self.setup.gaps.reset();
+        self.refresh_setup(cx);
+    }
+
     pub(super) fn sync_setup(&mut self, cx: &mut Context<Self>) {
         if self.setup.needs_check() {
             self.load_setup(cx);
@@ -61,7 +66,10 @@ impl AgentsView {
     fn setup_action(&mut self, action: AgentSetupAction, cx: &mut Context<Self>) {
         match action {
             AgentSetupAction::Close => self.setup.dismiss(),
-            AgentSetupAction::Recheck => self.load_setup(cx),
+            AgentSetupAction::Recheck if self.runs.repository_choice_loaded() => {
+                self.load_setup(cx);
+            }
+            AgentSetupAction::Recheck => self.reload_repository_choice(cx),
             AgentSetupAction::OpenSettings(page) => cx.emit(AgentSetupSettingsRequested(page)),
         }
         cx.notify();
@@ -75,7 +83,7 @@ impl AgentsView {
         self.setup.visible(no_runs).then(|| {
             agent_setup_guide(
                 &self.setup,
-                self.runs.repository_choice_loaded(),
+                self.runs.repository_choice_load(),
                 self.runs.repository_choice(),
                 &on_action,
             )

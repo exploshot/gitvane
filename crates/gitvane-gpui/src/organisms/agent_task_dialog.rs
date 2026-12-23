@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div, px};
+use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text,
@@ -183,18 +184,22 @@ fn task_body(
         }))
         .child(base_branch_select(draft, on_action))
         .child(account_select(draft, accounts, on_action))
+        .children(
+            [TaskField::Title, TaskField::Instructions]
+                .map(|field| task_field(draft, field, on_action)),
+        )
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
         .children(match draft.kind() {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
             TaskKind::Feature | TaskKind::Conflict => None,
         })
-        .children(
-            [TaskField::Title, TaskField::Instructions]
-                .map(|field| task_field(draft, field, on_action)),
-        )
         .child(muted_text(copy::AGENT_TASK_NOTE))
         .child(blocker_row(draft.blocker()));
-    div().flex_1().min_h_0().p_3().child(fields.scroll_y_fit(AGENT_TASK_DIALOG_BODY_ID))
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .p_3()
+        .child(fields.flex_1().min_h_0().scroll_y(AGENT_TASK_DIALOG_BODY_ID))
 }
 
 fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {

@@ -16,10 +16,18 @@ pub enum AgentSetupAction {
     OpenSettings(ManagedPage),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupStepState {
+    Checking,
+    Unknown,
+    Done,
+    Missing,
+}
+
 pub struct SetupStep {
     pub title: &'static str,
     pub detail: &'static str,
-    pub done: bool,
+    pub state: SetupStepState,
     pub pages: &'static [(ManagedPage, &'static str, &'static str)],
 }
 
@@ -72,26 +80,29 @@ impl AgentSetupModel {
         self.requested || (no_runs && !self.dismissed && self.incomplete())
     }
 
-    pub fn steps(
-        &self,
-        repository_choice: Option<RepositoryAgentChoice>,
-    ) -> Option<Vec<SetupStep>> {
-        let gaps = self.gaps.ready()?;
-        let missing = |gap| gaps.contains(&gap);
+    fn step_state(&self, needed: &[AgentSetupGap]) -> SetupStepState {
+        match self.gaps.ready() {
+            Some(gaps) if gaps.iter().any(|gap| needed.contains(gap)) => SetupStepState::Missing,
+            Some(_) => SetupStepState::Done,
+            None if self.gaps.failed() && !self.gaps.loading() => SetupStepState::Unknown,
+            None => SetupStepState::Checking,
+        }
+    }
+
+    pub fn steps(&self, repository_choice: Option<RepositoryAgentChoice>) -> Vec<SetupStep> {
         let provider = SetupStep {
             title: copy::AGENT_SETUP_STEP_PROVIDER,
             detail: copy::AGENT_SETUP_STEP_PROVIDER_DETAIL,
-            done: !missing(AgentSetupGap::ModelProvider),
+            state: self.step_state(&[AgentSetupGap::ModelProvider]),
             pages: PROVIDER_PAGES,
         };
-        Some(match repository_choice {
+        match repository_choice {
             Some(RepositoryAgentChoice::InMicroVm) => vec![
                 provider,
                 SetupStep {
                     title: copy::AGENT_SETUP_STEP_IMAGE,
                     detail: copy::AGENT_SETUP_IMAGE_DETAIL,
-                    done: !missing(AgentSetupGap::GuestImage)
-                        && !missing(AgentSetupGap::AgentLayer),
+                    state: self.step_state(&[AgentSetupGap::GuestImage, AgentSetupGap::AgentLayer]),
                     pages: IMAGE_PAGES,
                 },
             ],
@@ -100,13 +111,13 @@ impl AgentSetupModel {
                 SetupStep {
                     title: copy::AGENT_SETUP_STEP_HOST_CLI,
                     detail: copy::AGENT_SETUP_HOST_CLI_DETAIL,
-                    done: !missing(AgentSetupGap::HostCli),
+                    state: self.step_state(&[AgentSetupGap::HostCli]),
                     pages: &[],
                 },
             ],
             Some(RepositoryAgentChoice::NotAllowed) => Vec::new(),
             None => vec![provider],
-        })
+        }
     }
 
     pub fn missing_lines(&self) -> Vec<&'static str> {

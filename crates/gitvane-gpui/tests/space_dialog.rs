@@ -72,7 +72,7 @@ impl Mounted<'_> {
     }
 
     fn clipboard_text(&mut self) -> Option<String> {
-        self.cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        self.cx.read_from_clipboard().and_then(|item| item.text())
     }
 }
 
@@ -146,7 +146,7 @@ fn copying_the_hidden_code_marks_the_clipboard_and_clears_it_after_the_delay() {
     let code = mounted.dialog(|dialog| dialog.shown_code().expect("code").to_string());
     mounted.click(&format!("{SPACE_DIALOG_CODE_ID}-copy"));
     assert_eq!(mounted.clipboard_text(), code);
-    mounted.cx.advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
+    mounted.cx.executor().advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
     mounted.cx.run_until_parked();
     assert_eq!(mounted.clipboard_text(), None);
 }
@@ -158,8 +158,8 @@ fn a_later_copy_is_not_cleared_early_by_an_earlier_copys_timer() {
     let mut mounted = mount_with_own_code(&mut cx, &tokio);
     mounted.click(&format!("{SPACE_DIALOG_CODE_ID}-copy"));
     let other = "unrelated clipboard contents".to_owned();
-    mounted.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(other.clone())));
-    mounted.cx.advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
+    mounted.cx.write_to_clipboard(ClipboardItem::new_string(other.clone()));
+    mounted.cx.executor().advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
     mounted.cx.run_until_parked();
     assert_eq!(mounted.clipboard_text(), Some(other));
 }

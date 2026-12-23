@@ -1,3 +1,4 @@
+use crate::common::close_gui_owner_async as close_flow_store;
 #[cfg(unix)]
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use shared_types::flow::{FlowExecutionState, FlowPackage};
@@ -155,39 +156,6 @@ async fn remote_flow_rejects_mismatched_result_after_transport() {
         serde_json::from_slice(&output.stdout).expect("remote flow failure");
     assert_eq!(reply["code"], "repo");
     assert_eq!(reply["class"], "internal");
-}
-
-#[cfg(unix)]
-const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
-
-#[cfg(unix)]
-fn gui_owner_lock_is_free(directory: &std::path::Path) -> bool {
-    let lock_path =
-        store::sidecar_path(&store::durable_engine_path(directory), GUI_OWNER_LOCK_SUFFIX);
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .expect("GUI owner lock file");
-    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {
-            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock)
-                .expect("release GUI owner probe");
-            true
-        }
-        Err(rustix::io::Errno::WOULDBLOCK) => false,
-        Err(error) => panic!("GUI owner probe failed: {error}"),
-    }
-}
-
-async fn close_flow_store(sql: &store::SqlStore, directory: &std::path::Path) {
-    #[cfg(unix)]
-    assert!(!gui_owner_lock_is_free(directory));
-    sql.close().await.expect("close flow store");
-    #[cfg(unix)]
-    assert!(gui_owner_lock_is_free(directory));
-    #[cfg(not(unix))]
-    let _ = directory;
 }
 
 #[test]

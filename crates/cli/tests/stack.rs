@@ -52,8 +52,6 @@ const BIND_FORK_REPOSITORY_ID: u64 = 99;
 const LOCAL_CHAIN_BRANCHES: [&str; 3] = ["feature/z", "feature/a", "feature/m"];
 const UNRELATED_LOCAL_BRANCH: &str = "other";
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
-#[cfg(unix)]
-const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const REMOTE_CANDIDATE_REMOTE: &str = "origin";
 const REMOTE_CANDIDATE_HOST: &str = "github.com";
 const REMOTE_CANDIDATE_FULL_PATH: &str = "group/project";
@@ -64,16 +62,7 @@ const REMOTE_CANDIDATE_PR_B: i32 = 102;
 
 #[cfg(unix)]
 fn assert_no_gui_owner(data_dir: &Path) {
-    let lock_path =
-        store::sidecar_path(&store::durable_engine_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .expect("GUI owner lock file");
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-        .expect("zero GUI owners");
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).expect("release GUI owner probe");
+    assert!(common::gui_owner_lock_is_free(data_dir));
 }
 
 fn reopen_gui_owner(data_dir: &Path) -> store::SqlStore {
@@ -101,16 +90,7 @@ fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Va
         #[cfg(unix)]
         assert_no_gui_owner(data_dir);
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(arguments)
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
-        .output()
-        .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+    common::json_data(data_dir, repository, arguments)
 }
 
 fn human_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> String {
@@ -133,6 +113,16 @@ struct StackedFixture {
     trunk_branch: String,
     node_branch: String,
     payload: String,
+}
+
+impl StackedFixture {
+    fn json(&self, arguments: &[&str]) -> (i32, Value) {
+        json_data(self.data_dir.path(), &self.fixture.path, arguments)
+    }
+
+    fn human(&self, arguments: &[&str]) -> String {
+        human_data(self.data_dir.path(), &self.fixture.path, arguments)
+    }
 }
 
 fn advance_trunk(fixture: &common::Fixture, trunk_branch: &str) -> git2::Oid {
@@ -388,8 +378,7 @@ fn discovery_keeps_a_descendant_under_its_amended_parent() {
 #[test]
 fn create_then_list_returns_exactly_one_stack() {
     let stacked = stacked_fixture();
-    let (exit, reply) =
-        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    let (exit, reply) = stacked.json(&["stack", "list"]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.list", "list");
     let stacks = reply["result"]["data"]["stacks"].as_array().unwrap();
@@ -406,27 +395,25 @@ fn stack_update_preserves_a_concurrently_renamed_title_in_cli_views() {
     const STALE_DISPLAY_NAME: &str = "Stale title";
 
     let stacked = stacked_fixture();
-    let (exit, renamed) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "rename", stacked.stack_id.as_str(), "--name", DISPLAY_NAME],
-    );
+    let (exit, renamed) =
+        stacked.json(&["stack", "rename", stacked.stack_id.as_str(), "--name", DISPLAY_NAME]);
     assert_eq!(exit, 0, "{renamed}");
     assert_success(&renamed, "stack.rename", "rename");
     let mut payload: Value = serde_json::from_str(&stacked.payload).expect("stack payload");
     payload["displayName"] = Value::String(STALE_DISPLAY_NAME.to_string());
     let payload = serde_json::to_string(&payload).expect("named stack payload");
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "update", stacked.stack_id.as_str(), "--payload", payload.as_str()],
-    );
+    let (exit, reply) = stacked.json(&[
+        "stack",
+        "update",
+        stacked.stack_id.as_str(),
+        "--payload",
+        payload.as_str(),
+    ]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.update", "update");
     assert_eq!(reply["result"]["data"]["displayName"], DISPLAY_NAME);
 
-    let (exit, reply) =
-        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    let (exit, reply) = stacked.json(&["stack", "list"]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.list", "list");
     let rows = reply["result"]["data"]["stacks"].as_array().expect("stack rows");
@@ -444,20 +431,12 @@ fn show_keeps_the_stored_tip_and_marks_a_deleted_branch_ref_missing() {
     let node_ref = format!("refs/heads/{}", stacked.node_branch);
     let stored_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     stacked.fixture.repo.find_reference(&node_ref).unwrap().delete().unwrap();
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "show", stacked.stack_id.as_str()],
-    );
+    let (exit, reply) = stacked.json(&["stack", "show", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{reply}");
     let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1, "expected one stack node: {reply}");
     assert_eq!(nodes[0]["tipOid"], stored_tip.to_string());
-    let text = human_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "show", stacked.stack_id.as_str()],
-    );
+    let text = stacked.human(&["stack", "show", stacked.stack_id.as_str()]);
     assert!(
         text.contains(&format!(
             "live ref is missing: {} (stored {stored_tip})",
@@ -474,11 +453,7 @@ fn sync_adopts_fast_forwarded_stack_branch_tips() {
     let original_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     let new_tip =
         commit_on_branch(&stacked.fixture, &stacked.node_branch, original_tip, "advance feature");
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "sync", stacked.stack_id.as_str()],
-    );
+    let (exit, reply) = stacked.json(&["stack", "sync", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.sync", "sync");
     let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
@@ -489,21 +464,19 @@ fn sync_adopts_fast_forwarded_stack_branch_tips() {
 #[tokio::test]
 async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
     let stacked = stacked_fixture();
-    let (exit, show_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "show", stacked.stack_id.as_str()],
-    );
+    let (exit, show_reply) = stacked.json(&["stack", "show", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{show_reply}");
     let stale: Stack = serde_json::from_value(show_reply["result"]["data"].clone()).unwrap();
     let mut updated_payload: Value = serde_json::from_str(&stacked.payload).unwrap();
     updated_payload["frozenBranches"] = serde_json::json!([stacked.node_branch.clone()]);
     let updated_payload = updated_payload.to_string();
-    let (exit, update_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "update", stacked.stack_id.as_str(), "--payload", &updated_payload],
-    );
+    let (exit, update_reply) = stacked.json(&[
+        "stack",
+        "update",
+        stacked.stack_id.as_str(),
+        "--payload",
+        &updated_payload,
+    ]);
     assert_eq!(exit, 0, "{update_reply}");
     assert_success(&update_reply, "stack.update", "update");
     assert_eq!(
@@ -530,19 +503,11 @@ async fn sync_refuses_a_stack_changed_after_its_snapshot_was_loaded() {
         ),
         "unexpected sync refusal: {error:?}"
     );
-    let (exit, persisted) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "show", stacked.stack_id.as_str()],
-    );
+    let (exit, persisted) = stacked.json(&["stack", "show", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{persisted}");
     let nodes = persisted["result"]["data"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 1, "expected one stored node: {persisted}");
-    let text = human_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "show", stacked.stack_id.as_str()],
-    );
+    let text = stacked.human(&["stack", "show", stacked.stack_id.as_str()]);
     assert!(text.contains(&format!("{} (stored {original_tip})", stacked.node_branch)), "{text}");
     let frozen = persisted["result"]["data"]["frozenBranches"].as_array().unwrap();
     assert_eq!(frozen.len(), 1, "expected one retained frozen branch: {persisted}");
@@ -558,11 +523,7 @@ fn sync_refuses_a_rewritten_stack_branch_tip() {
         stacked.fixture.head,
         "rewrite feature",
     );
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "sync", stacked.stack_id.as_str()],
-    );
+    let (exit, reply) = stacked.json(&["stack", "sync", stacked.stack_id.as_str()]);
     assert_eq!(exit, 4, "{reply}");
     assert_failure(&reply, "stack", "refused");
     assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
@@ -639,16 +600,11 @@ fn adopting_a_rewritten_parent_and_child_recomputes_forks_so_restack_succeeds() 
 #[test]
 fn delete_removes_the_stack_from_subsequent_listings() {
     let stacked = stacked_fixture();
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "delete", stacked.stack_id.as_str()],
-    );
+    let (exit, reply) = stacked.json(&["stack", "delete", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.delete", "delete");
 
-    let (exit, list_reply) =
-        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    let (exit, list_reply) = stacked.json(&["stack", "list"]);
     assert_eq!(exit, 0, "{list_reply}");
     let stacks = list_reply["result"]["data"]["stacks"].as_array().unwrap();
     assert_eq!(stacks.len(), 0, "expected 0 stacks after delete, found {}", stacks.len());
@@ -661,11 +617,7 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     let original_node_tip = stacked.fixture.repo.refname_to_id(&node_ref).unwrap();
     let new_trunk_tip = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
 
-    let (exit, preview_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "preview", stacked.stack_id.as_str()],
-    );
+    let (exit, preview_reply) = stacked.json(&["stack", "preview", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{preview_reply}");
     assert_success(&preview_reply, "stack.preview", "preview");
     let after_edges = preview_reply["result"]["data"]["afterEdges"].as_array().unwrap();
@@ -673,11 +625,7 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     assert_eq!(after_edges[0]["parentBranch"], stacked.trunk_branch);
     assert_eq!(after_edges[0]["childBranch"], stacked.node_branch);
 
-    let (exit, restack_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restack", stacked.stack_id.as_str()],
-    );
+    let (exit, restack_reply) = stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{restack_reply}");
     assert_success(&restack_reply, "stack.restack", "restack");
 
@@ -686,11 +634,8 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     assert_eq!(node_commit.parent_count(), 1, "restacked node should keep exactly one parent");
     assert_eq!(node_commit.parent_id(0).unwrap(), new_trunk_tip);
 
-    let (exit, points_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restore-points", stacked.stack_id.as_str()],
-    );
+    let (exit, points_reply) =
+        stacked.json(&["stack", "restore-points", stacked.stack_id.as_str()]);
     assert_eq!(exit, 0, "{points_reply}");
     assert_success(&points_reply, "stack.restore-points", "restorePoints");
     let points = points_reply["result"]["data"].as_array().unwrap();
@@ -701,18 +646,12 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     let operation_id = restack_reply["result"]["data"]["id"].as_str().unwrap();
     assert_eq!(points[0]["operationId"], operation_id);
     assert_eq!(points[0]["status"]["kind"], "restorable");
-    let (restore_preview_exit, restore_preview_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restore-backup", operation_id],
-    );
+    let (restore_preview_exit, restore_preview_reply) =
+        stacked.json(&["stack", "restore-backup", operation_id]);
     assert_eq!(restore_preview_exit, 0, "{restore_preview_reply}");
     let token = restore_preview_reply["result"]["data"]["confirmationToken"].as_str().unwrap();
-    let (restore_exit, restore_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restore-backup", operation_id, "--confirm", token],
-    );
+    let (restore_exit, restore_reply) =
+        stacked.json(&["stack", "restore-backup", operation_id, "--confirm", token]);
     assert_eq!(restore_exit, 0, "{restore_reply}");
     assert_success(&restore_reply, "stack.restore-backup", "restoreBackup");
     assert_eq!(stacked.fixture.repo.refname_to_id(&node_ref).unwrap(), original_node_tip);
@@ -723,11 +662,8 @@ async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
     let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
     let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
     advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    let (restack_exit, restack_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restack", stacked.stack_id.as_str()],
-    );
+    let (restack_exit, restack_reply) =
+        stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
     assert_eq!(restack_exit, 5, "{restack_reply}");
     let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
@@ -739,11 +675,7 @@ async fn abort_from_a_real_conflict_pause_preserves_the_original_branch() {
     .await
     .unwrap();
     assert_eq!(operations.len(), 1);
-    let (abort_exit, abort_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "abort", operations[0].id.as_str()],
-    );
+    let (abort_exit, abort_reply) = stacked.json(&["stack", "abort", operations[0].id.as_str()]);
     assert_eq!(abort_exit, 0, "{abort_reply}");
     assert_success(&abort_reply, "stack.abort", "abort");
     assert_eq!(abort_reply["result"]["data"]["state"]["kind"], "aborted");
@@ -755,11 +687,8 @@ async fn skip_from_a_real_conflict_pause_keeps_the_skipped_branch() {
     let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
     let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
     advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    let (restack_exit, restack_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restack", stacked.stack_id.as_str()],
-    );
+    let (restack_exit, restack_reply) =
+        stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
     assert_eq!(restack_exit, 5, "{restack_reply}");
     let store = reopen_gui_owner(stacked.data_dir.path());
     let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
@@ -771,11 +700,8 @@ async fn skip_from_a_real_conflict_pause_keeps_the_skipped_branch() {
     .await
     .unwrap();
     assert_eq!(operations.len(), 1);
-    let (skip_exit, skip_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "skip", operations[0].id.as_str(), stacked.node_branch.as_str()],
-    );
+    let (skip_exit, skip_reply) =
+        stacked.json(&["stack", "skip", operations[0].id.as_str(), stacked.node_branch.as_str()]);
     assert_eq!(skip_exit, 0, "{skip_reply}");
     assert_success(&skip_reply, "stack.skip", "skip");
     assert_eq!(skip_reply["result"]["data"]["state"]["kind"], "completed");
@@ -787,11 +713,8 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
     let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
     let new_trunk_tip = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
-    let (restack_exit, restack_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "restack", stacked.stack_id.as_str()],
-    );
+    let (restack_exit, restack_reply) =
+        stacked.json(&["stack", "restack", stacked.stack_id.as_str()]);
     assert_eq!(restack_exit, 5, "{restack_reply}");
     assert_failure(&restack_reply, "stack_restack_conflict", "conflict");
 
@@ -817,11 +740,12 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     index.write().unwrap();
     assert!(!index.has_conflicts());
 
-    let (continue_exit, continue_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "continue", operations[0].id.as_str(), stacked.node_branch.as_str()],
-    );
+    let (continue_exit, continue_reply) = stacked.json(&[
+        "stack",
+        "continue",
+        operations[0].id.as_str(),
+        stacked.node_branch.as_str(),
+    ]);
     assert_eq!(continue_exit, 0, "{continue_reply}");
     assert_success(&continue_reply, "stack.continue", "continue");
     assert_eq!(continue_reply["result"]["data"]["state"]["kind"], "completed");
@@ -831,11 +755,7 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     let resolved_commit = stacked.fixture.repo.find_commit(actual_tip).unwrap();
     assert_eq!(resolved_commit.parent_id(0).unwrap(), new_trunk_tip);
 
-    let (show_exit, show_reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "show", stacked.stack_id.as_str()],
-    );
+    let (show_exit, show_reply) = stacked.json(&["stack", "show", stacked.stack_id.as_str()]);
     assert_eq!(show_exit, 0, "{show_reply}");
     assert_success(&show_reply, "stack.show", "show");
     let shown_nodes = show_reply["result"]["data"]["nodes"].as_array().unwrap();
@@ -845,8 +765,7 @@ async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref()
     assert_eq!(shown_edges.len(), 1, "expected one stack edge: {shown_edges:?}");
     assert_eq!(shown_edges[0]["forkOid"], new_trunk_tip.to_string());
 
-    let (list_exit, list_reply) =
-        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    let (list_exit, list_reply) = stacked.json(&["stack", "list"]);
     assert_eq!(list_exit, 0, "{list_reply}");
     assert_success(&list_reply, "stack.list", "list");
     let listed_stacks = list_reply["result"]["data"]["stacks"].as_array().unwrap();
@@ -874,11 +793,8 @@ fn land_refuses_a_confirmation_token_for_another_stack() {
         )
         .unwrap(),
     );
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "land", stacked.stack_id.as_str(), "--confirm", &token],
-    );
+    let (exit, reply) =
+        stacked.json(&["stack", "land", stacked.stack_id.as_str(), "--confirm", &token]);
     assert_ne!(exit, 0, "{reply}");
     assert_failure(&reply, "validation", "invalid_input");
 }
@@ -926,23 +842,18 @@ fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
     for arguments in &mutations {
         let mut full = vec![STACK_SUBCOMMAND];
         full.extend(arguments.iter().copied());
-        let (exit, reply) = json_data(stacked.data_dir.path(), &stacked.fixture.path, &full);
+        let (exit, reply) = stacked.json(&full);
         assert_eq!(exit, BUSY_EXIT, "{arguments:?}: {reply}");
         assert_failure(&reply, "worktree_occupied_by_agent", "busy");
         refused += 1;
     }
     assert_eq!(refused, mutations.len());
-    let (exit, listed) =
-        json_data(stacked.data_dir.path(), &stacked.fixture.path, &[STACK_SUBCOMMAND, "list"]);
+    let (exit, listed) = stacked.json(&[STACK_SUBCOMMAND, "list"]);
     assert_eq!(exit, 0, "{listed}");
     assert_eq!(listed["result"]["data"]["stacks"].as_array().unwrap().len(), 1);
     assert_success(&close_and_wait(held), "lease.release", "lease");
 
-    let (exit, deleted) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &[STACK_SUBCOMMAND, "delete", stack_id],
-    );
+    let (exit, deleted) = stacked.json(&[STACK_SUBCOMMAND, "delete", stack_id]);
     assert_eq!(exit, 0, "{deleted}");
     assert_success(&deleted, "stack.delete", "delete");
 }
@@ -1062,11 +973,8 @@ fn submit_preview_plans_push_and_pull_request_for_each_tree_level() {
 #[test]
 fn submit_refuses_invalid_confirmation_token_before_provider_access() {
     let stacked = stacked_fixture();
-    let (exit, reply) = json_data(
-        stacked.data_dir.path(),
-        &stacked.fixture.path,
-        &["stack", "submit", &stacked.stack_id, "--confirm", "invalid-token"],
-    );
+    let (exit, reply) =
+        stacked.json(&["stack", "submit", &stacked.stack_id, "--confirm", "invalid-token"]);
     assert_eq!(exit, 2, "{reply}");
     assert_failure(&reply, "validation", "invalid_input");
 }

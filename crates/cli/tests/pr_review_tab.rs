@@ -11,9 +11,6 @@ use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::transport::origin::InstanceOrigin;
 use serde_json::json;
 use shared_errors::ErrorClass;
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
 use std::path::Path;
 use std::process::Command;
 use workspace_runtime::repository_scope::repository_identity_from_directory;
@@ -47,22 +44,7 @@ fn identity() -> ConnectedAccountIdentity {
 }
 
 fn persist_profile(sql: &store::SqlStore) {
-    let profile = ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: ACCOUNT_ID.to_owned(),
-            login: ACCOUNT_ID.to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    };
+    let profile = crate::common::github_profile(CONNECTION_ID, ACCOUNT_ID, ACCOUNT_ID);
     store::put_provider_profile(sql, &profile).expect("persisted provider profile");
 }
 

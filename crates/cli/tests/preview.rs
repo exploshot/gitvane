@@ -57,20 +57,7 @@ fn proposal() -> PreviewProposal {
 }
 
 fn run(data: &Path, repository: &Path, args: &[&str]) -> (i32, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .arg("preview")
-        .args(args)
-        .output()
-        .expect("gv preview");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    (
-        output.status.code().expect("exit code"),
-        serde_json::from_slice(&output.stdout).expect("JSON"),
-    )
+    common::json_data(data, repository, &[&["preview"], args].concat())
 }
 
 fn encoded(value: &impl serde::Serialize) -> String {

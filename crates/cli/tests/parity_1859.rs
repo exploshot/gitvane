@@ -1,15 +1,7 @@
-use std::process::Command;
-
 use serde_json::{Value, json};
 
 fn run(data: &std::path::Path, arguments: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data)
-        .args(arguments)
-        .arg("--json")
-        .output()
-        .expect("gv process");
-    serde_json::from_slice(&output.stdout).expect("JSON response")
+    crate::common::json_command(data, arguments).1
 }
 
 #[test]

@@ -472,12 +472,7 @@ fn command(repo: &Path, data: &Path, args: &[&str], json_output: bool) -> Output
 }
 
 fn json_command(repo: &Path, data: &Path, args: &[&str]) -> (i32, Value) {
-    let output = command(repo, data, args, true);
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    (
-        output.status.code().expect("exit status"),
-        serde_json::from_slice(&output.stdout).expect("JSON response"),
-    )
+    common::json_data(data, repo, args)
 }
 
 fn settle_child(repo: &Path, data: &Path, request: &str) -> Child {

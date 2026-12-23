@@ -1,10 +1,10 @@
 use super::common;
+use super::common::json_data as invoke;
 use super::common::{assert_failure, assert_success};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use shared_types::NewDroppedEntityChange;
 use std::path::Path;
-use std::process::Command;
 
 const STACK_ID: &str = "recovery-stack";
 const FEATURE_BRANCH: &str = "feature";
@@ -13,19 +13,6 @@ const DROPPED_OPERATION: &str = "dropped-operation";
 const DROP_RECORDED_AT: i64 = 1_000;
 const IMPORT_PR_NUMBER: u64 = 7;
 const MERGED_TRUNK_REFLOG: &str = "fixture merged feature into trunk";
-
-fn invoke(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(arguments)
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir)
-        .output()
-        .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
-}
 
 struct StackFixture {
     repository: common::Fixture,

@@ -648,6 +648,8 @@ pub enum Command {
         paths: Vec<String>,
         #[arg(long, help = stage::RESTORE_CONFIRM_HELP)]
         yes: bool,
+        #[arg(long, help = stage::RESTORE_WITHOUT_BACKUP_HELP)]
+        confirm_without_backup: bool,
     },
     #[command(about = COMMIT_ABOUT)]
     Commit {
@@ -1240,7 +1242,9 @@ async fn dispatch(
             Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }
         Command::Unstage { args, exact } => Box::pin(stage::unstage(args, exact, target)).await,
-        Command::Restore { paths, yes } => Box::pin(stage::restore(paths, yes, target)).await,
+        Command::Restore { paths, yes, confirm_without_backup } => {
+            Box::pin(stage::restore(paths, yes, confirm_without_backup, target)).await
+        }
         Command::Commit { args } => Box::pin(commit::run(args, target)).await,
         Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
         Command::Revert { args } => Box::pin(reset::revert(args, target)).await,

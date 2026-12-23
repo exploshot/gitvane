@@ -1133,9 +1133,13 @@ fn effect_on_mainline(
         (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
             ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
-        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => {
-            plan(command, MutationOperation::RestorePaths { paths: vec![path.clone()] })?
-        }
+        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => plan(
+            command,
+            MutationOperation::RestorePaths {
+                paths: vec![path.clone()],
+                confirm_without_backup: false,
+            },
+        )?,
         (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
             ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group }
         }
@@ -1295,6 +1299,7 @@ fn effect_on_mainline(
                         target_expression: None,
                         mode,
                         expected_oid: None,
+                        confirm_without_backup: false,
                     },
                 },
             )?

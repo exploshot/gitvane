@@ -217,6 +217,7 @@ define_error_codes! {
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::PasswordManager { .. } => "password_manager", Refused,
     Error::Discard { reason: DiscardRejection::EntryNotFound { .. } } => "discard_not_found", NotFound,
+    Error::Discard { reason: DiscardRejection::SaveRequired { .. } } => "discard_save_required", Refused,
     Error::Discard { .. } => "discard", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,

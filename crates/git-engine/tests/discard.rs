@@ -11,7 +11,8 @@ use git_engine::history_purge::{finalize_history_purge, purge_history};
 use git2::{FileMode, Repository, WorktreeAddOptions};
 use shared_errors::{DiscardRejection, Error};
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
-use shared_types::{DiscardRestoreStatus, ResetMode, ResetRequest};
+use shared_types::{DiscardNotSavedReason, DiscardRestoreStatus, ResetMode, ResetRequest};
+use std::os::unix::fs::PermissionsExt;
 
 const STAGED_FILE: &str = "staged-addition.txt";
 const STAGED_CONTENT: &str = "new staged content\n";
@@ -58,6 +59,31 @@ fn craft_aged_discard_entry(repo: &Repository, age_seconds: i64) -> String {
     let worktree = repo.path().to_str().unwrap().to_string();
     let empty = empty_tree(repo);
     craft_discard_entry(repo, empty, empty, &worktree, unix_now() - age_seconds)
+}
+
+fn craft_before_only_entry(
+    repo: &Repository,
+    before: git2::Oid,
+    worktree: &str,
+    created_at: i64,
+) -> String {
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert("before", before, i32::from(FileMode::Tree)).unwrap();
+    let tree_oid = builder.write().unwrap();
+    let tree = repo.find_tree(tree_oid).unwrap();
+    let signature = git2::Signature::now("gitvane", "gitvane@localhost").unwrap();
+    let message = format!(
+        "{{\"version\":1,\"operation\":\"paths\",\"createdAt\":{created_at},\"worktree\":{worktree:?},\"unsavedPaths\":[]}}"
+    );
+    let commit_oid = repo.commit(None, &signature, &signature, &message, &tree, &[]).unwrap();
+    repo.reference(
+        &format!("{DISCARD_REF_PREFIX}{commit_oid}"),
+        commit_oid,
+        false,
+        "discard entry",
+    )
+    .unwrap();
+    commit_oid.to_string()
 }
 
 #[test]
@@ -217,6 +243,7 @@ fn reset_hard_discard_can_be_restored_from_the_ledger() {
             target_expression: None,
             mode: ResetMode::Hard,
             expected_oid: None,
+            confirm_without_backup: false,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -466,6 +493,7 @@ fn reset_hard_discard_restores_staged_and_unstaged_changes_to_one_file() {
             target_expression: None,
             mode: ResetMode::Hard,
             expected_oid: None,
+            confirm_without_backup: false,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -518,6 +546,7 @@ fn reset_hard_discard_saves_an_untracked_file_that_collides_with_the_target() {
             target_expression: None,
             mode: ResetMode::Hard,
             expected_oid: None,
+            confirm_without_backup: false,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -713,6 +742,7 @@ fn restore_discard_leaves_a_directory_standing_at_a_not_restored_path_untouched(
             target_expression: None,
             mode: ResetMode::Hard,
             expected_oid: None,
+            confirm_without_backup: false,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -832,6 +862,7 @@ fn reset_hard_discard_saves_a_staged_file_edited_again_unstaged() {
             target_expression: None,
             mode: ResetMode::Hard,
             expected_oid: None,
+            confirm_without_backup: false,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -846,5 +877,182 @@ fn reset_hard_discard_saves_a_staged_file_edited_again_unstaged() {
         std::fs::read_to_string(workdir.join(NEW_FILE)).unwrap(),
         EDITED_CONTENT,
         "the unstaged edit on top of a staged new file must survive a reset --hard"
+    );
+}
+
+#[test]
+fn discard_refuses_to_run_when_the_backup_cannot_be_written() {
+    let scratch = common::init_repo("discard-save-write-refused");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    test_support::write_and_stage(repo, TRACKED_FILE, INITIAL_CONTENT);
+    test_support::commit_all(repo, "seed", None);
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let refs_dir = repo.path().join("refs");
+    let original_mode = std::fs::metadata(&refs_dir).unwrap().permissions();
+    std::fs::set_permissions(&refs_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let result = git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()]);
+    std::fs::set_permissions(&refs_dir, original_mode).unwrap();
+
+    let error = result.unwrap_err();
+    assert!(matches!(error, Error::Discard { reason: DiscardRejection::SaveRequired { .. } }));
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(),
+        DIRTY_CONTENT,
+        "the discard must not run when the backup ref cannot be written"
+    );
+}
+
+#[test]
+fn restore_paths_skips_one_unsavable_name_without_losing_the_rest() {
+    let scratch = common::init_repo("discard-one-bad-name");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    let bad_name = String::from_utf8(b"bad\tname.txt".to_vec()).unwrap();
+    const NORMAL: &str = "normal.txt";
+    const INITIAL: &str = "initial\n";
+    const EDITED_NORMAL: &str = "edited normal\n";
+    const EDITED_BAD: &str = "edited bad\n";
+    test_support::write_and_stage(repo, NORMAL, INITIAL);
+    test_support::write_and_stage(repo, &bad_name, INITIAL);
+    test_support::commit_all(repo, "seed", None);
+    write_file(&workdir, NORMAL, EDITED_NORMAL);
+    write_file(&workdir, &bad_name, EDITED_BAD);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let outcome = git_engine::restore_paths(&repo_path, &[".".to_string()]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(NORMAL)).unwrap(),
+        INITIAL,
+        "the good path must still be restored"
+    );
+    assert_eq!(outcome.discard.unsaved_paths, vec![bad_name.clone()]);
+    assert!(
+        outcome.discard.discard_id.is_some(),
+        "the normal file's backup must not be lost because the other file's name could not be saved"
+    );
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].paths, vec![NORMAL.to_string()]);
+
+    let restored = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(restored.status, DiscardRestoreStatus::Applied);
+    assert_eq!(std::fs::read_to_string(workdir.join(NORMAL)).unwrap(), EDITED_NORMAL);
+    assert_eq!(restored.not_restored_paths, vec![bad_name]);
+}
+
+#[test]
+fn restore_paths_refuses_when_before_content_exceeds_the_repository_budget() {
+    let scratch = common::init_repo("discard-too-large-total");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    const FILE_COUNT: usize = 11;
+    let file_bytes = git_engine::DISCARD_MAX_FILE_BYTES - (1024 * 1024);
+    let mut names = Vec::new();
+    for index in 0..FILE_COUNT {
+        let name = format!("big-{index}.bin");
+        write_file(&workdir, &name, b"seed\n");
+        test_support::stage(repo, &name);
+        names.push(name);
+    }
+    test_support::commit_all(repo, "seed big files", None);
+    for (index, name) in names.iter().enumerate() {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = std::fs::OpenOptions::new().write(true).open(workdir.join(name)).unwrap();
+        file.set_len(file_bytes).unwrap();
+        file.seek(SeekFrom::Start(file_bytes - 1)).unwrap();
+        file.write_all(&[index as u8 + 1]).unwrap();
+    }
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let error = git_engine::restore_paths(&repo_path, &names).unwrap_err();
+    assert!(matches!(error, Error::Discard { reason: DiscardRejection::SaveRequired { .. } }));
+    for name in &names {
+        assert_eq!(
+            std::fs::metadata(workdir.join(name)).unwrap().len(),
+            file_bytes,
+            "the restore must not run while the backup cannot be saved"
+        );
+    }
+
+    let outcome = git_engine::restore_paths_confirmed(&repo_path, &names, true).unwrap();
+    assert_eq!(outcome.discard.not_saved, Some(DiscardNotSavedReason::TooLarge));
+    for name in &names {
+        assert_eq!(
+            std::fs::read_to_string(workdir.join(name)).unwrap(),
+            "seed\n",
+            "with explicit confirmation the restore proceeds without a backup"
+        );
+    }
+}
+
+#[test]
+fn discard_hunk_ref_exists_before_a_failing_action_leaves_a_backup() {
+    let scratch = common::init_repo("discard-hunk-ref-before-action");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    const NESTED: &str = "locked/two-hunks.txt";
+    const BASE: &str =
+        "alpha\nctx1\nctx2\nctx3\nctx4\nctx5\nctx6\nctx7\nctx8\nctx9\nctx10\nfoxtrot\n";
+    const EDITED: &str =
+        "ALPHA\nctx1\nctx2\nctx3\nctx4\nctx5\nctx6\nctx7\nctx8\nctx9\nctx10\nFOXTROT\n";
+    test_support::write_and_stage(repo, NESTED, BASE);
+    test_support::commit_all(repo, "seed", None);
+    write_file(&workdir, NESTED, EDITED);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let diff =
+        git_engine::get_diff_file(&repo_path, &shared_types::DiffTarget::WorkdirToIndex, NESTED)
+            .unwrap();
+    assert_eq!(diff.hunks.len(), 2, "the fixture must produce exactly two separate hunks");
+    let selection = diff.hunks[0].selection.clone().unwrap();
+
+    let locked_dir = workdir.join("locked");
+    let original_mode = std::fs::metadata(&locked_dir).unwrap().permissions();
+    std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let result = git_engine::discard_hunk(&repo_path, &selection);
+    std::fs::set_permissions(&locked_dir, original_mode).unwrap();
+
+    assert!(
+        result.is_err(),
+        "writing the discarded hunk back must fail against a locked directory"
+    );
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "the before-only backup must already be on disk although the action itself failed"
+    );
+    assert_eq!(listing.entries[0].paths, vec![NESTED.to_string()]);
+}
+
+#[test]
+fn restore_discard_with_missing_after_reports_a_conflict_instead_of_guessing() {
+    let scratch = common::init_repo("discard-missing-after");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    test_support::write_and_stage(repo, TRACKED_FILE, INITIAL_CONTENT);
+    test_support::commit_all(repo, "seed", None);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let mut builder = repo.treebuilder(None).unwrap();
+    let before_blob = repo.blob(DIRTY_CONTENT.as_bytes()).unwrap();
+    builder.insert(TRACKED_FILE, before_blob, i32::from(FileMode::Blob)).unwrap();
+    let before_tree = builder.write().unwrap();
+    let worktree = repo.path().to_str().unwrap().to_string();
+    let id = craft_before_only_entry(repo, before_tree, &worktree, unix_now());
+    write_file(&workdir, TRACKED_FILE, INITIAL_CONTENT);
+
+    let outcome = git_engine::restore_discard(&repo_path, &id).unwrap();
+    assert_eq!(outcome.status, DiscardRestoreStatus::Conflicted);
+    assert_eq!(outcome.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(),
+        INITIAL_CONTENT,
+        "a missing 'after' must never let restore guess and overwrite what is actually there"
     );
 }

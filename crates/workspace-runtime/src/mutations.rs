@@ -77,9 +77,13 @@ pub enum MutationOperation {
     },
     DiscardHunk {
         selection: HunkSelection,
+        #[serde(default)]
+        confirm_without_backup: bool,
     },
     RestorePaths {
         paths: Vec<String>,
+        #[serde(default)]
+        confirm_without_backup: bool,
     },
     RestoreDiscard {
         id: String,
@@ -1114,8 +1118,9 @@ fn dispatch_mutation(
             crate::dependency_reads::apply_bump(path, &plan)
                 .map(MutationResult::WriteDependencyBump)
         }
-        MutationOperation::RestorePaths { paths } => {
-            git_engine::restore_paths(path, &paths).map(MutationResult::RestorePaths)
+        MutationOperation::RestorePaths { paths, confirm_without_backup } => {
+            git_engine::restore_paths_confirmed(path, &paths, confirm_without_backup)
+                .map(MutationResult::RestorePaths)
         }
         MutationOperation::RestoreDiscard { id } => {
             git_engine::restore_discard(path, &id).map(MutationResult::RestoreDiscard)
@@ -1123,8 +1128,9 @@ fn dispatch_mutation(
         MutationOperation::DeleteDiscard { id } => {
             git_engine::delete_discard(path, &id, environment).map(MutationResult::DeleteDiscard)
         }
-        MutationOperation::DiscardHunk { selection } => {
-            git_engine::discard_hunk(path, &selection).map(MutationResult::DiscardHunk)
+        MutationOperation::DiscardHunk { selection, confirm_without_backup } => {
+            git_engine::discard_hunk_confirmed(path, &selection, confirm_without_backup)
+                .map(MutationResult::DiscardHunk)
         }
         MutationOperation::ApplyPatch { request } => {
             git_engine::apply_patch(path, request).map(MutationResult::ApplyPatch)

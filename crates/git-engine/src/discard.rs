@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ use crate::validation::{
 pub const DISCARD_REF_PREFIX: &str = "refs/ngg/discard/";
 pub const DISCARD_MAX_REPO_BYTES: u64 = 500 * 1024 * 1024;
 pub const DISCARD_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-pub(crate) const DISCARD_MAX_PATHS: usize = 5_000;
+pub const DISCARD_MAX_PATHS: usize = 5_000;
 const DISCARD_RETENTION_DAYS: u32 = 14;
 const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 * 60;
 const DISCARD_MESSAGE_VERSION: u32 = 1;
@@ -43,7 +43,11 @@ pub(crate) const GITLINK_MODE: u32 = 0o160_000;
 
 const NO_WORKDIR: &str = "repository has no working directory";
 const MALFORMED_METADATA: &str = "discard entry metadata could not be parsed";
-const MISSING_TREES: &str = "discard entry is missing its before or after tree";
+const MISSING_TREES: &str = "discard entry is missing its before tree";
+
+const SAVE_TOO_MANY_PATHS: &str = "too many paths changed to save a backup first";
+const SAVE_TOO_LARGE: &str = "the change is too large to save a backup first";
+const SAVE_FAILED: &str = "the backup could not be written";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +91,10 @@ fn worktree_identity(repo: &Repository) -> String {
     crate::path_identity::encode(repo.path().as_os_str().as_bytes())
 }
 
+fn discard_ref_name(id: &str) -> String {
+    format!("{DISCARD_REF_PREFIX}{id}")
+}
+
 fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
     IndexEntry {
         ctime: IndexTime::new(0, 0),
@@ -104,6 +112,10 @@ fn index_entry(path: Vec<u8>, id: Oid, mode: u32) -> IndexEntry {
     }
 }
 
+fn encode_paths(paths: &BTreeSet<Vec<u8>>) -> Vec<String> {
+    paths.iter().map(|path| crate::path_identity::encode(path)).collect()
+}
+
 fn workdir_snapshot_tree(repo_path: &str, paths: &[Vec<u8>]) -> Result<(Oid, Vec<Vec<u8>>), Error> {
     let scratch = open_repository(repo_path)?;
     let workdir = scratch
@@ -114,33 +126,36 @@ fn workdir_snapshot_tree(repo_path: &str, paths: &[Vec<u8>]) -> Result<(Oid, Vec
     index.clear().map_err(git_error)?;
     let mut unsaved = Vec::new();
     let mut candidates: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    let mut candidate_bytes = 0u64;
     for raw in paths {
         let encoded = crate::path_identity::encode(raw);
-        validated_index_entry_path(&scratch, &encoded)?;
-        let relative = validated_path(&encoded)?;
+        let relative = match validated_index_entry_path(&scratch, &encoded)
+            .and_then(|_| validated_path(&encoded))
+        {
+            Ok(relative) => relative,
+            Err(_) => {
+                unsaved.push(raw.clone());
+                continue;
+            }
+        };
         let absolute = workdir.join(&relative);
         let metadata = match std::fs::symlink_metadata(&absolute) {
             Ok(metadata) => metadata,
             Err(error) if is_absent(&error) => continue,
-            Err(error) => return Err(io_error(error)),
+            Err(_) => {
+                unsaved.push(raw.clone());
+                continue;
+            }
         };
-        if !metadata.is_file() && !metadata.file_type().is_symlink() {
+        let savable = metadata.is_file() || metadata.file_type().is_symlink();
+        if !savable || metadata.len() > DISCARD_MAX_FILE_BYTES {
             unsaved.push(raw.clone());
             continue;
         }
-        if metadata.len() > DISCARD_MAX_FILE_BYTES {
-            unsaved.push(raw.clone());
-            continue;
-        }
-        candidate_bytes = candidate_bytes.saturating_add(metadata.len());
         candidates.push((relative, raw.clone()));
     }
-    if candidate_bytes > DISCARD_MAX_REPO_BYTES {
-        unsaved.extend(candidates.into_iter().map(|(_, raw)| raw));
-    } else {
-        for (relative, _) in &candidates {
-            index.add_path(relative).map_err(git_error)?;
+    for (relative, raw) in &candidates {
+        if index.add_path(relative).is_err() {
+            unsaved.push(raw.clone());
         }
     }
     let oid = index.write_tree_to(&scratch).map_err(git_error)?;
@@ -161,11 +176,10 @@ fn index_snapshot_tree(
             unsaved.push(raw.clone());
             continue;
         }
-        if blob_size(repo, entry.id)? > DISCARD_MAX_FILE_BYTES {
+        let fits = blob_size(repo, entry.id).is_ok_and(|size| size <= DISCARD_MAX_FILE_BYTES);
+        if !fits || scratch.add(&entry).is_err() {
             unsaved.push(raw.clone());
-            continue;
         }
-        scratch.add(&entry).map_err(git_error)?;
     }
     let oid = scratch.write_tree_to(repo).map_err(git_error)?;
     Ok((oid, unsaved))
@@ -199,75 +213,110 @@ fn without_unsaved(paths: &[Vec<u8>], unsaved: &BTreeSet<Vec<u8>>) -> Vec<Vec<u8
     paths.iter().filter(|path| !unsaved.contains(*path)).cloned().collect()
 }
 
-fn empty_tree(repo: &Repository) -> Result<Oid, Error> {
-    repo.treebuilder(None).and_then(|builder| builder.write()).map_err(git_error)
+fn save_rejected_reason(reason: DiscardNotSavedReason) -> &'static str {
+    match reason {
+        DiscardNotSavedReason::TooManyPaths => SAVE_TOO_MANY_PATHS,
+        DiscardNotSavedReason::TooLarge => SAVE_TOO_LARGE,
+        DiscardNotSavedReason::Failed => SAVE_FAILED,
+    }
 }
 
+pub(crate) fn cannot_save<T>(
+    reason: DiscardNotSavedReason,
+    unsaved_paths: Vec<String>,
+    confirm_without_backup: bool,
+    run: impl FnOnce() -> Result<T, Error>,
+) -> Result<(T, DiscardCaptureOutcome), Error> {
+    if !confirm_without_backup {
+        return Err(rejected(DiscardRejection::SaveRequired {
+            reason: save_rejected_reason(reason).to_owned(),
+        }));
+    }
+    let value = run()?;
+    Ok((
+        value,
+        DiscardCaptureOutcome { unsaved_paths, not_saved: Some(reason), ..Default::default() },
+    ))
+}
+
+fn before_fits(repo: &Repository, before: &Snapshot) -> Result<bool, Error> {
+    let workdir = repo.find_tree(before.workdir).map_err(git_error)?;
+    let index = match before.index {
+        Some(oid) => Some(repo.find_tree(oid).map_err(git_error)?),
+        None => None,
+    };
+    let trees = [Some(&workdir), index.as_ref()];
+    Ok(unique_blob_bytes(repo, trees.into_iter().flatten())? <= DISCARD_MAX_REPO_BYTES)
+}
+
+pub(crate) struct DiscardRequest {
+    pub operation: DiscardOperation,
+    pub workdir_paths: Vec<Vec<u8>>,
+    pub staged_paths: Vec<Vec<u8>>,
+    pub environment: GitEnvironmentPolicy,
+    pub confirm_without_backup: bool,
+}
+
+struct SavedEntry {
+    id: String,
+    operation: DiscardOperation,
+    created_at: i64,
+    before: Snapshot,
+    unsaved_paths: Vec<String>,
+}
+
+fn save_before(
+    repo_path: &str,
+    repo: &Repository,
+    request: &DiscardRequest,
+    unsaved: &mut BTreeSet<Vec<u8>>,
+) -> Result<SavedEntry, DiscardNotSavedReason> {
+    let failed = |_: Error| DiscardNotSavedReason::Failed;
+    let before =
+        capture_snapshot(repo_path, repo, &request.workdir_paths, &request.staged_paths, unsaved)
+            .map_err(failed)?;
+    if !before_fits(repo, &before).map_err(failed)? {
+        return Err(DiscardNotSavedReason::TooLarge);
+    }
+    let mut entry = SavedEntry {
+        id: String::new(),
+        operation: request.operation,
+        created_at: unix_now().map_err(failed)?,
+        before,
+        unsaved_paths: encode_paths(unsaved),
+    };
+    let commit = commit_entry(repo, &entry, None).map_err(failed)?;
+    entry.id = commit.to_string();
+    publish_entry(repo, &entry.id, commit).map_err(failed)?;
+    Ok(entry)
+}
+
+// NGG-4365: "before" is saved under a private ref before the action runs.
 pub(crate) fn capture_around<T>(
     repo_path: &str,
     repo: &Repository,
-    operation: DiscardOperation,
-    workdir_paths: Vec<Vec<u8>>,
-    staged_paths: Vec<Vec<u8>>,
-    environment: GitEnvironmentPolicy,
+    request: DiscardRequest,
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<(T, DiscardCaptureOutcome), Error> {
-    let total = workdir_paths.len() + staged_paths.len();
+    let total = request.workdir_paths.len() + request.staged_paths.len();
     if total == 0 {
-        let value = run()?;
-        return Ok((value, DiscardCaptureOutcome::default()));
+        return Ok((run()?, DiscardCaptureOutcome::default()));
     }
+    let confirmed = request.confirm_without_backup;
     if total > DISCARD_MAX_PATHS {
-        let value = run()?;
-        let outcome = DiscardCaptureOutcome {
-            not_saved: Some(DiscardNotSavedReason::TooManyPaths),
-            ..Default::default()
-        };
-        return Ok((value, outcome));
+        return cannot_save(DiscardNotSavedReason::TooManyPaths, Vec::new(), confirmed, run);
     }
-
-    let mut unsaved: BTreeSet<Vec<u8>> = BTreeSet::new();
-    let before =
-        capture_snapshot(repo_path, repo, &workdir_paths, &staged_paths, &mut unsaved).ok();
-
-    let outcome = run();
-
-    let Some(before) = before else {
-        let value = outcome?;
-        return Ok((value, capture_failed(&unsaved)));
+    let mut unsaved = BTreeSet::new();
+    let entry = match save_before(repo_path, repo, &request, &mut unsaved) {
+        Ok(entry) => entry,
+        Err(reason) => return cannot_save(reason, encode_paths(&unsaved), confirmed, run),
     };
-
-    let after_workdir = without_unsaved(&workdir_paths, &unsaved);
-    let after_staged = without_unsaved(&staged_paths, &unsaved);
-    let after = match capture_snapshot(repo_path, repo, &after_workdir, &after_staged, &mut unsaved)
-    {
-        Ok(snapshot) => snapshot,
-        Err(_) => match empty_tree(repo) {
-            Ok(empty) => Snapshot { workdir: empty, index: None },
-            Err(_) => {
-                let value = outcome?;
-                return Ok((value, capture_failed(&unsaved)));
-            }
-        },
-    };
-
-    let unsaved_paths: Vec<String> =
-        unsaved.iter().map(|path| crate::path_identity::encode(path)).collect();
-    let capture = if before == after {
-        DiscardCaptureOutcome { unsaved_paths, ..Default::default() }
-    } else {
-        publish_entry(repo, operation, &before, &after, unsaved_paths, environment)
-    };
-    outcome.map(|value| (value, capture))
-}
-
-fn capture_failed(unsaved: &BTreeSet<Vec<u8>>) -> DiscardCaptureOutcome {
-    let unsaved_paths = unsaved.iter().map(|path| crate::path_identity::encode(path)).collect();
-    DiscardCaptureOutcome {
-        unsaved_paths,
-        not_saved: Some(DiscardNotSavedReason::Failed),
-        ..Default::default()
-    }
+    let value = run()?;
+    let workdir_paths = without_unsaved(&request.workdir_paths, &unsaved);
+    let staged_paths = without_unsaved(&request.staged_paths, &unsaved);
+    let after =
+        capture_snapshot(repo_path, repo, &workdir_paths, &staged_paths, &mut BTreeSet::new());
+    Ok((value, finish_entry(repo, entry, after, request.environment)))
 }
 
 fn staged_snapshot(
@@ -299,93 +348,96 @@ fn unique_blob_bytes<'tree, 'repo: 'tree>(
     Ok(bytes)
 }
 
-fn publish_entry(
+fn build_entry_tree(
     repo: &Repository,
-    operation: DiscardOperation,
     before: &Snapshot,
-    after: &Snapshot,
-    unsaved_paths: Vec<String>,
-    environment: GitEnvironmentPolicy,
-) -> DiscardCaptureOutcome {
-    match publish_entry_inner(repo, operation, before, after, &unsaved_paths, environment) {
-        Ok(capture) => capture,
-        Err(_) => DiscardCaptureOutcome {
-            unsaved_paths,
-            not_saved: Some(DiscardNotSavedReason::Failed),
-            ..Default::default()
-        },
-    }
-}
-
-fn publish_entry_inner(
-    repo: &Repository,
-    operation: DiscardOperation,
-    before: &Snapshot,
-    after: &Snapshot,
-    unsaved_paths: &[String],
-    environment: GitEnvironmentPolicy,
-) -> Result<DiscardCaptureOutcome, Error> {
-    let before_workdir = repo.find_tree(before.workdir).map_err(git_error)?;
-    let after_workdir = repo.find_tree(after.workdir).map_err(git_error)?;
-    let before_index = match before.index {
-        Some(oid) => Some(repo.find_tree(oid).map_err(git_error)?),
-        None => None,
-    };
-    let after_index = match after.index {
-        Some(oid) => Some(repo.find_tree(oid).map_err(git_error)?),
-        None => None,
-    };
-    let trees =
-        [Some(&before_workdir), Some(&after_workdir), before_index.as_ref(), after_index.as_ref()];
-    if unique_blob_bytes(repo, trees.into_iter().flatten())? > DISCARD_MAX_REPO_BYTES {
-        let cleanup_warning = cleanup_expired(repo, environment, None);
-        return Ok(DiscardCaptureOutcome {
-            unsaved_paths: unsaved_paths.to_vec(),
-            not_saved: Some(DiscardNotSavedReason::TooLarge),
-            cleanup_warning,
-            ..Default::default()
-        });
-    }
+    after: Option<&Snapshot>,
+) -> Result<Oid, Error> {
     let mut builder = repo.treebuilder(None).map_err(git_error)?;
     let tree_mode = i32::from(FileMode::Tree);
     builder.insert(BEFORE, before.workdir, tree_mode).map_err(git_error)?;
-    builder.insert(AFTER, after.workdir, tree_mode).map_err(git_error)?;
     if let Some(oid) = before.index {
         builder.insert(INDEX_BEFORE, oid, tree_mode).map_err(git_error)?;
     }
-    if let Some(oid) = after.index {
-        builder.insert(INDEX_AFTER, oid, tree_mode).map_err(git_error)?;
+    if let Some(after) = after {
+        builder.insert(AFTER, after.workdir, tree_mode).map_err(git_error)?;
+        if let Some(oid) = after.index {
+            builder.insert(INDEX_AFTER, oid, tree_mode).map_err(git_error)?;
+        }
     }
-    let tree_oid = builder.write().map_err(git_error)?;
+    builder.write().map_err(git_error)
+}
+
+fn commit_entry(
+    repo: &Repository,
+    entry: &SavedEntry,
+    after: Option<&Snapshot>,
+) -> Result<Oid, Error> {
+    let tree_oid = build_entry_tree(repo, &entry.before, after)?;
     let tree = repo.find_tree(tree_oid).map_err(git_error)?;
     let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).map_err(git_error)?;
     let message = DiscardMessage {
         version: DISCARD_MESSAGE_VERSION,
-        operation,
-        created_at: unix_now()?,
+        operation: entry.operation,
+        created_at: entry.created_at,
         worktree: worktree_identity(repo),
-        unsaved_paths: unsaved_paths.to_vec(),
+        unsaved_paths: entry.unsaved_paths.clone(),
     };
     let message = serde_json::to_string(&message)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
-    let commit_oid =
-        repo.commit(None, &signature, &signature, &message, &tree, &[]).map_err(git_error)?;
-    let ref_name = format!("{DISCARD_REF_PREFIX}{commit_oid}");
-    repo.reference(&ref_name, commit_oid, true, "discard entry").map_err(git_error)?;
-    let cleanup_warning = cleanup_expired(repo, environment, Some(commit_oid));
-    Ok(DiscardCaptureOutcome {
-        discard_id: Some(commit_oid.to_string()),
-        unsaved_paths: unsaved_paths.to_vec(),
+    repo.commit(None, &signature, &signature, &message, &tree, &[]).map_err(git_error)
+}
+
+fn publish_entry(repo: &Repository, id: &str, commit: Oid) -> Result<(), Error> {
+    repo.reference(&discard_ref_name(id), commit, true, "discard entry")
+        .map(|_| ())
+        .map_err(git_error)
+}
+
+fn remove_entry(
+    repo: &Repository,
+    id: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let reference = find_entry_ref(repo, id)?;
+    crate::ref_transaction::delete_reference(repo, &reference, environment)
+}
+
+fn warning(result: Result<(), Error>) -> Option<String> {
+    result.err().map(|error| error.to_string())
+}
+
+fn finish_entry(
+    repo: &Repository,
+    entry: SavedEntry,
+    after: Result<Snapshot, Error>,
+    environment: GitEnvironmentPolicy,
+) -> DiscardCaptureOutcome {
+    let completed = match after {
+        Ok(after) if after == entry.before => {
+            return DiscardCaptureOutcome {
+                cleanup_warning: warning(remove_entry(repo, &entry.id, environment)),
+                unsaved_paths: entry.unsaved_paths,
+                ..Default::default()
+            };
+        }
+        Ok(after) => commit_entry(repo, &entry, Some(&after))
+            .and_then(|commit| publish_entry(repo, &entry.id, commit)),
+        Err(error) => Err(error),
+    };
+    DiscardCaptureOutcome {
+        discard_id: Some(entry.id),
+        unsaved_paths: entry.unsaved_paths,
         not_saved: None,
-        cleanup_warning,
-    })
+        cleanup_warning: warning(completed.and_then(|_| cleanup_expired(repo, environment))),
+    }
 }
 
 struct DiscardEntry<'repo> {
-    commit_id: Oid,
+    id: String,
     message: DiscardMessage,
     before_workdir: Tree<'repo>,
-    after_workdir: Tree<'repo>,
+    after_workdir: Option<Tree<'repo>>,
     before_index: Option<Tree<'repo>>,
     after_index: Option<Tree<'repo>>,
 }
@@ -425,30 +477,23 @@ fn read_entry<'repo>(
     repo: &'repo Repository,
     reference: &Reference<'repo>,
 ) -> Result<DiscardEntry<'repo>, Error> {
-    let claimed_id = entry_id(reference)?;
-    let commit = reference.peel_to_commit().map_err(|error| corrupt_git(&claimed_id, error))?;
-    if commit.id().to_string() != claimed_id || commit.parent_count() != 0 {
-        return Err(corrupt(&claimed_id, MALFORMED_METADATA));
+    let id = entry_id(reference)?;
+    let commit = reference.peel_to_commit().map_err(|error| corrupt_git(&id, error))?;
+    if commit.parent_count() != 0 {
+        return Err(corrupt(&id, MALFORMED_METADATA));
     }
-    let message_text = commit.message().map_err(|_| corrupt(&claimed_id, MALFORMED_METADATA))?;
+    let message_text = commit.message().map_err(|_| corrupt(&id, MALFORMED_METADATA))?;
     let message: DiscardMessage =
-        serde_json::from_str(message_text).map_err(|_| corrupt(&claimed_id, MALFORMED_METADATA))?;
+        serde_json::from_str(message_text).map_err(|_| corrupt(&id, MALFORMED_METADATA))?;
     if message.version != DISCARD_MESSAGE_VERSION {
-        return Err(corrupt(&claimed_id, MALFORMED_METADATA));
+        return Err(corrupt(&id, MALFORMED_METADATA));
     }
-    let tree = commit.tree().map_err(|error| corrupt_git(&claimed_id, error))?;
-    let before_workdir = required_subtree(repo, &tree, BEFORE, &claimed_id)?;
-    let after_workdir = required_subtree(repo, &tree, AFTER, &claimed_id)?;
-    let before_index = named_subtree(repo, &tree, INDEX_BEFORE, &claimed_id)?;
-    let after_index = named_subtree(repo, &tree, INDEX_AFTER, &claimed_id)?;
-    Ok(DiscardEntry {
-        commit_id: commit.id(),
-        message,
-        before_workdir,
-        after_workdir,
-        before_index,
-        after_index,
-    })
+    let tree = commit.tree().map_err(|error| corrupt_git(&id, error))?;
+    let before_workdir = required_subtree(repo, &tree, BEFORE, &id)?;
+    let after_workdir = named_subtree(repo, &tree, AFTER, &id)?;
+    let before_index = named_subtree(repo, &tree, INDEX_BEFORE, &id)?;
+    let after_index = named_subtree(repo, &tree, INDEX_AFTER, &id)?;
+    Ok(DiscardEntry { id, message, before_workdir, after_workdir, before_index, after_index })
 }
 
 fn tree_blobs(tree: &Tree<'_>) -> Result<Vec<(Vec<u8>, Oid)>, Error> {
@@ -475,16 +520,30 @@ fn blob_paths<'tree, 'repo: 'tree>(
     Ok(paths.into_iter().collect())
 }
 
+fn entry_trees<'entry, 'repo>(
+    entry: &'entry DiscardEntry<'repo>,
+) -> [Option<&'entry Tree<'repo>>; 4] {
+    [
+        Some(&entry.before_workdir),
+        entry.after_workdir.as_ref(),
+        entry.before_index.as_ref(),
+        entry.after_index.as_ref(),
+    ]
+}
+
+fn entry_blob_oids(entry: &DiscardEntry<'_>) -> Result<BTreeSet<Oid>, Error> {
+    let mut oids = BTreeSet::new();
+    for tree in entry_trees(entry).into_iter().flatten() {
+        oids.extend(tree_blobs(tree)?.into_iter().map(|(_, oid)| oid));
+    }
+    Ok(oids)
+}
+
 fn entry_paths_and_bytes(
     repo: &Repository,
     entry: &DiscardEntry<'_>,
 ) -> Result<(Vec<String>, u64), Error> {
-    let trees = [
-        Some(&entry.before_workdir),
-        Some(&entry.after_workdir),
-        entry.before_index.as_ref(),
-        entry.after_index.as_ref(),
-    ];
+    let trees = entry_trees(entry);
     let mut paths = BTreeSet::new();
     for tree in trees.into_iter().flatten() {
         paths.extend(
@@ -507,8 +566,7 @@ fn find_entry_ref<'repo>(repo: &'repo Repository, id: &str) -> Result<Reference<
     if !is_canonical_oid_hex(id) {
         return Err(rejected(DiscardRejection::InvalidEntryId { id: id.to_owned() }));
     }
-    let ref_name = format!("{DISCARD_REF_PREFIX}{id}");
-    repo.find_reference(&ref_name).map_err(|error| {
+    repo.find_reference(&discard_ref_name(id)).map_err(|error| {
         if error.code() == ErrorCode::NotFound {
             rejected(DiscardRejection::EntryNotFound { id: id.to_owned() })
         } else {
@@ -521,7 +579,7 @@ fn ensure_same_worktree(repo: &Repository, entry: &DiscardEntry<'_>) -> Result<(
     if entry.message.worktree == worktree_identity(repo) {
         Ok(())
     } else {
-        Err(rejected(DiscardRejection::ForeignWorktree { id: entry.commit_id.to_string() }))
+        Err(rejected(DiscardRejection::ForeignWorktree { id: entry.id.clone() }))
     }
 }
 
@@ -543,7 +601,7 @@ pub fn list_discards(repo_path: &str) -> Result<DiscardListing, Error> {
         used = used.saturating_add(bytes);
         if entry.message.worktree == identity {
             summaries.push(DiscardSummary {
-                id: entry.commit_id.to_string(),
+                id: entry.id.clone(),
                 operation: entry.message.operation,
                 created_at: entry.message.created_at,
                 paths,
@@ -585,33 +643,15 @@ pub(crate) fn delete_all_discards(
     Ok(removed)
 }
 
-fn cleanup_expired(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    exclude: Option<Oid>,
-) -> Option<String> {
-    match cleanup_expired_inner(repo, environment, exclude) {
-        Ok(()) => None,
-        Err(error) => Some(error.to_string()),
-    }
-}
-
-fn cleanup_expired_inner(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    exclude: Option<Oid>,
-) -> Result<(), Error> {
+fn cleanup_expired(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<(), Error> {
     let now = unix_now()?;
-    let mut aged: Vec<(Reference<'_>, i64, u64)> = Vec::new();
+    let mut entries: Vec<(Reference<'_>, i64, BTreeSet<Oid>)> = Vec::new();
     for reference in discard_refs(repo)? {
-        if reference.target() == exclude {
-            continue;
-        }
         let Ok(entry) = read_entry(repo, &reference) else { continue };
-        let Ok((_, bytes)) = entry_paths_and_bytes(repo, &entry) else { continue };
-        aged.push((reference, entry.message.created_at.min(now), bytes));
+        let Ok(oids) = entry_blob_oids(&entry) else { continue };
+        entries.push((reference, entry.message.created_at.min(now), oids));
     }
-    for reference in expired_entries(aged, now) {
+    for reference in expired_entries(repo, entries, now)? {
         let name = reference.name().map_err(git_error)?.to_owned();
         match repo.find_reference(&name) {
             Ok(_) => crate::ref_transaction::delete_reference(repo, &reference, environment)?,
@@ -622,25 +662,49 @@ fn cleanup_expired_inner(
     Ok(())
 }
 
-fn expired_entries<T>(mut entries: Vec<(T, i64, u64)>, now: i64) -> Vec<T> {
+// NGG-4365: oldest evicted first; a blob shared by entries counts once.
+fn expired_entries<'repo>(
+    repo: &Repository,
+    entries: Vec<(Reference<'repo>, i64, BTreeSet<Oid>)>,
+    now: i64,
+) -> Result<Vec<Reference<'repo>>, Error> {
+    let mut entries = entries;
     entries.sort_by_key(|(_, created_at, _)| *created_at);
     let mut expired = Vec::new();
-    let mut survivors = Vec::new();
-    for (handle, created_at, size_bytes) in entries {
+    let mut survivors: Vec<(Reference<'repo>, BTreeSet<Oid>)> = Vec::new();
+    for (handle, created_at, oids) in entries {
         if now.saturating_sub(created_at) > DISCARD_RETENTION_SECONDS {
             expired.push(handle);
         } else {
-            survivors.push((handle, size_bytes));
+            survivors.push((handle, oids));
         }
     }
-    let mut used: u64 = survivors.iter().map(|(_, size_bytes)| *size_bytes).sum();
-    for (handle, size_bytes) in survivors {
-        if used > DISCARD_MAX_REPO_BYTES {
-            used = used.saturating_sub(size_bytes);
-            expired.push(handle);
+    let mut owners: BTreeMap<Oid, usize> = BTreeMap::new();
+    for (_, oids) in &survivors {
+        for oid in oids {
+            *owners.entry(*oid).or_insert(0) += 1;
         }
     }
-    expired
+    let mut used = 0u64;
+    for oid in owners.keys() {
+        used = used.saturating_add(blob_size(repo, *oid)?);
+    }
+    for (handle, oids) in survivors {
+        if used <= DISCARD_MAX_REPO_BYTES {
+            break;
+        }
+        for oid in &oids {
+            if let Some(count) = owners.get_mut(oid) {
+                *count -= 1;
+                if *count == 0 {
+                    used = used.saturating_sub(blob_size(repo, *oid)?);
+                    owners.remove(oid);
+                }
+            }
+        }
+        expired.push(handle);
+    }
+    Ok(expired)
 }
 
 fn tree_entry_value(tree: &Tree<'_>, relative: &Path) -> Option<(Oid, u32)> {
@@ -707,19 +771,17 @@ pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcom
         .map(|path| crate::path_identity::decode(path))
         .collect::<Result<_, _>>()?;
 
-    let all_workdir_paths = blob_paths([&entry.before_workdir, &entry.after_workdir].into_iter())?;
-    let all_staged_paths =
-        blob_paths([&entry.before_index, &entry.after_index].into_iter().flatten())?;
+    let mut workdir_trees: Vec<&Tree<'_>> = vec![&entry.before_workdir];
+    workdir_trees.extend(entry.after_workdir.as_ref());
+    let all_workdir_paths = blob_paths(workdir_trees.into_iter())?;
+    let staged_trees = [entry.before_index.as_ref(), entry.after_index.as_ref()];
+    let all_staged_paths = blob_paths(staged_trees.into_iter().flatten())?;
     for raw in all_workdir_paths.iter().chain(all_staged_paths.iter()) {
         validated_index_entry_path(&repo, &crate::path_identity::encode(raw))?;
     }
 
-    let mut not_restored: BTreeSet<String> = BTreeSet::new();
-    for raw in unsaved_at_capture.iter() {
-        if all_workdir_paths.contains(raw) || all_staged_paths.contains(raw) {
-            not_restored.insert(crate::path_identity::encode(raw));
-        }
-    }
+    let mut not_restored: BTreeSet<String> =
+        unsaved_at_capture.iter().map(|raw| crate::path_identity::encode(raw)).collect();
     let workdir_paths = without_unsaved(&all_workdir_paths, &unsaved_at_capture);
     let staged_paths = without_unsaved(&all_staged_paths, &unsaved_at_capture);
 
@@ -731,8 +793,32 @@ pub fn restore_discard(repo_path: &str, id: &str) -> Result<DiscardRestoreOutcom
     let eligible_workdir_paths = without_unsaved(&workdir_paths, &present_unreadable);
     let present_tree = repo.find_tree(present_oid).map_err(git_error)?;
 
+    let Some(after_workdir) = entry.after_workdir.as_ref() else {
+        let mut conflicted: Vec<String> = Vec::new();
+        for raw in &eligible_workdir_paths {
+            let relative = validated_path(&crate::path_identity::encode(raw))?;
+            if tree_entry_value(&present_tree, &relative)
+                != tree_entry_value(&entry.before_workdir, &relative)
+            {
+                conflicted.push(crate::path_identity::encode(raw));
+            }
+        }
+        if !conflicted.is_empty() {
+            return Ok(conflicted_outcome(id, conflicted));
+        }
+        let unstaged = restore_staged_entries(&repo, &entry, &staged_paths)?;
+        return Ok(DiscardRestoreOutcome {
+            id: id.to_owned(),
+            status: DiscardRestoreStatus::Applied,
+            restored_paths: Vec::new(),
+            conflicted_paths: Vec::new(),
+            unstaged_paths: unstaged,
+            not_restored_paths: not_restored.into_iter().collect(),
+        });
+    };
+
     let merged = repo
-        .merge_trees(&entry.after_workdir, &present_tree, &entry.before_workdir, None)
+        .merge_trees(after_workdir, &present_tree, &entry.before_workdir, None)
         .map_err(git_error)?;
     if merged.has_conflicts() {
         let conflicted: Vec<String> = conflict_paths(OPERATION, &merged)?
@@ -796,11 +882,13 @@ fn restore_staged_entries(
     entry: &DiscardEntry<'_>,
     staged_paths: &[Vec<u8>],
 ) -> Result<Vec<String>, Error> {
-    let (Some(after_index), Some(before_index)) = (&entry.after_index, &entry.before_index) else {
+    let Some(before_index) = &entry.before_index else {
         return Ok(Vec::new());
     };
+    let Some(after_index) = &entry.after_index else {
+        return Ok(staged_paths.iter().map(|raw| crate::path_identity::encode(raw)).collect());
+    };
     let mut unstaged = Vec::new();
-    let mut touched = Vec::new();
     let mut live_index = repo.index().map_err(git_error)?;
     live_index.read(true).map_err(git_error)?;
     for raw in staged_paths {
@@ -820,10 +908,7 @@ fn restore_staged_entries(
                 Err(error) => return Err(git_error(error)),
             },
         }
-        touched.push(crate::path_identity::encode(raw));
     }
-    if live_index.write().is_err() {
-        unstaged.extend(touched);
-    }
+    live_index.write().map_err(git_error)?;
     Ok(unstaged)
 }

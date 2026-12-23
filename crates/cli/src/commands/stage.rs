@@ -17,6 +17,7 @@ const RESTORE_COMMAND: &str = "restore";
 const RESTORED: &str = "Restored";
 const RESTORE_CONFIRM_REQUIRED: &str = "restore discards working-tree changes and requires --yes";
 pub const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
+pub const RESTORE_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 pub const PATH_HELP: &str = "File path relative to the current directory";
 pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
@@ -190,12 +191,18 @@ async fn apply_to_paths(
     Output::new(command, &StageOutcome { paths }, text)
 }
 
-pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<Output, Failure> {
+pub async fn restore(
+    paths: Vec<String>,
+    yes: bool,
+    confirm_without_backup: bool,
+    target: &Target,
+) -> Result<Output, Failure> {
     if !yes {
         return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
     }
     let paths = path_arguments(&paths, target)?;
-    let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
+    let result =
+        target.mutate(MutationOperation::RestorePaths { paths, confirm_without_backup }).await?;
     expect_mutation!(result, RestorePaths(outcome), RESTORE_COMMAND);
     let mut text = views::path_action(RESTORED, &outcome.paths);
     text.push_str(&views::discard_note(&outcome.discard));

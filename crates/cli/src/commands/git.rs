@@ -657,7 +657,9 @@ async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
         .await?;
     expect_read!(result, DiffFile(file), HUNK_DISCARD);
     let selection = resolve_selection(id, &file)?;
-    let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
+    let result = target
+        .mutate(MutationOperation::DiscardHunk { selection, confirm_without_backup: false })
+        .await?;
     expect_mutation!(result, DiscardHunk(discard), HUNK_DISCARD);
     let mut text = format!("Discarded hunk in {}\n", views::sanitize(&path));
     text.push_str(&views::discard_note(&discard));

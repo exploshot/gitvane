@@ -10,4 +10,6 @@ pub enum DiscardRejection {
     ForeignWorktree { id: String },
     #[error("repository has an operation in progress; restore is refused")]
     OperationInProgress,
+    #[error("the change cannot be saved before it runs: {reason}")]
+    SaveRequired { reason: String },
 }

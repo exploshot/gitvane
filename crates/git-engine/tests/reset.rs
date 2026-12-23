@@ -47,6 +47,7 @@ fn request(target: Oid, mode: ResetMode) -> ResetRequest {
         target_expression: None,
         mode,
         expected_oid: None,
+        confirm_without_backup: false,
     }
 }
 

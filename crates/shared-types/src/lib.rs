@@ -1767,6 +1767,8 @@ pub struct ResetRequest {
     pub mode: ResetMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_without_backup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

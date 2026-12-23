@@ -249,7 +249,7 @@ fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
         let carried = match plan.operations.as_slice() {
             [MutationOperation::StageHunk { selection }]
             | [MutationOperation::UnstageHunk { selection }]
-            | [MutationOperation::DiscardHunk { selection }] => selection.clone(),
+            | [MutationOperation::DiscardHunk { selection, .. }] => selection.clone(),
             other => panic!("unexpected plan {other:?}"),
         };
         assert_eq!(carried, selection);

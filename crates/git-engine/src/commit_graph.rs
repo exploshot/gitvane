@@ -641,7 +641,7 @@ fn collect_seed_tip_views(
         let mut counted = 0usize;
         for reference_result in references {
             let reference = reference_result.map_err(|err| git_err("reference", err))?;
-            let name = reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;
+            let Ok(name) = reference.name() else { continue };
             if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
                 continue;
             }

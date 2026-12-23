@@ -16,7 +16,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    discard::{DISCARD_MAX_PATHS, capture_around},
+    discard::{DISCARD_MAX_PATHS, DiscardRequest, cannot_save, capture_around},
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
@@ -110,20 +110,23 @@ pub fn reset_branch(
         .map_err(|err| git_err(RESET, err))?;
     let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
     let affected = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
+    let run = || reset_and_land(&repo, request, environment, expected, target.id(), expression);
     if let Some(reason) = affected.not_saved {
-        let commit =
-            reset_and_land(&repo, request, environment, expected, target.id(), expression)?;
-        let discard = DiscardCaptureOutcome { not_saved: Some(reason), ..Default::default() };
+        let (commit, discard) =
+            cannot_save(reason, Vec::new(), request.confirm_without_backup, run)?;
         return Ok(ResetOutcome { commit, discard });
     }
     let (commit, discard) = capture_around(
         repo_path,
         &repo,
-        DiscardOperation::ResetHard,
-        affected.workdir,
-        affected.staged,
-        environment,
-        || reset_and_land(&repo, request, environment, expected, target.id(), expression),
+        DiscardRequest {
+            operation: DiscardOperation::ResetHard,
+            workdir_paths: affected.workdir,
+            staged_paths: affected.staged,
+            environment,
+            confirm_without_backup: request.confirm_without_backup,
+        },
+        run,
     )?;
     Ok(ResetOutcome { commit, discard })
 }
@@ -351,7 +354,7 @@ fn reset_hard_affected_paths(
         let absolute = workdir.join(OsStr::from_bytes(&relative));
         match std::fs::symlink_metadata(&absolute) {
             Ok(metadata) if metadata.is_dir() => {
-                if !collect_directory_paths(workdir, &absolute, &mut workdir_set)? {
+                if !collect_directory_paths(repo, workdir, &absolute, &mut workdir_set)? {
                     return too_many_affected();
                 }
                 workdir_set.insert(relative);
@@ -372,6 +375,7 @@ fn reset_hard_affected_paths(
 }
 
 fn collect_directory_paths(
+    repo: &Repository,
     workdir: &Path,
     directory: &Path,
     out: &mut BTreeSet<Vec<u8>>,
@@ -384,6 +388,12 @@ fn collect_directory_paths(
             let entry = entry
                 .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
             let path = entry.path();
+            let relative = path
+                .strip_prefix(workdir)
+                .map_err(|_| Error::Validation { reason: DIRECTORY_PATH_ESCAPE.to_owned() })?;
+            if repo.is_path_ignored(relative).map_err(|err| git_err(RESET, err))? {
+                continue;
+            }
             let file_type = entry
                 .file_type()
                 .map_err(|error| Error::Git { operation: RESET, detail: error.to_string() })?;
@@ -397,9 +407,6 @@ fn collect_directory_paths(
             if out.len() >= DISCARD_MAX_PATHS {
                 return Ok(false);
             }
-            let relative = path
-                .strip_prefix(workdir)
-                .map_err(|_| Error::Validation { reason: DIRECTORY_PATH_ESCAPE.to_owned() })?;
             out.insert(relative.as_os_str().as_bytes().to_vec());
         }
     }

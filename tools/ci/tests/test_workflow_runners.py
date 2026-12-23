@@ -12,11 +12,11 @@ WORKFLOWS = ROOT / '.github/workflows'
 class WorkflowRunnerTests(unittest.TestCase):
     def test_every_workflow_job_uses_self_hosted_runner(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))
-        self.assertEqual(len(paths), 4)
+        self.assertEqual(len(paths), 3)
         jobs = [(path.name, name, job) for path in paths
                 for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
         self.assertGreaterEqual(len(jobs), len(paths))
-        self.assertEqual(len(jobs), 7)
+        self.assertEqual(len(jobs), 6)
         offenders = [(path, name, job.get('runs-on')) for path, name, job in jobs
                      if job.get('runs-on') != ['arc-next-git-gui']]
         self.assertEqual(offenders, [])

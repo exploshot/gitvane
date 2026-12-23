@@ -341,10 +341,20 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
     assert_eq!(String::from_utf8_lossy(&stderr), "err:[redacted]:end\n");
     let reason = ModelKeyRefusal::SpendingLimit;
     refusal.send_replace(Some(Error::ModelKeyRefused { reason }));
-    let ended = tokio::time::timeout(Duration::from_secs(10), output.recv())
-        .await
-        .expect("the spending limit ends the run");
-    assert!(matches!(ended, Err(Error::ModelKeyRefused { reason: ended }) if ended == reason));
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match output.recv().await {
+                Ok(Some(RunnerOutputFrame::Stderr(_))) => {}
+                ended => break ended,
+            }
+        }
+    })
+    .await
+    .expect("the spending limit ends the run");
+    assert!(
+        matches!(&ended, Err(Error::ModelKeyRefused { reason: ended }) if *ended == reason),
+        "{ended:?}"
+    );
     let report = runner.stop(&handle).await.expect("stop proof");
     assert!(report.confirmed());
     assert_eq!(

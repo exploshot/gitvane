@@ -53,7 +53,7 @@ fn account() -> AccountProfile {
 }
 
 fn registered(account: &AccountProfile) -> (tempfile::TempDir, Arc<store::SqlStore>) {
-    let root = tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
+    let root = tempfile::tempdir().expect("fixture");
     let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     store

@@ -927,6 +927,17 @@
         }
       }
     },
+    "factSource" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From"
+          }
+        }
+      }
+    },
     "factStaged" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -934,6 +945,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Staged"
+          }
+        }
+      }
+    },
+    "factTarget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Into"
           }
         }
       }
@@ -1860,7 +1882,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Commit %@ goes into the target branch with a merge commit. This phone cannot undo it."
+            "value" : "Commit %1$@ of %2$@ goes into %3$@ with a merge commit. This phone cannot undo it."
           }
         }
       }
@@ -1882,7 +1904,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The commits up to %@ are replayed onto the target branch. This phone cannot undo it."
+            "value" : "The commits of %2$@ up to %1$@ are replayed onto %3$@. This phone cannot undo it."
           }
         }
       }
@@ -1904,7 +1926,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The changes up to commit %@ go into the target branch as one new commit. This phone cannot undo it."
+            "value" : "The changes of %2$@ up to commit %1$@ go into %3$@ as one new commit. This phone cannot undo it."
           }
         }
       }
@@ -2169,6 +2191,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Merge the pull request"
+          }
+        }
+      }
+    },
+    "ownerNeedsFaceID" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merging needs Face ID, and Face ID is not set up or is locked. Nothing was merged."
           }
         }
       }
@@ -2631,6 +2664,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This was already decided. The list is loaded again."
+          }
+        }
+      }
+    },
+    "refusedAutoMergeOn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A merge is already scheduled for this pull request. Change it on the computer."
           }
         }
       }

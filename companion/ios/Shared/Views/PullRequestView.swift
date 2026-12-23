@@ -14,7 +14,13 @@ struct PullRequestView: View {
 
     private struct MergeAsked {
         let method: MergeMethod
-        let head: String
+        let pull: CompanionPullRequest
+
+        var meaning: LocalizedStringResource {
+            method.meaning(
+                of: HostText.commit(pull.head), from: HostText.line(pull.sourceBranch),
+                into: HostText.line(pull.targetBranch))
+        }
     }
 
     var body: some View {
@@ -22,7 +28,9 @@ struct PullRequestView: View {
             if let shown {
                 if !isCurrent { StaleSection(current: true) { self.shown = latest } }
                 checks(shown)
-                if shown.state == .open && shown.mayManage { draft(shown) }
+                if shown.state == .open && shown.mayManage && !(shown.autoMerge && shown.draft) {
+                    draft(shown)
+                }
                 reviewers(shown)
                 labels(shown)
                 merge(shown)
@@ -53,7 +61,8 @@ struct PullRequestView: View {
         }
         .alert(Text(.pullAddLabel), isPresented: $addsLabel) {
             TextField(text: $label) { Text(.pullLabelName) }
-            Button { send(.addLabel(label: label)) } label: { Text(.pullAdd) }
+            Button { send(.addLabel(label: trimmedLabel)) } label: { Text(.pullAdd) }
+                .disabled(trimmedLabel.isEmpty)
             Button(role: .cancel) {} label: { Text(.cancel) }
         }
         .confirmationDialog(
@@ -61,20 +70,24 @@ struct PullRequestView: View {
             presenting: asked
         ) { merge in
             Button {
-                Task {
-                    _ = await host.change(.merge(method: merge.method), on: reference, head: merge.head)
-                }
+                let change = CompanionChange.merge(
+                    method: merge.method, targetBranch: merge.pull.targetBranch)
+                Task { _ = await host.change(change, on: reference, head: merge.pull.head) }
             } label: {
                 Text(merge.method.label)
             }
         } message: { merge in
-            Text(merge.method.meaning(of: HostText.commit(merge.head)))
+            Text(merge.meaning)
         }
     }
 
     private var latest: CompanionPullRequest? { host.pulls[reference] }
 
-    private var isCurrent: Bool { shown?.head == latest?.head }
+    private var trimmedLabel: String { label.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var isCurrent: Bool {
+        shown?.head == latest?.head && shown?.targetBranch == latest?.targetBranch
+    }
 
     private var isIdle: Bool { host.isConnected && isCurrent && !host.isActing }
 
@@ -132,20 +145,27 @@ struct PullRequestView: View {
     private func reviewers(_ pull: CompanionPullRequest) -> some View {
         NameSection(
             title: .pullReviewers, empty: .pullNoReviewers, names: pull.reviewers,
-            add: .pullAddReviewer, mayChange: pull.state == .open && pull.mayManage, isIdle: isIdle,
+            add: .pullAddReviewer, mayChange: pull.state == .open && pull.mayManage && !pull.autoMerge,
+            isIdle: isIdle,
             onAdd: { addsReviewer = true }, onRemove: { send(.removeReviewer(login: $0)) })
     }
 
     private func labels(_ pull: CompanionPullRequest) -> some View {
         NameSection(
             title: .pullLabels, empty: .pullNoLabels, names: pull.labels,
-            add: .pullAddLabel, mayChange: pull.state == .open && pull.mayManage, isIdle: isIdle,
+            add: .pullAddLabel, mayChange: pull.state == .open && pull.mayManage && !pull.autoMerge,
+            isIdle: isIdle,
             onAdd: { addsLabel = true }, onRemove: { send(.removeLabel(label: $0)) })
     }
 
     private func merge(_ pull: CompanionPullRequest) -> some View {
         Section {
+            Fact(label: .factSource, value: HostText.line(pull.sourceBranch), isCode: true)
+            Fact(label: .factTarget, value: HostText.line(pull.targetBranch), isCode: true)
             Fact(label: .factCommit, value: HostText.commit(pull.head), isCode: true)
+            if pull.autoMerge {
+                Text(.refusedAutoMergeOn).font(.callout).foregroundStyle(Palette.warning)
+            }
             if let blocker = pull.mergeBlocker {
                 Text(blocker.label).font(.callout).foregroundStyle(Palette.muted)
             } else if let chosen = chosen(in: pull), pull.mayMerge {
@@ -154,11 +174,11 @@ struct PullRequestView: View {
                 } label: {
                     Text(.pullMergeMethod)
                 }
-                Text(chosen.meaning(of: HostText.commit(pull.head)))
+                Text(MergeAsked(method: chosen, pull: pull).meaning)
                     .font(.footnote)
                     .foregroundStyle(Palette.muted)
                 WideButton(title: .pullMerge, role: .primary, isBusy: host.isActing) {
-                    asked = MergeAsked(method: chosen, head: pull.head)
+                    asked = MergeAsked(method: chosen, pull: pull)
                     asksMerge = true
                 }
                 .disabled(!isIdle)
@@ -269,8 +289,10 @@ private struct ReviewerSheet: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .task(id: query) {
+                let asked = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !asked.isEmpty else { return found = [] }
                 do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                found = await host.reviewerCandidates(query, in: repository)
+                found = await host.reviewerCandidates(asked, in: repository)
             }
         }
     }

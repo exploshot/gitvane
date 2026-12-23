@@ -189,11 +189,13 @@ extension MergeMethod {
         }
     }
 
-    func meaning(of commit: String) -> LocalizedStringResource {
+    func meaning(of commit: String, from source: String, into target: String)
+        -> LocalizedStringResource
+    {
         switch self {
-        case .merge: .mergeCommitMeaning(commit)
-        case .squash: .mergeSquashMeaning(commit)
-        case .rebase: .mergeRebaseMeaning(commit)
+        case .merge: .mergeCommitMeaning(commit, source, target)
+        case .squash: .mergeSquashMeaning(commit, source, target)
+        case .rebase: .mergeRebaseMeaning(commit, source, target)
         }
     }
 }

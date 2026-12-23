@@ -35,6 +35,7 @@ struct FixtureOwner: OwnerCheck {
     var answer = OwnerAnswer.confirmed
 
     func confirm(_ reason: String) async -> OwnerAnswer { answer }
+    func confirmByBiometry(_ reason: String) async -> OwnerAnswer { answer }
 }
 
 @MainActor

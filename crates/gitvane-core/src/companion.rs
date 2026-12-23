@@ -28,7 +28,7 @@ use shared_types::companion::{
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
-use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
 use shared_types::text_safety::{bounded_line, bounded_passage, revealed};
 use shared_types::{
     BranchRef, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, RepositoryStatus, StatusEntry,
@@ -644,7 +644,7 @@ impl CompanionHost {
         &self,
         repository: &store::RecordId,
         number: u64,
-    ) -> Result<(PullRequestSnapshotKey, String)> {
+    ) -> Result<(PullRequestSnapshotKey, PullRequestSnapshotManifest)> {
         let key = PullRequestSnapshotKey {
             provider_repository_id: repository.as_str().to_owned(),
             number,
@@ -655,7 +655,7 @@ impl CompanionHost {
             .read_pull_request_snapshot(key.clone())
             .await?
             .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?;
-        Ok((key, held.head_oid))
+        Ok((key, held))
     }
 
     async fn reviews(&self, repository: &str) -> Result<CompanionReply> {
@@ -684,7 +684,8 @@ impl CompanionHost {
             .review(&stored, number)
             .await?
             .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?;
-        let (key, head) = self.held_head(&stored, number).await?;
+        let (key, held) = self.held_head(&stored, number).await?;
+        let head = held.head_oid;
         let store = self.session.store();
         let files = complete_files_at_head(&store, key.clone(), head.clone()).await?;
         let files_loading = files.is_none();
@@ -717,11 +718,11 @@ impl CompanionHost {
     ) -> Result<CompanionReply> {
         let (_, stored) = self.stored_repository(repository).await?;
         let (key, held) = self.held_head(&stored, number).await?;
-        if held != head {
+        if held.head_oid != head {
             return Err(rejected(CompanionRejection::StateChanged));
         }
         let store = self.session.store();
-        let file = complete_file_at_head(&store, key.clone(), held, file)
+        let file = complete_file_at_head(&store, key.clone(), held.head_oid, file)
             .await?
             .ok_or_else(|| rejected(CompanionRejection::FilesNotLoaded))?
             .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?;
@@ -1037,7 +1038,9 @@ impl CompanionHost {
                     CompanionChange::RemoveReviewer { login } => format!("unrequest {login:?}"),
                     CompanionChange::AddLabel { label } => format!("add label {label:?}"),
                     CompanionChange::RemoveLabel { label } => format!("remove label {label:?}"),
-                    CompanionChange::Merge { method } => format!("merge {method:?}"),
+                    CompanionChange::Merge { method, target_branch } => {
+                        format!("merge {method:?} into {target_branch:?}")
+                    }
                 };
                 let repository = self.repository_name(&write.repository)?;
                 text(&format!("{repository} #{} {} {changed}", write.number, write.head))

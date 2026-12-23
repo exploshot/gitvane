@@ -296,7 +296,8 @@ struct FixtureWorld: Sendable {
 
 extension FixtureWorld {
     static let openPull = CompanionPullRequest(
-        head: "8c41f0be2277", state: .open, draft: false, mayManage: true, mayMerge: true,
+        head: "8c41f0be2277", state: .open, draft: false, sourceBranch: "graph-pages",
+        targetBranch: "main", autoMerge: false, mayManage: true, mayMerge: true,
         canRerun: false, checksGreen: true, checkCount: 3,
         checks: [
             CompanionCheck(name: "build", state: .passed, seconds: 214, log: "11"),

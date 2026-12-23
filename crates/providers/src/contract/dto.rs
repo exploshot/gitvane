@@ -75,6 +75,14 @@ pub struct ChangeStanding {
     pub labels: Vec<String>,
     pub reviewers: Vec<String>,
     pub merge_methods: Option<Vec<ProviderMergeMethod>>,
+    pub auto_merge: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadPipeline {
+    pub id: u64,
+    pub sha: String,
+    pub passed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

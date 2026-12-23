@@ -37,6 +37,8 @@ const UNKNOWN_DRAFT_PREFIX: &str =
 const DRAFT_TITLE_ONLY: &str = "the title is only a draft prefix. Give the pull request a title.";
 const LABELS_NOT_SET: &str = "Forgejo did not set these labels";
 const LABEL_SEPARATOR: &str = ", ";
+const SCHEDULED_MERGE_EVENT: &str = "pull_scheduled_merge";
+const CANCELLED_MERGE_EVENT: &str = "pull_cancel_scheduled_merge";
 const DIFF_CACHE_POISONED: &str = "pull request diff cache lock failed";
 const DRAFT_TITLE_PREFIX: &str = "WIP: ";
 const DRAFT_TITLE_MARKERS: [&str; 2] = ["WIP:", "[WIP]"];
@@ -257,7 +259,20 @@ impl ForgejoAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ChangeStanding> {
-        self.rest.change_standing(repository, number).await
+        let mut standing = self.rest.change_standing(repository, number).await?;
+        let mut path = self.rest.repository_path(repository).await?;
+        path.extend(["issues".into(), positive_number(number)?, "timeline".into()]);
+        let timeline =
+            crate::provider_issues::issue_rows(self.rest.client(), &borrow_path(&path)).await?;
+        standing.auto_merge = !timeline.complete;
+        for event in &timeline.items {
+            match wire::text(event, "type")?.as_str() {
+                SCHEDULED_MERGE_EVENT => standing.auto_merge = true,
+                CANCELLED_MERGE_EVENT => standing.auto_merge = !timeline.complete,
+                _ => {}
+            }
+        }
+        Ok(standing)
     }
 
     pub async fn merge_options(

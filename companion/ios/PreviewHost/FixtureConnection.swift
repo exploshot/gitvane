@@ -124,7 +124,10 @@ actor FixtureConnection: CompanionConnection {
     }
 
     func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate] {
-        FixtureWorld.candidates.filter { query.isEmpty || $0.login.hasPrefix(query) }
+        guard !query.isEmpty else {
+            throw CompanionError.Refused(code: Refusal.malformedRequest)
+        }
+        return FixtureWorld.candidates.filter { $0.login.hasPrefix(query) }
     }
 
     func push(head: String) {

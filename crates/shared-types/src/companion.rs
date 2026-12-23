@@ -370,7 +370,7 @@ pub enum CompanionChange {
     RemoveReviewer { login: String },
     AddLabel { label: String },
     RemoveLabel { label: String },
-    Merge { method: ProviderMergeMethod },
+    Merge { method: ProviderMergeMethod, target_branch: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +379,9 @@ pub struct CompanionPullRequest {
     pub head: String,
     pub state: PrQueryState,
     pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub auto_merge: bool,
     pub may_manage: bool,
     pub may_merge: bool,
     pub can_rerun: bool,

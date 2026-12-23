@@ -105,14 +105,20 @@ extension CompanionChange {
 
 extension CompanionPullRequest {
     func allows(_ change: CompanionChange) -> Bool {
-        if case .merge(let method) = change {
+        if case .merge(let method, let target) = change {
             return mayMerge && checksGreen && mergeBlocker == nil && mergeMethods.contains(method)
+                && target == targetBranch
         }
-        return mayManage && state == .open
+        return mayManage && state == .open && (!autoMerge || change == .setDraft(draft: true))
     }
 }
 
 extension CompanionAction {
+    var isMerge: Bool {
+        if case .pullRequest(_, _, _, let change) = self { return change.isMerge }
+        return false
+    }
+
     func isSameRequest(as other: CompanionAction) -> Bool {
         guard
             case .review(let repository, let number, let head, .submit(let verdict, let body, _)) = self,

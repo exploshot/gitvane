@@ -1337,13 +1337,13 @@ impl GitlabAdapter {
     ) -> Result<ChangeStanding> {
         let mut path = self.repository_path(repository)?;
         let project = self.client.get(&borrow_path(&path)).await?;
-        let merge_methods = match wire::text(&project, "squash_option")?.as_str() {
-            "never" => vec![ProviderMergeMethod::Merge],
-            "always" => vec![ProviderMergeMethod::Squash],
-            "default_on" | "default_off" => {
+        let merge_methods = match project.get("squash_option").and_then(Value::as_str) {
+            Some("never") => vec![ProviderMergeMethod::Merge],
+            Some("always") => vec![ProviderMergeMethod::Squash],
+            Some("default_on" | "default_off") => {
                 vec![ProviderMergeMethod::Merge, ProviderMergeMethod::Squash]
             }
-            _ => return Err(wire::rejected("squash_option")),
+            Some(_) | None => Vec::new(),
         };
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let current = self.client.get(&borrow_path(&path)).await?;
@@ -1360,7 +1360,48 @@ impl GitlabAdapter {
             labels: label_names(&current)?,
             reviewers,
             merge_methods: Some(merge_methods),
+            auto_merge: wire::optional_flag(&current, "merge_when_pipeline_succeeds")?
+                == Some(true),
         })
+    }
+
+    pub async fn head_pipeline(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<Option<HeadPipeline>> {
+        let project = self.repository_path(repository)?;
+        let mut path = project.clone();
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::commit_oid_field(&current, "sha")? != expected_head {
+            return Err(wire::review_head_changed());
+        }
+        let Some(pipeline) = wire::optional_object(&current, "head_pipeline")? else {
+            return Ok(None);
+        };
+        let owner = RemoteRepositoryId::from_number(wire::count(pipeline, "project_id")?);
+        if &owner != repository.remote_id() {
+            return Ok(None);
+        }
+        let sha = wire::commit_oid_field(pipeline, "sha")?;
+        if sha != expected_head {
+            let mut path = project;
+            path.extend(["repository".into(), "commits".into(), sha.clone()]);
+            let commit = self.client.get(&borrow_path(&path)).await?;
+            let merges_head = wire::list(&commit, "parent_ids")?
+                .iter()
+                .any(|parent| parent.as_str() == Some(expected_head));
+            if !merges_head {
+                return Ok(None);
+            }
+        }
+        Ok(Some(HeadPipeline {
+            id: positive_id(wire::count(pipeline, "id")?, "head pipeline id")?,
+            sha,
+            passed: wire::text(pipeline, "status")? == "success",
+        }))
     }
 
     pub async fn job_log(

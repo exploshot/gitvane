@@ -552,7 +552,7 @@ final class HostModel {
             }
             try require(action)
             if let reason {
-                guard await confirmed(reason) else { return false }
+                guard await confirmed(reason, byBiometry: action.isMerge) else { return false }
                 try require(action)
             }
             let sequence = try earlierSequence ?? sequences.take()
@@ -612,15 +612,18 @@ final class HostModel {
         return .unknown
     }
 
-    private func confirmed(_ reason: LocalizedStringResource) async -> Bool {
+    private func confirmed(_ reason: LocalizedStringResource, byBiometry: Bool = false) async -> Bool {
         isAskingOwner = true
-        let answer = await owner.confirm(String(localized: reason))
+        let text = String(localized: reason)
+        let answer = byBiometry
+            ? await owner.confirmByBiometry(text) : await owner.confirm(text)
         isAskingOwner = false
         switch answer {
         case .confirmed: return true
         case .declined: return false
         case .impossible:
-            notice = Notice(text: String(localized: .ownerImpossible), isProblem: true)
+            let missing: LocalizedStringResource = byBiometry ? .ownerNeedsFaceID : .ownerImpossible
+            notice = Notice(text: String(localized: missing), isProblem: true)
             return false
         }
     }

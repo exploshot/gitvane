@@ -204,6 +204,59 @@ struct CompanionTests {
         #expect(host.unsent[Self.commented] == nil)
     }
 
+    private final class CountingOwner: OwnerCheck, @unchecked Sendable {
+        private(set) var faces = 0
+        private(set) var others = 0
+
+        func confirm(_ reason: String) async -> OwnerAnswer {
+            others += 1
+            return .confirmed
+        }
+
+        func confirmByBiometry(_ reason: String) async -> OwnerAnswer {
+            faces += 1
+            return .confirmed
+        }
+    }
+
+    private func merger(_ connection: FixtureConnection, owner: CountingOwner) async throws -> HostModel {
+        let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
+        let host = HostModel(
+            PreviewHost.computer, connection: connection, owner: owner,
+            sequences: SequenceBook(FixtureSecrets()), files: files)
+        host.start()
+        while host.snapshot.takenAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        await host.refreshPull(Self.reviewed)
+        return host
+    }
+
+    private func merge(on host: HostModel) async -> Bool {
+        await host.change(
+            .merge(method: .merge, targetBranch: "main"), on: Self.reviewed,
+            head: FixtureWorld.openPull.head)
+    }
+
+    @Test func everyMergeAsksForFaceIDAgain() async throws {
+        let connection = FixtureConnection(answers: [.refused("companion_checks_not_green")])
+        let owner = CountingOwner()
+        let host = try await merger(connection, owner: owner)
+        #expect(await !merge(on: host))
+        #expect(await merge(on: host))
+        #expect((owner.faces, owner.others) == (2, 0))
+    }
+
+    @Test func aDoubleTapMergesOnce() async throws {
+        let connection = FixtureConnection()
+        let owner = CountingOwner()
+        let host = try await merger(connection, owner: owner)
+        async let first = merge(on: host)
+        async let second = merge(on: host)
+        let answers = await [first, second]
+        #expect(answers.filter { $0 }.count == 1)
+        #expect(await connection.acted.count == 1)
+        #expect(owner.faces == 1)
+    }
+
     @Test func aCommentThatNeverArrivedIsSentAgainWithTheSameNumber() async throws {
         let connection = FixtureConnection(answers: [.unanswered])
         let host = try await writer(connection)

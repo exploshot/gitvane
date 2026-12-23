@@ -692,6 +692,7 @@ impl GithubAdapter {
             labels: named(&value, "labels", "name")?,
             reviewers: named(&value, "requested_reviewers", "login")?,
             merge_methods: None,
+            auto_merge: wire::optional_object(&value, "auto_merge")?.is_some(),
         })
     }
 

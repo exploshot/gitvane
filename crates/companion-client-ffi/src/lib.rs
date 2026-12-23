@@ -951,7 +951,7 @@ pub enum CompanionChange {
     RemoveReviewer { login: String },
     AddLabel { label: String },
     RemoveLabel { label: String },
-    Merge { method: MergeMethod },
+    Merge { method: MergeMethod, target_branch: String },
 }
 
 fn to_core_change(change: CompanionChange) -> CoreChange {
@@ -962,13 +962,13 @@ fn to_core_change(change: CompanionChange) -> CoreChange {
         CompanionChange::RemoveReviewer { login } => CoreChange::RemoveReviewer { login },
         CompanionChange::AddLabel { label } => CoreChange::AddLabel { label },
         CompanionChange::RemoveLabel { label } => CoreChange::RemoveLabel { label },
-        CompanionChange::Merge { method } => {
+        CompanionChange::Merge { method, target_branch } => {
             let method = match method {
                 MergeMethod::Merge => CoreMergeMethod::Merge,
                 MergeMethod::Squash => CoreMergeMethod::Squash,
                 MergeMethod::Rebase => CoreMergeMethod::Rebase,
             };
-            CoreChange::Merge { method }
+            CoreChange::Merge { method, target_branch }
         }
     }
 }
@@ -1034,6 +1034,9 @@ pub struct CompanionPullRequest {
     pub head: String,
     pub state: ReviewState,
     pub draft: bool,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub auto_merge: bool,
     pub may_manage: bool,
     pub may_merge: bool,
     pub can_rerun: bool,
@@ -1052,6 +1055,9 @@ impl From<CorePullRequest> for CompanionPullRequest {
             head: pull_request.head,
             state: pull_request.state.into(),
             draft: pull_request.draft,
+            source_branch: pull_request.source_branch,
+            target_branch: pull_request.target_branch,
+            auto_merge: pull_request.auto_merge,
             may_manage: pull_request.may_manage,
             may_merge: pull_request.may_merge,
             can_rerun: pull_request.can_rerun,

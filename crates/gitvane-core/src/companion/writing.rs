@@ -366,7 +366,7 @@ impl CompanionHost {
         let CompanionReviewWrite { repository, number, head, write } = write;
         let (source, stored) = self.stored_repository(&repository).await?;
         let (key, held) = self.held_head(&stored, number).await?;
-        if held != head {
+        if held.head_oid != head {
             return Err(rejected(CompanionRejection::StateChanged));
         }
         let held = HeldReview { source, stored, key, number, head };

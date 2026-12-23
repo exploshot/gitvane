@@ -606,6 +606,33 @@ pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequests
     Ok(ListLocalPullRequestsOutcome::Listed(records))
 }
 
+fn open_pull_request_revision(
+    repository: &Repository,
+    expected: Oid,
+    id: &LocalPullRequestId,
+) -> Result<Result<(MetadataRevision, u64), AdvanceLocalPullRequestHeadOutcome>, Error> {
+    let current = match read_metadata_revision(repository, expected, id, true) {
+        Ok(current) => current,
+        Err(ReadFailure::Corrupt(cause)) => {
+            return Ok(Err(AdvanceLocalPullRequestHeadOutcome::Refused(
+                LocalPullRequestAdvanceRefusal::Corrupt(cause),
+            )));
+        }
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+    };
+    if current.manifest.state != STATE_OPEN {
+        return Ok(Err(AdvanceLocalPullRequestHeadOutcome::Refused(
+            LocalPullRequestAdvanceRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState),
+        )));
+    }
+    let Some(revision) = current.manifest.revision.checked_add(1) else {
+        return Ok(Err(AdvanceLocalPullRequestHeadOutcome::Refused(
+            LocalPullRequestAdvanceRefusal::RevisionExhausted,
+        )));
+    };
+    Ok(Ok((current, revision)))
+}
+
 pub fn advance_local_pull_request_head(
     repo_path: &str,
     request: &AdvanceLocalPullRequestHeadRequest,
@@ -653,27 +680,10 @@ pub fn advance_local_pull_request_head(
             },
         ));
     }
-    let current = match read_metadata_revision(&repository, expected, &request.id, true) {
-        Ok(current) => current,
-        Err(ReadFailure::Corrupt(cause)) => {
-            return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-                LocalPullRequestAdvanceRefusal::Corrupt(cause),
-            ));
-        }
-        Err(ReadFailure::Unexpected(error)) => return Err(error),
-    };
-    if current.manifest.state != STATE_OPEN {
-        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-            LocalPullRequestAdvanceRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState),
-        ));
-    }
-    let revision = match current.manifest.revision.checked_add(1) {
-        Some(revision) => revision,
-        None => {
-            return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-                LocalPullRequestAdvanceRefusal::RevisionExhausted,
-            ));
-        }
+    let (current, revision) = match open_pull_request_revision(&repository, expected, &request.id)?
+    {
+        Ok(pair) => pair,
+        Err(outcome) => return Ok(outcome),
     };
     let head = resolve_input_commit(&repository, &request.head, OBJECT_HEAD)?;
     let base_oid = current.base_oid;
@@ -701,24 +711,9 @@ pub fn migrate_local_pull_request_manifest(
 ) -> Result<AdvanceLocalPullRequestHeadOutcome, Error> {
     let expected = canonical_oid(expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
     let repository = open_repository(repo_path)?;
-    let current = match read_metadata_revision(&repository, expected, id, true) {
-        Ok(current) => current,
-        Err(ReadFailure::Corrupt(cause)) => {
-            return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-                LocalPullRequestAdvanceRefusal::Corrupt(cause),
-            ));
-        }
-        Err(ReadFailure::Unexpected(error)) => return Err(error),
-    };
-    if current.manifest.state != STATE_OPEN {
-        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-            LocalPullRequestAdvanceRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState),
-        ));
-    }
-    let Some(revision) = current.manifest.revision.checked_add(1) else {
-        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-            LocalPullRequestAdvanceRefusal::RevisionExhausted,
-        ));
+    let (current, revision) = match open_pull_request_revision(&repository, expected, id)? {
+        Ok(pair) => pair,
+        Err(outcome) => return Ok(outcome),
     };
     let head_oid = canonical_oid(&current.manifest.head_oid, NON_CANONICAL_MANIFEST_OID)?;
     let parents = unique_oids(&[expected, current.base_oid, head_oid]);

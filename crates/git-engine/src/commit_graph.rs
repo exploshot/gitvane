@@ -794,31 +794,27 @@ fn worktree_gitlink_matches(
     worktree_name: &str,
     gitlink_path: &Path,
 ) -> Result<bool, Error> {
-    let metadata = match std::fs::metadata(gitlink_path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(false),
-        Err(error) => {
-            return Err(Error::Repo {
+    let denied_or_err = |error: std::io::Error| -> Result<bool, Error> {
+        match error.kind() {
+            ErrorKind::PermissionDenied => Ok(false),
+            _ => Err(Error::Repo {
                 operation: CHECK_WORKTREE_PATH_OPERATION,
                 path: Some(gitlink_path.to_path_buf()),
                 detail: error.to_string(),
-            });
+            }),
         }
+    };
+    let metadata = match std::fs::metadata(gitlink_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return denied_or_err(error),
     };
     if !metadata.is_file() {
         return Ok(false);
     }
     let contents = match std::fs::read(gitlink_path) {
         Ok(contents) => contents,
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(false),
-        Err(error) => {
-            return Err(Error::Repo {
-                operation: CHECK_WORKTREE_PATH_OPERATION,
-                path: Some(gitlink_path.to_path_buf()),
-                detail: error.to_string(),
-            });
-        }
+        Err(error) => return denied_or_err(error),
     };
     let mut end = contents.len();
     while end > 0 && (contents[end - 1] == b'\n' || contents[end - 1] == b'\r') {
@@ -833,14 +829,7 @@ fn worktree_gitlink_matches(
     let expected =
         match repo.commondir().join(WORKTREE_ADMIN_DIRECTORY).join(worktree_name).canonicalize() {
             Ok(expected) => expected,
-            Err(error) if error.kind() == ErrorKind::PermissionDenied => return Ok(false),
-            Err(error) => {
-                return Err(Error::Repo {
-                    operation: CHECK_WORKTREE_PATH_OPERATION,
-                    path: Some(gitlink_path.to_path_buf()),
-                    detail: error.to_string(),
-                });
-            }
+            Err(error) => return denied_or_err(error),
         };
     let target = Path::new(std::ffi::OsStr::from_bytes(target));
     let target = if target.is_absolute() {

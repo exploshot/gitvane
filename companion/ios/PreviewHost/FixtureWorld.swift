@@ -44,6 +44,43 @@ struct FixtureWorld: Sendable {
             conflicted: 0, ahead: 0, behind: 0, failingChecks: 1, waitingReviews: 0),
     ]
 
+    private static func commit(
+        _ digit: String, _ subject: String, _ author: String, minutes: Double, names: [String] = []
+    ) -> CompanionCommit {
+        CompanionCommit(
+            id: String(repeating: digit, count: 40), subject: subject, author: author,
+            atSeconds: ago(minutes) / 1_000, names: names)
+    }
+
+    static let commits = [
+        commit("8", "Share graph pages instead of copying them", "ada", minutes: 40, names: ["feat/graph-pages"]),
+        commit("7", "Keep the cursor valid after a refresh", "ada", minutes: 180),
+        commit("6", "Count lanes once per page", "lin", minutes: 1_600, names: ["main", "origin/main", "v0.4.0"]),
+    ]
+
+    static let earlierCommits = [commit("5", "Start the graph pages", "you", minutes: 4_000)]
+
+    static let commitMessage =
+        "Share graph pages instead of copying them\n\nThe reader keeps the page while it scrolls."
+
+    static let stashed = [
+        commit("4", "On feat/graph-pages: half a benchmark", "", minutes: 300, names: ["feat/graph-pages"]),
+    ]
+
+    static let branches = [
+        CompanionBranch(
+            reference: "refs/heads/feat/graph-pages", name: "feat/graph-pages", remote: false,
+            current: true, ahead: 2, behind: 1, upstream: "origin/feat/graph-pages", worktree: "gitvane"),
+        CompanionBranch(
+            reference: "refs/heads/main", name: "main", remote: false, current: false, ahead: 0, behind: 0,
+            upstream: "origin/main", worktree: nil),
+        CompanionBranch(
+            reference: "refs/remotes/origin/main", name: "origin/main", remote: true, current: false,
+            ahead: 0, behind: 0, upstream: nil, worktree: nil),
+    ]
+
+    static let tags = ["v0.4.0", "v0.3.0"]
+
     static let issueRows = [
         CompanionIssueRow(
             tracker: nil, key: "#31", title: "The graph flickers while scrolling", open: true, state: nil,

@@ -20,6 +20,10 @@ enum Destination: Hashable {
     case jobLog(repository: String, check: CompanionCheck)
     case issues(CompanionRepository)
     case issue(IssueReference)
+    case history(CompanionRepository, reference: String?)
+    case branches(CompanionRepository)
+    case stashes(CompanionRepository)
+    case commit(CommitReference)
     case computer(Computer.ID)
 }
 

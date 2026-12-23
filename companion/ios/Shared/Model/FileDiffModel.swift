@@ -1,11 +1,44 @@
 import Foundation
 import Observation
 
+struct CommitReference: Hashable {
+    let repository: String
+    let commit: String
+    let stash: Bool
+}
+
+enum DiffSource: Hashable {
+    case review(ReviewReference, head: String)
+    case changes(CommitReference)
+}
+
 struct ReviewFileReference: Hashable {
-    let review: ReviewReference
-    let head: String
+    let source: DiffSource
     let files: [CompanionReviewFile]
     let index: Int
+
+    init(review: ReviewReference, head: String, files: [CompanionReviewFile], index: Int) {
+        source = .review(review, head: head)
+        self.files = files
+        self.index = index
+    }
+
+    init(commit: CommitReference, files: [CompanionReviewFile], index: Int) {
+        source = .changes(commit)
+        self.files = files
+        self.index = index
+    }
+
+    var review: ReviewReference? {
+        if case .review(let review, _) = source { review } else { nil }
+    }
+
+    var head: String {
+        switch source {
+        case .review(_, let head): head
+        case .changes(let commit): commit.commit
+        }
+    }
 }
 
 struct DiffComments: Equatable {
@@ -96,10 +129,23 @@ final class FileDiffModel {
     func refreshComments(over connection: any CompanionConnection) async throws {
         guard file != nil, reference.files.indices.contains(index) else { return }
         let asked = index
-        let part = try await connection.reviewFile(
-            repository: reference.review.repository, number: reference.review.number,
-            head: reference.head, file: reference.files[asked].key, from: 0)
+        let part = try await slice(over: connection, of: asked, from: 0)
         if asked == index { file?.comments = part.comments }
+    }
+
+    private func slice(over connection: any CompanionConnection, of file: Int, from: UInt64) async throws
+        -> CompanionFileDiff
+    {
+        let key = reference.files[file].key
+        switch reference.source {
+        case .review(let review, let head):
+            return try await connection.reviewFile(
+                repository: review.repository, number: review.number, head: head, file: key, from: from)
+        case .changes(let commit):
+            return try await connection.changeFile(
+                repository: commit.repository, commit: commit.commit, stash: commit.stash, file: key,
+                from: from)
+        }
     }
 
     private func read(over connection: any CompanionConnection, from: UInt64) async {
@@ -109,9 +155,7 @@ final class FileDiffModel {
         problem = nil
         isOutdated = false
         do {
-            let part = try await connection.reviewFile(
-                repository: reference.review.repository, number: reference.review.number,
-                head: reference.head, file: reference.files[asked].key, from: from)
+            let part = try await slice(over: connection, of: asked, from: from)
             guard asked == index else { return }
             if from == 0 {
                 file = part

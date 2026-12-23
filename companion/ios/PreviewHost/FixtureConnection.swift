@@ -143,6 +143,46 @@ actor FixtureConnection: CompanionConnection {
         return diff
     }
 
+    func history(repository: String, reference: String?, after: CompanionHistoryCursor?) async throws
+        -> CompanionHistory
+    {
+        let next = CompanionHistoryCursor(tip: FixtureWorld.commits[0].id, snapshot: "s", position: "1")
+        return CompanionHistory(
+            branch: "feat/graph-pages",
+            commits: after == nil ? FixtureWorld.commits : FixtureWorld.earlierCommits,
+            next: after == nil ? next : nil)
+    }
+
+    func changes(repository: String, commit: String, stash: Bool) async throws -> CompanionChanges {
+        let listed = stash ? FixtureWorld.stashed : FixtureWorld.commits
+        guard let held = listed.first(where: { $0.id == commit }) else {
+            throw CompanionError.Refused(code: Refusal.stateChanged)
+        }
+        return CompanionChanges(
+            commit: held, message: FixtureWorld.commitMessage, files: FixtureWorld.listedFiles,
+            fileCount: UInt64(FixtureWorld.listedFiles.count))
+    }
+
+    func changeFile(repository: String, commit: String, stash: Bool, file: String, from: UInt64)
+        async throws -> CompanionFileDiff
+    {
+        guard var diff = world.file(file, from: from) else {
+            throw CompanionError.Refused(code: Refusal.stateChanged)
+        }
+        diff.comments = []
+        return diff
+    }
+
+    func refs(repository: String) async throws -> CompanionRefs {
+        CompanionRefs(
+            branches: FixtureWorld.branches, branchCount: UInt64(FixtureWorld.branches.count),
+            tags: FixtureWorld.tags, tagCount: UInt64(FixtureWorld.tags.count))
+    }
+
+    func stashes(repository: String) async throws -> CompanionStashes {
+        CompanionStashes(stashes: FixtureWorld.stashed, count: UInt64(FixtureWorld.stashed.count))
+    }
+
     func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest {
         var pull = world.pull
         if let pushedHead { pull.head = pushedHead }

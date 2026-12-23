@@ -115,6 +115,16 @@ struct RootView: View {
             if let host = app.host { IssuesView(host: host, repository: repository) }
         case .issue(let issue):
             if let host = app.host { IssueView(host: host, reference: issue) }
+        case .history(let repository, let reference):
+            if let host = app.host {
+                HistoryView(host: host, repository: repository, reference: reference)
+            }
+        case .branches(let repository):
+            if let host = app.host { BranchesView(host: host, repository: repository) }
+        case .stashes(let repository):
+            if let host = app.host { StashesView(host: host, repository: repository) }
+        case .commit(let commit):
+            if let host = app.host { CommitView(host: host, reference: commit) }
         }
     }
 

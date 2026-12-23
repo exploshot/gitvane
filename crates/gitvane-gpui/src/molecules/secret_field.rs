@@ -5,8 +5,11 @@ use gpui::{
 };
 use team_docs::Zeroizing;
 
-use crate::atoms::{IconButtonKind, IconName, icon_button, mono_text};
+use crate::atoms::{
+    ButtonKind, ClickHandler, IconButtonKind, IconName, button, icon_button, mono_text,
+};
 use crate::copy;
+use crate::element_ids::secret_save_button_id;
 use crate::molecules::content_layout as layout;
 use crate::theme;
 
@@ -55,15 +58,23 @@ fn copy_concealed(value: &SharedString, cx: &mut App) {
 pub struct SecretField {
     id: &'static str,
     value: SharedString,
+    save: Option<ClickHandler>,
 }
 
 pub fn secret_field(id: &'static str, value: &Zeroizing<String>) -> SecretField {
-    SecretField { id, value: SharedString::from(value.as_str().to_owned()) }
+    SecretField { id, value: SharedString::from(value.as_str().to_owned()), save: None }
+}
+
+impl SecretField {
+    pub fn on_save(mut self, save: Option<ClickHandler>) -> Self {
+        self.save = save;
+        self
+    }
 }
 
 impl RenderOnce for SecretField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, value } = self;
+        let Self { id, value, save } = self;
         let revealed = window.use_keyed_state(id, cx, |_, _| false);
         let shown = *revealed.read(cx);
         let toggle_revealed = revealed.clone();
@@ -102,9 +113,14 @@ impl RenderOnce for SecretField {
             )
             .into_any_element(),
         ];
+        let save = save.map(|save| {
+            let id = secret_save_button_id(id);
+            button(ButtonKind::Secondary, id, copy::SECRET_FIELD_SAVE, Some(save))
+        });
         layout::inline(layout::COMPACT)
             .debug_selector(move || id.to_owned())
             .child(shown_text)
             .children(actions)
+            .children(save)
     }
 }

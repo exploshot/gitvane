@@ -45,6 +45,7 @@ pub mod model_keys;
 pub mod model_provider_status;
 pub mod model_spend;
 pub mod oauth;
+pub mod password_manager;
 pub mod presence_links;
 pub mod preview_route;
 mod probe_cache;

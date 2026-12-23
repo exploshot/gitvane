@@ -1150,6 +1150,7 @@ const SELECT_TRIGGER_SUFFIX: &str = "-trigger";
 
 formatted_id!(select_trigger_selector(selector: &str) -> String, "{selector}{SELECT_TRIGGER_SUFFIX}");
 formatted_id!(choice_id(menu: &str, index: usize) -> SharedString, "{menu}{ACCOUNT_CHOICE_INFIX}{index}");
+formatted_id!(secret_save_button_id(field: &str) -> SharedString, "{field}-save");
 prefixed_id!(account_field_id, ACCOUNT_FIELD_PREFIX = "account-field-", &str);
 prefixed_id!(source_row_id, SOURCE_ROW_PREFIX = "source-row-", usize);
 prefixed_id!(source_session_id, SOURCE_SESSION_PREFIX = "source-session-", usize);
@@ -2427,6 +2428,13 @@ formatted_id!(pr_defer_preset_id(minutes: u64) -> String, "{PR_DEFER_PRESET_PREF
 pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
 pub const ISSUE_RICH_CONTENT_SELECTOR: &str = "issue-rich-content";
 pub const ISSUE_CARD_SECTIONS_SELECTOR: &str = "issue-card-sections";
+
+pub const SECRET_SAVE_SELECTOR: &str = "secret-save";
+pub const SECRET_SAVE_TITLE_ID: &str = "secret-save-title";
+pub const SECRET_SAVE_ACCOUNT_ID: &str = "secret-save-account";
+pub const SECRET_SAVE_VAULT_ID: &str = "secret-save-vault";
+pub const SECRET_SAVE_CANCEL_ID: &str = "secret-save-cancel";
+pub const SECRET_SAVE_SUBMIT_ID: &str = "secret-save-submit";
 
 pub const SPACE_DIALOG_SELECTOR: &str = "space-dialog";
 pub const SPACE_DIALOG_CANCEL_ID: &str = "space-dialog-cancel";

@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use providers::password_manager::SecretItem;
 use providers::relay_spaces::{RelayRole, RelaySpace};
 use serde::Serialize;
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
@@ -8,7 +10,7 @@ use shared_types::{SpaceDevice, SpaceRole, SpaceStatus};
 use store::{SpaceKey, SpaceRejection, SqlStore, StoredSpaceEntryState};
 use team_docs::{
     AdmissionCode, DeviceCode, DeviceId, RecordId, RecoveryKey, Seat, SpaceId, SpaceIdentity,
-    refuse,
+    Zeroizing, refuse,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::live_spaces::{
@@ -23,6 +25,7 @@ use workspace_runtime::space_sync::take_space_version;
 use workspace_runtime::team_identity::trust_scope_at;
 
 use crate::gitvane_account::GitVaneAccountRelay;
+use crate::password_manager::{SavedSecret, save_secret_to};
 pub use crate::space_log::SpaceAccountName;
 
 const OPERATION: &str = "space_service";
@@ -34,6 +37,21 @@ pub const LINK_CONSEQUENCE: &str = "All branch reviews and local pull request re
     repository, also the existing ones, will be shared with every member of the space. So will the \
     programmes that contain its pull requests: title, goal, groups, pull request titles and links, \
     steps, dependencies and pull request state.";
+
+const RECOVERY_ITEM_TITLE: &str = "GitVane recovery code";
+const RECOVERY_ITEM_NOTES: &str = "Opens the encrypted GitVane space named in the user name when \
+    all devices are lost. The GitVane account is needed as well.";
+const RECOVERY_ITEM_TAG: &str = "GitVane";
+
+pub fn recovery_code_item(space: SpaceId, code: Zeroizing<String>) -> SecretItem {
+    SecretItem {
+        title: RECOVERY_ITEM_TITLE.to_owned(),
+        username: space.to_hex(),
+        secret: code,
+        notes: RECOVERY_ITEM_NOTES.to_owned(),
+        tags: vec![RECOVERY_ITEM_TAG.to_owned()],
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +264,22 @@ impl SpaceService {
         let mut replica = self.replica(space).await?;
         let mut relay = self.relay.space_connection().await?;
         space_admin::remove(&mut replica, &mut relay.account, &mut relay.log, removal).await
+    }
+
+    pub async fn save_recovery_code(
+        &self,
+        space: SpaceId,
+        code: Zeroizing<String>,
+        directories: Vec<PathBuf>,
+        account: Option<String>,
+        vault: String,
+    ) -> Result<SavedSecret> {
+        let store = Arc::clone(&self.store);
+        run_blocking(OPERATION, move || {
+            let item = recovery_code_item(space, code);
+            save_secret_to(&directories, &store, &item, account.as_deref(), &vault)
+        })
+        .await
     }
 
     pub async fn recovery_key(&self, space: SpaceId) -> Result<RecoveryKey> {

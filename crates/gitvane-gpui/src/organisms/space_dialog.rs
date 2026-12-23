@@ -64,14 +64,17 @@ fn details(dialog: &SpaceDialog, shown: &'static str, own: Option<DeviceId>) -> 
 pub fn space_dialog(
     dialog: &SpaceDialog,
     own: Option<DeviceId>,
+    can_save: bool,
     focus: &FocusHandle,
     on_action: &ActionHandler<SpaceAction>,
 ) -> AnyElement {
     let lines = copy::space_step(&dialog.step);
+    let saves = can_save && !dialog.busy && matches!(dialog.step, SpaceStep::RecoveryCode { .. });
     let code = dialog.shown_code().map(|code| {
+        let save = press_if(saves, action_click(on_action, SpaceAction::SaveCode));
         layout::column(layout::COMPACT)
             .child(section_title(lines.shown))
-            .child(secret_field(shown_code_id(&dialog.step), code))
+            .child(secret_field(shown_code_id(&dialog.step), code).on_save(save))
     });
     let masked = matches!(dialog.step, SpaceStep::JoinCode { .. } | SpaceStep::RecoverCode { .. });
     let input = lines.field.map(|(label, placeholder)| {

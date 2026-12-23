@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_core::space_service::{RepositoryLink, SpaceService};
+use gitvane_core::space_service::{RepositoryLink, SpaceService, recovery_code_item};
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, Entity, EventEmitter, Render, WeakEntity, Window, div};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, Result};
@@ -12,6 +12,7 @@ use workspace_runtime::live_spaces::{SpaceEvent, SpaceNotice, SpaceReport};
 use workspace_runtime::space_admin::AdminOutcome;
 use workspace_runtime::space_sync::PublishOutcome;
 
+use super::secret_save::{SecretSaveClosed, SecretSaveView};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, tracked_view};
@@ -31,6 +32,7 @@ type Offer = (&'static str, SpaceAction);
 
 pub struct SpacesView {
     backend: SpaceBackend,
+    saver: Entity<SecretSaveView>,
     jobs: Entity<BackgroundJobs>,
     messages: Entity<MessageCentre>,
     model: SpacesModel,
@@ -68,8 +70,16 @@ impl SpacesView {
             }
         })
         .detach();
+        let passwords = backend.passwords.clone();
+        let saver = cx.new(|cx| SecretSaveView::new(passwords, jobs.clone(), messages.clone(), cx));
+        cx.observe(&saver, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&saver, |view, _, closed: &SecretSaveClosed, cx| {
+            view.saver_closed(closed.saved, cx)
+        })
+        .detach();
         Self {
             backend,
+            saver,
             jobs,
             messages,
             model: SpacesModel::default(),
@@ -176,7 +186,29 @@ impl SpacesView {
         });
     }
 
-    fn show(&mut self, step: SpaceStep) {
+    fn saver_closed(&mut self, saved: bool, cx: &mut Context<Self>) {
+        self.focus_pending = self.dialog().is_some();
+        if saved {
+            self.change_dialog(|dialog| {
+                dialog.confirmed |= matches!(dialog.step, SpaceStep::RecoveryCode { .. })
+            });
+        }
+        cx.notify();
+    }
+
+    fn save_code(&self, cx: &mut Context<Self>) {
+        if let Some(SpaceDialog { step: SpaceStep::RecoveryCode { space, code, .. }, .. }) =
+            self.dialog().filter(|dialog| !dialog.busy)
+        {
+            let item = recovery_code_item(*space, code.clone());
+            self.saver.update(cx, |saver, cx| saver.open(item, cx));
+        }
+    }
+
+    fn show(&mut self, step: SpaceStep, cx: &mut Context<Self>) {
+        if matches!(step, SpaceStep::RecoveryCode { .. }) {
+            self.saver.update(cx, |saver, cx| saver.refresh(cx));
+        }
         self.model.dialog = Some(SpaceDialog::new(step));
         self.focus_pending = true;
     }
@@ -190,7 +222,7 @@ impl SpacesView {
         match action {
             SpaceAction::Open(step) => {
                 if self.model.dialog.is_none() {
-                    self.show(step);
+                    self.show(step, cx);
                 } else {
                     self.messages.update(cx, |messages, cx| {
                         let line = copy::SPACE_DIALOG_OPEN;
@@ -239,6 +271,7 @@ impl SpacesView {
                     self.end_dialog();
                 }
             }
+            SpaceAction::SaveCode => self.save_code(cx),
             SpaceAction::Submit => self.submit(cx),
             SpaceAction::Edit(text) => self.change_dialog(|dialog| dialog.text = text),
             SpaceAction::Choose(index) => self.change_dialog(|dialog| dialog.choose(index)),
@@ -324,7 +357,7 @@ impl SpacesView {
         }
         if let Some(step) = next.step {
             let asks_again = matches!(step, SpaceStep::Link { .. });
-            self.show(step);
+            self.show(step, cx);
             self.held = next.held;
             self.change_dialog(|dialog| dialog.choice = choice.filter(|_| asks_again));
         }
@@ -535,8 +568,13 @@ impl Render for SpacesView {
             window.focus(&self.focus.trap, cx);
         }
         let on_action = Self::handler(&cx.entity());
+        let saver = self.saver.read(cx);
         match &self.model.dialog {
-            Some(dialog) => space_dialog(dialog, self.model.device(), &self.focus.trap, &on_action),
+            Some(_) if saver.dialog().is_some() => self.saver.clone().into_any_element(),
+            Some(dialog) => {
+                let own = self.model.device();
+                space_dialog(dialog, own, saver.available(), &self.focus.trap, &on_action)
+            }
             None => div().into_any_element(),
         }
     }

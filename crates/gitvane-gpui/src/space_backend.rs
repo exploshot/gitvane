@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
@@ -16,6 +17,7 @@ use workspace_runtime::space_admin::{AdminOutcome, Recovered};
 use crate::copy;
 use crate::messages::escape_control;
 use crate::model::{SpaceOverview, SpaceRow, SpaceSecret, SpaceStep};
+use crate::password_backend::PasswordBackend;
 use crate::runtime::{RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -25,6 +27,7 @@ pub struct SpaceBackend {
     pub(crate) relay: Arc<GitVaneAccountRelay>,
     pub account: Arc<GitVaneAccountService>,
     pub live: Arc<LiveSpaces>,
+    pub passwords: PasswordBackend,
 }
 
 #[derive(Default)]
@@ -205,8 +208,10 @@ impl SpaceBackend {
         relay: Arc<GitVaneAccountRelay>,
         store: Arc<SqlStore>,
         vault: Arc<dyn KeyVault + Send + Sync>,
+        directories: Vec<PathBuf>,
     ) -> Self {
         Self {
+            passwords: PasswordBackend::new(handle.clone(), Arc::clone(&store), directories),
             handle,
             service: Arc::new(SpaceService::new(Arc::clone(&relay), Arc::clone(&store))),
             relay: Arc::clone(&relay),

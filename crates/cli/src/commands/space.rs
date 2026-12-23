@@ -13,6 +13,7 @@ use serde::Serialize;
 use shared_errors::{Error, RelaySpaceError};
 use shared_types::{SpaceDevice, SpaceStatus};
 use team_docs::{AdmissionCode, DeviceId, RecoveryKey, Seat, SpaceId, Zeroizing, refuse};
+use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::space_admin::Removal;
 
 use crate::GlobalArgs;
@@ -65,8 +66,14 @@ pub enum SpaceCommand {
     Create {
         #[arg(long, value_parser = crate::parse_text, help = LABEL_HELP)]
         label: String,
-        #[arg(long, help = "Create the space without a recovery code")]
+        #[arg(
+            long,
+            conflicts_with = "save_vault",
+            help = "Create the space without a recovery code"
+        )]
         no_recovery: bool,
+        #[command(flatten)]
+        save: SaveArgs,
     },
     #[command(about = "Print the code that lets a member admit this device")]
     DeviceCode {
@@ -131,6 +138,8 @@ pub enum SpaceCommand {
     RecoveryCode {
         #[arg(value_parser = SpaceId::from_hex, help = SPACE_HELP)]
         space: SpaceId,
+        #[command(flatten)]
+        save: SaveArgs,
     },
     #[command(about = "Open a space with its recovery code from standard input")]
     Recover {
@@ -138,6 +147,8 @@ pub enum SpaceCommand {
         space: SpaceId,
         #[arg(long, value_parser = crate::parse_text, help = LABEL_HELP)]
         label: String,
+        #[command(flatten)]
+        save: SaveArgs,
     },
     #[command(about = "Share the reviews and programmes of this repository with a space")]
     Link {
@@ -180,6 +191,14 @@ pub struct SeatArgs {
     new_member: bool,
     #[arg(long, value_parser = DeviceId::from_hex, help = "The device belongs to the member of this device")]
     same_member_as: Option<DeviceId>,
+}
+
+#[derive(Debug, Clone, Args, PartialEq, Eq)]
+pub struct SaveArgs {
+    #[arg(long, value_name = "VAULT", value_parser = crate::parse_text, help = "Also save the recovery code to this 1Password vault, by name or ID")]
+    save_vault: Option<String>,
+    #[arg(long, value_name = "ACCOUNT", requires = "save_vault", value_parser = crate::parse_text, help = "1Password account of the vault, by email, address or ID")]
+    save_account: Option<String>,
 }
 
 impl From<SeatArgs> for Seat {
@@ -254,9 +273,26 @@ fn read_hidden_code(prompt: &str) -> Result<Zeroizing<String>, Failure> {
     code
 }
 
-fn stores_recovery_code(key: &RecoveryKey) -> Result<bool, Failure> {
+async fn stores_recovery_code(
+    service: &SpaceService,
+    space: SpaceId,
+    key: &RecoveryKey,
+    save: SaveArgs,
+) -> Result<bool, Failure> {
+    let code = key.to_code();
     tell(view::RECOVERY_CODE_TITLE)?;
-    tell(&key.to_code())?;
+    tell(&code)?;
+    if let Some(vault) = save.save_vault {
+        tell(view::SAVING_CODE)?;
+        let directories = cli_search_paths_without_shell();
+        match service.save_recovery_code(space, code, directories, save.save_account, vault).await {
+            Ok(saved) => {
+                tell(&view::code_saved(saved.not_remembered.as_ref()))?;
+                return Ok(true);
+            }
+            Err(error) => tell(&view::code_not_saved(&error))?,
+        }
+    }
     accepts(&view::recovery_code_notice())
 }
 
@@ -305,23 +341,32 @@ async fn repository(global: &GlobalArgs) -> Result<String, Failure> {
     Failure::settle(path, closed)
 }
 
-async fn offer_recovery(service: &SpaceService, space: SpaceId) -> Result<bool, Failure> {
+async fn offer_recovery(
+    service: &SpaceService,
+    space: SpaceId,
+    save: SaveArgs,
+) -> Result<bool, Failure> {
     let key = service.recovery_key(space).await?;
-    if !stores_recovery_code(&key)? {
+    if !stores_recovery_code(service, space, &key, save).await? {
         return Ok(false);
     }
     service.set_recovery(space, Some(&key)).await?;
     Ok(true)
 }
 
-async fn create(service: &SpaceService, label: &str, no_recovery: bool) -> Result<Output, Failure> {
+async fn create(
+    service: &SpaceService,
+    label: &str,
+    no_recovery: bool,
+    save: SaveArgs,
+) -> Result<Output, Failure> {
     if !no_recovery && !on_terminal() {
         return Err(invalid(RECOVERY_CHOICE));
     }
     let mut created = service.create(label).await?;
     let space = SpaceId::from_hex(&created.space_id)?;
     let recovery_code_set = !no_recovery
-        && offer_recovery(service, space).await.map_err(|failure| {
+        && offer_recovery(service, space, save).await.map_err(|failure| {
             with_warning(failure, view::created_without_code(&created.space_id))
         })?;
     if recovery_code_set {
@@ -365,7 +410,12 @@ async fn join(
     Output::new(JOIN_COMMAND, &status, view::members(&status)?)
 }
 
-async fn recover(service: &SpaceService, space: SpaceId, label: &str) -> Result<Output, Failure> {
+async fn recover(
+    service: &SpaceService,
+    space: SpaceId,
+    label: &str,
+    save: SaveArgs,
+) -> Result<Output, Failure> {
     if !on_terminal() {
         return Err(invalid(RECOVERY_TERMINAL));
     }
@@ -374,7 +424,10 @@ async fn recover(service: &SpaceService, space: SpaceId, label: &str) -> Result<
     confirm(&view::recovery_question(&offer.status())?, false)?;
     let recovered = service.recover(offer, label).await?;
     let old_code_kept = || view::old_code_kept(&space.to_hex());
-    let stored = tell(view::REPLACE_CODE).and_then(|()| stores_recovery_code(recovered.key()));
+    let stored = match tell(view::REPLACE_CODE) {
+        Ok(()) => stores_recovery_code(service, space, recovered.key(), save).await,
+        Err(failure) => Err(failure),
+    };
     if !stored.map_err(|failure| with_warning(failure, old_code_kept()))? {
         return Err(with_warning(invalid(CONFIRM_REFUSED), old_code_kept()));
     }
@@ -472,7 +525,9 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
             let spaces = service.account_spaces().await?;
             Output::new(LIST_COMMAND, &spaces, view::account_spaces(&spaces))
         }
-        SpaceCommand::Create { label, no_recovery } => create(&service, &label, no_recovery).await,
+        SpaceCommand::Create { label, no_recovery, save } => {
+            create(&service, &label, no_recovery, save).await
+        }
         SpaceCommand::DeviceCode { label } => {
             let code = service.device_code(&label).await?;
             tell(&view::own_fingerprint(service.device().await?))?;
@@ -497,16 +552,18 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         SpaceCommand::Remove { space, device, member, yes } => {
             remove(&service, space, device, member, yes).await
         }
-        SpaceCommand::RecoveryCode { space } => {
+        SpaceCommand::RecoveryCode { space, save } => {
             if !on_terminal() {
                 return Err(invalid(RECOVERY_TERMINAL));
             }
-            if !offer_recovery(&service, space).await? {
+            if !offer_recovery(&service, space, save).await? {
                 return Err(invalid(CONFIRM_REFUSED));
             }
             Output::new(RECOVERY_CODE_COMMAND, &true, view::RECOVERY_CODE_SET.to_owned())
         }
-        SpaceCommand::Recover { space, label } => recover(&service, space, &label).await,
+        SpaceCommand::Recover { space, label, save } => {
+            recover(&service, space, &label, save).await
+        }
         SpaceCommand::Link { space, moves_from, yes } => {
             link(&service, space, &repository(global).await?, moves_from, yes).await
         }

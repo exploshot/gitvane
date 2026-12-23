@@ -215,6 +215,7 @@ define_error_codes! {
     Error::RelaySpace { reason: RelaySpaceError::OwnerMakesRoom } => "relay_space_owner_makes_room", Refused,
     Error::RelaySpace { reason: RelaySpaceError::Busy } => "relay_space_busy", Busy,
     Error::RelaySpace { .. } => "relay_space", Refused,
+    Error::PasswordManager { .. } => "password_manager", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

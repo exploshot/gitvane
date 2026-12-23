@@ -90,6 +90,7 @@ mod review_side_pane;
 mod review_submit_dialog;
 mod revision_browser;
 mod saved_pull_requests;
+mod secret_save_dialog;
 mod setting_row;
 mod settings_live_effect;
 mod settings_shell;
@@ -255,6 +256,7 @@ pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, review_side_pane, s
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog, review_submit_panel};
 pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
+pub use secret_save_dialog::secret_save_dialog;
 pub use setting_row::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
     TypedEditHandler, setting_row, setting_sections, signing_effective_group, signing_row,

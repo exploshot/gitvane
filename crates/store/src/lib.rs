@@ -268,10 +268,10 @@ pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
-    get_pull_request_panes, get_review_panes, get_scheduled_advisory_corpus_snapshot,
-    get_window_bounds, get_workspace_session, put_app_settings, put_pull_request_panes,
-    put_review_panes, put_window_bounds, put_workspace_session, store_identity,
-    update_app_settings,
+    get_password_vault, get_pull_request_panes, get_review_panes,
+    get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
+    put_app_settings, put_password_vault, put_pull_request_panes, put_review_panes,
+    put_window_bounds, put_workspace_session, store_identity, update_app_settings,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};

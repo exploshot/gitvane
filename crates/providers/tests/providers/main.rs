@@ -48,6 +48,8 @@ mod oauth_sign_in;
 mod oauth_units;
 #[path = "../os_keychain.rs"]
 mod os_keychain;
+#[path = "../password_manager.rs"]
+mod password_manager;
 #[path = "../per_pr_conditional.rs"]
 mod per_pr_conditional;
 #[path = "../preview_route.rs"]

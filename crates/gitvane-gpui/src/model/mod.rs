@@ -172,6 +172,7 @@ mod revision_browser;
 mod rows;
 mod run_account;
 mod saved_pull_requests;
+mod secret_save;
 mod selection_check;
 mod settings;
 mod shell_chrome;
@@ -611,6 +612,7 @@ pub use saved_pull_requests::{
     SavedField, SavedKind, SavedPullRequests, SavedRow, SavedSnapshot, SavedViewEntry, ViewEditor,
     ViewMove, filter_chips, without_chip,
 };
+pub use secret_save::{SecretSaveAction, SecretSaveDialog, SecretSaveMenu};
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{
     RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,

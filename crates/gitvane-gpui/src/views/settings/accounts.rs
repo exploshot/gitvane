@@ -26,7 +26,7 @@ use crate::model::{
 use crate::molecules::settings_groups;
 use crate::organisms::{
     GitVaneSignInModal, account_connect, account_dialog, confirmation_card, gitvane_account_row,
-    gitvane_sign_in_modal, scrim_modal, tracker_connect, tracker_empty_line,
+    gitvane_sign_in_modal, tracker_connect, tracker_empty_line,
 };
 use crate::runtime::RuntimeFuture;
 use crate::views::SpacesView;
@@ -149,7 +149,7 @@ impl SettingsView {
         let open = self.gitvane_enrollment().is_some()
             && self.managed_page() == Some(ManagedPage::GitAccounts)
             && !SpacesView::is_open(self.spaces.as_ref(), cx);
-        self.gitvane_focus.follow(open, window, cx);
+        self.gitvane_focus.follow_inside(open, window, cx);
         open.then(|| self.gitvane_enrollment()).flatten().map(|enrollment| {
             gitvane_sign_in_modal(
                 &GitVaneSignInModal {
@@ -162,22 +162,17 @@ impl SettingsView {
         })
     }
 
-    pub(super) fn tracker_removal_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.managed_page() != Some(ManagedPage::GitAccounts) {
-            return None;
-        }
+    pub(super) fn tracker_removal_question(&self, cx: &mut Context<Self>) -> Option<Div> {
         let tracker = self.accounts.removing_tracker.as_ref()?;
         let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-        Some(scrim_modal(confirmation_card(
+        Some(confirmation_card(
             &ManagementConfirmation::remove_tracker(tracker.label.clone()),
             &ConsequenceView::none(),
             Box::new(move |_, _, cx| {
                 confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
             }),
-            Box::new(move |_, _, cx| {
-                cancel_entity.update(cx, |view, cx| view.cancel_tracker_removal(cx))
-            }),
-        )))
+            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+        ))
     }
 
     pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
@@ -226,11 +221,6 @@ impl SettingsView {
         if let Some(tracker) = self.accounts.removing_tracker.take() {
             self.run_managed(ManagedCommand::RemoveTracker(tracker), cx);
         }
-        cx.notify();
-    }
-
-    fn cancel_tracker_removal(&mut self, cx: &mut Context<Self>) {
-        self.accounts.clear_tracker_removal();
         cx.notify();
     }
 

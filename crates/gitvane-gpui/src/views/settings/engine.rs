@@ -1,8 +1,8 @@
-use gpui::{AnyElement, Context, Task};
+use gpui::{Context, Div, Task};
 
 use super::SettingsView;
 use crate::model::{ConsequenceView, ManagedCommand, ManagementConfirmation};
-use crate::organisms::{confirmation_card, scrim_modal};
+use crate::organisms::confirmation_card;
 
 #[derive(Default)]
 pub(super) struct EngineState {
@@ -29,19 +29,19 @@ impl EngineState {
 }
 
 impl SettingsView {
-    pub(super) fn revoke_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn revoke_question(&self, cx: &mut Context<Self>) -> Option<Div> {
         self.engine.revoking.as_ref().map(|(confirmation, _)| {
             let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-            scrim_modal(confirmation_card(
+            confirmation_card(
                 confirmation,
                 &ConsequenceView::none(),
                 Box::new(move |_, _, cx| {
                     confirm_entity.update(cx, |view, cx| view.confirm_revoke(cx))
                 }),
                 Box::new(move |_, _, cx| {
-                    cancel_entity.update(cx, |view, cx| view.cancel_revoke(cx))
+                    cancel_entity.update(cx, |view, cx| view.cancel_question(cx))
                 }),
-            ))
+            )
         })
     }
 
@@ -49,11 +49,6 @@ impl SettingsView {
         if let Some((_, command)) = self.engine.revoking.take() {
             self.run_managed(command, cx);
         }
-        cx.notify();
-    }
-
-    fn cancel_revoke(&mut self, cx: &mut Context<Self>) {
-        self.engine.clear_revoke();
         cx.notify();
     }
 }

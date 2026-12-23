@@ -24,7 +24,6 @@
             inherit system;
             config.allowUnfreePredicate = claudeCodeAllowUnfreePredicate;
           };
-          unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           daggerVersion = "0.21.12";
           daggerSources = {
@@ -141,14 +140,11 @@
               pkgs.python3
               pkgs.oras
               pkgs.cosign
-            ] ++ linuxGpuiDeps ++ darwinDeps
-            ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
+            ] ++ linuxGpuiDeps ++ darwinDeps;
 
             shellHook = ''
               export PATH="${pkgs.git}/bin:$PATH:$HOME/.local/bin"
               export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
-              local_env="$(git rev-parse --show-toplevel 2>/dev/null)/.envrc.local"
-              if [ -f "$local_env" ]; then . "$local_env"; fi
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"

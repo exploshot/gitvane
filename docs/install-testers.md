@@ -77,7 +77,7 @@ On Linux, copy the executable to a directory on `PATH` and `share/` into
 `~/.local/share/` or `/usr/local/share/`. This output does not install AppArmor.
 On macOS, copy `GitVane.app` into `/Applications`. This target does not sign or
 notarize the app. `make install-cli-from-app` installs the pair from
-`dist/gpui-macos/cli/` to `CLI_INSTALL_DIR` (default `../ngg-tools`).
+`dist/gpui-macos/cli/` to `CLI_INSTALL_DIR` (default `~/.local/bin`).
 
 ## Nix package
 

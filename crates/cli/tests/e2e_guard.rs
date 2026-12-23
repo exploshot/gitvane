@@ -6,7 +6,6 @@ use std::process::{Command, Output};
 use git2::Repository;
 
 const GITHUB_ORIGIN: &str = "https://github.com/exploshot/gitvane.git";
-const REDIRECTED_ORIGIN: &str = "https://github.com/exploshot/next-git-gui.git";
 const SCRATCH_ORIGIN: &str = "https://forge.example.invalid/root/gv-e2e-critic.git";
 const CHANGED_SCRATCH_ORIGIN: &str = "https://forge.example.invalid/root/gv-e2e-changed.git";
 const FOREIGN_ORIGIN: &str = "https://forge.example.invalid/root/unrelated.git";
@@ -73,14 +72,6 @@ fn guarded_e2e_runs_against_a_scratch_clone() {
     let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "status");
-}
-
-#[test]
-fn guarded_e2e_accepts_the_redirected_development_origin() {
-    let fixture = Fixture::new();
-    fixture._source.repo.remote_set_url("origin", REDIRECTED_ORIGIN).unwrap();
-    let output = fixture.run(&fixture.clone);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]

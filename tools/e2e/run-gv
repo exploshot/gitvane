@@ -9,8 +9,6 @@ from pathlib import Path
 
 EXPECTED_DEVELOPMENT_REMOTES = {
     'origin': {
-        'https://github.com/exploshot/next-git-gui.git',
-        'git@github.com:exploshot/next-git-gui.git',
         'https://github.com/exploshot/gitvane.git',
         'git@github.com:exploshot/gitvane.git',
     },

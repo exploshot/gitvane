@@ -168,7 +168,7 @@ CLI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),aarch64-apple-darwin,$(if
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
 export CLI_TARGET
-CLI_INSTALL_DIR ?= ../ngg-tools
+CLI_INSTALL_DIR ?= $(HOME)/.local/bin
 export CLI_INSTALL_DIR
 .PHONY: print-cli-target
 print-cli-target:

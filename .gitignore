@@ -22,3 +22,7 @@ ci/dist
 
 .scratch/
 .git-run.log
+.env
+.env.op
+.envrc.local
+.gate.lane.*

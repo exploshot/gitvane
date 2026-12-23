@@ -8,8 +8,6 @@ from pathlib import Path
 
 RUN_FORGE = Path(__file__).resolve().parents[1] / 'run-forge'
 GITHUB_ORIGIN = 'https://github.com/exploshot/gitvane.git'
-REDIRECTED_ORIGINS = ('https://github.com/exploshot/next-git-gui.git',
-                      'git@github.com:exploshot/next-git-gui.git')
 SCRATCH_ORIGIN = 'https://forge.example.invalid/root/gv-e2e-critic.git'
 CHANGED_SCRATCH_ORIGIN = 'https://forge.example.invalid/root/gv-e2e-changed.git'
 FOREIGN_ORIGIN = 'https://forge.example.invalid/root/foreign.git'
@@ -49,8 +47,8 @@ class GuardTests(unittest.TestCase):
             check=False,
         )
 
-    def test_old_and_new_development_origins_are_accepted(self):
-        for origin in (GITHUB_ORIGIN, SSH_GITHUB_ORIGIN, *REDIRECTED_ORIGINS):
+    def test_both_development_origin_forms_are_accepted(self):
+        for origin in (GITHUB_ORIGIN, SSH_GITHUB_ORIGIN):
             with self.subTest(origin=origin):
                 self.git('-C', str(self.development), 'remote', 'set-url', 'origin', origin)
                 result = self.run_guard('--gv', '/usr/bin/true', '--', 'status')

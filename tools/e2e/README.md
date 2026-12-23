@@ -94,13 +94,13 @@ Run forge E2E commands through `make run-forge-e2e`, which invokes
 development checkout, and the built `gv` binary before the command:
 
 ```sh
-make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --gv /path/to/gv -- status --json'
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/gitvane --gv /path/to/gv -- status --json'
 ```
 
 Change the clone's origin through the same entry point:
 
 ```sh
-make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/next-git-gui --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git'
+make run-forge-e2e FORGE_E2E_ARGS='--scratch-root /tmp/gv-run --repo /tmp/gv-run/clone --development-checkout /path/to/gitvane --git-remote-set-url https://forge.example.invalid/root/gv-e2e-next.git'
 ```
 
 The guard requires the selected checkout to be a clone inside the temporary

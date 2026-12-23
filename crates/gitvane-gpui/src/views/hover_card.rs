@@ -27,13 +27,14 @@ pub(crate) type CardSlot<V> = fn(&mut V) -> &mut CommitCard;
 pub(crate) fn dependency_token_hover<V: 'static>(
     pointed: fn(&mut V, TokenPointer) -> Option<(String, bool)>,
     slot: CardSlot<V>,
+    redraw: CardRedraw<V>,
     cx: &mut Context<V>,
 ) -> TokenHover {
     let entity = cx.entity();
     Rc::new(move |token: TokenPointer, pointer: Point<Pixels>, cx: &mut App| {
         entity.update(cx, |view, cx| {
             if let Some((key, entered)) = pointed(view, token) {
-                drive_hover_card(view, slot, &key, (entered, pointer), None, cx);
+                drive_scoped_hover_card(view, slot, &key, (entered, pointer), None, redraw, cx);
             }
         })
     })
@@ -41,11 +42,11 @@ pub(crate) fn dependency_token_hover<V: 'static>(
 
 pub(crate) fn dependency_card_host<V: 'static>(
     state: &CommitCard,
-    key: String,
-    card: &DependencyCardView,
+    (key, card): (String, &DependencyCardView),
     slot: CardSlot<V>,
     dismiss: fn(&mut V),
     details: Option<DetailsAction>,
+    redraw: CardRedraw<V>,
     cx: &mut Context<V>,
 ) -> Deferred {
     let hover = cx.entity();
@@ -53,7 +54,7 @@ pub(crate) fn dependency_card_host<V: 'static>(
     let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
         let pointer = window.mouse_position();
         hover.update(cx, |view, cx| {
-            drive_hover_card(view, slot, &key, (*hovered, pointer), None, cx)
+            drive_scoped_hover_card(view, slot, &key, (*hovered, pointer), None, redraw, cx)
         })
     });
     let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {

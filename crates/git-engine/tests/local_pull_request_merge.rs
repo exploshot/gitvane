@@ -8,8 +8,8 @@ use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalCheckVerdict,
     LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestId,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
-    create_local_pull_request, merge_local_pull_request,
-    merge_local_pull_request_on_target_with_rendezvous, open_local_pull_request,
+    create_local_pull_request, merge_local_pull_request_on_target_with_rendezvous,
+    merge_local_pull_request_with_rendezvous, open_local_pull_request,
 };
 use git2::{Oid, Repository, WorktreeAddOptions};
 use tempfile::TempDir;
@@ -267,11 +267,12 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
     )
     .expect("expected merge");
     let oid = merged_oid(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("desktop merge"),
@@ -290,11 +291,12 @@ fn desktop_merge_resolves_independent_functions_only_when_enabled() {
     let disabled = Fixture::structural();
     let target = disabled.target_oid();
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             disabled.path(),
             &disabled.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Disabled,
         )
         .expect("stock conflict"),
@@ -319,11 +321,12 @@ fn structurally_resolved_desktop_merge_respects_rejecting_commit_hook() {
         .expect("hooks configuration");
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
-    let result = merge_local_pull_request(
+    let result = merge_local_pull_request_with_rendezvous(
         fixture.path(),
         &fixture.request(LocalMergeStrategy::Merge),
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(0),
         git_engine::StructuralPolicy::Enabled,
     );
     assert!(result.is_err(), "rejecting hook must stop the merge: {result:?}");
@@ -395,11 +398,12 @@ fn short_target_preserves_dirty_linked_worktree_refusal() -> Result<(), Box<dyn 
     let revision = fixture.revision_oid();
     let mut request = fixture.request(LocalMergeStrategy::Merge);
     request.target_branch = SHORT_BASE_BRANCH.to_owned();
-    let reason = refused(merge_local_pull_request(
+    let reason = refused(merge_local_pull_request_with_rendezvous(
         fixture.path(),
         &request,
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(0),
         git_engine::StructuralPolicy::Disabled,
     )?);
     assert!(matches!(reason, LocalMergeRefusal::DirtyTargetWorktree { .. }));
@@ -415,11 +419,12 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
         fixture.independent_pull_request(SECOND_PR_ID, SECOND_FILE_NAME, SECOND_TASK_CONTENT);
     let third = fixture.independent_pull_request(THIRD_PR_ID, THIRD_FILE_NAME, THIRD_TASK_CONTENT);
     let first_merge = merged_oid(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge first task"),
@@ -496,11 +501,12 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
 #[test]
 fn merge_commit_has_two_parents_and_moves_the_target_branch() {
     let fixture = Fixture::linear();
-    let outcome = merge_local_pull_request(
+    let outcome = merge_local_pull_request_with_rendezvous(
         fixture.path(),
         &fixture.request(LocalMergeStrategy::Merge),
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(0),
         git_engine::StructuralPolicy::Enabled,
     )
     .expect("merge");
@@ -525,11 +531,12 @@ fn squash_creates_one_commit_with_requested_message_and_pr_tree() {
     let mut request = fixture.request(LocalMergeStrategy::Squash);
     request.squash_message = Some(SQUASH_MESSAGE.to_owned());
     let oid = merged_oid(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("squash"),
@@ -549,11 +556,12 @@ fn red_checks_refuse_without_moving_refs() {
     let gate =
         LocalMergeGate { checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] } };
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
             &gate,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
@@ -567,11 +575,12 @@ fn merged_pull_request_refuses_a_second_merge_without_moving_refs() {
     let fixture = Fixture::linear();
     let request = fixture.request(LocalMergeStrategy::Merge);
     merged_oid(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("merge"),
@@ -579,11 +588,12 @@ fn merged_pull_request_refuses_a_second_merge_without_moving_refs() {
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &request,
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
@@ -599,11 +609,12 @@ fn moved_target_branch_refuses_without_moving_metadata() {
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
@@ -618,11 +629,12 @@ fn conflict_reports_bounded_paths_without_moving_refs() {
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),
@@ -646,11 +658,12 @@ fn dirty_checked_out_target_refuses() {
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
             &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),

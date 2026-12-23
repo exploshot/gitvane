@@ -986,49 +986,17 @@ fn branch_delete_request(branch: &BranchRef) -> BranchDeleteRequest {
     }
 }
 
-fn delete_branch(branch: &BranchRef) -> MutationOperation {
-    MutationOperation::DeleteBranch { request: branch_delete_request(branch) }
-}
-
-fn operation_plan(
-    command: ContextCommand,
-    operation: MutationOperation,
-) -> Result<OperationPlan, OperationRefusal> {
-    let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
-    Ok(OperationPlan {
-        operations: vec![operation],
-        job,
-        failure,
-        checkout: matches!(command, ContextCommand::Checkout | ContextCommand::CheckoutCommit),
-    })
-}
-
 fn plan(
     command: ContextCommand,
     operation: MutationOperation,
 ) -> Result<ContextEffect, OperationRefusal> {
-    operation_plan(command, operation).map(ContextEffect::Plan)
-}
-
-fn reset(
-    command: ContextCommand,
-    sha: &str,
-    head: Option<&BranchRef>,
-    mode: ResetMode,
-) -> Result<ContextEffect, OperationRefusal> {
-    let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
-    plan(
-        command,
-        MutationOperation::ResetBranch {
-            request: ResetRequest {
-                branch_name: head.name.clone(),
-                target_oid: sha.to_owned(),
-                target_expression: None,
-                mode,
-                expected_oid: None,
-            },
-        },
-    )
+    let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
+    Ok(ContextEffect::Plan(OperationPlan {
+        operations: vec![operation],
+        job,
+        failure,
+        checkout: matches!(command, ContextCommand::Checkout | ContextCommand::CheckoutCommit),
+    }))
 }
 
 pub fn effect(
@@ -1045,37 +1013,43 @@ fn effect_on_mainline(
     head: Option<&BranchRef>,
     mainline: u32,
 ) -> Result<ContextEffect, OperationRefusal> {
-    match (target, command) {
+    Ok(match (target, command) {
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::Checkout) => plan(
             command,
             MutationOperation::Checkout {
                 request: CheckoutRequest { target: branch.name.clone() },
             },
-        ),
+        )?,
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
-            Ok(ContextEffect::Copy(branch.name.clone()))
+            ContextEffect::Copy(branch.name.clone())
         }
-        (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
-        (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
+        (ContextTarget::Tag(name), C::CopyName) => ContextEffect::Copy(name.clone()),
+        (ContextTarget::File { index, .. }, C::OpenDiff) => ContextEffect::OpenFile(*index),
         (ContextTarget::Issue(target), C::OpenIssue) => {
-            Ok(ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue))
+            ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue)
         }
         (ContextTarget::Issue(target), C::StartWork) => {
-            Ok(ContextEffect::Issue(target.clone(), IssuesAction::StartWork))
+            ContextEffect::Issue(target.clone(), IssuesAction::StartWork)
         }
-        (ContextTarget::Issue(target), C::CopyKey) => {
-            Ok(ContextEffect::Copy(target.issue_id.clone()))
-        }
-        (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
-        (ContextTarget::File { path, .. }, C::OpenDefault) => {
-            Ok(ContextEffect::OpenWorkingFile(path.clone()))
-        }
-        (ContextTarget::File { path, .. }, C::RevealFile) => {
-            Ok(ContextEffect::RevealWorkingFile(path.clone()))
-        }
-        (ContextTarget::File { path, .. } | ContextTarget::ReviewFile(path), C::PurgeHistory) => {
-            Ok(ContextEffect::PurgeFromHistory(path.clone()))
-        }
+        (ContextTarget::Issue(target), C::CopyKey) => ContextEffect::Copy(target.issue_id.clone()),
+        (
+            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
+            C::CopyPath,
+        ) => ContextEffect::Copy(path.clone()),
+        (
+            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
+            C::OpenDefault,
+        ) => ContextEffect::OpenWorkingFile(path.clone()),
+        (
+            ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
+            C::RevealFile,
+        ) => ContextEffect::RevealWorkingFile(path.clone()),
+        (
+            ContextTarget::File { path, .. }
+            | ContextTarget::ReviewFile(path)
+            | ContextTarget::WorkingFile { path, .. },
+            C::PurgeHistory,
+        ) => ContextEffect::PurgeFromHistory(path.clone()),
         (ContextTarget::Branch(branch, _), C::Merge | C::MergeFastForwardOnly) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(
@@ -1087,107 +1061,98 @@ fn effect_on_mainline(
                     message: None,
                     cleanup: false,
                 },
-            )
+            )?
         }
         (ContextTarget::Branch(branch, _), C::Rebase) => {
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
-            Ok(ContextEffect::Rebase {
+            ContextEffect::Rebase {
                 upstream: branch.target_sha.clone(),
                 head: head.target_sha.clone(),
-            })
+            }
         }
-        (ContextTarget::Branch(branch, _), C::Delete) => plan(command, delete_branch(branch)),
+        (ContextTarget::Branch(branch, _), C::Delete) => plan(
+            command,
+            MutationOperation::DeleteBranch { request: branch_delete_request(branch) },
+        )?,
         (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderBranches) => {
-            Ok(ContextEffect::DeleteLocalBranches(
+            ContextEffect::DeleteLocalBranches(
                 deletion.branches.iter().map(branch_delete_request).collect(),
-            ))
+            )
         }
         (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderRemoteBranches) => {
-            Ok(ContextEffect::DeleteRemoteBranches(
+            ContextEffect::DeleteRemoteBranches(
                 deletion.branches.iter().filter_map(remote_delete_request).collect(),
-            ))
+            )
         }
         (ContextTarget::RemoteName { name, .. }, C::FetchRemote) => {
-            Ok(ContextEffect::FetchRemote(name.clone()))
+            ContextEffect::FetchRemote(name.clone())
         }
         (ContextTarget::RemoteName { url, .. }, C::CopyRemoteUrl) => {
-            Ok(ContextEffect::Copy(url.clone()))
+            ContextEffect::Copy(url.clone())
         }
         (ContextTarget::RemoteName { .. }, C::EditRemote) => {
-            Ok(ContextEffect::Management(ManagementAction::Open(ManagementTab::Remotes)))
+            ContextEffect::Management(ManagementAction::Open(ManagementTab::Remotes))
         }
         (ContextTarget::RemoteName { index, .. }, C::RemoveRemote) => {
-            Ok(ContextEffect::RemoveRemote(*index))
+            ContextEffect::RemoveRemote(*index)
         }
         (ContextTarget::Folder { prefix, .. }, C::CopyFolderPrefix) => {
-            Ok(ContextEffect::Copy(prefix.clone()))
+            ContextEffect::Copy(prefix.clone())
         }
         (ContextTarget::Folder { folders, .. }, C::ExpandAllFolders | C::CollapseAllFolders) => {
-            Ok(ContextEffect::SetFolders {
+            ContextEffect::SetFolders {
                 keys: folders.clone(),
                 collapsed: command == C::CollapseAllFolders,
-            })
+            }
         }
         (ContextTarget::Branch(branch, _), C::SelectCommit) => {
-            Ok(ContextEffect::SelectCommit(branch.target_sha.clone()))
+            ContextEffect::SelectCommit(branch.target_sha.clone())
         }
         (
             ContextTarget::Branch(_, BranchContext { worktree: Some(linked), .. }),
             C::OpenWorktreeTab,
-        ) => Ok(ContextEffect::OpenWorktreeTab(linked.index)),
+        ) => ContextEffect::OpenWorktreeTab(linked.index),
         (
             ContextTarget::Branch(_, BranchContext { worktree: Some(linked), .. }),
             C::RemoveWorktreeWithBranch,
-        ) => Ok(ContextEffect::RemoveWorktree { index: linked.index, with_branch: true }),
+        ) => ContextEffect::RemoveWorktree { index: linked.index, with_branch: true },
         (ContextTarget::Remote(branch, _), C::DeleteRemote) => remote_delete_request(branch)
             .map(|request| ContextEffect::DeleteRemoteBranches(vec![request]))
-            .ok_or(OperationRefusal::ActionUnsupported),
-        (ContextTarget::Branch(_, _), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
-        (ContextTarget::Branch(_, _), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
+            .ok_or(OperationRefusal::ActionUnsupported)?,
+        (ContextTarget::Branch(_, _), C::Push) => ContextEffect::Run(CommandKind::Push),
+        (ContextTarget::Branch(_, _), C::Pull) => ContextEffect::Run(CommandKind::Pull),
         (ContextTarget::Tag(name), C::DeleteTag) => {
-            plan(command, MutationOperation::DeleteTag { name: name.clone() })
+            plan(command, MutationOperation::DeleteTag { name: name.clone() })?
         }
-        (ContextTarget::Stash(entry), C::ApplyStash) => Ok(stash_effect(apply_stash_plan(entry))),
-        (ContextTarget::Stash(entry), C::PopStash) => Ok(stash_effect(pop_stash_plan(entry))),
-        (ContextTarget::Stash(entry), C::DropStash) => Ok(stash_effect(drop_stash_plan(entry))),
+        (ContextTarget::Stash(entry), C::ApplyStash) => stash_effect(apply_stash_plan(entry)),
+        (ContextTarget::Stash(entry), C::PopStash) => stash_effect(pop_stash_plan(entry)),
+        (ContextTarget::Stash(entry), C::DropStash) => stash_effect(drop_stash_plan(entry)),
         (ContextTarget::WorkingFile { path, group }, C::OpenDiff) => {
-            Ok(ContextEffect::SelectWorkingFile { path: path.clone(), group: *group })
-        }
-        (ContextTarget::WorkingFile { path, .. }, C::CopyPath) => {
-            Ok(ContextEffect::Copy(path.clone()))
-        }
-        (ContextTarget::WorkingFile { path, .. }, C::OpenDefault) => {
-            Ok(ContextEffect::OpenWorkingFile(path.clone()))
-        }
-        (ContextTarget::WorkingFile { path, .. }, C::RevealFile) => {
-            Ok(ContextEffect::RevealWorkingFile(path.clone()))
-        }
-        (ContextTarget::WorkingFile { path, .. }, C::PurgeHistory) => {
-            Ok(ContextEffect::PurgeFromHistory(path.clone()))
+            ContextEffect::SelectWorkingFile { path: path.clone(), group: *group }
         }
         (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
-            Ok(ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group })
+            ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group }
         }
         (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => {
-            plan(command, MutationOperation::RestorePaths { paths: vec![path.clone()] })
+            plan(command, MutationOperation::RestorePaths { paths: vec![path.clone()] })?
         }
         (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
-            Ok(ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group })
+            ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group }
         }
         (ContextTarget::Worktree { path, .. }, C::InspectWorktree) => {
-            Ok(ContextEffect::InspectWorktree(path.clone()))
+            ContextEffect::InspectWorktree(path.clone())
         }
         (ContextTarget::Worktree { path, branch, .. }, C::RunAgentHere) => {
-            Ok(ContextEffect::RunAgentOnWorktree(TaskBase::new(path, branch.clone())))
+            ContextEffect::RunAgentOnWorktree(TaskBase::new(path, branch.clone()))
         }
         (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
-            Ok(ContextEffect::OpenWorktreeTab(*index))
+            ContextEffect::OpenWorktreeTab(*index)
         }
         (ContextTarget::Worktree { index, .. }, C::RemoveWorktree) => {
-            Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: false })
+            ContextEffect::RemoveWorktree { index: *index, with_branch: false }
         }
         (ContextTarget::Worktree { index, .. }, C::RemoveWorktreeWithBranch) => {
-            Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: true })
+            ContextEffect::RemoveWorktree { index: *index, with_branch: true }
         }
         (ContextTarget::Worktree { path, .. }, C::LockWorktree | C::UnlockWorktree) => plan(
             command,
@@ -1198,75 +1163,73 @@ fn effect_on_mainline(
                     reason: None,
                 },
             },
-        ),
+        )?,
         (ContextTarget::Header { .. }, C::OpenSettings) => {
-            Ok(ContextEffect::Surface(RepositorySurface::Settings))
+            ContextEffect::Surface(RepositorySurface::Settings)
         }
         (ContextTarget::Header { .. }, C::OpenRelease) => {
-            Ok(ContextEffect::Surface(RepositorySurface::Releases))
+            ContextEffect::Surface(RepositorySurface::Releases)
         }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
-            plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
+            plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })?
         }
         (_, C::CreateBranch) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::CreateBranchAt(oid.to_owned()))
+            ContextEffect::CreateBranchAt(oid.to_owned())
         }
         (_, C::CopySha) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::Copy(oid.to_owned()))
+            ContextEffect::Copy(oid.to_owned())
         }
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
-            Ok(ContextEffect::SelectCommit(sha.clone()))
+            ContextEffect::SelectCommit(sha.clone())
         }
         (_, C::CompareWorkdir) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::CompareWithWorkdir(oid.to_owned()))
+            ContextEffect::CompareWithWorkdir(oid.to_owned())
         }
-        (_, C::ApplyPatch) => Ok(ContextEffect::ApplyPatch),
+        (_, C::ApplyPatch) => ContextEffect::ApplyPatch,
         (ContextTarget::Commit { sha, remote_branch, .. }, C::StartPullRequest) => {
             let remote_ref_name =
                 remote_branch.clone().ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() })
+            ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() }
         }
         (
             ContextTarget::Branch(_, BranchContext { upstream: Some(remote), .. }),
             C::StartPullRequest,
         )
         | (ContextTarget::Remote(remote, _), C::StartPullRequest) => {
-            Ok(ContextEffect::StartPullRequest {
+            ContextEffect::StartPullRequest {
                 remote_ref_name: remote.full_name.clone(),
                 expected_oid: remote.target_sha.clone(),
-            })
+            }
         }
         (_, C::PinToLeft) => {
             let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::Pin(Some(id.to_owned())))
+            ContextEffect::Pin(Some(id.to_owned()))
         }
-        (_, C::UnpinFromLeft) => Ok(ContextEffect::Pin(None)),
-        (ContextTarget::Sections(_), C::ToggleSection(kind)) => {
-            Ok(ContextEffect::ToggleSection(kind))
-        }
+        (_, C::UnpinFromLeft) => ContextEffect::Pin(None),
+        (ContextTarget::Sections(_), C::ToggleSection(kind)) => ContextEffect::ToggleSection(kind),
         (_, C::HideRef | C::ShowRef) => {
             let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::ToggleHiddenRef(id.to_owned()))
+            ContextEffect::ToggleHiddenRef(id.to_owned())
         }
         (_, C::SoloRef | C::UnsoloRef) => {
             let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            Ok(ContextEffect::ToggleSoloRef(id.to_owned()))
+            ContextEffect::ToggleSoloRef(id.to_owned())
         }
         (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
-            Ok(ContextEffect::CreatePatch(sha.clone()))
+            ContextEffect::CreatePatch(sha.clone())
         }
         (ContextTarget::Commit { sha, .. }, C::RebaseFromHere) => {
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
-            Ok(ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() })
+            ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() }
         }
         (ContextTarget::Commit { sha, parent_labels, .. }, C::CherryPick) => {
             if parent_labels.len() > SINGLE_PARENT_COUNT {
                 return Err(OperationRefusal::ActionUnsupported);
             }
-            Ok(ContextEffect::Plan(cherry_pick_plan(sha)))
+            ContextEffect::Plan(cherry_pick_plan(sha))
         }
         (_, C::DropCommit) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1275,31 +1238,21 @@ fn effect_on_mainline(
                 MutationOperation::HistoryEdit {
                     edit: HistoryEdit::Drop { commit_oid: tip.sha.to_owned() },
                 },
-            )
+            )?
         }
-        (_, C::MoveUp) => {
+        (_, C::MoveUp | C::MoveDown) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            let direction = if command == C::MoveUp {
+                CommitMoveDirection::Newer
+            } else {
+                CommitMoveDirection::Older
+            };
             plan(
                 command,
                 MutationOperation::HistoryEdit {
-                    edit: HistoryEdit::Move {
-                        commit_oid: tip.sha.to_owned(),
-                        direction: CommitMoveDirection::Newer,
-                    },
+                    edit: HistoryEdit::Move { commit_oid: tip.sha.to_owned(), direction },
                 },
-            )
-        }
-        (_, C::MoveDown) => {
-            let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            plan(
-                command,
-                MutationOperation::HistoryEdit {
-                    edit: HistoryEdit::Move {
-                        commit_oid: tip.sha.to_owned(),
-                        direction: CommitMoveDirection::Older,
-                    },
-                },
-            )
+            )?
         }
         (_, C::Revert) => {
             let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1315,27 +1268,39 @@ fn effect_on_mainline(
                             .then_some(mainline),
                     },
                 },
-            )
+            )?
         }
         _ if command.is_review() => {
             let (_, context) = target.ref_context().ok_or(OperationRefusal::ActionUnsupported)?;
             let ReviewLookup::Open(review) = &context.review else {
                 return Err(OperationRefusal::ActionUnsupported);
             };
-            Ok(match command {
+            match command {
                 C::OpenPullRequestInBrowser => {
                     ContextEffect::OpenReviewInBrowser(ReviewTarget::clone(review))
                 }
                 _ => ContextEffect::OpenReview(ReviewTarget::clone(review)),
-            })
+            }
         }
         (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             let mode = command.reset_mode().ok_or(OperationRefusal::ActionUnsupported)?;
-            reset(command, oid, head, mode)
+            let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            plan(
+                command,
+                MutationOperation::ResetBranch {
+                    request: ResetRequest {
+                        branch_name: head.name.clone(),
+                        target_oid: oid.to_owned(),
+                        target_expression: None,
+                        mode,
+                        expected_oid: None,
+                    },
+                },
+            )?
         }
-        _ => Err(OperationRefusal::ActionUnsupported),
-    }
+        _ => return Err(OperationRefusal::ActionUnsupported),
+    })
 }
 
 fn tip_oid(target: &ContextTarget) -> Option<&str> {
@@ -1400,25 +1365,19 @@ pub fn submit(
                 },
             }
         }
-        (_, C::CreateTag) => {
+        (_, C::CreateTag | C::CreateAnnotatedTag) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            let annotation = if command == C::CreateAnnotatedTag {
+                let message = second.ok_or(OperationRefusal::EmptyName)?;
+                Some(TagAnnotation { message: message.to_owned() })
+            } else {
+                None
+            };
             MutationOperation::CreateTag {
                 request: TagCreateRequest {
                     tag_name: name.to_owned(),
                     target_oid: oid.to_owned(),
-                    annotation: None,
-                    sign: false,
-                },
-            }
-        }
-        (_, C::CreateAnnotatedTag) => {
-            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            let message = second.ok_or(OperationRefusal::EmptyName)?;
-            MutationOperation::CreateTag {
-                request: TagCreateRequest {
-                    tag_name: name.to_owned(),
-                    target_oid: oid.to_owned(),
-                    annotation: Some(TagAnnotation { message: message.to_owned() }),
+                    annotation,
                     sign: false,
                 },
             }

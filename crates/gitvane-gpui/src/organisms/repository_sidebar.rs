@@ -259,11 +259,9 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
             copy::SECTION_ACTION_SUBMODULES,
             ManagementAction::RefreshSubmodules,
         )),
-        RefSectionKind::Subtrees => Some((
-            IconName::Plus,
-            copy::ACTION_ADD_SUBTREE,
-            ManagementAction::ToggleSubtreeForm,
-        )),
+        RefSectionKind::Subtrees => {
+            Some((IconName::Plus, copy::ACTION_ADD_SUBTREE, ManagementAction::ToggleSubtreeForm))
+        }
         RefSectionKind::RemoteHost
         | RefSectionKind::PullRequests
         | RefSectionKind::Branches

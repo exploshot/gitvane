@@ -121,23 +121,6 @@ pub enum MergeLocalPullRequestOutcome {
     Refused(LocalMergeRefusal),
 }
 
-pub fn merge_local_pull_request(
-    repo_path: &str,
-    request: &MergeLocalPullRequestRequest,
-    gate: &LocalMergeGate,
-    environment: GitEnvironmentPolicy,
-    policy: crate::StructuralPolicy,
-) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_with_rendezvous(
-        repo_path,
-        request,
-        gate,
-        environment,
-        || Ok(0),
-        policy,
-    )
-}
-
 pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
     repo_path: &str,
     request: &MergeLocalPullRequestRequest,
@@ -439,8 +422,7 @@ fn commit_local_merge(
         environment,
     );
     match (result, cleanup) {
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
         (Ok(oid), Ok(())) => Ok(oid),
     }
 }

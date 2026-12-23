@@ -142,7 +142,7 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 449),
     'shared-errors': ('shared_errors_integration', 15),
     'shared-types': ('shared_types_integration', 225),
-    'workspace-runtime': ('workspace_runtime_integration', 709),
+    'workspace-runtime': ('workspace_runtime_integration', 710),
     'gitvane-cli': ('gitvane_cli_integration', 607),
     'gitvane-gpui': ('gitvane_gpui_integration', 450),
 }
@@ -150,7 +150,7 @@ AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
     ('agents', 'agents_integration', None): 214,
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 211, 'git-engine': 1065, 'shared-types': 226, 'workspace-runtime': 711, 'gitvane-cli': 604, 'providers': 448}
+MACOS_CONSOLIDATED_TESTS = {'agents': 211, 'git-engine': 1065, 'shared-types': 226, 'workspace-runtime': 712, 'gitvane-cli': 604, 'providers': 448}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'team_document_replica_iroh', 9),
     ('gitvane-core', 'remote_consent', 8),
@@ -218,7 +218,7 @@ EXPECTED_NAME_DIGESTS = {
     'shared-types': '0429f5e0ebd8f7e3e01a2d4c6ca82e9c375c92f9804a44aec15c2259d944fc5d',
     'gitvane-cli': '9a207f02675de3d22f8e1603805a9d0d3a449545f56c9f00f5046df388fe03b6',
     'gitvane-gpui': '56a417cd7cef085d3ac9683a573cbe66fe0b64979aad665cf3d2bdf453ba6200',
-    'workspace-runtime': 'c611fb870ddf3dc043697324b36695c3caba75e628ffac041e9f7c4b4659b50c',
+    'workspace-runtime': 'a717b0f332eb3fcff8bc85bb29eb749ea5f915a606a5e2bc33bff267d436c238',
     'review-analysis/ordering': '299540762e70d7e4eab52e0371c0f85ff3ba796a6e3104025fb299e5b0527c72',
     'agents/conflict_delivery': '1bdba0c07a94429a6b951393df5f57567ce835ea0f72c50c23ea295e857b3474',
     'gitvane-core/jira_triage': '8a130439cb17b5192d0f873a6894817feab27de552b866b421e3ab4fbefecd8d',
@@ -234,7 +234,7 @@ MACOS_NAME_DIGESTS = {
     'agents': 'b374b40d0a11c9568be47643fd6872cce9fc6ad8ff0418e02b8a6b13c9e8e82b',
     'shared-types': '54747597d91edd6f0e69b954fe2efff6e8aa97f5d220ada8c91bd52c7533fb50',
     'gitvane-cli': '8282a18c8f6dd120e0d1fd9500fc019b49e6c1b11958a7b4c741a08639f02cb0',
-    'workspace-runtime': 'f13581947d3adb2f9d4ecaf2992e4d2907f2a4f9ab36c57b2f197ef0b14478ee',
+    'workspace-runtime': '9b211af1310fb5e7cd7ffb18f841bc6b836d2f95e7a3cf980488f7e228805ad1',
 }
 FILTERED_TESTS = {
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 440),

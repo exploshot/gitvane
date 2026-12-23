@@ -488,7 +488,7 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
         let mut context = host_context(&directory, &script);
         context.launch.limits.max_runtime = Duration::from_secs(60);
         let runtime =
-            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+            tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
         let runner = HostRunner::new(
             Arc::new(|| Ok(TEST_OUTPUT_BYTES)),
             Arc::new(|_run_id| Ok(None)),

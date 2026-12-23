@@ -174,8 +174,8 @@ pub use conflict_agent_drafts::{
     record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
 };
 pub use mcp_approvals::{
-    get_tool_approval_scope, list_server_activations, list_tool_approvals, matching_tool_approvals,
-    put_tool_approval, revoke_tool_approval, set_server_activation,
+    clear_tool_approvals, get_tool_approval_scope, list_server_activations, list_tool_approvals,
+    matching_tool_approvals, put_tool_approval, revoke_tool_approvals, set_server_activation,
     set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 pub use preview::{

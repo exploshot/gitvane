@@ -471,14 +471,17 @@ struct AskedCalls {
 }
 
 impl AskedCalls {
+    fn may_ask_for(&self, grant: &RunToolGrant, tool: GitVaneTool) -> bool {
+        !grant.approved_tools().contains(&tool) && grant.may_ask_for(&self.used_once, tool)
+    }
+
     fn refusal(&self, grant: &RunToolGrant, input: &ToolCallInput) -> Option<&'static str> {
         if self.unanswered.contains(&input.tool()) {
             Some(CALL_NOT_ANSWERED)
         } else if self.denied.contains(input) {
             Some(CALL_DENIED_BY_USER)
         } else {
-            let taken_back = grant.approved_tools().contains(&input.tool());
-            (taken_back || !grant.may_ask_for(&self.used_once, input.tool())).then_some(CALL_DENIED)
+            (!self.may_ask_for(grant, input.tool())).then_some(CALL_DENIED)
         }
     }
 }
@@ -1055,7 +1058,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
     }
 
     async fn may_ask_for(&self, tool: GitVaneTool) -> bool {
-        self.grant.may_ask_for(&self.asked.lock().await.used_once, tool)
+        self.asked.lock().await.may_ask_for(&self.grant, tool)
     }
 
     async fn refusal(&self, input: &ToolCallInput) -> Option<&'static str> {
@@ -1083,7 +1086,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             match answer {
                 CallAnswer::Approved(permit, by) => {
                     let mut asked = self.asked.lock().await;
-                    if !self.grant.may_ask_for(&asked.used_once, tool) {
+                    if !asked.may_ask_for(&self.grant, tool) {
                         return Ok(UserDecision::Refused(CALL_DENIED));
                     }
                     asked.used_once.push(tool);

@@ -243,20 +243,36 @@ fn stage_approval(
     Ok(writes)
 }
 
-fn stage_revocation(
+fn stage_revocations(
     snapshot: &Snapshot,
-    origin_repository_identity: &str,
-    approval: &ToolApproval,
-) -> Result<WriteSet> {
-    validated_approval(approval)?;
-    ToolApproval::validate_lookup(origin_repository_identity, approval.configuration_digest())?;
+    approvals: &[(String, ToolApproval)],
+) -> Result<(WriteSet, usize)> {
     let mut writes = WriteSet::new();
-    let key = approval_key(approval, origin_repository_identity);
-    let version = snapshot.version(&MCP_TOOL_APPROVALS, &key)?;
-    if version != RecordVersion::ABSENT {
-        writes.delete_if(&MCP_TOOL_APPROVALS, &key, version)?;
+    let mut revoked = 0;
+    for (origin, approval) in approvals {
+        validated_approval(approval)?;
+        ToolApproval::validate_lookup(origin, approval.configuration_digest())?;
+        let key = approval_key(approval, origin);
+        let version = snapshot.version(&MCP_TOOL_APPROVALS, &key)?;
+        if version != RecordVersion::ABSENT {
+            writes.delete_if(&MCP_TOOL_APPROVALS, &key, version)?;
+            revoked += 1;
+        }
     }
-    Ok(writes)
+    Ok((writes, revoked))
+}
+
+fn stage_clear(snapshot: &Snapshot) -> Result<(WriteSet, usize)> {
+    let revoked = snapshot.keys_in_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new())?.len();
+    let mut writes = WriteSet::new();
+    writes.delete_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new())?;
+    Ok((writes, revoked))
+}
+
+pub(crate) fn stage_ended_run(writes: &mut WriteSet, run_id: AgentRunId) -> Result<()> {
+    let of_run =
+        RecordKey::new().text(scope_name(ToolApprovalScope::PerRun)).text(&run_id.to_hex());
+    writes.delete_prefix(&MCP_TOOL_APPROVALS, &of_run)
 }
 
 fn stage_activation(snapshot: &Snapshot, activation: &McpServerActivation) -> Result<WriteSet> {
@@ -478,21 +494,21 @@ pub async fn list_tool_approvals(store: &SqlStore) -> Result<Vec<(String, ToolAp
     store.read_snapshot(list_approvals).await
 }
 
-pub async fn revoke_tool_approval(
+pub async fn revoke_tool_approvals(
     store: &SqlStore,
-    origin_repository_identity: &str,
-    approval: &ToolApproval,
-) -> Result<()> {
-    let origin_repository_identity = origin_repository_identity.to_owned();
-    let approval = approval.clone();
+    approvals: Vec<(String, ToolApproval)>,
+) -> Result<usize> {
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&(&approval, &origin_repository_identity))?, move || {
-            durable.commit_optimistic(|snapshot| {
-                Ok((stage_revocation(snapshot, &origin_repository_identity, &approval)?, ()))
-            })
+        .write(payload_bytes_of(&approvals)?, move || {
+            durable.commit_optimistic(|snapshot| stage_revocations(snapshot, &approvals))
         })
         .await
+}
+
+pub async fn clear_tool_approvals(store: &SqlStore) -> Result<usize> {
+    let durable = store.durable_handle();
+    store.write(payload_bytes_of(&())?, move || durable.commit_optimistic(stage_clear)).await
 }
 
 pub async fn matching_tool_approvals(

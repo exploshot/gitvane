@@ -5,9 +5,10 @@ use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, McpServerActivation, RoleToolTemplate, RunToolGrant, ToolApproval,
     ToolApprovalScope,
 };
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, MCP_TOOL_APPROVALS, RecordKey, WriteSet};
 use store::{
-    get_tool_approval_scope, list_tool_approvals, matching_tool_approvals, open_app_sql_store,
-    put_tool_approval, revoke_tool_approval, set_server_activation,
+    clear_tool_approvals, get_tool_approval_scope, list_tool_approvals, matching_tool_approvals,
+    open_app_sql_store, put_tool_approval, revoke_tool_approvals, set_server_activation,
     set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 
@@ -219,7 +220,10 @@ fn explicit_revocation_removes_only_the_selected_tool() {
     let second = approval(ToolApprovalScope::Global, GitVaneTool::RepositoryStatus);
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &first)).expect("first approval");
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &second)).expect("second approval");
-    runtime.block_on(revoke_tool_approval(&store, REPOSITORY, &first)).expect("revoke first");
+    let revoked = runtime
+        .block_on(revoke_tool_approvals(&store, vec![(REPOSITORY.to_owned(), first)]))
+        .expect("revoke first");
+    assert_eq!(revoked, 1);
     let matching = runtime
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
         .expect("remaining approval");
@@ -325,4 +329,59 @@ fn every_scope_is_listed_as_it_was_saved() {
         let listed = runtime.block_on(list_tool_approvals(&store)).expect("saved approvals");
         assert_eq!(listed, vec![(REPOSITORY.to_owned(), saved)]);
     }
+}
+
+fn commit_count(store: &store::SqlStore) -> u64 {
+    let engine = Engine::open(store.database_path(), DEFAULT_COMMIT_LIMITS).expect("engine");
+    let count = engine.snapshot().expect("snapshot").commit_counter().expect("counter").get();
+    engine.close().expect("engine closed");
+    count
+}
+
+fn save_two(runtime: &tokio::runtime::Runtime, store: &store::SqlStore) {
+    set_global_scope(runtime, store);
+    activate(runtime, store, DIGEST);
+    for tool in [GitVaneTool::CommitDiff, GitVaneTool::RepositoryStatus] {
+        let saved = approval(ToolApprovalScope::Global, tool);
+        runtime.block_on(put_tool_approval(store, REPOSITORY, &saved)).expect("approval stored");
+    }
+}
+
+#[test]
+fn several_permissions_are_revoked_in_one_commit() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    save_two(&runtime, &store);
+    let saved = runtime.block_on(list_tool_approvals(&store)).expect("saved approvals");
+    assert_eq!(saved.len(), 2);
+    let before = commit_count(&store);
+    let revoked = runtime.block_on(revoke_tool_approvals(&store, saved)).expect("revoked");
+    assert_eq!(revoked, 2);
+    assert_eq!(commit_count(&store), before + 1);
+    assert!(runtime.block_on(list_tool_approvals(&store)).expect("none left").is_empty());
+}
+
+#[test]
+fn an_unreadable_permission_fails_the_list_but_not_taking_back_all() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store opened");
+    let runtime = runtime();
+    save_two(&runtime, &store);
+    let unreadable = serde_json::from_value(json!({
+        "origin_repository_identity": REPOSITORY,
+        "configuration_digest": DIGEST,
+        "tool": "unknown_tool"
+    }))
+    .expect("stored row");
+    let mut writes = WriteSet::new();
+    writes
+        .put(&MCP_TOOL_APPROVALS, &RecordKey::new().text("unknown_scope"), &unreadable)
+        .expect("row staged");
+    let engine = Engine::open(store.database_path(), DEFAULT_COMMIT_LIMITS).expect("engine");
+    engine.submit(writes).expect("submitted").wait().expect("row written");
+    engine.close().expect("engine closed");
+    assert!(runtime.block_on(list_tool_approvals(&store)).is_err());
+    assert_eq!(runtime.block_on(clear_tool_approvals(&store)).expect("cleared"), 3);
+    assert!(runtime.block_on(list_tool_approvals(&store)).expect("none left").is_empty());
 }

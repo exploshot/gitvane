@@ -305,7 +305,7 @@ impl AgentChannelsModel {
                 Vec::new(),
             ),
             ChannelAction::TakeBackRepository => (
-                copy::AGENT_TOOLING_TAKE_BACK_WARNING,
+                copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_WARNING,
                 copy::AGENT_TOOLING_TAKE_BACK,
                 copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_SUBJECT.to_owned(),
                 Vec::new(),

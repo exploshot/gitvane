@@ -31,9 +31,10 @@ const SERVER_ABOUT: &str = "Activate or deactivate an MCP server definition";
 const SCOPE_ABOUT: &str = "Show or set the tool approval scope";
 const APPROVALS_ABOUT: &str = "List saved tool permissions, or take them back";
 const APPROVALS_LONG_ABOUT: &str = "List the saved tool permissions of every repository, or take them back. A permission that \
-    is taken back also ends for agents that run now: their next call of that tool is refused.";
+    is taken back also ends for agents that run now: their next call of that tool is refused. A Global \
+    permission that was also saved from another repository stays valid until that one is taken back too.";
 const TAKE_BACK_HELP: &str = "Take back the permission with this identifier";
-const TAKE_BACK_REPOSITORY_HELP: &str = "Take back every permission saved in this repository";
+const TAKE_BACK_REPOSITORY_HELP: &str = "Take back every permission saved from this repository";
 const TAKE_BACK_ALL_HELP: &str = "Take back every permission of every repository";
 const WAITING_ABOUT: &str = "List tool calls that wait for the user's answer on a run host";
 const ANSWER_ABOUT: &str = "Answer one waiting tool call; agents cannot answer their own calls";
@@ -62,7 +63,7 @@ const NOTHING_WAITS: &str =
     "no tool call waits on a run host; the app answers calls of its own runs";
 const NO_SAVED_APPROVALS: &str = "no tool permission is saved";
 const NOTHING_TAKEN_BACK: &str = "no saved tool permission matched, nothing was taken back";
-const TAKEN_BACK: &str = "taken back";
+const TAKEN_BACK: &str = "permissions taken back: ";
 const MORE_ROWS: &str = "more rows, not shown here; use --json to see all: ";
 const ANSWER_NEEDS_TERMINAL: &str =
     "agents cannot answer their own calls; answering a tool call needs a terminal";
@@ -145,10 +146,22 @@ pub enum ToolCommand {
     },
 }
 
+impl ToolCommand {
+    pub fn needs_repository(&self) -> bool {
+        !matches!(self, Self::Scope { .. } | Self::Approvals { take_back_repository: false, .. })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum CallDecision {
     Approve,
     Deny,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakenBack {
+    taken_back: usize,
 }
 
 #[derive(Serialize)]
@@ -182,14 +195,17 @@ pub async fn run(command: ToolCommand, target: &Target) -> Result<Output, Failur
     run_with_service(command, repository_path, &service).await
 }
 
-pub async fn scope(set: Option<ScopeValue>, global: &GlobalArgs) -> Result<Output, Failure> {
+pub async fn run_without_repository(
+    command: ToolCommand,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
     if global.remote.is_some() {
         return Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }.into());
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let service = tooling_service(Arc::new(RepositoryScope::default()), store);
-    run_with_service(ToolCommand::Scope { set }, "", &service).await
+    run_with_service(command, "", &service).await
 }
 
 pub async fn run_with_service(
@@ -252,27 +268,19 @@ pub async fn run_with_service(
             } else {
                 take_back.map(TakeBack::One)
             };
-            let (rows, text) = match selection {
-                Some(selection) => {
-                    let rows =
-                        service.take_back_tool_approvals(selection).await.map_err(safe_error)?;
-                    let text = if rows.is_empty() {
-                        NOTHING_TAKEN_BACK.to_owned()
-                    } else {
-                        format!("{TAKEN_BACK}\n{}", approvals_text(&rows))
-                    };
-                    (rows, text)
-                }
-                None => {
-                    let rows = service.list_saved_tool_approvals().await.map_err(safe_error)?;
-                    let text = if rows.is_empty() {
-                        NO_SAVED_APPROVALS.to_owned()
-                    } else {
-                        approvals_text(&rows)
-                    };
-                    (rows, text)
-                }
-            };
+            if let Some(selection) = selection {
+                let taken_back =
+                    service.take_back_tool_approvals(selection).await.map_err(safe_error)?;
+                let text = if taken_back == 0 {
+                    NOTHING_TAKEN_BACK.to_owned()
+                } else {
+                    format!("{TAKEN_BACK}{taken_back}")
+                };
+                return output(APPROVALS_COMMAND, &TakenBack { taken_back }, text);
+            }
+            let rows = service.list_saved_tool_approvals().await.map_err(safe_error)?;
+            let text =
+                if rows.is_empty() { NO_SAVED_APPROVALS.to_owned() } else { approvals_text(&rows) };
             output(APPROVALS_COMMAND, &rows, text)
         }
         ToolCommand::Waiting => {

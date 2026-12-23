@@ -2331,6 +2331,7 @@ pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
 pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID: &str = "agent-tooling-take-back-repository";
+pub const AGENT_TOOLING_SAVED_LIST_ID: &str = "agent-tooling-saved-list";
 pub const AGENT_TOOLING_TAKE_BACK_ALL_ID: &str = "agent-tooling-take-back-all";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "agent-tooling-confirm",

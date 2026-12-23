@@ -418,7 +418,7 @@ async fn taking_back_one_tool_from_another_process_refuses_the_next_call_and_lea
         .take_back_tool_approvals(TakeBack::One(status.id.clone()))
         .await
         .expect("status taken back");
-    assert_eq!(taken.len(), 1);
+    assert_eq!(taken, 1);
     assert_eq!(next_call(&service, &grant, GitVaneTool::RepositoryStatus).await, TAKEN_BACK);
     assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, ToolDecision::Allowed);
     assert!(matches!(
@@ -450,7 +450,7 @@ async fn a_second_run_gets_no_grant_after_the_repository_permission_is_taken_bac
     let path = fixture.main.to_str().expect("main path").to_owned();
     let taken =
         service.take_back_tool_approvals(TakeBack::Repository(path)).await.expect("taken back");
-    assert_eq!(taken.len(), BOTH_TOOLS.len());
+    assert_eq!(taken, BOTH_TOOLS.len());
     assert!(second_run().await.expect("second run after").is_empty());
     assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, TAKEN_BACK);
 }
@@ -482,7 +482,7 @@ async fn taking_back_a_repository_leaves_another_repository_and_all_takes_both()
     assert_eq!(left[0].repository_path, None);
     service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
     let taken = service.take_back_tool_approvals(TakeBack::All).await.expect("all taken back");
-    assert_eq!(taken.len(), BOTH_TOOLS.len() + 1);
+    assert_eq!(taken, BOTH_TOOLS.len() + 1);
     assert!(service.list_saved_tool_approvals().await.expect("no approvals").is_empty());
 }
 

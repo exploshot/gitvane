@@ -190,15 +190,16 @@ async fn saved_approvals_are_listed_and_taken_back() {
         run_with_service(command, path, &service)
     };
     let rows = |output: &serde_json::Value| output.as_array().unwrap().len();
+    let taken = |output: &serde_json::Value| output["takenBack"].as_u64().unwrap();
     let listed = approvals(None, false, false).await.unwrap();
     assert_eq!(rows(&listed.result), 2);
     let id = listed.result[0]["id"].as_str().unwrap().to_owned();
     assert!(listed.text.contains(&id));
-    assert_eq!(rows(&approvals(None, true, false).await.unwrap().result), 0);
-    assert_eq!(rows(&approvals(Some(id.clone()), false, false).await.unwrap().result), 1);
+    assert_eq!(taken(&approvals(None, true, false).await.unwrap().result), 0);
+    assert_eq!(taken(&approvals(Some(id.clone()), false, false).await.unwrap().result), 1);
     let left = approvals(None, false, false).await.unwrap();
     assert_eq!(rows(&left.result), 1);
     assert!(!left.text.contains(&id));
-    assert_eq!(rows(&approvals(None, false, true).await.unwrap().result), 1);
+    assert_eq!(taken(&approvals(None, false, true).await.unwrap().result), 1);
     assert_eq!(rows(&approvals(None, false, false).await.unwrap().result), 0);
 }

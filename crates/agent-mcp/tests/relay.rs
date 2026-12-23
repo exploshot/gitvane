@@ -306,12 +306,23 @@ impl AskingRun {
         panic!("the call does not wait");
     }
 
+    async fn listed_tools(&self, id: u64) -> Vec<String> {
+        self.send(&[json!({"jsonrpc":"2.0","id":id,"method":"tools/list","params":{}})]).await;
+        let reply = self.reply(id).await;
+        let tools = reply["result"]["tools"].as_array().unwrap();
+        tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect()
+    }
+
     async fn is_error(&self, id: u64) -> bool {
+        self.reply(id).await["result"]["isError"] == true
+    }
+
+    async fn reply(&self, id: u64) -> Value {
         for _ in 0..CHECKS {
             if let Some(reply) =
                 self.channel.replies().await.into_iter().find(|reply| reply["id"] == id)
             {
-                return reply["result"]["isError"] == true;
+                return reply;
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
@@ -395,7 +406,13 @@ async fn a_tool_that_is_taken_back_during_the_run_is_refused_without_asking() {
     let run = AskingRun::start().await;
     run.request(2, "repository_status", json!({})).await;
     assert!(!run.is_error(2).await);
+    let mut tools = run.listed_tools(4).await;
+    assert!(tools.iter().any(|tool| tool == "commit_diff"));
+    let listed = tools.len();
+    tools.retain(|tool| tool != "repository_status");
+    assert_eq!(tools.len() + 1, listed);
     run.authority.taken_back.lock().await.push(GitVaneTool::RepositoryStatus);
+    assert_eq!(run.listed_tools(5).await, tools);
     assert!(run.refused_at_once(3, "repository_status", json!({})).await);
     assert!(run.waiting.list().unwrap().is_empty());
     assert_eq!(run.executor.0.lock().await.len(), 1);

@@ -88,10 +88,12 @@ pub const AGENT_TOOLING_TAKE_BACK: &str = "Take back";
 pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY: &str = "Take back this repository";
 pub const AGENT_TOOLING_TAKE_BACK_ALL: &str = "Take back all";
 pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_SUBJECT: &str =
-    "All saved permissions of this repository";
+    "All permissions saved from this repository";
 pub const AGENT_TOOLING_TAKE_BACK_ALL_SUBJECT: &str = "All saved permissions of all repositories";
 pub const AGENT_TOOLING_TAKE_BACK_WARNING: &str =
     "Agents that run now lose these tools at once. Their next call is refused.";
+pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_WARNING: &str = "Agents that run now lose these tools \
+     at once. A Global permission that was also saved from another repository stays valid.";
 pub const JOB_TAKING_BACK_AGENT_TOOLS: &str = "Taking back tool permissions";
 pub const AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING: &str =
     "This server will run the executable below on your machine for agents.";

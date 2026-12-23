@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, div, px};
 use gpui_base::v_flex;
 use shared_types::agent_tooling::{
     McpServerActivation, McpServerStatus, SavedToolApproval, ToolCallRecord, ToolDecision,
@@ -15,9 +15,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
-    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, AGENT_TOOLING_TAKE_BACK_ALL_ID,
-    AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id, agent_tooling_server_id,
-    agent_tooling_take_back_id, agent_tooling_tool_id,
+    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, AGENT_TOOLING_SAVED_LIST_ID,
+    AGENT_TOOLING_TAKE_BACK_ALL_ID, AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id,
+    agent_tooling_server_id, agent_tooling_take_back_id, agent_tooling_tool_id,
 };
 use crate::messages::escape_control;
 use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
@@ -151,12 +151,12 @@ fn saved_section(saved: &[SavedToolApproval], on_action: &Handler) -> Div {
         let press = press_if(!saved.is_empty(), action_click(on_action, action));
         button(ButtonKind::Secondary, id, label, press).into_any_element()
     });
-    titled_section(
-        copy::AGENT_TOOLING_SAVED,
-        buttons,
-        saved.iter().map(|row| saved_row(row, on_action)),
-        copy::AGENT_TOOLING_SAVED_EMPTY,
-    )
+    let rows = saved.iter().map(|row| saved_row(row, on_action));
+    let list = v_flex().size_full().gap_2().scroll_y(AGENT_TOOLING_SAVED_LIST_ID).children(rows);
+    let area = (!saved.is_empty()).then(|| div().flex_1().min_h_0().child(list));
+    titled_section(copy::AGENT_TOOLING_SAVED, buttons, area, copy::AGENT_TOOLING_SAVED_EMPTY)
+        .flex_none()
+        .h(px(theme::AGENT_TOOLING_SAVED_HEIGHT_PX))
 }
 
 fn call_row(call: &ToolCallRecord) -> Div {

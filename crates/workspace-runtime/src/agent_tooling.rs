@@ -1,4 +1,5 @@
 use crate::agent_runs::validate_active_server_definitions;
+use crate::blocking::run_blocking;
 use crate::repository_lease_admin::{RepositoryLeaseState, inspect_live_run_repository_lease};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
@@ -17,16 +18,16 @@ use shared_types::agent_tooling::{
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{
-    DurableGrantee, SqlStore, get_tool_approval_scope, list_server_activations,
-    list_tool_approvals, list_tool_calls, load_authorized_repositories, matching_tool_approvals,
-    put_tool_approval, revoke_tool_approval, set_server_activation,
+    DurableGrantee, SqlStore, clear_tool_approvals, get_tool_approval_scope,
+    list_server_activations, list_tool_approvals, list_tool_calls, load_authorized_repositories,
+    matching_tool_approvals, put_tool_approval, revoke_tool_approvals, set_server_activation,
     set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 use tokio::sync::Mutex;
@@ -34,6 +35,7 @@ use tokio::sync::Mutex;
 pub const HOST_TOOL_SERVER: &str = "gitvane-mcp-server";
 pub const RUN_TOOL_GRANT_LIFETIME_MS: i64 = 3_600_000;
 const QUEUED_APPROVAL_FENCE: u64 = 1;
+const REPOSITORY_PATHS_OPERATION: &str = "saved_tool_approval_repositories";
 const REPOSITORY_UNREADABLE: &str = "a known repository cannot be read, its name is not shown";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -800,39 +802,42 @@ impl<S: ToolingSource> AgentToolingService<S> {
         get_tool_approval_scope(&self.store).await
     }
 
-    fn repository_paths(&self, wanted: &HashSet<&str>) -> Result<HashMap<String, String>> {
-        let mut paths = self
-            .scope
-            .list()?
-            .into_iter()
-            .map(|(_, entry)| entry.canonical.display().to_string())
-            .collect::<Vec<_>>();
-        for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {
-            let load = load_authorized_repositories(&self.store, grantee)?;
-            paths.extend(load.grants.into_iter().map(|grant| grant.canonical_path));
-        }
-        let mut known = HashMap::new();
-        for path in paths {
-            if known.len() == wanted.len() {
-                break;
+    async fn repository_paths(&self, wanted: HashSet<String>) -> Result<HashMap<String, String>> {
+        let (scope, store) = (Arc::clone(&self.scope), Arc::clone(&self.store));
+        run_blocking(REPOSITORY_PATHS_OPERATION, move || {
+            let mut paths = scope
+                .list()?
+                .into_iter()
+                .map(|(_, entry)| entry.canonical.display().to_string())
+                .collect::<BTreeSet<_>>();
+            for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {
+                let load = load_authorized_repositories(&store, grantee)?;
+                paths.extend(load.grants.into_iter().map(|grant| grant.canonical_path));
             }
-            let identity = git_engine::repository_metadata(&path)
-                .and_then(|metadata| repository_identity_from_directory(metadata.common()));
-            match identity {
-                Ok(identity) if wanted.contains(identity.as_str()) => {
-                    known.entry(identity.as_str().to_owned()).or_insert(path);
+            let mut known = HashMap::new();
+            for path in paths {
+                if known.len() == wanted.len() {
+                    break;
                 }
-                Ok(_) => {}
-                Err(error) => tracing::debug!(%error, path, "{REPOSITORY_UNREADABLE}"),
+                let identity = git_engine::repository_metadata(&path)
+                    .and_then(|metadata| repository_identity_from_directory(metadata.common()));
+                match identity {
+                    Ok(identity) if wanted.contains(identity.as_str()) => {
+                        known.entry(identity.as_str().to_owned()).or_insert(path);
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::debug!(%error, path, "{REPOSITORY_UNREADABLE}"),
+                }
             }
-        }
-        Ok(known)
+            Ok(known)
+        })
+        .await
     }
 
     pub async fn list_saved_tool_approvals(&self) -> Result<Vec<SavedToolApproval>> {
         let stored = list_tool_approvals(&self.store).await?;
-        let known =
-            self.repository_paths(&stored.iter().map(|(origin, _)| origin.as_str()).collect())?;
+        let origins = stored.iter().map(|(origin, _)| origin.clone()).collect();
+        let known = self.repository_paths(origins).await?;
         stored
             .into_iter()
             .map(|(origin, approval)| {
@@ -846,35 +851,29 @@ impl<S: ToolingSource> AgentToolingService<S> {
             .collect()
     }
 
-    pub async fn take_back_tool_approvals(
-        &self,
-        selection: TakeBack,
-    ) -> Result<Vec<SavedToolApproval>> {
-        let saved = self.list_saved_tool_approvals().await?;
-        let chosen: Vec<ToolApproval> = match &selection {
+    pub async fn take_back_tool_approvals(&self, selection: TakeBack) -> Result<usize> {
+        let chosen = match selection {
             TakeBack::One(id) => {
-                let row = saved
+                let mut chosen = list_tool_approvals(&self.store).await?;
+                let mut ids = Vec::with_capacity(chosen.len());
+                for (origin, approval) in &chosen {
+                    ids.push(saved_approval_id(origin, approval)?);
+                }
+                let row = ids
                     .iter()
-                    .find(|row| &row.id == id)
+                    .position(|saved| *saved == id)
                     .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
-                vec![row.approval.clone()]
+                vec![chosen.swap_remove(row)]
             }
             TakeBack::Repository(path) => {
-                let admission = self.admit_path(path)?;
-                let identity = repository_identity_from_directory(admission.common())?;
-                saved
-                    .iter()
-                    .filter(|row| row.repository_identity == identity.as_str())
-                    .map(|row| row.approval.clone())
-                    .collect()
+                let identity =
+                    repository_identity_from_directory(self.admit_path(&path)?.common())?;
+                let mut chosen = list_tool_approvals(&self.store).await?;
+                chosen.retain(|(origin, _)| origin == identity.as_str());
+                chosen
             }
-            TakeBack::All => saved.iter().map(|row| row.approval.clone()).collect(),
+            TakeBack::All => return clear_tool_approvals(&self.store).await,
         };
-        let mut taken = Vec::new();
-        for row in saved.into_iter().filter(|row| chosen.contains(&row.approval)) {
-            revoke_tool_approval(&self.store, &row.repository_identity, &row.approval).await?;
-            taken.push(row);
-        }
-        Ok(taken)
+        revoke_tool_approvals(&self.store, chosen).await
     }
 }

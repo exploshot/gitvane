@@ -73,6 +73,14 @@ impl CompanionCapability {
         Self::DecideToolCalls,
         Self::WriteReviews,
     ];
+    pub const UNANNOUNCED: [Self; 6] = [
+        Self::DecideApprovals,
+        Self::CancelRuns,
+        Self::SteerRuns,
+        Self::SubmitReviews,
+        Self::ReadToolOutput,
+        Self::DecideToolCalls,
+    ];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,20 +244,48 @@ pub fn valid_relay_scheme(relay: &str) -> bool {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CompanionRequest {
-    Pair { secret: String, name: String },
+    Pair {
+        secret: String,
+        name: String,
+    },
     Repositories,
-    Status { repository: String },
-    Worktrees { repository: String },
-    Runs { repository: String },
-    Reviews { repository: String },
-    ReviewSummary { repository: String, number: u64 },
-    ReviewFile { repository: String, number: u64, head: String, file: String, from: u64 },
+    Status {
+        repository: String,
+    },
+    Worktrees {
+        repository: String,
+    },
+    Runs {
+        repository: String,
+    },
+    Reviews {
+        repository: String,
+    },
+    ReviewSummary {
+        repository: String,
+        number: u64,
+    },
+    ReviewFile {
+        repository: String,
+        number: u64,
+        head: String,
+        file: String,
+        from: u64,
+    },
     Approvals,
     PendingToolCalls,
-    Device,
-    WatchRun { run_id: AgentRunId },
+    Device {
+        #[serde(default, deserialize_with = "known_capabilities")]
+        knows: BTreeSet<CompanionCapability>,
+    },
+    WatchRun {
+        run_id: AgentRunId,
+    },
     Actions,
-    Act { sequence: u64, action: CompanionAction },
+    Act {
+        sequence: u64,
+        action: CompanionAction,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

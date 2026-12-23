@@ -427,7 +427,7 @@ pub async fn save_review_draft_impl(
         });
     }
     let draft_id = record.id.clone();
-    store.save_review_draft(record, comments, draft.revision).await?;
+    let revision = store.save_review_draft_for_revision(record, comments, draft.revision).await?;
     let persisted = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
             REVIEW_DRAFTS.name(),
@@ -435,7 +435,7 @@ pub async fn save_review_draft_impl(
         )
     })?;
     let stored_comments = store.list_draft_comments(draft_id).await?;
-    review_draft_dto(persisted, stored_comments)
+    Ok(ReviewDraftDto { revision, ..review_draft_dto(persisted, stored_comments)? })
 }
 
 pub async fn load_review_draft_impl(

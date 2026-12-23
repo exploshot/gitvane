@@ -46,6 +46,8 @@ pub enum CompanionRejection {
     DraftOutdated,
     #[error("a pending comment cannot be shown whole on the phone; submit on the computer")]
     DraftUnshown,
+    #[error("the computer does not know whether this was carried out")]
+    OutcomeUnknown,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

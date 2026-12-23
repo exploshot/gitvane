@@ -128,7 +128,7 @@ pub(crate) fn stage_save_metadata(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     record: &ReviewDraftRecord,
-) -> Result<()> {
+) -> Result<ReviewDraftRecord> {
     record.validated()?;
     match find_stored(snapshot, &record.id)? {
         Some(stored) => {
@@ -164,14 +164,16 @@ pub(crate) fn stage_save_metadata(
                 },
                 submission_started_at: stored.submission_started_at,
             };
-            stage_put(writes, &next, false)
+            stage_put(writes, &next, false)?;
+            Ok(next.record)
         }
         None => {
             let created = StoredReviewDraft {
                 record: ReviewDraftRecord { state: OutboxState::Queued, ..record.clone() },
                 submission_started_at: None,
             };
-            stage_put(writes, &created, true)
+            stage_put(writes, &created, true)?;
+            Ok(created.record)
         }
     }
 }

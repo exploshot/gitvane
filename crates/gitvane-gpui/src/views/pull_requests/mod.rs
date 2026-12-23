@@ -1405,7 +1405,7 @@ impl Render for PullRequestPanel {
         let hidden = matches!(self.state, PullRequestCardState::Hidden);
         let centre = match &self.state {
             PullRequestCardState::Loading => Some(pull_request_loading_card()),
-            PullRequestCardState::Hidden if !self.local_selected => {
+            PullRequestCardState::Hidden if !self.local_selected && !self.multiplan.selected => {
                 Some(pull_request_no_account(Box::new(
                     cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
                 )))

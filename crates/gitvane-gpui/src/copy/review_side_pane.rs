@@ -385,3 +385,14 @@ pub fn review_check_log_find_counter(
         None => format!("{total}+ results"),
     }
 }
+
+pub const FULL_SIZE_TITLE: &str = "Diagram";
+pub const FULL_SIZE_FIT: &str = "Fit";
+pub const FULL_SIZE_ACTUAL: &str = "100 %";
+pub const FULL_SIZE_COPY: &str = "Copy source";
+
+pub fn full_size_zoom(percent: f32) -> String {
+    format!("{percent:.0} %")
+}
+
+pub const FULL_SIZE_IMAGE: &str = "Image";

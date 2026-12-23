@@ -11,7 +11,7 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 use shared_errors::Error;
-use shared_types::{DiffFileStats, DiffTarget};
+use shared_types::{DiffFileStats, DiffTarget, LfsBlobStatus};
 
 use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
 use crate::repository::{core_symlinks_enabled, git_err, open_repository};
@@ -477,10 +477,29 @@ fn stat_for_delta(
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
-    let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
     let workdir_side = options.workdir_new
         && delta.status() != Delta::Deleted
         && !matches!(delta.new_file().mode(), FileMode::Commit | FileMode::Tree);
+    let current = if workdir_side {
+        None
+    } else {
+        crate::lfs_pointer::committed_pointer(odb, delta.new_file().id())?
+    };
+    if let Some(pointer) = current {
+        let status = crate::lfs_pointer::probe_lfs_object(repo, &pointer)?;
+        return Ok(DiffFileStats::Lfs { path, status });
+    }
+    if let Some(pointer) = crate::lfs_pointer::committed_pointer(odb, delta.old_file().id())? {
+        let status = if delta.status() == Delta::Deleted {
+            crate::lfs_pointer::probe_lfs_object(repo, &pointer)?
+        } else {
+            let new_file = delta.new_file();
+            let size = file_bytes(repo, odb, new_file, workdir_side, options.core_symlinks)?;
+            LfsBlobStatus::Found { size }
+        };
+        return Ok(DiffFileStats::Lfs { path, status });
+    }
+    let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
     let mut new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
     (options.checkpoint)()?;

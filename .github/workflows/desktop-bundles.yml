@@ -30,7 +30,7 @@ env:
 jobs:
   bundle:
     name: GPUI ${{ matrix.target }}
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +113,7 @@ jobs:
     name: Draft GitHub Release
     needs: [bundle]
     if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' && inputs.publish
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 30
     environment: release
     env:

@@ -59,10 +59,14 @@ enum PreviewHost {
         let state = states[link] ?? .connected
         let isQuiet = settings.string(forKey: "world") == "quiet"
         let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+            ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
+        var world = isQuiet ? FixtureWorld.quiet : .busy
+        world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
+        let made = world
         let fileRefusal = settings.string(forKey: "fileRefusal")
         let open: OpenConnection = { _, _ in
             FixtureConnection(
-                state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [],
+                state: state, world: made, answers: answers ?? [],
                 fileRefusal: fileRefusal)
         }
         let app = AppModel(
@@ -72,6 +76,24 @@ enum PreviewHost {
         show(screen, in: app)
         if settings.bool(forKey: "decide") { decide(in: app) }
         return app
+    }
+
+    private static let scripted: [String: [FixtureConnection.Answer]] = [
+        "lost": [.answerAndReadLost], "open": [.staysOpen],
+    ]
+
+    private static let drafts: [String: [CompanionDraftComment]] = [
+        "pending": [pending("Please name this constant.", outdated: false, cut: false)],
+        "outdated": [pending("Does this still hold after the push?", outdated: true, cut: false)],
+        "cut": [pending(String(repeating: "A very long finding. ", count: 12), outdated: false, cut: true)],
+    ]
+
+    private static func pending(_ body: String, outdated: Bool, cut: Bool) -> CompanionDraftComment {
+        CompanionDraftComment(
+            id: "d1",
+            anchor: CompanionAnchor(
+                path: FixtureWorld.filePaths[0], oldSide: false, line: 88, start: nil),
+            body: body, editable: !cut, outdated: outdated, cut: cut)
     }
 
     private static let states: [String: ConnectionState] = [

@@ -114,7 +114,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle companion-ios-lib
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle companion-ios-lib
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -168,7 +168,7 @@ CLI_HOST_TARGET = $(if $(filter Darwin,$(CLI_HOST_OS)),aarch64-apple-darwin,$(if
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
 export CLI_TARGET
-CLI_INSTALL_DIR ?= ../ngg-tools
+CLI_INSTALL_DIR ?= $(HOME)/.local/bin
 export CLI_INSTALL_DIR
 .PHONY: print-cli-target
 print-cli-target:
@@ -443,17 +443,9 @@ verify:
 	fi; \
 	python3 tools/ci/gate.py verify --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_LOG)" --stamp "$(GATE_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
 
-.PHONY: test-youtrack
-test-youtrack:
-	$(DAGGER_RUN) youtrack-tests --source=.
-
 .PHONY: test-nix
 test-nix:
 	$(DAGGER_RUN) nix-tests --source=. --arch="$(NIX_PACKAGE_ARCH)"
-
-.PHONY: test-hooks
-test-hooks:
-	$(DAGGER_RUN) hook-tests --source=.
 
 .PHONY: test-ci-failure-session _ci-failure-session _ci-inspect-failure-session
 

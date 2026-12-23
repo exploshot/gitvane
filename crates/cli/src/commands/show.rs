@@ -86,7 +86,7 @@ pub async fn run(
     let result =
         target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
     expect_read!(result, Diff(mut files), COMMAND);
-    let text = format!("{}\n\n{}", header(&commit), views::diff_patch(&files));
+    let text = format!("{}\n\n{}", header(&commit), views::diff_patch(&files, false));
     files
         .iter_mut()
         .flat_map(|file| file.hunks.iter_mut())

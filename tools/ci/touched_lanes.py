@@ -10,6 +10,7 @@ GIT_TIMEOUT = 15
 COMMIT_PEEL = "^{commit}"
 DEFAULT_REMOTE = "origin/main"
 DEFAULT_LOCAL = "HEAD"
+PACKAGES_OPTION = "--packages"
 CRATES_DIR = "crates"
 MANIFEST = "Cargo.toml"
 LIB_TARGET = "lib"
@@ -144,18 +145,41 @@ def requirements(base, head):
     return required
 
 
-def spec(remote, local):
-    required = requirements(git("merge-base", remote, local),
-                            git("rev-parse", local + COMMIT_PEEL))
+def package_requirements(head, names):
+    files = lane_files(head)
+    directories = {}
+    for path in files:
+        if path.endswith("/" + MANIFEST):
+            manifest = tomllib.loads(git("show", f"{head}:{path}"))
+            directories[manifest["package"]["name"]] = (path[:-len(MANIFEST) - 1], manifest)
+    required = {}
+    for name in names:
+        if name not in directories:
+            raise LookupError(f"{name} is not a package under {CRATES_DIR}")
+        required[name] = lane_package_targets(head, *directories[name], files)
+        if not required[name]:
+            raise LookupError(f"{name} has no test targets")
+    return required
+
+
+def lane_spec(required):
     return " ".join(f"{package}:{','.join(targets)}" for package, targets in required.items())
+
+
+def spec(remote, local):
+    return lane_spec(requirements(git("merge-base", remote, local),
+                                  git("rev-parse", local + COMMIT_PEEL)))
 
 
 if __name__ == "__main__":
     arguments = sys.argv[1:]
-    if len(arguments) > 2:
-        raise SystemExit("usage: touched_lanes.py [REMOTE [LOCAL]]")
-    remote, local = (arguments + [DEFAULT_REMOTE, DEFAULT_LOCAL][len(arguments):])
+    named = arguments[:1] == [PACKAGES_OPTION]
+    if not named and len(arguments) > 2:
+        raise SystemExit("usage: touched_lanes.py [REMOTE [LOCAL] | --packages NAME ...]")
     try:
-        print(spec(remote, local))
+        if named:
+            print(lane_spec(package_requirements(DEFAULT_LOCAL, arguments[1:])))
+        else:
+            print(spec(*(arguments + [DEFAULT_REMOTE, DEFAULT_LOCAL][len(arguments):])))
     except Exception as error:
         raise SystemExit(f"touched lanes: {error}") from error

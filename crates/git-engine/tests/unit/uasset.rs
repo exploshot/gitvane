@@ -326,6 +326,7 @@ fn working_asset_preview_checks_diff_identity_and_refuses_symlinks() {
         working: Some(shared_types::WorkingBlob { path: "asset.uasset".into(), modified: (0, 0) }),
         oid: Some(git2::Oid::hash_object(git2::ObjectType::Blob, &bytes).unwrap().to_string()),
         bytes: bytes.len() as u64,
+        lfs: None,
     };
     assert!(matches!(
         super::read_uasset_summary(path, &source).unwrap(),
@@ -366,7 +367,12 @@ fn oversized_added_working_asset_and_git_object_report_too_large() {
         matches!(super::read_uasset_summary(path, source).unwrap(), UassetSummaryRead::TooLarge { size: actual } if actual == size)
     );
     let oid = repo.blob(&vec![0; size as usize]).unwrap();
-    let source = shared_types::DiffBlob { working: None, oid: Some(oid.to_string()), bytes: size };
+    let source = shared_types::DiffBlob {
+        working: None,
+        oid: Some(oid.to_string()),
+        bytes: size,
+        lfs: None,
+    };
     assert!(
         matches!(super::read_uasset_summary(path, &source).unwrap(), UassetSummaryRead::TooLarge { size: actual } if actual == size)
     );

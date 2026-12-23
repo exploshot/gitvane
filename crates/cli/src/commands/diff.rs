@@ -352,7 +352,7 @@ async fn full(
     let text = if files.is_empty() && !show_empty_message {
         String::new()
     } else {
-        views::diff_patch(&files)
+        views::diff_patch(&files, true)
     };
     Output::new(COMMAND, &ReadResult::Diff(files), text)
 }
@@ -367,11 +367,11 @@ async fn single_file(
         return Output::new(COMMAND, &ReadResult::Diff(files), String::new());
     }
     if files.len() != 1 || !diff_file_exactly_matches(&files[0], &path) {
-        let text = views::diff_patch(&files);
+        let text = views::diff_patch(&files, true);
         return Output::new(COMMAND, &ReadResult::Diff(files), text);
     }
     let file = files.remove(0);
-    let text = views::diff_patch(std::slice::from_ref(&file));
+    let text = views::diff_patch(std::slice::from_ref(&file), true);
     Output::new(COMMAND, &ReadResult::DiffFile(file), text)
 }
 
@@ -381,7 +381,7 @@ async fn multiple_files(
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
     let files = selected_files_for_paths(target, diff_target, paths).await?;
-    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
+    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files, true) };
     Output::new(COMMAND, &ReadResult::Diff(files), text)
 }
 

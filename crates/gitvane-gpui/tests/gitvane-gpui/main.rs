@@ -171,6 +171,8 @@ mod source_open_split;
 mod space_dialog;
 #[path = "../stack_agent_gating.rs"]
 mod stack_agent_gating;
+#[path = "../stack_order.rs"]
+mod stack_order;
 #[path = "../stack_panel.rs"]
 mod stack_panel;
 #[path = "../stash_preview.rs"]
@@ -195,3 +197,5 @@ mod working_tree;
 mod worktree_health;
 #[path = "../worktree_inspection.rs"]
 mod worktree_inspection;
+#[path = "../written_markdown.rs"]
+mod written_markdown;

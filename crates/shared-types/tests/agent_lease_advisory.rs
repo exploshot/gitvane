@@ -5,7 +5,7 @@ use shared_types::agent_lease::{
     decode_agent_lease_advisory as decode, encode_agent_lease_advisory as encode,
 };
 fn fixture() -> Value {
-    json!({"schema_version":1,"worktree_path":"/srv/repository/worktrees/topic","owner":"AgentQ","task_id":"run-284","lease_id":"0123456789abcdef0123456789abcdef","expires_at":"1788912000123","status":"active"})
+    json!({"schema_version":1,"worktree_path":"/srv/repository/worktrees/topic","owner":"worker-one","task_id":"run-284","lease_id":"0123456789abcdef0123456789abcdef","expires_at":"1788912000123","status":"active"})
 }
 fn bytes(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).unwrap()
@@ -26,7 +26,7 @@ fn populated_statuses_roundtrip_and_preserve_exact_diagnostic_fields() {
         let advisory = decode(&bytes(&value)).unwrap();
         assert_eq!(advisory.schema_version(), 1);
         assert_eq!(advisory.worktree_path(), "/srv/repository/worktrees/topic");
-        assert_eq!(advisory.owner(), "AgentQ");
+        assert_eq!(advisory.owner(), "worker-one");
         assert_eq!(advisory.task_id(), "run-284");
         assert_eq!(advisory.lease_id(), "0123456789abcdef0123456789abcdef");
         assert_eq!(advisory.expires_at_unix_ms(), 1_788_912_000_123);

@@ -2,8 +2,8 @@ use std::net::SocketAddr;
 
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::companion::{
-    CompanionCapability, CompanionReply, CompanionReviewSummary, MAX_DEVICE_ADDRESSES,
-    MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses,
+    CompanionCapability, CompanionReply, CompanionRequest, CompanionReviewSummary,
+    MAX_DEVICE_ADDRESSES, MAX_PAIRING_ADDRESSES, bounded_host_addresses, pairing_addresses,
 };
 use shared_types::text_safety::revealed;
 
@@ -33,7 +33,7 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
         "[::ffff:127.0.0.1]:1",
         "203.0.113.7:1",
         "[fd00::7]:1",
-        "192.0.2.117:1",
+        "192.168.1.117:1",
         "100.101.102.103:1",
         "[fd7a:115c:a1e0::5]:1",
         "100.128.0.1:1",
@@ -41,7 +41,7 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
     let ordered = addresses(&[
         "100.101.102.103:1",
         "[fd7a:115c:a1e0::5]:1",
-        "192.0.2.117:1",
+        "192.168.1.117:1",
         "[fd00::7]:1",
         "203.0.113.7:1",
         "100.128.0.1:1",
@@ -50,7 +50,7 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
     let code = addresses(&[
         "100.101.102.103:1",
         "[fd7a:115c:a1e0::5]:1",
-        "192.0.2.117:1",
+        "192.168.1.117:1",
         "203.0.113.7:1",
     ]);
     assert_eq!(pairing_addresses(found), code);
@@ -71,6 +71,24 @@ fn only_addresses_of_use_are_sent_and_the_most_useful_come_first() {
 
     let many = (1..=20).map(|host| SocketAddr::from(([10, 0, 0, host], 1))).collect();
     assert_eq!(bounded_host_addresses(many).len(), MAX_DEVICE_ADDRESSES);
+}
+
+#[test]
+fn a_device_answer_and_request_with_an_unknown_right_are_still_read() {
+    let device = r#"{"type":"device","device":{"host":"Desk",
+        "capabilities":["cancelRuns","flyKites"],"relay":null,"addresses":[]}}"#;
+    let CompanionReply::Device { device } = serde_json::from_str(device).unwrap() else {
+        panic!("not a device answer");
+    };
+    assert_eq!(Vec::from_iter(device.capabilities), [CompanionCapability::CancelRuns]);
+
+    let asked = |json: &str| match serde_json::from_str(json).unwrap() {
+        CompanionRequest::Device { knows } => Vec::from_iter(knows),
+        _ => panic!("not a device request"),
+    };
+    assert_eq!(asked(r#"{"type":"device"}"#), []);
+    let newer = r#"{"type":"device","knows":["writeReviews","flyKites"]}"#;
+    assert_eq!(asked(newer), [CompanionCapability::WriteReviews]);
 }
 
 #[test]

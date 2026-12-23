@@ -43,6 +43,13 @@ pub(crate) fn working_root(repo: &Repository) -> Result<PathBuf, Error> {
     workdir(repo)
 }
 
+pub(crate) fn working_root_or_none(repo: &Repository) -> Result<Option<PathBuf>, Error> {
+    match repo.workdir() {
+        None => Ok(None),
+        Some(root) => canonicalize_root(root).map(Some),
+    }
+}
+
 pub(crate) fn inspect_working_blob_at(
     root: &Path,
     path: &str,
@@ -64,6 +71,23 @@ pub(crate) fn inspect_working_image(
     path: &str,
 ) -> Result<WorkingImageInspection, Error> {
     inspect_working_image_at(&workdir(repo)?, path)
+}
+
+const UNCHANGED_LFS_HASH_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+pub(crate) fn working_file_matches_lfs_pointer(
+    repo: &Repository,
+    path: &str,
+    size: u64,
+    sha256_hex: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<bool, Error> {
+    if size > UNCHANGED_LFS_HASH_MAX_BYTES {
+        return Ok(false);
+    }
+    let relative = editable_path(path)?;
+    let root = workdir(repo)?;
+    platform::hash_against(&root, &relative, path, size, sha256_hex, checkpoint)
 }
 
 pub(crate) fn snapshot_working_blob(
@@ -142,13 +166,17 @@ pub fn save_working_file(
     write_source(&root, &relative, request, &scope)
 }
 
+fn canonicalize_root(root: &Path) -> Result<PathBuf, Error> {
+    root.canonicalize().map_err(|error| Error::Validation {
+        reason: format!("repository root cannot be canonicalized: {error}"),
+    })
+}
+
 fn workdir(repo: &Repository) -> Result<PathBuf, Error> {
     let root = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: NO_WORKDIR_REASON.to_string() })?;
-    root.canonicalize().map_err(|error| Error::Validation {
-        reason: format!("repository root cannot be canonicalized: {error}"),
-    })
+    canonicalize_root(root)
 }
 
 fn editable_path(path: &str) -> Result<PathBuf, Error> {
@@ -277,6 +305,7 @@ mod platform {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use rustix::fs::{AtFlags, Mode, OFlags, fstat, open, openat, renameat, statat, unlinkat};
+    use sha2::{Digest, Sha256};
     use shared_errors::Error;
     use shared_types::{
         WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkingFileUnavailable,
@@ -290,6 +319,8 @@ mod platform {
         WorkingFileInspection, WorkingImageInspection, decode, digest, published, read_result,
         unavailable_reason, unsupported, working_file_error,
     };
+
+    const HASH_CHUNK_BYTES: usize = 64 * 1024;
 
     static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
@@ -556,6 +587,36 @@ mod platform {
         }))
     }
 
+    pub(super) fn hash_against(
+        root: &Path,
+        relative: &Path,
+        path: &str,
+        size: u64,
+        sha256_hex: &str,
+        checkpoint: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let found = match locate(root, relative, path)? {
+            Located::Found(found) => found,
+            Located::Unavailable(_) => return Ok(false),
+        };
+        let metadata = found.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
+        if metadata.len() != size {
+            return Ok(false);
+        }
+        let mut file = found.file;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; HASH_CHUNK_BYTES];
+        loop {
+            checkpoint()?;
+            let read = file.read(&mut buffer).map_err(|error| io(READ_OPERATION, path, error))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(format!("{:x}", hasher.finalize()) == sha256_hex)
+    }
+
     pub(super) fn write_source(
         root: &Path,
         relative: &Path,
@@ -753,5 +814,16 @@ mod platform {
         _scope: &str,
     ) -> Result<WorkingFileSave, Error> {
         Err(unsupported(&request.path, UNSUPPORTED_PLATFORM_REASON))
+    }
+
+    pub(super) fn hash_against(
+        _root: &Path,
+        _relative: &Path,
+        path: &str,
+        _size: u64,
+        _sha256_hex: &str,
+        _checkpoint: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        Err(unsupported(path, UNSUPPORTED_PLATFORM_REASON))
     }
 }

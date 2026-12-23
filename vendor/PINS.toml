@@ -6,7 +6,7 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "cff6377e30f0c857681662e7edc7286bf30f5606033390401b0706d7bd930833"
 removed_dirs = ["benches/", "tests/"]
-local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns."
+local_patch = "search_match and search_match_active editor colours paint search matches as outlines instead of selection-derived fills. Markdown supports image click handlers and responsive screenshot columns. MarkdownExtensions gains preserve_hard_wraps, off by default, keeping a soft line break as a rendered break instead of collapsing it to a space (NGG-4283)."
 
 [crate.patched_files]
 "Cargo.toml" = "185320fbe4eeaf2a4deac6cbcd4c957ccac2b498019018a8799bf89821009ddc"
@@ -14,7 +14,9 @@ local_patch = "search_match and search_match_active editor colours paint search 
 "src/input/base/element.rs" = "e32231bef9621751ee6677ee78dc8f7001fe5e1f8f50a7fb5b67419c0f77d46d"
 "src/input/editor/highlighting.rs" = "f20e41738b704487de3f8e695bddf2e3a16bf17f262f35b86c7b90b3050a36c4"
 "src/scroll_bounce.rs" = "03ad8bbf788818550036591c0f2ae2d6dc2e3bbafea1e5edc6e1c99672080ed5"
+"src/text/format/markdown.rs" = "ae0c9b960aef17f209f1ff2d1d15057258436668cc35fed79f7828834e0cd1e7"
 "src/text/inline_flow.rs" = "4ed9103d78eb3e01ff5bbf35baafa2a90e94023f90168e6a98a66061cf91e8ce"
+"src/text/markdown_ext.rs" = "d6636e08f18012534391e3671a6c0f6cb73a39a83cd19e0fadc1984c4f932c87"
 "src/text/node.rs" = "476765ceaff619eb84f3a1adc70f834e63f7ca07d3f87ff1b305aadfdef24c25"
 "src/text/state.rs" = "ecadeb2fe5bf592dfbab78689a146506dac60719cbd024ad48b38c2b7dbca033"
 "src/text/text_view.rs" = "82ada423dbe48ef06fcef7705a5fbcf4b2350e563bded205769fc061eec8eadd"

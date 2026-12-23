@@ -47,7 +47,7 @@ jobs:
           - arch: aarch64-linux
             output: aarch64_pins
             platform: linux/arm64
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 30
     outputs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
@@ -127,7 +127,7 @@ jobs:
   publish:
     needs: guest-image
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: [arc-next-git-gui]
+    runs-on: [arc-gitvane]
     timeout-minutes: 30
     outputs:
       pins: ${{ steps.release.outputs.pins }}
@@ -149,7 +149,7 @@ jobs:
       SIGNATURE_VERIFY_ATTEMPTS: 6
       SIGNATURE_VERIFY_PAUSE_SECONDS: 10
       OIDC_ISSUER: https://token.actions.githubusercontent.com
-      CERTIFICATE_IDENTITY: https://github.com/exploshot/next-git-gui/.github/workflows/guest-image.yml@refs/heads/main
+      CERTIFICATE_IDENTITY: https://github.com/exploshot/gitvane/.github/workflows/guest-image.yml@refs/heads/main
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

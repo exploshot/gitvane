@@ -2,8 +2,15 @@
 
 let
   arch = pkgs.stdenv.hostPlatform.parsed.cpu.name;
-  notices = [ "LICENSE" "NOTICE" "THIRD_PARTY_NOTICES.txt" ];
-  noticeFiles = pkgs.lib.concatMapStringsSep " " (name: "${builtins.path { path = ../. + "/${name}"; inherit name; }}") notices;
+  notices = {
+    LICENSE = "LICENSE";
+    NOTICE = "NOTICE";
+    "THIRD_PARTY_NOTICES.txt" = "THIRD_PARTY_NOTICES.txt";
+    LIBGIT2_COPYING = "vendor/libgit2-sys/libgit2/COPYING";
+    "LICENSE-LUCIDE" = "vendor/gpui-kit-assets/LICENSE-LUCIDE";
+  };
+  installNotices = pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (name: source:
+    "install -m 0644 ${builtins.path { path = ../. + "/${source}"; inherit name; }} \"$root/${name}\"\n") notices);
 in
 pkgs.runCommand "gitvane-resources-${cloudHypervisor.version}" {
   nativeBuildInputs = [ pkgs.coreutils ];
@@ -13,7 +20,7 @@ pkgs.runCommand "gitvane-resources-${cloudHypervisor.version}" {
   cp -r --no-preserve=mode,ownership ${daemonBundle}/daemon-bundles/. "$root/daemon-bundles/"
   install -m 0755 ${cloudHypervisor}/bin/cloud-hypervisor "$root/sidecars/cloud-hypervisor"
   install -m 0755 ${virtiofsd}/bin/virtiofsd "$root/sidecars/virtiofsd"
-  install -m 0644 ${noticeFiles} "$root/"
+  ${installNotices}
   entry() {
     printf '{"name":"%s","version":"%s","byteLength":%s,"sha256":"%s"}' \
       "$1" "$2" "$(wc -c < "$root/sidecars/$1" | tr -d ' ')" \

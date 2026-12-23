@@ -1158,6 +1158,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.tool.answer",
         "agent.tool.server",
         "agent.tool.scope",
+        "agent.tool.approvals",
         "agent.conflict.discard",
         "agent.run.attach",
         "agent.conflict.dispatch",
@@ -1372,6 +1373,7 @@ fn conflict_mutation_tools_require_explicit_mcp_operator_authorization() {
     for name in [
         "agent.tool.grant-approve",
         "agent.tool.scope",
+        "agent.tool.approvals",
         "agent.tool.server",
         "agent.model.retention.set",
     ] {

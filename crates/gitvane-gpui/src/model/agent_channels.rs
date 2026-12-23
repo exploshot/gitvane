@@ -7,8 +7,8 @@ use shared_types::agent_bus::{
 };
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord,
-    ToolDecision, ToolingConfigurationStatus,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApprovalScope,
+    ToolCallRecord, ToolDecision, ToolingConfigurationStatus,
 };
 use shared_types::{AgentRunId, RunState};
 use workspace_runtime::agent_bus::steer_thread;
@@ -65,6 +65,9 @@ pub enum ChannelAction {
     ApproveGrant,
     SetScope(ToolApprovalScope),
     SetActivation { server_id: String, digest: String, active: bool },
+    TakeBackOne(String),
+    TakeBackRepository,
+    TakeBackAll,
     ConfirmPending,
     DismissPending,
     Refresh,
@@ -75,6 +78,7 @@ pub struct AgentChannelsModel {
     pub run: Option<AgentRunId>,
     pub bus: PanelGate<Option<RunBusSnapshot>>,
     pub tooling: PanelGate<RunToolingSnapshot>,
+    pub saved: PanelGate<Vec<SavedToolApproval>, ()>,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
     grants: HashMap<AgentRunId, RunToolGrant>,
@@ -105,6 +109,7 @@ impl AgentChannelsModel {
         }
         self.bus.reset();
         self.tooling.reset();
+        self.saved.reset();
         self.pending = None;
         self.preview = None;
         self.selected_tools.clear();
@@ -252,13 +257,15 @@ impl AgentChannelsModel {
     }
 
     pub fn request(&mut self, action: ChannelAction) -> Option<ChannelAction> {
-        let persistent = match &action {
-            ChannelAction::ApproveGrant => self.scope() != Some(ToolApprovalScope::PerRun),
-            ChannelAction::SetScope(scope) => *scope != ToolApprovalScope::PerRun,
+        let asks_first = match &action {
+            ChannelAction::ApproveGrant
+            | ChannelAction::TakeBackRepository
+            | ChannelAction::TakeBackAll => true,
+            ChannelAction::SetScope(scope) => self.scope() != Some(*scope),
             ChannelAction::SetActivation { active, .. } => *active,
             _ => false,
         };
-        if persistent {
+        if asks_first {
             self.pending = Some(action);
             None
         } else {
@@ -280,7 +287,7 @@ impl AgentChannelsModel {
             .as_ref()?
         {
             ChannelAction::ApproveGrant => (
-                copy::AGENT_TOOLING_CONFIRM_APPROVE_WARNING,
+                copy::tooling_approval_lasts(self.scope()?),
                 copy::AGENT_TOOLING_APPROVE_CONFIRM,
                 self.selected_tools
                     .iter()
@@ -296,6 +303,18 @@ impl AgentChannelsModel {
                 copy::AGENT_TOOLING_CONFIRM_SCOPE_WARNING,
                 copy::AGENT_TOOLING_SCOPE_CONFIRM,
                 copy::tooling_scope(*scope).to_owned(),
+                Vec::new(),
+            ),
+            ChannelAction::TakeBackRepository => (
+                copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_WARNING,
+                copy::AGENT_TOOLING_TAKE_BACK,
+                copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_SUBJECT.to_owned(),
+                Vec::new(),
+            ),
+            ChannelAction::TakeBackAll => (
+                copy::AGENT_TOOLING_TAKE_BACK_WARNING,
+                copy::AGENT_TOOLING_TAKE_BACK,
+                copy::AGENT_TOOLING_TAKE_BACK_ALL_SUBJECT.to_owned(),
                 Vec::new(),
             ),
             ChannelAction::SetActivation { server_id, .. } => {

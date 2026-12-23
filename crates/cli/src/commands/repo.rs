@@ -80,6 +80,7 @@ const SETTINGS_OFFLINE: &str = "offline";
 const SETTINGS_ENABLED: &str = "enabled";
 const SETTINGS_DISABLED: &str = "disabled";
 const SETTINGS_APP_KEY_ALIASES: &[&str] = &[
+    "automaticFetch.",
     "diffLayout",
     "diffScope",
     "afterReviewSubmit",
@@ -561,6 +562,12 @@ macro_rules! settings_keys {
 settings_keys! {
     settings, value;
     fields {
+        AutomaticFetchScope => "app.automaticFetch.scope",
+            app.automatic_fetch.scope, string_setting(value)?;
+        AutomaticFetchInterval => "app.automaticFetch.interval",
+            app.automatic_fetch.interval, string_setting(value)?;
+        AutomaticFetchPrune => "app.automaticFetch.prune",
+            app.automatic_fetch.prune, parse_setting(value)?;
         RestoreSessionOnLaunch => "app.general.restoreSessionOnLaunch",
             app.general.restore_session_on_launch, parse_setting(value)?;
         AppearanceDensity => "app.appearance.density",

@@ -321,9 +321,9 @@ impl ManagementConfirmation {
 
     pub fn revoke_companion(name: String) -> Self {
         Self {
-            title: copy::COMPANION_REVOKE_TITLE,
-            warning: copy::COMPANION_REVOKE_WARNING,
-            confirm: copy::COMPANION_REVOKE_CONFIRM,
+            title: copy::COMPANION_REMOVE_TITLE,
+            warning: copy::COMPANION_REMOVE_WARNING,
+            confirm: copy::COMPANION_REMOVE,
             subject: name,
         }
     }

@@ -1,6 +1,7 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
 use shared_types::WorktreeUnavailableReason;
+use shared_types::automatic_fetch::AutomaticFetchStatus;
 use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::{ActivityQuery, HistorySizeOutcome, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
@@ -177,7 +178,12 @@ pub enum ReadOperation {
         metric: GraphHeatMetric,
     },
     Remotes {},
+    AutomaticFetchStatus {},
     ResolveRepositoryProviderLink {},
+    RejectedPush {
+        request: shared_types::PushRefspecRequest,
+        list_limit: usize,
+    },
     RemoteShow {
         name: String,
     },
@@ -499,7 +505,9 @@ pub enum ReadResult {
     GraphDateSelection(GraphDateSelection),
     GraphHeatRange(GraphHeatRange),
     Remotes(Vec<RemoteEntry>),
+    AutomaticFetchStatus(AutomaticFetchStatus),
     ResolveRepositoryProviderLink(Vec<RemoteEntry>),
+    RejectedPush(shared_types::RejectedPush),
     RemoteShow(git_engine::RemoteShowOutcome),
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
@@ -616,7 +624,9 @@ impl ReadOperation {
             Self::GraphDateSelection { .. } => "get_graph_date_selection",
             Self::GraphHeatRange { .. } => "get_graph_heat_range",
             Self::Remotes { .. } => "list_remotes",
+            Self::AutomaticFetchStatus {} => "automatic_fetch_status",
             Self::ResolveRepositoryProviderLink { .. } => "resolve_repository_provider_link",
+            Self::RejectedPush { .. } => "rejected_push",
             Self::RemoteShow { .. } => "show_remote",
             Self::ConfiguredFetchRefspecs { .. } => "configured_fetch_refspecs",
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
@@ -732,12 +742,13 @@ impl ReadOperation {
             | Self::GraphDateSelection { .. }
             | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
             Self::FirstWindowPreview { .. } => GitOperationKind::Read,
-            Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
-                GitOperationKind::Read
-            }
+            Self::Remotes { .. }
+            | Self::AutomaticFetchStatus {}
+            | Self::ResolveRepositoryProviderLink { .. } => GitOperationKind::Read,
+            Self::RejectedPush { .. } => GitOperationKind::HeavyRead,
             Self::RemoteShow { .. } => GitOperationKind::HeavyRead,
             Self::ConfiguredFetchRefspecs { .. }
-            | Self::ConfiguredPullPolicy {}
+            | Self::ConfiguredPullPolicy { .. }
             | Self::ConfiguredPushTarget {}
             | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. } => GitOperationKind::Read,
@@ -854,7 +865,10 @@ impl ReadResult {
         into_graph_date_selection => GraphDateSelection: GraphDateSelection,
         into_graph_heat_range => GraphHeatRange: GraphHeatRange,
         into_list_remotes => Remotes: Vec<RemoteEntry>,
+        into_automatic_fetch_status => AutomaticFetchStatus: AutomaticFetchStatus,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
+        into_rejected_push => RejectedPush: shared_types::RejectedPush,
+        into_configured_pull_policy => ConfiguredPullPolicy: Option<shared_types::PullPolicy>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
@@ -979,13 +993,15 @@ impl ReadResult {
                 | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
                 | (Self::GraphHeatRange(_), ReadOperation::GraphHeatRange { .. })
                 | (Self::Remotes(_), ReadOperation::Remotes {})
+                | (Self::AutomaticFetchStatus(_), ReadOperation::AutomaticFetchStatus {})
                 | (
                     Self::ResolveRepositoryProviderLink(_),
                     ReadOperation::ResolveRepositoryProviderLink {},
                 )
+                | (Self::RejectedPush(_), ReadOperation::RejectedPush { .. })
                 | (Self::RemoteShow(_), ReadOperation::RemoteShow { .. })
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
-                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
+                | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy { .. })
                 | (Self::ConfiguredPushTarget(_), ReadOperation::ConfiguredPushTarget {})
                 | (Self::PublishPushTarget(_), ReadOperation::PublishPushTarget { .. })
                 | (Self::PushMappedRemote(_), ReadOperation::PushMappedRemote { .. })
@@ -1657,8 +1673,19 @@ fn dispatch_read(
             validated(ReadResult::GraphHeatRange(range), &request)
         }
         ReadOperation::Remotes {} => git_engine::list_remotes(path).map(ReadResult::Remotes),
+        ReadOperation::AutomaticFetchStatus {} => {
+            git_engine::automatic_fetch_status(path, environment)
+                .map(ReadResult::AutomaticFetchStatus)
+        }
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
+        }
+        ReadOperation::RejectedPush { request, list_limit } => {
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::rejected_push(path, &request, list_limit, source, environment)
+                .map(ReadResult::RejectedPush)
         }
         ReadOperation::RemoteShow { name } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
@@ -1672,7 +1699,7 @@ fn dispatch_read(
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
         ReadOperation::ConfiguredPullPolicy {} => {
-            git_engine::configured_pull_policy(path, environment)
+            git_engine::configured_pull_policy(path, None, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::ConfiguredPushTarget {} => {

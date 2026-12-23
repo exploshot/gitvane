@@ -19,6 +19,7 @@ use crate::engine::{
     AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
     RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::mcp_approvals::stage_ended_run;
 use crate::sql::agent_run_spending::stage_restart;
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
@@ -793,6 +794,9 @@ pub(crate) fn stage_transition(
     }
     stage_run(snapshot, writes, &stored_next)?;
     stage_step(snapshot, writes, step)?;
+    if is_terminal_state(next.run.state) {
+        stage_ended_run(writes, run_id)?;
+    }
     if next.run.state == RunState::Running {
         if output_state.as_deref() == Some(OUTPUT_PENDING) {
             output_state = Some(OUTPUT_UNREAD.to_owned());

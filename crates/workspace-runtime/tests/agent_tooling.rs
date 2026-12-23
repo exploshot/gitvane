@@ -9,8 +9,8 @@ use shared_types::agent_runtime::{
     WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::{
-    AgentRole, GitVaneTool, McpServerActivation, ToolApproval, ToolApprovalScope, ToolDecision,
-    ToolDecisionSource,
+    AgentRole, GitVaneTool, McpServerActivation, RunToolGrant, ToolApproval, ToolApprovalScope,
+    ToolDecision, ToolDecisionSource,
 };
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
@@ -19,8 +19,8 @@ use shared_types::repository_configuration::{
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use workspace_runtime::agent_tooling::{
-    AgentToolingService, HOST_TOOL_SERVER, RunTooling, ToolConfigurationSource, ToolingContext,
-    ToolingSource, WorkspaceToolingSource,
+    AgentToolingService, HOST_TOOL_SERVER, RunTooling, TakeBack, ToolConfigurationSource,
+    ToolingContext, ToolingSource, WorkspaceToolingSource,
 };
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_lease_admin::break_run_repository_lease;
@@ -73,6 +73,19 @@ impl ToolConfigurationSource for PathConfiguration {
                 Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
             }
         })
+    }
+}
+
+struct BothTools;
+
+impl ToolConfigurationSource for BothTools {
+    fn resolve<'a>(
+        &'a self,
+        _admission: &'a RepositoryAdmission,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<EffectiveConfiguration>> + Send + 'a>,
+    > {
+        Box::pin(async { Ok(effective(&[STATUS_NAME, DIFF_NAME])) })
     }
 }
 
@@ -323,6 +336,203 @@ async fn queued_approval_refuses_activation_with_another_definition_digest() {
         service.approve_run_tool_grant(path, run_id(), &[GitVaneTool::CommitDiff]).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ServerActivationRejected })
     ));
+}
+
+type WorkspaceService = AgentToolingService<WorkspaceToolingSource>;
+
+fn both_tools_service(
+    fixture: &WorkspaceFixture,
+    scope: Arc<RepositoryScope>,
+    store: Arc<store::SqlStore>,
+) -> WorkspaceService {
+    let source = WorkspaceToolingSource::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&store),
+        Arc::new(BothTools),
+    );
+    AgentToolingService::new(scope, store, source)
+}
+
+fn app_service(fixture: &WorkspaceFixture) -> WorkspaceService {
+    both_tools_service(fixture, Arc::clone(&fixture.scope), Arc::clone(&fixture.store))
+}
+
+async fn activate_server(fixture: &WorkspaceFixture, active: bool, updated_at_ms: i64) {
+    let admission = fixture.scope.admit(&fixture.main).expect("repository admission");
+    let identity = repository_identity_from_directory(admission.common()).expect("identity");
+    let digest = effective(&[STATUS_NAME, DIFF_NAME]).mcp_servers[0]
+        .definition_digest(&fixture.main)
+        .expect("definition digest");
+    let activation = McpServerActivation::new(
+        identity.as_str().to_owned(),
+        HOST_TOOL_SERVER.to_owned(),
+        digest,
+        active,
+        updated_at_ms,
+    )
+    .expect("activation");
+    store::set_server_activation(fixture.store.as_ref(), &activation)
+        .await
+        .expect("persist activation");
+}
+
+async fn next_call(
+    service: &WorkspaceService,
+    grant: &RunToolGrant,
+    tool: GitVaneTool,
+) -> ToolDecision {
+    service
+        .tooling()
+        .authorize_tool_name(
+            grant,
+            RepositoryLeaseFence::new(grant.fence()).expect("fence"),
+            &effective(&[STATUS_NAME, DIFF_NAME]),
+            tool,
+            grant.expires_at_ms() - 1,
+        )
+        .await
+        .expect("decision")
+}
+
+const BOTH_TOOLS: [GitVaneTool; 2] = [GitVaneTool::RepositoryStatus, GitVaneTool::CommitDiff];
+const TAKEN_BACK: ToolDecision = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
+
+#[tokio::test]
+async fn taking_back_one_tool_from_another_process_refuses_the_next_call_and_leaves_the_other() {
+    let fixture = workspace_fixture().await;
+    let service = app_service(&fixture);
+    let grant =
+        service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    for tool in BOTH_TOOLS {
+        assert_eq!(next_call(&service, &grant, tool).await, ToolDecision::Allowed);
+    }
+    let peer = Arc::new(store::open_peer_sql_store(fixture._scratch.path()).expect("peer store"));
+    let other = both_tools_service(&fixture, Arc::new(RepositoryScope::default()), peer);
+    let saved = other.list_saved_tool_approvals().await.expect("saved approvals");
+    assert_eq!(saved.len(), BOTH_TOOLS.len());
+    let status = saved
+        .iter()
+        .find(|row| row.approval.tool() == GitVaneTool::RepositoryStatus)
+        .expect("saved status approval");
+    let taken = other
+        .take_back_tool_approvals(TakeBack::One(status.id.clone()))
+        .await
+        .expect("status taken back");
+    assert_eq!(taken, 1);
+    assert_eq!(next_call(&service, &grant, GitVaneTool::RepositoryStatus).await, TAKEN_BACK);
+    assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, ToolDecision::Allowed);
+    assert!(matches!(
+        other.take_back_tool_approvals(TakeBack::One(status.id.clone())).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
+    ));
+}
+
+#[tokio::test]
+async fn a_second_run_gets_no_grant_after_the_repository_permission_is_taken_back() {
+    let fixture = workspace_fixture().await;
+    let service = app_service(&fixture);
+    service.set_tool_approval_scope(ToolApprovalScope::PerRepository).await.expect("scope");
+    let grant =
+        service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    let saved = service.list_saved_tool_approvals().await.expect("saved approvals");
+    assert_eq!(saved.len(), BOTH_TOOLS.len());
+    assert!(saved.iter().all(|row| row.repository_path.is_some()));
+    let identity = saved[0].approval.repository_identity().expect("identity").to_owned();
+    let second_run = || {
+        store::matching_tool_approvals(
+            fixture.store.as_ref(),
+            AgentRunId::from_bytes([WORKTREE_SEED; 16]),
+            &identity,
+            grant.configuration_digest(),
+        )
+    };
+    assert_eq!(second_run().await.expect("second run before").len(), BOTH_TOOLS.len());
+    let path = fixture.main.to_str().expect("main path").to_owned();
+    let taken =
+        service.take_back_tool_approvals(TakeBack::Repository(path)).await.expect("taken back");
+    assert_eq!(taken, BOTH_TOOLS.len());
+    assert!(second_run().await.expect("second run after").is_empty());
+    assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, TAKEN_BACK);
+}
+
+#[tokio::test]
+async fn taking_back_a_repository_leaves_another_repository_and_all_takes_both() {
+    let fixture = workspace_fixture().await;
+    let service = app_service(&fixture);
+    service.set_tool_approval_scope(ToolApprovalScope::PerRepository).await.expect("scope");
+    service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    let other = ToolApproval::new(
+        ToolApprovalScope::PerRepository,
+        None,
+        Some(REPOSITORY.to_owned()),
+        WRONG_DEFINITION_DIGEST.to_owned(),
+        GitVaneTool::CommitDiff,
+    )
+    .expect("other approval");
+    let store = fixture.store.as_ref();
+    store::set_tool_approval_policy_digest(store, REPOSITORY, WRONG_DEFINITION_DIGEST)
+        .await
+        .expect("other policy");
+    store::put_tool_approval(store, REPOSITORY, &other).await.expect("other approval stored");
+    let path = fixture.main.to_str().expect("main path").to_owned();
+    service.take_back_tool_approvals(TakeBack::Repository(path)).await.expect("taken back");
+    let left = service.list_saved_tool_approvals().await.expect("left approvals");
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].approval, other);
+    assert_eq!(left[0].repository_path, None);
+    service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    let taken = service.take_back_tool_approvals(TakeBack::All).await.expect("all taken back");
+    assert_eq!(taken, BOTH_TOOLS.len() + 1);
+    assert!(service.list_saved_tool_approvals().await.expect("no approvals").is_empty());
+}
+
+#[tokio::test]
+async fn taking_back_one_global_permission_ends_it_in_every_repository_that_saved_it() {
+    let fixture = workspace_fixture().await;
+    let service = app_service(&fixture);
+    service.set_tool_approval_scope(ToolApprovalScope::Global).await.expect("scope");
+    let grant =
+        service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    let store = fixture.store.as_ref();
+    let digest = grant.configuration_digest();
+    store::set_tool_approval_policy_digest(store, REPOSITORY, digest).await.expect("other policy");
+    let same = ToolApproval::new(
+        ToolApprovalScope::Global,
+        None,
+        None,
+        digest.to_owned(),
+        GitVaneTool::CommitDiff,
+    )
+    .expect("same permission");
+    store::put_tool_approval(store, REPOSITORY, &same).await.expect("saved from the other one");
+    let stored = store::list_tool_approvals(store).await.expect("stored rows");
+    assert_eq!(stored.iter().filter(|(_, approval)| *approval == same).count(), 2);
+    let elsewhere = || store::matching_tool_approvals(store, run_id(), REPOSITORY, digest);
+    assert!(elsewhere().await.expect("before").contains(&GitVaneTool::CommitDiff));
+    let mut saved = service.list_saved_tool_approvals().await.expect("saved approvals");
+    saved.retain(|row| row.approval == same);
+    assert_eq!(saved.len(), 1);
+    let taken = service
+        .take_back_tool_approvals(TakeBack::One(saved[0].id.clone()))
+        .await
+        .expect("taken back");
+    assert_eq!(taken, 2);
+    assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, TAKEN_BACK);
+    assert_eq!(elsewhere().await.expect("after"), vec![GitVaneTool::RepositoryStatus]);
+}
+
+#[tokio::test]
+async fn switching_the_server_off_refuses_the_next_call_of_a_running_agent() {
+    let fixture = workspace_fixture().await;
+    activate_server(&fixture, true, RUN_CREATED_AT_MS).await;
+    let service = app_service(&fixture);
+    let grant =
+        service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, ToolDecision::Allowed);
+    activate_server(&fixture, false, RUN_CREATED_AT_MS + 1).await;
+    for tool in BOTH_TOOLS {
+        assert_eq!(next_call(&service, &grant, tool).await, TAKEN_BACK);
+    }
 }
 
 struct FakeState {

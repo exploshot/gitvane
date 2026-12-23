@@ -690,7 +690,7 @@ fn push_refspec_refuses_stale_expected_oid_and_non_fast_forward() {
         ["push", "origin", &refspec, "--expected-remote-oid", &fixture.head.to_string()],
     );
     assert_eq!(exit, 5, "{reply}");
-    assert_failure(&reply, "push_rejected", "conflict");
+    assert_failure(&reply, "push_overwrite_refused", "conflict");
     assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(advanced));
     let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
     assert_eq!(exit, 5, "{reply}");

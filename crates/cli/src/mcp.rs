@@ -268,7 +268,7 @@ const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 20] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 21] = [
     "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
@@ -288,6 +288,7 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 20] = [
     "agent.tool.answer",
     "agent.tool.server",
     "agent.tool.scope",
+    "agent.tool.approvals",
     "agent.conflict.discard",
 ];
 const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.conflict.accept"];

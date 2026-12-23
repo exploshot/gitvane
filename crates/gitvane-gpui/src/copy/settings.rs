@@ -105,6 +105,9 @@ const fn setting(
 #[rustfmt::skip]
 pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
+        SettingId::AutomaticFetchScope => setting("Automatic fetch", "Fetch remote-tracking branches in the background.", "Automatic fetch", ""),
+        SettingId::AutomaticFetchInterval => setting("Fetch interval", "Time between successful automatic fetches.", "Automatic fetch", ""),
+        SettingId::AutomaticFetchPrune => setting("Remove deleted remote branches", "Remove tracking branches that are gone on the remote.", "Automatic fetch", ""),
         SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
@@ -164,6 +167,11 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
 
 pub const fn choice_label(choice: SettingChoice) -> &'static str {
     match choice {
+        SettingChoice::ActiveRepository => "Open repository only",
+        SettingChoice::AllRepositories => "All open tabs",
+        SettingChoice::FiveMinutes => "5 minutes",
+        SettingChoice::FifteenMinutes => "15 minutes",
+        SettingChoice::SixtyMinutes => "60 minutes",
         SettingChoice::Compact => "Compact",
         SettingChoice::Comfortable => "Standard",
         SettingChoice::Spacious => "Spacious",

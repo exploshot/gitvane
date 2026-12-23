@@ -1,15 +1,19 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Canvas, canvas, fill, point, px, rgb, size};
+use gpui::{Bounds, Canvas, Pixels, canvas, fill, point, px, rgb, size};
 
 use crate::theme;
 
 const QUIET_MODULES: usize = 4;
 
+pub fn qr_side(modules: usize) -> Pixels {
+    px((modules + 2 * QUIET_MODULES) as f32 * theme::QR_MODULE_PX)
+}
+
 pub fn qr_code(code: Arc<Vec<Vec<bool>>>) -> Canvas<()> {
     let module = theme::QR_MODULE_PX;
-    let side = px((code.len() + 2 * QUIET_MODULES) as f32 * module);
+    let side = qr_side(code.len());
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {

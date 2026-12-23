@@ -1,3 +1,4 @@
+use shared_types::companion::CompanionCapability;
 use std::fmt::Debug;
 
 use crate::messages::MessageSeverity;
@@ -116,6 +117,7 @@ pub const FOOTER_REVIEW_SELECTOR: &str = "footer-review";
 pub const FOOTER_CHANGES_SELECTOR: &str = "footer-changes";
 pub const FOOTER_UNAVAILABLE_SELECTOR: &str = "footer-unavailable";
 pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
+pub const FOOTER_FETCH_AGE_ID: &str = "footer-fetch-age";
 pub const FOOTER_SYNC_SELECTOR: &str = "footer-sync";
 pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
 pub const STATUS_BAR_SELECTOR: &str = "status-bar";
@@ -280,6 +282,11 @@ formatted_id!(consent_detail_selector(label: &str) -> String, "{CONSENT_DETAIL_P
 
 pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
+pub const COMPANION_MODAL_SELECTOR: &str = "companion-modal";
+pub const COMPANION_MODAL_BODY_ID: &str = "companion-modal-body";
+pub const COMPANION_MODAL_CLOSE_ID: &str = "companion-modal-close";
+pub const COMPANION_REMOVE_ID: &str = "companion-remove";
+pub const COMPANION_NEW_CODE_ID: &str = "companion-new-code";
 pub const CONSENT_ARTIFACT_DIGEST_ID: &str = "consent-artifact-digest";
 pub const CONSENT_RESOURCE_DIGEST_ID: &str = "consent-resource-digest";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";
@@ -2351,6 +2358,9 @@ pub const AGENT_TOOLING_PANEL_SELECTOR: &str = "agent-tooling-panel";
 pub const AGENT_TOOLING_PREVIEW_ID: &str = "agent-tooling-preview";
 pub const AGENT_TOOLING_REFRESH_ID: &str = "agent-tooling-refresh";
 pub const AGENT_TOOLING_APPROVE_ID: &str = "agent-tooling-approve";
+pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID: &str = "agent-tooling-take-back-repository";
+pub const AGENT_TOOLING_SAVED_LIST_ID: &str = "agent-tooling-saved-list";
+pub const AGENT_TOOLING_TAKE_BACK_ALL_ID: &str = "agent-tooling-take-back-all";
 pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: "agent-tooling-confirm",
     cancel_id: "agent-tooling-confirm-cancel",
@@ -2362,6 +2372,11 @@ formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "{
 prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX = "agent-bus-release-", &str);
 prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX = "agent-tooling-scope-", &str);
 prefixed_id!(agent_tooling_tool_id, AGENT_TOOLING_TOOL_PREFIX = "agent-tooling-tool-", &str);
+prefixed_id!(
+    agent_tooling_take_back_id,
+    AGENT_TOOLING_TAKE_BACK_PREFIX = "agent-tooling-take-back-",
+    &str
+);
 prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX = "agent-tooling-server-", &str);
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
@@ -2470,3 +2485,7 @@ formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "sp
 
 pub const CONTEXT_REVERT_INSTEAD_ID: &str = "context-menu-revert-instead";
 pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";
+
+pub fn companion_permission_id(capability: CompanionCapability) -> String {
+    format!("companion-permission-{capability:?}")
+}

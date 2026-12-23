@@ -96,7 +96,13 @@ async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
         scope.clone(),
         &scheduler,
         path.clone(),
-        TransportOperation::Pull { request: PullRequest { policy: PullPolicy::FastForwardOnly } },
+        TransportOperation::Pull {
+            request: PullRequest {
+                target: None,
+                expected_branch: None,
+                policy: PullPolicy::FastForwardOnly,
+            },
+        },
         credentials.clone(),
         Some(JobId { query_key: "pull".into(), sequence: 1 }),
     )
@@ -108,11 +114,7 @@ async fn transport_uses_injected_credentials_and_real_bare_remote_effects() {
     assert_eq!(local.head().unwrap().target().unwrap(), advanced);
     let next = bare_commit(&local, Some(advanced), "local\n");
     let push = TransportOperation::Push {
-        request: PushRequest {
-            remote_name: "origin".into(),
-            branch_name: "main".into(),
-            force: false,
-        },
+        request: PushRequest { remote_name: "origin".into(), branch_name: "main".into() },
     };
     execute_transport(scope.clone(), &scheduler, path.clone(), push, credentials.clone(), None)
         .await

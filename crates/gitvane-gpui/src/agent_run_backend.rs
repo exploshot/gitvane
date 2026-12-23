@@ -19,8 +19,8 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallAnswerer,
-    WaitingToolCall,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApprovalScope,
+    ToolCallAnswerer, WaitingToolCall,
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -42,6 +42,7 @@ use workspace_runtime::agent_environment::{
 use workspace_runtime::agent_run_accounts::account_usable;
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
+use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
@@ -381,6 +382,10 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn saved_tool_approvals(&self) -> RuntimeFuture<Vec<SavedToolApproval>> {
+        self.with_tooling(|tooling| async move { tooling.list_saved_tool_approvals().await })
+    }
+
     pub fn tool_preview(
         &self,
         path: String,
@@ -437,6 +442,13 @@ impl AgentRunBackend {
     pub fn tool_scope(&self, scope: ToolApprovalScope) -> RuntimeFuture<()> {
         self.with_tooling(move |tooling| async move {
             tooling.set_tool_approval_scope(scope).await?;
+            Ok(())
+        })
+    }
+
+    pub fn tool_take_back(&self, selection: TakeBack) -> RuntimeFuture<()> {
+        self.with_tooling(move |tooling| async move {
+            tooling.take_back_tool_approvals(selection).await?;
             Ok(())
         })
     }

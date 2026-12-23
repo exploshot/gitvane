@@ -16,7 +16,7 @@ use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
 };
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::companion::CompanionCapability;
+use shared_types::companion::{CompanionCapability, CompanionDevice};
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, SettingScope};
@@ -116,6 +116,9 @@ pub enum ManagedCommand {
     AllowCompanion { device: String, capability: CompanionCapability, allowed: bool },
     BeginRevokeCompanion { device: String, name: String },
     RevokeCompanion(String),
+    ManageCompanion(Box<CompanionDevice>),
+    ShowCompanionPairing(Box<ManagedRow>),
+    ShowCompanionDetails(Vec<ManagedRow>),
     Fetch(String),
     Push(String),
 }
@@ -175,6 +178,7 @@ impl ManagedCommand {
             Self::SignOutModel(_) => copy::MODEL_ANTIGRAVITY_SIGN_OUT_FAILED,
             Self::SubmitModelCode { .. } => copy::MODEL_ANTIGRAVITY_CODE_FAILED,
             Self::PairCompanion => copy::COMPANION_PAIRING_FAILED,
+            Self::AllowCompanion { .. } => copy::COMPANION_PERMISSION_FAILED,
             Self::FetchGuestLayer(name) if name == guest_layers::BASE_LAYER_NAME => {
                 copy::GUEST_IMAGE_FETCH_FAILED
             }
@@ -193,6 +197,13 @@ impl ManagedCommand {
         matches!(
             self,
             Self::Disconnect(_) | Self::RemoveTracker(_) | Self::RemoveLeftoverCredentials(_)
+        )
+    }
+
+    pub fn changes_companion(&self) -> bool {
+        matches!(
+            self,
+            Self::AllowCompanion { .. } | Self::SettleCompanion { .. } | Self::RevokeCompanion(_)
         )
     }
 

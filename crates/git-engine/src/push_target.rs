@@ -59,6 +59,7 @@ pub fn publish_push_target(
     let destination_branch =
         destination_branch(push_default.as_deref(), &branch, &remote_name, tracked, true)?;
     Ok(PushRefspecRequest {
+        expected_local_oid: None,
         remote_name,
         source_branch: branch_ref,
         destination_branch: branch_push_ref(&destination_branch),
@@ -160,6 +161,7 @@ pub fn configured_push_target(
         false,
     )?;
     Ok(PushRefspecRequest {
+        expected_local_oid: None,
         remote_name,
         source_branch: branch_ref.to_owned(),
         destination_branch: branch_push_ref(&destination_branch),

@@ -112,22 +112,23 @@ fn extends_chain_is_bounded_and_each_config_is_visited_once() {
 #[test]
 fn reference_entries_are_bounded_and_paths_cannot_escape() {
     for (count, accepted) in [(16, true), (17, false)] {
-        let references = (0..count).map(|index| serde_json::json!({"path": if index == count - 1 { "./package/config.json".to_owned() } else { format!("other{index}") }})).collect::<Vec<_>>();
-        let (path, notices) = resolve(
-            &[
-                (
-                    "tsconfig.json".to_owned(),
-                    serde_json::json!({"references": references}).to_string(),
-                ),
-                (
-                    "package/config.json".to_owned(),
-                    r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#.to_owned(),
-                ),
-                ("package/src/item.ts".to_owned(), "export {};".to_owned()),
-            ],
-            "package/use.ts",
-            "@/item",
-        );
+        let others = (1..count).map(|index| format!("other{index}.json")).collect::<Vec<_>>();
+        let references = others
+            .iter()
+            .map(String::as_str)
+            .chain(["package/config.json"])
+            .map(|path| serde_json::json!({ "path": path }))
+            .collect::<Vec<_>>();
+        let mut files = vec![
+            ("tsconfig.json".to_owned(), serde_json::json!({"references": references}).to_string()),
+            (
+                "package/config.json".to_owned(),
+                r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#.to_owned(),
+            ),
+            ("package/src/item.ts".to_owned(), "export {};".to_owned()),
+        ];
+        files.extend(others.into_iter().map(|path| (path, "{}".to_owned())));
+        let (path, notices) = resolve(&files, "package/use.ts", "@/item");
         assert_eq!(path.as_deref(), if accepted { Some("package/src/item.ts") } else { None });
         assert_eq!(notices.is_empty(), accepted);
     }

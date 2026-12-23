@@ -328,7 +328,7 @@ fn staged_ids(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<Option<Oid>>, Er
         .collect())
 }
 
-fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf, Error> {
+pub(crate) fn recovery_path(repo: &Repository, relative: &str) -> Result<PathBuf, Error> {
     let path = crate::validation::validated_diff_index_entry_path(repo, relative)?;
     for ancestor in path.ancestors().skip(1) {
         match fs::symlink_metadata(ancestor) {
@@ -429,7 +429,10 @@ fn io_error(error: std::io::Error) -> Error {
     Error::Git { operation: OPERATION, detail: error.to_string() }
 }
 
-fn command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
+pub(crate) fn command(
+    repo: &Repository,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
     let mut command = worktree_git_command();
     select_repository_location(&mut command, repo, environment)?;
     command.args(["--no-optional-locks", "-c", DISABLE_HOOKS]);

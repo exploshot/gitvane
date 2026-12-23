@@ -1,8 +1,8 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, CommitCause,
-    CompanionRejection, Error, FlowRejection, HistoryIndexRetry, MultiplanRejection, RateLimitKind,
-    RebaseCause, RelayRefusal, RelaySpaceError, RelayWatchError, RemoteCloneRefusal,
-    SettingsEditRejection, TeamDocumentRejection, TransportCause,
+    CompanionRejection, DiscardRejection, Error, FlowRejection, HistoryIndexRetry,
+    MultiplanRejection, RateLimitKind, RebaseCause, RelayRefusal, RelaySpaceError, RelayWatchError,
+    RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -170,7 +170,8 @@ macro_rules! define_error_codes {
                 match self {
                     Error::Dispatch { source, .. } => source.code(),
                     Error::RemoteCall { code, .. } => code,
-                    Error::PrimaryCleanup { primary, .. } => primary.code(),
+                    Error::PrimaryCleanup { primary, .. }
+                    | Error::DiscardInterrupted { primary, .. } => primary.code(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
                         Error::TeamDocument { reason: reason.clone() }.code()
@@ -183,7 +184,8 @@ macro_rules! define_error_codes {
                 match self {
                     Error::Dispatch { source, .. } => source.class(),
                     Error::RemoteCall { class, .. } => *class,
-                    Error::PrimaryCleanup { primary, .. } => primary.class(),
+                    Error::PrimaryCleanup { primary, .. }
+                    | Error::DiscardInterrupted { primary, .. } => primary.class(),
                     Error::TeamDocumentRef { reason, .. }
                     | Error::TeamDocumentDevice { reason, .. } => {
                         Error::TeamDocument { reason: reason.clone() }.class()
@@ -216,6 +218,9 @@ define_error_codes! {
     Error::RelaySpace { reason: RelaySpaceError::Busy } => "relay_space_busy", Busy,
     Error::RelaySpace { .. } => "relay_space", Refused,
     Error::PasswordManager { .. } => "password_manager", Refused,
+    Error::Discard { reason: DiscardRejection::EntryNotFound { .. } } => "discard_not_found", NotFound,
+    Error::Discard { reason: DiscardRejection::SaveRequired { .. } } => "discard_save_required", Refused,
+    Error::Discard { .. } => "discard", Refused,
     Error::Multiplan { reason: MultiplanRejection::NotFound } => "multiplan_not_found", NotFound,
     Error::Multiplan { reason: MultiplanRejection::DuplicatePr { .. } } => "multiplan_duplicate_pr", Conflict,
     Error::Multiplan { reason: MultiplanRejection::DuplicateGroup { .. } } => "multiplan_duplicate_group", Conflict,

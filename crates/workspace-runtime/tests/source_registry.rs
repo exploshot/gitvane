@@ -58,7 +58,7 @@ async fn source_edit_handlers_preserve_stale_save_and_hunk_validation() {
         scope.clone(),
         &scheduler,
         path.clone(),
-        MutationOperation::DiscardHunk { selection },
+        MutationOperation::DiscardHunk { selection, confirm_without_backup: false },
         None,
     )
     .await

@@ -375,6 +375,13 @@ pub use switch::{
     SwitchWithChangesRequest,
 };
 
+pub mod discard;
+
+pub use discard::{
+    DiscardCaptureOutcome, DiscardConflict, DiscardListing, DiscardNotSavedReason,
+    DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
+};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;
@@ -1151,6 +1158,15 @@ pub struct CommitOutcome {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ResetOutcome {
+    #[serde(flatten)]
+    pub commit: CommitOutcome,
+    #[serde(flatten)]
+    pub discard: DiscardCaptureOutcome,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct CheckoutRequest {
     pub target: String,
@@ -1807,6 +1823,10 @@ pub struct ResetRequest {
     pub mode: ResetMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_without_backup: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_unsaved_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

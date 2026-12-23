@@ -9,7 +9,7 @@ use gpui::{
 use shared_errors::Error;
 use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings,
-    CommitMoveDirection, IntegrationLeftover,
+    CommitMoveDirection, DiscardCaptureOutcome, IntegrationLeftover,
 };
 
 use super::{RepositoryState, RepositoryView};
@@ -22,9 +22,9 @@ use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
-    classify_results, finish_plan, integration_leftover, mutation_unavailable_reason,
-    recovery_plan, recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan,
-    syntax_language, undo_offer,
+    classify_results, discard_capture, discard_summary, finish_plan, integration_leftover,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, save_required_plan,
+    session_from_outcome, session_rows, submit_plan, syntax_language, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -569,6 +569,8 @@ impl RepositoryView {
         let OperationPlan { operations, job, failure } = plan;
         self.release_shown_stash(&operations);
         let request = self.session_request();
+        let retry_operations = operations.clone();
+        let retry_path = path.clone();
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -581,12 +583,23 @@ impl RepositoryView {
                         for leftover in results.iter().filter_map(integration_leftover) {
                             view.warn_leftover(Some(leftover), cx);
                         }
-                        view.finish_plan_outcome(outcome, job, cx);
+                        let discard = discard_capture(&results)
+                            .map(|capture| (discard_summary(&retry_operations).text(), capture));
+                        view.finish_plan_outcome(outcome, job, discard, cx);
                     }
                     Err(error) => {
-                        view.report_operation_error(failure, &error, cx);
-                        if !matches!(view.state, RepositoryState::Unavailable(_)) {
-                            view.reload(cx);
+                        let prompt =
+                            save_required_plan(&error, job, failure, &retry_operations, retry_path);
+                        match prompt {
+                            Some(prompt) if view.discard_prompt.is_none() => {
+                                view.open_discard_prompt(prompt, cx)
+                            }
+                            _ => {
+                                view.report_operation_error(failure, &error, cx);
+                                if !matches!(view.state, RepositoryState::Unavailable(_)) {
+                                    view.reload(cx);
+                                }
+                            }
                         }
                     }
                 });
@@ -599,6 +612,7 @@ impl RepositoryView {
         &mut self,
         outcome: OperationOutcome,
         job: &'static str,
+        discard: Option<(String, DiscardCaptureOutcome)>,
         cx: &mut Context<Self>,
     ) {
         self.load_recoverable(cx);
@@ -606,7 +620,12 @@ impl RepositoryView {
         match outcome {
             OperationOutcome::Completed => {
                 self.operations.close_all();
-                self.announce(copy::job_finished(job), cx);
+                match discard {
+                    Some((summary, capture)) => {
+                        self.announce_discard(summary, &capture, self.path.clone(), cx)
+                    }
+                    None => self.announce(copy::job_finished(job), cx),
+                }
             }
             OperationOutcome::HeadKept(detail) => {
                 self.operations.close_all();

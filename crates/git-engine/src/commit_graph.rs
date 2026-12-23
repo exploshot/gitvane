@@ -638,8 +638,16 @@ fn collect_seed_tip_views(
         collect_repository_head_seed(repo, HEAD_REF_NAME, &mut sink, "head")?;
 
         let references = repo.references().map_err(|err| git_err("references", err))?;
-        for reference_result in references.take(reference_limit) {
+        let mut counted = 0usize;
+        for reference_result in references {
             let reference = reference_result.map_err(|err| git_err("reference", err))?;
+            if reference.name_bytes().starts_with(crate::discard::DISCARD_REF_PREFIX.as_bytes()) {
+                continue;
+            }
+            if counted >= reference_limit {
+                break;
+            }
+            counted += 1;
             if reference.is_branch() || reference.is_remote() || reference.is_tag() {
                 let name =
                     reference.name().map_err(|err| git_err(REFERENCE_NAME_OPERATION, err))?;

@@ -9,15 +9,16 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index, Oid,
-    Patch, Repository,
+    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, DiffOptions, FileMode,
+    Index, Oid, Patch, Repository,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::{HunkLineSelection, HunkSelection};
+use shared_types::{DiscardCaptureOutcome, DiscardOperation, HunkLineSelection, HunkSelection};
 
 use crate::{
     diff::{live_diff, patch_identity, selected_delta_index, selection_id},
+    discard::{DiscardRequest, Files, capture_around, standing},
     git_environment::{
         GitEnvironmentPolicy, capture_capped_output, select_repository_location,
         worktree_git_command,
@@ -593,14 +594,19 @@ pub fn ignore_file(repo_path: &str, path: &str) -> Result<(), Error> {
 }
 
 pub fn stage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
-    apply_selection(repo_path, selection, false, false, ApplyLocation::Index)
+    apply_selection(repo_path, selection, false, false, ApplyLocation::Index, false).map(|_| ())
 }
 
 pub fn unstage_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
-    apply_selection(repo_path, selection, true, true, ApplyLocation::Index)
+    apply_selection(repo_path, selection, true, true, ApplyLocation::Index, false).map(|_| ())
 }
 
-pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, Error> {
+pub fn restore_paths(
+    repo_path: &str,
+    paths: &[String],
+    confirm_without_backup: bool,
+    confirmed_unsaved_paths: &[String],
+) -> Result<DiscardCaptureOutcome, Error> {
     if paths.is_empty() {
         return Err(Error::Validation { reason: RESTORE_PATHS_REQUIRED.to_owned() });
     }
@@ -634,13 +640,56 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<Vec<String>, E
     for entry in &entries {
         checkout.path(entry.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
     }
-    for blocker in files_at_parent_paths(&repo, &entries)? {
-        checkout.path(blocker).map_err(|err| staging_err("restore_paths", err))?;
+    let blockers = files_at_parent_paths(&repo, &entries)?;
+    for blocker in &blockers {
+        checkout.path(*blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
-    require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
-        .checkout_index(Some(&mut index), Some(&mut checkout))
-        .map_err(|err| staging_err("restore_paths", err))?;
-    Ok(paths.to_vec())
+    let differing = changed_against_index(&repo, &index)?;
+    require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?;
+    let mut workdir_paths = BTreeSet::new();
+    let mut after = Files::new();
+    for path in entries.intersection(&differing) {
+        workdir_paths.extend(standing(&repo, path)?);
+        workdir_paths.insert(path.clone());
+        let entry = index.get_path(Path::new(OsStr::from_bytes(path)), 0);
+        after.extend(entry.map(|entry| (path.clone(), (entry.id, entry.mode))));
+    }
+    let (_, discard) = capture_around(
+        &repo,
+        DiscardRequest {
+            operation: DiscardOperation::Paths,
+            workdir_paths,
+            staged_paths: BTreeSet::new(),
+            after,
+            environment: GitEnvironmentPolicy::ScrubInherited,
+            confirm_without_backup,
+            confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+        },
+        || {
+            require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
+                .checkout_index(Some(&mut index), Some(&mut checkout))
+                .map_err(|err| staging_err("restore_paths", err))
+        },
+    )?;
+    Ok(discard)
+}
+
+fn changed_against_index(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let mut options = DiffOptions::new();
+    options.include_untracked(false).show_binary(true).update_index(false);
+    let diff = repo
+        .diff_index_to_workdir(Some(index), Some(&mut options))
+        .map_err(|err| staging_err("restore_paths_diff", err))?;
+    let mut changed = BTreeSet::new();
+    for delta in diff.deltas() {
+        if let Some(path) = delta.old_file().path_bytes() {
+            changed.insert(path.to_vec());
+        }
+        if let Some(path) = delta.new_file().path_bytes() {
+            changed.insert(path.to_vec());
+        }
+    }
+    Ok(changed)
 }
 
 fn files_at_parent_paths<'entries>(
@@ -670,8 +719,19 @@ fn files_at_parent_paths<'entries>(
     Ok(blockers)
 }
 
-pub fn discard_hunk(repo_path: &str, selection: &HunkSelection) -> Result<(), Error> {
-    apply_selection(repo_path, selection, false, true, ApplyLocation::WorkDir)
+pub fn discard_hunk(
+    repo_path: &str,
+    selection: &HunkSelection,
+    confirm_without_backup: bool,
+) -> Result<DiscardCaptureOutcome, Error> {
+    apply_selection(
+        repo_path,
+        selection,
+        false,
+        true,
+        ApplyLocation::WorkDir,
+        confirm_without_backup,
+    )
 }
 
 pub(crate) fn head_commit(repo: &Repository) -> Result<Option<Commit<'_>>, Error> {
@@ -713,7 +773,8 @@ fn apply_selection(
     staged: bool,
     reverse: bool,
     location: ApplyLocation,
-) -> Result<(), Error> {
+    confirm_without_backup: bool,
+) -> Result<DiscardCaptureOutcome, Error> {
     if selection.id.len() != crate::validation::SHA1_OID_HEX_LEN
         || !selection.id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
@@ -745,7 +806,15 @@ fn apply_selection(
     let patch = Patch::from_diff(&diff, file_index)
         .map_err(|err| staging_err("selection_patch", err))?
         .ok_or_else(unsupported_partial)?;
-    let context = PartialContext { repo: &repo, path: &path, staged, reverse, location, before };
+    let context = PartialContext {
+        repo: &repo,
+        path: &path,
+        staged,
+        reverse,
+        location,
+        before,
+        confirm_without_backup,
+    };
     match &selection.lines {
         HunkLineSelection::WholeHunk => apply_whole_hunk(&context, &delta, &patch, hunk_index),
         HunkLineSelection::Lines { line_indices } => {
@@ -762,6 +831,7 @@ struct PartialContext<'repo> {
     reverse: bool,
     location: ApplyLocation,
     before: Oid,
+    confirm_without_backup: bool,
 }
 
 fn apply_whole_hunk(
@@ -769,8 +839,9 @@ fn apply_whole_hunk(
     delta: &DiffDelta<'_>,
     patch: &Patch<'_>,
     hunk_index: usize,
-) -> Result<(), Error> {
-    let PartialContext { repo, path, staged, reverse, location, before } = *context;
+) -> Result<DiscardCaptureOutcome, Error> {
+    let PartialContext { repo, path, staged, reverse, location, before, confirm_without_backup } =
+        *context;
     let (hunk, _) = patch.hunk(hunk_index).map_err(|err| staging_err("selection_hunk", err))?;
     let selected_range = if reverse {
         (hunk.new_start(), hunk.new_lines(), hunk.old_start(), hunk.old_lines())
@@ -807,7 +878,14 @@ fn apply_whole_hunk(
         return Err(selection_error());
     }
     if matches!(location, ApplyLocation::WorkDir) {
-        return discard_selected_diff(repo, path, &selected_diff, &mut options, &before);
+        return discard_selected_diff(
+            repo,
+            path,
+            &selected_diff,
+            &mut options,
+            &before,
+            confirm_without_backup,
+        );
     }
     let (base, target) = partial_sides(repo, delta, staged, reverse, path)?;
     let hunks = read_hunks(patch, reverse)?;
@@ -819,7 +897,7 @@ fn apply_whole_hunk(
     let slot = masks.get_mut(hunk_index).ok_or_else(selection_error)?;
     *slot = selected.lines.iter().map(|(origin, _)| *origin != CONTEXT_ORIGIN).collect();
     let content = recompose(&base, &hunks, &masks, reverse)?;
-    write_partial_index(repo, path, &content)
+    write_partial_index(repo, path, &content).map(|()| DiscardCaptureOutcome::default())
 }
 
 fn invalid_line_selection() -> Error {
@@ -842,8 +920,9 @@ fn apply_line_selection(
     patch: &Patch<'_>,
     hunk_index: usize,
     line_indices: &[u32],
-) -> Result<(), Error> {
-    let PartialContext { repo, path, staged, reverse, location, before } = *context;
+) -> Result<DiscardCaptureOutcome, Error> {
+    let PartialContext { repo, path, staged, reverse, location, before, confirm_without_backup } =
+        *context;
     let (base, target) = partial_sides(repo, delta, staged, reverse, path)?;
     let hunks = read_hunks(patch, reverse)?;
     if recompose(&base, &hunks, &changed_masks(&hunks), reverse)? != target {
@@ -856,12 +935,12 @@ fn apply_line_selection(
     *slot = mask;
     let content = recompose(&base, &hunks, &masks, reverse)?;
     if matches!(location, ApplyLocation::WorkDir) {
-        return write_partial_workdir(repo, path, &content, &base, &before);
+        return write_partial_workdir(repo, path, &content, &base, &before, confirm_without_backup);
     }
     if before != snapshot(repo)? {
         return Err(selection_error());
     }
-    write_partial_index(repo, path, &content)
+    write_partial_index(repo, path, &content).map(|()| DiscardCaptureOutcome::default())
 }
 
 fn partial_sides(
@@ -1081,13 +1160,32 @@ fn write_partial_workdir(
     content: &[u8],
     preimage: &[u8],
     before: &Oid,
-) -> Result<(), Error> {
+    confirm_without_backup: bool,
+) -> Result<DiscardCaptureOutcome, Error> {
     let target = validated_repo_path(repo, path)?;
     if *before != snapshot(repo)? {
         return Err(selection_error());
     }
     validate_partial_path(repo, path)?;
-    publish_partial_workdir(&target, path, content, preimage)
+    let raw = crate::path_identity::decode(path)?;
+    let index = repo.index().map_err(|err| staging_err("repo_index", err))?;
+    let entry =
+        index.get_path(Path::new(OsStr::from_bytes(&raw)), 0).ok_or_else(unsupported_partial)?;
+    let blob = repo.blob(content).map_err(|err| staging_err("partial_blob_write", err))?;
+    let (_, capture) = capture_around(
+        repo,
+        DiscardRequest {
+            operation: DiscardOperation::Hunk,
+            workdir_paths: BTreeSet::from([raw.clone()]),
+            staged_paths: BTreeSet::new(),
+            after: Files::from([(raw, (blob, entry.mode))]),
+            environment: GitEnvironmentPolicy::ScrubInherited,
+            confirm_without_backup,
+            confirmed_unsaved_paths: Vec::new(),
+        },
+        || publish_partial_workdir(&target, path, content, preimage),
+    )?;
+    Ok(capture)
 }
 
 fn discard_selected_diff(
@@ -1096,7 +1194,8 @@ fn discard_selected_diff(
     diff: &Diff<'_>,
     options: &mut ApplyOptions<'_>,
     before: &Oid,
-) -> Result<(), Error> {
+    confirm_without_backup: bool,
+) -> Result<DiscardCaptureOutcome, Error> {
     let target = validated_repo_path(repo, path)?;
     let content = std::fs::read(&target).map_err(snapshot_io)?;
     let relative = crate::validation::validated_path(path)?;
@@ -1113,11 +1212,7 @@ fn discard_selected_diff(
         .map_err(|err| staging_err("apply_selected_hunk", err))?;
     let entry = postimage.get_path(&relative, 0).ok_or_else(unsupported_partial)?;
     let blob = repo.find_blob(entry.id).map_err(|err| staging_err("discard_postimage", err))?;
-    if *before != snapshot(repo)? {
-        return Err(selection_error());
-    }
-    validate_partial_path(repo, path)?;
-    publish_partial_workdir(&target, path, blob.content(), &content)
+    write_partial_workdir(repo, path, blob.content(), &content, before, confirm_without_backup)
 }
 
 fn publish_partial_workdir(

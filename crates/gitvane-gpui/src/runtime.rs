@@ -136,11 +136,11 @@ use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity,
     CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest, DiffFile,
-    DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
-    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, IssueTransition,
-    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
-    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, DiscardListing, GraphPage,
+    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, IssueTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
     SubmoduleInspection, SuggestionApplyRequest, SwitchWithChangesOutcome,
@@ -3967,6 +3967,10 @@ impl RepositoryRuntime {
                 .into_list_rebase_recoveries()?;
             Ok(listing.entries)
         })
+    }
+
+    pub fn list_discards(&self, path: PathBuf) -> RuntimeFuture<DiscardListing> {
+        self.read_operation(path, ReadOperation::Discards {}, ReadResult::into_list_discards)
     }
 
     pub fn integrate(

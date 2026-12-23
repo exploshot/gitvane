@@ -12,6 +12,8 @@ pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
 pub use merge_recovery::MergeRecoveryRejection;
+mod discard;
+pub use discard::DiscardRejection;
 mod branch_upstream;
 mod conflict_agent;
 mod flow;
@@ -177,6 +179,10 @@ fn render_conflict_paths(paths: &[String]) -> String {
 }
 
 pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
+
+pub(crate) fn render_saved_discard(id: &str) -> String {
+    format!("; the state before it is saved, `gv discard restore {id}` brings it back")
+}
 
 pub fn render_conflict_location(paths: &[String]) -> String {
     if paths.is_empty() {
@@ -833,6 +839,16 @@ pub enum Error {
 
     #[error("merge recovery refused: {reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },
+
+    #[error("discard refused: {reason}")]
+    Discard { reason: DiscardRejection },
+
+    #[error("{primary}{}", render_saved_discard(id))]
+    DiscardInterrupted {
+        #[source]
+        primary: Box<Error>,
+        id: String,
+    },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
@@ -1558,7 +1574,9 @@ impl Error {
 
     pub fn root_cause(&self) -> &Error {
         match self {
-            Self::PrimaryCleanup { primary, .. } => primary.root_cause(),
+            Self::PrimaryCleanup { primary, .. } | Self::DiscardInterrupted { primary, .. } => {
+                primary.root_cause()
+            }
             _ => self,
         }
     }

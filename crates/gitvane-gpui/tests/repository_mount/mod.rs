@@ -12,7 +12,9 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use store::SqlStore;
 use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::DashboardSession;
 
 use crate::git_fixture::git;
 use crate::support;
@@ -54,17 +56,26 @@ pub fn wait_until(
     assert!(reached, "{what}");
 }
 
-pub fn mount<'a>(
-    cx: &'a mut TestAppContext,
+pub fn open_store_session(
     tokio: &Runtime,
     root: &Path,
-) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
+) -> (Arc<SqlStore>, Arc<DashboardSession>, PathBuf) {
     let data = root.join(STATE_DIRECTORY);
     let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
     let session = crate::support::open_session(tokio, Arc::clone(&database));
     let canonical = tokio
         .block_on(session.open_repository(root.join(REPOSITORY_DIRECTORY)))
         .expect("canonical");
+    (database, session, canonical)
+}
+
+pub fn mount<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
+    let data = root.join(STATE_DIRECTORY);
+    let (database, session, canonical) = open_store_session(tokio, root);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
         .with_dependency_insights(Arc::clone(&database), data.clone());
     let backend = ManagedBackend::new(

@@ -104,7 +104,7 @@ fn hunk_discard_uses_digest_and_refuses_stale_selection() {
     assert_eq!(refused_exit, 2);
     let (discard_exit, discarded) = json_in(&fixture.path, ["git", "hunk", "discard", id, "--yes"]);
     assert_eq!(discard_exit, 0, "{discarded}");
-    assert_eq!(discarded["result"], Value::Null);
+    assert!(discarded["result"]["discardId"].is_string(), "{discarded}");
     let (stale_exit, stale) = json_in(&fixture.path, ["git", "hunk", "discard", id, "--yes"]);
     assert_ne!(stale_exit, 0, "{stale}");
     let (remaining_exit, remaining) = json_in(&fixture.path, ["diff", "--hunks"]);

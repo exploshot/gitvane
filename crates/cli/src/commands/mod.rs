@@ -21,6 +21,7 @@ pub mod conflicts;
 pub mod dependency;
 pub mod device;
 pub mod diff;
+pub mod discard;
 pub mod feedback;
 pub mod flow;
 pub mod forge;
@@ -174,6 +175,7 @@ const TAG_ABOUT: &str = "Inspect and manage tags";
 const BUNDLE_ABOUT: &str = "Create, verify and fetch from bundle files";
 const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
+const DISCARD_ABOUT: &str = "List, restore or delete recoverable discarded changes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const RESTORE_ABOUT: &str = "Discard working-tree changes to tracked paths";
@@ -621,6 +623,11 @@ pub enum Command {
         #[command(subcommand)]
         command: stash::StashCommand,
     },
+    #[command(about = DISCARD_ABOUT)]
+    Discard {
+        #[command(subcommand)]
+        command: discard::DiscardCommand,
+    },
     #[command(about = STAGE_ABOUT, visible_alias = "add")]
     Stage {
         #[command(flatten)]
@@ -649,6 +656,8 @@ pub enum Command {
         paths: Vec<String>,
         #[arg(long, help = stage::RESTORE_CONFIRM_HELP)]
         yes: bool,
+        #[arg(long, help = stage::RESTORE_WITHOUT_BACKUP_HELP)]
+        confirm_without_backup: bool,
     },
     #[command(about = COMMIT_ABOUT)]
     Commit {
@@ -1236,11 +1245,14 @@ async fn dispatch(
         Command::Bundle { command } => Box::pin(bundle::run(command, target)).await,
         Command::Ref { command } => Box::pin(refs::run(command, target)).await,
         Command::Stash { command } => Box::pin(stash::run(command, target)).await,
+        Command::Discard { command } => Box::pin(discard::run(command, target)).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {
             Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }
         Command::Unstage { args, exact } => Box::pin(stage::unstage(args, exact, target)).await,
-        Command::Restore { paths, yes } => Box::pin(stage::restore(paths, yes, target)).await,
+        Command::Restore { paths, yes, confirm_without_backup } => {
+            Box::pin(stage::restore(paths, yes, confirm_without_backup, target)).await
+        }
         Command::Commit { args } => Box::pin(commit::run(args, target)).await,
         Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
         Command::Revert { args } => Box::pin(reset::revert(args, target)).await,

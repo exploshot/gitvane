@@ -1,10 +1,16 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::{Output, Stdio};
 
-use git2::{Commit, Diff, ErrorCode, Oid, Repository, Revwalk, Sort};
+use git2::{
+    Commit, Delta, Diff, ErrorCode, Index, ObjectType, Oid, Repository, Revwalk, Sort, Tree,
+};
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
-    CommitNode, CommitOutcome, DestructiveOperation, OperationConsequence, ResetMode, ResetRequest,
+    CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardOperation,
+    OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
 };
 
 use crate::{
@@ -12,13 +18,14 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
+    discard::{DiscardRequest, Files, capture_around, standing},
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     sequence_state::repository_operation_in_progress,
-    validation::{local_branch_name_is_valid, validated_oid},
+    validation::{is_absent, local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 
@@ -36,6 +43,7 @@ const LOCKED_HOLDER: &str = "worktree holding the branch is locked";
 const RESET_REFLOG: &str = "reset: moving to expected tip";
 const STALE_TIP: &str = "branch tip is no longer the expected commit";
 const MISSING_DELTA_PATH: &str = "diff delta carries neither an old nor a new path";
+const NO_WORKDIR: &str = "repository has no working directory";
 const PUSHED_COMMIT: &str = "reset would drop a commit already on a remote-tracking ref";
 const GIT_RESET: &str = "reset";
 const GIT_NO_RECURSE_SUBMODULES: &str = "--no-recurse-submodules";
@@ -52,7 +60,7 @@ pub fn reset_branch(
     repo_path: &str,
     request: &ResetRequest,
     environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
+) -> Result<ResetOutcome, Error> {
     validate_branch_name(&request.branch_name, &request.target_oid)?;
     let holder = reset_holder(repo_path, request)?;
     let repo_path = match &holder {
@@ -91,17 +99,59 @@ pub fn reset_branch(
     };
     if request.mode != ResetMode::Hard {
         require_dropped_commits_unpushed(&repo, request, target.id())?;
+        let commit =
+            reset_and_land(&repo, request, environment, expected, target.id(), expression)?;
+        return Ok(ResetOutcome { commit, discard: DiscardCaptureOutcome::default() });
     }
+    let head_tree = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .and_then(|commit| commit.tree())
+        .map_err(|err| git_err(RESET, err))?;
+    let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
+    let (workdir_paths, staged_paths) = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
+    let mut after = Files::new();
+    for path in workdir_paths.union(&staged_paths) {
+        match target_tree.get_path(Path::new(OsStr::from_bytes(path))) {
+            Ok(entry) if entry.kind() != Some(ObjectType::Tree) => {
+                after.insert(path.clone(), (entry.id(), entry.filemode() as u32));
+            }
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(RESET, error)),
+        }
+    }
+    let (commit, discard) = capture_around(
+        &repo,
+        DiscardRequest {
+            operation: DiscardOperation::ResetHard,
+            workdir_paths,
+            staged_paths,
+            after,
+            environment,
+            confirm_without_backup: request.confirm_without_backup,
+            confirmed_unsaved_paths: request.confirmed_unsaved_paths.clone(),
+        },
+        || reset_and_land(&repo, request, environment, expected, target.id(), expression),
+    )?;
+    Ok(ResetOutcome { commit, discard })
+}
+
+fn reset_and_land(
+    repo: &Repository,
+    request: &ResetRequest,
+    environment: GitEnvironmentPolicy,
+    expected: Option<Oid>,
+    target: Oid,
+    expression: &str,
+) -> Result<CommitOutcome, Error> {
     if let Some(expected) = expected {
-        swap_tip(&repo, request, expected, target.id())?;
+        swap_tip(repo, request, expected, target)?;
     }
     let mut command = worktree_git_command();
-    select_repository_location(&mut command, &repo, environment)?;
-    command.arg(GIT_RESET).arg(reset_flag(request.mode));
-    if expected.is_some() {
-        command.arg(GIT_NO_RECURSE_SUBMODULES);
-    }
+    select_repository_location(&mut command, repo, environment)?;
     let reset = command
+        .args([GIT_RESET, reset_flag(request.mode), GIT_NO_RECURSE_SUBMODULES])
         .arg(expression)
         .stdin(Stdio::null())
         .output()
@@ -109,7 +159,7 @@ pub fn reset_branch(
         .and_then(|output| require_reset_success(&output));
     if let Err(err) = reset {
         if let Some(expected) = expected {
-            swap_tip(&repo, request, target.id(), expected)?;
+            swap_tip(repo, request, target, expected)?;
         }
         return Err(err);
     }
@@ -252,6 +302,84 @@ pub fn reset_hard_consequence(
     })
 }
 
+type PathSet = BTreeSet<Vec<u8>>;
+
+fn reset_hard_affected_paths(
+    repo: &Repository,
+    head_tree: &Tree<'_>,
+    target_tree: &Tree<'_>,
+) -> Result<(PathSet, PathSet), Error> {
+    let index = repo.index().map_err(|err| git_err(RESET, err))?;
+    let staged = diff_paths(
+        &repo
+            .diff_tree_to_index(Some(head_tree), Some(&index), None)
+            .map_err(|err| git_err(RESET, err))?,
+    );
+    let mut dirty = diff_paths(
+        &repo
+            .diff_tree_to_workdir_with_index(Some(head_tree), None)
+            .map_err(|err| git_err(RESET, err))?,
+    );
+    dirty.extend(staged.iter().cloned());
+    dirty.extend(resized_paths(repo, &index)?);
+    let mut workdir = dirty.clone();
+    for path in &dirty {
+        workdir.extend(standing(repo, path)?);
+    }
+    let change = repo
+        .diff_tree_to_tree(Some(head_tree), Some(target_tree), None)
+        .map_err(|err| git_err(RESET, err))?;
+    for delta in change.deltas().filter(|delta| delta.status() == Delta::Added) {
+        let Some(path) = delta.new_file().path_bytes().filter(|path| !dirty.contains(*path)) else {
+            continue;
+        };
+        for overwritten in standing(repo, path)? {
+            if dirty.contains(&overwritten) || !is_tracked(head_tree, &overwritten)? {
+                workdir.extend([path.to_vec(), overwritten]);
+            }
+        }
+    }
+    Ok((workdir, staged))
+}
+
+fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
+    let root = repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKDIR.to_owned() })?;
+    let mut resized = PathSet::new();
+    for entry in index.iter().filter(|entry| entry.file_size != 0) {
+        match std::fs::symlink_metadata(root.join(OsStr::from_bytes(&entry.path))) {
+            Ok(metadata) if metadata.is_dir() || metadata.len() as u32 == entry.file_size => {}
+            Ok(_) => {
+                resized.insert(entry.path);
+            }
+            Err(error) if is_absent(&error) => {}
+            Err(error) => {
+                return Err(Error::Repo {
+                    operation: RESET,
+                    path: Some(root.to_path_buf()),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok(resized)
+}
+
+fn is_tracked(tree: &Tree<'_>, path: &[u8]) -> Result<bool, Error> {
+    match tree.get_path(Path::new(OsStr::from_bytes(path))) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err(RESET, error)),
+    }
+}
+
+fn diff_paths(diff: &Diff<'_>) -> PathSet {
+    diff.deltas()
+        .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
+        .flatten()
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
 pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool), Error> {
     let mut paths = BTreeSet::new();
     let mut truncated = false;
@@ -260,13 +388,13 @@ pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool),
             truncated = true;
             break;
         }
-        let old_path = delta.old_file().path();
-        let new_path = delta.new_file().path();
+        let old_path = delta.old_file().path_bytes();
+        let new_path = delta.new_file().path_bytes();
         if old_path.is_none() && new_path.is_none() {
             return Err(Error::Diff { detail: MISSING_DELTA_PATH.to_string() });
         }
         for path in old_path.into_iter().chain(new_path) {
-            paths.insert(path.to_string_lossy().into_owned());
+            paths.insert(crate::path_identity::encode(path));
         }
     }
     Ok((paths.into_iter().collect(), truncated))

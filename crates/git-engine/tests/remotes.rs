@@ -356,6 +356,114 @@ fn refspec_push_refuses_a_non_fast_forward_destination() {
     assert_ne!(local, remote);
 }
 
+const STUDIO_TRACKING_REF: &str = "refs/remotes/studio/NAME";
+
+// NGG-3710: a destination starting with refs/ outside heads/tags is pushed
+// as the literal full ref, like real git push, with no local tracking ref.
+#[test]
+fn push_refspec_accepts_a_full_ref_destination_outside_heads_and_tags() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let local = advance_local(&fixture);
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: STUDIO_TRACKING_REF.to_string(),
+        expected_remote_oid: None,
+        no_verify: false,
+    };
+
+    let outcome = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(outcome.branch_name, STUDIO_TRACKING_REF);
+    assert_eq!(fixture.remote.refname_to_id(STUDIO_TRACKING_REF).unwrap(), local);
+    assert!(fixture.local.find_reference(STUDIO_TRACKING_REF).is_err());
+}
+
+#[test]
+fn push_refspec_refuses_a_non_fast_forward_full_ref_destination() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let (local, remote) = fixture.diverge();
+    fixture.remote.reference(STUDIO_TRACKING_REF, remote, true, FIXTURE_REFLOG).unwrap();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: STUDIO_TRACKING_REF.to_string(),
+        expected_remote_oid: None,
+        no_verify: false,
+    };
+
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::PushNonFastForward { .. }));
+    assert_eq!(fixture.remote.refname_to_id(STUDIO_TRACKING_REF).unwrap(), remote);
+    assert_ne!(local, remote);
+}
+
+#[test]
+fn push_refspec_full_ref_heads_destination_matches_short_branch_name_protection() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let (local, remote) = fixture.diverge();
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: MAIN_BRANCH.to_string(),
+        destination_branch: format!("refs/heads/{MAIN_BRANCH}"),
+        expected_remote_oid: None,
+        no_verify: false,
+    };
+
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &CountingCredentialSource::default(),
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::PushNonFastForward { .. }));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
+    assert_ne!(local, remote);
+}
+
+#[test]
+fn push_refspec_refuses_an_empty_source_against_a_full_ref_destination() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let request = PushRefspecRequest {
+        remote_name: ORIGIN.to_string(),
+        source_branch: String::new(),
+        destination_branch: STUDIO_TRACKING_REF.to_string(),
+        expected_remote_oid: None,
+        no_verify: false,
+    };
+    let source = CountingCredentialSource::default();
+
+    let error = push_refspec_with_checkpoint(
+        repo_path(&fixture),
+        &request,
+        &source,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
 #[test]
 fn list_remotes_reports_the_configured_origin() {
     let fixture = BareRemoteFixture::new(LIST_FIXTURE);

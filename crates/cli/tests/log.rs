@@ -690,7 +690,7 @@ fn log_resolves_short_ids_and_parent_expressions() {
 }
 
 #[test]
-fn printed_cursor_resumes_across_cli_processes() {
+fn json_cursor_resumes_across_cli_processes_while_text_omits_it() {
     let fixture = common::repository();
     let second = append_commit(&fixture.repo, TRACKED, "two\n", "second");
     let third = append_commit(&fixture.repo, TRACKED, "three\n", "third");
@@ -701,11 +701,15 @@ fn printed_cursor_resumes_across_cli_processes() {
     let human = gv_in(&fixture.path, ["log", "--limit", "1"]);
     assert!(human.status.success());
     let text = String::from_utf8(human.stdout).unwrap();
-    let cursor = text.lines().find_map(|line| line.strip_prefix("next ")).unwrap();
+    assert!(!text.lines().any(|line| line.starts_with("next ")));
+
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
 
     let mut seen = BTreeSet::new();
     let mut pages = 0;
-    let mut next = Some(cursor.to_owned());
+    let mut next = next_cursor(&reply["result"]["data"]);
     while let Some(cursor) = next {
         let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1", "--cursor", &cursor]);
         assert_eq!(exit, 0, "{reply}");
@@ -715,13 +719,7 @@ fn printed_cursor_resumes_across_cli_processes() {
         assert_eq!(nodes.len(), 1);
         assert!(seen.insert(nodes[0]["sha"].as_str().unwrap().to_owned()));
         pages += 1;
-        next = page["nextCursor"].as_object().map(|value| {
-            format!(
-                "{}:{}",
-                value["snapshotId"].as_str().unwrap(),
-                value["position"].as_str().unwrap()
-            )
-        });
+        next = next_cursor(page);
     }
     assert_eq!(pages, 2);
     assert_eq!(seen.len(), 2);

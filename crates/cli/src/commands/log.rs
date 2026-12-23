@@ -482,6 +482,7 @@ async fn walk(
     let WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text } = options;
     let refs = expand_ranges(refs)?;
     let complete_history = limit.is_none() && cursor.is_none();
+    let limit_requested = limit.is_some();
     let limit = match limit {
         Some(limit) => limit,
         None => DEFAULT_LIMIT,
@@ -568,7 +569,8 @@ async fn walk(
                 }
             } else {
                 let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
-                text.push_str(&views::log(&page, decorations, hint.as_deref()));
+                let plain_hint = if limit_requested { None } else { hint.as_deref() };
+                text.push_str(&views::log(&page, decorations, plain_hint));
             }
             if let Some(reason) = page.truncation
                 && (!complete_history || next.is_none())

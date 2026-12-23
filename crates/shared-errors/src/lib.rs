@@ -174,6 +174,18 @@ fn render_conflict_paths(paths: &[String]) -> String {
     paths.join(REJECTION_SEPARATOR)
 }
 
+pub const MAX_DISPLAYED_CONFLICT_PATHS: usize = 10;
+
+pub fn render_bounded_conflict_paths(paths: &[String]) -> String {
+    let shown = paths.len().min(MAX_DISPLAYED_CONFLICT_PATHS);
+    let remaining = paths.len() - shown;
+    let mut rendered = paths[..shown].join(", ");
+    if remaining > 0 {
+        rendered.push_str(&format!(", and {remaining} more"));
+    }
+    rendered
+}
+
 fn remote_oid_display(oid: &Option<String>) -> &str {
     match oid {
         Some(oid) => oid,
@@ -763,13 +775,23 @@ pub enum Error {
     #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
     RebaseRangeContainsMerge { merge_oid: String },
 
-    #[error("rebase paused at {commit_oid} on conflicts in {}", .paths.join(", "))]
+    #[error(
+        "rebase paused at {commit_oid} on conflicts in {}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        render_bounded_conflict_paths(paths)
+    )]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(
-        "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
+        "merge paused on conflicts at HEAD {head_oid} in {}; resolve conflicts and continue or abort, or run `gv conflicts list` to see them all",
+        render_bounded_conflict_paths(paths)
     )]
-    MergeConflict { head_oid: String },
+    MergeConflict { head_oid: String, paths: Vec<String> },
+
+    #[error(
+        "pull stopped on merge conflicts in {}; the merge was undone and the branch is unchanged",
+        render_bounded_conflict_paths(paths)
+    )]
+    PullConflict { paths: Vec<String> },
 
     #[error("merge recovery refused: {reason}")]
     MergeRecovery { reason: MergeRecoveryRejection },

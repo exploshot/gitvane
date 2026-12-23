@@ -83,11 +83,21 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
     let result = target.mutate(operation.clone()).await?;
     let outcome = validate_merge_result(&result, &operation, command_name)?;
     if matches!(outcome.status, MergeStatus::Conflicted) {
+        let paths: Vec<String> = match recovery_state(target).await? {
+            MergeRecoveryState::Conflicted { pending_conflicts, .. } => {
+                pending_conflicts.into_iter().map(|path| views::sanitize(&path)).collect()
+            }
+            _ => return Err(result_mismatch(command_name)),
+        };
         if outcome.structurally_resolved_paths.is_empty() {
-            return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone() }.into());
+            return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone(), paths }.into());
         }
-        return Ok(Output::new(command_name, &result, views::merge(outcome))?
-            .with_exit_class(ErrorClass::Conflict));
+        let mut text = views::merge(outcome);
+        text.push_str(&format!(
+            "conflicts in {}; run `gv conflicts list` to see them all\n",
+            shared_errors::render_bounded_conflict_paths(&paths)
+        ));
+        return Ok(Output::new(command_name, &result, text)?.with_exit_class(ErrorClass::Conflict));
     }
     Output::new(command_name, &result, views::merge(outcome))
 }

@@ -106,8 +106,21 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
         _ => return Err(result_mismatch(COMMAND)),
     };
     let label = if conflicted { CONFLICTED_TEXT } else { label };
-    let text = format!("{label} {}\n", sanitize(&commit.commit_oid));
+    let mut text = format!("{label} {}\n", sanitize(&commit.commit_oid));
+    if conflicted {
+        text.push_str(&conflicted_paths_text(target).await?);
+    }
     let kept = commit.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
     let output = Output::new(COMMAND, &result, text)?.with_warning(kept);
     if conflicted { Ok(output.with_exit_class(ErrorClass::Conflict)) } else { Ok(output) }
+}
+
+async fn conflicted_paths_text(target: &Target) -> Result<String, Failure> {
+    let result = target.read(ReadOperation::MergeConflicts {}).await?;
+    expect_read!(&result, MergeConflicts(conflicts), COMMAND);
+    let paths: Vec<String> = conflicts.iter().map(|conflict| sanitize(&conflict.path)).collect();
+    Ok(format!(
+        "conflicts in {}; run `gv conflicts list` to see them all\n",
+        shared_errors::render_bounded_conflict_paths(&paths)
+    ))
 }

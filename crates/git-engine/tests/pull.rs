@@ -129,6 +129,28 @@ fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOu
 }
 
 #[test]
+fn pull_merge_conflict_aborts_and_lists_the_conflicted_path() {
+    let fixture = BareRemoteFixture::new("pull-merge-conflict");
+    let (local, _remote) = fixture.diverge();
+    let error = git_engine::pull_branch_aborting_conflicts_with_checkpoint(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::Merge },
+        &Credentials::default(),
+        &|| false,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap_err();
+    let Error::PullConflict { paths } = error else {
+        panic!("expected pull conflict: {error:?}");
+    };
+    assert_eq!(paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    assert_eq!(fixture.local.head().unwrap().peel_to_commit().unwrap().id(), local);
+}
+
+#[test]
 fn configured_merge_policy_merges_diverged_branches_like_git() {
     const LOCAL_FILE: &str = "local-only.txt";
     const LOCAL_CONTENT: &str = "local change\n";

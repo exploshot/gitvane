@@ -1161,8 +1161,9 @@ impl CompanionHost {
             });
             for action in interrupted {
                 let code = rejected(CompanionRejection::OutcomeUnknown).code().to_owned();
-                action.outcome = CompanionOutcome::Failed { code };
-                store::finish_companion_action(&store, action)?;
+                let outcome = CompanionOutcome::Failed { code };
+                let settled = CompanionActionRecord { outcome, ..action.clone() };
+                *action = store::settle_companion_action(&store, &settled)?;
             }
             Ok(actions)
         })

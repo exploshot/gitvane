@@ -17,7 +17,6 @@ mod commit_header;
 mod commit_hovercard;
 mod commit_identity;
 mod commit_row;
-
 mod conflict_pane;
 pub mod content_layout;
 mod context_gap;

@@ -65,10 +65,7 @@ fn the_secret_reaches_1password_only_on_standard_input() {
     };
     assert_eq!(field("PASSWORD"), SECRET);
     assert_eq!(field("USERNAME"), "space");
-    assert_eq!(
-        op.recorded("arguments"),
-        "item create - --vault=vault1 --account=ACCOUNT1\n"
-    );
+    assert_eq!(op.recorded("arguments"), "item create - --vault=vault1 --account=ACCOUNT1\n");
     let environment = op.recorded("environment");
     assert!(environment.contains("OP_CONFIG_DIR"));
     assert!(environment.contains("OP_BIOMETRIC_UNLOCK_ENABLED"));

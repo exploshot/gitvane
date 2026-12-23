@@ -1,3 +1,4 @@
+use shared_types::companion::CompanionCapability;
 use std::fmt::Debug;
 
 use crate::messages::MessageSeverity;
@@ -285,6 +286,11 @@ formatted_id!(consent_detail_selector(label: &str) -> String, "{CONSENT_DETAIL_P
 
 pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
+pub const COMPANION_MODAL_SELECTOR: &str = "companion-modal";
+pub const COMPANION_MODAL_BODY_ID: &str = "companion-modal-body";
+pub const COMPANION_MODAL_CLOSE_ID: &str = "companion-modal-close";
+pub const COMPANION_REMOVE_ID: &str = "companion-remove";
+pub const COMPANION_NEW_CODE_ID: &str = "companion-new-code";
 pub const CONSENT_ARTIFACT_DIGEST_ID: &str = "consent-artifact-digest";
 pub const CONSENT_RESOURCE_DIGEST_ID: &str = "consent-resource-digest";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";
@@ -2514,3 +2520,7 @@ formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "sp
 
 pub const CONTEXT_REVERT_INSTEAD_ID: &str = "context-menu-revert-instead";
 pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";
+
+pub fn companion_permission_id(capability: CompanionCapability) -> String {
+    format!("companion-permission-{capability:?}")
+}

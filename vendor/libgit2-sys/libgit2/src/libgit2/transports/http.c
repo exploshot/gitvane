@@ -472,17 +472,13 @@ static bool needs_probe(http_stream *stream)
 
 /*
  * The connection sat idle while the pack was built, so the server may have
- * closed it. NTLM and Negotiate are bound to it and keep it, see NGG-4400.
+ * closed it. NTLM and Negotiate are bound to it, see NGG-4400.
  */
 static bool needs_fresh_connection(http_stream *stream)
 {
-	http_subtransport *transport = OWNING_SUBTRANSPORT(stream);
-
 	return stream->service == &receive_pack_service &&
 	       stream->replay_count == 0 &&
-	       !needs_probe(stream) &&
-	       transport->proxy.auth_schemetypes != GIT_HTTP_AUTH_NTLM &&
-	       transport->proxy.auth_schemetypes != GIT_HTTP_AUTH_NEGOTIATE;
+	       !needs_probe(stream);
 }
 
 static int send_probe(http_stream *stream)

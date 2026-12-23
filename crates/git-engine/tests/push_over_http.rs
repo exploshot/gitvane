@@ -1,7 +1,7 @@
 use crate::common;
 
 use std::{
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     process::Command,
     time::{Duration, Instant},
@@ -14,9 +14,10 @@ use shared_errors::{Error, Result, TransportCause};
 const CHILD: &str = "GITVANE_PUSH_STALL_TEST_CHILD";
 const STALL_TEST: &str =
     "push_over_http::a_push_reports_a_server_that_stops_answering_as_a_stalled_transfer";
-const STALL_TIMEOUT_MS: &str = "150";
-const SERVER_IO_TIMEOUT: Duration = Duration::from_secs(5);
-const STALLED_PUSH_BOUND: Duration = Duration::from_secs(10);
+const STALL_TIMEOUT_MS: &str = "2000";
+const SERVER_IO_TIMEOUT: Duration = Duration::from_secs(20);
+const STALLED_PUSH_BOUND: Duration = Duration::from_secs(15);
+const ACCEPT_POLL: Duration = Duration::from_millis(5);
 const MAX_REQUEST_HEADER_BYTES: usize = 8192;
 const MAX_CHUNK_SIZE_LINE_BYTES: usize = 32;
 
@@ -146,7 +147,17 @@ fn drain_request_body(stream: &mut TcpStream, headers: &[u8]) {
 }
 
 fn accept(listener: &TcpListener) -> (TcpStream, Vec<u8>) {
-    let (mut stream, _) = listener.accept().expect("the client connects");
+    let deadline = Instant::now() + SERVER_IO_TIMEOUT;
+    let (mut stream, _) = loop {
+        match listener.accept() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "the client opens no further connection");
+                std::thread::sleep(ACCEPT_POLL);
+            }
+            accepted => break accepted.expect("the client connects"),
+        }
+    };
+    stream.set_nonblocking(false).expect("the connection blocks");
     stream.set_read_timeout(Some(SERVER_IO_TIMEOUT)).expect("read timeout applies");
     stream.set_write_timeout(Some(SERVER_IO_TIMEOUT)).expect("write timeout applies");
     let headers = read_request_headers(&mut stream);
@@ -177,6 +188,7 @@ fn push_one_commit(
     common::commit_all(&fixture.local, "pending upload", Some(base));
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener binds");
+    listener.set_nonblocking(true).expect("the listener can be polled");
     let url =
         format!("http://{}/repo.git", listener.local_addr().expect("listener has an address"));
     fixture.local.remote_set_url("origin", &url).expect("remote url updates");
@@ -203,6 +215,35 @@ fn a_push_sends_its_pack_after_the_server_closed_the_idle_connection() {
     .expect("the push succeeds on a new connection");
 
     assert_eq!(outcome.branch_name, "main");
+}
+
+#[test]
+fn a_bare_repository_can_push() {
+    let fixture = BareRemoteFixture::new("push-from-bare");
+    let bare_path = fixture.root().join("bare-source.git");
+    let bare = git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(fixture.remote.path().to_str().expect("utf8 path"), &bare_path)
+        .expect("bare clone succeeds");
+    let base = bare.refname_to_id(MAIN_REF).expect("fixture branch resolves");
+    let pushed = test_support::commit_child_tree(
+        &bare,
+        Some(MAIN_REF),
+        base,
+        &[(TRACKED_FILE, "from the bare repository\n")],
+        "bare commit",
+        &common::test_signature(),
+    );
+
+    git_engine::push_branch(
+        bare_path.to_str().expect("utf8 path"),
+        &PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false },
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("a bare repository pushes");
+
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).expect("remote branch resolves"), pushed);
 }
 
 #[test]

@@ -282,8 +282,8 @@ impl std::fmt::Display for TransportCause {
                  request, wait and retry"
             }
             Self::ConnectionClosed => {
-                "the server closed the connection before the transfer was complete; try again and \
-                 push a large history in smaller parts"
+                "the server closed the connection before the transfer was complete; try again, and \
+                 send a large push in smaller parts"
             }
             Self::Other => "network connection failed; check the remote and network",
         };

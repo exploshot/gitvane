@@ -205,11 +205,11 @@ pub fn classify_remote_error(
     url: &str,
 ) -> Error {
     let detail = scrubbed_detail(err.message(), url);
-    let debug_detail = match endpoint {
+    let logged_detail = match endpoint {
         Some(endpoint) => detail.replace(endpoint.host(), HOST_PLACEHOLDER),
         None => detail.clone(),
     };
-    tracing::debug!(operation, detail = %debug_detail, "remote transport error");
+    tracing::info!(operation, detail = %logged_detail, "remote transport error");
     if err.class() == ErrorClass::Ssl
         && err.code() == ErrorCode::Invalid
         && err.message().contains(CA_LOCATION_MARKER)

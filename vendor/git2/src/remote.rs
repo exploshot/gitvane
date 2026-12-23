@@ -254,7 +254,7 @@ impl<'repo> Remote<'repo> {
         }
     }
 
-    /// Connect with an explicit redirect policy (NGG-143, NGG-144).
+    /// Connect with an explicit redirect policy.
     pub fn connect_auth_with_checkpoint<'connection, 'cb, F: FnMut() -> bool>(
         &'connection mut self,
         dir: Direction,

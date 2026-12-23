@@ -74,14 +74,14 @@ mod managed_settings;
 mod management;
 #[path = "../../../workspace-runtime/tests/common/memory_key_vault.rs"]
 mod memory_key_vault;
-#[path = "../mermaid_git67.rs"]
-mod mermaid_git67;
 #[path = "../mermaid_layout.rs"]
 mod mermaid_layout;
 #[path = "../mermaid_segments.rs"]
 mod mermaid_segments;
 #[path = "../mermaid_state.rs"]
 mod mermaid_state;
+#[path = "../mermaid_subgraph.rs"]
+mod mermaid_subgraph;
 #[path = "../messages_tracing.rs"]
 mod messages_tracing;
 #[path = "../multiplan_scene.rs"]

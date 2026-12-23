@@ -55,7 +55,7 @@ fn ssh_and_https_remotes_normalise_to_the_same_key() {
         "git@github.com:org/project.git",
         "git@github.com:org/project",
         "  https://github.com/org/project.git/  ",
-        // see NGG-291: ".GIT" must strip case-insensitively, same as ".git".
+        // ".GIT" must strip case-insensitively, same as ".git".
         "https://github.com/org/project.GIT",
     ];
     assert!(forms.len() >= 9);

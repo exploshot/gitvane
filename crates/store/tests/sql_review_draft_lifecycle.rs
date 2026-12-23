@@ -336,7 +336,7 @@ async fn an_unconfirmed_draft_can_be_reopened_to_drafting_for_a_deliberate_resub
         .expect("reopened draft can be resubmitted deliberately");
 }
 
-// NGG-343: append is the ninth draft-content writer; without this guard a
+// Append is the ninth draft-content writer; without this guard a
 // comment can be appended to a draft the provider already has a receipt for.
 #[tokio::test]
 async fn appending_a_comment_to_a_submitting_draft_is_refused() {

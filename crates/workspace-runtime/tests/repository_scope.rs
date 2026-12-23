@@ -16,11 +16,11 @@ use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const REPLAY_STEP_COUNT: usize = 2;
-const RESTART_SOURCE_ENV: &str = "NGG_1495_RESTART_SOURCE";
-const RESTART_SEQUENCER_ENV: &str = "NGG_1495_RESTART_SEQUENCER";
-const RESTART_REFUSE_ENV: &str = "NGG_1495_RESTART_REFUSE";
+const RESTART_SOURCE_ENV: &str = "GITVANE_TEST_RESTART_SOURCE";
+const RESTART_SEQUENCER_ENV: &str = "GITVANE_TEST_RESTART_SEQUENCER";
+const RESTART_REFUSE_ENV: &str = "GITVANE_TEST_RESTART_REFUSE";
 const RESTART_WORKER_TEST: &str = "repository_scope::retained_sequencer_restart_worker";
-const RESTART_WORKER_MARKER: &str = "ngg-1495-restart-worker-ran";
+const RESTART_WORKER_MARKER: &str = "proj-1495-restart-worker-ran";
 #[cfg(target_os = "linux")]
 const DIFFERENT_DEVICE_MASK: u64 = 1;
 

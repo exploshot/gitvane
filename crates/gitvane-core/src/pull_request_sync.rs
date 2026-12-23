@@ -29,7 +29,7 @@ const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a ch
 pub const UNCLASSIFIED_FAILURE_MESSAGE: &str =
     "pull request sync failed with an unclassified error";
 
-// see NGG-322: a Partial row past this bound is resumable but no
+// a Partial row past this bound is resumable but no
 // longer counts as an active walk; the checkpoint is unaffected.
 pub const PARTIAL_SYNC_STALL_BOUND_SECONDS: i64 = 300;
 

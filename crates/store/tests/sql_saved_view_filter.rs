@@ -1,7 +1,5 @@
 use crate::record_seed::SeedStore;
 
-// see NGG-236
-
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::{PrQuery, PrQueryRange, PrQueryReview, PrQueryState};
 use store::{

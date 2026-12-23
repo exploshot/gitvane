@@ -1,7 +1,5 @@
 use crate::record_seed::SeedStore;
 
-// see NGG-338
-
 use shared_types::{PrQuery, PrQueryState};
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,

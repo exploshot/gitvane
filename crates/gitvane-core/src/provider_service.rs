@@ -228,7 +228,7 @@ impl SubmissionConnection for Connection {
     }
 }
 
-// see NGG-336: the one path that loads an account's persisted validators.
+// The one path that loads an account's persisted validators.
 async fn seed_validators(sql: &store::SqlStore, connection: &Connection) -> Result<(), Error> {
     connection
         .validators_seeded
@@ -754,7 +754,7 @@ impl ProviderService {
         Ok(connection)
     }
 
-    // NGG-345: no verify_connection call; safe on a mismatch-check path.
+    // No verify_connection call; safe on a mismatch-check path.
     pub async fn connected_account_identity_from_connection(
         &self,
         id: &str,
@@ -1016,7 +1016,6 @@ impl ProviderService {
             .ok_or_else(|| connection_unavailable_error(&state, connection_id))
     }
 
-    // see NGG-329
     pub async fn reconnect_required(&self) -> Result<Vec<ReconnectAccount>, Error> {
         let (connected, unavailable, credential_pending) = {
             let state = self.state.lock().await;
@@ -1048,7 +1047,6 @@ impl ProviderService {
         Ok(accounts)
     }
 
-    // see NGG-329
     async fn registered_account_id(
         &self,
         profile: &ProviderProfile,

@@ -41,7 +41,7 @@ const STACK_RECOVERY_MUTATIONS: [&str; 5] =
 const STACK_PROVIDER_MUTATIONS: [&str; 5] =
     ["submit", "submit-recover", "land", "land-recover", "bind-provider"];
 const LEASE_OWNER: &str = "ada";
-const LEASE_TASK: &str = "ngg-476";
+const LEASE_TASK: &str = "proj-476";
 const UNKNOWN_OPERATION: &str = "op-unknown";
 const BUSY_EXIT: i32 = 6;
 const CONFIRMATION_VERSION: u32 = 1;

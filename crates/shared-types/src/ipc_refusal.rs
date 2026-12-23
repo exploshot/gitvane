@@ -288,7 +288,7 @@ ipc_refusal!(IpcAgentToolingRefusal, AgentToolingRejection, codes {
     CallNotWaiting => "agent_tooling_call_not_waiting",
 });
 
-// see NGG-178: mirrors DependencyInsightsRejection variant-for-variant.
+// mirrors DependencyInsightsRejection variant-for-variant.
 ipc_refusal!(IpcDependencyInsightsRefusal, DependencyInsightsRejection {
     InventoryIdentityMissing { .. },
     InventoryStatusInvalid { .. },
@@ -335,13 +335,13 @@ ipc_refusal!(IpcDependencyInsightsRefusal, DependencyInsightsRejection {
     ReleaseDataUnavailable { .. },
 });
 
-// see NGG-323: names which table a rule rejection came from.
+// Names which table a rule rejection came from.
 ipc_refusal!(IpcReviewOrderRuleSource, ReviewOrderRuleSource {
     Global,
     RepositoryOverride { .. },
 });
 
-// see NGG-323: mirrors ReviewOrderRulesRejection variant-for-variant.
+// mirrors ReviewOrderRulesRejection variant-for-variant.
 ipc_refusal!(IpcReviewOrderRulesRefusal, ReviewOrderRulesRejection {
     UnsupportedVersion { .. },
     RelationWeightsNotCanonical,
@@ -359,7 +359,7 @@ ipc_refusal!(IpcReviewOrderRulesRefusal, ReviewOrderRulesRejection {
     OverrideRepositoryInvalid { .. },
 });
 
-// see NGG-323: mirrors ReviewCaptureRejection variant-for-variant.
+// mirrors ReviewCaptureRejection variant-for-variant.
 ipc_refusal!(
     IpcReviewCaptureRefusal,
     ReviewCaptureRejection {
@@ -399,7 +399,7 @@ ipc_refusal!(
     }
 );
 
-// see NGG-2266: the IPC code stays busy; this names which busy refusal it was
+// the IPC code stays busy; this names which busy refusal it was
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBusyRefusal {
@@ -418,7 +418,7 @@ impl IpcBusyRefusal {
     }
 }
 
-// see NGG-398: one variant per shared_errors::BranchHygieneRejection variant
+// One variant per shared_errors::BranchHygieneRejection variant
 ipc_refusal!(IpcBranchHygieneRefusal, BranchHygieneRejection {
     BaseRefMalformed,
     BaseRefUnresolved { .. },
@@ -429,7 +429,7 @@ ipc_refusal!(IpcBranchHygieneRefusal, BranchHygieneRejection {
     RefNameNotUtf8 { .. },
 });
 
-// see NGG-374: mirrors StackRejection variant-for-variant.
+// mirrors StackRejection variant-for-variant.
 ipc_refusal!(IpcStackRefusal, StackRejection {
     SchemaVersionUnsupported { .. },
     StackIdEmpty,

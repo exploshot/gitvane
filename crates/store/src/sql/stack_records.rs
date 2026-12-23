@@ -487,7 +487,7 @@ pub struct StoredStackPause {
     pub reason: StoredStackPauseReason,
 }
 
-// see NGG-427: rows journalled before the anchor verdict existed carry no
+// Rows journalled before the anchor verdict existed carry no
 // verdict, so they read back as Unrecorded rather than as a fabricated one.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]

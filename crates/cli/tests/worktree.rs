@@ -425,7 +425,6 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     assert_failure(&reply, "worktree_remove_dirty", "refused");
     let expected_message =
         format!("'{path}' contains 0 modified and 1 untracked paths, use --force to delete it");
-    // see NGG-1968
     assert_eq!(reply["message"], expected_message);
     assert!(Path::new(&path).exists());
 

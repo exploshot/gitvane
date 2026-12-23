@@ -1,7 +1,5 @@
 use crate::record_seed::SeedStore;
 
-// see NGG-339
-
 use shared_errors::Error;
 use shared_types::PrQuery;
 use store::{
@@ -210,7 +208,7 @@ async fn review_requested_matches_only_outstanding_requests_whose_reviewer_set_n
     assert_eq!(record_for(&store, TEAM_ONLY_NUMBER).await.number, TEAM_ONLY_NUMBER);
 }
 
-// see NGG-339: an absent reviewer field means the provider said nothing, which
+// An absent reviewer field means the provider said nothing, which
 // is not the same claim as an empty set and must not clear the cache.
 #[tokio::test]
 async fn a_page_without_a_reviewer_field_keeps_the_cached_set_and_an_empty_set_clears_it() {

@@ -1,4 +1,4 @@
 {"type":"thread.started","thread_id":"550e8400-e29b-41d4-a716-446655440001"}
 {"type":"turn.started"}
-{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Create `docs/flow-proof.md` containing exactly one line, `GitVane flow proof (NGG-2131).`, and change nothing else."}}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Create `docs/flow-proof.md` containing exactly one line, `GitVane flow proof (PROJ-2131).`, and change nothing else."}}
 {"type":"turn.completed","usage":{"input_tokens":13377,"cached_input_tokens":11520,"cache_write_input_tokens":0,"output_tokens":121,"reasoning_output_tokens":83}}

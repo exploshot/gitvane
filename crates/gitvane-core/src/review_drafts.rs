@@ -225,7 +225,7 @@ pub async fn save_review_draft_impl(
         },
         base_oid: store::CommitOid::parse(&draft.base_oid)?,
         head_oid: store::CommitOid::parse(&draft.head_oid)?,
-        // NGG-343: state is lifecycle-owned; save_metadata ignores this.
+        // State is lifecycle-owned; save_metadata ignores this.
         state: store::OutboxState::Queued,
         verdict: store_verdict(draft.verdict),
         body: draft.body,
@@ -322,7 +322,7 @@ pub async fn reopen_unconfirmed_review_draft_impl(
     store.reopen_unconfirmed_review_draft(id, clock.unix_seconds()?).await
 }
 
-// NGG-345: binds the submit request to the draft's own stored pull
+// Binds the submit request to the draft's own stored pull
 // request and provider account before any state transition or provider
 // call, so a mismatch makes zero provider calls and the state is unchanged.
 async fn ensure_submission_target_matches_draft(
@@ -614,7 +614,7 @@ async fn land_provider_receipt(
     draft_id: store::RecordId,
     receipt: ProviderReviewReceipt,
 ) -> Result<SubmitReviewDraftReceipt, Error> {
-    // NGG-343: an unconfirmed write may or may not have landed on
+    // An unconfirmed write may or may not have landed on
     // the provider, so it lands in a terminal state that autosave
     // cannot revive into a re-submittable Drafting row.
     let landed =

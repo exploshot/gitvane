@@ -225,7 +225,7 @@ pub enum StackRejection {
     RestackRestoreOperationMismatch { operation_id: String },
     #[error("restored branch '{branch_name}' no longer exists at '{ref_name}'")]
     RestackRestoreBranchMissing { branch_name: String, ref_name: String },
-    // see NGG-409: a declined synthetic anchor must name the bound it stopped at.
+    // A declined synthetic anchor must name the bound it stopped at.
     #[error(
         "branch '{branch_name}' needs a synthetic anchor, but the ancestry walk from \
          '{descendant_oid}' stopped after {max_commits} commits"
@@ -235,14 +235,14 @@ pub enum StackRejection {
         descendant_oid: String,
         max_commits: usize,
     },
-    // see NGG-428: the caller's merge outcome is never the gate; the engine
+    // The caller's merge outcome is never the gate; the engine
     // reads the repository and refuses when the two disagree.
     #[error(
         "the supplied merge outcome for '{child_branch}' does not match the observed state of \
          '{parent_branch}'"
     )]
     ReparentDetectionMismatch { child_branch: String, parent_branch: String },
-    // see NGG-428: a parent deleted after its merge landed is the default on
+    // A parent deleted after its merge landed is the default on
     // GitHub and GitLab, so its recorded tip stands in for the gone ref only
     // once this repository can read that commit.
     #[error(
@@ -264,7 +264,7 @@ pub enum StackRejection {
         recorded_tip_oid: String,
         upstream_branch: String,
     },
-    // see NGG-426: a partly applied restore leaves a checked-out worktree at
+    // A partly applied restore leaves a checked-out worktree at
     // the pre-restore tree, which is a refresh, not uncommitted work.
     #[error(
         "branch '{branch_name}' is checked out in '{worktree_path}' at '{head_oid}' while its \
@@ -276,7 +276,7 @@ pub enum StackRejection {
         head_oid: String,
         stale_oid: String,
     },
-    // see NGG-426, NGG-462: refreshing never discards the caller's checkout.
+    // Refreshing never discards the caller's checkout.
     #[error(
         "'{worktree_path}' is the main or current checkout, so branch '{branch_name}' is not \
          refreshable from the stack panel"

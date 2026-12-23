@@ -155,7 +155,7 @@ fn pnpm_v9_snapshot_walks_the_transitive_edge_to_its_direct_parent() {
 const PNPM_V9_MIXED_LOCK: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\n  packed@1.0.0:\n    resolution: {tarball: https://npm.corp.test/packed-1.0.0.tgz}\nsnapshots:\n  left@1.0.0:\n    dependencies:\n      width-cjs: string-width@4.2.3\n      '@corp/inner': 1.0.0\n      packed: 1.0.0\n  string-width@4.2.3: {}\n  '@corp/inner@1.0.0': {}\n  packed@1.0.0: {}\n";
 
 #[test]
-fn ngg_4159_pnpm_edges_keep_aliases_and_private_registries_and_report_a_miss() {
+fn pnpm_edges_keep_aliases_and_private_registries_and_report_a_miss() {
     let read = |lock: &str| {
         let documents = BTreeMap::from([
             ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),

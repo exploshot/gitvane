@@ -8,7 +8,7 @@ const TOKEN: &str = "fixture-youtrack-token-never-live";
 
 fn issue(assignee: Option<&str>) -> Value {
     json!({
-        "idReadable": "NGG-238",
+        "idReadable": "PROJ-238",
         "summary": "Issue tracker client",
         "resolved": null,
         "customFields": [
@@ -22,13 +22,13 @@ fn issue(assignee: Option<&str>) -> Value {
 #[test]
 fn parses_and_normalizes_an_assigned_issue() {
     let dto = parse_issue_preview(&issue(Some("ada"))).expect("assigned issue parses");
-    assert_eq!(dto.id, "NGG-238");
+    assert_eq!(dto.id, "PROJ-238");
     assert_eq!(dto.summary, "Issue tracker client");
     assert_eq!(dto.state, "Open");
     assert_eq!(dto.priority, "Major");
     assert_eq!(dto.assignee.as_deref(), Some("ada"));
     assert!(!dto.resolved);
-    assert_eq!(dto.url, format!("{FEEDBACK_ORIGIN}/issue/NGG-238"));
+    assert_eq!(dto.url, format!("{FEEDBACK_ORIGIN}/issue/PROJ-238"));
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn rejects_malformed_issue_payloads() {
     cases.push(bad_id);
 
     let mut lowercase_project = issue(Some("ada"));
-    lowercase_project["idReadable"] = json!("ngg-238");
+    lowercase_project["idReadable"] = json!("proj-238");
     cases.push(lowercase_project);
 
     let mut missing_summary = issue(Some("ada"));

@@ -40,7 +40,7 @@ const VIEWER_MISMATCH: &str = "pull request inbox viewer does not match the auth
 const BUCKET_MISMATCH: &str = "pull request inbox item does not match the requested bucket";
 
 impl GithubAdapter {
-    // see NGG-329: cloud-only cross-repository inbox page via fixed search.
+    // cloud-only cross-repository inbox page via fixed search.
     pub async fn list_pull_request_inbox_page(
         &self,
         bucket: PrInboxBucket,
@@ -120,7 +120,7 @@ fn parse_search_nodes(
     Ok(items)
 }
 
-// see NGG-329: search lag can return archived or closed PRs; D6 lists neither.
+// Search lag can return archived or closed PRs; D6 lists neither.
 fn parse_search_node(
     node: SearchNode,
     bucket: PrInboxBucket,

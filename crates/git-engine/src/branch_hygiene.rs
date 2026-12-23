@@ -30,7 +30,6 @@ use crate::worktrees::{current_worktree_path, directory_missing, list_worktrees}
 pub const BRANCH_HYGIENE_MAX_BRANCHES: usize = 5_000;
 pub const BRANCH_HYGIENE_MAX_WORKTREES: usize = 512;
 pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
-// see NGG-445
 pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
@@ -461,7 +460,6 @@ pub fn branch_tip_activity(repo_path: &str, tip_oid: &str) -> Result<i64, Error>
     Ok(commit.time().seconds())
 }
 
-// see NGG-444
 pub fn classify_local_branch(
     repo_path: &str,
     base_ref: &str,
@@ -559,7 +557,6 @@ fn is_diverged_from_base(content: &BranchContentVerdict) -> bool {
     matches!(content, BranchContentVerdict::Diverged { .. })
 }
 
-// see NGG-445
 fn gone_unique_content(
     repository: &Repository,
     branch: &ListedBranch,
@@ -574,7 +571,6 @@ fn gone_unique_content(
     Ok(Some(BranchGoneUniqueContentEvidence { unreachable_commit_oid: branch.tip.to_string() }))
 }
 
-// see NGG-445
 fn is_branch_own_ref(name: &str, branch: &ListedBranch) -> bool {
     name == branch.full_ref
 }

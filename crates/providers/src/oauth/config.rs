@@ -10,10 +10,10 @@ use crate::contract::identity::ProviderKind;
 pub const GITHUB_CLIENT_ID_VARIABLE: &str = "GITVANE_GITHUB_CLIENT_ID";
 pub const GITLAB_CLIENT_ID_VARIABLE: &str = "GITVANE_GITLAB_CLIENT_ID";
 
-// Registered GitVane GitHub OAuth App client ID, see NGG-200.
+// Registered GitVane GitHub OAuth App client ID
 pub const GITHUB_REGISTERED_CLIENT_ID: &str = "Ov23li2yX3NP5zLS3onW";
 
-// Registered GitVane GitLab.com application ID, see NGG-200.
+// Registered GitVane GitLab.com application ID
 pub const GITLAB_REGISTERED_CLIENT_ID: &str =
     "c41085f0d8ce283bd83d9420b4ffb08ba953383578e6d3e6aef30b654ab7c9bc";
 

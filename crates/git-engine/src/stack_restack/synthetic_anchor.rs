@@ -127,7 +127,7 @@ impl<'p> Anchors<'p> {
         };
         let matched = match &detection {
             StackMergeDetection::Merged { merge_kind: StackMergeKind::Squash, matched } => matched,
-            // see NGG-404: only squash detection proves tree equivalence.
+            // Only squash detection proves tree equivalence.
             StackMergeDetection::Merged { merge_kind: StackMergeKind::Rebase, .. } => {
                 self.record_collapse(
                     branch_name,

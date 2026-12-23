@@ -38,8 +38,8 @@ use shared_types::provider::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1538";
-const ACCESS: &str = "ngg-1538-access";
-const REFRESH: &str = "ngg-1538-refresh";
+const ACCESS: &str = "proj-1538-access";
+const REFRESH: &str = "proj-1538-refresh";
 const NOW: i64 = 100;
 const FUTURE: i64 = NOW + 3600;
 const PAST: i64 = NOW - 1;

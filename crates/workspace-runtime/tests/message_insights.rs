@@ -71,9 +71,9 @@ fn free_form_repository_does_not_impose_conventional_subjects() {
 #[test]
 fn ticket_prefix_repository_detects_project_and_position() {
     let nodes = vec![
-        node("[NGG-1693] feat(editor): inspect messages"),
-        node("[NGG-1694] fix(editor): keep draft"),
-        node("[NGG-1695] docs(readme): add examples"),
+        node("[PROJ-1693] feat(editor): inspect messages"),
+        node("[PROJ-1694] fix(editor): keep draft"),
+        node("[PROJ-1695] docs(readme): add examples"),
     ];
     let report = analyze(&nodes, &status(STAGED_PATH), Some("feat(editor): improve subject"));
     assert!(report.sampled_commits > 0);

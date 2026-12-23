@@ -94,7 +94,7 @@ impl RateLimit {
     }
 }
 
-// see NGG-4244: reviews and timelines carry no Link header.
+// Reviews and timelines carry no Link header.
 pub(crate) fn continues_by_count(
     headers: &HeaderMap,
     path: &str,

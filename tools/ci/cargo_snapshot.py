@@ -20,19 +20,15 @@ SOURCE_ROOTS = (
     'crates', 'vendor',
 )
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
-# NGG-204
 MARKER = '.gitvane-source-v2'
 LEGACY_MARKER = '.gitvane-source-v1'
 LOCK = '.gitvane-source.lock'
-# NGG-265
 RECOVERY_JOURNAL = '.gitvane-recovery-v1'
-# NGG-2239
 LEGACY_JOURNAL_VERSION = 1
 JOURNAL_VERSION = 2
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
 CACHE_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
-# NGG-555
 MTIME_LEDGER = '.gitvane-mtimes-v1'
 MTIME_LEDGER_VERSION = 1
 SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
@@ -604,7 +600,6 @@ def compile_snapshot(arguments):
         recorded_content = read_manifest(content_path)
         content_active = content_path.exists() or (target / CONTENT_LOCK).exists()
         (target / LEGACY_MARKER).unlink(missing_ok=True)
-        # NGG-265
         journal_file = target / RECOVERY_JOURNAL
         raw_journal = validate_and_read_json(journal_file, 'Cargo recovery journal')
         if raw_journal is not None:
@@ -730,7 +725,7 @@ def compile_snapshot(arguments):
 
         tracker = prepare_units(arguments, root, target, scope, local_packages,
                                 current_package_digests, needs_clean, trace)
-        # NGG-4143: the journal keeps every candidate as dirty; only packages without
+        # The journal keeps every candidate as dirty; only packages without
         # a finished marker for each of their units are cleaned.
         kept = [spec for spec in packages_to_clean if tracker is not None and tracker.finished(spec)]
         if kept:

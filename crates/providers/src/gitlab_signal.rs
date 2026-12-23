@@ -32,7 +32,7 @@ enum ProbeSignal {
 }
 
 impl GitlabAdapter {
-    // see NGG-336: fingerprint of the MR count and the latest update.
+    // Fingerprint of the MR count and the latest update.
     pub async fn poll_inbox_signal(&self) -> Result<InboxSignalPoll> {
         let account_id =
             wire::positive_number_field(self.scope().account().as_str(), ACCOUNT_ID_FIELD)?;

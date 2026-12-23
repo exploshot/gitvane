@@ -16,7 +16,7 @@ fn changelog_json_and_text_share_grouped_release_data() {
             Some("HEAD"),
             &signature,
             &signature,
-            "feat(cli): release notes\n\nRefs NGG-1702",
+            "feat(cli): release notes\n\nRefs PROJ-1702",
             &tree,
             &[&parent],
         )
@@ -32,7 +32,7 @@ fn changelog_json_and_text_share_grouped_release_data() {
     assert_eq!(groups[0]["kind"], "feat");
     assert_eq!(groups[0]["scope"], "cli");
     assert_eq!(groups[0]["commits"].as_array().unwrap().len(), 1);
-    assert_eq!(groups[0]["commits"][0]["ticketKeys"][0], "NGG-1702");
+    assert_eq!(groups[0]["commits"][0]["ticketKeys"][0], "PROJ-1702");
 
     let text = gv_in(&fixture.path, ["changelog", "v1..v2"]);
     assert!(text.status.success());

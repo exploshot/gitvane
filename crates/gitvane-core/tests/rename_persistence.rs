@@ -1,5 +1,3 @@
-// see NGG-1642
-
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::provider_adapter::{Adapter, resolve_sync_scope};

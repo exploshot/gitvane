@@ -193,7 +193,7 @@ const CARGO_LOCKFILE = '/src/Cargo.lock'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git', 'lld', 'file', 'mimalloc2']
-// musl malloc spends most rustc time in the kernel, see NGG-3711
+// musl malloc spends most rustc time in the kernel
 const MUSL_COMPILER_ALLOCATOR = '/usr/lib/libmimalloc.so.2'
 const MUSL_NATIVE_RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=-fuse-ld=lld'
 const MUSL_TARGET_AARCH64 = 'aarch64-unknown-linux-musl'
@@ -221,7 +221,7 @@ const DAEMON_ARTIFACT_TEST = 'daemon_artifact'
 const DAEMON_ARTIFACT_SHARED_TYPES = 'shared-types'
 const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
-// One package set, so cargo unifies features once for all musl tests. NGG-4143
+// One package set, so cargo unifies features once for all musl tests.
 const MUSL_TEST_PACKAGES = [DAEMON_PACKAGE, DAEMON_ARTIFACT_SHARED_TYPES, DAEMON_ARTIFACT_REMOTE].flatMap(name => ['-p', name])
 const PRODUCTION_CHECKS = [['-p', CLI_PACKAGE], ['-p', DAEMON_PACKAGE]]
 const clippyProduction = (container: Container): Container => container.withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', ...PRODUCTION_CHECKS.flat(), '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS])
@@ -1215,7 +1215,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  // NGG-302
   @func()
   async watchRecoveryTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     await this.fetchCargoRegistry(source)
@@ -1331,7 +1330,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   /**
    * Guard-hook suites. The hooks run host-side in deployment; the
    * gate runs them in this container, since they are host-agnostic
-   * Python whose only dependency is git. See NGG-421.
+   * Python whose only dependency is git.
    */
   @func()
   async hookTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
@@ -1386,7 +1385,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const jobs = cargoJobs === AUTO_SIZING ? sizeTestWorkers(await this.engineCapacity(source)) : cargoJobs
     let probe = dag.directory()
     for (const path of SOURCE_FILTER_PATHS) {
-      probe = probe.withNewFile(path, 'NGG-118 intentionally invalid probe content\n')
+      probe = probe.withNewFile(path, 'intentionally invalid probe content\n')
     }
     return this.withLaneRunId(
       dag.container()
@@ -1570,7 +1569,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       if (!tests) return clippyWithPackageTests()
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       // The first three own their target volume and compile beside the
-      // workspace test build. NGG-4143
+      // workspace test build.
       const volumeLanes = [
         { name: 'clippy', run: clippy },
         { name: 'guestPins', run: () => guestPinsTest(gateRust(CARGO_GUEST_PINS_VOLUME), 'dev_guest_image_pins.txt', 'debug_override_embeds_and_fetches_dev_pins') },
@@ -1671,7 +1670,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/src/tools/ci/license_inventory.py', source.file('tools/ci/license_inventory.py'))
       .withFile(`/src/${VENDOR_PINS_SCRIPT}`, source.file(VENDOR_PINS_SCRIPT))
       // withDirectory hard links every file to the engine's source layer.
-      // cp -a drops those links and keeps links inside vendor/. NGG-4143
+      // cp -a drops those links and keeps links inside vendor/.
       .withDirectory(VENDOR_PINS_STAGED, source.directory('vendor'), { include: VENDOR_PINS_SOURCE })
       .withExec(['cp', '-a', VENDOR_PINS_STAGED, '/src/vendor'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
@@ -2036,7 +2035,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `install -D -m 0644 -t ${COMPANION_IOS_OUTPUT}/headers /bindings/*.h /bindings/module.modulemap`,
       `install -m 0644 -T /bindings/*.swift ${COMPANION_IOS_OUTPUT}/${COMPANION_IOS_MODULE}.swift`,
     ].join('\n')
-    // iroh-relay also declares a cdylib; cargo builds it and nothing uses it. NGG-315
+    // iroh-relay also declares a cdylib; cargo builds it and nothing uses it.
     const builder = IOS_TARGETS.reduce(
       (container, target) => container.withEnvVariable(`CARGO_TARGET_${target.replaceAll('-', '_').toUpperCase()}_LINKER`, IOS_DISCARDED_LINK),
       this.rustToolchainContainer(source, (await this.probedReleaseSizing(source)).cargoJobs, COMPANION_IOS_VOLUME),

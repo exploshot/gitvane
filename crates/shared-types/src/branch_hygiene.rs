@@ -1,7 +1,7 @@
 use crate::MergeCleanupRecoveryOutcome;
 use crate::stack::StackMergePatchPairing;
 
-// see NGG-434: editing a DTO here requires `pnpm generate:types` before
+// Editing a DTO here requires `pnpm generate:types` before
 // `pnpm typecheck` reflects it; the generated bindings are gitignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +79,6 @@ pub enum BranchContentVerdict {
     Unclassified { reason: BranchUnclassifiedReason },
 }
 
-// see NGG-445
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchGoneUniqueContentEvidence {
@@ -199,7 +198,7 @@ pub enum BranchHealthReason {
     Current,
 }
 
-// see NGG-398: the caller echoes back the verdict and tip it observed, so a
+// The caller echoes back the verdict and tip it observed, so a
 // stale classification (branch moved since the report was read) is refused
 // rather than acted on.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

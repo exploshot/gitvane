@@ -1,7 +1,7 @@
 import { GIT_CREDENTIAL_ATTRIBUTES_LANE, RUST_LANE } from './verify-lane-names.ts'
 
 const GIB = 1024 ** 3
-// Measured maximum RSS of one rustc is 2.15 GiB (NGG-4143 review), so a job is budgeted at 2 GiB.
+// Measured maximum RSS of one rustc is 2.15 GiB, so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB

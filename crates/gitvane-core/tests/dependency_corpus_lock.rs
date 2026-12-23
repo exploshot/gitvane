@@ -51,7 +51,7 @@ impl AdvisoryTransport for RefusingTransport {
 }
 
 #[tokio::test]
-async fn ngg_4159_a_failing_npm_bundle_leaves_the_crates_io_corpus_checked() {
+async fn a_failing_npm_bundle_leaves_the_crates_io_corpus_checked() {
     let directory = tempfile::tempdir().expect("directory");
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).expect("clock");
     let now = i64::try_from(elapsed.as_millis()).expect("timestamp");

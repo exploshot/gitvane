@@ -255,7 +255,7 @@ fn mcp_lease_take_cannot_bypass_integration_preview_receipts() {
         "lease.take",
         json!({
             "owner": "integration-test",
-            "task": "ngg-1544",
+            "task": "proj-1544",
             "command": [
                 "branch.integrate.run",
                 "refs/heads/feature",
@@ -1051,7 +1051,6 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.env.prune",
         "agent.env.hosts",
         "agent.env.approve-hosts",
-        // see NGG-1966
         "agent.lease.repair",
         "account.provider.connect",
         "account.provider.disconnect",
@@ -1272,7 +1271,7 @@ fn initialize_and_list_match_the_clap_tree() {
         let refused = server.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": "lease.take", "arguments": {
-                "owner": "ada", "task": "ngg-3710", "command": command
+                "owner": "ada", "task": "proj-3710", "command": command
             }}
         }));
         assert_eq!(refused["result"]["isError"], true, "{refused}");
@@ -1598,7 +1597,7 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     let too_many = server.send(&json!({
         "jsonrpc": "2.0", "id": 9, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "ada", "task": "ngg-655", "command": vec!["x"; MAX_ARGUMENTS + 1]
+            "owner": "ada", "task": "proj-655", "command": vec!["x"; MAX_ARGUMENTS + 1]
         }}
     }));
     assert_eq!(too_many["error"]["code"], -32602);
@@ -1616,7 +1615,7 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
     assert_eq!(escaped["error"]["code"], -32602);
 
     fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
-    let held = spawn_take(&fixture.path, "ada", "ngg-503");
+    let held = spawn_take(&fixture.path, "ada", "proj-503");
     let (_, expected) = json_in(&fixture.path, ["fetch", "origin"]);
     let refused = server.send(&json!({
         "jsonrpc": "2.0", "id": 8, "method": "tools/call",
@@ -1773,7 +1772,6 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
     assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
 }
 
-// NGG-598
 #[test]
 fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() {
     let fixture = common::repository();
@@ -1782,7 +1780,7 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 21, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "ada", "task": "ngg-598", "command": ["status", "--json"]
+            "owner": "ada", "task": "proj-598", "command": ["status", "--json"]
         }}
     }));
     assert_eq!(reply["result"]["isError"], false, "{reply}");
@@ -1801,7 +1799,6 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
     );
 }
 
-// NGG-598
 #[test]
 fn mcp_lease_take_refuses_a_disallowed_first_word() {
     let fixture = common::repository();
@@ -1813,7 +1810,7 @@ fn mcp_lease_take_refuses_a_disallowed_first_word() {
         let reply = server.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": "lease.take", "arguments": {
-                "owner": "ada", "task": "ngg-598", "command": command
+                "owner": "ada", "task": "proj-598", "command": command
             }}
         }));
         assert_eq!(reply["result"]["isError"], true, "{case}: {reply}");
@@ -1826,7 +1823,7 @@ fn take(server: &mut Server, id: u64, trailing: &[&str]) -> Value {
     server.send(&json!({
         "jsonrpc": "2.0", "id": id, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {
-            "owner": "ada", "task": "ngg-598", "command": trailing
+            "owner": "ada", "task": "proj-598", "command": trailing
         }}
     }))
 }
@@ -1838,7 +1835,6 @@ fn assert_no_lease(repository: &std::path::Path) {
     assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
 }
 
-// NGG-598
 #[test]
 fn mcp_lease_take_keeps_worktree_add_contained_in_the_repository() {
     let fixture = common::repository();
@@ -1856,7 +1852,6 @@ fn mcp_lease_take_keeps_worktree_add_contained_in_the_repository() {
     assert!(!outside.exists());
 }
 
-// NGG-598
 #[test]
 fn mcp_lease_take_refuses_a_client_repo_or_grant_in_the_trailing_command() {
     let fixture = common::repository();
@@ -1872,7 +1867,6 @@ fn mcp_lease_take_refuses_a_client_repo_or_grant_in_the_trailing_command() {
     assert_no_lease(&other.path);
 }
 
-// NGG-598
 #[test]
 fn mcp_lease_take_reports_a_failed_trailing_command_as_an_error_and_releases() {
     let fixture = common::repository();
@@ -1885,7 +1879,6 @@ fn mcp_lease_take_reports_a_failed_trailing_command_as_an_error_and_releases() {
     assert_eq!(retried["result"]["structuredContent"]["result"]["data"]["state"], "released");
 }
 
-// NGG-598
 #[test]
 fn mcp_lease_take_refuses_a_nested_lease_take() {
     let fixture = common::repository();

@@ -17,7 +17,7 @@ use capture::OUTPUT_LIMIT;
 
 type Result<T> = std::result::Result<T, Error>;
 const CONFIG_LIMIT: Duration = Duration::from_secs(10);
-// see NGG-861/NGG-455: a forked sibling holding a write fd gives ETXTBSY.
+// A forked sibling holding a write fd gives ETXTBSY.
 
 pub fn resolve_ssh_deployment_target(
     ssh_binary: &Path,

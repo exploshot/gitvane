@@ -82,11 +82,11 @@ fn frame_holds(frame: &PlacedNode, node: &PlacedNode) -> bool {
 }
 
 #[test]
-fn git67_subgraphs_frame_exactly_their_members() {
-    let source = include_str!("git67_diagram.mmd");
+fn subgraphs_frame_exactly_their_members() {
+    let source = include_str!("subgraph_diagram.mmd");
     for direction in ["LR", "RL", "TD", "BT"] {
         let source = source.replacen("LR", direction, 1);
-        let layout = Flowchart::parse(&source).expect("GIT-67 source").layout();
+        let layout = Flowchart::parse(&source).expect("the source").layout();
         assert_nodes_are_sound(&layout.nodes, layout.size);
         let titles: Vec<&str> = layout.groups.iter().map(|group| group.label.as_str()).collect();
         assert_eq!(titles, ["envoy-gateway-system", "app namespace"]);

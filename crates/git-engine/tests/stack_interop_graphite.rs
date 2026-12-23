@@ -500,7 +500,7 @@ fn graphite_ref_parent_and_child_names_are_validated_during_parsing() {
 }
 
 #[test]
-fn ngg_926_reoffer_preserves_rejected_existing_branches_without_membership_choices() {
+fn reoffer_preserves_rejected_existing_branches_without_membership_choices() {
     let fixture = BareRemoteFixture::new("interop-graphite-reoffer-rejected");
     write_tree(&fixture);
     let request = request(&fixture, TOOL);

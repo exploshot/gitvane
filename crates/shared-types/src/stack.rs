@@ -413,7 +413,7 @@ stack_type!(enumeration StackStepState {
 stack_type!(enumeration StackResolutionTier {
     CherryPick,
     SyntheticAnchor,
-    // see NGG-548/549: persisted by store migration 35.
+    // Persisted by store migration 35.
     Structural,
 });
 
@@ -644,7 +644,7 @@ stack_type!(enumeration StackNodePreviewVerdict {
     BlockedByUpstreamConflict,
 });
 
-// see NGG-427: the synthetic anchor's own verdict, so a pause caused by a
+// The synthetic anchor's own verdict, so a pause caused by a
 // declined anchor is not read as a plain content conflict.
 stack_type!(enumeration StackSyntheticAnchorVerdict {
     Recovered,
@@ -748,8 +748,8 @@ pub struct StackNavigationPosition {
     pub count: u32,
 }
 
-// see NGG-413: gate_open is derived by git_engine::stack_navigation_view;
-// non-blocking per NGG-378 S11 (stacked-prs-plan.md section S11).
+// gate_open is derived by git_engine::stack_navigation_view;
+// non-blocking.
 stack_type!(record StackNavigationJoin {
     pub secondary_parents: Vec<StackNavigationLink>,
     pub gate_open: bool,
@@ -814,7 +814,7 @@ stack_type!(record StackRestorePoint {
     pub status: StackRestorePointStatus,
 });
 
-// see NGG-426: names one worktree left at the pre-restore tree by a partly
+// Names one worktree left at the pre-restore tree by a partly
 // applied restore, and the tree it was refreshed to.
 stack_type!(record StackRefreshedCheckout {
     pub branch_name: String,

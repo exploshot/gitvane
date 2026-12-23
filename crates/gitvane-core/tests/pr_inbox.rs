@@ -106,7 +106,7 @@ impl gitvane_core::pull_request_inbox::PrInboxChangeSink for InboxSink {
     }
 }
 
-// see NGG-4175: a rate-limited GraphQL inbox page must not raise a warning,
+// A rate-limited GraphQL inbox page must not raise a warning,
 // and the next attempt must land at or after the provider's reset time.
 #[tokio::test]
 async fn rate_limited_inbox_page_is_quiet_and_waits_for_the_reset() {

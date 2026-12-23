@@ -143,7 +143,6 @@ debug = 0
 incremental = false
 codegen-units = 256
 
-# NGG-4143
 [profile.test.package]
 "*" = { opt-level = 2 }
 gpui-component = { opt-level = 0 }

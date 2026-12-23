@@ -24,12 +24,9 @@ const SQLITE_ROLLBACK_JOURNAL_VERSION: u8 = 1;
 const SQLITE_WAL_VERSION: u8 = 2;
 const SQLITE_HEADER_BYTES: usize = 100;
 const BUSY_SIDECAR_SUFFIXES: [&str; 2] = ["-journal", "-wal"];
-// see NGG-1951
 const TABLE_PRESENT_QUERY: &str =
     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1";
-// see NGG-1951
 const TABLE_COLUMNS_QUERY: &str = "SELECT name FROM pragma_table_info(?1) ORDER BY cid";
-// see NGG-1951
 const TABLE_SHAPE_QUERY: &str =
     "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid";
 const NOT_REGULAR_FILE_REASON: &str = "foreign stack metadata is not a regular file";

@@ -27,7 +27,7 @@ const READER_LEAK_CHILD_ENV: &str = "GITVANE_LEASE_READER_LEAK_CHILD";
 const READER_LEAK_TEST_NAME: &str =
     "json_child_output_readers_finish_when_descendant_keeps_pipes_open";
 const OWNER: &str = "ada";
-const TASK: &str = "ngg-507";
+const TASK: &str = "proj-507";
 #[cfg(target_os = "linux")]
 const READER_LEAK_INVOCATIONS: usize = 2;
 
@@ -59,7 +59,7 @@ fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
     let fixture = common::repository();
     fixture.repo.remote("origin", fixture.path.to_str().unwrap()).unwrap();
 
-    let mut held = spawn_take(&fixture.path, "ada", "ngg-474");
+    let mut held = spawn_take(&fixture.path, "ada", "proj-474");
     assert_success(&held.reply, "lease.take", "lease");
     let lease_id = held.reply["result"]["data"]["leaseId"]
         .as_str()
@@ -121,7 +121,7 @@ fn take_broken_stdout_pipe_releases_lease_in_text_and_json_modes() {
             .arg("--repo")
             .arg(&fixture.path)
             .args(mode)
-            .args(["lease", "take", "--owner", "ada", "--task", "ngg-975"])
+            .args(["lease", "take", "--owner", "ada", "--task", "proj-975"])
             .stdin(Stdio::null())
             .stdout(Stdio::from(OwnedFd::from(writer)))
             .output()

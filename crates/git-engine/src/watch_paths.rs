@@ -261,7 +261,7 @@ fn entry_of(entries: &[&'static str], relative: &Path) -> Option<&'static str> {
     })
 }
 
-// NGG-954: a write to a gitignored file or a non-state git-dir file (e.g.
+// A write to a gitignored file or a non-state git-dir file (e.g.
 // the gate's streamed gate.raw.log) must not invalidate the repository.
 pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRelevance, Error> {
     let mut git_dirs = vec![crate::repository_identity(repo_path)?];
@@ -279,7 +279,7 @@ pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRele
     Ok(RepositoryWatchRelevance { git_dirs, worktrees, unknown_metadata_relevant: false })
 }
 
-// NGG-302: canonical rebase recovery/sequencer roots for every registered
+// Canonical rebase recovery/sequencer roots for every registered
 // main and non-prunable linked worktree, for the remote watcher's content_roots.
 pub fn repository_recovery_watch_roots(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
     let mut roots = BTreeSet::new();
@@ -295,7 +295,7 @@ pub fn repository_recovery_watch_roots(repo_path: &str) -> Result<Vec<PathBuf>, 
     Ok(roots.into_iter().collect())
 }
 
-// NGG-302: canonical recovery ref root under the common dir, for watchers.
+// Canonical recovery ref root under the common dir, for watchers.
 pub fn repository_recovery_ref_watch_root(repo_path: &str) -> Result<PathBuf, Error> {
     let common = crate::repository_identity(repo_path)?;
     Ok(common.join(crate::rebase::RECOVERY_REF_PREFIX))

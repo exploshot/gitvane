@@ -10,7 +10,7 @@ const AGENT_LEASE_CLOCK_INVALID: &str = "agent lease clock moved backwards or ov
 const AGENT_LEASE_REMAINING_OVERFLOW: &str = "agent lease remaining duration overflows a u64 ms";
 
 /// Reads the in-process `LeaseService`; the advisory file is diagnostic
-/// only, never authority, so this never parses it. See NGG-243.
+/// only, never authority, so this never parses it.
 pub fn list_repository_leases(
     repo_path: &str,
     leases: &LeaseService,
@@ -21,7 +21,7 @@ pub fn list_repository_leases(
 
 /// Fences the `WorkerLease` on its next heartbeat/checkpoint; it does not
 /// evict the entry, so `reserve_repository` still refuses new mutations
-/// until the agent's own `WorkerLease` drops. See NGG-243 report.
+/// until the agent's own `WorkerLease` drops.
 pub fn break_agent_lease(
     repository_identity: &std::path::Path,
     lease_id: &str,
@@ -31,7 +31,7 @@ pub fn break_agent_lease(
 }
 
 // Remote scope is the admitted worktree itself, in every status, so a
-// retained blocker stays visible until its effects drain; see NGG-243.
+// retained blocker stays visible until its effects drain.
 pub fn list_admitted_leases(
     admission: &RepositoryAdmission,
     leases: &LeaseService,

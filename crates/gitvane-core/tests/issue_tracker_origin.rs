@@ -121,7 +121,7 @@ async fn origin_change_rejects_without_verifying_the_new_origin() {
 
 #[test]
 fn detects_project_keys_in_branches_and_commit_subjects() {
-    let subjects = ["feature/ngg-978-issues", "fix NGG-973 and ABC_2-42", "not A-0suffix"];
+    let subjects = ["feature/proj-978-issues", "fix PROJ-973 and ABC_2-42", "not A-0suffix"];
     let found = detected_prefixes(subjects);
     assert!(subjects.len() >= 2);
     assert_eq!(found, vec!["NGG".to_owned(), "ABC_2".to_owned()]);
@@ -216,7 +216,7 @@ async fn jira_actions_reject_unverified_detected_prefixes() {
             &service,
             repo_path.clone(),
             connection.connection_id.clone(),
-            "NGG-123".to_owned(),
+            "PROJ-123".to_owned(),
             action,
             move |_, _| async move { Ok(vec![candidate]) },
         )

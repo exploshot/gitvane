@@ -1,4 +1,4 @@
-// see NGG-374: typed IPC commands and background jobs for stack operations.
+// typed IPC commands and background jobs for stack operations.
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -171,14 +171,14 @@ const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projecti
 const GET_STACK_NAVIGATION_VIEW_COMMAND: &str = "get_stack_navigation_view";
 const CONFIRM_STACK_IMPORT_COMMAND: &str = "confirm_stack_import";
 const IMPORTED_PROVENANCE_EXPECTED: &str = "import plan holds a stack without imported provenance";
-// see NGG-417: keep the N most recently updated operations' restore refs per
+// Keep the N most recently updated operations' restore refs per
 // stack; older ones are pruned after each restack step that can create one.
 const STACK_RESTORE_POINT_RETENTION_PER_STACK: usize = 5;
 const COMPLETE_STACK_RESTACK_COMMAND: &str = "complete_stack_restack";
 const RESTACK_STEP_REF_TARGET_MISMATCH: &str =
     "a completed ref-update step targets a ref other than the node's own branch";
 const ADOPT_BRANCH_NOT_IN_STACK: &str = "adopt-rewritten names a branch that is not in the stack";
-// see NGG-593: merge_base always returns an ancestor of both tips, so this
+// merge_base always returns an ancestor of both tips, so this
 // only fires for unrelated histories, which validate_stack would reject too.
 const RESTACK_EDGE_FORK_MERGE_BASE_MISSING: &str =
     "no merge base exists between the parent and child branch tips";
@@ -221,7 +221,7 @@ fn restack_workspace(canonical: &Path) -> shared_errors::Result<RestackWorkspace
     Ok(RestackWorkspace { repo_path, repository_identity, worktree_root })
 }
 
-// see NGG-417: ids beyond the retention window are stale; each caller
+// Ids beyond the retention window are stale; each caller
 // deletes them via git_engine inside its own chokepoint closure.
 fn stale_stack_restore_point_ids(
     store: &store::SqlStore,
@@ -351,7 +351,7 @@ fn applied_branches(
     Ok(touched)
 }
 
-// see NGG-593: the fork is recomputed from merge_base(parent tip, child tip)
+// The fork is recomputed from merge_base(parent tip, child tip)
 // rather than the step's recorded new_oid, so a completed operation whose
 // refs are already published never fails on a stale persistence comparison.
 fn recompute_edge_forks(
@@ -444,7 +444,7 @@ fn complete_restack(
 
 type RestackCompletion<'s> = &'s dyn Fn(&StackOperationId, i64) -> shared_errors::Result<()>;
 
-// see NGG-593: Completed commits together with the restacked stack, so a
+// Completed commits together with the restacked stack, so a
 // crash leaves the operation incomplete and recover_completion converges.
 struct CompletingRestackJournal<'s> {
     inner: Box<dyn git_engine::StackOperationJournal>,
@@ -987,7 +987,7 @@ fn classify_stored_restore_point(
     Ok(ClassifiedRestorePoint { stack_id: Some(operation.stack_id), written_at_unix_ms, status })
 }
 
-// see NGG-501: listing must refuse exactly what restore refuses, so a
+// Listing must refuse exactly what restore refuses, so a
 // point the git-side inspection calls Restorable still checks the edge
 // snapshot restore itself consults before it is shown as restorable.
 fn restore_point_edge_snapshot_status(
@@ -1095,7 +1095,7 @@ pub fn restore_stack_backup_impl(
     Ok(restore)
 }
 
-// see NGG-426: the confirmed way out of a partly applied restore; it moves no
+// The confirmed way out of a partly applied restore; it moves no
 // ref and only discards a linked worktree's stale tree.
 pub fn refresh_stack_restore_checkouts_impl(
     services: &StackServices,
@@ -1349,7 +1349,7 @@ pub fn delete_stack_impl(
             reason: shared_errors::StackRejection::IncompleteOperationsBlockDelete { stack_id },
         });
     }
-    // see NGG-417: stack_operation rows are never FK'd to stack (they
+    // stack_operation rows are never FK'd to stack (they
     // survive deletion for audit/history), so git refs under this
     // stack's restore scopes need explicit, separate cleanup here.
     let operation_ids: BTreeSet<String> = block_on(store.list_stack_operation_ids_for_stack(

@@ -201,7 +201,7 @@ fn oauth_callback_cli(directory: &std::path::Path, url: &str) -> std::process::O
 async fn tracker_asset_command_retrieves_an_asset_omitted_from_inline_preview() {
     let issue: TrackerIssuePreview = serde_json::from_value(serde_json::json!({
         "connectionId": "tracker",
-        "issueId": "NGG-1",
+        "issueId": "PROJ-1",
         "summary": "Preview",
         "project": {
             "key": "NGG",
@@ -551,10 +551,10 @@ fn provider_connect_failure_redacts_the_environment_token() {
             "--web-origin",
             "https://github.com",
             "--token-env",
-            "GV_NGG_1538_SECRET",
+            "GV_TEST_CLIENT_SECRET",
             "--json",
         ])
-        .env("GV_NGG_1538_SECRET", secret)
+        .env("GV_TEST_CLIENT_SECRET", secret)
         .env("GITVANE_DATA_DIR", temp.path())
         .output()
         .unwrap();
@@ -581,12 +581,12 @@ fn oversized_provider_trusted_root_is_rejected_before_network_access() {
             "--web-origin",
             "https://github.com",
             "--token-env",
-            "GV_NGG_1538_SECRET",
+            "GV_TEST_CLIENT_SECRET",
             "--trusted-root-pem-file",
         ])
         .arg(&certificate)
         .arg("--json")
-        .env("GV_NGG_1538_SECRET", "redacted-secret")
+        .env("GV_TEST_CLIENT_SECRET", "redacted-secret")
         .env("GITVANE_DATA_DIR", temp.path())
         .output()
         .unwrap();

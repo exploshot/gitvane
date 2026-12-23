@@ -58,7 +58,7 @@ fn ready(
 }
 
 #[test]
-fn ngg_4159_a_transitive_second_version_is_not_located_at_the_direct_declaration() {
+fn a_transitive_second_version_is_not_located_at_the_direct_declaration() {
     let lock = LOCK.replace(
         "version = \"0.4.22\"\n",
         "version = \"0.4.22\"\ndependencies = [\"serde 0.9.0\"]\n",

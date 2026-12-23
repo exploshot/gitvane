@@ -307,7 +307,7 @@ pub trait RepositoryLeasePermit: Send {
     fn enter_publication(&self) -> LeaseResult<Self::Publication<'_>>;
 
     /// After revocation, cleanup only closes resources this permit already owns.
-    /// It must not open paths or mutate records. See NGG-474.
+    /// It must not open paths or mutate records.
     fn release(self) -> LeaseResult<()>;
 }
 

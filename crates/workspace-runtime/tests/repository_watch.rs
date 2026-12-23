@@ -179,7 +179,7 @@ fn one_window_cannot_unsubscribe_another_windows_watcher() {
     service.shutdown().unwrap();
 }
 
-// NGG-240 unit C1: two topbar tabs share one Tauri window ("main"), so the
+// PROJ-240 unit C1: two topbar tabs share one Tauri window ("main"), so the
 // owner key must be the tab id, not the window label, or a second tab evicts
 // the first tab's watcher.
 
@@ -225,7 +225,7 @@ fn remote_profile_emits_native_ref_invalidation_and_releases_ownership() {
     assert!(!service.attach_if_running(subscription.subscription, || Ok(true)).unwrap());
 }
 
-// NGG-302: first fast-forward publication creates ngg-rebase-recoveries/
+// First fast-forward publication creates ngg-rebase-recoveries/
 // ngg-rebase-sequencers directly under the watched gitdir; the remote
 // profile must treat that folder churn like objects/logs, not new topology.
 
@@ -324,7 +324,7 @@ fn init_producer_consumer(scratch: &Path) -> (std::path::PathBuf, std::path::Pat
     (producer, consumer)
 }
 
-// NGG-302: the first fast-forward pull mints refs/ngg/rebase ancestors under
+// The first fast-forward pull mints refs/ngg/rebase ancestors under
 // the common gitdir; the remote watcher must recover into that namespace.
 #[test]
 fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pull() {
@@ -566,7 +566,7 @@ fn local_watcher_stays_quiet_for_ignored_and_gate_log_writes() {
     service.shutdown().unwrap();
 }
 
-// GIT-74: a sustained write burst must not flush faster than the emit gap.
+// A sustained write burst must not flush faster than the emit gap.
 #[test]
 fn emit_gap_remaining_holds_back_a_second_flush_until_the_gap_has_passed() {
     use workspace_runtime::repository_watch::emit_gap_remaining;

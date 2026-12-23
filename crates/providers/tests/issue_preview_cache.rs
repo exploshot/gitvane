@@ -73,19 +73,19 @@ async fn expired_preview_renders_while_refresh_is_in_flight()
         let cache = cache.clone();
         let fetcher = fetcher.clone();
         let generation = generation.clone();
-        async move { cache.lookup(fetcher, "NGG-1", generation).await }
+        async move { cache.lookup(fetcher, "PROJ-1", generation).await }
     });
     fetcher.wait_started(1).await?;
     fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(1);
-    assert_eq!(initial.await??, found("stale", "NGG-1"));
+    assert_eq!(initial.await??, found("stale", "PROJ-1"));
     assert!(fetcher.calls.load(Ordering::SeqCst) > 0);
     clock.0.store(300, Ordering::SeqCst);
     let stale = tokio::time::timeout(
         Duration::from_millis(100),
-        cache.lookup(fetcher.clone(), "NGG-1", generation),
+        cache.lookup(fetcher.clone(), "PROJ-1", generation),
     )
     .await??;
-    assert_eq!(stale, found("stale", "NGG-1"));
+    assert_eq!(stale, found("stale", "PROJ-1"));
     fetcher.wait_started(1).await?;
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
     fetcher.release.as_ref().ok_or("missing release gate")?.add_permits(1);
@@ -100,8 +100,8 @@ async fn sign_in_refresh_evicts_expired_found_preview()
     let initial = Fetcher::new("sign-in-stale", false)?;
     let generation = cache.snapshot("sign-in-stale")?;
     assert_eq!(
-        cache.lookup(initial.clone(), "NGG-1", generation.clone()).await?,
-        found("sign-in-stale", "NGG-1")
+        cache.lookup(initial.clone(), "PROJ-1", generation.clone()).await?,
+        found("sign-in-stale", "PROJ-1")
     );
     assert_eq!(initial.calls.load(Ordering::SeqCst), 1);
     clock.0.store(PREVIEW_CACHE_TTL.as_secs(), Ordering::SeqCst);
@@ -109,13 +109,13 @@ async fn sign_in_refresh_evicts_expired_found_preview()
     Arc::get_mut(&mut unauthorized).ok_or("fetcher is shared")?.sign_in_required = true;
     let sign_in = TrackerIssueOutcome::SignInRequired {
         connection_id: "sign-in-stale".into(),
-        issue_id: "NGG-1".into(),
+        issue_id: "PROJ-1".into(),
     };
     assert_eq!(
         cache
             .lookup_revalidated_with_request(
                 unauthorized.clone(),
-                "NGG-1",
+                "PROJ-1",
                 generation.clone(),
                 None,
             )
@@ -123,7 +123,7 @@ async fn sign_in_refresh_evicts_expired_found_preview()
         sign_in
     );
     assert_eq!(unauthorized.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(cache.lookup(unauthorized.clone(), "NGG-1", generation).await?, sign_in);
+    assert_eq!(cache.lookup(unauthorized.clone(), "PROJ-1", generation).await?, sign_in);
     assert_eq!(unauthorized.calls.load(Ordering::SeqCst), 2);
     Ok(())
 }
@@ -196,12 +196,12 @@ async fn detail_waits_for_inflight_warm_then_coalesces_full_fetch()
     let cache = PreviewCache::default();
     let fetcher = Fetcher::new("warm-detail", true)?;
     let generation = cache.snapshot("warm-detail")?;
-    let requested = vec!["NGG-1".to_owned(), "NGG-2".to_owned()];
+    let requested = vec!["PROJ-1".to_owned(), "PROJ-2".to_owned()];
     let warm = cache.warm_outcomes(fetcher.clone(), &requested, generation.clone());
     tokio::pin!(warm);
     assert_pending(warm.as_mut()).await;
     fetcher.wait_started(1).await?;
-    let first_detail = cache.lookup_detail(fetcher.clone(), "NGG-1", generation.clone());
+    let first_detail = cache.lookup_detail(fetcher.clone(), "PROJ-1", generation.clone());
     tokio::pin!(first_detail);
     assert_pending(first_detail.as_mut()).await;
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
@@ -211,22 +211,22 @@ async fn detail_waits_for_inflight_warm_then_coalesces_full_fetch()
     assert_eq!(warmed.len(), requested.len());
     assert_pending(first_detail.as_mut()).await;
     fetcher.wait_started(1).await?;
-    let second_detail = cache.lookup_detail(fetcher.clone(), "NGG-1", generation.clone());
+    let second_detail = cache.lookup_detail(fetcher.clone(), "PROJ-1", generation.clone());
     tokio::pin!(second_detail);
     assert_pending(second_detail.as_mut()).await;
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), WARM_AND_DETAIL_FETCH_COUNT);
-    assert_eq!(cache.lookup(fetcher.clone(), "NGG-1", generation.clone()).await?, warmed[0]);
-    assert_eq!(cache.lookup_detail_fresh(&fetcher.connection, "NGG-1", &generation)?, None);
+    assert_eq!(cache.lookup(fetcher.clone(), "PROJ-1", generation.clone()).await?, warmed[0]);
+    assert_eq!(cache.lookup_detail_fresh(&fetcher.connection, "PROJ-1", &generation)?, None);
     fetcher.release.as_ref().ok_or("missing detail release")?.add_permits(1);
-    assert_eq!(first_detail.await?, found("warm-detail", "NGG-1"));
-    assert_eq!(second_detail.await?, found("warm-detail", "NGG-1"));
+    assert_eq!(first_detail.await?, found("warm-detail", "PROJ-1"));
+    assert_eq!(second_detail.await?, found("warm-detail", "PROJ-1"));
     assert_eq!(
-        cache.lookup_detail_fresh(&fetcher.connection, "NGG-1", &generation)?,
-        Some(found("warm-detail", "NGG-1"))
+        cache.lookup_detail_fresh(&fetcher.connection, "PROJ-1", &generation)?,
+        Some(found("warm-detail", "PROJ-1"))
     );
     assert_eq!(
-        cache.lookup(fetcher.clone(), "NGG-1", generation).await?,
-        found("warm-detail", "NGG-1")
+        cache.lookup(fetcher.clone(), "PROJ-1", generation).await?,
+        found("warm-detail", "PROJ-1")
     );
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), WARM_AND_DETAIL_FETCH_COUNT);
     Ok(())
@@ -292,7 +292,7 @@ async fn invalidation_fences_waiters_and_late_cache_writes()
         let cache = cache.clone();
         let old = old.clone();
         let generation = generation.clone();
-        async move { cache.lookup(old, "NGG-1", generation).await }
+        async move { cache.lookup(old, "PROJ-1", generation).await }
     });
     old.wait_started(1).await?;
     cache.invalidate_connection("one")?;
@@ -305,14 +305,14 @@ async fn invalidation_fences_waiters_and_late_cache_writes()
     ));
     let fresh = Fetcher::new("one", false)?;
     let next = cache.snapshot("one")?;
-    assert_eq!(cache.lookup(fresh.clone(), "NGG-1", next.clone()).await?, found("one", "NGG-1"));
+    assert_eq!(cache.lookup(fresh.clone(), "PROJ-1", next.clone()).await?, found("one", "PROJ-1"));
     old.release.as_ref().ok_or("missing release gate")?.add_permits(1);
     assert!(matches!(
-        cache.lookup(old.clone(), "NGG-2", generation).await?,
+        cache.lookup(old.clone(), "PROJ-2", generation).await?,
         TrackerIssueOutcome::Unavailable { .. }
     ));
     assert_eq!(old.calls.load(Ordering::SeqCst), 1);
-    cache.lookup(fresh.clone(), "NGG-1", next).await?;
+    cache.lookup(fresh.clone(), "PROJ-1", next).await?;
     assert_eq!(fresh.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }
@@ -331,15 +331,15 @@ async fn cache_keys_include_canonical_origin_and_do_not_cache_not_found()
             source: Default::default(),
         })?;
     let generation = cache.snapshot("one")?;
-    cache.lookup(first.clone(), "NGG-1", generation.clone()).await?;
-    cache.lookup(other_origin.clone(), "NGG-1", generation.clone()).await?;
+    cache.lookup(first.clone(), "PROJ-1", generation.clone()).await?;
+    cache.lookup(other_origin.clone(), "PROJ-1", generation.clone()).await?;
     assert_eq!(first.calls.load(Ordering::SeqCst), 1);
     assert_eq!(other_origin.calls.load(Ordering::SeqCst), 1);
     let mut missing = Fetcher::new("one", false)?;
     Arc::get_mut(&mut missing).ok_or("fetcher is shared")?.missing = true;
     for _ in 0..2 {
         assert!(matches!(
-            cache.lookup(missing.clone(), "NGG-404", generation.clone()).await?,
+            cache.lookup(missing.clone(), "PROJ-404", generation.clone()).await?,
             TrackerIssueOutcome::NotFound { .. }
         ));
     }

@@ -1,8 +1,8 @@
 use crate::sql_support::{open_store, scratch};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
 
-const FIRST_KEY: &str = "NGG-1";
-const SECOND_KEY: &str = "NGG-2";
+const FIRST_KEY: &str = "PROJ-1";
+const SECOND_KEY: &str = "PROJ-2";
 const EXPECTED_AFTER_UNLINK: usize = 1;
 
 fn scope(number: u64) -> PullRequestIssueScope {

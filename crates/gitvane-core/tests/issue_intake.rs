@@ -1,6 +1,6 @@
 use gitvane_core::issue_intake::{WORK_BRANCH_PREFIX, work_branch_name};
 
-const ISSUE_ID: &str = "NGG-7";
+const ISSUE_ID: &str = "PROJ-7";
 const FALLBACK_SLUG: &str = "work";
 const ADVERSARIAL_TITLES: [&str; 8] =
     ["../x", "a..b", "~^:", "a b\\c", "refs/heads/x", "\u{e9}\u{4e2d}\u{6587}", "", "   "];
@@ -35,7 +35,8 @@ fn adversarial_titles_yield_only_safe_branch_names() {
 
 #[test]
 fn issue_ids_that_are_not_tracker_keys_are_refused() {
-    let refused = ["ngg-7", "NGG-0", "NGG-07", "7", "NGG-", "-7", "NGG-7x", "../x-1", "N GG-7", ""];
+    let refused =
+        ["proj-7", "PROJ-0", "PROJ-07", "7", "NGG-", "-7", "PROJ-7x", "../x-1", "N GG-7", ""];
     let refusals = refused.iter().filter(|id| work_branch_name(id, "x").is_err()).count();
     assert_eq!(refusals, refused.len());
 }

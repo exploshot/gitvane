@@ -3,16 +3,14 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, ScrollHandle, SharedString, Window, div, px,
-    rgb,
+    AnyElement, App, Div, ElementId, Hsla, ScrollHandle, SharedString, Window, div, px, rgb,
 };
 
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
-    muted_text, press, press_if, scrolled_rows, section_title, tab_reachable, text_action,
-    virtual_list,
+    muted_text, press, press_if, scrolled_rows, section_title, tab_reachable, virtual_list,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -87,19 +85,6 @@ pub fn label_actions_row(
         .justify_between()
         .child(section_title(label))
         .child(layout::inline(layout::LOOSE).children(actions))
-}
-
-pub fn cycle_row(
-    selector: &'static str,
-    label: &'static str,
-    value: &'static str,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [text_action(selector, value, press(on_click)).into_any_element()],
-    )
 }
 
 #[derive(Clone, Copy)]

@@ -30,7 +30,8 @@ impl std::fmt::Debug for KeyText {
 pub enum ModelFormAction {
     OpenAdd,
     Edit(ModelField, String),
-    CycleLane,
+    SetLaneMenu(bool),
+    PickLane(ModelLane),
     FewerRuns,
     MoreRuns,
     Submit,
@@ -74,6 +75,16 @@ impl ModelLane {
             Self::Compatible => copy::MODEL_ENDPOINT_HELP,
             Self::OpenAi => copy::MODEL_OPENAI_KEY_HELP,
         }
+    }
+
+    const CORE: [Self; 3] = [Self::Claude, Self::OpenRouter, Self::Compatible];
+
+    pub fn choices(openai_keys: bool) -> Vec<Self> {
+        let mut choices = Self::CORE.to_vec();
+        if openai_keys {
+            choices.push(Self::OpenAi);
+        }
+        choices
     }
 }
 
@@ -165,6 +176,7 @@ fn limit_help(limit: RunSpendingLimit) -> &'static str {
 pub struct ModelForm {
     mode: Mode,
     lane: ModelLane,
+    lane_menu: bool,
     openai_keys: bool,
     label: String,
     url: String,
@@ -180,6 +192,7 @@ impl Default for ModelForm {
         Self {
             mode: Mode::Closed,
             lane: ModelLane::default(),
+            lane_menu: false,
             openai_keys: false,
             label: String::new(),
             url: String::new(),
@@ -259,6 +272,18 @@ impl ModelForm {
         self.lane
     }
 
+    pub fn lane_menu(&self) -> bool {
+        self.lane_menu
+    }
+
+    pub fn set_lane_menu(&mut self, open: bool) {
+        self.lane_menu = open;
+    }
+
+    pub fn openai_keys(&self) -> bool {
+        self.openai_keys
+    }
+
     pub fn help(&self) -> Option<&'static str> {
         match self.mode {
             Mode::Add => Some(self.lane.help()),
@@ -272,13 +297,12 @@ impl ModelForm {
         self.cap
     }
 
-    pub fn cycle_lane(&mut self) {
-        self.lane = match self.lane {
-            ModelLane::Claude => ModelLane::OpenRouter,
-            ModelLane::OpenRouter => ModelLane::Compatible,
-            ModelLane::Compatible if self.openai_keys => ModelLane::OpenAi,
-            ModelLane::Compatible | ModelLane::OpenAi => ModelLane::Claude,
-        };
+    pub fn pick_lane(&mut self, lane: ModelLane) {
+        self.lane_menu = false;
+        if lane == self.lane {
+            return;
+        }
+        self.lane = lane;
         self.key = KeyText::default();
         self.model = match self.lane {
             ModelLane::OpenRouter => OPENROUTER_DEFAULT_MODEL.to_owned(),

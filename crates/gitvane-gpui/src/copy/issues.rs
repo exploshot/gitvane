@@ -355,3 +355,18 @@ pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
 pub const MEDIA_CLOSE: &str = "Close · Esc";
 
 pub const ISSUE_NO_REPORTER: &str = "–";
+
+pub fn issue_back_to(key: &str) -> String {
+    format!("Back to {key}")
+}
+pub fn issue_subtasks_progress(resolved: u32, total: u32) -> String {
+    format!("{resolved} of {total} done")
+}
+pub const ISSUE_COMMENTS_OLDEST: &str = "Oldest first";
+pub const ISSUE_COMMENTS_NEWEST: &str = "Newest first";
+pub const ISSUE_COMMENT_SHOW_WHOLE: &str = "Show whole comment";
+pub const ISSUE_COMMENT_SHOW_LESS: &str = "Show less";
+pub const ISSUE_LINKED_RESOLVED: &str = "resolved";
+pub fn issue_linked_folded(count: usize, state: &str) -> String {
+    format!("{count} {state}")
+}

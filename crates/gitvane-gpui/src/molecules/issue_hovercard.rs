@@ -1,11 +1,13 @@
 use crate::molecules::content_layout as layout;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, avatar, badge, muted_text, section_title, skeleton_line, status_dot,
+    ActionHandler, BadgeTone, ClickHandler, action_click, avatar, badge, muted_text, press,
+    pressable, section_title, skeleton_line, status_dot, text_action,
 };
 use crate::copy::{self, TRIAGE_PARTIAL, TRIAGE_SUBTASKS};
 use crate::element_ids::{
@@ -13,12 +15,17 @@ use crate::element_ids::{
     ISSUE_RICH_CONTENT_SELECTOR, issue_source_row_id,
 };
 use crate::model::{
-    CardTarget, CardValue, CardView, initials, times::absolute_label, triage::story_points,
+    CardTarget, CardValue, CardView, CommentOrder, IssuesAction, initials, triage::story_points,
 };
-use crate::molecules::{hovercard_frame, hovercard_header, menu_row, state_pill};
+use crate::molecules::{
+    CommentCard, CommentFold, CommentTime, comment_card, hovercard_frame, hovercard_header,
+    menu_row,
+};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
-use shared_types::TrackerIssuePreview;
+use shared_types::{TrackerIssuePreview, TrackerLinkedIssue};
+
+pub type LinkedIssueOpen = Rc<dyn Fn(&str, &mut App)>;
 
 fn value_row(value: &CardValue) -> Div {
     let palette = theme::palette();
@@ -125,14 +132,209 @@ pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
     )
 }
 
-pub fn issue_detail_content(
+fn property(label: &'static str, value: impl Into<SharedString>) -> Div {
+    let value: SharedString = value.into();
+    let selector = format!("{label}:{value}");
+    h_flex()
+        .debug_selector(move || selector.clone())
+        .items_start()
+        .gap_2()
+        .child(muted_text(label).w(gpui::relative(theme::ISSUE_PROPERTY_LABEL_FRACTION)))
+        .child(div().min_w_0().flex_1().child(value))
+}
+
+fn progress_bar(resolved: u32, total: u32) -> Div {
+    let ratio = if total == 0 { 0.0 } else { resolved as f32 / total as f32 };
+    let palette = theme::palette();
+    div()
+        .w_full()
+        .h(px(theme::DETAIL_PROGRESS_BAR_PX))
+        .rounded_full()
+        .bg(rgb(palette.border))
+        .child(div().h_full().rounded_full().bg(rgb(palette.success)).w(gpui::relative(ratio)))
+}
+
+fn is_subtask_relation(link_type: &str) -> bool {
+    let lower = link_type.to_ascii_lowercase();
+    lower.contains("subtask") || lower.contains("sub-task") || lower.contains("parent for")
+}
+
+fn linked_issue_row(
+    id: impl Into<gpui::ElementId>,
+    link: &TrackerLinkedIssue,
+    on_issue: Option<&LinkedIssueOpen>,
+) -> AnyElement {
+    let label = copy::issue_linked_line(&link.link_type, &link.issue_id, &link.summary);
+    let row = layout::inline(layout::COMPACT)
+        .min_w_0()
+        .child(layout::flexible().truncate().child(label))
+        .children(
+            link.state
+                .as_ref()
+                .map(|state| badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)),
+        );
+    match on_issue {
+        Some(on_issue) => {
+            let key = link.issue_id.clone();
+            let on_issue = Rc::clone(on_issue);
+            pressable(row, id, press(move |_, _, cx| on_issue(&key, cx))).into_any_element()
+        }
+        None => row.into_any_element(),
+    }
+}
+
+fn subtasks_section(
     issue: &TrackerIssuePreview,
-    mut markdown: impl FnMut(SharedString, SharedString) -> gpui::AnyElement,
-    attachments: Option<Div>,
-    pull_requests: Option<Div>,
-    development: Div,
+    on_issue: Option<&LinkedIssueOpen>,
+    show_all: bool,
+    on_action: &ActionHandler<IssuesAction>,
+) -> Option<Div> {
+    let progress = issue.subtask_progress.as_ref().filter(|count| count.total > 0)?;
+    let rows: Vec<&TrackerLinkedIssue> =
+        issue.linked_issues.iter().filter(|link| is_subtask_relation(&link.link_type)).collect();
+    let visible =
+        if show_all { rows.len() } else { rows.len().min(theme::DETAIL_SUBTASKS_VISIBLE_ROWS) };
+    let mut block = layout::column(layout::COMPACT)
+        .debug_selector(|| TRIAGE_SUBTASKS.to_owned())
+        .child(section_title(TRIAGE_SUBTASKS))
+        .child(muted_text(copy::issue_subtasks_progress(progress.resolved, progress.total)))
+        .child(progress_bar(progress.resolved, progress.total));
+    for (index, link) in rows.iter().take(visible).enumerate() {
+        block = block.child(linked_issue_row(("subtask-row", index), link, on_issue));
+    }
+    if rows.len() > visible {
+        block = block.child(text_action(
+            "subtasks-show-all",
+            copy::show_all(rows.len()),
+            press(action_click(on_action, IssuesAction::ToggleSubtasksAll)),
+        ));
+    }
+    Some(block)
+}
+
+fn linked_issues_section(
+    issue: &TrackerIssuePreview,
+    on_issue: Option<&LinkedIssueOpen>,
+    resolved_expanded: bool,
+    on_action: &ActionHandler<IssuesAction>,
+) -> Option<Div> {
+    let others: Vec<&TrackerLinkedIssue> =
+        issue.linked_issues.iter().filter(|link| !is_subtask_relation(&link.link_type)).collect();
+    if others.is_empty() {
+        return None;
+    }
+    let (active, resolved): (Vec<_>, Vec<_>) =
+        others.into_iter().partition(|link| link.resolved_at_millis.is_none());
+    let mut block = layout::column(layout::COMPACT);
+    for (index, link) in active.iter().enumerate() {
+        block = block.child(linked_issue_row(("linked-row", index), link, on_issue));
+    }
+    if !resolved.is_empty() {
+        if resolved_expanded {
+            for (index, link) in resolved.iter().enumerate() {
+                block =
+                    block.child(linked_issue_row(("linked-resolved-row", index), link, on_issue));
+            }
+        }
+        let label = if resolved_expanded {
+            copy::SHOW_FEWER.to_owned()
+        } else {
+            copy::issue_linked_folded(resolved.len(), copy::ISSUE_LINKED_RESOLVED)
+        };
+        block = block.child(text_action(
+            "linked-resolved-toggle",
+            label,
+            press(action_click(on_action, IssuesAction::ToggleLinkedResolved)),
+        ));
+    }
+    Some(block)
+}
+
+fn comments_section(
+    issue: &TrackerIssuePreview,
+    now: i64,
+    order: CommentOrder,
+    expanded: &BTreeSet<usize>,
+    markdown: &mut impl FnMut(SharedString, SharedString) -> AnyElement,
+    on_action: &ActionHandler<IssuesAction>,
+) -> Option<Div> {
+    let comments = issue
+        .details
+        .as_ref()
+        .and_then(|details| details.comments.as_ref())
+        .filter(|comments| !comments.is_empty())?;
+    let mut ordered: Vec<(usize, &shared_types::IssueComment)> =
+        comments.iter().enumerate().collect();
+    if order == CommentOrder::Newest {
+        ordered.reverse();
+    }
+    let mut block = layout::column(layout::LOOSE).child(text_action(
+        "comment-order",
+        order.label(),
+        press(action_click(on_action, IssuesAction::ToggleCommentOrder)),
+    ));
+    for (index, comment) in ordered {
+        let long = comment.body.chars().count() > theme::COMMENT_LONG_CHARS_THRESHOLD;
+        let folded = long && !expanded.contains(&index);
+        let author = comment.author.as_deref().map_or(copy::ISSUE_UNASSIGNED, |name| name);
+        let body = markdown(format!("detail-comment-{index}").into(), comment.body.clone().into());
+        block = block.child(comment_card(CommentCard {
+            id: ("issue-comment", index).into(),
+            author: SharedString::from(author.to_owned()),
+            time: Some(CommentTime::Millis { created_at_millis: comment.created_at_millis, now }),
+            body,
+            fold: Some(CommentFold {
+                long,
+                folded,
+                on_toggle: Box::new(action_click(on_action, IssuesAction::ToggleComment(index))),
+            }),
+        }));
+    }
+    Some(block)
+}
+
+pub struct IssueDetailSections {
+    pub read: Div,
+    pub side: Div,
+}
+
+impl IssueDetailSections {
+    pub fn stacked(self) -> Div {
+        layout::column(layout::NORMAL).child(self.read).child(self.side)
+    }
+}
+
+pub struct IssueDetailProps<'a> {
+    pub issue: &'a TrackerIssuePreview,
+    pub now: i64,
+    pub attachments: Option<Div>,
+    pub pull_requests: Option<Div>,
+    pub development: Div,
+    pub on_issue: Option<&'a LinkedIssueOpen>,
+    pub comment_order: CommentOrder,
+    pub comment_expanded: &'a BTreeSet<usize>,
+    pub subtasks_show_all: bool,
+    pub linked_resolved_expanded: bool,
+}
+
+pub fn issue_detail_content(
+    props: IssueDetailProps,
+    mut markdown: impl FnMut(SharedString, SharedString) -> AnyElement,
     mut section: impl FnMut(&'static str, Div) -> Div,
-) -> Div {
+    on_action: &ActionHandler<IssuesAction>,
+) -> IssueDetailSections {
+    let IssueDetailProps {
+        issue,
+        now,
+        attachments,
+        pull_requests,
+        development,
+        on_issue,
+        comment_order,
+        comment_expanded,
+        subtasks_show_all,
+        linked_resolved_expanded,
+    } = props;
     let details = issue.details.as_ref();
     let jira = details.and_then(|details| details.jira.as_ref());
     let people =
@@ -163,115 +365,49 @@ pub fn issue_detail_content(
     let description = details
         .and_then(|details| details.description.as_ref())
         .or(issue.description_excerpt.as_ref());
-    let comments = details
-        .and_then(|details| details.comments.as_ref())
-        .filter(|comments| !comments.is_empty());
-    let sections = [
-        (
-            copy::TRIAGE_DESCRIPTION,
-            description.map(|text| {
-                div().child(markdown("triage-description".into(), text.clone().into()))
-            }),
-        ),
-        (copy::TRIAGE_FILES, attachments),
-        (
-            copy::TRIAGE_SUBTASKS,
-            issue.subtask_progress.as_ref().filter(|count| count.total > 0).map(|count| {
-                property(copy::TRIAGE_SUBTASKS, format!("{} / {}", count.resolved, count.total))
-            }),
-        ),
-        (
-            copy::TRIAGE_LINKS,
-            (!issue.linked_issues.is_empty()).then(|| {
-                layout::column(layout::COMPACT).children(
-                    issue.linked_issues.iter().map(|link| value_row(&CardValue::from(link))),
-                )
-            }),
-        ),
-        (copy::ISSUE_LINKED_PULL_REQUESTS, pull_requests),
-        (
-            copy::ISSUE_LINKED_PULL_REQUESTS,
-            details.and_then(|details| details.linked_pull_requests.as_ref()).map(|links| {
-                layout::column(layout::COMPACT).children(
-                    links.iter().map(|link| muted_text(format!("{} {}", link.id, link.title))),
-                )
-            }),
-        ),
-        (
-            copy::TRIAGE_PARTIAL,
-            details.filter(|details| details.partial).map(|_| muted_text(copy::TRIAGE_PARTIAL)),
-        ),
-        (
-            copy::TRIAGE_COMMENTS,
-            comments.map(|comments| {
-                layout::column(layout::LOOSE).children(comments.iter().enumerate().map(
-                    |(i, comment)| {
-                        layout::column(layout::COMPACT)
-                            .child(
-                                layout::wrap(layout::NORMAL)
-                                    .items_center()
-                                    .children(comment.author.clone().map(section_title))
-                                    .children(
-                                        absolute_label(comment.created_at_millis).map(muted_text),
-                                    ),
-                            )
-                            .child(markdown(
-                                format!("triage-comment-{i}").into(),
-                                comment.body.clone().into(),
-                            ))
-                    },
-                ))
-            }),
-        ),
-        (copy::TRIAGE_DETAILS, Some(fields)),
-        (
-            copy::TRIAGE_MORE,
-            jira.filter(|data| !data.more_fields.is_empty()).map(|data| {
+    let merged_pull_requests =
+        match (pull_requests, details.and_then(|details| details.linked_pull_requests.as_ref())) {
+            (None, None) => None,
+            (prs, relations) => Some(layout::column(layout::COMPACT).children(prs).children(
+                relations.into_iter().flatten().map(|link| {
+                    muted_text(format!("{} {}", link.id, link.title)).into_any_element()
+                }),
+            )),
+        };
+    let read = layout::column(layout::NORMAL)
+        .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
+        .children(description.map(|text| {
+            section(
+                copy::TRIAGE_DESCRIPTION,
+                div().child(markdown("detail-description".into(), text.clone().into())),
+            )
+        }))
+        .children(attachments.map(|body| section(copy::TRIAGE_FILES, body)))
+        .children(
+            comments_section(issue, now, comment_order, comment_expanded, &mut markdown, on_action)
+                .map(|body| section(copy::TRIAGE_COMMENTS, body)),
+        )
+        .children(details.filter(|details| details.partial).map(|_| {
+            muted_text(copy::TRIAGE_PARTIAL).debug_selector(|| TRIAGE_PARTIAL.to_owned())
+        }));
+    let side = layout::column(layout::NORMAL)
+        .child(section(copy::TRIAGE_DETAILS, fields))
+        .children(subtasks_section(issue, on_issue, subtasks_show_all, on_action))
+        .children(
+            linked_issues_section(issue, on_issue, linked_resolved_expanded, on_action)
+                .map(|body| section(copy::ISSUE_LINKED_ISSUES, body)),
+        )
+        .children(merged_pull_requests.map(|body| section(copy::ISSUE_LINKED_PULL_REQUESTS, body)))
+        .children(jira.filter(|data| !data.more_fields.is_empty()).map(|data| {
+            section(
+                copy::TRIAGE_MORE,
                 layout::column(layout::NORMAL).children(
                     data.more_fields.iter().map(|(kind, value)| {
                         property(copy::jira_field_label(*kind), value.clone())
                     }),
-                )
-            }),
-        ),
-        (copy::JIRA_DEVELOPMENT, Some(development)),
-    ];
-    let header = layout::column(layout::NORMAL)
-        .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
-        .px_3()
-        .py_2()
-        .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(issue.summary.clone()))
-        .child(
-            layout::wrap(layout::NORMAL)
-                .items_center()
-                .child(state_pill(issue))
-                .child(muted_text(crate::model::triage::field(&issue.issue_type).to_owned()))
-                .children(
-                    [
-                        (copy::TRIAGE_CREATED, issue.created_at_millis),
-                        (copy::TRIAGE_UPDATED, issue.updated_at_millis),
-                    ]
-                    .into_iter()
-                    .filter_map(|(label, stamp)| {
-                        Some(muted_text(format!("{label} {}", absolute_label(stamp?)?)))
-                    }),
                 ),
-        );
-    sections.into_iter().fold(header, |pane, (key, body)| {
-        pane.children(body.map(|body| match key {
-            TRIAGE_SUBTASKS | TRIAGE_PARTIAL => body.debug_selector(move || key.to_owned()),
-            _ => section(key, body),
+            )
         }))
-    })
-}
-
-fn property(label: &'static str, value: impl Into<SharedString>) -> Div {
-    let value: SharedString = value.into();
-    let selector = format!("{label}:{value}");
-    h_flex()
-        .debug_selector(move || selector.clone())
-        .items_start()
-        .gap_2()
-        .child(muted_text(label).w(gpui::relative(theme::ISSUE_PROPERTY_LABEL_FRACTION)))
-        .child(div().min_w_0().flex_1().child(value))
+        .child(section(copy::JIRA_DEVELOPMENT, development));
+    IssueDetailSections { read, side }
 }

@@ -6,6 +6,31 @@ use gpui::SharedString;
 use super::{Emphasis, PullRequestRowView};
 
 const PULL_REQUEST_ISSUE_KEY_LIMIT: usize = 5;
+pub const GITVANE_ISSUE_LINK_SCHEME: &str = "gitvane-issue:";
+
+pub fn linkify_issue_references(text: &str, binding: ReferenceBinding) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for range in issue_ranges(text, binding) {
+        if range.start < cursor {
+            continue;
+        }
+        let Some(before) = text.get(cursor..range.start) else { break };
+        let Some(matched) = text.get(range.clone()) else { break };
+        result.push_str(before);
+        result.push('[');
+        result.push_str(matched);
+        result.push_str("](");
+        result.push_str(GITVANE_ISSUE_LINK_SCHEME);
+        result.push_str(matched);
+        result.push(')');
+        cursor = range.end;
+    }
+    if let Some(rest) = text.get(cursor..) {
+        result.push_str(rest);
+    }
+    result
+}
 
 pub fn issue_ranges<'a>(
     text: &'a str,

@@ -16,21 +16,23 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID,
-    ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
-    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, issues_scope_id,
-    issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
+    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID,
+    ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR,
+    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR,
+    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
+    JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id,
+    issue_row_id, issues_scope_id, issues_sort_id, issues_source_id, issues_state_id,
+    jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
-    IssueView, IssuesAction, IssuesBody,
+    IssueView, IssuesAction, IssuesBody, times::absolute_label,
 };
 use crate::molecules::{
     IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row, card_sections,
     centred_empty_state, choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings,
     issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame, plain_comment_body,
+    state_pill,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
@@ -66,6 +68,7 @@ pub struct IssueDetail<'a> {
     pub rich: Option<Div>,
     pub menu_open: bool,
     pub expanded: bool,
+    pub back_to: Option<SharedString>,
 }
 
 pub struct IssuesPanel<'a> {
@@ -243,6 +246,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
         rich,
         menu_open,
         expanded,
+        back_to,
     } = detail;
     let palette = theme::palette();
     let card = CardView::tracker(view, issue);
@@ -256,12 +260,21 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
         .pl_2()
         .border_l_1()
         .border_color(rgb(palette.border))
+        .children(back_to.map(|key| {
+            text_action(
+                ISSUE_DETAIL_BACK_ID,
+                copy::issue_back_to(&key),
+                press(action_click(on_action, IssuesAction::GoBack)),
+            )
+        }))
         .child(
             h_flex()
                 .items_start()
                 .justify_between()
+                .gap_2()
                 .child(
-                    v_flex()
+                    layout::wrap(layout::NORMAL)
+                        .items_center()
                         .min_w_0()
                         .child(
                             div()
@@ -269,7 +282,46 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                                 .text_color(rgb(palette.accent))
                                 .child(SharedString::from(view.id.clone())),
                         )
-                        .child(section_title(view.summary.clone())),
+                        .child(section_title(view.summary.clone()))
+                        .child(state_pill(issue))
+                        .child(button(
+                            ButtonKind::Primary,
+                            ISSUE_DETAIL_START_ID,
+                            copy::ISSUE_START_WORK,
+                            press(action_click(on_action, IssuesAction::StartWork(index))),
+                        ))
+                        .children((!expanded).then(|| {
+                            secondary_button(
+                                ISSUE_DETAIL_OPEN_ID,
+                                copy::ISSUE_OPEN,
+                                action_click(on_action, IssuesAction::OpenIssue(index)),
+                            )
+                        }))
+                        .child(overflow_menu(
+                            OverflowMenu {
+                                trigger_id: ISSUE_DETAIL_OVERFLOW_ID,
+                                tooltip: copy::ISSUE_MORE_ACTIONS,
+                                items: vec![OverflowItem {
+                                    id: ISSUE_DETAIL_BROWSER_ID.into(),
+                                    label: copy::REPO_PR_OPEN_BROWSER.into(),
+                                    selected: None,
+                                    on_click: Box::new(action_click(
+                                        on_action,
+                                        IssuesAction::OpenInBrowser(index),
+                                    )),
+                                }],
+                                open: menu_open,
+                                focus: None,
+                            },
+                            Box::new(action_click(
+                                on_action,
+                                IssuesAction::SetDetailMenu(!menu_open),
+                            )),
+                            {
+                                let on_action = Rc::clone(on_action);
+                                move |_, _, cx| on_action(IssuesAction::SetDetailMenu(false), cx)
+                            },
+                        )),
                 )
                 .child(icon_button(
                     ISSUE_DETAIL_CLOSE_ID,
@@ -280,42 +332,19 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                 )),
         )
         .child(
-            layout::row(layout::NORMAL)
-                .children((!expanded).then(|| {
-                    secondary_button(
-                        ISSUE_DETAIL_OPEN_ID,
-                        copy::ISSUE_OPEN,
-                        action_click(on_action, IssuesAction::OpenIssue(index)),
-                    )
-                }))
-                .children(overflow_menu(
-                    OverflowMenu {
-                        trigger_id: ISSUE_DETAIL_OVERFLOW_ID,
-                        tooltip: copy::ISSUE_MORE_ACTIONS,
-                        items: vec![OverflowItem {
-                            id: ISSUE_DETAIL_BROWSER_ID.into(),
-                            label: copy::REPO_PR_OPEN_BROWSER.into(),
-                            selected: None,
-                            on_click: Box::new(action_click(
-                                on_action,
-                                IssuesAction::OpenInBrowser(index),
-                            )),
-                        }],
-                        open: menu_open,
-                        focus: None,
-                    },
-                    Box::new(action_click(on_action, IssuesAction::SetDetailMenu(!menu_open))),
-                    {
-                        let on_action = Rc::clone(on_action);
-                        move |_, _, cx| on_action(IssuesAction::SetDetailMenu(false), cx)
-                    },
-                ))
-                .child(button(
-                    ButtonKind::Primary,
-                    ISSUE_DETAIL_START_ID,
-                    copy::ISSUE_START_WORK,
-                    press(action_click(on_action, IssuesAction::StartWork(index))),
-                )),
+            layout::wrap(layout::COMPACT)
+                .items_center()
+                .child(muted_text(crate::model::triage::field(&issue.issue_type).to_owned()))
+                .children(
+                    [
+                        (copy::TRIAGE_CREATED, issue.created_at_millis),
+                        (copy::TRIAGE_UPDATED, issue.updated_at_millis),
+                    ]
+                    .into_iter()
+                    .filter_map(|(label, stamp)| {
+                        Some(muted_text(format!("{label} {}", absolute_label(stamp?)?)))
+                    }),
+                ),
         )
         .children(
             view.description

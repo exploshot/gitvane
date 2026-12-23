@@ -30,6 +30,7 @@ mod dependency_policy_row;
 mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
+mod detail_columns;
 mod device_code_panel;
 mod diagram_block;
 mod diagram_source_block;
@@ -155,7 +156,9 @@ pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,
 };
 pub use context_gap::{GapAction, context_gap};
-pub use conversation_comment_row::conversation_comment_row;
+pub use conversation_comment_row::{
+    CommentCard, CommentFold, CommentTime, comment_card, conversation_comment_row,
+};
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };
@@ -171,6 +174,7 @@ pub use dependency_row::{
 };
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
+pub use detail_columns::detail_columns;
 pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
 pub use diagram_block::diagram_block;
 pub use diagram_source_block::diagram_source_block;
@@ -210,8 +214,8 @@ pub use insight_charts::{
 pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{
-    SourcePick, SourcePicker, card_sections, issue_detail_content, issue_hovercard,
-    issue_hovercard_loading,
+    IssueDetailProps, IssueDetailSections, LinkedIssueOpen, SourcePick, SourcePicker,
+    card_sections, issue_detail_content, issue_hovercard, issue_hovercard_loading,
 };
 pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,

@@ -113,30 +113,23 @@ impl RepositoryView {
             }
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
             IssuesAction::OpenIssue(index) | IssuesAction::SelectIssue(index) => {
-                self.issue_selection_settle = None;
-                self.issue_card.dismiss();
-                self.issues.clear_request();
-                if let Some(target) = self.issues.target(index)
-                    && self.issues.tracker_connection(&target.connection_id).is_some_and(
-                        |connection| connection.source == shared_types::TrackerSource::Jira,
-                    )
-                {
-                    self.load_issue_links(target.connection_id, false, cx);
-                }
-                if let Some((generation, target)) = self.issues.select(index) {
-                    self.load_issue_description(generation, target, cx);
-                }
-                if matches!(action, IssuesAction::OpenIssue(_))
-                    && let Some((generation, target)) = self.issues.expand_detail()
-                {
-                    self.load_issue_description(generation, target, cx);
-                }
-                self.load_provider_issue_detail(index, cx);
+                self.select_issue_core(
+                    index,
+                    false,
+                    matches!(action, IssuesAction::OpenIssue(_)),
+                    cx,
+                );
             }
+            IssuesAction::NavigateLinked(index) => self.select_issue_core(index, true, true, cx),
+            IssuesAction::GoBack => self.go_back_in_detail(cx),
             IssuesAction::CloseDetail => {
                 self.issues.clear_request();
                 self.issues.deselect();
             }
+            IssuesAction::ToggleCommentOrder => self.issues.toggle_comment_order(),
+            IssuesAction::ToggleComment(index) => self.issues.toggle_comment(index),
+            IssuesAction::ToggleSubtasksAll => self.issues.toggle_subtasks_all(),
+            IssuesAction::ToggleLinkedResolved => self.issues.toggle_linked_resolved(),
             IssuesAction::LoadTransitions => self.load_transitions(cx),
             IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
             IssuesAction::ApplyTransition => self.apply_transition(cx),
@@ -546,6 +539,60 @@ impl RepositoryView {
         }
     }
 
+    fn select_issue_core(
+        &mut self,
+        index: usize,
+        keep_trail: bool,
+        force_expand: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.issue_selection_settle = None;
+        self.issue_card.dismiss();
+        self.issues.clear_request();
+        if let Some(target) = self.issues.target(index)
+            && self
+                .issues
+                .tracker_connection(&target.connection_id)
+                .is_some_and(|connection| connection.source == shared_types::TrackerSource::Jira)
+        {
+            self.load_issue_links(target.connection_id, false, cx);
+        }
+        let selected =
+            if keep_trail { self.issues.navigate_to(index) } else { self.issues.select(index) };
+        if let Some((generation, target)) = selected {
+            self.load_issue_description(generation, target, cx);
+        }
+        if force_expand && let Some((generation, target)) = self.issues.expand_detail() {
+            self.load_issue_description(generation, target, cx);
+        }
+        self.load_provider_issue_detail(index, cx);
+    }
+
+    pub(super) fn open_linked_issue(
+        &mut self,
+        key: &str,
+        connection: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.issues.push_trail(self.issue_detail_scroll.offset());
+        self.dismiss_issue_cards();
+        self.issues.request(key);
+        match self.issues.reference_index(key, connection) {
+            Some(index) => self.issues_action(IssuesAction::NavigateLinked(index), cx),
+            None => self.read_issue_reference(key.to_owned(), connection.map(str::to_owned), cx),
+        }
+    }
+
+    pub(super) fn go_back_in_detail(&mut self, cx: &mut Context<Self>) {
+        let Some((target, offset)) = self.issues.pop_trail() else { return };
+        if let Some(index) =
+            self.issues.reference_index(&target.issue_id, Some(&target.connection_id))
+        {
+            self.issues_action(IssuesAction::NavigateLinked(index), cx);
+            self.issue_detail_scroll.set_offset(offset);
+        }
+    }
+
     pub fn open_tracker_reference(
         &mut self,
         issue: shared_types::TrackerIssuePreview,
@@ -877,10 +924,15 @@ impl RepositoryView {
                 menu_open: self.issues.detail_menu_open(),
                 expanded: self.issues.detail_expanded(),
                 rich: if self.issues.detail_expanded() {
-                    Some(self.triage_detail(self.issues.detail_issue(issue), cx))
+                    let sections = self.triage_detail(self.issues.detail_issue(issue), cx);
+                    Some(crate::molecules::detail_columns(&self.issue_detail_scroll, sections))
                 } else {
-                    view.jira.then(|| self.triage_detail(issue, cx))
+                    view.jira.then(|| self.triage_detail(issue, cx).stacked())
                 },
+                back_to: self
+                    .issues
+                    .trail_head()
+                    .map(|target| gpui::SharedString::from(target.issue_id.clone())),
                 jira,
             }),
         };
@@ -1036,7 +1088,7 @@ impl RepositoryView {
         }
     }
 
-    fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
+    pub(super) fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
         Self::bind(&cx.entity(), Self::issues_action)
     }
 }

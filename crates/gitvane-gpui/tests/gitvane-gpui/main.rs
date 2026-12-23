@@ -62,6 +62,8 @@ mod idle_support;
 mod index_ready;
 #[path = "../index_wake.rs"]
 mod index_wake;
+#[path = "../issue_detail_navigation.rs"]
+mod issue_detail_navigation;
 #[path = "../issue_intake.rs"]
 mod issue_intake;
 #[path = "../issue_text.rs"]

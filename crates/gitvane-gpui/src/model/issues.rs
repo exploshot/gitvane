@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem::{Discriminant, discriminant};
 use std::path::PathBuf;
 
+use gpui::{Pixels, Point};
+
 use gitvane_core::issue_intake::{
     IssueCursor, IssueListing, IssueScope, IssueSource, PROVIDER_ISSUE_PREFIX, SourceFailure,
     SourceFailureReason, WORK_BRANCH_PREFIX, key_prefix, work_branch_name,
@@ -155,6 +157,8 @@ pub enum IssuesAction {
     PrepareFlow(usize),
     Link(usize),
     SelectIssue(usize),
+    NavigateLinked(usize),
+    GoBack,
     CloseDetail,
     LoadTransitions,
     ChooseTransition(usize),
@@ -164,6 +168,10 @@ pub enum IssuesAction {
     CloseStatusMenu,
     PostComment,
     LinkPullRequest,
+    ToggleCommentOrder,
+    ToggleComment(usize),
+    ToggleSubtasksAll,
+    ToggleLinkedResolved,
 }
 
 impl IssuesAction {
@@ -176,6 +184,29 @@ impl IssuesAction {
                 | Self::PostComment
                 | Self::LinkPullRequest
         )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommentOrder {
+    #[default]
+    Oldest,
+    Newest,
+}
+
+impl CommentOrder {
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Oldest => Self::Newest,
+            Self::Newest => Self::Oldest,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Oldest => copy::ISSUE_COMMENTS_OLDEST,
+            Self::Newest => copy::ISSUE_COMMENTS_NEWEST,
+        }
     }
 }
 
@@ -416,6 +447,11 @@ pub struct IssuesModel {
     write_busy: bool,
     tracker_paging: Paging,
     listing: Option<IssueListing>,
+    comment_order: CommentOrder,
+    comment_expanded: BTreeSet<usize>,
+    subtasks_show_all: bool,
+    linked_resolved_expanded: bool,
+    trail: Vec<(IssueTarget, Point<Pixels>)>,
 }
 
 fn failure_line(failure: &TrackerIssueListFailure) -> String {
@@ -1337,6 +1373,11 @@ impl IssuesModel {
     }
 
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
+        self.trail.clear();
+        self.navigate_to(index)
+    }
+
+    pub fn navigate_to(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
         self.detail_expanded = false;
         let target = self.target(index);
         self.cursor.clone_from(&target);
@@ -1353,11 +1394,68 @@ impl IssuesModel {
         self.clear_transitions();
         self.comment.clear();
         self.clear_pull_request();
+        self.reset_detail_view_state();
         self.describe()
+    }
+
+    fn reset_detail_view_state(&mut self) {
+        self.comment_order = CommentOrder::default();
+        self.comment_expanded.clear();
+        self.subtasks_show_all = false;
+        self.linked_resolved_expanded = false;
+    }
+
+    pub fn push_trail(&mut self, offset: Point<Pixels>) {
+        if let Some(target) = self.selected.clone() {
+            self.trail.push((target, offset));
+        }
+    }
+
+    pub fn pop_trail(&mut self) -> Option<(IssueTarget, Point<Pixels>)> {
+        self.trail.pop()
+    }
+
+    pub fn trail_head(&self) -> Option<&IssueTarget> {
+        self.trail.last().map(|(target, _)| target)
+    }
+
+    pub fn comment_order(&self) -> CommentOrder {
+        self.comment_order
+    }
+
+    pub fn toggle_comment_order(&mut self) {
+        self.comment_order = self.comment_order.toggled();
+    }
+
+    pub fn comment_expanded(&self) -> &BTreeSet<usize> {
+        &self.comment_expanded
+    }
+
+    pub fn toggle_comment(&mut self, index: usize) {
+        if !self.comment_expanded.remove(&index) {
+            self.comment_expanded.insert(index);
+        }
+    }
+
+    pub fn subtasks_show_all(&self) -> bool {
+        self.subtasks_show_all
+    }
+
+    pub fn toggle_subtasks_all(&mut self) {
+        self.subtasks_show_all = !self.subtasks_show_all;
+    }
+
+    pub fn linked_resolved_expanded(&self) -> bool {
+        self.linked_resolved_expanded
+    }
+
+    pub fn toggle_linked_resolved(&mut self) {
+        self.linked_resolved_expanded = !self.linked_resolved_expanded;
     }
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.trail.clear();
         self.detail_expanded = false;
         self.detail_menu = false;
         self.status_menu = false;

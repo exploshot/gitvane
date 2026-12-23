@@ -634,7 +634,9 @@ impl RepositoryView {
             OperationOutcome::Completed => {
                 self.operations.close_all();
                 match discard {
-                    Some((summary, capture)) => self.announce_discard(summary, &capture, cx),
+                    Some((summary, capture)) => {
+                        self.announce_discard(summary, &capture, self.path.clone(), cx)
+                    }
                     None => self.announce(copy::job_finished(job), cx),
                 }
             }

@@ -605,6 +605,7 @@ pub fn restore_paths(
     repo_path: &str,
     paths: &[String],
     confirm_without_backup: bool,
+    confirmed_unsaved_paths: &[String],
 ) -> Result<DiscardCaptureOutcome, Error> {
     if paths.is_empty() {
         return Err(Error::Validation { reason: RESTORE_PATHS_REQUIRED.to_owned() });
@@ -662,6 +663,7 @@ pub fn restore_paths(
             after,
             environment: GitEnvironmentPolicy::ScrubInherited,
             confirm_without_backup,
+            confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
         },
         || {
             require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
@@ -1169,6 +1171,7 @@ fn write_partial_workdir(
             after: Files::from([(raw, (blob, entry.mode))]),
             environment: GitEnvironmentPolicy::ScrubInherited,
             confirm_without_backup,
+            confirmed_unsaved_paths: Vec::new(),
         },
         || publish_partial_workdir(&target, path, content, preimage),
     )?;

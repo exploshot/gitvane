@@ -84,6 +84,8 @@ pub enum MutationOperation {
         paths: Vec<String>,
         #[serde(default)]
         confirm_without_backup: bool,
+        #[serde(default)]
+        confirmed_unsaved_paths: Vec<String>,
     },
     RestoreDiscard {
         id: String,
@@ -1118,10 +1120,17 @@ fn dispatch_mutation(
             crate::dependency_reads::apply_bump(path, &plan)
                 .map(MutationResult::WriteDependencyBump)
         }
-        MutationOperation::RestorePaths { paths, confirm_without_backup } => {
-            git_engine::restore_paths(path, &paths, confirm_without_backup)
-                .map(MutationResult::RestorePaths)
-        }
+        MutationOperation::RestorePaths {
+            paths,
+            confirm_without_backup,
+            confirmed_unsaved_paths,
+        } => git_engine::restore_paths(
+            path,
+            &paths,
+            confirm_without_backup,
+            &confirmed_unsaved_paths,
+        )
+        .map(MutationResult::RestorePaths),
         MutationOperation::RestoreDiscard { id } => {
             git_engine::restore_discard(path, &id).map(MutationResult::RestoreDiscard)
         }

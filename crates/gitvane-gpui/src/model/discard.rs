@@ -10,23 +10,39 @@ use super::times::relative_long;
 use super::working_tree::{WorkingMutation, WorkingSelection};
 use crate::copy;
 
-fn without_backup(operation: MutationOperation) -> MutationOperation {
+fn without_backup(
+    operation: MutationOperation,
+    confirmed_unsaved_paths: &[String],
+) -> MutationOperation {
     match operation {
-        MutationOperation::RestorePaths { paths, .. } => {
-            MutationOperation::RestorePaths { paths, confirm_without_backup: true }
-        }
+        MutationOperation::RestorePaths { paths, .. } => MutationOperation::RestorePaths {
+            paths,
+            confirm_without_backup: true,
+            confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+        },
         MutationOperation::DiscardHunk { selection, .. } => {
             MutationOperation::DiscardHunk { selection, confirm_without_backup: true }
         }
         MutationOperation::ResetBranch { request } => MutationOperation::ResetBranch {
-            request: ResetRequest { confirm_without_backup: true, ..request },
+            request: ResetRequest {
+                confirm_without_backup: true,
+                confirmed_unsaved_paths: confirmed_unsaved_paths.to_vec(),
+                ..request
+            },
         },
         other => other,
     }
 }
 
-fn retry_without_backup(operations: &[MutationOperation]) -> Vec<MutationOperation> {
-    operations.iter().cloned().map(without_backup).collect()
+fn retry_without_backup(
+    operations: &[MutationOperation],
+    confirmed_unsaved_paths: &[String],
+) -> Vec<MutationOperation> {
+    operations
+        .iter()
+        .cloned()
+        .map(|operation| without_backup(operation, confirmed_unsaved_paths))
+        .collect()
 }
 
 fn save_required(error: &Error) -> Option<(Vec<String>, String)> {
@@ -59,8 +75,12 @@ pub fn save_required_plan(
     operations: &[MutationOperation],
 ) -> Option<DiscardSaveRequired> {
     let (paths, reason) = save_required(error)?;
-    let retry =
-        OperationPlan { operations: retry_without_backup(operations), job, failure, checkout };
+    let retry = OperationPlan {
+        operations: retry_without_backup(operations, &paths),
+        job,
+        failure,
+        checkout,
+    };
     Some(DiscardSaveRequired { paths, reason, retry: DiscardRetry::Plan(retry) })
 }
 
@@ -72,8 +92,12 @@ pub fn save_required_mutation(
     follow: Option<WorkingSelection>,
 ) -> Option<DiscardSaveRequired> {
     let (paths, reason) = save_required(error)?;
-    let retry =
-        WorkingMutation { job, failure, operations: retry_without_backup(operations), follow };
+    let retry = WorkingMutation {
+        job,
+        failure,
+        operations: retry_without_backup(operations, &paths),
+        follow,
+    };
     Some(DiscardSaveRequired { paths, reason, retry: DiscardRetry::Mutation(retry) })
 }
 
@@ -89,24 +113,23 @@ pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutco
 }
 
 pub fn discard_summary(operations: &[MutationOperation]) -> String {
-    operations
-        .iter()
-        .find_map(|operation| match operation {
-            MutationOperation::RestorePaths { paths, .. } => {
-                Some(copy::discard_files_message(paths.len()))
+    let found = operations.iter().find_map(|operation| match operation {
+        MutationOperation::RestorePaths { paths, .. } => {
+            Some(copy::discard_files_message(paths.len()))
+        }
+        MutationOperation::DiscardHunk { selection, .. } => Some(match &selection.lines {
+            HunkLineSelection::WholeHunk => copy::DISCARD_HUNK_MESSAGE.to_owned(),
+            HunkLineSelection::Lines { line_indices } => {
+                copy::discard_lines_message(line_indices.len())
             }
-            MutationOperation::DiscardHunk { selection, .. } => Some(match &selection.lines {
-                HunkLineSelection::WholeHunk => copy::DISCARD_HUNK_MESSAGE.to_owned(),
-                HunkLineSelection::Lines { line_indices } => {
-                    copy::discard_lines_message(line_indices.len())
-                }
-            }),
-            MutationOperation::ResetBranch { .. } => {
-                Some(copy::DISCARD_RESET_HARD_MESSAGE.to_owned())
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| copy::DISCARD_RESET_HARD_MESSAGE.to_owned())
+        }),
+        MutationOperation::ResetBranch { .. } => Some(copy::DISCARD_RESET_HARD_MESSAGE.to_owned()),
+        _ => None,
+    });
+    match found {
+        Some(summary) => summary,
+        None => copy::DISCARD_RESET_HARD_MESSAGE.to_owned(),
+    }
 }
 
 #[derive(Debug, Default, Clone)]

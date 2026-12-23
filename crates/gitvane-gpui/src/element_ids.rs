@@ -96,6 +96,10 @@ pub const TOOLBAR_COMPACT_COMMANDS_ID: &str = "toolbar-compact-commands";
 pub const HOVERCARD_BRIDGE_ID: &str = "hovercard-bridge";
 pub const KEY_ENTER: &str = "enter";
 pub const KEY_SPACE: &str = "space";
+
+pub fn is_destructive_dialog_cancel_key(key: &str) -> bool {
+    matches!(key, KEY_ESCAPE | KEY_ENTER | KEY_SPACE)
+}
 pub const KEY_TAB: &str = "tab";
 pub const KEY_SLASH: &str = "/";
 pub const KEY_G: &str = "g";
@@ -1138,11 +1142,12 @@ pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
 pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
 pub const DISCARDS_CLOSE_ID: &str = "discards-close";
 pub const DISCARDS_LIST_ID: &str = "discards-list";
+pub const DISCARDS_RESULT_BANNER_ID: &str = "discards-result-banner";
 pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
 pub const DISCARD_ACTION_RESTORE: &str = "restore";
 pub const DISCARD_ACTION_DELETE: &str = "delete";
 pub const WORKING_DISCARDS_OPEN_ID: &str = "working-discards-open";
-formatted_id!(discards_row_id(id: &str) -> SharedString, "{DISCARDS_ROW_PREFIX}{id}");
+formatted_id!(discards_row_selector => discards_row_id(id: &str), "{DISCARDS_ROW_PREFIX}{id}");
 formatted_id!(discards_action_id(id: &str, action: &str) -> SharedString, "{DISCARDS_ROW_PREFIX}{id}-{action}");
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";

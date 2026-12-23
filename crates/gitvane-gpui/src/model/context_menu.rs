@@ -1138,6 +1138,7 @@ fn effect_on_mainline(
             MutationOperation::RestorePaths {
                 paths: vec![path.clone()],
                 confirm_without_backup: false,
+                confirmed_unsaved_paths: Vec::new(),
             },
         )?,
         (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
@@ -1300,6 +1301,7 @@ fn effect_on_mainline(
                         mode,
                         expected_oid: None,
                         confirm_without_backup: false,
+                        confirmed_unsaved_paths: Vec::new(),
                     },
                 },
             )?

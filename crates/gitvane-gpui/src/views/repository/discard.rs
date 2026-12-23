@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui::{AnyElement, Context, KeyDownEvent, deferred};
 use shared_types::DiscardCaptureOutcome;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -5,7 +7,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::element_ids::{DISCARD_SAVE_REQUIRED_CONFIRMATION, KEY_ESCAPE};
+use crate::element_ids::{DISCARD_SAVE_REQUIRED_CONFIRMATION, is_destructive_dialog_cancel_key};
 use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{ConsequenceView, DiscardRetry, DiscardSaveRequired, ManagementConfirmation};
 use crate::organisms::{consequence_confirmation, modal_frame};
@@ -25,7 +27,7 @@ impl RepositoryView {
         if let Some(prompt) = self.discard_prompt.take() {
             match prompt.retry {
                 DiscardRetry::Plan(plan) => self.spawn_plan(plan, cx),
-                DiscardRetry::Mutation(mutation) => self.spawn_mutation(mutation, None, cx),
+                DiscardRetry::Mutation(mutation) => self.run_mutation(mutation, None, cx),
             }
         }
         cx.notify();
@@ -60,7 +62,7 @@ impl RepositoryView {
             );
             deferred(modal_frame(panel).trap_focus(&self.discard_prompt_modal.focus).on_key_down(
                 cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key.as_str() == KEY_ESCAPE {
+                    if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
                         this.cancel_discard_prompt(cx);
                         cx.stop_propagation();
                     }
@@ -75,11 +77,12 @@ impl RepositoryView {
         &mut self,
         summary: String,
         outcome: &DiscardCaptureOutcome,
+        path: PathBuf,
         cx: &mut Context<Self>,
     ) {
         match (&outcome.discard_id, outcome.not_saved) {
             (Some(id), _) => {
-                let action = self.restore_discard_action(id.clone(), cx);
+                let action = self.restore_discard_action(id.clone(), path, cx);
                 self.messages.update(cx, |messages, cx| {
                     messages.push_severity(MessageSeverity::Info, summary, None, Some(action), cx)
                 });
@@ -109,12 +112,17 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn restore_discard_action(&self, id: String, cx: &Context<Self>) -> ToastAction {
+    pub(super) fn restore_discard_action(
+        &self,
+        id: String,
+        path: PathBuf,
+        cx: &Context<Self>,
+    ) -> ToastAction {
         let view = cx.entity().downgrade();
         let messages = self.messages.clone();
         let action = ToastAction::new(copy::ACTION_RESTORE, move |_, cx| {
-            let id = id.clone();
-            if view.update(cx, |view, cx| view.restore_discard(id, cx)).is_err() {
+            let (id, path) = (id.clone(), path.clone());
+            if view.update(cx, |view, cx| view.restore_discard(id, path, cx)).is_err() {
                 let messages = messages.clone();
                 cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
             }
@@ -122,11 +130,10 @@ impl RepositoryView {
         action.tracked(self.jobs.clone(), copy::JOB_RESTORING_DISCARD)
     }
 
-    pub(super) fn restore_discard(&mut self, id: String, cx: &mut Context<Self>) {
-        let restoring = self.runtime.mutate_all(
-            self.path.clone(),
-            vec![MutationOperation::RestoreDiscard { id: id.clone() }],
-        );
+    pub(super) fn restore_discard(&mut self, id: String, path: PathBuf, cx: &mut Context<Self>) {
+        let restoring = self
+            .runtime
+            .mutate_all(path, vec![MutationOperation::RestoreDiscard { id: id.clone() }]);
         self.spawn_tracked(copy::JOB_RESTORING_DISCARD, restoring, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(results) => {
@@ -134,22 +141,30 @@ impl RepositoryView {
                         MutationResult::RestoreDiscard(outcome) => Some(outcome),
                         _ => None,
                     });
-                    if let Some(restored) = restored {
-                        let summary = copy::discard_restore_summary(&restored);
-                        if restored.conflicted_paths.is_empty() {
-                            view.announce(summary, cx);
-                        } else {
-                            let lines: Vec<String> = restored
-                                .conflicted_paths
-                                .iter()
-                                .map(copy::discard_conflict_line)
-                                .collect();
-                            view.messages.update(cx, |messages, cx| {
-                                messages.push_lines(MessageSeverity::Warning, summary, &lines, cx)
-                            });
+                    match restored {
+                        Some(restored) => {
+                            let summary = copy::discard_restore_summary(&restored);
+                            if restored.conflicted_paths.is_empty() {
+                                view.announce(summary, cx);
+                            } else {
+                                let lines: Vec<String> = restored
+                                    .conflicted_paths
+                                    .iter()
+                                    .map(copy::discard_conflict_line)
+                                    .collect();
+                                view.messages.update(cx, |messages, cx| {
+                                    messages.push_lines(
+                                        MessageSeverity::Warning,
+                                        summary,
+                                        &lines,
+                                        cx,
+                                    )
+                                });
+                            }
+                            view.discards_modal.model.set_restore_result(id.clone(), restored);
+                            view.reload(cx);
                         }
-                        view.discards_modal.model.set_restore_result(id.clone(), restored);
-                        view.reload(cx);
+                        None => push_note(&view.messages, copy::RESTORE_DISCARD_FAILED, None, cx),
                     }
                 }
                 Err(error) => view.report_operation_error(copy::RESTORE_DISCARD_FAILED, &error, cx),

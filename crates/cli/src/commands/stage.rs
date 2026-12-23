@@ -208,8 +208,11 @@ pub async fn restore(
         return Err(Error::Validation { reason: RESTORE_CONFIRM_REQUIRED.to_owned() }.into());
     }
     let paths = path_arguments(&paths, target)?;
-    let operation =
-        MutationOperation::RestorePaths { paths: paths.clone(), confirm_without_backup };
+    let operation = MutationOperation::RestorePaths {
+        paths: paths.clone(),
+        confirm_without_backup,
+        confirmed_unsaved_paths: Vec::new(),
+    };
     let result = target.mutate(operation).await?;
     expect_mutation!(result, RestorePaths(discard), RESTORE_COMMAND);
     let mut text = views::path_action(RESTORED, &paths);

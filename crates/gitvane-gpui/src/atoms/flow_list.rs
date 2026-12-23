@@ -130,7 +130,9 @@ pub fn flow_list(
 ) -> Stateful<Div> {
     let id = id.into();
     let frame_id = (id.clone(), SCROLL_FRAME_SUFFIX);
-    let list = flow_rows(heights, window, rows).id(id);
+    let selector_id = id.clone();
+    let list =
+        flow_rows(heights, window, rows).id(id).debug_selector(move || selector_id.to_string());
     let list = match hscroll {
         Some(HScroll { offset, max_px }) => {
             let offset = offset.clone();

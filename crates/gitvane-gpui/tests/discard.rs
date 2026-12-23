@@ -1,9 +1,7 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::thread::sleep;
-use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
@@ -22,11 +20,10 @@ use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
-use crate::git_fixture::git;
+use crate::repository_mount::{commit_files, init_repository};
 use crate::support;
+use crate::wait_support::block_until;
 
-const POLLS: usize = 400;
-const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILE: &str = "alpha.txt";
 const BASELINE: &str = "one\n";
 const OVERSIZED_BYTES: usize = (50 * 1024 * 1024) + 1;
@@ -40,11 +37,8 @@ struct Fixture {
 fn fixture() -> Fixture {
     let root = tempfile::tempdir().expect("directory");
     let base = root.path().canonicalize().expect("canonical root");
-    let repository = base.join("repository");
-    git(&base, &["init", "--quiet", "repository"]);
-    fs::write(repository.join(TRACKED_FILE), BASELINE).expect("tracked file");
-    git(&repository, &["add", "."]);
-    git(&repository, &["commit", "--quiet", "-m", "tracked"]);
+    let repository = init_repository(&base);
+    commit_files(&repository, &[(TRACKED_FILE.to_owned(), BASELINE.to_owned())], "tracked");
     Fixture { root, repository, tokio: Runtime::new().expect("tokio runtime") }
 }
 
@@ -64,14 +58,12 @@ impl Mounted<'_> {
     }
 
     fn wait_for(&mut self, selector: &str) {
-        for _ in 0..POLLS {
-            self.redraw();
-            if self.present(selector) {
-                return;
-            }
-            sleep(POLL_INTERVAL);
-        }
-        panic!("{selector} never appeared");
+        let background = self.cx.executor();
+        let foreground = self.cx.foreground_executor().clone();
+        block_until(&background, &foreground, "the element to appear", || {
+            support::draw(self.cx);
+            self.present(selector)
+        });
     }
 
     fn click(&mut self, selector: &str) {
@@ -89,15 +81,24 @@ impl Mounted<'_> {
     }
 
     fn jobs_idle(&mut self) {
-        for _ in 0..POLLS {
-            self.redraw();
-            let idle = self.jobs.read_with(&*self.cx, |jobs, _| jobs.active_count() == 0);
-            if idle {
-                return;
-            }
-            sleep(POLL_INTERVAL);
-        }
-        panic!("jobs never settled");
+        let background = self.cx.executor();
+        let foreground = self.cx.foreground_executor().clone();
+        block_until(&background, &foreground, "jobs to settle", || {
+            support::draw(self.cx);
+            self.jobs.read_with(&*self.cx, |jobs, _| jobs.active_count() == 0)
+        });
+    }
+
+    fn wait_for_discard(&mut self, repository: &Path) -> String {
+        let background = self.cx.executor();
+        let foreground = self.cx.foreground_executor().clone();
+        let mut found = None;
+        block_until(&background, &foreground, "a discard entry", || {
+            support::draw(self.cx);
+            found = discard_entries(repository).into_iter().next();
+            found.is_some()
+        });
+        found.expect("no discard entry ever appeared").id
     }
 }
 
@@ -125,19 +126,9 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
     Mounted { jobs, messages, cx: window_cx }
 }
 
-fn discard_entries(repository: &PathBuf) -> Vec<shared_types::DiscardSummary> {
+fn discard_entries(repository: &Path) -> Vec<shared_types::DiscardSummary> {
     let path = repository.to_string_lossy().into_owned();
     git_engine::list_discards(&path).expect("list discards").entries
-}
-
-fn wait_for_discard(repository: &PathBuf) -> String {
-    for _ in 0..POLLS {
-        if let Some(entry) = discard_entries(repository).into_iter().next() {
-            return entry.id;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("no discard entry ever appeared");
 }
 
 #[test]
@@ -190,7 +181,7 @@ fn the_discards_modal_restores_and_deletes_an_entry() {
     mounted.click(CONTEXT_CONFIRM_ID);
     mounted.jobs_idle();
     assert_eq!(fs::read_to_string(fixture.repository.join(TRACKED_FILE)).expect("file"), BASELINE);
-    let id = wait_for_discard(&fixture.repository);
+    let id = mounted.wait_for_discard(&fixture.repository);
 
     mounted.click(WORKING_DISCARDS_OPEN_ID);
     mounted.wait_for(DISCARDS_MODAL_SELECTOR);
@@ -229,9 +220,10 @@ fn a_file_too_large_to_back_up_asks_before_discarding_without_one() {
     mounted.wait_for(CONTEXT_CONFIRM_ID);
     mounted.click(CONTEXT_CONFIRM_ID);
     mounted.wait_for(DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR);
-    assert!(
-        discard_entries(&fixture.repository).is_empty(),
-        "nothing is discarded before the person confirms without a backup"
+    assert_eq!(
+        fs::metadata(fixture.repository.join(TRACKED_FILE)).expect("metadata").len(),
+        OVERSIZED_BYTES as u64,
+        "the oversized file must still be present before the person confirms without a backup"
     );
     mounted.click(DISCARD_SAVE_REQUIRED_CONFIRM_ID);
     mounted.jobs_idle();

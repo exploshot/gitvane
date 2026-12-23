@@ -115,6 +115,7 @@ fn public_branch_mutations_preserve_real_linked_rebases_and_bisects() {
                         mode: ResetMode::Hard,
                         expected_oid: None,
                         confirm_without_backup: false,
+                        confirmed_unsaved_paths: Vec::new(),
                     },
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
                 )

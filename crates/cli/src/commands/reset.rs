@@ -79,6 +79,7 @@ pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> 
         mode: mode.into(),
         expected_oid: args.expected_oid,
         confirm_without_backup: args.confirm_without_backup,
+        confirmed_unsaved_paths: Vec::new(),
     };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
     expect_mutation!(&result, ResetBranch(outcome), RESET_COMMAND);

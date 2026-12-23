@@ -48,6 +48,7 @@ fn request(target: Oid, mode: ResetMode) -> ResetRequest {
         mode,
         expected_oid: None,
         confirm_without_backup: false,
+        confirmed_unsaved_paths: Vec::new(),
     }
 }
 

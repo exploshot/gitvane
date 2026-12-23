@@ -77,7 +77,7 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 13] = [
+const ACTIONS: [ActionSpec; 14] = [
     action(PaletteAction::CodeSearch, "action-code-search", copy::PALETTE_ACTION_CODE_SEARCH, true),
     action(
         PaletteAction::RepositorySettings,

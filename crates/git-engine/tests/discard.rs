@@ -45,6 +45,7 @@ fn reset_hard(repo_path: &str, target: git2::Oid) -> String {
             mode: ResetMode::Hard,
             expected_oid: None,
             confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -106,7 +107,7 @@ fn restore_paths_discard_can_be_restored_from_the_ledger() {
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
@@ -126,7 +127,7 @@ fn restore_discard_refuses_to_overwrite_changes_made_after_the_discard() {
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
     write_file(&workdir, TRACKED_FILE, CHANGED_AFTER_DISCARD);
 
@@ -151,7 +152,7 @@ fn restore_paths_can_undo_itself_for_a_file_deleted_from_the_worktree() {
     std::fs::remove_file(workdir.join(TRACKED_FILE)).unwrap();
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
@@ -173,7 +174,7 @@ fn restore_paths_names_a_file_too_large_to_save_as_unsaved() {
     let repo_path = workdir.to_str().unwrap().to_string();
 
     let error =
-        git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap_err();
+        git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap_err();
     assert_save_required_for(&error, TRACKED_FILE);
     assert_eq!(
         std::fs::metadata(workdir.join(TRACKED_FILE)).unwrap().len(),
@@ -181,7 +182,8 @@ fn restore_paths_names_a_file_too_large_to_save_as_unsaved() {
         "a file without a backup must stay until the person confirms"
     );
 
-    let outcome = git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], true).unwrap();
+    let outcome =
+        git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], true, &[]).unwrap();
     assert_eq!(outcome.unsaved_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(
         outcome.discard_id, None,
@@ -204,7 +206,8 @@ fn restore_paths_saves_the_untracked_file_blocking_a_tracked_directory() {
     write_file(&workdir, "d", BLOCKER_CONTENT);
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    let outcome = git_engine::restore_paths(&repo_path, &[NESTED_FILE.to_string()], false).unwrap();
+    let outcome =
+        git_engine::restore_paths(&repo_path, &[NESTED_FILE.to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(NESTED_FILE)).unwrap(), NESTED_INITIAL);
     assert!(
         outcome.discard_id.is_some(),
@@ -234,7 +237,7 @@ fn restore_paths_discard_round_trips_crlf_content_through_git_filters() {
     write_file(&workdir, CRLF_FILE, EDITED);
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, &[CRLF_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[CRLF_FILE.to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read(workdir.join(CRLF_FILE)).unwrap(), ORIGINAL);
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
@@ -268,6 +271,7 @@ fn reset_hard_discard_can_be_restored_from_the_ledger() {
             mode: ResetMode::Hard,
             expected_oid: None,
             confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -313,7 +317,7 @@ fn restore_discard_refuses_an_entry_from_a_different_worktree() {
 
     let main_repo_path = main_path.to_str().unwrap().to_string();
     write_file(&main_path, TRACKED_FILE, DIRTY_CONTENT);
-    git_engine::restore_paths(&main_repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&main_repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
     let listing = git_engine::list_discards(&main_repo_path).unwrap();
     assert_eq!(listing.entries.len(), 1);
 
@@ -335,7 +339,7 @@ fn mirror_fetch_with_a_foreign_discard_entry_is_harmless() {
     let workdir = fixture.local.workdir().unwrap().to_path_buf();
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
     let repo_path = workdir.to_str().unwrap().to_string();
-    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
     let listing = git_engine::list_discards(&repo_path).unwrap();
     assert_eq!(listing.entries.len(), 1);
 
@@ -375,7 +379,7 @@ fn a_discard_past_the_retention_window_is_evicted_by_the_next_save() {
     assert!(fixture.local.find_reference(&format!("{DISCARD_REF_PREFIX}{old_id}")).is_ok());
 
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
-    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
     assert_eq!(
@@ -414,7 +418,7 @@ fn an_unreadable_entry_is_reported_and_never_auto_evicted() {
     assert_eq!(listing.unreadable_entries, vec![CORRUPT_ID.to_string()]);
 
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
-    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
 
     assert!(
         repo.find_reference(&format!("refs/ngg/discard/{CORRUPT_ID}")).is_ok(),
@@ -441,7 +445,7 @@ fn finalize_history_purge_removes_every_saved_discard() {
 
     let repo_path = path.to_str().unwrap().to_string();
     write_file(path, "safe", "uncommitted change\n");
-    git_engine::restore_paths(&repo_path, &["safe".to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &["safe".to_string()], false, &[]).unwrap();
     let before = git_engine::list_discards(&repo_path).unwrap();
     assert_eq!(before.entries.len(), 1, "a discard entry must exist before the purge runs");
 
@@ -526,6 +530,7 @@ fn reset_hard_discard_restores_staged_and_unstaged_changes_to_one_file() {
             mode: ResetMode::Hard,
             expected_oid: None,
             confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -579,6 +584,7 @@ fn reset_hard_discard_saves_an_untracked_file_that_collides_with_the_target() {
             mode: ResetMode::Hard,
             expected_oid: None,
             confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -624,7 +630,7 @@ fn restore_paths_round_trips_a_non_utf8_file_name() {
     std::fs::write(&target, EDITED).unwrap();
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, std::slice::from_ref(&encoded_name), false).unwrap();
+    git_engine::restore_paths(&repo_path, std::slice::from_ref(&encoded_name), false, &[]).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), INITIAL);
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
@@ -744,7 +750,8 @@ fn restore_paths_discards_one_file_while_another_has_an_open_conflict() {
     );
     write_file(&workdir, OTHER_FILE, "dirty unrelated change\n");
 
-    let outcome = git_engine::restore_paths(&repo_path, &[OTHER_FILE.to_string()], false).unwrap();
+    let outcome =
+        git_engine::restore_paths(&repo_path, &[OTHER_FILE.to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(OTHER_FILE)).unwrap(), OTHER_BASE);
     assert!(outcome.discard_id.is_some());
 
@@ -774,6 +781,7 @@ fn restore_discard_leaves_a_directory_standing_at_a_saved_path_untouched() {
             mode: ResetMode::Hard,
             expected_oid: None,
             confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -813,7 +821,7 @@ fn finalize_history_purge_refusal_keeps_the_saved_discard() {
 
     let repo_path = path.to_str().unwrap().to_string();
     write_file(path, "safe", "uncommitted change\n");
-    git_engine::restore_paths(&repo_path, &["safe".to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &["safe".to_string()], false, &[]).unwrap();
     let before = git_engine::list_discards(&repo_path).unwrap();
     assert_eq!(before.entries.len(), 1, "a discard entry must exist before the purge runs");
 
@@ -858,7 +866,7 @@ fn restore_paths_dot_saves_only_the_file_that_actually_changed() {
     write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, &[".".to_string()], false).unwrap();
+    git_engine::restore_paths(&repo_path, &[".".to_string()], false, &[]).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
     assert_eq!(std::fs::read_to_string(workdir.join(UNCHANGED_FILE)).unwrap(), UNCHANGED_CONTENT);
 
@@ -894,6 +902,7 @@ fn reset_hard_discard_saves_a_staged_file_edited_again_unstaged() {
             mode: ResetMode::Hard,
             expected_oid: None,
             confirm_without_backup: false,
+            confirmed_unsaved_paths: Vec::new(),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -924,7 +933,7 @@ fn discard_refuses_to_run_when_the_backup_cannot_be_written() {
     let refs_dir = repo.path().join("refs");
     let original_mode = std::fs::metadata(&refs_dir).unwrap().permissions();
     std::fs::set_permissions(&refs_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let result = git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false);
+    let result = git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]);
     std::fs::set_permissions(&refs_dir, original_mode).unwrap();
 
     let error = result.unwrap_err();
@@ -957,12 +966,12 @@ fn restore_paths_refuses_a_link_leaving_the_worktree_and_saves_the_rest_once_con
     std::os::unix::fs::symlink(OUTSIDE, workdir.join(LINK)).unwrap();
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    let error = git_engine::restore_paths(&repo_path, &[".".to_string()], false).unwrap_err();
+    let error = git_engine::restore_paths(&repo_path, &[".".to_string()], false, &[]).unwrap_err();
     assert_save_required_for(&error, LINK);
     assert_eq!(std::fs::read_to_string(workdir.join(NORMAL)).unwrap(), EDITED_NORMAL);
     assert_eq!(std::fs::read_link(workdir.join(LINK)).unwrap(), Path::new(OUTSIDE));
 
-    let outcome = git_engine::restore_paths(&repo_path, &[".".to_string()], true).unwrap();
+    let outcome = git_engine::restore_paths(&repo_path, &[".".to_string()], true, &[]).unwrap();
     assert_eq!(
         std::fs::read_to_string(workdir.join(NORMAL)).unwrap(),
         INITIAL,
@@ -1008,7 +1017,7 @@ fn restore_paths_refuses_when_before_content_exceeds_the_repository_budget() {
     }
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    let error = git_engine::restore_paths(&repo_path, &names, false).unwrap_err();
+    let error = git_engine::restore_paths(&repo_path, &names, false, &[]).unwrap_err();
     assert!(matches!(error, Error::Discard { reason: DiscardRejection::SaveRequired { .. } }));
     for name in &names {
         assert_eq!(
@@ -1018,7 +1027,7 @@ fn restore_paths_refuses_when_before_content_exceeds_the_repository_budget() {
         );
     }
 
-    let outcome = git_engine::restore_paths(&repo_path, &names, true).unwrap();
+    let outcome = git_engine::restore_paths(&repo_path, &names, true, &[]).unwrap();
     assert_eq!(outcome.not_saved, Some(DiscardNotSavedReason::TooLarge));
     for name in &names {
         assert_eq!(
@@ -1085,7 +1094,7 @@ fn restore_discard_brings_back_mixed_line_endings_byte_for_byte() {
     let repo_path = workdir.to_str().unwrap().to_string();
 
     let discarded =
-        git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false).unwrap();
+        git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap();
     let outcome = git_engine::restore_discard(&repo_path, &discarded.discard_id.unwrap()).unwrap();
     assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
     assert_eq!(std::fs::read(workdir.join(TRACKED_FILE)).unwrap(), MIXED);
@@ -1103,7 +1112,8 @@ fn restore_discard_works_file_by_file_and_after_the_clone_moved() {
     test_support::commit_all(&repo, "seed", None);
     write_file(&first_path, TRACKED_FILE, DIRTY_CONTENT);
     write_file(&first_path, OTHER_FILE, DIRTY_CONTENT);
-    git_engine::restore_paths(first_path.to_str().unwrap(), &[".".to_string()], false).unwrap();
+    git_engine::restore_paths(first_path.to_str().unwrap(), &[".".to_string()], false, &[])
+        .unwrap();
     drop(repo);
 
     std::fs::rename(&first_path, &moved_path).unwrap();

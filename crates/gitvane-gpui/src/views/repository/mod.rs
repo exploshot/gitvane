@@ -49,15 +49,15 @@ use crate::element_ids::{
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID,
     DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID,
     HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE,
-    KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID,
-    REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
+    MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
     SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
     WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
-    view_menu_item_id,
+    is_destructive_dialog_cancel_key, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -3895,17 +3895,27 @@ impl RepositoryView {
                 Ok(results) => {
                     view.report_stage_warnings(&results, cx);
                     if let Some(capture) = discard_capture(&results) {
-                        view.announce_discard(discard_summary(&retry_operations), &capture, cx);
+                        view.announce_discard(
+                            discard_summary(&retry_operations),
+                            &capture,
+                            path.clone(),
+                            cx,
+                        );
                     }
                     view.finish_mutation(action, path, cx);
                 }
-                Err(error) if current || action.is_some() => {
-                    match save_required_mutation(&error, job, failure, &retry_operations, follow) {
-                        Some(prompt) => view.open_discard_prompt(prompt, cx),
-                        None => view.fail_mutation(failure, action, error, cx),
+                Err(error) => {
+                    let prompt =
+                        save_required_mutation(&error, job, failure, &retry_operations, follow);
+                    match (current || action.is_some(), prompt) {
+                        (true, Some(prompt)) if view.discard_prompt.is_none() => {
+                            view.open_discard_prompt(prompt, cx)
+                        }
+                        (true, _) => view.fail_mutation(failure, action, error, cx),
+                        (false, Some(_)) => view.fail_mutation(failure, action, error, cx),
+                        (false, None) => {}
                     }
                 }
-                Err(_) => {}
             }
         });
     }
@@ -4521,7 +4531,7 @@ impl RepositoryView {
             );
             deferred(modal_frame(panel).trap_focus(&self.discard_focus).on_key_down(cx.listener(
                 |this, event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
+                    if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
                         this.cancel_discard(window, cx);
                         cx.stop_propagation();
                     }

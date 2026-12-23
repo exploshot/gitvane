@@ -230,21 +230,27 @@ pub(crate) struct DiscardRequest {
     pub after: Files,
     pub environment: GitEnvironmentPolicy,
     pub confirm_without_backup: bool,
+    pub confirmed_unsaved_paths: Vec<String>,
 }
 
 struct Refusal {
     reason: DiscardNotSavedReason,
     detail: String,
+    all_lost: bool,
 }
 
 impl From<Error> for Refusal {
     fn from(error: Error) -> Self {
-        Self { reason: DiscardNotSavedReason::Failed, detail: error.to_string() }
+        Self { reason: DiscardNotSavedReason::Failed, detail: error.to_string(), all_lost: true }
     }
 }
 
 fn too_large() -> Refusal {
-    Refusal { reason: DiscardNotSavedReason::TooLarge, detail: SAVE_TOO_LARGE.to_owned() }
+    Refusal {
+        reason: DiscardNotSavedReason::TooLarge,
+        detail: SAVE_TOO_LARGE.to_owned(),
+        all_lost: true,
+    }
 }
 
 fn is_replaced(relative: &Path, after: &Files) -> bool {
@@ -339,6 +345,7 @@ fn collect(
         return Err(Refusal {
             reason: DiscardNotSavedReason::TooManyPaths,
             detail: SAVE_TOO_MANY_PATHS.to_owned(),
+            all_lost: true,
         });
     }
     let mut files: [Files; 4] = Default::default();
@@ -356,6 +363,9 @@ fn collect(
             }
         }
     }
+    if size > DISCARD_MAX_REPO_BYTES {
+        return Err(too_large());
+    }
     let index = repo.index().map_err(git_error)?;
     for raw in &request.staged_paths {
         let relative = Path::new(OsStr::from_bytes(raw));
@@ -369,14 +379,11 @@ fn collect(
         index_after.extend(next.map(|entry| (raw.clone(), entry)));
     }
     if !unsaved.is_empty() && !request.confirm_without_backup {
-        let causes: BTreeSet<&str> = unsaved.values().map(String::as_str).collect();
         return Err(Refusal {
             reason: DiscardNotSavedReason::Failed,
-            detail: causes.into_iter().collect::<Vec<_>>().join("; "),
+            detail: causes_detail(unsaved),
+            all_lost: false,
         });
-    }
-    if size > DISCARD_MAX_REPO_BYTES {
-        return Err(too_large());
     }
     let mut states = States::new();
     for raw in candidates {
@@ -484,6 +491,29 @@ fn write_entry(
     }
 }
 
+fn causes_detail(unsaved: &BTreeMap<Vec<u8>, String>) -> String {
+    let causes: BTreeSet<&str> = unsaved.values().map(String::as_str).collect();
+    causes.into_iter().collect::<Vec<_>>().join("; ")
+}
+
+fn lost_paths(
+    request: &DiscardRequest,
+    unsaved: &BTreeMap<Vec<u8>, String>,
+    all_lost: bool,
+) -> Vec<String> {
+    match all_lost {
+        true => encode_paths(request.workdir_paths.union(&request.staged_paths)),
+        false => encode_paths(unsaved.keys()),
+    }
+}
+
+fn confirmed_mismatch(request: &DiscardRequest, lost: &[String]) -> bool {
+    let confirmed: BTreeSet<&str> =
+        request.confirmed_unsaved_paths.iter().map(String::as_str).collect();
+    let actual: BTreeSet<&str> = lost.iter().map(String::as_str).collect();
+    !confirmed.is_empty() && confirmed != actual
+}
+
 // NGG-4365: the whole entry is saved under a private ref before the action runs.
 pub(crate) fn capture_around<T>(
     repo: &Repository,
@@ -491,16 +521,25 @@ pub(crate) fn capture_around<T>(
     run: impl FnOnce() -> Result<T, Error>,
 ) -> Result<(T, DiscardCaptureOutcome), Error> {
     let mut unsaved = BTreeMap::new();
-    let (discard_id, states, not_saved) = match save(repo, &request, &mut unsaved) {
+    let outcome = save(repo, &request, &mut unsaved);
+    if request.confirm_without_backup {
+        let all_lost = matches!(&outcome, Err(refusal) if refusal.all_lost);
+        let lost = lost_paths(&request, &unsaved, all_lost);
+        if confirmed_mismatch(&request, &lost) {
+            let reason = match &outcome {
+                Err(refusal) => refusal.detail.clone(),
+                Ok(_) => causes_detail(&unsaved),
+            };
+            return Err(rejected(DiscardRejection::SaveRequired { paths: lost, reason }));
+        }
+    }
+    let (discard_id, states, not_saved) = match outcome {
         Ok((id, states)) => (id, states, None),
         Err(refusal) if request.confirm_without_backup => {
             (None, States::new(), Some(refusal.reason))
         }
-        Err(Refusal { detail: reason, .. }) => {
-            let paths = match unsaved.is_empty() {
-                true => encode_paths(request.workdir_paths.union(&request.staged_paths)),
-                false => encode_paths(unsaved.keys()),
-            };
+        Err(Refusal { detail: reason, all_lost, .. }) => {
+            let paths = lost_paths(&request, &unsaved, all_lost);
             return Err(rejected(DiscardRejection::SaveRequired { paths, reason }));
         }
     };

@@ -1761,6 +1761,8 @@ pub struct ResetRequest {
     pub expected_oid: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirm_without_backup: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_unsaved_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

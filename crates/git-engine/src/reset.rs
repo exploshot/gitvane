@@ -130,6 +130,7 @@ pub fn reset_branch(
             after,
             environment,
             confirm_without_backup: request.confirm_without_backup,
+            confirmed_unsaved_paths: request.confirmed_unsaved_paths.clone(),
         },
         || reset_and_land(&repo, request, environment, expected, target.id(), expression),
     )?;

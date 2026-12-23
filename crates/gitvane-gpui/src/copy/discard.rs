@@ -41,7 +41,7 @@ pub const DISCARD_SAVE_REQUIRED_WARNING: &str = "Continuing discards these paths
 pub const DISCARD_WITHOUT_BACKUP: &str = "Discard without backup";
 
 pub fn discard_save_required_subject(reason: &str, paths: &[String]) -> String {
-    format!("{reason}: {}", paths.join(", "))
+    format!("{reason}: {}", discard_row_files(paths))
 }
 
 pub const DISCARDS_OPEN: &str = "Discarded changes";
@@ -59,7 +59,7 @@ pub const DISCARDS_DELETE_TITLE: &str = "Delete this discard entry for good?";
 pub const DISCARDS_DELETE_WARNING: &str =
     "This discard entry is deleted permanently and cannot be brought back.";
 pub const DISCARDS_DELETE_FAILED: &str = "Could not delete the discard entry";
-pub const DISCARDS_KEY_HINT: &str = "\u{2191}\u{2193} select, Esc closes";
+pub const DISCARDS_KEY_HINT: &str = "Esc closes";
 
 pub fn discard_operation_label(operation: DiscardOperation) -> &'static str {
     match operation {

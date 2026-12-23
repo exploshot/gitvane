@@ -24,7 +24,7 @@ pub enum OperationRefusal {
     NoMergeSession,
     RecoveryUnavailable,
     Unresolved,
-    MarkersLeft,
+    EditCrossesConflict,
     EmptyRebase,
     EmptyRebaseBounds,
     StaleRebaseBounds,
@@ -51,7 +51,7 @@ impl OperationRefusal {
             Self::NoMergeSession => copy::REFUSAL_NO_MERGE_SESSION,
             Self::RecoveryUnavailable => copy::REFUSAL_RECOVERY_UNAVAILABLE,
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
-            Self::MarkersLeft => copy::REFUSAL_MARKERS_LEFT,
+            Self::EditCrossesConflict => copy::REFUSAL_EDIT_CROSSES_CONFLICT,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
             Self::EmptyRebaseBounds => copy::REFUSAL_EMPTY_BOUNDS,
             Self::StaleRebaseBounds => copy::REFUSAL_STALE_BOUNDS,
@@ -747,6 +747,30 @@ fn result_outcome(
         },
         _ => OperationOutcome::Completed,
     }
+}
+
+pub fn ends_conflicts(operation: &MutationOperation) -> bool {
+    matches!(
+        operation,
+        MutationOperation::ResolveConflicts { .. }
+            | MutationOperation::ResolveBranchIntegrationConflicts { .. }
+            | MutationOperation::ContinueNativeRebase { .. }
+            | MutationOperation::SkipNativeRebase { .. }
+            | MutationOperation::AbortNativeRebase { .. }
+            | MutationOperation::ContinueRebase { .. }
+            | MutationOperation::AbortRebase { .. }
+            | MutationOperation::ContinueMerge { .. }
+            | MutationOperation::AbortMerge { .. }
+            | MutationOperation::ContinueBranchIntegrationMerge { .. }
+            | MutationOperation::AbortBranchIntegrationMerge { .. }
+            | MutationOperation::ContinueBranchIntegrationRebase { .. }
+            | MutationOperation::AbortBranchIntegrationRebase { .. }
+            | MutationOperation::ContinueRevert { .. }
+            | MutationOperation::AbortRevert { .. }
+            | MutationOperation::ContinueCherryPick { .. }
+            | MutationOperation::SkipCherryPick { .. }
+            | MutationOperation::AbortCherryPick { .. }
+    )
 }
 
 pub fn classify_results(

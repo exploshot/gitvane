@@ -183,7 +183,7 @@ pub use commit_graph::{
 };
 pub use conflicts::{
     MAX_CONFLICT_RESOLUTIONS, MAX_MERGED_CONFLICT_BATCH_BYTES, MAX_MERGED_CONFLICT_CONTENT_BYTES,
-    compose_conflict_both, get_merge_conflicts, has_conflict_markers, resolve_merge_conflicts,
+    compose_conflict_both, get_merge_conflicts, resolve_merge_conflicts,
     resolve_merge_conflicts_pinned, seal_conflict_agent_bundle, validate_conflict_resolutions,
 };
 pub use consequences::preview_destructive_operation;

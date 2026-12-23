@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use git_engine::has_conflict_markers;
 use shared_types::{
     BranchIntegrationOperation, BranchIntegrationSession, ConflictBlob, ConflictResolution,
     ConflictResolutionChoice, DiffLineOrigin, MergeConflict,
@@ -140,48 +139,26 @@ pub struct ResultEditor {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum BlockPlace {
-    At { range: Range<usize>, edited: bool },
-    Merged,
-}
-
-impl BlockPlace {
-    fn is_edited(&self) -> bool {
-        matches!(self, Self::Merged | Self::At { edited: true, .. })
-    }
-
-    fn shift(&mut self, from: usize, to: usize) {
-        if let Self::At { range, .. } = self {
-            *range = range.start - from + to..range.end - from + to;
-        }
-    }
-
-    fn follow(&mut self, changed: &Range<usize>, changed_end: usize) -> bool {
-        let Self::At { range, edited } = self else {
-            return false;
-        };
-        let touched = if range.is_empty() {
-            let inserted_here = changed.is_empty() && changed.start == range.start;
-            inserted_here || (changed.start < range.start && range.start < changed.end)
-        } else {
-            changed.start < range.end && changed.end > range.start
-        };
-        if touched && (changed.start < range.start || changed.end > range.end) {
-            *self = Self::Merged;
-        } else if touched {
-            *edited = true;
-            range.end = range.end - changed.end + changed_end;
-        } else if changed.end <= range.start {
-            self.shift(changed.end, changed_end);
-        }
-        touched
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct HandEdit {
     text: String,
-    places: Vec<BlockPlace>,
+    places: Vec<Option<Range<usize>>>,
+}
+
+fn shift(range: &mut Range<usize>, from: usize, to: usize) {
+    *range = range.start - from + to..range.end - from + to;
+}
+
+fn touches(range: &Range<usize>, changed: &Range<usize>) -> bool {
+    if range.is_empty() {
+        let inserted_here = changed.is_empty() && changed.start == range.start;
+        inserted_here || (changed.start < range.start && range.start < changed.end)
+    } else {
+        changed.start < range.end && changed.end > range.start
+    }
+}
+
+fn last_line(text: &str) -> Option<&str> {
+    text.split_inclusive(LINE_BREAK).next_back()
 }
 
 fn shared_length<'a>(
@@ -199,31 +176,76 @@ impl HandEdit {
             self.text[start..].split_inclusive(LINE_BREAK).rev(),
             text[start..].split_inclusive(LINE_BREAK).rev(),
         );
-        let changed = start..self.text.len() - tail;
-        let changed_end = text.len() - tail;
+        let mut changed = start..self.text.len() - tail;
+        let mut changed_end = text.len() - tail;
+        let one_sided = changed.is_empty() || changed_end == start;
+        let (longer, end) = if changed.is_empty() {
+            (text.as_str(), changed_end)
+        } else {
+            (self.text.as_str(), changed.end)
+        };
+        let clear_of_blocks = std::iter::successors(Some(0), |offset| {
+            let line = last_line(&longer[start - offset..end - offset])?;
+            (one_sided && last_line(&longer[..start - offset]) == Some(line))
+                .then_some(offset + line.len())
+        })
+        .find(|offset| {
+            let moved = changed.start - offset..changed.end - offset;
+            !self.places.iter().flatten().any(|range| touches(range, &moved))
+        });
+        if let Some(offset) = clear_of_blocks {
+            changed = changed.start - offset..changed.end - offset;
+            changed_end -= offset;
+        }
         let mut claimed = false;
         for place in &mut self.places {
-            if claimed {
-                place.shift(changed.end, changed_end);
-            } else {
-                claimed = place.follow(&changed, changed_end) && changed.is_empty();
+            let Some(range) = place else {
+                continue;
+            };
+            if !claimed && touches(range, &changed) {
+                claimed = changed.is_empty();
+                if changed.start < range.start || changed.end > range.end {
+                    *place = None;
+                } else {
+                    range.end = range.end - changed.end + changed_end;
+                }
+            } else if changed.end <= range.start {
+                shift(range, changed.end, changed_end);
             }
         }
         self.text = text;
     }
 
     fn replace_block(&mut self, block: usize, content: &str) -> bool {
-        let Some(BlockPlace::At { range, .. }) = self.places.get(block) else {
+        let Some(Some(range)) = self.places.get_mut(block) else {
             return false;
         };
         let replaced = range.clone();
+        range.end = replaced.start + content.len();
+        let end = range.end;
         self.text.replace_range(replaced.clone(), content);
-        let end = replaced.start + content.len();
-        for later in self.places.iter_mut().skip(block + 1) {
-            later.shift(replaced.end, end);
+        for later in self.places.iter_mut().skip(block + 1).flatten() {
+            shift(later, replaced.end, end);
         }
-        self.places[block] = BlockPlace::At { range: replaced.start..end, edited: false };
         true
+    }
+}
+
+fn chosen_text(ours: &[String], theirs: &[String], pick: Option<&HunkChoice>) -> String {
+    match pick {
+        None | Some(HunkChoice::Side(ConflictSide::Ours)) => ours.concat(),
+        Some(HunkChoice::Side(ConflictSide::Theirs)) => theirs.concat(),
+        Some(HunkChoice::Both(ConflictSide::Ours)) => ours.concat() + &theirs.concat(),
+        Some(HunkChoice::Both(ConflictSide::Theirs)) => theirs.concat() + &ours.concat(),
+        Some(HunkChoice::Neither) => String::new(),
+        Some(HunkChoice::Lines(selection)) => {
+            let ours = ours.iter().zip(&selection.ours);
+            let theirs = theirs.iter().zip(&selection.theirs);
+            ours.chain(theirs)
+                .filter(|(_, picked)| **picked)
+                .map(|(line, _)| line.as_str())
+                .collect()
+        }
     }
 }
 
@@ -251,17 +273,9 @@ impl ResultEditor {
         Some(Self { picks: vec![None; ranges.len()], base, ranges, theirs, edited: None })
     }
 
-    fn ours_lines(&self, hunk: usize) -> Option<&[String]> {
-        let range = self.ranges.get(hunk)?;
-        self.base.get(range.start..range.end)
-    }
-
-    fn theirs_lines(&self, hunk: usize) -> Option<&[String]> {
-        self.theirs.get(hunk).map(Vec::as_slice)
-    }
-
     pub fn lines(&self, hunk: usize) -> Option<(&[String], &[String])> {
-        Some((self.ours_lines(hunk)?, self.theirs_lines(hunk)?))
+        let ours = self.base.get(self.ranges.get(hunk)?.clone())?;
+        Some((ours, self.theirs.get(hunk)?))
     }
 
     pub fn line_selection(&self, hunk: usize) -> Option<&LineSelection> {
@@ -271,35 +285,15 @@ impl ResultEditor {
         }
     }
 
-    fn block_text(&self, hunk: usize) -> Option<String> {
-        let (ours, theirs) = self.lines(hunk)?;
-        let pick = self.picks.get(hunk)?;
-        Some(match pick {
-            None | Some(HunkChoice::Side(ConflictSide::Ours)) => ours.concat(),
-            Some(HunkChoice::Side(ConflictSide::Theirs)) => theirs.concat(),
-            Some(HunkChoice::Both(ConflictSide::Ours)) => ours.concat() + &theirs.concat(),
-            Some(HunkChoice::Both(ConflictSide::Theirs)) => theirs.concat() + &ours.concat(),
-            Some(HunkChoice::Neither) => String::new(),
-            Some(HunkChoice::Lines(selection)) => {
-                let ours = ours.iter().zip(&selection.ours);
-                let theirs = theirs.iter().zip(&selection.theirs);
-                ours.chain(theirs)
-                    .filter(|(_, picked)| **picked)
-                    .map(|(line, _)| line.as_str())
-                    .collect()
-            }
-        })
-    }
-
     fn composed(&self) -> HandEdit {
         let mut text = String::new();
         let mut places = Vec::with_capacity(self.ranges.len());
         let mut next = 0;
-        for (index, range) in self.ranges.iter().enumerate() {
+        for ((range, theirs), pick) in self.ranges.iter().zip(&self.theirs).zip(&self.picks) {
             text.extend(self.base[next..range.start].iter().map(String::as_str));
             let start = text.len();
-            text.extend(self.block_text(index));
-            places.push(BlockPlace::At { range: start..text.len(), edited: false });
+            text.push_str(&chosen_text(&self.base[range.clone()], theirs, pick.as_ref()));
+            places.push(Some(start..text.len()));
             next = range.end;
         }
         text.extend(self.base[next..].iter().map(String::as_str));
@@ -314,27 +308,28 @@ impl ResultEditor {
     }
 
     fn retype(&mut self, text: String) {
-        if self.edited.is_none() {
-            self.edited = Some(self.composed());
-        }
-        if let Some(edit) = self.edited.as_mut() {
-            edit.retype(text);
+        let composed = self.composed();
+        if composed.text == text {
+            self.edited = None;
+        } else {
+            self.edited.get_or_insert(composed).retype(text);
         }
     }
 
     fn is_edited(&self, index: usize) -> bool {
-        self.edited
-            .as_ref()
-            .and_then(|edit| edit.places.get(index))
-            .is_some_and(BlockPlace::is_edited)
+        let (Some(edit), Some((ours, theirs))) = (&self.edited, self.lines(index)) else {
+            return false;
+        };
+        match (edit.places.get(index), self.picks.get(index)) {
+            (Some(Some(range)), Some(pick)) => {
+                edit.text[range.clone()] != chosen_text(ours, theirs, pick.as_ref())
+            }
+            (place, _) => place.is_some(),
+        }
     }
 
     fn is_open(&self, index: usize) -> bool {
         !self.is_edited(index) && self.picks.get(index).is_some_and(pick_is_open)
-    }
-
-    fn markers_left(&self) -> bool {
-        self.edited.as_ref().is_some_and(|edit| has_conflict_markers(edit.text.as_bytes()))
     }
 
     pub fn hunk_state(&self, index: usize) -> Option<HunkState> {
@@ -364,9 +359,7 @@ impl ResultEditor {
     }
 
     fn settled(&self) -> bool {
-        (self.edited.is_some() || !self.picks.is_empty())
-            && self.next_open_from(0).is_none()
-            && !self.markers_left()
+        (self.edited.is_some() || !self.picks.is_empty()) && self.next_open_from(0).is_none()
     }
 
     fn next_open_from(&self, start: usize) -> Option<usize> {
@@ -384,32 +377,25 @@ impl ResultEditor {
     }
 
     fn set_pick(&mut self, hunk: usize, choice: HunkChoice) -> bool {
-        let Some(slot) = self.picks.get_mut(hunk) else {
+        let Some((ours, theirs)) = self.lines(hunk) else {
             return false;
         };
-        *slot = Some(choice);
-        let content = self.block_text(hunk);
-        let placed = match (self.edited.as_mut(), content) {
-            (Some(edit), Some(content)) => edit.replace_block(hunk, &content),
-            _ => false,
-        };
-        if !placed {
-            self.edited = None;
+        let content = chosen_text(ours, theirs, Some(&choice));
+        if let Some(edit) = self.edited.as_mut()
+            && !edit.replace_block(hunk, &content)
+        {
+            return false;
         }
+        self.picks[hunk] = Some(choice);
         true
     }
 
     fn toggle_line(&mut self, hunk: usize, side: ConflictSide, line: usize) -> bool {
-        let Some(ours_len) = self.ours_lines(hunk).map(<[String]>::len) else {
+        let (Some((ours, theirs)), Some(pick)) = (self.lines(hunk), self.picks.get(hunk)) else {
             return false;
         };
-        let Some(theirs_len) = self.theirs_lines(hunk).map(<[String]>::len) else {
-            return false;
-        };
-        let Some(slot) = self.picks.get(hunk).cloned() else {
-            return false;
-        };
-        let mut selection = match slot {
+        let (ours_len, theirs_len) = (ours.len(), theirs.len());
+        let mut selection = match pick.clone() {
             Some(HunkChoice::Lines(selection)) => selection,
             Some(HunkChoice::Side(ConflictSide::Ours)) => {
                 let mut selection = LineSelection::new(ours_len, theirs_len);
@@ -504,10 +490,6 @@ impl ConflictFile {
 
     pub fn is_resolved(&self) -> bool {
         self.choice.is_some() || self.editor.as_ref().is_some_and(ResultEditor::settled)
-    }
-
-    fn markers_left(&self) -> bool {
-        self.choice.is_none() && self.editor.as_ref().is_some_and(ResultEditor::markers_left)
     }
 
     fn matches_disk_of(&self, other: &Self) -> bool {
@@ -884,9 +866,6 @@ impl ConflictsModel {
     }
 
     pub fn resolutions(&self) -> Result<Vec<ConflictResolution>, OperationRefusal> {
-        if self.files.iter().any(ConflictFile::markers_left) {
-            return Err(OperationRefusal::MarkersLeft);
-        }
         if self.files.is_empty() || self.resolved() != self.files.len() {
             return Err(OperationRefusal::Unresolved);
         }

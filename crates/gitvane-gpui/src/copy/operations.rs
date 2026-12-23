@@ -22,7 +22,8 @@ pub const REFUSAL_NO_CHOICE: &str = "Choose how to integrate first";
 pub const REFUSAL_SESSION_UNAVAILABLE: &str = "The integration worktree is unavailable";
 pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found";
 pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
-pub const REFUSAL_MARKERS_LEFT: &str = "The edited result still contains conflict markers";
+pub const REFUSAL_EDIT_CROSSES_CONFLICT: &str =
+    "Your edit reaches past this conflict; undo that edit before picking a side";
 pub const REFUSAL_INVALID_REBASE_DATE: &str = "A commit in the rebase plan has an invalid date";
 pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
 pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";

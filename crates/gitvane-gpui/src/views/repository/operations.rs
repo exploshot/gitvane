@@ -21,9 +21,9 @@ use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
-    classify_results, finish_plan, integration_leftover, mutation_unavailable_reason,
-    recovery_plan, recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan,
-    syntax_language, undo_offer,
+    classify_results, ends_conflicts, finish_plan, integration_leftover,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, session_from_outcome,
+    session_rows, submit_plan, syntax_language, undo_offer,
 };
 use crate::organisms::{
     conflicts_leave_modal, conflicts_panel, integration_dialog, integration_undo,
@@ -185,14 +185,12 @@ impl RepositoryView {
                 c.choose(side);
             }),
             OperationAction::ChooseHunk(hunk, pick) => {
-                self.with_conflicts(|c| {
-                    c.choose_hunk(hunk, pick.into_choice());
-                });
+                self.pick_conflict(|c| c.choose_hunk(hunk, pick.into_choice()), cx);
                 self.reveal_conflict_hunk();
             }
-            OperationAction::ToggleHunkLine(hunk, side, line) => self.with_conflicts(|c| {
-                c.toggle_hunk_line(hunk, side, line);
-            }),
+            OperationAction::ToggleHunkLine(hunk, side, line) => {
+                self.pick_conflict(|c| c.toggle_hunk_line(hunk, side, line), cx)
+            }
             OperationAction::SelectHunk(hunk) => {
                 self.with_conflicts(|c| {
                     c.select_hunk(hunk);
@@ -262,6 +260,16 @@ impl RepositoryView {
     fn with_conflicts<T>(&mut self, apply: impl FnOnce(&mut ConflictsModel) -> T) {
         if let Some(conflicts) = self.operations.conflicts.as_mut() {
             apply(conflicts);
+        }
+    }
+
+    fn pick_conflict(
+        &mut self,
+        pick: impl FnOnce(&mut ConflictsModel) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.operations.conflicts.as_mut().is_some_and(|conflicts| !pick(conflicts)) {
+            self.refuse_operation(OperationRefusal::EditCrossesConflict, cx);
         }
     }
 
@@ -604,6 +612,7 @@ impl RepositoryView {
     ) {
         let OperationPlan { operations, job, failure, checkout } = plan;
         self.release_shown_stash(&operations);
+        let ends = operations.iter().any(ends_conflicts);
         let request = self.session_request();
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
@@ -622,7 +631,7 @@ impl RepositoryView {
                             for leftover in results.iter().filter_map(integration_leftover) {
                                 view.warn_leftover(Some(leftover), cx);
                             }
-                            view.finish_plan_outcome(outcome, job, cx);
+                            view.finish_plan_outcome(outcome, job, ends, cx);
                             if switched
                                 && view.graph_selected == selected
                                 && let Some(sha) = &reveal
@@ -648,17 +657,18 @@ impl RepositoryView {
         &mut self,
         outcome: OperationOutcome,
         job: &'static str,
+        ends: bool,
         cx: &mut Context<Self>,
     ) {
         self.load_recoverable(cx);
         self.reload(cx);
         match outcome {
             OperationOutcome::Completed => {
-                self.operations.close_all();
+                self.close_finished(ends, cx);
                 self.announce(copy::job_finished(job), cx);
             }
             OperationOutcome::HeadKept(detail) => {
-                self.operations.close_all();
+                self.close_finished(ends, cx);
                 let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
                 self.messages.update(cx, |messages, cx| {
                     messages.push_severity(severity, summary, Some(detail), None, cx)
@@ -791,7 +801,7 @@ impl RepositoryView {
                         view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                     }
                     None => {
-                        view.operations.close_all();
+                        view.close_finished(false, cx);
                         view.operations.undo = undo_offer(&outcome);
                         view.warn_leftover(outcome.leftover(), cx);
                         view.announce(copy::INTEGRATION_APPLIED, cx);
@@ -807,6 +817,15 @@ impl RepositoryView {
     pub(super) fn replace_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
         if self.guard_conflicts_choices(cx) {
             self.open_conflicts(scope, cx);
+        }
+    }
+
+    fn close_finished(&mut self, ends_conflicts: bool, cx: &mut Context<Self>) {
+        if ends_conflicts {
+            self.operations.close_all();
+        } else {
+            self.operations.close_all_keeping_conflicts();
+            self.reread_conflicts(cx);
         }
     }
 

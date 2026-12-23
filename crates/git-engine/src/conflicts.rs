@@ -280,12 +280,10 @@ fn workdir_content_oid(
         .map_err(|err| conflict_err(path, "hash_conflict", err.message()))
 }
 
-pub fn has_conflict_markers(content: &[u8]) -> bool {
+fn has_conflict_markers(content: &[u8]) -> bool {
     content.split(|byte| *byte == b'\n').any(|line| {
-        [CONFLICT_START, CONFLICT_ANCESTOR, CONFLICT_END].into_iter().any(|marker| {
-            line.strip_prefix(marker)
-                .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
-        })
+        line.strip_prefix(CONFLICT_START)
+            .is_some_and(|rest| rest.first().is_none_or(u8::is_ascii_whitespace))
     })
 }
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fs::File;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -131,6 +131,24 @@ impl VerifiedPausedConflict<'_> {
         Ok(bundle)
     }
 
+    pub fn pin_proposal(
+        &self,
+        bundle: &ConflictAgentBundle,
+        proposal: &mut ConflictAgentProposal,
+    ) -> Result<()> {
+        let current = self.bundle_with(|path| {
+            let conflicts = git_engine::get_merge_conflicts(path)?;
+            for resolution in &mut proposal.resolutions {
+                resolution.workdir_oid = conflicts
+                    .iter()
+                    .find(|conflict| conflict.path == resolution.path)
+                    .and_then(|conflict| conflict.workdir_oid.clone());
+            }
+            Ok(conflicts)
+        })?;
+        if current == *bundle { Ok(()) } else { Err(refused(ConflictAgentRefusal::NodeMismatch)) }
+    }
+
     pub fn accept(
         &self,
         bundle: &ConflictAgentBundle,
@@ -147,23 +165,10 @@ impl VerifiedPausedConflict<'_> {
         accepted: bool,
         resolve: impl FnOnce(&str, &File, &[ConflictResolution]) -> Result<()>,
     ) -> Result<()> {
-        let mut workdir_oids = HashMap::new();
-        let current = self.bundle_with(|path| {
-            let conflicts = git_engine::get_merge_conflicts(path)?;
-            workdir_oids.extend(
-                conflicts
-                    .iter()
-                    .map(|conflict| (conflict.path.clone(), conflict.workdir_oid.clone())),
-            );
-            Ok(conflicts)
-        })?;
-        if current != *bundle {
+        if self.bundle()? != *bundle {
             return Err(refused(ConflictAgentRefusal::NodeMismatch));
         }
-        let mut resolutions = accept_conflict_agent_proposal(bundle, proposal, accepted)?;
-        for resolution in &mut resolutions {
-            resolution.workdir_oid = workdir_oids.remove(&resolution.path).flatten();
-        }
+        let resolutions = accept_conflict_agent_proposal(bundle, proposal, accepted)?;
         self.validate_alias()?;
         let path = self
             .worktree_path

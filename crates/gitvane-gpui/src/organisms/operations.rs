@@ -222,7 +222,10 @@ fn case_notice(file: &ConflictFile, sides_swapped: bool) -> Div {
         .gap_3()
         .child(badge(label, tone))
         .child(muted_text(detail))
-        .children(file.ancestor_present.then(|| muted_text(copy::CONFLICT_ANCESTOR_PRESENT)))
+        .child(
+            muted_text(copy::CONFLICT_ANCESTOR_PRESENT)
+                .when(!file.ancestor_present, |note| note.invisible()),
+        )
         .children(sides_swapped.then(|| muted_text(copy::CONFLICT_REBASE_SIDES_SWAPPED)))
 }
 
@@ -686,32 +689,35 @@ pub fn conflicts_panel(
                 .min_h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX))
                 .child(files)
                 .child(panes)
-                .children(conflict_overview(
-                    selected,
-                    selected.hunk_cursor(),
-                    &scrolls.overview,
-                    on_action,
+                .child(div().w(px(theme::CONFLICT_OVERVIEW_WIDTH_PX)).flex_none().children(
+                    conflict_overview(
+                        selected,
+                        selected.hunk_cursor(),
+                        &scrolls.overview,
+                        on_action,
+                    ),
                 )),
         )
         .child(toolbar)
-        .children(selected.editor.as_ref().map(|editor| {
+        .child(
             scrollbar_frame(
                 (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
                 &scrolls.hunks,
-                div().id(CONFLICT_HUNK_LIST_ID).flex().flex_col().children(hunk_rows(
-                    editor,
-                    selected.hunk_cursor(),
-                    on_action,
-                )),
+                v_flex().id(CONFLICT_HUNK_LIST_ID).children(
+                    selected
+                        .editor
+                        .iter()
+                        .flat_map(|editor| hunk_rows(editor, selected.hunk_cursor(), on_action)),
+                ),
             )
-            .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
-            .flex_none()
-        }))
-        .children(selected.editor.as_ref().map(|editor| {
-            v_flex().h(px(theme::CONFLICT_LINE_PICKER_HEIGHT_PX)).flex_none().children(
-                hunk_line_picker(editor, selected.hunk_cursor(), &scrolls.lines, on_action),
-            )
-        }))
+            .h(px(theme::CONFLICT_HUNKS_HEIGHT_PX))
+            .flex_none(),
+        )
+        .child(v_flex().h(px(theme::CONFLICT_LINE_PICKER_HEIGHT_PX)).flex_none().children(
+            selected.editor.as_ref().and_then(|editor| {
+                hunk_line_picker(editor, selected.hunk_cursor(), &scrolls.lines, on_action)
+            }),
+        ))
 }
 
 pub fn conflicts_leave_modal(

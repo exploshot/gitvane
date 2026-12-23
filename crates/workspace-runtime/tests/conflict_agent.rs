@@ -95,7 +95,7 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
     let source = source_path.to_str().expect("source path");
     let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
     let bundle = verified.bundle().expect("paused bundle");
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
             workdir_oid: None,
@@ -103,6 +103,7 @@ fn repoint_during_accept_cannot_resolve_a_foreign_repository() {
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     let result = verified.accept_with(&bundle, proposal, true, |path, pin, resolutions| {
         repoint_to_foreign(root.path(), &alias);
         git_engine::resolve_merge_conflicts_pinned(path, pin, resolutions)
@@ -127,7 +128,7 @@ fn accepted_conflict_writes_the_pinned_worktree() {
     let source = source_path.to_str().expect("source path");
     let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
     let bundle = verified.bundle().expect("paused bundle");
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
             workdir_oid: None,
@@ -135,6 +136,7 @@ fn accepted_conflict_writes_the_pinned_worktree() {
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     verified.accept(&bundle, proposal, true).expect("pinned resolution");
     assert_eq!(
         std::fs::read_to_string(root.path().join("paused-worktree").join(CONFLICT_FILE))
@@ -150,7 +152,7 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
     let source = source_path.to_str().expect("source path");
     let verified = verified_paused_node(source, &operation, "feature/a").expect("verified pause");
     let bundle = verified.bundle().expect("paused bundle");
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
             workdir_oid: None,
@@ -158,6 +160,7 @@ fn swapping_paused_directory_after_alias_validation_refuses_foreign_resolution()
             choice: ConflictResolutionChoice::Merged { content: b"resolved\n".to_vec() },
         }],
     };
+    verified.pin_proposal(&bundle, &mut proposal).expect("pinned proposal");
     let paused_path = root.path().join("paused-worktree");
     let original = std::fs::read(paused_path.join(CONFLICT_FILE)).expect("original paused content");
     let moved_path = root.path().join("moved-paused-worktree");

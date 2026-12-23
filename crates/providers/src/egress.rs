@@ -23,8 +23,8 @@ use rustls::server::Acceptor;
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
-    OPENAI_SERVICE_URL,
+    AccountCredentialReference, AccountId as ModelAccountId, AccountProfile, AccountRegistry,
+    AccountToolKind, OPENAI_SERVICE_URL,
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
@@ -45,7 +45,7 @@ pub const MAX_EGRESS_EVENTS: usize = 256;
 const HTTPS_PORT: u16 = shared_types::microvm::EGRESS_HTTPS_PORT;
 const MAX_REDIRECTS: usize = 5;
 pub const MAX_EGRESS_BODY_BYTES: usize = 512 * 1024;
-const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
 const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
@@ -97,7 +97,7 @@ const WEBSOCKET_KEY_BYTES: usize = 16;
 const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const WEBSOCKET_STATUS: u16 = 101;
 const MAX_GUEST_HEADERS: usize = 14;
-const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
+pub const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const JSON_CONTENT_TYPE: &str = "application/json";
 pub(crate) const BEARER_PREFIX: &[u8] = b"Bearer ";
@@ -634,7 +634,11 @@ async fn receive_upstream_response(
                 Some(total_deadline) => total_deadline.min(inter_chunk_deadline),
                 None => inter_chunk_deadline,
             };
-            let chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()).await;
+            let chunk = tokio::select! {
+                biased;
+                () = sender.closed() => return,
+                chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()) => chunk,
+            };
             let chunk = match chunk {
                 Ok(Ok(Some(chunk))) => chunk,
                 Ok(Ok(None)) => break,
@@ -764,6 +768,42 @@ pub struct ProfileCredentials {
 }
 
 impl ProfileCredentials {
+    pub fn for_key_account(account: &AccountProfile) -> Result<(EgressPolicy, Self)> {
+        if !account.enabled || !account.paid_by_key() {
+            return Err(refused());
+        }
+        let (mut policy, mut credentials) = Self::from_profiles(&[])?;
+        credentials.allow_model_account(
+            &mut policy,
+            account.tool,
+            &account.credential,
+            &account.id,
+            false,
+        )?;
+        Ok((policy, credentials))
+    }
+
+    pub fn model_request_url(&self, account_id: &str, target: &str) -> Result<String> {
+        let key = self
+            .model_entries
+            .iter()
+            .find(|entry| entry.account_id == account_id)
+            .and_then(|entry| entry.key.as_ref())
+            .ok_or_else(refused)?;
+        let request_base = if key.routed { OPENAI_SERVICE_URL } else { &key.base };
+        let base = Url::parse(request_base).map_err(|_| refused())?;
+        let origin = &base[..url::Position::BeforePath];
+        let raw = format!("{origin}{target}");
+        let url = Url::parse(&raw).map_err(|_| refused())?;
+        if !target.starts_with('/')
+            || url.as_str() != raw
+            || model_resource(request_base, &url).is_none()
+        {
+            return Err(refused());
+        }
+        Ok(raw)
+    }
+
     pub fn model_hosts(&self) -> Vec<String> {
         self.model_entries.iter().map(|entry| entry.host.clone()).collect()
     }

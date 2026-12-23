@@ -88,7 +88,8 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
                         on_action,
                         SwitchDialogAction::ToggleUntrackedConsent,
                     ),
-                ),
+                )
+                .debug_selector(|| SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID.to_owned()),
             ))
             .child(
                 div().h_6().flex_none().children(

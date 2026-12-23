@@ -5,19 +5,16 @@ use super::{REPOSITORY_UNAVAILABLE_GROUP, RepositoryView};
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{AmendState, Notice};
-use crate::runtime::is_remote_path;
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
-const IDENTITY_NOTICE_GROUP: &str = "composer-identity";
 pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
 
 pub(super) struct NoticedComposer {
     amend: AmendState,
-    identity_missing: bool,
 }
 
 impl NoticedComposer {
-    pub(super) const QUIET: Self = Self { amend: AmendState::Off, identity_missing: false };
+    pub(super) const QUIET: Self = Self { amend: AmendState::Off };
 }
 
 impl RepositoryView {
@@ -29,7 +26,6 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let groups = [
             AMEND_NOTICE_GROUP,
-            IDENTITY_NOTICE_GROUP,
             COUPLING_MESSAGE_GROUP,
             MESSAGE_INSIGHTS_NOTICE_GROUP,
             REPOSITORY_UNAVAILABLE_GROUP,
@@ -91,19 +87,5 @@ impl RepositoryView {
             }
         };
         self.sync_notices(AMEND_NOTICE_GROUP, MessageKind::AmendNotice, &notices, cx);
-    }
-
-    pub(super) fn report_identity(&mut self, cx: &mut Context<Self>) {
-        let missing = self.identity.is_none() && !is_remote_path(&self.path);
-        if missing == self.noticed.identity_missing {
-            return;
-        }
-        self.noticed.identity_missing = missing;
-        let notices = if missing {
-            vec![Notice::line(MessageSeverity::Error, copy::COMPOSER_IDENTITY_MISSING)]
-        } else {
-            Vec::new()
-        };
-        self.sync_notices(IDENTITY_NOTICE_GROUP, MessageKind::IdentityNotice, &notices, cx);
     }
 }

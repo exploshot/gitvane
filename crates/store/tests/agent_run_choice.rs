@@ -72,7 +72,7 @@ fn a_replaced_repository_loses_its_choice_while_a_linked_worktree_keeps_it() {
         Some(RepositoryAgentChoice::InMicroVm)
     );
 
-    fs::remove_dir_all(&repo).expect("remove repository");
+    fs::rename(&repo, scratch.path().join("moved")).expect("move repository away");
     fs::create_dir_all(&repo).expect("replace repository");
     let replaced_identity = RepositoryIdentity::from_directory(&repo).expect("identity");
     assert_ne!(replaced_identity, identity);

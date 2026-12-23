@@ -148,6 +148,7 @@ impl SettingsView {
             confirmation_card(
                 &ManagementConfirmation::remove_tracker(tracker.label.clone()),
                 &ConsequenceView::none(),
+                false,
                 Box::new(move |_, _, cx| {
                     confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
                 }),

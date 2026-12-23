@@ -135,7 +135,7 @@ fn every_destructive_operation_variant_reaches_a_preview() {
 
     let mut exercised = BTreeSet::new();
     for operation in &operations {
-        preview_destructive_operation(fixture.repo_path(), operation)
+        preview_destructive_operation(fixture.repo_path(), operation, &|| Ok(()))
             .expect("every variant must dispatch to a preview");
         let value = serde_json::to_value(operation).unwrap();
         exercised.insert(value["kind"].as_str().unwrap().to_owned());
@@ -153,22 +153,24 @@ fn rewrite_range(fixture: &Fixture) -> DestructiveOperation {
 }
 
 #[test]
-fn rewrite_counts_multiple_remotes_and_ignores_deleted_reference() {
+fn rewrite_counts_multiple_remotes_and_ignores_missing_reference() {
     let fixture = Fixture::new("rewrite-remotes");
-    for (remote, tip) in
-        [("origin", fixture.middle), ("fork", fixture.tip), ("deleted", fixture.tip)]
-    {
+    for (remote, tip) in [("origin", fixture.middle), ("fork", fixture.tip)] {
         fixture.repo.remote(remote, "https://example.test/repo").unwrap();
         fixture
             .repo
             .reference(&format!("refs/remotes/{remote}/feature"), tip, true, "fixture")
             .unwrap();
     }
-    fixture.repo.find_reference("refs/remotes/deleted/feature").unwrap().delete().unwrap();
+    fixture.repo.remote("missing", "https://example.test/repo").unwrap();
+    let dangling = Oid::from_str(&"f".repeat(40)).unwrap();
+    fixture.repo.reference("refs/remotes/missing/feature", dangling, true, "fixture").unwrap();
     std::fs::write(fixture.repo.commondir().join("FETCH_HEAD"), "fixture").unwrap();
     let preview =
-        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture)).unwrap();
+        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture), &|| Ok(()))
+            .unwrap();
     let warning = preview.remote_rewrite.unwrap();
+    assert!(!warning.capped);
     assert_eq!(warning.published_commits, 2);
     assert_eq!(warning.branches.len(), 2);
     for (name, count) in [("origin/feature", 1), ("fork/feature", 2)] {
@@ -193,14 +195,16 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
         repo.find_branch(&head, git2::BranchType::Local).unwrap().rename("feature", true).unwrap();
     }
     let preview =
-        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture)).unwrap();
+        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture), &|| Ok(()))
+            .unwrap();
     let own = preview.remote_rewrite.unwrap();
     assert_eq!(own.published_commits, 2);
     assert!(own.own_branch);
     assert_eq!(own.touches_default_branch, Some(false));
     repo.reference(ORIGIN_MAIN, fixture.tip, true, "fixture").unwrap();
     let preview =
-        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture)).unwrap();
+        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture), &|| Ok(()))
+            .unwrap();
     let default = preview.remote_rewrite.unwrap();
     assert_eq!(default.published_commits, own.published_commits);
     assert_eq!(default.touches_default_branch, Some(true));

@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, SurfaceVariant, action_click, action_press, button,
-    secondary_button, section_title, surface, text_action,
+    muted_text, secondary_button, section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -244,30 +244,31 @@ pub fn reword_modal(
     title: &'static str,
     field: AnyElement,
     consequence: &ConsequenceView,
+    reserve_warning: bool,
     on_action: &ContextHandler,
 ) -> AnyElement {
-    deferred(modal_frame(
-        surface(SurfaceVariant::Menu)
-            .gap_2()
-            .child(section_title(title))
+    let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title));
+    let panel = if reserve_warning {
+        panel
             .child(super::discard_confirmation::warning_slot(
                 CONTEXT_PROMPT_SELECTOR,
-                consequence.lines.iter().cloned(),
+                consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
             ))
             .child(
                 div()
                     .h(px(theme::BUTTON_H_PX))
                     .children(consequence.prefer_revert.then(|| revert_action(on_action))),
             )
-            .child(prompt(field, on_action)),
-    ))
-    .with_priority(1)
-    .into_any_element()
+    } else {
+        panel
+    };
+    deferred(modal_frame(panel.child(prompt(field, on_action)))).with_priority(1).into_any_element()
 }
 
 pub fn confirmation_modal(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
+    reserve_warning: bool,
     focus: &FocusHandle,
     on_action: &ContextHandler,
 ) -> AnyElement {
@@ -288,24 +289,26 @@ pub fn confirmation_modal(
         CONTEXT_CONFIRMATION,
         &text,
         consequence,
+        reserve_warning,
         Box::new(move |_, _, cx| confirm(action, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
+    let frame = if prefer_revert {
+        div()
+            .child(div().h(px(theme::BUTTON_H_PX)).child(secondary_button(
+                crate::element_ids::CONTEXT_REWRITE_ANYWAY_ID,
+                copy::REWRITE_ANYWAY,
+                action_click(on_action, ContextAction::Confirm),
+            )))
+            .child(panel)
+    } else {
+        div().child(panel)
+    };
     deferred(
-        modal_frame(
-            div()
-                .child(div().h(px(theme::BUTTON_H_PX)).children(prefer_revert.then(|| {
-                    secondary_button(
-                        crate::element_ids::CONTEXT_REVERT_INSTEAD_ID,
-                        copy::REWRITE_ANYWAY,
-                        action_click(on_action, ContextAction::Confirm),
-                    )
-                })))
-                .child(panel),
-        )
-        .trap_focus(focus)
-        .key_context(DIALOG_CONTEXT)
-        .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),
+        modal_frame(frame)
+            .trap_focus(focus)
+            .key_context(DIALOG_CONTEXT)
+            .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),
     )
     .with_priority(1)
     .into_any_element()

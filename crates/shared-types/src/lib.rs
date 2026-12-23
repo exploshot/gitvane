@@ -2031,12 +2031,45 @@ pub struct OperationConsequence {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRewrite {
     pub published_commits: usize,
+    #[serde(default)]
+    pub capped: bool,
     pub branches: std::collections::BTreeMap<String, usize>,
     #[serde(default)]
     pub last_fetched_at: Option<String>,
     #[serde(default)]
     pub touches_default_branch: Option<bool>,
     pub own_branch: bool,
+}
+
+impl RemoteRewrite {
+    pub fn warning_text(&self) -> String {
+        if self.published_commits == 0 {
+            return String::new();
+        }
+        let branches = self
+            .branches
+            .iter()
+            .map(|(name, count)| format!("{count} on {name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let consequence = match (self.touches_default_branch, self.own_branch) {
+            (Some(true), _) => "Default branch: revert is safer. Others may have them.",
+            (_, true) => "These are your commits.",
+            _ => "Others may have these commits.",
+        };
+        let fetched = match self.last_fetched_at.as_deref() {
+            Some(at) => at,
+            None => "unknown",
+        };
+        let count = if self.capped {
+            format!("at least {}", self.published_commits)
+        } else {
+            self.published_commits.to_string()
+        };
+        format!(
+            "{count} of these commits are already on a remote ({branches}). {consequence} Rewriting needs a remote overwrite. Last recorded local fetch: {fetched}."
+        )
+    }
 }
 
 mod feedback;

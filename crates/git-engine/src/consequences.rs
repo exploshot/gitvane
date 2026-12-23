@@ -1,9 +1,9 @@
 use crate::repository::git_err;
 use crate::validation::validated_oid;
-use git2::{ErrorCode, Oid, Repository};
+use git2::{Commit, ErrorCode, Oid, Repository};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DestructiveOperation, OperationConsequence, RefKind, RemoteRewrite,
+    BranchRef, DestructiveOperation, OperationConsequence, RefKind, RemoteRewrite,
     WorktreeRemoveWithBranchRequest,
 };
 
@@ -17,6 +17,7 @@ pub(crate) const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
 pub fn preview_destructive_operation(
     repo_path: &str,
     operation: &DestructiveOperation,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<OperationConsequence> {
     let mut preview = match operation {
         DestructiveOperation::HistoryEdit { .. } | DestructiveOperation::RewriteRange { .. } => {
@@ -79,48 +80,63 @@ pub fn preview_destructive_operation(
         _ => None,
     };
     if let Some((head, base)) = range {
-        preview.remote_rewrite = Some(remote_rewrite(repo_path, &repo, head, &base)?);
+        preview.remote_rewrite = Some(remote_rewrite(repo_path, &repo, head, &base, checkpoint)?);
     }
     Ok(preview)
 }
 
 const PREVIEW: &str = "preview_destructive_operation";
-const RANGE_LIMIT: &str = "rewrite preview exceeds the commit limit";
 const FETCH_HEAD: &str = "FETCH_HEAD";
 const FETCH_TIME_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 
-fn remote_rewrite(path: &str, repo: &Repository, head: Oid, base: &[Oid]) -> Result<RemoteRewrite> {
-    use crate::branch_containment::range_walk;
-    let commits = range_walk(repo, head, base, &[])?
+fn remote_rewrite(
+    path: &str,
+    repo: &Repository,
+    head: Oid,
+    base: &[Oid],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RemoteRewrite> {
+    use crate::branch_containment::{WORD_BITS, range_walk, reach_masks};
+    let mut commits = range_walk(repo, head, base, &[])?
         .take(MAX_CONSEQUENCE_ENTRIES + 1)
         .map(|oid| oid.map_err(git_error))
         .collect::<Result<Vec<_>>>()?;
-    if commits.len() > MAX_CONSEQUENCE_ENTRIES {
-        return Err(Error::Validation { reason: RANGE_LIMIT.to_owned() });
-    }
+    let capped = commits.len() > MAX_CONSEQUENCE_ENTRIES;
+    commits.truncate(MAX_CONSEQUENCE_ENTRIES);
+
     let identity = crate::get_commit_identity(path, crate::GitEnvironmentPolicy::ScrubInherited)?;
     let mut own_branch = identity.is_some() && !commits.is_empty();
     for oid in &commits {
         let commit = repo.find_commit(*oid).map_err(git_error)?;
-        let author = commit.author();
-        let name = author.name().map_err(git_error)?;
-        let email = author.email().map_err(git_error)?;
-        own_branch &= identity
-            .as_ref()
-            .is_some_and(|identity| identity.name == name && identity.email == email);
+        own_branch &= identity.as_ref().zip(author_identity(&commit)).is_some_and(
+            |(identity, (name, email))| identity.name == name && identity.email == email,
+        );
     }
+
     let refs = crate::branches::list_branch_refs(path)?;
-    let mut tips = Vec::new();
+    let remotes: Vec<&BranchRef> = refs
+        .iter()
+        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .filter(|branch| resolves_to_commit(repo, &branch.target_sha))
+        .collect();
+    let range: std::collections::HashSet<Oid> = commits.iter().copied().collect();
+    let masks = reach_masks(repo, &remotes, &range, checkpoint)?;
+    let published_commits = commits.iter().filter(|oid| masks.contains_key(oid)).count();
+
     let mut branches = std::collections::BTreeMap::new();
     let mut touches_default_branch = false;
     let mut has_default_ref = false;
     let head_ref = repo.head().map_err(git_error)?;
     let head_name = head_ref.shorthand().map_err(git_error)?;
-    for branch in refs.iter().filter(|branch| matches!(branch.kind, RefKind::RemoteBranch)) {
-        let tip = validated_oid(&branch.target_sha)?;
-        let unpublished = count_walk(range_walk(repo, head, base, &[tip])?)?;
-        let count = commits.len().saturating_sub(unpublished);
-        tips.push(tip);
+    for (index, branch) in remotes.iter().enumerate() {
+        let count = commits
+            .iter()
+            .filter(|oid| {
+                masks
+                    .get(*oid)
+                    .is_some_and(|mask| mask[index / WORD_BITS] >> (index % WORD_BITS) & 1 == 1)
+            })
+            .count();
         if let Some(remote) = &branch.remote_name {
             match repo.find_reference(&format!("refs/remotes/{remote}/HEAD")) {
                 Ok(reference) => {
@@ -139,44 +155,38 @@ fn remote_rewrite(path: &str, repo: &Repository, head: Oid, base: &[Oid]) -> Res
             branches.insert(branch.name.clone(), count);
         }
     }
-    let unpublished = count_walk(range_walk(repo, head, base, &tips)?)?;
-    let last_fetched_at = match std::fs::metadata(repo.commondir().join(FETCH_HEAD)) {
-        Ok(metadata) => {
-            let seconds = metadata
-                .modified()
-                .map_err(preview_error)?
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(preview_error)?
-                .as_secs();
-            let moment =
-                jiff::Timestamp::from_second(i64::try_from(seconds).map_err(preview_error)?)
-                    .map_err(preview_error)?
-                    .to_zoned(jiff::tz::TimeZone::UTC);
-            Some(jiff::fmt::strtime::format(FETCH_TIME_FORMAT, &moment).map_err(preview_error)?)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(Error::Git { operation: PREVIEW, detail: error.to_string() }),
-    };
     Ok(RemoteRewrite {
-        published_commits: commits.len().saturating_sub(unpublished),
+        published_commits,
+        capped,
         branches,
-        last_fetched_at,
+        last_fetched_at: last_fetch_time(repo),
         touches_default_branch: has_default_ref.then_some(touches_default_branch),
         own_branch: own_branch && has_default_ref && !touches_default_branch,
     })
 }
 
-fn count_walk(mut walk: git2::Revwalk<'_>) -> Result<usize> {
-    walk.try_fold(0, |count, oid| {
-        oid.map_err(git_error)?;
-        Ok(count + 1)
-    })
+fn author_identity(commit: &Commit<'_>) -> Option<(String, String)> {
+    let author = commit.author();
+    let name = author.name().ok()?;
+    let email = author.email().ok()?;
+    Some((name.to_owned(), email.to_owned()))
+}
+
+fn resolves_to_commit(repo: &Repository, sha: &str) -> bool {
+    crate::validation::parse_repository_oid(repo, sha)
+        .ok()
+        .is_some_and(|oid| repo.find_commit(oid).is_ok())
+}
+
+fn last_fetch_time(repo: &Repository) -> Option<String> {
+    let metadata = std::fs::metadata(repo.path().join(FETCH_HEAD)).ok()?;
+    let seconds = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let moment = jiff::Timestamp::from_second(i64::try_from(seconds).ok()?)
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::UTC);
+    jiff::fmt::strtime::format(FETCH_TIME_FORMAT, &moment).ok()
 }
 
 fn git_error(error: git2::Error) -> Error {
     git_err(PREVIEW, error)
-}
-
-fn preview_error(error: impl std::fmt::Display) -> Error {
-    Error::Git { operation: PREVIEW, detail: error.to_string() }
 }

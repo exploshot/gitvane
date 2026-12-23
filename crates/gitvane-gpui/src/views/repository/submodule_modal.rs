@@ -90,6 +90,7 @@ impl RepositoryView {
                 picture: &|email| self.graph.picture_of(email),
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),
+                reserve_warning: self.management.awaiting_remote_check(),
                 now: epoch_seconds(SystemTime::now()),
                 focus: &self.submodule_modal.focus,
                 scroll: &self.submodule_modal.scroll,

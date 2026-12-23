@@ -9,10 +9,30 @@ use crate::model::{AmendState, Notice};
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
 
+#[derive(Debug, Clone)]
+pub(super) enum RemoteRewriteCheck {
+    Pending,
+    Failed,
+    Ready(shared_types::RemoteRewrite),
+}
+
+impl RemoteRewriteCheck {
+    pub(super) fn line(&self) -> Option<String> {
+        match self {
+            Self::Pending => Some(copy::REMOTE_CHECK_PENDING.to_owned()),
+            Self::Failed => Some(copy::REMOTE_CHECK_UNKNOWN.to_owned()),
+            Self::Ready(warning) => {
+                let text = warning.warning_text();
+                (!text.is_empty()).then_some(text)
+            }
+        }
+    }
+}
+
 pub(super) struct NoticedComposer {
     amend: AmendState,
     head: Option<String>,
-    pub remote_rewrite: Option<shared_types::RemoteRewrite>,
+    pub remote_rewrite: Option<RemoteRewriteCheck>,
 }
 
 impl NoticedComposer {
@@ -83,6 +103,7 @@ impl RepositoryView {
         if state == AmendState::Current
             && let Some(head) = head
         {
+            self.noticed.remote_rewrite = Some(RemoteRewriteCheck::Pending);
             let reading = self.runtime.preview_destructive(
                 self.path.clone(),
                 shared_types::DestructiveOperation::rewrite_range(None, head.clone()),
@@ -97,14 +118,13 @@ impl RepositoryView {
                     {
                         return;
                     }
-                    match outcome {
-                        Ok(preview) => {
-                            view.noticed.remote_rewrite = preview.remote_rewrite;
-                        }
-                        Err(error) => {
-                            view.report_operation_error(copy::HISTORY_EDIT_FAILED, &error, cx)
-                        }
-                    }
+                    view.noticed.remote_rewrite = Some(match outcome {
+                        Ok(preview) => match preview.remote_rewrite {
+                            Some(warning) => RemoteRewriteCheck::Ready(warning),
+                            None => RemoteRewriteCheck::Failed,
+                        },
+                        Err(_) => RemoteRewriteCheck::Failed,
+                    });
                     cx.notify();
                 },
             );

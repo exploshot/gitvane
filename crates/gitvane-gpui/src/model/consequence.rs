@@ -28,13 +28,14 @@ impl ConsequenceView {
         Self { confirmable: false, ..Self::none() }
     }
 
-    pub fn unknown() -> Self {
-        Self { lines: vec![copy::CONSEQUENCE_UNKNOWN.into()], ..Self::none() }
-    }
-
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
-            ConsequenceRead::Pending | ConsequenceRead::Failed => Self::unconfirmed(),
+            ConsequenceRead::Pending => {
+                Self { lines: vec![copy::REMOTE_CHECK_PENDING.into()], ..Self::none() }
+            }
+            ConsequenceRead::Failed => {
+                Self { lines: vec![copy::REMOTE_CHECK_UNKNOWN.into()], ..Self::none() }
+            }
             ConsequenceRead::Ready(consequence) => Self {
                 prefer_revert: consequence.remote_rewrite.as_ref().is_some_and(|warning| {
                     warning.touches_default_branch == Some(true) && warning.published_commits > 0
@@ -68,7 +69,7 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
     consequence
         .remote_rewrite
         .as_ref()
-        .map(copy::remote_rewrite_warning)
+        .map(shared_types::RemoteRewrite::warning_text)
         .into_iter()
         .filter(|line| !line.is_empty())
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(

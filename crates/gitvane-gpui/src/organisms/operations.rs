@@ -676,10 +676,14 @@ pub fn rebase_panel(
                 },
             )
         }))
-        .child(super::discard_confirmation::warning_slot(
-            REBASE_PANEL_SELECTOR,
-            draft.remote_rewrite.as_ref().map(copy::remote_rewrite_warning).map(SharedString::from),
-        ))
+        .children(
+            draft
+                .remote_rewrite
+                .as_ref()
+                .map(shared_types::RemoteRewrite::warning_text)
+                .filter(|text| !text.is_empty())
+                .map(|text| muted_text(SharedString::from(text))),
+        )
         .child(rebase_preview(draft))
         .child(
             layout::row(layout::LOOSE)

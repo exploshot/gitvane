@@ -142,12 +142,14 @@ pub fn modal_find_bar(
 pub fn modal_confirmation(
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
+    reserve_warning: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
     div().p_3().border_b_1().border_color(rgb(theme::palette().border)).child(confirmation_card(
         text,
         consequence,
+        reserve_warning,
         on_confirm,
         on_cancel,
     ))

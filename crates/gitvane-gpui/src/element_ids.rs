@@ -2447,4 +2447,5 @@ pub const SPACE_DIALOG_CODE_ID: &str = "space-dialog-code";
 formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "space-{control}-{target}");
 
 pub const CONTEXT_REVERT_INSTEAD_ID: &str = "context-menu-revert-instead";
+pub const CONTEXT_REWRITE_ANYWAY_ID: &str = "context-menu-rewrite-anyway";
 pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";

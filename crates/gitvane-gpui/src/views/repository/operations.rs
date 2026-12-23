@@ -26,6 +26,7 @@ use crate::model::{
     recovery_plan, recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan,
     syntax_language, undo_offer,
 };
+use crate::molecules::FocusTrap;
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions, sequence_abort,
@@ -999,7 +1000,11 @@ impl RepositoryView {
                 )
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     this.type_rebase_message(event, cx)
-                }));
+                }))
+                .on_escape({
+                    let handler = handler.clone();
+                    move |_, _, cx| handler(OperationAction::CancelRebase, cx)
+                });
             panels.push(crate::organisms::modal_frame_sized(
                 gpui::div().child(
                     panel

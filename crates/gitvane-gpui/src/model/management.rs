@@ -900,6 +900,10 @@ impl ManagementModel {
             .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending))
     }
 
+    pub fn awaiting_remote_check(&self) -> bool {
+        matches!(self.pending, Some(Pending::RemoveWorktreeWithBranch(_)))
+    }
+
     fn consequence_view_for(&self, pending: Pending) -> ConsequenceView {
         let Pending::RemoveWorktreeWithBranch(index) = pending else {
             return ConsequenceView::none();

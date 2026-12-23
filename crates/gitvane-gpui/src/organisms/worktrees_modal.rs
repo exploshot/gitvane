@@ -45,6 +45,7 @@ pub struct WorktreesModal<'a> {
     pub empty_line: &'static str,
     pub confirmation: Option<ManagementConfirmation>,
     pub consequence: &'a ConsequenceView,
+    pub reserve_warning: bool,
     pub derived_path: Option<String>,
     pub focus: &'a FocusHandle,
     pub scroll: &'a ScrollHandle,
@@ -187,6 +188,7 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             modal_confirmation(
                 text,
                 props.consequence,
+                props.reserve_warning,
                 Box::new(action_click(
                     on_action,
                     WorktreeModalAction::Manage(ManagementAction::Confirm),

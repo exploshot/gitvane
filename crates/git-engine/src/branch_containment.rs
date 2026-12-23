@@ -9,7 +9,7 @@ use crate::repository::{git_err, open_repository};
 use crate::revision::resolve_revision;
 
 const OPERATION: &str = "branch_containment";
-const WORD_BITS: usize = u64::BITS as usize;
+pub(crate) const WORD_BITS: usize = u64::BITS as usize;
 const CHECKPOINT_INTERVAL: usize = 4096;
 
 pub fn list_branch_remote_containment(
@@ -81,7 +81,7 @@ fn parse_oid(repo: &Repository, sha: &str) -> Result<Oid, Error> {
     crate::validation::parse_repository_oid(repo, sha).map_err(|error| git_err(OPERATION, error))
 }
 
-fn reach_masks(
+pub(crate) fn reach_masks(
     repo: &Repository,
     remotes: &[&BranchRef],
     heads: &std::collections::HashSet<Oid>,

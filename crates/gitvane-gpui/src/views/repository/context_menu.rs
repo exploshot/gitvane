@@ -22,10 +22,10 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
-    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
-    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
-    names_remote, push_warning_lines, saved_view_id, short_oid,
+    CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
+    ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
+    ReviewTarget, TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason,
+    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -841,8 +841,9 @@ impl RepositoryView {
         let handler: ContextHandler = Self::bind(&cx.entity(), Self::context_action);
         if let Some(confirmation) = self.context.confirmation() {
             let consequence = self.context.consequence_view();
+            let reserve = self.context.confirmation_reserves_remote_check();
             let focus = &self.context.focus;
-            return Some(confirmation_modal(&confirmation, &consequence, focus, &handler));
+            return Some(confirmation_modal(&confirmation, &consequence, reserve, focus, &handler));
         }
         let label = self.context.prompt_label();
         let field = self.context.prompt().and_then(|_| {
@@ -878,7 +879,15 @@ impl RepositoryView {
         });
         match field {
             Some(field) if multiline => {
-                Some(reword_modal(label?, field, &self.context.consequence_view(), &handler))
+                let reserve =
+                    matches!(self.context.prompt(), Some((ContextCommand::EditMessage, _)));
+                Some(reword_modal(
+                    label?,
+                    field,
+                    &self.context.consequence_view(),
+                    reserve,
+                    &handler,
+                ))
             }
             field => Some(context_menu(&self.context, &items, window, field, &handler)),
         }

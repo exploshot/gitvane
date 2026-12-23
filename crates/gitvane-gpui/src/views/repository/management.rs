@@ -666,6 +666,7 @@ impl RepositoryView {
             form,
             self.management.confirmation(&data.stashes).filter(|_| !self.submodule_modal_open()),
             &self.management.consequence_view(),
+            self.management.awaiting_remote_check(),
             &handler,
         ))
     }

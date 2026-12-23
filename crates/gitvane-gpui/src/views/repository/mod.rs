@@ -204,7 +204,7 @@ mod worktree_inspection;
 mod write_queue;
 
 pub(super) use self::write_queue::WriteQueue;
-use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
+use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer, RemoteRewriteCheck};
 use gpui_component::scroll::Scrollable;
 
 struct BaseSections {
@@ -4490,6 +4490,7 @@ impl RepositoryView {
                 DISCARD_CONFIRMATION,
                 &target.confirmation(),
                 &target.consequence(),
+                false,
                 Box::new(move |_, window, cx| {
                     confirm.update(cx, |view, cx| view.confirm_discard(window, cx))
                 }),
@@ -4538,9 +4539,6 @@ impl RepositoryView {
     }
 
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
-        if self.composer.amend() && self.noticed.remote_rewrite.is_none() {
-            return;
-        }
         let action = if self.composer.push_after() {
             ComposerAction::CommitAndPush
         } else {
@@ -4879,9 +4877,7 @@ impl RepositoryView {
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
-        let commit_blocked = self.shown().mutating()
-            || refusal.is_some()
-            || (self.composer.amend() && self.noticed.remote_rewrite.is_none());
+        let commit_blocked = self.shown().mutating() || refusal.is_some();
         let docked = commit_composer(
             summary,
             description,
@@ -4896,7 +4892,7 @@ impl RepositoryView {
                     .noticed
                     .remote_rewrite
                     .as_ref()
-                    .map(copy::remote_rewrite_warning)
+                    .and_then(RemoteRewriteCheck::line)
                     .map(SharedString::from),
                 amend_state: self.composer.amend_state(head),
                 staged,

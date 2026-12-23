@@ -190,10 +190,12 @@ pub fn commit_composer(
                 !props.committing && (props.amend_available || props.amend),
                 on_amend,
             ))
-            .child(super::discard_confirmation::warning_slot(
-                COMPOSER_AMEND_ID,
-                props.remote_warning.clone(),
-            ))
+            .children(props.amend.then(|| {
+                div()
+                    .h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
+                    .flex_shrink_0()
+                    .children(props.remote_warning.clone().map(muted_text))
+            }))
             .child(message_box(summary, description, counter))
             .children((props.amend_state == AmendState::Moved).then(|| {
                 text_action(

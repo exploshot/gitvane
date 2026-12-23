@@ -436,8 +436,6 @@ impl ContextCommand {
                 | Self::DeleteTag
                 | Self::ResetHard
                 | Self::DropCommit
-                | Self::MoveUp
-                | Self::MoveDown
                 | Self::Revert
                 | Self::DropStash
                 | Self::RestoreFile
@@ -453,7 +451,6 @@ impl ContextCommand {
             Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
             Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
-            Self::MoveUp | Self::MoveDown => Some(copy::REWRITE_WARNING),
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
             Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
@@ -1614,6 +1611,12 @@ impl ContextMenu {
         })
     }
 
+    pub fn confirmation_reserves_remote_check(&self) -> bool {
+        self.open.as_ref().and_then(|open| open.confirm).is_some_and(|confirm| {
+            matches!(confirm.command, C::ResetHard | C::DropCommit | C::Revert)
+        })
+    }
+
     pub fn preview_request(
         &mut self,
         head: Option<&BranchRef>,
@@ -1624,20 +1627,10 @@ impl ContextMenu {
             .map(|confirm| confirm.command)
             .or_else(|| open.prompt.as_ref().map(|prompt| prompt.command))?;
         let operation = match command {
-            C::EditMessage | C::MoveUp | C::MoveDown => DestructiveOperation::HistoryEdit {
-                edit: match command {
-                    C::EditMessage => HistoryEdit::Reword {
-                        commit_oid: tip(&open.target)?.sha.to_owned(),
-                        message: String::new(),
-                    },
-                    C::MoveUp => HistoryEdit::Move {
-                        commit_oid: tip(&open.target)?.sha.to_owned(),
-                        direction: shared_types::CommitMoveDirection::Newer,
-                    },
-                    _ => HistoryEdit::Move {
-                        commit_oid: tip(&open.target)?.sha.to_owned(),
-                        direction: shared_types::CommitMoveDirection::Older,
-                    },
+            C::EditMessage => DestructiveOperation::HistoryEdit {
+                edit: HistoryEdit::Reword {
+                    commit_oid: tip(&open.target)?.sha.to_owned(),
+                    message: String::new(),
                 },
             },
             C::ResetHard => DestructiveOperation::ResetHard {
@@ -1654,7 +1647,6 @@ impl ContextMenu {
             _ => return None,
         };
         open.preview = Some(Preview { head: head_tip(head), read: ConsequenceRead::Pending });
-        self.generation += 1;
         Some((self.generation, operation))
     }
 

@@ -66,7 +66,6 @@ pub use provider_compatibility::render as provider_compatibility;
 pub use rebase::{
     REWRITE_CONFIRM_HELP, abort as rebase_abort, availability as rebase_availability,
     execution as rebase_execution, plan as rebase_plan, recoveries as rebase_recoveries,
-    remote_rewrite_warning,
 };
 pub use refs::{deleted as ref_deleted, set as ref_set};
 pub use remote::render as remotes;

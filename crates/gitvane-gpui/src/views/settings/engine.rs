@@ -35,6 +35,7 @@ impl SettingsView {
             confirmation_card(
                 confirmation,
                 &ConsequenceView::none(),
+                false,
                 Box::new(move |_, _, cx| {
                     confirm_entity.update(cx, |view, cx| view.confirm_revoke(cx))
                 }),

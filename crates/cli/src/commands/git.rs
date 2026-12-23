@@ -456,13 +456,21 @@ pub(crate) async fn warn_rewrite(
 ) -> Result<(), Failure> {
     let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
     expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
-    if let Some(warning) = preview.remote_rewrite
-        && warning.published_commits > 0
-    {
-        eprintln!("{}", views::sanitize(&views::remote_rewrite_warning(&warning)));
-        confirmed(yes)?;
+    let warning = preview
+        .remote_rewrite
+        .as_ref()
+        .map(shared_types::RemoteRewrite::warning_text)
+        .filter(|text| !text.is_empty());
+    let Some(warning) = warning else {
+        return Ok(());
+    };
+    if yes {
+        return Ok(());
     }
-    Ok(())
+    Err(Failure::LocalWithWarning {
+        error: Box::new(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }),
+        warning: views::sanitize(&warning),
+    })
 }
 
 fn structured_text<T: Serialize>(value: &T) -> Result<String, Failure> {
@@ -695,8 +703,10 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let mut text = structured_text(&preview)?;
-            if let Some(warning) = &preview.remote_rewrite {
-                text.push_str(&views::sanitize(&views::remote_rewrite_warning(warning)));
+            let warning =
+                preview.remote_rewrite.as_ref().map(shared_types::RemoteRewrite::warning_text);
+            if let Some(warning) = warning.filter(|text| !text.is_empty()) {
+                text.push_str(&views::sanitize(&warning));
                 text.push('\n');
             }
             Output::new(HISTORY_PREVIEW, &preview, text)

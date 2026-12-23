@@ -9,9 +9,11 @@ use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
     CompanionApproval as CoreApproval, CompanionCapability as CoreCapability,
-    CompanionDeviceInfo as CoreDeviceInfo, CompanionOutcome as CoreOutcome,
-    CompanionRepository as CoreRepository, CompanionReview as CoreReview,
-    CompanionReviewComment as CoreReviewComment,
+    CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
+    CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
+    CompanionFileComment as CoreFileComment, CompanionFileDiff as CoreFileDiff,
+    CompanionOutcome as CoreOutcome, CompanionRepository as CoreRepository,
+    CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
     CompanionReviewDecision as CoreReviewDecisionInput, CompanionReviewFile as CoreReviewFile,
     CompanionReviewSummary as CoreReviewSummary, CompanionRun as CoreRun,
     CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
@@ -653,6 +655,7 @@ pub struct CompanionReviewSummary {
     pub files: Vec<CompanionReviewFile>,
     pub comment_count: u64,
     pub comments: Vec<CompanionReviewComment>,
+    pub description: Option<String>,
 }
 
 impl From<CoreReviewSummary> for CompanionReviewSummary {
@@ -664,6 +667,107 @@ impl From<CoreReviewSummary> for CompanionReviewSummary {
             files: summary.files.into_iter().map(CompanionReviewFile::from).collect(),
             comment_count: summary.comment_count as u64,
             comments: summary.comments.into_iter().map(CompanionReviewComment::from).collect(),
+            description: summary.description,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum DiffContent {
+    Text,
+    Binary,
+    Unchanged,
+    Omitted,
+}
+
+impl From<CoreDiffContent> for DiffContent {
+    fn from(content: CoreDiffContent) -> Self {
+        match content {
+            CoreDiffContent::Text => Self::Text,
+            CoreDiffContent::Binary => Self::Binary,
+            CoreDiffContent::Unchanged => Self::Unchanged,
+            CoreDiffContent::Omitted => Self::Omitted,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum DiffLineKind {
+    Hunk,
+    Context,
+    Addition,
+    Deletion,
+}
+
+impl From<CoreDiffLineKind> for DiffLineKind {
+    fn from(kind: CoreDiffLineKind) -> Self {
+        match kind {
+            CoreDiffLineKind::Hunk => Self::Hunk,
+            CoreDiffLineKind::Context => Self::Context,
+            CoreDiffLineKind::Addition => Self::Addition,
+            CoreDiffLineKind::Deletion => Self::Deletion,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDiffLine {
+    pub kind: DiffLineKind,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    pub text: String,
+    pub cut: bool,
+}
+
+impl From<CoreDiffLine> for CompanionDiffLine {
+    fn from(line: CoreDiffLine) -> Self {
+        Self {
+            kind: line.kind.into(),
+            old_line: line.old,
+            new_line: line.new,
+            text: line.text,
+            cut: line.cut,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionFileComment {
+    pub comment: CompanionReviewComment,
+    pub old_side: bool,
+}
+
+impl From<CoreFileComment> for CompanionFileComment {
+    fn from(shown: CoreFileComment) -> Self {
+        Self { comment: shown.comment.into(), old_side: shown.old_side }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionFileDiff {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub kind: FileChange,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub content: DiffContent,
+    pub lines: Vec<CompanionDiffLine>,
+    pub next: Option<u64>,
+    pub comments: Vec<CompanionFileComment>,
+}
+
+impl From<CoreFileDiff> for CompanionFileDiff {
+    fn from(file: CoreFileDiff) -> Self {
+        Self {
+            path: file.path,
+            previous_path: file.previous_path,
+            kind: file.kind.into(),
+            additions: file.additions,
+            deletions: file.deletions,
+            content: file.content.into(),
+            lines: file.lines.into_iter().map(CompanionDiffLine::from).collect(),
+            next: file.next,
+            comments: file.comments.into_iter().map(CompanionFileComment::from).collect(),
         }
     }
 }
@@ -774,6 +878,10 @@ impl CompanionClient {
         self.core.next_state().await.map(ConnectionState::from)
     }
 
+    pub fn network_changed(&self) {
+        self.core.network_changed();
+    }
+
     pub fn suspend(&self) {
         self.core.suspend();
     }
@@ -839,6 +947,21 @@ impl CompanionClient {
             .review_summary(repository, number)
             .await
             .map(CompanionReviewSummary::from)
+            .map_err(map_error)
+    }
+
+    pub async fn review_file(
+        &self,
+        repository: String,
+        number: u64,
+        head: String,
+        path: String,
+        from: u64,
+    ) -> Result<CompanionFileDiff, CompanionError> {
+        self.core
+            .review_file(repository, number, head, path, from)
+            .await
+            .map(CompanionFileDiff::from)
             .map_err(map_error)
     }
 

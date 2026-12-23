@@ -15,14 +15,7 @@ fn stored(format: u8) -> Vec<u8> {
 }
 
 fn prefix_population(path: &std::path::Path, prefix: &[u8]) -> usize {
-    let database = Database::open(path).expect("raw open");
-    let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
-    table
-        .range(prefix..)
-        .expect("range")
-        .map(|entry| entry.expect("entry").0.value().to_vec())
-        .take_while(|key| key.starts_with(prefix))
-        .count()
+    crate::raw_records::records_with_prefix(path, prefix).len()
 }
 
 fn raw_value(path: &std::path::Path, key: &[u8]) -> Option<Vec<u8>> {

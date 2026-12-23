@@ -28,6 +28,7 @@ enum MarkdownDocument {
     static let depthLimit = 24
     static let columnLimit = 20
     private static let linkLimit = 2_048
+    private static let previewLimit = 200
 
     static func blocks(_ source: String) -> [MarkdownBlock] {
         let text = bounded(source)
@@ -44,6 +45,25 @@ enum MarkdownDocument {
         } catch {
             return plain(text)
         }
+    }
+
+    static func preview(_ source: String) -> String {
+        HostText.line(words(blocks(source)), limit: previewLimit)
+    }
+
+    private static func words(_ blocks: [MarkdownBlock]) -> String {
+        blocks.map { block in
+            switch block {
+            case .paragraph(let text), .heading(_, let text): String(text.characters)
+            case .code(let code): code
+            case .list(let items): items.map { words($0.blocks) }.joined(separator: " ")
+            case .quote(let blocks), .note(_, let blocks): words(blocks)
+            case .table(_, let header, let rows):
+                ([header] + rows).joined().map { String($0.characters) }.joined(separator: " ")
+            case .rule: ""
+            case .details(let summary, _, let blocks): summary.map { String($0.characters) } ?? words(blocks)
+            }
+        }.joined(separator: " ")
     }
 
     static func link(_ url: URL?) -> URL? {

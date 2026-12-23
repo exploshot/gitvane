@@ -209,10 +209,14 @@ struct ReviewView: View {
                 Text(.commentsEmpty).font(.callout).foregroundStyle(Palette.muted)
             }
             ForEach(Array(summary.comments.enumerated()), id: \.offset) { _, comment in
-                CommentRow(comment: comment)
+                CommentRow(host: host, review: reference, comment: comment)
             }
         } header: {
-            Text(.reviewComments(Int(clamping: summary.commentCount)))
+            HStack(spacing: Spacing.medium) {
+                Text(.reviewComments(Int(clamping: summary.commentCount)))
+                Spacer()
+                if !summary.comments.isEmpty { foldAll(summary.comments) }
+            }
         } footer: {
             if summary.comments.count < summary.commentCount {
                 Text(.listShortened(summary.comments.count, Int(clamping: summary.commentCount)))
@@ -220,27 +224,19 @@ struct ReviewView: View {
         }
         .surfaceRow()
     }
-}
 
-struct CommentRow: View {
-    let comment: CompanionReviewComment
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            HStack(spacing: Spacing.medium) {
-                HostLine(comment.author).font(.footnote.weight(.semibold))
-                if comment.resolved == true { Pill(text: .commentResolved, tone: Palette.success) }
-                Spacer()
-            }
-            if let path = comment.path {
-                HostLine(comment.line.map { "\(path):\($0)" } ?? path)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Palette.muted)
-            }
-            MarkdownText(comment.body)
+    private func foldAll(_ comments: [CompanionReviewComment]) -> some View {
+        let areFolded = comments.allSatisfy { host.isFolded($0, in: reference) }
+        return Button {
+            host.fold(comments, in: reference, !areFolded)
+        } label: {
+            Text(areFolded ? .commentsExpandAll : .commentsCollapseAll)
+                .font(.callout)
+                .textCase(nil)
+                .frame(minHeight: Spacing.touch)
+                .contentShape(.rect)
         }
-        .padding(.vertical, Spacing.small)
-        .accessibilityElement(children: .contain)
+        .buttonStyle(.borderless)
     }
 }
 

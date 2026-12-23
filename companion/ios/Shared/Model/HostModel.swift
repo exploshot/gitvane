@@ -31,6 +31,18 @@ struct Notice: Equatable, Identifiable {
     let isProblem: Bool
 }
 
+private struct FoldedComment: Hashable {
+    let review: ReviewReference
+    let comment: CompanionReviewComment
+
+    init(_ comment: CompanionReviewComment, in review: ReviewReference) {
+        var comment = comment
+        comment.line = nil
+        self.comment = comment
+        self.review = review
+    }
+}
+
 @MainActor @Observable
 final class HostModel {
     let computer: Computer
@@ -43,6 +55,7 @@ final class HostModel {
     private(set) var isActing = false
     private(set) var isAskingOwner = false
     var notice: Notice?
+    private var folds: [FoldedComment: Bool] = [:]
 
     @ObservationIgnored let connection: any CompanionConnection
     @ObservationIgnored var onAnswer: (_ accepts: Bool) -> Void = { _ in }
@@ -313,6 +326,14 @@ final class HostModel {
             }
         }
         if let failure { throw failure }
+    }
+
+    func isFolded(_ comment: CompanionReviewComment, in review: ReviewReference) -> Bool {
+        folds[FoldedComment(comment, in: review)] ?? (comment.resolved == true)
+    }
+
+    func fold(_ comments: [CompanionReviewComment], in review: ReviewReference, _ isFolded: Bool) {
+        for comment in comments { folds[FoldedComment(comment, in: review)] = isFolded }
     }
 
     func note(_ run: CompanionRun) {

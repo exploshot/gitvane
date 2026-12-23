@@ -85,6 +85,37 @@ struct CompanionTests {
         #expect(host.notice?.isProblem == true)
     }
 
+    private static func comment(_ body: String, resolved: Bool? = nil, line: UInt64? = 1) -> CompanionReviewComment {
+        CompanionReviewComment(
+            author: "ada", body: body, path: "a.rs", line: line, thread: "t", resolved: resolved, createdAt: "2026-12-22T10:02:00Z")
+    }
+
+    @Test func onlyResolvedCommentsStartFolded() async throws {
+        let host = try await host(FixtureConnection())
+        let review = ReviewReference(repository: "a", number: 412)
+        #expect(host.isFolded(Self.comment("done", resolved: true), in: review))
+        #expect(!host.isFolded(Self.comment("open", resolved: false), in: review))
+        #expect(!host.isFolded(Self.comment("plain"), in: review))
+    }
+
+    @Test func aFoldStaysOverAReloadAndAnEditedCommentStartsOpen() async throws {
+        let host = try await host(FixtureConnection())
+        let review = ReviewReference(repository: "a", number: 412)
+        await host.refreshSummary(review)
+        let first = try #require(host.summaries[review]?.comments)
+        #expect(first.count > 2)
+        host.fold(first, in: review, true)
+        await host.refreshSummary(review)
+        let again = try #require(host.summaries[review]?.comments)
+        #expect(again.allSatisfy { host.isFolded($0, in: review) })
+        host.fold([Self.comment("text")], in: review, true)
+        #expect(host.isFolded(Self.comment("text", line: 9), in: review))
+        #expect(!host.isFolded(Self.comment("text, edited"), in: review))
+        #expect(!host.isFolded(Self.comment("text"), in: ReviewReference(repository: "a", number: 1)))
+        host.fold([Self.comment("done", resolved: true)], in: review, false)
+        #expect(!host.isFolded(Self.comment("done", resolved: true), in: review))
+    }
+
     @Test func aRefusedActionIsNeverSentAgainByItself() async throws {
         let connection = FixtureConnection(answers: [
             .refused("companion_action_limit"), .refused("companion_state_changed"), .unanswered,

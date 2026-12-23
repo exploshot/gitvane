@@ -16,6 +16,35 @@ enum MarkdownMark {
     static let foldExpanded: Character = "\u{e011}"
     static let foldClose: Character = "\u{e012}"
     static let summary: Character = "\u{e013}"
+    static let linkClose: Character = "\u{e014}"
+    static let strikeOpen: Character = "\u{e015}"
+    static let strikeClose: Character = "\u{e016}"
+
+    private static let headingBase: UInt32 = 0xe020
+    private static let linkBase: UInt32 = 0xe100
+    private static let linkEnd: UInt32 = 0xf900
+
+    static func heading(_ level: Int) -> Character? {
+        Unicode.Scalar(headingBase + UInt32(level)).map(Character.init)
+    }
+
+    static func headingLevel(_ mark: Character) -> Int? {
+        offset(mark, from: headingBase + 1, to: headingBase + 7).map { $0 + 1 }
+    }
+
+    static func link(_ index: Int) -> Character? {
+        let value = linkBase + UInt32(index)
+        return value < linkEnd ? Unicode.Scalar(value).map(Character.init) : nil
+    }
+
+    static func linkIndex(_ mark: Character) -> Int? {
+        offset(mark, from: linkBase, to: linkEnd)
+    }
+
+    private static func offset(_ mark: Character, from: UInt32, to: UInt32) -> Int? {
+        guard let value = mark.unicodeScalars.first?.value, value >= from, value < to else { return nil }
+        return Int(value - from)
+    }
 }
 
 struct MarkdownSource {
@@ -28,6 +57,9 @@ struct MarkdownSource {
         "code": (MarkdownMark.codeOpen, MarkdownMark.codeClose),
         "sub": (MarkdownMark.lowOpen, MarkdownMark.lowClose),
         "sup": (MarkdownMark.highOpen, MarkdownMark.highClose),
+        "del": (MarkdownMark.strikeOpen, MarkdownMark.strikeClose),
+        "s": (MarkdownMark.strikeOpen, MarkdownMark.strikeClose),
+        "strike": (MarkdownMark.strikeOpen, MarkdownMark.strikeClose),
     ]
     private static let blockTags: Set<String> = [
         "address", "article", "aside", "blockquote", "center", "dd", "div", "dl", "dt", "figure",
@@ -51,15 +83,16 @@ struct MarkdownSource {
     private var isInSummary = false
     private var unclosedCode: Set<Int> = []
     private var hasNoCommentEnd = false
+    private var links: [String] = []
 
     private init(_ text: String) {
         rest = text[...]
     }
 
-    static func markingHTML(_ text: String) -> String {
+    static func markingHTML(_ text: String) -> (text: String, links: [String]) {
         var source = MarkdownSource(text)
         source.scan()
-        return source.out
+        return (source.out, source.links)
     }
 
     private mutating func scan() {
@@ -185,6 +218,8 @@ struct MarkdownSource {
     private mutating func apply(_ name: String, closes: Bool, attributes: Substring) {
         if let marks = Self.inlineTags[name] {
             out.append(closes ? marks.1 : marks.0)
+        } else if name == "a" {
+            appendLink(closes: closes, attributes: attributes)
         } else if name == "br" {
             out.append(MarkdownMark.lineBreak)
         } else if name == "img" {
@@ -206,6 +241,10 @@ struct MarkdownSource {
             skipSpaces()
         } else if Self.blockTags.contains(name) {
             breakParagraph()
+            if !closes, name.first == "h", let level = Int(name.dropFirst()),
+                let mark = MarkdownMark.heading(level) {
+                out.append(mark)
+            }
             skipSpaces()
         }
     }
@@ -225,6 +264,15 @@ struct MarkdownSource {
             if !isBlank(previous) { out += "\n" + continuation }
         } else if current.wholeMatch(of: marker) == nil {
             out += "\n" + continuation + "\n" + continuation
+        }
+    }
+
+    private mutating func appendLink(closes: Bool, attributes: Substring) {
+        if closes {
+            out.append(MarkdownMark.linkClose)
+        } else if let address = Self.value("href", in: attributes), let mark = MarkdownMark.link(links.count) {
+            links.append(address.replacing("&amp;", with: "&"))
+            out.append(mark)
         }
     }
 

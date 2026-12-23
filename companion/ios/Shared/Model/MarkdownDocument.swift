@@ -32,11 +32,11 @@ enum MarkdownDocument {
     static func blocks(_ source: String) -> [MarkdownBlock] {
         let text = bounded(source)
         guard !isTooDeep(text) else { return plain(text) }
-        let marked = MarkdownSource.markingHTML(text)
+        let (marked, links) = MarkdownSource.markingHTML(text)
         do {
             let parsed = try AttributedString(
                 markdown: marked, options: .init(interpretedSyntax: .full))
-            var builder = MarkdownTree()
+            var builder = MarkdownTree(links: links.map { link(URL(string: $0)) })
             let blocks = builder.blocks(parsed)
             if builder.isTooLarge { return plain(text) }
             if blocks.isEmpty, !marked.allSatisfy(\.isWhitespace) { return plain(text) }
@@ -112,8 +112,13 @@ private struct MarkdownTree {
         var block: MarkdownBlock { .details(summary: summary, isExpanded: isExpanded, blocks: blocks) }
     }
 
+    let links: [URL?]
     private(set) var isTooLarge = false
     private var count = 0
+
+    init(links: [URL?]) {
+        self.links = links
+    }
 
     mutating func blocks(_ parsed: AttributedString) -> [MarkdownBlock] {
         let root = Node(.paragraph, 0)
@@ -215,6 +220,11 @@ private struct MarkdownTree {
                 }
             }
         }
+        if let first = characters.first, let level = MarkdownMark.headingLevel(first) {
+            text.characters.removeFirst()
+            let title = trimmed(text)
+            return title.characters.isEmpty ? [] : [.block(.heading(level, title))]
+        }
         if characters.first == MarkdownMark.summary {
             text.characters.removeFirst()
             return [.summary(trimmed(text))]
@@ -232,7 +242,8 @@ private struct MarkdownTree {
 
     private func styled(_ node: Node) -> AttributedString {
         var result = AttributedString()
-        var bold = 0, italic = 0, code = 0, low = 0, high = 0
+        var bold = 0, italic = 0, code = 0, low = 0, high = 0, strike = 0
+        var anchor: URL?
         for run in node.runs {
             var piece = ""
             func flush() {
@@ -242,13 +253,14 @@ private struct MarkdownTree {
                 if bold > 0 { inline.insert(.stronglyEmphasized) }
                 if italic > 0 { inline.insert(.emphasized) }
                 if code > 0 { inline.insert(.code) }
+                if strike > 0 { inline.insert(.strikethrough) }
                 if !inline.isEmpty { part.inlinePresentationIntent = inline }
                 if inline.contains(.code) { part.backgroundColor = Palette.border }
                 if low > 0 || high > 0 {
                     part.font = .caption2
                     part.baselineOffset = high > 0 ? 5 : -2
                 }
-                if let link = MarkdownDocument.link(run.link) {
+                if let link = anchor ?? MarkdownDocument.link(run.link) {
                     part.link = link
                     part.underlineStyle = .single
                 }
@@ -267,12 +279,24 @@ private struct MarkdownTree {
                 case MarkdownMark.lowClose: flush(); low = max(0, low - 1)
                 case MarkdownMark.highOpen: flush(); high += 1
                 case MarkdownMark.highClose: flush(); high = max(0, high - 1)
+                case MarkdownMark.strikeOpen: flush(); strike += 1
+                case MarkdownMark.strikeClose: flush(); strike = max(0, strike - 1)
+                case MarkdownMark.linkClose: flush(); anchor = nil
                 case MarkdownMark.lineBreak: piece.append("\n")
                 case MarkdownMark.foldOpen, MarkdownMark.foldExpanded, MarkdownMark.foldClose,
                     MarkdownMark.summary:
                     flush()
                     result += AttributedString(String(character))
-                default: piece.append(character)
+                default:
+                    if let index = MarkdownMark.linkIndex(character), links.indices.contains(index) {
+                        flush()
+                        anchor = links[index]
+                    } else if MarkdownMark.headingLevel(character) != nil {
+                        flush()
+                        result += AttributedString(String(character))
+                    } else {
+                        piece.append(character)
+                    }
                 }
             }
             flush()

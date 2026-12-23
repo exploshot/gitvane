@@ -61,6 +61,30 @@ struct MarkdownTests {
         #expect(text([block]) == "a b c d e\nfgh")
     }
 
+    @Test func htmlAnchors() {
+        #expect(links("<a href=\"https://example.org/a?x=1&amp;y=2\">go</a>") == ["https://example.org/a?x=1&y=2"])
+        let linked = "<a href='https://example.org/run'><img src='https://example.org/b.svg' alt='Report'></a> after"
+        #expect(links(linked) == ["https://example.org/run"])
+        #expect(text(MarkdownDocument.blocks(linked)) == "Report after")
+        for refused in ["javascript:alert(1)", "file:///etc/hosts", "/relative"] {
+            #expect(links("<a href=\"\(refused)\">x</a>").isEmpty)
+            #expect(text(MarkdownDocument.blocks("<a href=\"\(refused)\">x</a>")) == "x")
+        }
+    }
+
+    @Test func htmlStrike() throws {
+        let found = intents(try only("<del>a</del> <s>b</s> <strike>c</strike>"))
+        #expect(found["a"] == .strikethrough && found["b"] == .strikethrough && found["c"] == .strikethrough)
+    }
+
+    @Test(arguments: 1...6)
+    func htmlHeading(depth: Int) throws {
+        guard case .heading(let level, let title) = try only("<h\(depth)>\nTitle\n</h\(depth)>") else {
+            return try fail()
+        }
+        #expect(level == depth && String(title.characters) == "Title")
+    }
+
     @Test func otherTagsAndCommentsAreDropped() {
         let shown = text(MarkdownDocument.blocks("<p align=\"center\"><span>kept</span></p>\n<!-- gone\n```\n-->\nend"))
         #expect(shown == "kept\nend")

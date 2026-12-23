@@ -265,7 +265,8 @@ async fn host_key_address_separates_headers_and_queues_authenticated_requests() 
         let mut first = streams.pop().expect("active authenticated request");
         first.write_all(b"x").await.expect("finish body");
         first.read_to_end(&mut reply).await.expect("first response");
-        assert!(reply.starts_with(b"HTTP/1.1 "));
+        let refusal = String::from_utf8(reply).expect("refusal text");
+        assert!(["HTTP/1.1 4", "HTTP/1.1 5"].iter().any(|status| refusal.starts_with(status)));
         let mut admitted = vec![0; CONTINUE.len()];
         queued.read_exact(&mut admitted).await.expect("queued request gets released slot");
         assert_eq!(admitted, CONTINUE);

@@ -121,7 +121,7 @@ class LaneOptionTests(unittest.TestCase):
         body = body[:body.index('const runRust')]
         self.assertIn("{ name: 'clippy', run: clippyLane }", body)
         self.assertIn("{ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)) }", body)
-        self.assertIn("{ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, NIX_LANE_ARCH) }", body)
+        self.assertIn("{ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, '') }", body)
         self.assertIn('maxConcurrent: tasks.length', body)
         self.assertNotIn('built.sync()', body)
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]

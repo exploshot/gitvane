@@ -771,10 +771,8 @@ def compile_snapshot(arguments):
                   and cargo_units.message_format_is_json(arguments))
         if arguments[0] == 'test' and '--no-run' not in arguments:
             run_test_command(arguments, trace, cargo_started)
-        elif artifact_pass is not None or teeing:
-            run_build(['cargo', *arguments], target, **(tee_stdout(tracker) if teeing else {}))
         else:
-            subprocess.run(['cargo', *arguments], check=True)
+            run_build(['cargo', *arguments], target, **(tee_stdout(tracker) if teeing else {}))
         trace('cargo_done', command=arguments[0],
               command_elapsed_s=round(time.monotonic() - execution_started, 3),
               build_elapsed_s=round(time.monotonic() - cargo_started, 3))

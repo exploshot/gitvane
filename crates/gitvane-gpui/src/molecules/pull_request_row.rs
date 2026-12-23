@@ -193,8 +193,8 @@ pub fn pull_request_row(
     let chip = row.head.as_ref().and_then(|head| head.branch.as_deref()).map(|branch| {
         let color = options
             .branch_color
-            .map_or_else(|| theme::branch_color_index(branch, None), |index| index);
-        ref_chip(branch.to_owned(), Some(color), RefRowKind::LocalBranch)
+            .or_else(|| Some(theme::branch_color_index(branch, None)));
+        ref_chip(branch.to_owned(), color, RefRowKind::LocalBranch)
     });
     let headline = layout::inline(layout::NORMAL)
         .children(options.stack.take().map(|disclosure| stack_toggle(&row.key, disclosure)))

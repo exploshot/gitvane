@@ -963,7 +963,10 @@ impl GraphModel {
                     segment.color_lane = color;
                 }
             }
-            let color = node.and_then(color_at).map_or(rail.node_lane, |color| color);
+            let mut color = rail.node_lane;
+            if let Some(branch) = node.and_then(color_at) {
+                color = branch;
+            }
             DisplayRail::new(rail, display, Rc::clone(&wip_rows)).with_node_color(color)
         };
         let total = self.len() + slots.len();

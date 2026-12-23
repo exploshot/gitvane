@@ -2,6 +2,8 @@ use std::fmt;
 
 use zeroize::Zeroizing;
 
+use crate::check_outcome::FORK_PIPELINE_NOT_COUNTED;
+
 const GITHUB_LABEL: &str = "github";
 const GITLAB_LABEL: &str = "gitlab";
 const FORGEJO_LABEL: &str = "forgejo";
@@ -830,9 +832,9 @@ pub struct ProviderCheckPage {
 }
 
 impl ProviderCheckPage {
-    pub fn uncounted(&self) -> Option<&str> {
-        let first = self.diagnostics.first().filter(|_| self.items.is_empty())?;
-        Some(&first.message)
+    pub fn only_in_fork(&self) -> bool {
+        self.items.is_empty()
+            && self.diagnostics.iter().any(|note| note.message == FORK_PIPELINE_NOT_COUNTED)
     }
 }
 

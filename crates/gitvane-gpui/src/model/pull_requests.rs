@@ -283,7 +283,11 @@ pub(super) fn ci_pill(label: String) -> PillView {
         alert @ (BadgeTone::Danger | BadgeTone::Warning) => alert,
         _ => BadgeTone::Neutral,
     };
-    PillView::new(label, tone)
+    PillView::new(ci_text(label), tone)
+}
+
+fn ci_text(rollup: String) -> String {
+    if rollup == FORK_PIPELINE_NOT_COUNTED { copy::PR_CI_IN_FORK.to_owned() } else { rollup }
 }
 
 pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
@@ -312,7 +316,7 @@ pub fn ci_status_kind(rollup: &str) -> StatusKind {
 }
 
 pub(super) fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
-    let title = TooltipCard::titled(rollup.clone());
+    let title = TooltipCard::titled(ci_text(rollup.clone()));
     let card = match counts {
         Some(CiCounts { passed, failed, cancelled, pending }) => {
             let settled = title

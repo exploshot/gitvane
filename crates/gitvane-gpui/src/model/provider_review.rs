@@ -2443,10 +2443,11 @@ fn checks_coverage(status: &ProviderReviewStatus) -> ChecksCoverage {
     let complete = status.checks.next_cursor.is_none()
         && status.statuses.next_cursor.is_none()
         && !status.diagnostics.iter().any(is_checks_diagnostic);
-    match (complete, status.checks.uncounted()) {
+    let fork_only = status.checks.only_in_fork() && status.statuses.items.is_empty();
+    match (complete, fork_only) {
         (false, _) => ChecksCoverage::Partial,
-        (true, Some(_)) => ChecksCoverage::ForkOnly,
-        (true, None) => ChecksCoverage::Complete,
+        (true, true) => ChecksCoverage::ForkOnly,
+        (true, false) => ChecksCoverage::Complete,
     }
 }
 

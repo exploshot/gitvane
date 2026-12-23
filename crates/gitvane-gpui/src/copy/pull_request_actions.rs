@@ -46,6 +46,7 @@ pub const PR_ACTION_ALREADY_DRAFT: &str = "The pull request is already a draft";
 pub const PR_ACTION_DRAFT: &str = "Mark the draft ready before merging";
 pub const PR_ACTION_CHECKS_FAILING: &str = "Checks failed or were cancelled";
 pub const PR_ACTION_CHECKS_UNKNOWN: &str = "Checks are not fully loaded yet";
+pub const PR_CI_IN_FORK: &str = "Pipeline in the fork, not counted";
 pub const PR_ACTION_CHECKS_FORK: &str = "The pipeline ran in the fork and is not counted";
 pub const PR_ACTION_NO_FAILED_CHECKS: &str = "No checks failed or were cancelled";
 pub const PR_ACTION_NO_LOCAL_REPOSITORY: &str = "Open this repository locally to check it out";

@@ -2,7 +2,7 @@ use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_errors::Error;
-use shared_types::check_outcome::CheckOutcome;
+use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::provider::{
     ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
     ProviderPullRequestTimeline, ProviderReviewDetail,
@@ -83,6 +83,7 @@ const REVIEW_COMMENTS_LABEL: &str = "comments";
 const REVIEW_CHECKS_LABEL: &str = "checks";
 const REVIEW_STATUSES_LABEL: &str = "statuses";
 const REVIEW_MORE_LABEL: &str = "more";
+pub const PIPELINE_IN_FORK: &str = "pipeline ran in the fork, not counted";
 const REVIEW_WARNING_LABEL: &str = "warning";
 const TIMELINE_COMMITS_LABEL: &str = "commits";
 const TIMELINE_CI_LABEL: &str = "ci-finished";
@@ -124,8 +125,8 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> Result<String, Error> {
             lines.push(format!("{REVIEW_MORE_LABEL}\t{label}"));
         }
     }
-    if let Some(reason) = detail.checks.uncounted() {
-        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(reason)));
+    if detail.checks.only_in_fork() {
+        lines.push(format!("{REVIEW_WARNING_LABEL}\t{PIPELINE_IN_FORK}"));
     }
     for diagnostic in &detail.diagnostics {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
@@ -405,7 +406,7 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         optional_flag(display.draft),
         available(display.head_branch.as_deref()),
         available(display.base_branch.as_deref()),
-        available(display.ci_rollup.as_deref()),
+        ci_state(display.ci_rollup.as_deref()),
         optional_count(display.ci_success_count),
         optional_count(display.ci_failure_count),
         optional_count(display.ci_cancelled_count),
@@ -461,6 +462,13 @@ fn listed<T>(items: Option<&[T]>, render: impl Fn(&T) -> String) -> String {
         Some([]) => NO_VALUES.to_owned(),
         Some(items) => items.iter().map(render).collect::<Vec<_>>().join(", "),
         None => UNAVAILABLE.to_owned(),
+    }
+}
+
+fn ci_state(rollup: Option<&str>) -> String {
+    match rollup {
+        Some(FORK_PIPELINE_NOT_COUNTED) => PIPELINE_IN_FORK.to_owned(),
+        _ => available(rollup),
     }
 }
 

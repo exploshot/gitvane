@@ -240,7 +240,7 @@ final class HostModel {
             snapshot.repositories = try await connection.repositories()
             snapshot.approvals = try await approvals
             self.actions = try await actions
-            try await readDashboard(connection, asking: false)
+            await readDashboard(connection, asking: false)
             snapshot.keepOnlyKnownRepositories()
             try await readEach { try await connection.runs(repository: $0) } into: {
                 $0.runs[$1] = $2
@@ -264,17 +264,19 @@ final class HostModel {
         }
     }
 
-    private func readDashboard(_ connection: any CompanionConnection, asking: Bool) async throws {
+    private func readDashboard(_ connection: any CompanionConnection, asking: Bool) async {
         do {
             snapshot.dashboard = try await connection.dashboard(refresh: asking).repositories
         } catch CompanionError.Refused(code: Refusal.malformedRequest) {
             snapshot.dashboard = nil
+        } catch {
+            report(error)
         }
     }
 
     func refreshDashboard() async {
         guard isConnected else { return }
-        await reading { try await readDashboard(connection, asking: true) }
+        await readDashboard(connection, asking: true)
     }
 
     func refreshInbox(asking: Bool) async {
@@ -290,6 +292,7 @@ final class HostModel {
         guard isConnected, let held = snapshot.inbox, let next = held.next else { return }
         await reading {
             var page = try await connection.inbox(from: next, refresh: false)
+            guard snapshot.inbox?.next == next else { return }
             page.items = held.items + page.items
             snapshot.inbox = page
         }

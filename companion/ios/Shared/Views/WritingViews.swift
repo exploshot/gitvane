@@ -119,7 +119,8 @@ struct WriteSheet: View {
     private var footnote: LocalizedStringResource {
         switch target.id.target {
         case .lines, .draft: .commentPending
-        case .reply, .edit, .summary, .change, .issueComment, .issueMove: .commentPublic
+        case .reply, .edit, .summary, .change: .commentPublic
+        case .issueComment, .issueMove: .issueCommentPublic
         }
     }
 

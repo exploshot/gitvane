@@ -5192,6 +5192,50 @@
           }
         }
       }
+    },
+    "issueCommentPublic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everyone who can see the issue sees this comment."
+          }
+        }
+      }
+    },
+    "refusedIssueCommentTooLong" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The comment is too long for the issue tracker."
+          }
+        }
+      }
+    },
+    "refusedIssueTrackerBusy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The issue tracker takes no more requests for the moment. Try again later."
+          }
+        }
+      }
+    },
+    "refusedIssueChangeRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The issue tracker refused the change. Check it on the computer."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

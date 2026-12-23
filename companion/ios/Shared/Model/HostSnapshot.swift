@@ -73,6 +73,11 @@ struct HostSnapshot: Codable {
         statuses = statuses.filter { known.contains($0.key) }
         reviews = reviews.filter { known.contains($0.key) }
         dashboard = dashboard?.filter { known.contains($0.repository) }
+        inbox?.items = (inbox?.items ?? []).map { item in
+            var item = item
+            item.repository = item.repository.flatMap { known.contains($0) ? $0 : nil }
+            return item
+        }
     }
 }
 

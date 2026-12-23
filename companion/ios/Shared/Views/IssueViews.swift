@@ -9,6 +9,7 @@ struct IssuesView: View {
     @State private var search = ""
     @State private var list: CompanionIssueList?
     @State private var hasRead = false
+    @State private var asked: Set<Asked> = []
 
     private static let typingPause = Duration.milliseconds(300)
 
@@ -17,6 +18,16 @@ struct IssuesView: View {
         let mine: Bool
         let search: String
         let isConnected: Bool
+    }
+
+    private struct Asked: Hashable {
+        let closed: Bool
+        let mine: Bool
+        let change: UInt64?
+    }
+
+    private var lastChange: UInt64? {
+        host.actions.filter { $0.capability == .writeIssues }.map(\.sequence).max()
     }
 
     var body: some View {
@@ -67,7 +78,10 @@ struct IssuesView: View {
                 do { try await Task.sleep(for: Self.typingPause) } catch { return }
             }
             await load(asking: false)
-            if list?.neverLoaded == true, !Task.isCancelled { await load(asking: true) }
+            guard list?.neverLoaded == true, search.isEmpty, !Task.isCancelled,
+                asked.insert(Asked(closed: closed, mine: mine, change: lastChange)).inserted
+            else { return }
+            await load(asking: true)
         }
     }
 
@@ -102,7 +116,7 @@ struct IssuesView: View {
 
     private func more(from: UInt32) async {
         let asked = query(from: from, asking: false)
-        guard var page = await host.issueList(asked), let held = list,
+        guard var page = await host.issueList(asked), let held = list, held.next == from,
             asked == query(from: from, asking: false)
         else { return }
         page.issues = held.issues + page.issues

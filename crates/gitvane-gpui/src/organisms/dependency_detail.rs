@@ -132,11 +132,13 @@ pub fn dependency_detail_pane(
     let heading = layout::inline(layout::NORMAL)
         .child(title(&view.name, version))
         .when(closable, |heading| heading.child(div().ml_auto().child(close_button(on_action))));
-    let pills = div().mt(px(theme::SPACE_10_PX)).child(dependency_status_pills(
+    let pills = dependency_status_pills(
         view.status,
         view.row.as_ref().map_or(&StatusNote::None, |row| &row.status_note),
         view.row.as_ref().and_then(|row| row.update),
-    ));
+    )
+    .flex_wrap()
+    .mt(px(theme::SPACE_10_PX));
     let origin = view.origin.as_ref().map(|origin| origin_row(origin, on_action));
     let frame = pane_frame(DEPENDENCY_PACKAGE_SCOPE, &view.name, version)
         .child(heading)

@@ -104,7 +104,6 @@ pub enum SpaceAction {
     Edit(SpaceSecret),
     Choose(usize),
     ToggleConfirmed,
-    Copy,
     Submit,
     Close,
 }

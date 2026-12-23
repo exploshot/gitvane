@@ -76,7 +76,7 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269); one page script with a one-slot message channel and run_script (NGG-4152); pending tooltips are cancelled on mouse down and scroll (NGG-3719)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269); one page script with a one-slot message channel and run_script (NGG-4152); pending tooltips are cancelled on mouse down and scroll (NGG-3719); ClipboardString/ClipboardItem gain a concealed flag and new_concealed_string so a secret copy can be marked for clipboard managers (NGG-4360)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
@@ -86,7 +86,7 @@ local_patch = "render_to_image compiled outside test-support so a release window
 "src/elements/div.rs" = "065874e1669a9c91097be1e1da490442bc208299eb76fd683717cedc475b9042"
 "src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
 "src/elements/web_view.rs" = "b86746cfb0f3982fef361d35b2b82da976fc6e6340f01e53441b1e6816048917"
-"src/platform.rs" = "00a1aa1ae073384c7f6114613c092c4dab5c9613aea4c044852dc8f7327ced50"
+"src/platform.rs" = "3b8825067cb39f159e648e62e26a99de4fecb238f996d4c9633870bad5d1be73"
 "src/svg_renderer.rs" = "fd34f6ca8f8f15e5f2e59bcf5f56363b65a7af787dd54892e8c0326e27332a44"
 "src/window.rs" = "20d473a3162028ddf2893ce3f83184aa7533ce9b5a3894a048854b4162e26f7d"
 
@@ -135,13 +135,16 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "79cac5cbd3485c1e3db8eafd5dc69019188f5cb0a39846946af772efa386f624"
-local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756); a Wayland key or modifier event before the keymap is ignored and a keymap that does not compile is logged (NGG-4356)"
+local_patch = "X11 and Wayland windows implement supports_view_capture and render_to_image over WgpuRenderer, image dependency added (NGG-3756); a Wayland key or modifier event before the keymap is ignored and a keymap that does not compile is logged (NGG-4356); Wayland and X11 clipboard writes offer x-kde-passwordManagerHint=secret for a concealed ClipboardItem (NGG-4360)"
 
 [crate.patched_files]
 "Cargo.toml" = "cc55907012ddcaf27254208ead242f8e70952025ddae148fdb9a496aa8130c5a"
 "src/linux/wayland/window.rs" = "f68dc3480a1b226dcd4e8fb5b6ea18f2033cefad6a366d92134230f359582629"
 "src/linux/x11/window.rs" = "d1de1bb3293de53fcd92c1db41ed5c7f332b81d68df98e97a241fc001cef7b32"
-"src/linux/wayland/client.rs" = "91ed41431585e26a2a993c293bef0f56c1e3a44ffd4dd5776ad0c98b0aaa9e16"
+"src/linux/wayland/client.rs" = "a1f081f09d224c21986d11bc20132205f0187d60b63bd9f0fee470598638042c"
+"src/linux/wayland/clipboard.rs" = "2292e9b311ccb35fe4ad8c7a53b730e6dfd6ee0afa2f244c8f907fa5a22c556a"
+"src/linux/x11/client.rs" = "bcd078aabc999402d9bded6153ffddb627d4a016e66d7a9e5497617478dac1c4"
+"src/linux/x11/clipboard.rs" = "630bdc6546fb63bd8b55158aaa838665e3093f6ef199b7cc31de99242e1880fd"
 
 [[crate]]
 name = "gpui-pre-macos"
@@ -150,11 +153,12 @@ repository = "https://github.com/zed-industries/zed"
 rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "d7410cfdaa1fa55a414346cc492d18ce340e3a8b6d0ac3213b984ed690c82b92"
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918); WKWebView child view limited to one loopback origin with a non-persistent data store (NGG-4153); user script and size-limited message handler for the main frame (NGG-4152)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame (NGG-2918); WKWebView child view limited to one loopback origin with a non-persistent data store (NGG-4153); user script and size-limited message handler for the main frame (NGG-4152); the pasteboard writes org.nspasteboard.ConcealedType for a concealed ClipboardItem (NGG-4360)"
 
 [crate.patched_files]
 "Cargo.toml" = "d1cbd26aaa6ff82f6ca8611bc3e8f4d9983dec4a008cb5e297fed0e399d2e3df"
 "src/gpui_macos.rs" = "51da22ec15b7329b1b0b61e466545d665c5a158129a9cab2e7c44f2654f4e0df"
+"src/pasteboard.rs" = "e94d87ffe6571da5548a80ed67098c33598d99eb850e6c0e97ced91b492816a6"
 "src/web_view.rs" = "b8511bd5c386fedfafffcdb4387c9f3538bf274263f761ddec7eb0ef650c60fd"
 "src/window.rs" = "35094f79954b3d8681cf62ec962842dd487bb57054dedf7ab052027471d4fd2c"
 

@@ -68,7 +68,6 @@ pub const SPACE_FULL_STEP: &str = "Changes from this device are not sent for now
     its own no longer fits. Ask the owner to open GitVane there and to add a comment or change a \
     programme.";
 
-pub const SPACE_COPY_CODE: &str = "Copy code";
 pub const SPACE_YOUR_FINGERPRINT: &str =
     "Your fingerprint: tell it to the other side over another channel (a call, in person)";
 pub const SPACE_WORKING: &str = "Working";

@@ -2,15 +2,16 @@ use std::sync::Arc;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_gpui::element_ids::{
-    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_SELECTOR, SPACE_DIALOG_SUBMIT_ID,
-    SPACE_FINGERPRINT_SELECTOR,
+    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_OWN_CODE_ID,
+    SPACE_DIALOG_SELECTOR, SPACE_DIALOG_SUBMIT_ID, SPACE_FINGERPRINT_SELECTOR,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{SpaceAction, SpaceDialog, SpaceStep};
 use gitvane_gpui::space_backend::SpaceBackend;
+use gitvane_gpui::theme::SECRET_FIELD_CLIPBOARD_CLEAR_DELAY;
 use gitvane_gpui::views::SpacesView;
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
 use providers::transport::{ReqwestTransport, TransportConfig};
 use team_docs::Zeroizing;
@@ -69,6 +70,23 @@ impl Mounted<'_> {
     fn present(&mut self, selector: &str) -> bool {
         support::bounds(self.cx, selector.to_owned()).is_some()
     }
+
+    fn clipboard_text(&mut self) -> Option<String> {
+        self.cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    }
+}
+
+fn mount_with_own_code<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
+    let mut mounted = mount(cx, tokio);
+    mounted.act(SpaceAction::Open(SpaceStep::JoinName));
+    mounted.act(SpaceAction::Edit(Zeroizing::new(LABEL.to_owned())));
+    mounted.click(SPACE_DIALOG_SUBMIT_ID);
+    let background = mounted.cx.executor();
+    let foreground = mounted.cx.foreground_executor().clone();
+    block_until(&background, &foreground, "the device code", || {
+        mounted.dialog(|dialog| dialog.shown_code().is_some()) == Some(true)
+    });
+    mounted
 }
 
 #[test]
@@ -106,4 +124,42 @@ fn closing_the_dialog_drops_the_shown_and_the_typed_code() {
     let empty = |dialog: &SpaceDialog| dialog.text.is_empty() && dialog.shown_code().is_none();
     assert_eq!(mounted.dialog(empty), Some(true));
     assert!(mounted.messages.read_with(mounted.cx, |messages, _| messages.entries().is_empty()));
+}
+
+#[test]
+fn the_own_code_stays_hidden_until_revealed() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount_with_own_code(&mut cx, &tokio);
+    assert!(mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-mask")));
+    assert!(!mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-value")));
+    mounted.click(&format!("{SPACE_DIALOG_OWN_CODE_ID}-reveal"));
+    assert!(mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-value")));
+    assert!(!mounted.present(&format!("{SPACE_DIALOG_OWN_CODE_ID}-mask")));
+}
+
+#[test]
+fn copying_the_hidden_code_marks_the_clipboard_and_clears_it_after_the_delay() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount_with_own_code(&mut cx, &tokio);
+    let code = mounted.dialog(|dialog| dialog.shown_code().expect("code").to_string());
+    mounted.click(&format!("{SPACE_DIALOG_OWN_CODE_ID}-copy"));
+    assert_eq!(mounted.clipboard_text(), code);
+    mounted.cx.advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
+    mounted.cx.run_until_parked();
+    assert_eq!(mounted.clipboard_text(), None);
+}
+
+#[test]
+fn a_later_copy_is_not_cleared_early_by_an_earlier_copys_timer() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount_with_own_code(&mut cx, &tokio);
+    mounted.click(&format!("{SPACE_DIALOG_OWN_CODE_ID}-copy"));
+    let other = "unrelated clipboard contents".to_owned();
+    mounted.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(other.clone())));
+    mounted.cx.advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
+    mounted.cx.run_until_parked();
+    assert_eq!(mounted.clipboard_text(), Some(other));
 }

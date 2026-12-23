@@ -21,6 +21,11 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 
+/// Mime type clipboard managers such as KDE Klipper use to skip history and
+/// overlay display for a clipboard entry holding a secret.
+pub(crate) const CONCEALED_MIME_TYPE: &str = "x-kde-passwordManagerHint";
+const CONCEALED_HINT_VALUE: &[u8] = b"secret";
+
 pub(crate) struct Clipboard {
     connection: Connection,
     loop_handle: LoopHandle<'static, ()>,
@@ -174,13 +179,21 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        if mime_type == CONCEALED_MIME_TYPE {
+            self.send_bytes(fd, CONCEALED_HINT_VALUE.to_vec());
+            return;
+        }
         if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
             self.send_bytes(fd, text.as_bytes().to_owned());
         }
     }
 
-    pub fn send_primary(&self, _mime_type: String, fd: OwnedFd) {
+    pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
+        if mime_type == CONCEALED_MIME_TYPE {
+            self.send_bytes(fd, CONCEALED_HINT_VALUE.to_vec());
+            return;
+        }
         if let Some(text) = self
             .primary_contents
             .as_ref()

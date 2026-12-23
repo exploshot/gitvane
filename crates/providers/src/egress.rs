@@ -792,7 +792,7 @@ impl ProfileCredentials {
             .ok_or_else(refused)?;
         let request_base = if key.routed { OPENAI_SERVICE_URL } else { &key.base };
         let base = Url::parse(request_base).map_err(|_| refused())?;
-        let origin = &base[..url::Position::BeforePath];
+        let origin = base.origin().ascii_serialization();
         let raw = format!("{origin}{target}");
         let url = Url::parse(&raw).map_err(|_| refused())?;
         if !target.starts_with('/')

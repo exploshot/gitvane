@@ -24,6 +24,8 @@ const FIT_RANGE: Point2 = (0.5, 1.6);
 const ZOOM_RANGE: Point2 = (0.2, 2.4);
 const PERCENT: f32 = 100.0;
 
+pub type CloseHandler = Rc<dyn Fn(&mut App)>;
+
 #[derive(IntoElement)]
 pub struct FullSizeView {
     pub id: ElementId,
@@ -35,7 +37,7 @@ pub struct FullSizeView {
     pub opens_on_click: bool,
     pub open_on_mount: bool,
     pub inset_px: f32,
-    pub on_close: Option<Rc<dyn Fn(&mut App)>>,
+    pub on_close: Option<CloseHandler>,
 }
 
 struct Opening {
@@ -100,7 +102,7 @@ fn change(state: &Entity<Viewer>, cx: &mut App, update: impl FnOnce(&mut Opening
 
 fn close_viewer(
     state: &Entity<Viewer>,
-    on_close: Option<&Rc<dyn Fn(&mut App)>>,
+    on_close: Option<&CloseHandler>,
     window: &mut Window,
     cx: &mut App,
 ) {

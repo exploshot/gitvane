@@ -585,9 +585,10 @@ pub use repository_pull_requests::{
     local_listing_error, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
-    DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
+    AgentAccessSettingsBody, DetectedTrackerBindings, PendingChange, RepositoryAccessBody,
+    RepositoryGrantRow, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
+    RepositorySettingsTab, RevokeRefusal, agent_choice_label,
 };
 pub(crate) use review_actions::refused;
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};

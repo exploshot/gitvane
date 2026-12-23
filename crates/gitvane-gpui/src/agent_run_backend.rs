@@ -445,6 +445,19 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn repository_choice(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<shared_types::RepositoryAgentChoice>> {
+        self.with_services(move |services| async move {
+            let path = path
+                .to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
+            services.repository_choice(&path)
+        })
+    }
+
     pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
         self.with_services(move |services| async move {
             let path = path

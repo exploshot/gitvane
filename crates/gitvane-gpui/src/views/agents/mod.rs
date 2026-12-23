@@ -203,6 +203,7 @@ impl AgentsView {
         if self.repository.as_deref() != active {
             self.repository = active.map(Path::to_path_buf);
             self.task = None;
+            self.start_question.cancel();
             self.dismiss_run_load_failures(cx);
             self.messages.update(cx, |messages, cx| {
                 messages.dismiss_group(copy::AGENT_TOOL_CALLS_GROUP, cx);
@@ -220,11 +221,26 @@ impl AgentsView {
             self.channels.model = AgentChannelsModel::default();
             self.map = AgentMapSession::default();
             self.reload_runs(cx);
+            self.reload_repository_choice(cx);
             if self.runs.mode() == AgentsMode::Map {
                 self.reload_map(cx);
             }
         }
         cx.notify();
+    }
+
+    fn reload_repository_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.repository.clone() else {
+            self.runs.set_repository_choice(None);
+            return;
+        };
+        let work = self.runs_backend.repository_choice(path);
+        self.runs_job(
+            RunsJob::load(None),
+            work,
+            |view, choice, _| view.runs.set_repository_choice(choice),
+            cx,
+        );
     }
 
     fn watch_store(cx: &mut Context<Self>) {
@@ -882,6 +898,11 @@ impl AgentsView {
             AgentRunAction::ChooseAgentAccess(choice) => self.answer_agent_access(choice, cx),
             AgentRunAction::ConfirmForkRun => self.confirm_fork_run(cx),
             AgentRunAction::CancelStartQuestion => self.start_question.cancel(),
+            AgentRunAction::OpenAgentAccessQuestion => {
+                if let Some(path) = self.repository.clone() {
+                    self.start_question.open_choice(path);
+                }
+            }
         }
         cx.notify();
     }

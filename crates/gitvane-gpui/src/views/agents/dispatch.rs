@@ -26,7 +26,10 @@ impl AgentsView {
 
     pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, ask: bool, cx: &mut Context<Self>) {
         let work = self.runs_backend.rerun(run_id);
-        let start = ask.then(|| PendingAgentStart::Rerun { run_id });
+        let start = ask
+            .then(|| self.repository.clone())
+            .flatten()
+            .map(|path| PendingAgentStart::Rerun { path, run_id });
         self.begin_agent_run(
             work,
             start,

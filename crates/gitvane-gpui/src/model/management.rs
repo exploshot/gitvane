@@ -336,6 +336,15 @@ impl ManagementConfirmation {
             subject: label,
         }
     }
+
+    pub fn stop_active_agent_runs(count: usize) -> Self {
+        Self {
+            title: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE,
+            warning: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_WARNING,
+            confirm: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_CONFIRM,
+            subject: copy::agent_access_active_run_count(count),
+        }
+    }
 }
 
 fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {

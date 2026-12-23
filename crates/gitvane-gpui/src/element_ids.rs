@@ -1081,6 +1081,11 @@ pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
 pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
 pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
+pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
+pub const AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED: &str = "agent-access-settings-not-allowed";
+pub const AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER: &str =
+    "agent-access-settings-on-this-computer";
+pub const AGENT_ACCESS_SETTINGS_ID_IN_MICRO_VM: &str = "agent-access-settings-in-microvm";
 const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
 prefixed_id!(repo_settings_tab_id, REPO_SETTINGS_TAB_PREFIX = "repo-settings-tab-", &str);
 formatted_id!(repo_settings_row_id(index: usize) -> String, "{REPO_SETTINGS_ROW_PREFIX}{index}");
@@ -2256,6 +2261,7 @@ pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
 pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
 pub const AGENT_RUN_HISTORY_LOAD_MORE_ID: &str = "agent-run-history-load-more";
 pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
+pub const AGENT_RUN_CHANGE_AGENT_ACCESS_ID: &str = "agent-run-change-agent-access";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX = "agent-run-artifact-", &str);
 

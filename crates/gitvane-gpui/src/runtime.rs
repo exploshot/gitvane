@@ -4788,14 +4788,6 @@ async fn resolve_revision(
         .into_resolve_revision()
 }
 
-async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<Option<String>> {
-    match resolve_revision(session, path, HEAD_REVISION.to_owned()).await {
-        Ok(oid) => Ok(Some(oid)),
-        Err(Error::RevisionNotFound { .. }) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 async fn history_range(
     session: &Arc<DashboardSession>,
     path: PathBuf,

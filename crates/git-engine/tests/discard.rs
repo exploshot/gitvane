@@ -197,7 +197,9 @@ fn restore_paths_saves_the_untracked_file_blocking_a_tracked_directory() {
     const NESTED_FILE: &str = "d/f.txt";
     const NESTED_INITIAL: &str = "nested initial\n";
     const BLOCKER_CONTENT: &str = "a plain file standing where a directory should be\n";
-    test_support::commit_blobs(repo, Some("HEAD"), None, &[(NESTED_FILE, NESTED_INITIAL)], "seed");
+    std::fs::create_dir(workdir.join("d")).unwrap();
+    test_support::write_and_stage(repo, NESTED_FILE, NESTED_INITIAL);
+    test_support::commit_all(repo, "seed", None);
     std::fs::remove_dir_all(workdir.join("d")).unwrap();
     write_file(&workdir, "d", BLOCKER_CONTENT);
     let repo_path = workdir.to_str().unwrap().to_string();
@@ -622,7 +624,7 @@ fn restore_paths_round_trips_a_non_utf8_file_name() {
     std::fs::write(&target, EDITED).unwrap();
     let repo_path = workdir.to_str().unwrap().to_string();
 
-    git_engine::restore_paths(&repo_path, &[encoded_name.clone()], false).unwrap();
+    git_engine::restore_paths(&repo_path, std::slice::from_ref(&encoded_name), false).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), INITIAL);
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
@@ -647,9 +649,9 @@ fn restore_discard_refuses_a_crafted_entry_naming_a_dot_git_path() {
     let mut git_dir_builder = repo.treebuilder(None).unwrap();
     git_dir_builder.insert("HEAD", head_blob, i32::from(FileMode::Blob)).unwrap();
     let git_dir_tree = git_dir_builder.write().unwrap();
-    let mut root_builder = repo.treebuilder(None).unwrap();
-    root_builder.insert(".git", git_dir_tree, i32::from(FileMode::Tree)).unwrap();
-    let malicious_tree = root_builder.write().unwrap();
+    let mut raw_tree = b"40000 .git\0".to_vec();
+    raw_tree.extend_from_slice(git_dir_tree.as_bytes());
+    let malicious_tree = repo.odb().unwrap().write(git2::ObjectType::Tree, &raw_tree).unwrap();
     let empty = empty_tree(repo);
 
     let id = craft_discard_entry(repo, malicious_tree, empty, unix_now());
@@ -935,26 +937,30 @@ fn discard_refuses_to_run_when_the_backup_cannot_be_written() {
 }
 
 #[test]
-fn restore_paths_refuses_an_unsavable_name_and_saves_the_rest_once_confirmed() {
-    let scratch = common::init_repo("discard-one-bad-name");
+fn restore_paths_refuses_a_link_leaving_the_worktree_and_saves_the_rest_once_confirmed() {
+    let scratch = common::init_repo("discard-one-leaving-link");
     let repo = &scratch.repo;
     let workdir = scratch.path.clone();
-    let bad_name = String::from_utf8(b"bad\tname.txt".to_vec()).unwrap();
+    const LINK: &str = "link";
+    const OUTSIDE: &str = "../outside";
     const NORMAL: &str = "normal.txt";
     const INITIAL: &str = "initial\n";
     const EDITED_NORMAL: &str = "edited normal\n";
-    const EDITED_BAD: &str = "edited bad\n";
     test_support::write_and_stage(repo, NORMAL, INITIAL);
-    test_support::write_and_stage(repo, &bad_name, INITIAL);
+    std::os::unix::fs::symlink(NORMAL, workdir.join(LINK)).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(LINK)).unwrap();
+    index.write().unwrap();
     test_support::commit_all(repo, "seed", None);
     write_file(&workdir, NORMAL, EDITED_NORMAL);
-    write_file(&workdir, &bad_name, EDITED_BAD);
+    std::fs::remove_file(workdir.join(LINK)).unwrap();
+    std::os::unix::fs::symlink(OUTSIDE, workdir.join(LINK)).unwrap();
     let repo_path = workdir.to_str().unwrap().to_string();
 
     let error = git_engine::restore_paths(&repo_path, &[".".to_string()], false).unwrap_err();
-    assert_save_required_for(&error, &bad_name);
+    assert_save_required_for(&error, LINK);
     assert_eq!(std::fs::read_to_string(workdir.join(NORMAL)).unwrap(), EDITED_NORMAL);
-    assert_eq!(std::fs::read_to_string(workdir.join(&bad_name)).unwrap(), EDITED_BAD);
+    assert_eq!(std::fs::read_link(workdir.join(LINK)).unwrap(), Path::new(OUTSIDE));
 
     let outcome = git_engine::restore_paths(&repo_path, &[".".to_string()], true).unwrap();
     assert_eq!(
@@ -962,10 +968,10 @@ fn restore_paths_refuses_an_unsavable_name_and_saves_the_rest_once_confirmed() {
         INITIAL,
         "the good path must still be restored"
     );
-    assert_eq!(outcome.unsaved_paths, vec![bad_name.clone()]);
+    assert_eq!(outcome.unsaved_paths, vec![LINK.to_string()]);
     assert!(
         outcome.discard_id.is_some(),
-        "the normal file's backup must not be lost because the other file's name could not be saved"
+        "the normal file's backup must not be lost because the link could not be saved"
     );
 
     let listing = git_engine::list_discards(&repo_path).unwrap();
@@ -975,7 +981,7 @@ fn restore_paths_refuses_an_unsavable_name_and_saves_the_rest_once_confirmed() {
     let restored = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
     assert_eq!(restored.status, DiscardRestoreStatus::Applied);
     assert_eq!(std::fs::read_to_string(workdir.join(NORMAL)).unwrap(), EDITED_NORMAL);
-    assert_eq!(restored.not_restored_paths, vec![bad_name]);
+    assert_eq!(restored.not_restored_paths, vec![LINK.to_string()]);
 }
 
 #[test]

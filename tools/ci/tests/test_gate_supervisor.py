@@ -332,12 +332,11 @@ class GateSupervisorTests(unittest.TestCase):
             environment = {'PATH': str(root) + os.pathsep + os.environ['PATH'],
                            'GATE_PROBE_SECONDS': str(outlasting(HANG_SILENCE_SECONDS))}
             with mock.patch.dict(os.environ, environment):
-                with mock.patch.object(gate, 'hook_index_check', return_value=None):
-                    with mock.patch.object(gate, 'nix_check', return_value=None):
-                        with mock.patch.object(gate, 'dagger_variable', return_value=''):
-                            started = time.monotonic()
-                            self.assertEqual(gate.run(args), 1)
-                            elapsed = time.monotonic() - started
+                with mock.patch.object(gate, 'nix_check', return_value=None):
+                    with mock.patch.object(gate, 'dagger_variable', return_value=''):
+                        started = time.monotonic()
+                        self.assertEqual(gate.run(args), 1)
+                        elapsed = time.monotonic() - started
             self.assertLess(elapsed, ceiling(args.silence_seconds))
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
@@ -390,13 +389,12 @@ class GateSupervisorTests(unittest.TestCase):
                 killpg(group, signum)
 
             with mock.patch.dict(os.environ, environment):
-                with mock.patch.object(gate, 'hook_index_check', return_value=None):
-                    with mock.patch.object(gate, 'nix_check', return_value=None):
-                        with mock.patch.object(gate, 'dagger_variable', return_value=''):
-                            with mock.patch.object(gate.os, 'killpg', side_effect=observe_killpg):
-                                started = time.monotonic()
-                                self.assertEqual(gate.run(args), 1)
-                                elapsed = time.monotonic() - started
+                with mock.patch.object(gate, 'nix_check', return_value=None):
+                    with mock.patch.object(gate, 'dagger_variable', return_value=''):
+                        with mock.patch.object(gate.os, 'killpg', side_effect=observe_killpg):
+                            started = time.monotonic()
+                            self.assertEqual(gate.run(args), 1)
+                            elapsed = time.monotonic() - started
             self.assertLess(elapsed, ceiling(args.silence_seconds))
             self.assertTrue(pid.exists())
             self.assertEqual(killed_after_red, [True])
@@ -421,16 +419,15 @@ class GateSupervisorTests(unittest.TestCase):
                 raise OSError('resolver stalled')
 
             try:
-                with mock.patch.object(gate, 'hook_index_check', return_value=None):
-                    with mock.patch.object(gate, 'nix_check', return_value=None):
-                        with mock.patch.object(gate, 'dagger_variable', return_value=''):
-                            with mock.patch.object(gate.socket, 'create_connection',
-                                                   side_effect=stalled_resolver):
-                                with mock.patch.object(gate, 'start_child') as child:
-                                    started = time.monotonic()
-                                    self.assertEqual(gate.run(args), 1)
-                                    elapsed = time.monotonic() - started
-                                    child.assert_not_called()
+                with mock.patch.object(gate, 'nix_check', return_value=None):
+                    with mock.patch.object(gate, 'dagger_variable', return_value=''):
+                        with mock.patch.object(gate.socket, 'create_connection',
+                                               side_effect=stalled_resolver):
+                            with mock.patch.object(gate, 'start_child') as child:
+                                started = time.monotonic()
+                                self.assertEqual(gate.run(args), 1)
+                                elapsed = time.monotonic() - started
+                                child.assert_not_called()
             finally:
                 release.set()
             self.assertTrue(entered.is_set())
@@ -564,12 +561,10 @@ class GateSupervisorTests(unittest.TestCase):
                                  docker_host='')
                 shell = mock.Mock(returncode=0, stdout=b'KEY=value\0')
                 with mock.patch.object(gate, 'routed_engine', return_value=(args.engine, '')):
-                    with mock.patch.object(gate, 'hook_index_check', return_value=None) as hooks:
-                        with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
-                            with mock.patch.object(gate, 'engine_check', return_value=None) as engine:
-                                with mock.patch.object(gate, 'probe_command', return_value=shell) as probe:
-                                    environment = gate.managed_environment(args)
-                hooks.assert_called_once()
+                    with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
+                        with mock.patch.object(gate, 'engine_check', return_value=None) as engine:
+                            with mock.patch.object(gate, 'probe_command', return_value=shell) as probe:
+                                environment = gate.managed_environment(args)
                 nix.assert_called_once()
                 engine.assert_called_once()
                 probe.assert_called_once()
@@ -1357,7 +1352,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertEqual(len(guarded), 51)
+        self.assertEqual(len(guarded), 49)
         targets = ('build-daemon', 'remote-live-testbin', 'gpui-macos-binary')
         self.assertTrue(set(targets) <= set(guarded))
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)
@@ -1523,11 +1518,10 @@ class GateSupervisorTests(unittest.TestCase):
     def test_empty_engine_probes_local_docker_after_nix(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = Arguments(engine='', docker_host='', log=Path(temporary) / 'gate.log')
-            with mock.patch.object(gate, 'hook_index_check', return_value=None):
-                with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
-                    with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-                        with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)) as run:
-                            self.assertEqual(gate.preflight(args), 0)
+            with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
+                with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                    with mock.patch.object(gate, 'probe_command', return_value=mock.Mock(returncode=0)) as run:
+                        self.assertEqual(gate.preflight(args), 0)
             nix.assert_called_once_with()
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0], ['docker', 'info'])

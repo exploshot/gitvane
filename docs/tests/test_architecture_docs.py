@@ -3,10 +3,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GUIDE = ROOT / "CLAUDE.md"
+GUIDE = ROOT / "AGENTS.md"
 
 
-@unittest.skipUnless(GUIDE.is_file(), "this tree holds no private development tooling")
+@unittest.skipUnless(GUIDE.is_file(), "no guide in this tree")
 class ArchitectureDocsTest(unittest.TestCase):
     def test_committed_architecture_matches_source(self):
         workspace = (ROOT / "Cargo.toml").read_text()

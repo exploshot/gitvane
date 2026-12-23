@@ -61,7 +61,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
         inventory = re.search(r'VERIFY_LANE_NAMES = \[(.*?)\] as const', source, re.DOTALL).group(1)
         known = set(re.findall(r"'(\w+)'", inventory))
-        self.assertGreaterEqual(len(known), 8)
+        self.assertGreaterEqual(len(known), 6)
         self.assertTrue(set(lanes) <= known)
         self.assertTrue(set(lanes).isdisjoint({'rust', 'muslDaemonTests'}))
         constants = re.search(r'const \[(.*?)\] = VERIFY_LANE_NAMES', source).group(1).split(', ')
@@ -101,7 +101,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
         inventory = re.search(r'VERIFY_LANE_NAMES = \[(.*?)\] as const', source, re.DOTALL).group(1)
         expected = re.findall(r"'(\w+)'", inventory)
-        self.assertGreaterEqual(len(expected), 8)
+        self.assertGreaterEqual(len(expected), 6)
         self.assertEqual(sorted(names), sorted(expected))
 
     def test_required_check_aggregates_every_shard(self):

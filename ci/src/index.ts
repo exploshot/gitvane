@@ -4,18 +4,17 @@ import { guestImage } from './guest_image.js'
 import { nixPackage, nixTests } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
-import { HOOK_TESTS_LANE, MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, guardLanes, selectLanes, touchesHookSources } from './verify-lane-names.js'
+import { MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
-const YOUTRACK_IMAGE = 'python:3.13-trixie'
+const PYTHON_IMAGE = 'python:3.13-trixie'
 const E2E_SOURCE = 'tools/e2e'
 const E2E_CA_PATH = '/run/secrets/incus-ca.pem'
 const E2E_CERT_PATH = '/run/secrets/incus-client.crt'
 const E2E_KEY_PATH = '/run/secrets/incus-client.key'
 const E2E_PUBLIC_KEY_PATH = '/run/gitvane/e2e.pub'
 const E2E_INCUS_PROJECT = 'default'
-const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_TOOLCHAIN = '1.98.0'
 const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`
 const MOLD_PACKAGE = 'mold=1.10.1+dfsg-1'
@@ -170,12 +169,7 @@ const laneRootSkips = (packageName: string) => {
   return names.length === 0 ? [] : ['--', ...names]
 }
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', '.claude/hooks/git/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
-const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
-const HOOK_SOURCE = ['.claude/hooks/**', '.codex/hooks/**', 'tools/shims/**', 'Makefile', 'Cargo.toml', 'tools/ci/*.py', 'crates/**/Cargo.toml', 'crates/**/src/lib.rs', 'crates/*/src/**/*.rs', 'tools/benchmarks/microvm/**', 'crates/**/tests/**']
-const HOOK_TESTS = '.claude/hooks/tests'
-const GUARD_FILES = 'tools/ci/guard-files.txt'
-const SHIM_TESTS = 'tools/shims/tests'
+const RUST_SOURCE = ['ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', '.claude/hooks/git/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const DOC_TESTS = 'docs/tests'
 const CI_TOOL_TESTS = 'tools/ci/tests'
 const CI_TESTS = 'ci/tests'
@@ -185,10 +179,10 @@ const emptyChangedPaths = (): File => dag.directory().withNewFile('changed-paths
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['rust-toolchain.toml', '.claude/hooks/**', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', '.github/workflows/pr-checks.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/gitvane-gpui/Cargo.toml', 'crates/gitvane-gpui/tests/*.rs', 'crates/gitvane-gpui/tests/gitvane-gpui/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-pre-platform/Cargo.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'CLAUDE.md', 'README.md', 'docs/install-testers.md', 'docs/tests/**', 'Makefile']
+const CI_TEST_SOURCE = ['rust-toolchain.toml', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', '.github/workflows/guest-image.yml', '.github/workflows/desktop-bundles.yml', '.github/workflows/pr-checks.yml', 'ci/src/**', 'ci/dagger-lease/**', 'ci/src/index.ts', 'ci/src/guest_arch.ts', 'ci/src/guest_image.ts', 'ci/src/sidecar_bundle.ts', 'flake.nix', 'flake.lock', 'nix/**', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/benchmarks/microvm/**', 'tools/benchmarks/README.md', 'crates/**/tests/**', 'crates/gitvane-core/tests', 'crates/agents/tests/**', 'tools/ci/**', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/*/Cargo.toml', 'crates/providers/remote/Cargo.toml', 'crates/agents/src/lib.rs', 'crates/agent-mcp/Cargo.toml', 'crates/agent-mcp/src/**', 'crates/agent-mcp/tests/*.rs', 'crates/agent-mcp/tests/agent-mcp/main.rs', 'crates/cli/Cargo.toml', 'crates/cli/src/commands/mod.rs', 'crates/cli/tests/*.rs', 'crates/cli/tests/cli/main.rs', 'crates/cli/tests/stash.rs', 'crates/daemon-binding/tests/worker_binding.rs', 'crates/daemon/tests/**', 'crates/providers/remote/tests/daemon_artifact.rs', 'crates/git-engine/Cargo.toml', 'crates/**/src/**', 'crates/git-engine/tests/*.rs', 'crates/git-engine/tests/git-engine/main.rs', 'crates/git-engine/tests/ssh_transport.rs', 'crates/git-engine/tests/stashes.rs', 'crates/store/Cargo.toml', 'crates/store/src/schema.rs', 'crates/store/tests/*.rs', 'crates/store/tests/store/main.rs', 'crates/store/tests/sql_permissions.rs', 'crates/providers/Cargo.toml', 'crates/providers/tests/*.rs', 'crates/providers/tests/providers/main.rs', 'crates/shared-types/Cargo.toml', 'crates/shared-types/tests/*.rs', 'crates/shared-types/tests/shared-types/main.rs', 'crates/gitvane-gpui/Cargo.toml', 'crates/gitvane-gpui/tests/*.rs', 'crates/gitvane-gpui/tests/gitvane-gpui/main.rs', 'crates/workspace-runtime/Cargo.toml', 'crates/workspace-runtime/tests/*.rs', 'crates/workspace-runtime/tests/workspace-runtime/main.rs', 'packaging/linux/apparmor/**', 'Cargo.toml', 'vendor/gpui-pre-platform/Cargo.toml', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt', 'crates/shared-types/src/remote_protocol.rs', 'AGENTS.md', 'README.md', 'docs/install-testers.md', 'docs/tests/**', 'Makefile']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
-const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/probe/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
-const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
+const SOURCE_FILTER_PATHS = ['src/control.ts', 'CLAUDE.md', 'AGENTS.override.md', '.envrc.local', '.claude/settings.json', '.claude/worktrees/agent-probe/.git', '.codex/hooks.json', 'tools/shims/git', 'tools/youtrack/yt']
+const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude', '.codex', 'CLAUDE.md', 'AGENTS.override.md', 'tools/shims', 'tools/youtrack', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*', 'crates/providers/graphql/octokit/**', '!crates/providers/graphql/octokit/schema.graphql']
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
@@ -451,7 +445,7 @@ export class Ci {
     project: string = E2E_INCUS_PROJECT,
   ): Promise<string> {
     if (!/^https:\/\/[^/]+$/.test(endpoint)) throw new Error('Incus endpoint must be an HTTPS origin')
-    return dag.container().from(YOUTRACK_IMAGE)
+    return dag.container().from(PYTHON_IMAGE)
       .withFile('/driver.py', source.file(`${E2E_SOURCE}/drivers.py`))
       .withMountedFile(E2E_PUBLIC_KEY_PATH, publicKey)
       .withMountedSecret(E2E_CA_PATH, ca)
@@ -479,7 +473,7 @@ export class Ci {
     project: string = E2E_INCUS_PROJECT,
   ): Promise<string> {
     if (!/^https:\/\/[^/]+$/.test(endpoint)) throw new Error('Incus endpoint must be an HTTPS origin')
-    return dag.container().from(YOUTRACK_IMAGE)
+    return dag.container().from(PYTHON_IMAGE)
       .withFile('/driver.py', source.file(`${E2E_SOURCE}/drivers.py`))
       .withFile('/auto_scale_incus.py', source.file(`${E2E_SOURCE}/auto_scale_incus.py`))
       .withMountedFile(E2E_PUBLIC_KEY_PATH, publicKey)
@@ -498,7 +492,7 @@ export class Ci {
 
   private async engineCapacity(source: Directory, runId: string = ''): Promise<EngineCapacity> {
     const probeRunId = `${runId}-${Date.now()}-${Math.random()}`
-    const output = await dag.container().from(YOUTRACK_IMAGE)
+    const output = await dag.container().from(PYTHON_IMAGE)
       .withFile(CAPACITY_PROBE_PATH, source.file(RESOURCE_OBSERVATION_PATH))
       .withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)
       .withExec(['python3', CAPACITY_PROBE_PATH, '--capacity'])
@@ -1321,53 +1315,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
-  private async guardFiles(source: Directory): Promise<ReadonlyArray<string>> {
-    const listed = (await source.file(GUARD_FILES).contents()).trimEnd().split('\n')
-    await Promise.all(listed.map(path => source.file(path).size()))
-    return listed
-  }
-
-  /**
-   * Guard-hook suites. The hooks run host-side in deployment; the
-   * gate runs them in this container, since they are host-agnostic
-   * Python whose only dependency is git.
-   */
-  @func()
-  async hookTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(
-      dag.container()
-        .from(YOUTRACK_IMAGE)
-        .withExec(['apt-get', 'update'])
-        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git'])
-        .withDirectory('/src', dag.directory().withDirectory('/', source, { include: HOOK_SOURCE }))
-        .withWorkdir('/src')
-        .withEnvVariable('LC_ALL', 'C')
-        .withExec(['git', 'init', '--quiet'])
-        .withExec(['git', 'add', '--', '.claude/hooks/git']),
-      runId,
-    )
-      .withExec(['python3', '-c', discoveryProbe(HOOK_TESTS, 'hook')])
-      .withExec(['python3', '-m', 'unittest', 'discover', '-s', HOOK_TESTS])
-      .withExec(['python3', '-c', discoveryProbe(SHIM_TESTS, 'shim')])
-      .withExec(['python3', '-m', 'unittest', 'discover', '-s', SHIM_TESTS])
-      .stdout()
-  }
-
-  @func()
-  async youtrackTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(
-      dag.container()
-        .from(YOUTRACK_IMAGE)
-        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: YOUTRACK_SOURCE }))
-        .withWorkdir('/src')
-        .withEnvVariable('LC_ALL', 'C'),
-      runId,
-    )
-      .withExec(['python3', '-c', discoveryProbe(YOUTRACK_TESTS, 'YouTrack')])
-      .withExec(['python3', '-m', 'unittest', 'discover', '-s', YOUTRACK_TESTS])
-      .stdout()
-  }
-
   @func()
   async ciToolTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     return this.ciToolTestsBody(source, runId, await this.probedCargoJobs(source))
@@ -1395,7 +1342,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
-        .withMountedDirectory(`${SOURCE_FILTER_PROBE}/youtrack`, dag.directory().withDirectory('/', probe, { include: YOUTRACK_SOURCE }))
         .withEnvVariable('NGG_SOURCE_FILTER_PROBE', SOURCE_FILTER_PROBE)
         .withWorkdir('/src'),
       runId,
@@ -1512,9 +1458,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const guards = await this.guardFiles(source)
-    const hookTestsTouched = !tests && lanes === '' && (changedPaths === undefined || touchesHookSources(await changedPaths.contents()))
-    const baseLaneNames = guardLanes([...selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes), ...(hookTestsTouched ? [HOOK_TESTS_LANE] : [])], guards)
+    const baseLaneNames = selectLanes(tests ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof MACOS_CLIPPY_LANE> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, MACOS_CLIPPY_LANE]
@@ -1594,8 +1538,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs),
       muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),
-      youtrackTests: () => this.youtrackTests(source, runId),
-      hookTests: () => this.hookTests(source, runId),
       ciTests: () => this.ciTests(source, runId, sizing.cargoJobs, changedPaths),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
     }
@@ -1663,7 +1605,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([`${CARGO_DENY_HOME_PATH}/bin/cargo-deny`, '--locked', '--all-features', 'check', 'licenses', 'bans'])
       .withExec(['sh', '-ec', `if ${CARGO_DENY_HOME_PATH}/bin/cargo-deny --manifest-path /src/ci/tests/fixtures/gpl3/Cargo.toml check --config /src/deny.toml licenses > /tmp/gpl3-deny.log 2>&1; then echo 'GPL-3.0-only fixture was accepted' >&2; exit 1; fi; grep -q GPL-3.0-only /tmp/gpl3-deny.log || { cat /tmp/gpl3-deny.log >&2; exit 1; }`])
       .withExec(['sh', '-ec', 'cargo metadata --locked --format-version=1 --all-features > /tmp/cargo-license-metadata.json'])
-    return this.withLaneRunId(dag.container().from(YOUTRACK_IMAGE), runId)
+    return this.withLaneRunId(dag.container().from(PYTHON_IMAGE), runId)
       .withWorkdir('/src')
       .withFile('/src/Cargo.lock', source.file('Cargo.lock'))
       .withFile('/src/THIRD_PARTY_NOTICES.txt', source.file('THIRD_PARTY_NOTICES.txt'))
@@ -1987,7 +1929,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
     const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-${codesign.triple}`
     const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
-    let signer = dag.container().from(YOUTRACK_IMAGE)
+    let signer = dag.container().from(PYTHON_IMAGE)
       .withDirectory(`/bundle/${MACOS_APP_BUNDLE}`, binary.directory(MACOS_APP_BUNDLE))
       .withFile('/tools/gpui_macos_sign.sh', source.file('tools/ci/gpui_macos_sign.sh'))
       .withFile('/tools/gpui_macos_validate.py', source.file('tools/ci/gpui_macos_validate.py'))
@@ -2023,7 +1965,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     if (!PACKAGE_NAME_PATTERN.test(packageName)) throw new Error('iPhone library package must be a package name')
     await this.fetchCargoRegistry(source)
     const library = `lib${packageName.replaceAll('-', '_')}.a`
-    const headers = dag.container().from(YOUTRACK_IMAGE)
+    const headers = dag.container().from(PYTHON_IMAGE)
       .withExec(['pip', 'install', '--target', '/zig', `ziglang==${CLI_ZIG_VERSION}`])
       .directory(IOS_ZIG_HEADERS)
     const build = [

@@ -94,7 +94,3 @@ Try it on the real runner before the repository is public, and again after every
 6. Delete the branch and close the pull request.
 
 Any other result means the runner stays detached from the public repository.
-
-## Guard files
-
-`tools/ci/guard-files.txt` lists the files that guard our own checkouts. The gate is red when a listed file is missing or a file in a guard directory is not listed.

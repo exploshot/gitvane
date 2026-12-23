@@ -58,12 +58,8 @@ RED = 'GATE RED'
 GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/ci/gate_summary.py'
-GIT_HOOKS_PATH = Path('.claude/hooks/git')
-GUARD_FILES = Path('tools/ci/guard-files.txt')
-GUARD_DIRECTORIES = ('.claude/hooks', '.codex/hooks', 'tools/shims', 'tools/youtrack')
 SCHEMA_RECOVERY = 'git submodule update --init'
 OCTOKIT_SCHEMA = Path('crates/providers/graphql/octokit/schema.graphql')
-EXECUTABLE_GIT_MODE = '100755'
 GITLINK_MODE = b'160000'
 GATE_MODULE = 'ci'
 LINUX_PROC = Path('/proc')
@@ -427,7 +423,7 @@ def managed_environment(args):
         environment['DOCKER_HOST'] = docker_host
     environment['_EXPERIMENTAL_DAGGER_RUNNER_HOST'] = engine
     if getattr(args, 'action', None) in ('verify', 'run'):
-        failure = schema_check() or hook_index_check() or nix_check() or engine_check(engine, docker_host, environment)
+        failure = schema_check() or nix_check() or engine_check(engine, docker_host, environment)
     elif engine.startswith('docker-image://'):
         failure = engine_check(engine, docker_host, environment)
     else:
@@ -535,50 +531,6 @@ def engine_check(engine, docker_host, environment=None):
     return f'Dagger engine address {engine!r} is unsupported; recover: set _EXPERIMENTAL_DAGGER_RUNNER_HOST to a reachable engine'
 
 
-def hook_index_check(root=ROOT):
-    hooks_dir = root / GIT_HOOKS_PATH
-    try:
-        listed = set((root / GUARD_FILES).read_text().splitlines())
-        if not listed:
-            return f'{GUARD_FILES} lists no guard file'
-        inventory = probe_command(['git', 'ls-files', '-z', '--', *GUARD_DIRECTORIES, *sorted(listed)],
-                                  cwd=root, check=True)
-        tracked = {os.fsdecode(path) for path in inventory.stdout.split(b'\0') if path}
-        missing = {name for name in listed if name not in tracked or not (root / name).is_file()}
-        if missing or tracked - listed:
-            return f'Guard files missing: {sorted(missing)}; not listed in {GUARD_FILES}: {sorted(tracked - listed)}'
-        if str(GIT_HOOKS_PATH / 'pre-push') not in listed:
-            return None
-        hooks = {str(path.relative_to(root)) for path in hooks_dir.iterdir() if path.is_file()}
-        result = probe_command(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
-                               cwd=root, check=True)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
-            GateSilenceTimeout) as error:
-        return f'Cannot inspect tracked git hooks at {hooks_dir} ({error})'
-    if not hooks:
-        return f'No git hooks found under {GIT_HOOKS_PATH}; expected at least one'
-    modes = {}
-    for entry in result.stdout.split(b'\0'):
-        if not entry:
-            continue
-        try:
-            metadata, path = entry.split(b'\t', 1)
-            mode, _, stage = metadata.decode('ascii').split(' ')
-            name = os.fsdecode(path)
-        except (ValueError, UnicodeDecodeError) as error:
-            return f'Cannot parse tracked git hook mode ({error})'
-        if Path(name).parent == GIT_HOOKS_PATH:
-            if stage != '0':
-                return f'Git hook {name} has unresolved index stage {stage}'
-            modes[name] = mode
-    if set(modes) != hooks:
-        return f'Git hook index mismatch under {GIT_HOOKS_PATH}: working files {sorted(hooks)}, tracked files {sorted(modes)}'
-    for name, mode in sorted(modes.items()):
-        if mode != EXECUTABLE_GIT_MODE:
-            return f'Git hook {name} has tracked mode {mode}; expected {EXECUTABLE_GIT_MODE}; fix: git update-index --chmod=+x {name}'
-    return None
-
-
 def schema_check(root=ROOT):
     schema = root / OCTOKIT_SCHEMA
     try:
@@ -592,7 +544,7 @@ def schema_check(root=ROOT):
 
 def preflight(args):
     try:
-        failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host)
+        failure = nix_check() or engine_check(args.engine, args.docker_host)
     except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:

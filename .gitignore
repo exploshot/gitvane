@@ -13,8 +13,6 @@ node_modules
 .gate.fast.log
 .gate.fast.sha
 .gate.fast.lanes
-.gate.yt-poll/
-.yt-poll/
 dist
 .direnv
 ci/node_modules
@@ -22,8 +20,5 @@ ci/dist
 
 .DS_Store
 
-.claude/worktrees/
-
 .scratch/
-.scratch-yt-poll/
 .git-run.log

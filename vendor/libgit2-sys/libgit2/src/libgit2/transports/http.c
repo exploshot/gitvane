@@ -470,6 +470,21 @@ static bool needs_probe(http_stream *stream)
 	        transport->server.auth_schemetypes == GIT_HTTP_AUTH_NEGOTIATE);
 }
 
+/*
+ * The connection sat idle while the pack was built, so the server may have
+ * closed it. NTLM and Negotiate are bound to it and keep it, see NGG-4400.
+ */
+static bool needs_fresh_connection(http_stream *stream)
+{
+	http_subtransport *transport = OWNING_SUBTRANSPORT(stream);
+
+	return stream->service == &receive_pack_service &&
+	       stream->replay_count == 0 &&
+	       !needs_probe(stream) &&
+	       transport->proxy.auth_schemetypes != GIT_HTTP_AUTH_NTLM &&
+	       transport->proxy.auth_schemetypes != GIT_HTTP_AUTH_NEGOTIATE;
+}
+
 static int send_probe(http_stream *stream)
 {
 	http_subtransport *transport = OWNING_SUBTRANSPORT(stream);
@@ -550,6 +565,9 @@ static int http_stream_write(
 		 */
 		if (needs_probe(stream) && (error = send_probe(stream)) < 0)
 			goto done;
+
+		if (needs_fresh_connection(stream))
+			git_http_client_disconnect(transport->http_client);
 
 		/* Send the regular POST request. */
 		if ((error = generate_request(&url, &request, stream, len)) < 0 ||

@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use serde::{Deserialize, Serialize};
 use serde_saphyr::budget::{Budget, EnforcingPolicy, check_yaml_budget};
-use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PREVIEW_TOOLCHAIN_REGISTRIES,
     PreviewCapabilities, PreviewCommand, PreviewConfigurationDraft, PreviewConfigurationEdit,
@@ -13,14 +12,12 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 
+use crate::bounded_yaml::bounded_options;
 use crate::preview_guest_layers::required_layers;
 
 const CONFIG_YAML: &str = ".gitvane/preview.yaml";
 const CONFIG_YML: &str = ".gitvane/preview.yml";
 const MAX_MARKER_BYTES: usize = 64 * 1024;
-const MAX_YAML_DEPTH: usize = 16;
-const MAX_YAML_EVENTS: usize = 2048;
-const MAX_YAML_NODES: usize = 1024;
 const DEFAULT_ROUTE: &str = "/";
 const NODE_PORT: u16 = 3000;
 const VITE_PORT: u16 = 5173;
@@ -207,26 +204,9 @@ fn read_preview_yaml(yaml: &str) -> Result<FileConfiguration, PreviewRejection> 
     if yaml.contains(char::REPLACEMENT_CHARACTER) {
         return Err(PreviewRejection::InvalidConfiguration);
     }
-    let options = serde_saphyr::options! {
-        budget: serde_saphyr::budget! {
-            max_anchors: 0,
-            max_aliases: 0,
-            max_depth: MAX_YAML_DEPTH,
-            max_events: MAX_YAML_EVENTS,
-            max_nodes: MAX_YAML_NODES,
-            max_total_scalar_bytes: MAX_PREVIEW_CONFIG_BYTES,
-            max_total_comment_bytes: MAX_PREVIEW_CONFIG_BYTES,
-            max_reader_input_bytes: Some(MAX_PREVIEW_CONFIG_BYTES),
-            max_documents: 1,
-        },
-        duplicate_keys: DuplicateKeyPolicy::Error,
-        merge_keys: MergeKeyPolicy::Error,
-        strict_booleans: true,
-        no_schema: true,
-        reject_unsupported_tags: true,
-    };
-    let file: FileConfiguration = serde_saphyr::from_str_with_options(yaml, options)
-        .map_err(|_| PreviewRejection::InvalidConfiguration)?;
+    let file: FileConfiguration =
+        serde_saphyr::from_str_with_options(yaml, bounded_options(MAX_PREVIEW_CONFIG_BYTES))
+            .map_err(|_| PreviewRejection::InvalidConfiguration)?;
     if file.schema_version != PREVIEW_SCHEMA_VERSION {
         return Err(PreviewRejection::UnsupportedVersion);
     }

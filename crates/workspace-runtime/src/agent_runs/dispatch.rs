@@ -684,17 +684,13 @@ impl RunServices {
                         };
                         let Some(package) = entry.account_package.as_ref() else {
                             eprintln!("agent run limit package missing");
-                            if let Err(error) = retire_limit_error(
+                            retire_admission_failure(
                                 &services,
                                 &mut entries,
                                 &current,
-                                RunFailure::Admission,
+                                recovery_failure,
                             )
-                            .await
-                            {
-                                eprintln!("agent run limit retirement failed: {error}");
-                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
-                            }
+                            .await;
                             return;
                         };
                         let at_cap = current.run.attempt.value() >= MAX_LIMIT_ATTEMPTS;
@@ -714,17 +710,13 @@ impl RunServices {
                         };
                         let Some(lease) = entry.account_lease.as_mut() else {
                             eprintln!("agent run limit lease missing");
-                            if let Err(error) = retire_limit_error(
+                            retire_admission_failure(
                                 &services,
                                 &mut entries,
                                 &current,
-                                RunFailure::Admission,
+                                recovery_failure,
                             )
-                            .await
-                            {
-                                eprintln!("agent run limit retirement failed: {error}");
-                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
-                            }
+                            .await;
                             return;
                         };
                         let admission = match lease.limited(package, &signal) {
@@ -734,19 +726,13 @@ impl RunServices {
                             }
                             Err(error) => {
                                 eprintln!("model account limit settlement failed: {error}");
-                                if let Err(release_error) = retire_limit_error(
+                                retire_admission_failure(
                                     &services,
                                     &mut entries,
                                     &current,
-                                    RunFailure::Admission,
+                                    recovery_failure,
                                 )
-                                .await
-                                {
-                                    eprintln!("agent run limit retirement failed: {release_error}");
-                                    services
-                                        .hand_off_terminal_recovery(run_id, recovery_failure)
-                                        .await;
-                                }
+                                .await;
                                 return;
                             }
                         };
@@ -757,19 +743,13 @@ impl RunServices {
                             Ok(session) => session,
                             Err(error) => {
                                 eprintln!("agent run limit session extraction failed: {error}");
-                                if let Err(retire_error) = retire_limit_error(
+                                retire_admission_failure(
                                     &services,
                                     &mut entries,
                                     &current,
-                                    RunFailure::Admission,
+                                    recovery_failure,
                                 )
-                                .await
-                                {
-                                    eprintln!("agent run limit retirement failed: {retire_error}");
-                                    services
-                                        .hand_off_terminal_recovery(run_id, recovery_failure)
-                                        .await;
-                                }
+                                .await;
                                 return;
                             }
                         };

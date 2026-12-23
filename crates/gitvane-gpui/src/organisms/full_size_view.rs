@@ -74,14 +74,6 @@ impl Opening {
         self.viewport.fit_between(self.content, FIT_RANGE);
     }
 
-    fn zoom_to(&mut self, scale: f32, at: Point2) {
-        self.viewport.zoom_to(scale, at, ZOOM_RANGE);
-    }
-
-    fn zoom_by(&mut self, factor: f32, at: Point2) {
-        self.viewport.zoom_at(factor, at, ZOOM_RANGE);
-    }
-
     fn refit_if_changed(&mut self, size: Point2) {
         let content = Rect::new(0.0, 0.0, size.0.max(1.0), size.1.max(1.0));
         if content.width != self.content.width || content.height != self.content.height {
@@ -196,7 +188,9 @@ impl RenderOnce for FullSizeView {
             .child(secondary_button(
                 (self.id.clone(), "reset"),
                 copy::FULL_SIZE_ACTUAL,
-                move |_, _, cx| change(&reset, cx, |open| open.zoom_to(1.0, centre)),
+                move |_, _, cx| {
+                    change(&reset, cx, |open| open.viewport.zoom_to(1.0, centre, ZOOM_RANGE))
+                },
             ))
             .child(button(
                 ButtonKind::Secondary,
@@ -237,10 +231,11 @@ impl RenderOnce for FullSizeView {
                 let modified = event.modifiers.secondary(cx);
                 change(&wheel, cx, |open| {
                     if modified {
-                        open.zoom_to(
+                        open.viewport.zoom_to(
                             open.viewport.scale
                                 * (-f32::from(delta.y) * theme::CANVAS_WHEEL_ZOOM_PER_PX).exp(),
                             local(&wheel_bounds, event.position),
+                            ZOOM_RANGE,
                         );
                     } else {
                         open.viewport.pan_by(f32::from(delta.x), f32::from(delta.y));
@@ -250,9 +245,10 @@ impl RenderOnce for FullSizeView {
             })
             .on_pinch(move |event, _, cx| {
                 change(&pinch, cx, |open| {
-                    open.zoom_to(
+                    open.viewport.zoom_to(
                         open.viewport.scale * (1.0 + event.delta),
                         local(&pinch_bounds, event.position),
+                        ZOOM_RANGE,
                     )
                 });
                 cx.stop_propagation();
@@ -287,7 +283,7 @@ impl RenderOnce for FullSizeView {
                     KEY_MINUS => ZOOM_STEP_FACTOR.recip(),
                     _ => return,
                 };
-                change(&keys, cx, |open| open.zoom_by(factor, centre));
+                change(&keys, cx, |open| open.viewport.zoom_at(factor, centre, ZOOM_RANGE));
                 cx.stop_propagation();
             })
             .child(modal_shell(

@@ -454,3 +454,40 @@ fn no_two_edges_share_the_same_end_point_on_a_node() {
         }
     }
 }
+
+#[test]
+fn long_loop_labels_clear_nodes_and_back_labels_keep_the_first_gap() {
+    let mut checked = 0;
+    for direction in ["TB", "BT", "LR", "RL"] {
+        let source = format!("graph {direction}\n A -->|a long self loop label that needs room| A");
+        let layout = Flowchart::parse(&source).expect("self loop").layout();
+        assert_eq!(layout.nodes.len(), 1);
+        let labels: Vec<_> = layout.edges.iter().filter(|edge| edge.label.is_some()).collect();
+        assert_eq!(labels.len(), 1);
+        let edge = labels[0];
+        let text = edge.label.as_deref().expect("loop label");
+        let (w, h) = label_size(text);
+        assert!(
+            !overlaps(
+                label_rect((edge.label_center.0 - w / 2.0, edge.label_center.1 - h / 2.0), text),
+                node_rect(&layout.nodes[0])
+            ),
+            "{direction}"
+        );
+        let first_gap = |label: &str| {
+            let source = format!("graph {direction}\n A --> B --> C\n C -->{label} A");
+            let layout = Flowchart::parse(&source).expect("back edge").layout();
+            assert_eq!(layout.nodes.len(), 3);
+            let arrows: Vec<_> = layout.edges.iter().filter(|edge| edge.arrow).collect();
+            assert_eq!(arrows.len(), 3);
+            let back = arrows[2];
+            (back.tip.0 - back.tail.0).hypot(back.tip.1 - back.tail.1)
+        };
+        assert!(
+            (first_gap("|a return label that needs room|") - first_gap("")).abs() < 0.01,
+            "{direction}"
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 4);
+}

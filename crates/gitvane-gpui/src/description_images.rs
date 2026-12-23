@@ -249,31 +249,31 @@ impl RenderOnce for Description {
                 }
             }));
         let body = image_cache(self.scope).w_full().child(text);
+        let body = v_flex().child(body);
         let Some(preview) = &state.read(cx).preview else { return body.into_any_element() };
         let source = preview.clone();
         let extent = source.size(0);
         let size = (u32::from(extent.width) as f32, u32::from(extent.height) as f32);
         let key = format!("{id}-image-preview").into();
         let closed = open.clone();
-        v_flex()
-            .child(FullSizeView {
-                id: key,
-                inline: body.into_any_element(),
-                size,
-                title: copy::FULL_SIZE_IMAGE.into(),
-                source: None,
-                content: Rc::new(move |scale| div_image(source.clone(), size, scale)),
-                opens_on_click: false,
-                open_on_mount: true,
-                inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
-                on_close: Some(Rc::new(move |cx| {
-                    closed.update(cx, |parsed, cx| {
-                        parsed.preview = None;
-                        cx.notify();
-                    });
-                })),
-            })
-            .into_any_element()
+        body.child(FullSizeView {
+            id: key,
+            inline: gpui::div().into_any_element(),
+            size,
+            title: copy::FULL_SIZE_IMAGE.into(),
+            source: None,
+            content: Rc::new(move |scale| div_image(source.clone(), size, scale)),
+            opens_on_click: false,
+            open_on_mount: true,
+            inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+            on_close: Some(Rc::new(move |cx| {
+                closed.update(cx, |parsed, cx| {
+                    parsed.preview = None;
+                    cx.notify();
+                });
+            })),
+        })
+        .into_any_element()
     }
 }
 

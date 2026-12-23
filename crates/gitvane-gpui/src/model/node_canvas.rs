@@ -209,16 +209,35 @@ impl Viewport {
         );
     }
 
+    fn fit_content(&mut self, content: Rect, limits: Option<Point2>) {
+        let centred = limits.is_some();
+        if centred && !content.has_extent() {
+            return;
+        }
+        let alignment = if centred { HALF } else { 0.0 };
+        let available = (self.size.0 - FIT_PADDING_PX * 2.0, self.size.1 - FIT_PADDING_PX * 2.0);
+        if let Some((min, max)) = limits {
+            self.scale =
+                (available.0 / content.width).min(available.1 / content.height).clamp(min, max);
+        }
+        self.pan = (
+            FIT_PADDING_PX + (available.0 - content.width * self.scale).max(0.0) * alignment
+                - content.x * self.scale,
+            FIT_PADDING_PX + (available.1 - content.height * self.scale).max(0.0) * alignment
+                - content.y * self.scale,
+        );
+    }
+
     pub fn fit(&mut self, content: Rect) {
-        super::canvas_zoom::fit(self, content, None);
+        self.fit_content(content, None);
     }
 
     pub fn fit_scaled(&mut self, content: Rect, max_scale: f32) {
-        super::canvas_zoom::fit(self, content, Some((FIT_MIN_SCALE, max_scale)));
+        self.fit_content(content, Some((FIT_MIN_SCALE, max_scale)));
     }
 
     pub fn fit_between(&mut self, content: Rect, (min, max): Point2) {
-        super::canvas_zoom::fit(self, content, Some((min, max)));
+        self.fit_content(content, Some((min, max)));
         self.keep_under((self.size.0 * HALF, self.size.1 * HALF), content.center());
     }
 

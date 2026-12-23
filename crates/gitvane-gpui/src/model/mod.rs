@@ -38,7 +38,6 @@ mod agent_task_draft;
 mod blame;
 mod branch_contains;
 mod branch_review;
-mod canvas_zoom;
 mod change_request_links;
 mod check_log;
 mod check_log_parse;

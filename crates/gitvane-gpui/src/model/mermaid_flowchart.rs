@@ -632,6 +632,7 @@ impl Flowchart {
             for label in compact
                 .nodes
                 .iter_mut()
+                .filter(|node| !matches!(node.shape, DiagramShape::Table { .. }))
                 .map(|node| &mut node.label)
                 .chain(compact.edges.iter_mut().filter_map(|edge| edge.spec.label.as_mut()))
             {
@@ -665,7 +666,12 @@ impl Flowchart {
             let (main, cross) = axes(*size);
             let cross_min = (entry_ports[index].max(exit_ports[index]) + 1) as f32
                 * theme::DIAGRAM_MIN_PORT_GAP_PX;
-            let main_min = (loop_ports[index] + 1) as f32 * theme::DIAGRAM_MIN_PORT_GAP_PX;
+            let main_min = if loop_ports[index] == 0 || self.nodes[index].shape == DiagramShape::Bar
+            {
+                main
+            } else {
+                (loop_ports[index] + 1) as f32 * theme::DIAGRAM_MIN_PORT_GAP_PX
+            };
             let (main, cross) = (main.max(main_min), cross.max(cross_min));
             *size = if self.nodes[index].shape == DiagramShape::Circle {
                 (main.max(cross), main.max(cross))
@@ -694,8 +700,10 @@ impl Flowchart {
                 if let Some((main, _)) = label {
                     items.main[edge.from] = items.main[edge.from].max(main);
                 }
-                loops.push((index, items.extra[edge.from]));
-                items.extra[edge.from] += theme::DIAGRAM_SELF_LOOP_PX + cross;
+                loops.push((index, items.extra[edge.from], cross));
+                items.extra[edge.from] += theme::DIAGRAM_SELF_LOOP_PX
+                    + theme::CANVAS_EDGE_WIDTH_PX / 2.0
+                    + label.map_or(0.0, |size| size.1);
                 continue;
             }
             let (upper, lower) = (edge.from, edge.to);
@@ -758,14 +766,11 @@ impl Flowchart {
             next
         };
         let mut gaps = vec![Vec::new(); depth + 1];
-        let mut gap_room = vec![theme::DIAGRAM_RANK_GAP_PX; depth + 1];
         for chain in &chains {
             let edge = &self.edges[chain.edge];
             if is_rail_candidate(edge) {
                 gaps[next_gap(items.rank[edge.from])].push(chain.edge);
                 gaps[items.rank[edge.to]].push(chain.edge);
-                gap_room[items.rank[edge.to]] = gap_room[items.rank[edge.to]]
-                    .max(edge.spec.label.as_deref().map_or(0.0, |text| axes(label_size(text)).0));
             } else {
                 for pair in chain.path.windows(2) {
                     gaps[items.rank[pair[1]]].push(chain.edge);
@@ -780,8 +785,8 @@ impl Flowchart {
                 lanes[*edge][level] = cursor + (slot + 1) as f32 * theme::DIAGRAM_EDGE_LANE_PX;
             }
             if !gaps[level].is_empty() || (level < depth && !layers[level].is_empty()) {
-                cursor +=
-                    gap_room[level] + (gaps[level].len() + 1) as f32 * theme::DIAGRAM_EDGE_LANE_PX;
+                cursor += theme::DIAGRAM_RANK_GAP_PX
+                    + (gaps[level].len() + 1) as f32 * theme::DIAGRAM_EDGE_LANE_PX;
             }
             if level < depth && !layers[level].is_empty() {
                 let extent = layers[level]
@@ -927,14 +932,15 @@ impl Flowchart {
             }
             route(edge, &crate::model::edge_router::simplified(points), label);
         }
-        for &(index, offset) in &loops {
+        for &(index, offset, label_cross) in &loops {
             let edge = &self.edges[index];
             let (_, cross_size) = axes(sizes[edge.from]);
             let base = center[edge.from] + cross_size / 2.0;
             let rail = base + offset + theme::DIAGRAM_SELF_LOOP_PX;
             let (start, end) = (port(index, true), port(index, false));
             let corners = [start, (start.0, rail), (end.0, rail), end];
-            route(edge, &corners, Some(((start.0 + end.0) / 2.0, rail)));
+            let label = rail + (theme::CANVAS_EDGE_WIDTH_PX + label_cross) / 2.0;
+            route(edge, &corners, Some(((start.0 + end.0) / 2.0, label)));
         }
         let bounds = nodes.iter().chain(&placed_groups).map(|node| (node.center, node.size)).chain(
             edges.iter().flat_map(|edge| {

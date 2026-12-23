@@ -71,6 +71,7 @@ use crate::waiting_tool_calls::{
 mod inbox;
 mod issues;
 mod pull_request;
+mod refresh;
 mod writing;
 
 use writing::comment_rights;
@@ -208,6 +209,7 @@ pub struct CompanionHost {
     pairing: watch::Sender<Option<Pairing>>,
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
+    refreshes: Arc<refresh::Refreshes>,
     phones_changed: Notify,
     phone_revoked: AtomicBool,
     registration_failure: watch::Sender<Option<Arc<Error>>>,
@@ -326,11 +328,16 @@ impl CompanionHost {
             pairing,
             acted,
             owners,
+            refreshes: Arc::default(),
             phones_changed: Notify::new(),
             phone_revoked: AtomicBool::new(false),
             registration_failure: watch::Sender::new(None),
             serving_since_ms: OnceCell::new(),
         }
+    }
+
+    pub async fn watch_repositories(&self) {
+        self.session.service().activate().await;
     }
 
     pub async fn keep_phones_registered(&self, account: Arc<GitVaneAccountRelay>) {

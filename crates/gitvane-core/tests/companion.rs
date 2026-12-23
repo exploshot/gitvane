@@ -550,6 +550,7 @@ struct Provided {
     fork: bool,
     auto_merge: bool,
     takes_merge_right: bool,
+    refuses_issue_change: bool,
 }
 
 const PROVIDED: Provided = Provided {
@@ -560,6 +561,7 @@ const PROVIDED: Provided = Provided {
     fork: false,
     auto_merge: false,
     takes_merge_right: false,
+    refuses_issue_change: false,
 };
 
 struct GitHub {
@@ -669,10 +671,14 @@ impl HttpTransport for GitHub {
                 "body": "", "commit_id": HEAD}),
             _ => json!([]),
         };
+        let refuses = self.provided.refuses_issue_change
+            && path == ISSUE_PATH
+            && request.method() == Method::PATCH;
+        let status = if refuses { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
         let headers =
             HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static("application/json"))]);
         let body = body.to_string().into_bytes();
-        Box::pin(async move { Ok(HttpResponse { status: StatusCode::OK, headers, body }) })
+        Box::pin(async move { Ok(HttpResponse { status, headers, body }) })
     }
 }
 
@@ -1878,4 +1884,27 @@ async fn a_phone_reaches_no_issue_of_a_closed_repository_or_an_unlinked_tracker(
         refused(ask(host, reviewed.phone, act(sequence, change)).await, reason);
     }
     assert_eq!(provider_writes(&reviewed), Vec::<serde_json::Value>::new());
+}
+
+#[tokio::test]
+async fn two_inbox_refreshes_in_a_row_sweep_the_accounts_once() {
+    let reviewed = reviewed().await;
+    let requests = || reviewed.github.sent.lock().unwrap().len();
+    let refresh = || CompanionRequest::Inbox { from: 0, refresh: true };
+    let before = requests();
+    reviewed.reply(refresh()).await.unwrap();
+    let swept = requests();
+    assert!(swept > before);
+    reviewed.reply(refresh()).await.unwrap();
+    assert_eq!(requests(), swept);
+}
+
+#[tokio::test]
+async fn an_issue_change_the_provider_refuses_is_not_reported_as_unknown() {
+    let reviewed = reviewed_with(Provided { refuses_issue_change: true, ..PROVIDED }).await;
+    may_write(&reviewed, CompanionCapability::WriteIssues);
+    let close = issue_change(&reviewed.repository, None, "#9", close_issue());
+    let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, close)).await;
+    refused(outcome, CompanionRejection::IssueChangeRefused);
+    assert_eq!(provider_writes(&reviewed).len(), 1);
 }

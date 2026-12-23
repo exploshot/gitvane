@@ -92,6 +92,23 @@ pub async fn refresh_provider_issue_page(
     result
 }
 
+pub(crate) async fn forget_provider_issue_pages(
+    environment: &ProviderEnvironment,
+    account: &str,
+    remote_id: &str,
+) -> Result<()> {
+    for state in [ProviderIssueState::Open, ProviderIssueState::Closed] {
+        let key = CacheKey::Forge {
+            account: account.to_owned(),
+            remote_id: remote_id.to_owned(),
+            state,
+            cursor: None,
+        };
+        issue_cache::invalidate(environment.store(), &key).await?;
+    }
+    Ok(())
+}
+
 pub async fn cached_provider_issue_page(
     environment: &ProviderEnvironment,
     path: PathBuf,

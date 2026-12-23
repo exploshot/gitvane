@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
+use providers::issue_tracker::MAX_COMMENT_BYTES;
+
 use shared_errors::{CompanionRejection, DispatchPhase, Error, Result};
 use shared_types::companion::{
     CompanionCapability, CompanionIssue, CompanionIssueChange, CompanionIssueComment,
@@ -14,23 +16,26 @@ use shared_types::{
     IssueComment, RepositoryTrackerBinding, TrackerConnection, TrackerIssueOutcome,
     TrackerIssuePreview, TrackerSource, TrackerStateCategory,
 };
-use team_docs::DeviceId;
+use team_docs::{DeviceId, encode_hex};
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+use super::refresh::Refreshes;
 use super::writing::required;
 use super::{
-    CompanionHost, MAX_DIFF_REPLY_BYTES, OpenRepository, Right, Work, description_passage,
+    CompanionHost, MAX_DIFF_REPLY_BYTES, OpenRepository, Right, Work, description_passage, digest,
     rejected, text, within_budget,
 };
 use crate::issue_intake::{
     IssueCursor, IssueIntake, IssueScope, PROVIDER_ISSUE_PREFIX, cached_provider_issue_page,
-    read_tracker_bindings, refresh_provider_issue_page,
+    forget_provider_issue_pages, read_tracker_bindings, refresh_provider_issue_page,
 };
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, TrackerWrite, issue_prefix, list_connections_impl,
     tracker_write_impl,
 };
 use crate::provider_commands::{get_provider_issue_impl, transition_provider_issue_impl};
+use crate::provider_environment::ProviderEnvironment;
 use crate::repository_pull_requests::{CachedRepository, RepositorySource, cached_repository};
 
 const ISSUE_PAGE: usize = 50;
@@ -38,6 +43,12 @@ const MAX_ISSUE_COMMENTS: usize = 100;
 const MAX_ISSUE_MOVES: usize = 30;
 const MAX_ASSIGNEES: usize = 10;
 const MILLISECONDS_PER_SECOND: i64 = 1_000;
+
+struct IssueDesk {
+    session: Arc<DashboardSession>,
+    providers: Arc<ProviderEnvironment>,
+    refreshes: Arc<Refreshes>,
+}
 
 struct Trackers {
     path: String,
@@ -63,6 +74,14 @@ fn seconds(millis: i64) -> i64 {
     millis.div_euclid(MILLISECONDS_PER_SECOND)
 }
 
+fn opaque(connection_id: &str) -> String {
+    encode_hex(&digest(connection_id.as_bytes()))
+}
+
+fn refresh_prefix(repository: &str) -> String {
+    format!("issues/{repository}/")
+}
+
 fn forge_key(number: u64) -> String {
     format!("{PROVIDER_ISSUE_PREFIX}{number}")
 }
@@ -81,7 +100,7 @@ fn forge_row(issue: &ProviderIssue) -> CompanionIssueRow {
 
 fn tracker_row(issue: &TrackerIssuePreview) -> CompanionIssueRow {
     CompanionIssueRow {
-        tracker: Some(issue.connection_id.clone()),
+        tracker: Some(opaque(&issue.connection_id)),
         key: text(&issue.issue_id),
         title: text(&issue.summary),
         open: issue.state_category != TrackerStateCategory::Closed,
@@ -115,28 +134,38 @@ fn shown_comments(comments: &[IssueComment]) -> Result<(Vec<CompanionIssueCommen
     Ok((shown, cut))
 }
 
-fn refused(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Authentication { .. }
-            | Error::ProviderPermissionDenied { .. }
-            | Error::ProviderResponse { status_code: 400..=499, .. }
-    )
+fn refusal(error: &Error) -> Option<CompanionRejection> {
+    match error {
+        Error::TrackerCommentTooLarge { .. } => Some(CompanionRejection::IssueCommentTooLong),
+        Error::RecordNotFound { .. } => Some(CompanionRejection::IssueUnknown),
+        Error::YouTrackRateLimited { .. } | Error::RateLimited { .. } => {
+            Some(CompanionRejection::IssueTrackerBusy)
+        }
+        Error::Validation { .. }
+        | Error::Authentication { .. }
+        | Error::ProviderRefused { .. }
+        | Error::ProviderPermissionDenied { .. }
+        | Error::ProviderResponse { status_code: 400..=499, .. } => {
+            Some(CompanionRejection::IssueChangeRefused)
+        }
+        _ => None,
+    }
 }
 
 fn unconfirmed(error: Error) -> Error {
-    let kept = match &error {
+    let cause = match &error {
         Error::Dispatch { phase: DispatchPhase::PreSend, .. }
         | Error::MissingCredential { .. }
-        | Error::Companion { .. } => true,
-        Error::Dispatch { source, .. } => refused(source),
-        other => refused(other),
+        | Error::Companion { .. } => return error,
+        Error::Dispatch { source, .. } => source.as_ref(),
+        other => other,
     };
-    if kept {
-        return error;
-    }
-    tracing::warn!(code = error.code(), "an issue change was not confirmed");
-    rejected(CompanionRejection::OutcomeUnknown)
+    let reason = match refusal(cause) {
+        Some(reason) => reason,
+        None => CompanionRejection::OutcomeUnknown,
+    };
+    tracing::warn!(code = error.code(), "an issue change failed");
+    rejected(reason)
 }
 
 fn forge_transitions(
@@ -153,17 +182,39 @@ fn forge_transitions(
         .collect()
 }
 
+fn comment_of(body: &str) -> Result<String> {
+    let body = required(body)?;
+    if body.len() > MAX_COMMENT_BYTES {
+        return Err(rejected(CompanionRejection::IssueCommentTooLong));
+    }
+    Ok(body)
+}
+
 impl CompanionHost {
+    fn issue_desk(&self) -> IssueDesk {
+        IssueDesk {
+            session: Arc::clone(&self.session),
+            providers: Arc::clone(&self.providers),
+            refreshes: Arc::clone(&self.refreshes),
+        }
+    }
+
     pub(super) async fn issues(&self, query: CompanionIssueQuery) -> Result<CompanionReply> {
         let repository = self.repository(&query.repository)?;
-        let forge = self.forge(&repository).await?;
-        let trackers = self.trackers(&repository).await?;
+        let desk = self.issue_desk();
+        let forge = desk.forge(&repository).await?;
+        let trackers = desk.trackers(&repository).await?;
         let tracked = !query.closed && !trackers.bindings.is_empty();
         let state =
             if query.closed { ProviderIssueState::Closed } else { ProviderIssueState::Open };
         let scope = if query.mine { IssueScope::Assigned } else { IssueScope::Open };
         let mut problem = false;
-        if query.refresh {
+        let key = format!("{}{}/{}", refresh_prefix(&repository.id), query.closed, query.mine);
+        let turn = match query.refresh {
+            true => self.refreshes.turn(&key).await,
+            false => None,
+        };
+        if turn.is_some() {
             if let Some(forge) = &forge {
                 let target = forge.repository.clone();
                 if let Err(error) =
@@ -187,8 +238,10 @@ impl CompanionHost {
                 }
             }
         }
+        drop(turn);
+        let tried = self.refreshes.tried(&key).await;
+        let mut unread = false;
         let mut rows = Vec::new();
-        let mut never_loaded = false;
         let mut more_at_source = false;
         if let Some(forge) = &forge {
             let path = repository.path.clone();
@@ -206,7 +259,7 @@ impl CompanionHost {
                     rows.extend(kept.map(forge_row));
                     more_at_source |= page.next_cursor.is_some();
                 }
-                None => never_loaded = true,
+                None => unread = true,
             }
         }
         if tracked {
@@ -219,9 +272,11 @@ impl CompanionHost {
                     rows.extend(listing.issues.iter().map(tracker_row));
                     more_at_source |= !listing.cursor.is_empty();
                 }
-                None => never_loaded = true,
+                None => unread = true,
             }
         }
+        problem |= unread && tried;
+        let never_loaded = unread && !tried;
         let search = text(&query.search).to_lowercase();
         rows.retain(|row| found_by(row, &search));
         rows.sort_by_key(|row| Reverse(row.updated_at_seconds));
@@ -252,7 +307,7 @@ impl CompanionHost {
         let may_write =
             self.require(device)?.capabilities.contains(&CompanionCapability::WriteIssues);
         let repository = self.repository(repository)?;
-        let issue = match self.found_issue(&repository, tracker, key).await? {
+        let issue = match self.issue_desk().found_issue(&repository, tracker, key).await? {
             Found::Forge { repository, issue, .. } => {
                 let details = issue.details.as_ref();
                 let held = details.and_then(|details| details.comments.as_deref());
@@ -309,73 +364,22 @@ impl CompanionHost {
         right: Right,
     ) -> Result<Work> {
         let repository = self.repository(&write.repository)?;
-        let found = self.found_issue(&repository, write.tracker, &write.key).await?;
-        let providers = Arc::clone(&self.providers);
-        match (found, write.change) {
-            (Found::Forge { .. }, CompanionIssueChange::Comment { .. }) => {
-                Err(rejected(CompanionRejection::IssueActionUnavailable))
+        let change = match write.change {
+            CompanionIssueChange::Comment { body } => {
+                CompanionIssueChange::Comment { body: comment_of(&body)? }
             }
-            (Found::Forge { repository, number, issue }, CompanionIssueChange::Move { id }) => {
-                if !forge_transitions(&repository, &issue).iter().any(|offered| offered.id == id) {
-                    return Err(rejected(CompanionRejection::StateChanged));
-                }
-                Ok(Box::pin(async move {
-                    right.require()?;
-                    let provider = providers.provider().as_ref();
-                    let target = repository.repository;
-                    transition_provider_issue_impl(provider, target, number, &id)
-                        .await
-                        .map(drop)
-                        .map_err(unconfirmed)
-                }))
+            change @ CompanionIssueChange::Move { .. } => change,
+        };
+        let desk = self.issue_desk();
+        Ok(Box::pin(async move {
+            let found = desk.found_issue(&repository, write.tracker, &write.key).await?;
+            let moved = matches!(change, CompanionIssueChange::Move { .. });
+            desk.change(found, change, right).await?;
+            if moved {
+                desk.refreshes.forget(&refresh_prefix(&repository.id)).await;
             }
-            (
-                Found::Tracker { trackers, service, connection, issue },
-                CompanionIssueChange::Comment { body },
-            ) => {
-                let body = required(&body)?;
-                let key = issue.issue_id;
-                Ok(Box::pin(async move {
-                    right.require()?;
-                    let TrackerConnection { connection_id: id, source, .. } = *connection;
-                    let written = match source {
-                        TrackerSource::Jira => trackers
-                            .intake
-                            .jira(
-                                &trackers.path,
-                                &id,
-                                &key,
-                                JiraIssueAction::Comment(body),
-                                trackers.bindings,
-                            )
-                            .await
-                            .map(drop),
-                        TrackerSource::YouTrack => tracker_write_impl(
-                            &service,
-                            &id,
-                            TrackerWrite::Comment { issue_id: key, body },
-                        )
-                        .await
-                        .map(drop),
-                    };
-                    written.map_err(unconfirmed)
-                }))
-            }
-            (
-                Found::Tracker { service, connection, issue, .. },
-                CompanionIssueChange::Move { id },
-            ) => {
-                let key = issue.issue_id;
-                let offered = service.issue_transitions((*connection).clone(), key.clone()).await?;
-                if !offered.iter().any(|transition| transition.id == id) {
-                    return Err(rejected(CompanionRejection::StateChanged));
-                }
-                Ok(Box::pin(async move {
-                    right.require()?;
-                    service.issue_transition(*connection, key, id).await.map_err(unconfirmed)
-                }))
-            }
-        }
+            Ok(())
+        }))
     }
 
     async fn tracker_moves(
@@ -400,6 +404,92 @@ impl CompanionHost {
         }
     }
 
+    async fn login_of(&self, account: &str) -> Result<String> {
+        self.providers
+            .provider()
+            .accounts()
+            .await?
+            .accounts
+            .into_iter()
+            .find(|view| view.provider_account_id == account)
+            .map(|view| view.login)
+            .ok_or_else(|| rejected(CompanionRejection::HostUnavailable))
+    }
+}
+
+impl IssueDesk {
+    async fn change(&self, found: Found, change: CompanionIssueChange, right: Right) -> Result<()> {
+        match (found, change) {
+            (Found::Forge { .. }, CompanionIssueChange::Comment { .. }) => {
+                Err(rejected(CompanionRejection::IssueActionUnavailable))
+            }
+            (Found::Forge { repository, number, issue }, CompanionIssueChange::Move { id }) => {
+                if !forge_transitions(&repository, &issue).iter().any(|offered| offered.id == id) {
+                    return Err(rejected(CompanionRejection::StateChanged));
+                }
+                right.require()?;
+                let provider = self.providers.provider().as_ref();
+                let CachedRepository { repository: target, account, .. } = *repository;
+                let remote_id = target.remote_id.clone();
+                transition_provider_issue_impl(provider, target, number, &id)
+                    .await
+                    .map_err(unconfirmed)?;
+                let forgotten =
+                    forget_provider_issue_pages(&self.providers, &account, &remote_id).await;
+                if let Err(error) = forgotten {
+                    tracing::warn!(code = error.code(), "a stored issue list was kept");
+                }
+                Ok(())
+            }
+            (
+                Found::Tracker { trackers, service, connection, issue },
+                CompanionIssueChange::Comment { body },
+            ) => {
+                let key = issue.issue_id;
+                right.require()?;
+                let TrackerConnection { connection_id: id, source, .. } = *connection;
+                let written = match source {
+                    TrackerSource::Jira => trackers
+                        .intake
+                        .jira(
+                            &trackers.path,
+                            &id,
+                            &key,
+                            JiraIssueAction::Comment(body),
+                            trackers.bindings,
+                        )
+                        .await
+                        .map(drop),
+                    TrackerSource::YouTrack => tracker_write_impl(
+                        &service,
+                        &id,
+                        TrackerWrite::Comment { issue_id: key, body },
+                    )
+                    .await
+                    .map(drop),
+                };
+                written.map_err(unconfirmed)
+            }
+            (
+                Found::Tracker { service, connection, issue, .. },
+                CompanionIssueChange::Move { id },
+            ) => {
+                let key = issue.issue_id;
+                let offered = service.issue_transitions((*connection).clone(), key.clone()).await?;
+                if !offered.iter().any(|transition| transition.id == id) {
+                    return Err(rejected(CompanionRejection::StateChanged));
+                }
+                right.require()?;
+                let connection_id = connection.connection_id.clone();
+                service.issue_transition(*connection, key, id).await.map_err(unconfirmed)?;
+                if let Err(error) = service.invalidate_connection(&connection_id).await {
+                    tracing::warn!(code = error.code(), "a stored issue list was kept");
+                }
+                Ok(())
+            }
+        }
+    }
+
     async fn found_issue(
         &self,
         repository: &OpenRepository,
@@ -407,7 +497,7 @@ impl CompanionHost {
         key: &str,
     ) -> Result<Found> {
         let unknown = || rejected(CompanionRejection::IssueUnknown);
-        let Some(connection_id) = tracker else {
+        let Some(tracker_id) = tracker else {
             let number = key
                 .strip_prefix(PROVIDER_ISSUE_PREFIX)
                 .and_then(|number| number.parse::<u64>().ok())
@@ -424,13 +514,15 @@ impl CompanionHost {
         };
         let trackers = self.trackers(repository).await?;
         let prefix = issue_prefix(key).map_err(|_| unknown())?;
-        let linked = trackers.bindings.iter().any(|binding| {
-            binding.connection_id == connection_id
-                && binding.prefixes.iter().any(|known| known == prefix)
-        });
-        if !linked {
-            return Err(unknown());
-        }
+        let connection_id = trackers
+            .bindings
+            .iter()
+            .find(|binding| {
+                opaque(&binding.connection_id) == tracker_id
+                    && binding.prefixes.iter().any(|known| known == prefix)
+            })
+            .map(|binding| binding.connection_id.clone())
+            .ok_or_else(unknown)?;
         let service = TrackerService::new(self.session.store());
         let connection = list_connections_impl(&service)
             .await?
@@ -476,17 +568,5 @@ impl CompanionHost {
         let intake = IssueIntake::new(self.session.store());
         let bindings = read_tracker_bindings(&intake, &path, sources).await?;
         Ok(Trackers { path, intake, bindings })
-    }
-
-    async fn login_of(&self, account: &str) -> Result<String> {
-        self.providers
-            .provider()
-            .accounts()
-            .await?
-            .accounts
-            .into_iter()
-            .find(|view| view.provider_account_id == account)
-            .map(|view| view.login)
-            .ok_or_else(|| rejected(CompanionRejection::HostUnavailable))
     }
 }

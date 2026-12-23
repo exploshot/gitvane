@@ -323,6 +323,7 @@ async fn serve(local: &Local, pair: bool) -> Result<Output, Failure> {
             eprintln!("{}", pairing_text(&link)?);
         }
         eprint!("{}", endpoint_lines(&endpoint.status()));
+        host.watch_repositories().await;
         let service: Arc<dyn CompanionService> = Arc::<CompanionHost>::clone(&host);
         let asked = async {
             if pair {

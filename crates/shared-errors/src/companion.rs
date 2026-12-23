@@ -24,6 +24,12 @@ pub enum CompanionRejection {
     IssueTrackerUnavailable,
     #[error("the issue tracker does not offer this here")]
     IssueActionUnavailable,
+    #[error("the comment is too long for the issue tracker")]
+    IssueCommentTooLong,
+    #[error("the issue tracker takes no more requests for the moment")]
+    IssueTrackerBusy,
+    #[error("the issue tracker refused the change; check it on the computer")]
+    IssueChangeRefused,
     #[error("the computer is still loading the files of this commit")]
     FilesNotLoaded,
     #[error("the approval is no longer waiting for a decision")]

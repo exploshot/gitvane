@@ -26,6 +26,7 @@ use crate::repository_pull_requests::{RepositorySource, stored_repository};
 const INBOX_PAGE: usize = 50;
 const MAX_DASHBOARD_REPOSITORIES: usize = 100;
 const SWEEP_WAIT: Duration = Duration::from_secs(20);
+const INBOX_REFRESH: &str = "inbox";
 
 struct Waiting<'loaded> {
     bucket: PrInboxBucket,
@@ -101,9 +102,7 @@ impl CompanionHost {
 
     pub(super) async fn dashboard(&self, refresh: bool) -> Result<CompanionReply> {
         let service = self.session.service();
-        if !service.with_snapshot(|snapshot| snapshot.active) {
-            service.activate().await;
-        } else if refresh {
+        if refresh {
             service.refresh().await;
         }
         let snapshot = service.snapshot();
@@ -215,8 +214,10 @@ impl CompanionHost {
     }
 
     async fn sweep_inbox(&self) -> bool {
+        let Some(turn) = self.refreshes.turn(INBOX_REFRESH).await else { return true };
         let providers = Arc::clone(&self.providers);
         let sweep = tokio::spawn(async move {
+            let _turn = turn;
             providers.provider().restore_once().await?;
             sweep_dashboard_pull_requests(&providers, Arc::new(|_| Ok(()))).await?;
             Ok::<(), Error>(())

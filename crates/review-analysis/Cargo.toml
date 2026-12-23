@@ -10,6 +10,7 @@ path = "src/lib.rs"
 test = false
 
 [dependencies]
+serde_json = { workspace = true }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

@@ -237,3 +237,169 @@ fn general_names_still_connect_sections_inside_one_file() {
         ),])
     );
 }
+
+fn import_connections(analysis: &ReviewAnalysis) -> BTreeSet<(&str, &str, &str)> {
+    assert!(analysis.files.len() >= 2);
+    connections(analysis)
+        .into_iter()
+        .filter_map(|(from, to, section, kind, evidence)| {
+            if kind != ReviewRelationKind::ModuleImport {
+                return None;
+            }
+            assert!(!section);
+            Some((from, to, evidence))
+        })
+        .collect()
+}
+
+#[test]
+fn script_aliases_share_relative_lookup_and_stop_at_unchanged_targets() {
+    let base = [
+        ("tsconfig.json", r#"{ "extends": ["./config/first", "./config/last",], }"#),
+        (
+            "config/first.json",
+            r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@/*": ["wrong/*"] } } }"#,
+        ),
+        (
+            "config/last.json",
+            r#"{
+                /* fixture */
+                "compilerOptions": { "paths": {
+                    "@/*": ["domain/*"],
+                    "@/precise/*": ["special/*"],
+                    "@/exact": ["exact"],
+                    "choice/*": ["stable/*", "changed/*"],
+                    "next/*": ["absent/*", "changed/*"],
+                }, },
+            }"#,
+        ),
+        ("stable/item.ts", "export const stable_value = 1;\n"),
+    ];
+    let sources = [
+        (
+            "frontend/use.ts",
+            "import '@/model';\nimport '@/precise/item';\nimport '@/exact';\nimport 'choice/item';\nimport 'next/item';\nimport 'fallback';\nimport './local';\nimport './legacy.js';\nimport './react.jsx';\n",
+        ),
+        (
+            "components/View.vue",
+            "<script setup lang=\"ts\">\nimport '@/model';\n</script>\n<template><p>Example</p></template>\n",
+        ),
+        ("domain/model.mts", "export const model_value = 1;\n"),
+        ("special/item.cts", "export const precise_value = 1;\n"),
+        ("exact.ts", "export const exact_value = 1;\n"),
+        ("domain/exact.ts", "export const broad_value = 1;\n"),
+        ("changed/item.ts", "export const changed_value = 1;\n"),
+        ("fallback.ts", "export const fallback_value = 1;\n"),
+        ("frontend/local/index.ts", "export const local_value = 1;\n"),
+        ("frontend/legacy.mts", "export const legacy_value = 1;\n"),
+        ("frontend/react.tsx", "export const react_value = 1;\n"),
+    ];
+    let analysis = analyze_changes(&base, &sources);
+    assert_eq!(
+        import_connections(&analysis),
+        BTreeSet::from([
+            ("domain/model.mts", "frontend/use.ts", "@/model"),
+            ("domain/model.mts", "components/View.vue", "@/model"),
+            ("special/item.cts", "frontend/use.ts", "@/precise/item"),
+            ("exact.ts", "frontend/use.ts", "@/exact"),
+            ("changed/item.ts", "frontend/use.ts", "next/item"),
+            ("fallback.ts", "frontend/use.ts", "fallback"),
+            ("frontend/local/index.ts", "frontend/use.ts", "./local"),
+            ("frontend/legacy.mts", "frontend/use.ts", "./legacy.js"),
+            ("frontend/react.tsx", "frontend/use.ts", "./react.jsx"),
+        ])
+    );
+    assert!(!analysis.summary.contains("Script aliases skipped"));
+}
+
+#[test]
+fn child_paths_replace_parent_paths_and_keep_the_defining_directory() {
+    let analysis = analyze_changes(
+        &[
+            ("tsconfig.json", r#"{"compilerOptions":{"paths":{"parent/*":["root/*"]}}}"#),
+            (
+                "package/tsconfig.json",
+                r#"{"extends":"../tsconfig","compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
+            ),
+        ],
+        &[
+            ("package/use.ts", "import '@/item';\nimport 'parent/item';\n"),
+            ("package/src/item.ts", "export const child_value = 1;\n"),
+            ("root/item.ts", "export const parent_value = 1;\n"),
+        ],
+    );
+    assert_eq!(
+        import_connections(&analysis),
+        BTreeSet::from([("package/src/item.ts", "package/use.ts", "@/item")])
+    );
+}
+
+#[test]
+fn root_references_select_custom_configs_and_stop_after_one_level() {
+    let analysis = analyze_changes(
+        &[
+            (
+                "tsconfig.json",
+                r#"{"references":[{"path":"./package/config.json"},{"path":"./other"}]}"#,
+            ),
+            (
+                "package/config.json",
+                r#"{"references":[{"path":"./nested/custom.json"}],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#,
+            ),
+            ("package/nested/custom.json", r#"{"compilerOptions":{"paths":{"@/*":["wrong/*"]}}}"#),
+        ],
+        &[
+            ("package/nested/use.ts", "import '@/item';\n"),
+            ("package/src/item.ts", "export const referenced_value = 1;\n"),
+            ("package/nested/wrong/item.ts", "export const nested_value = 1;\n"),
+        ],
+    );
+    assert_eq!(
+        import_connections(&analysis),
+        BTreeSet::from([("package/src/item.ts", "package/nested/use.ts", "@/item")])
+    );
+}
+
+#[test]
+fn invalid_configs_disable_all_aliases_but_preserve_relative_imports() {
+    let valid_paths = r#""paths":{"@/*":["src/*"]}"#;
+    let invalids = [
+        "{".to_owned(),
+        "[]".to_owned(),
+        "\0".to_owned(),
+        r#"{"references":[{"path":"."}],"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#.to_owned(),
+        format!(r#"{{"extends":"./tsconfig","compilerOptions":{{{valid_paths}}}}}"#),
+        format!(r#"{{"extends":"./missing","compilerOptions":{{{valid_paths}}}}}"#),
+        format!(r#"{{"extends":"package/config","compilerOptions":{{{valid_paths}}}}}"#),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["../outside/*"]}}}"#.to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["/absolute/*"]}}}"#.to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["C:/drive/*"]}}}"#.to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["src\\bad/*"]}}}"#.to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["src/\u0001/*"]}}}"#.to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"unused/*":["%2e%2e/out/*"]}}}"#.to_owned(),
+        r#"{"compilerOptions":{"paths":{"@/*":["src/*"],"two**":["src/*"]}}}"#.to_owned(),
+        format!(r#"{{"compilerOptions":{{{valid_paths}}}}}/*"#),
+        format!(r#"{{"compilerOptions":{{{valid_paths}}}}}{}"#, " ".repeat(256 * 1024)),
+        format!(r#"{{"compilerOptions":{{{valid_paths}}}}}{}"#, " ".repeat(4 * 1024 * 1024)),
+        format!(
+            r#"{{"compilerOptions":{{{valid_paths}}},"ignored":{}{}}}"#,
+            "[".repeat(129),
+            "]".repeat(129)
+        ),
+    ];
+    for config in invalids {
+        let analysis = analyze_changes(
+            &[("tsconfig.json", &config)],
+            &[
+                ("use.ts", "import '@/item';\nimport './relative';\n"),
+                ("src/item.ts", "export const alias_value = 1;\n"),
+                ("relative.ts", "export const relative_value = 1;\n"),
+            ],
+        );
+        assert_eq!(
+            import_connections(&analysis),
+            BTreeSet::from([("relative.ts", "use.ts", "./relative")])
+        );
+        assert!(analysis.summary.contains("Script aliases skipped"));
+    }
+}

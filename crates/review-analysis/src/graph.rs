@@ -21,14 +21,6 @@ const RUST_BINARY_ROOT: &str = "main.rs";
 const RUST_DIRECTORY_MODULE: &str = "mod.rs";
 const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
 const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
-const SCRIPT_INDEX_SUFFIX: &str = "/index";
-const JAVASCRIPT_RESOLUTION_EXTENSIONS: [&str; 2] = ["js", "jsx"];
-const JSX_RESOLUTION_EXTENSION: &str = ".jsx";
-const TSX_RESOLUTION_EXTENSION: &str = ".tsx";
-const TYPESCRIPT_DECLARATION_SUFFIX: &str = ".d.ts";
-const TYPESCRIPT_EXTENSIONS: [&str; 2] = ["ts", "tsx"];
-const RELATIVE_SELF: &str = ".";
-const RELATIVE_PARENT: &str = "..";
 const MAX_IMPORT_SEGMENTS: usize = 16;
 const RUST_IMPORT_SEGMENT_LIMIT_REASON: &str =
     "review Rust import exceeds the segment resolution limit";
@@ -45,8 +37,6 @@ const GLOB_ONE: char = '?';
 const GLOB_CLASS_START: char = '[';
 const GLOB_CLASS_END: char = ']';
 const GLOB_CLASS_RANGE: char = '-';
-const SCRIPT_STRIPPED_EXTENSIONS: [&str; 8] =
-    ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "json"];
 
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
@@ -450,47 +440,6 @@ fn rust_import_candidates(
     Ok(candidates)
 }
 
-fn script_import_candidate(importer: &str, specifier: &str) -> Option<String> {
-    if !specifier.starts_with(RELATIVE_SELF) {
-        return None;
-    }
-    let segments = specifier.split('/').filter(|segment| !segment.is_empty()).collect::<Vec<_>>();
-    if segments.len() > MAX_IMPORT_SEGMENTS {
-        return None;
-    }
-    let mut components = path_directory(importer)
-        .split('/')
-        .filter(|component| !component.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    for segment in segments {
-        match segment {
-            RELATIVE_SELF => {}
-            RELATIVE_PARENT => {
-                components.pop()?;
-            }
-            _ => components.push(segment.to_string()),
-        }
-    }
-    Some(components.join("/"))
-}
-
-fn script_resolution_key(path: &str) -> String {
-    let lowercase = path.to_ascii_lowercase();
-    if lowercase.ends_with(TYPESCRIPT_DECLARATION_SUFFIX) {
-        return path[..path.len() - TYPESCRIPT_DECLARATION_SUFFIX.len()].to_string();
-    }
-    let stripped = match path.rsplit_once('.') {
-        Some((head, extension))
-            if SCRIPT_STRIPPED_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()) =>
-        {
-            head
-        }
-        _ => path,
-    };
-    stripped.to_string()
-}
-
 fn derivation_evidence(rule: &ReviewDerivationRule) -> ReviewRelationEvidence {
     ReviewRelationEvidence::DerivationRule {
         source_glob: rule.source_glob.clone(),
@@ -674,26 +623,8 @@ fn import_relations(
     builder: &mut RelationBuilder,
 ) -> Result<()> {
     let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut by_script_key: BTreeMap<String, usize> = BTreeMap::new();
-    let mut by_typescript_key: BTreeMap<String, usize> = BTreeMap::new();
     for (index, file) in files.iter().enumerate() {
         by_path.insert(file.path.as_str(), index);
-        let declaration = file.path.to_ascii_lowercase().ends_with(TYPESCRIPT_DECLARATION_SUFFIX);
-        if !declaration {
-            by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
-        }
-        if !declaration
-            && path_extension(&file.path)
-                .is_some_and(|extension| TYPESCRIPT_EXTENSIONS.contains(&extension))
-        {
-            by_typescript_key.entry(script_resolution_key(&file.path)).or_insert(index);
-        }
-    }
-    for (index, file) in files.iter().enumerate() {
-        if file.path.to_ascii_lowercase().ends_with(TYPESCRIPT_DECLARATION_SUFFIX) {
-            by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
-            by_typescript_key.entry(script_resolution_key(&file.path)).or_insert(index);
-        }
     }
     for (importer_index, file) in files.iter().enumerate() {
         for section in &file.sections {
@@ -716,33 +647,9 @@ fn import_relations(
                     }
                 }
                 if target.is_none()
-                    && let Some(resolved) = script_import_candidate(&file.path, specifier)
+                    && let Some(path) = section.tokens.script_imports.get(specifier)
                 {
-                    target = by_path.get(resolved.as_str()).copied();
-                    if target.is_none() && script_resolution_key(&resolved) == resolved {
-                        let resolved_key = script_resolution_key(&resolved);
-                        target = by_script_key
-                            .get(&resolved_key)
-                            .or_else(|| {
-                                by_script_key.get(&format!("{resolved_key}{SCRIPT_INDEX_SUFFIX}"))
-                            })
-                            .copied();
-                    }
-                    if target.is_none()
-                        && resolved.ends_with(JSX_RESOLUTION_EXTENSION)
-                        && let Some(stem) = resolved.strip_suffix(JSX_RESOLUTION_EXTENSION)
-                    {
-                        let typescript_react_path = format!("{stem}{TSX_RESOLUTION_EXTENSION}");
-                        target = by_path.get(typescript_react_path.as_str()).copied();
-                    }
-                    if target.is_none()
-                        && path_extension(&resolved).is_some_and(|extension| {
-                            JAVASCRIPT_RESOLUTION_EXTENSIONS.contains(&extension)
-                        })
-                        && let Some((typescript_key, _)) = resolved.rsplit_once('.')
-                    {
-                        target = by_typescript_key.get(typescript_key).copied();
-                    }
+                    target = by_path.get(path.as_str()).copied();
                 }
                 let Some(target) = target.filter(|index| *index != importer_index) else {
                     continue;

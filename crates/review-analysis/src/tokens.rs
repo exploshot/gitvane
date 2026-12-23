@@ -14,6 +14,7 @@ pub(crate) struct HunkTokens {
     pub definitions: BTreeMap<String, Option<String>>,
     pub references: BTreeSet<String>,
     pub import_specifiers: BTreeSet<(String, Vec<String>)>,
+    pub script_imports: BTreeMap<String, String>,
     pub module_specifiers: BTreeSet<(String, Vec<String>)>,
     pub public_surface: bool,
     pub function_context: Option<String>,

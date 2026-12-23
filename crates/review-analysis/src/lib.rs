@@ -8,6 +8,7 @@ mod ordering;
 mod patch_header;
 mod phase;
 mod reconciliation;
+mod script_paths;
 mod stacks;
 mod titles;
 mod tokens;
@@ -806,6 +807,7 @@ fn build_file(
     inventory_file: &shared_types::ReviewInventoryFile,
     diff_file: Option<&DiffFile>,
     syntax_budget: &mut SyntaxBudget,
+    script_paths: &mut script_paths::ScriptPaths,
 ) -> Result<FileDraft> {
     let path_classification = path_kind(&inventory_file.path);
     let stylesheet = stylesheet_path(&inventory_file.path);
@@ -878,6 +880,19 @@ fn build_file(
             } else {
                 format!("{fingerprint}{SECTION_ID_OCCURRENCE_SEPARATOR}{occurrence}")
             };
+            let mut tokens = tokenize_hunk(&inventory_file.path, hunk, facts.as_ref());
+            if script_paths::supported(&inventory_file.path) {
+                for (specifier, _) in &tokens.import_specifiers {
+                    if let Some(path) = script_paths.resolve(
+                        head_reader,
+                        &inventory_file.path,
+                        specifier,
+                        &mut notices,
+                    )? {
+                        tokens.script_imports.insert(specifier.clone(), path);
+                    }
+                }
+            }
             sections.push(SectionFacts {
                 id,
                 content_anchor,
@@ -889,7 +904,7 @@ fn build_file(
                     old_facts.as_ref(),
                     facts.as_ref(),
                 ),
-                tokens: tokenize_hunk(&inventory_file.path, hunk, facts.as_ref()),
+                tokens,
             });
         }
     }
@@ -1368,6 +1383,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
     let mut syntax_budget = SyntaxBudget::default();
+    let mut script_paths = script_paths::ScriptPaths::default();
     let mut ordered_files = inventory.files.iter().collect::<Vec<_>>();
     ordered_files.sort_by(|left, right| left.path.cmp(&right.path));
     for inventory_file in ordered_files {
@@ -1380,6 +1396,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
             inventory_file,
             diff_file.compatible.as_ref(),
             &mut syntax_budget,
+            &mut script_paths,
         )?);
         progress(drafts.len(), inventory.files.len(), None, None)?;
     }

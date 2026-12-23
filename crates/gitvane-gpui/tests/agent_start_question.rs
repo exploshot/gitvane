@@ -1,8 +1,14 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use gitvane_gpui::agent_run_backend::AgentRunBackend;
 use gitvane_gpui::model::{AgentStartQuestionModel, PendingAgentStart};
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+};
+use store::AccountRegistryMutation;
 
 const RUN_BYTE: u8 = 9;
 
@@ -47,4 +53,80 @@ fn pending_path_stays_the_refused_starts_path() {
     assert_eq!(model.pending_path(), Some(repository_path().as_path()));
     let other = Path::new("/repos/switched-to-while-waiting");
     assert_ne!(model.pending_path(), Some(other));
+}
+
+const SUBSCRIPTION_ACCOUNT_ID: &str = "00000000-0000-0000-0000-0000000000a1";
+const KEY_ACCOUNT_ID: &str = "00000000-0000-0000-0000-0000000000a2";
+const ACCOUNT_TIMESTAMP: i64 = 1;
+
+fn account_id(value: &str) -> AccountId {
+    AccountId::try_from(value.to_owned()).expect("valid account id")
+}
+
+fn profile(id: AccountId, credential: AccountCredentialReference) -> AccountProfile {
+    AccountProfile {
+        id,
+        tool: AccountToolKind::Codex,
+        label: "account".to_owned(),
+        credential,
+        enabled: true,
+        concurrency_cap: 1,
+        key_account_use: KeyAccountUse::Unasked,
+        run_limit: None,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    }
+}
+
+fn seed(store: &store::SqlStore, account: AccountProfile) {
+    let (_, revision) = store.load_configured_account_registry_revision().expect("revision");
+    store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account))
+        .expect("account added");
+}
+
+#[tokio::test]
+async fn answering_the_account_preference_question_moves_only_the_chosen_account() {
+    let directory = tempfile::tempdir().expect("scratch directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+    let subscription_id = account_id(SUBSCRIPTION_ACCOUNT_ID);
+    let key_account_id = account_id(KEY_ACCOUNT_ID);
+    seed(&store, profile(subscription_id.clone(), AccountCredentialReference::SubscriptionProfile));
+    seed(
+        &store,
+        profile(
+            key_account_id.clone(),
+            AccountCredentialReference::ApiKey { handle: "keychain:test-key-account".to_owned() },
+        ),
+    );
+
+    let backend = AgentRunBackend::new(tokio::runtime::Handle::current(), Arc::clone(&store), None);
+    let question = backend
+        .account_preference_question()
+        .await
+        .expect("question loaded")
+        .expect("a question is asked");
+    assert_eq!(question.key_accounts, vec![key_account_id.clone()]);
+    assert!(question.has_subscription);
+
+    backend
+        .set_account_preference(question.key_accounts, KeyAccountUse::First)
+        .await
+        .expect("preference saved");
+
+    let registry = store.load_configured_account_registry().expect("registry reloaded");
+    let accounts = registry.accounts();
+    let chosen = accounts.iter().find(|account| account.id == key_account_id).expect("key account");
+    assert_eq!(chosen.key_account_use, KeyAccountUse::First);
+    let subscription = accounts
+        .iter()
+        .find(|account| account.id == subscription_id)
+        .expect("subscription account");
+    assert_eq!(subscription.key_account_use, KeyAccountUse::Unasked);
+
+    assert_eq!(
+        backend.account_preference_question().await.expect("question loaded again"),
+        None,
+        "answering the question once must not ask again for the same account"
+    );
 }

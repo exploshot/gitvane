@@ -92,7 +92,29 @@ impl AgentsView {
             return;
         };
         draft.set_pending(true);
-        self.perform_submit(path, submission, true, cx);
+        self.check_account_preference(path, submission, cx);
+    }
+
+    fn check_account_preference(
+        &mut self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        cx: &mut Context<Self>,
+    ) {
+        let work = self.runs_backend.account_preference_question();
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_START_FAILED, copy::AGENT_RUNS_START_GROUP)
+                .failing(Self::release_task),
+            work,
+            move |view, question, cx| match question {
+                Some(question) => {
+                    view.start_question.open_account_preference(path, submission, question);
+                    view.release_task();
+                }
+                None => view.perform_submit(path, submission, true, cx),
+            },
+            cx,
+        );
     }
 
     pub(super) fn perform_submit(

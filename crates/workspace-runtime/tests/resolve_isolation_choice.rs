@@ -12,7 +12,8 @@ use store::{
     AgentRunRecord, get_repository_agent_choice, open_app_sql_store, set_repository_agent_choice,
 };
 use workspace_runtime::agent_runs::{
-    confirm_fork_commit, resolve_repository_choice, set_repository_choice,
+    confirm_fork_commit, is_commit_confirmed_or_own, resolve_repository_choice,
+    set_repository_choice,
 };
 use workspace_runtime::local_checks::repository_check_guest;
 
@@ -241,4 +242,37 @@ fn checks_on_this_computer_ask_for_commits_from_outside() {
 
     repository.remote_delete(OWN_REMOTE).expect("one remote left");
     admit(foreign).expect("commit on a branch of the only remote");
+}
+
+#[test]
+fn a_flow_merge_must_not_vouch_for_an_unconfirmed_source() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(scratch.path()).expect("store");
+    let (_directory, repository) = git_fixtures::repository();
+    let path = repository.workdir().expect("checkout").to_str().expect("UTF-8 path").to_owned();
+    let common = repository.commondir().canonicalize().expect("common directory");
+    let signature = git_fixtures::test_signature();
+    let commit = |reference: Option<&str>, parents: &[git2::Oid], body: &str| {
+        let files = [("tracked", body)];
+        git_fixtures::commit_blob_tree(&repository, reference, parents, &files, body, &signature)
+    };
+    let published = commit(None, &[], "published");
+    let foreign = commit(None, &[published], "foreign");
+    repository.remote(OWN_REMOTE, "https://example.invalid/repository.git").expect("remote");
+    repository.reference(OWN_BRANCH, published, true, "fixture").expect("own branch");
+    let own = commit(Some(HEAD), &[published], "own");
+
+    assert!(
+        is_commit_confirmed_or_own(&store, &common, &path, &own.to_string())
+            .expect("own commit is confirmed")
+    );
+    assert!(
+        !is_commit_confirmed_or_own(&store, &common, &path, &foreign.to_string())
+            .expect("unconfirmed fork commit is not vouched for")
+    );
+    confirm_fork_commit(&store, &common, &foreign.to_string()).expect("confirm fork commit");
+    assert!(
+        is_commit_confirmed_or_own(&store, &common, &path, &foreign.to_string())
+            .expect("confirmed fork commit is now trusted")
+    );
 }

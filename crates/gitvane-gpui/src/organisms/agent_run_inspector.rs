@@ -69,7 +69,7 @@ fn agent_access_action(
     on_action: &Handler,
 ) -> Option<AnyElement> {
     let show = run.failure == Some(RunFailure::IsolationUnavailable)
-        || (run.state == RunState::Queued && model.repository_choice_unset());
+        || (run.state == RunState::Queued && model.repository_choice_unset(run.state));
     show.then(|| {
         button(
             ButtonKind::Secondary,

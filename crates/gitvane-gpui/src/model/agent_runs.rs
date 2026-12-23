@@ -6,7 +6,7 @@ use gpui::SharedString;
 use shared_errors::{
     AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error, Result,
 };
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, KeyAccountUse};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
 };
@@ -469,6 +469,7 @@ pub enum AgentRunAction {
     ConfirmForkRun,
     CancelStartQuestion,
     OpenAgentAccessQuestion,
+    ChooseAccountPreference(KeyAccountUse),
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
@@ -697,8 +698,12 @@ impl AgentRunsModel {
         self.repository_choice_loaded = true;
     }
 
-    pub fn repository_choice_unset(&self) -> bool {
-        self.repository_choice_loaded && self.repository_choice.is_none()
+    pub fn repository_choice_unset(&self, state: RunState) -> bool {
+        self.repository_choice_loaded
+            && workspace_runtime::agent_runs::is_queued_waiting_for_choice(
+                state,
+                self.repository_choice,
+            )
     }
 
     pub fn reset(&mut self) {
@@ -747,7 +752,7 @@ impl AgentRunsModel {
         let run = self.selected_run()?;
         match run.state {
             RunState::Cancelled => Some((copy::AGENT_RUN_TAIL_STOPPED.into(), BadgeTone::Neutral)),
-            RunState::Queued if self.repository_choice_unset() => {
+            RunState::Queued if self.repository_choice_unset(run.state) => {
                 Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.into(), BadgeTone::Warning))
             }
             RunState::Queued | RunState::WaitingForAccount => {
@@ -763,7 +768,7 @@ impl AgentRunsModel {
 
     pub fn attention(&self) -> Option<String> {
         let run = self.selected_run()?;
-        if run.state == RunState::Queued && self.repository_choice_unset() {
+        if run.state == RunState::Queued && self.repository_choice_unset(run.state) {
             return Some(copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned());
         }
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;

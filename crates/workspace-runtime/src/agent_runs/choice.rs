@@ -97,6 +97,13 @@ impl RunServices {
     }
 }
 
+pub fn is_queued_waiting_for_choice(
+    state: RunState,
+    repository_choice: Option<RepositoryAgentChoice>,
+) -> bool {
+    state == RunState::Queued && repository_choice.is_none()
+}
+
 pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<IsolationClass> {
     let identity = repository_identity_from_directory(common)?;
     let repository_id = repository_id(common)?;
@@ -122,23 +129,32 @@ pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<Isol
     Err(run_error(AgentRunError::ChoiceRequired { repository_id }))
 }
 
+pub fn is_commit_confirmed_or_own(
+    store: &SqlStore,
+    common: &Path,
+    status_path: &str,
+    head_commit: &str,
+) -> Result<bool> {
+    if !git_engine::is_full_oid_hex(head_commit) {
+        return Ok(false);
+    }
+    let repository_id = repository_id(common)?;
+    let identity = repository_identity_from_directory(common)?;
+    Ok(store::has_confirmed_fork_run(store, &repository_id, &identity, head_commit)?
+        || git_engine::is_own_commit(status_path, head_commit)?)
+}
+
 pub fn require_fork_confirmation(
     store: &SqlStore,
     common: &Path,
     status_path: &str,
     head_commit: &str,
 ) -> Result<()> {
-    let repository_id = repository_id(common)?;
-    if git_engine::is_full_oid_hex(head_commit) {
-        let identity = repository_identity_from_directory(common)?;
-        if store::has_confirmed_fork_run(store, &repository_id, &identity, head_commit)?
-            || git_engine::is_own_commit(status_path, head_commit)?
-        {
-            return Ok(());
-        }
+    if is_commit_confirmed_or_own(store, common, status_path, head_commit)? {
+        return Ok(());
     }
     Err(run_error(AgentRunError::ForkConfirmationRequired {
-        repository_id,
+        repository_id: repository_id(common)?,
         head_commit: head_commit.to_owned(),
     }))
 }

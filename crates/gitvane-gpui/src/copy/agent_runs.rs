@@ -217,15 +217,31 @@ pub const AGENT_ACCESS_NOT_ALLOWED_LABEL: &str = "Not allowed";
 pub const AGENT_ACCESS_ON_THIS_COMPUTER_LABEL: &str = "On this computer";
 pub const AGENT_ACCESS_IN_MICRO_VM_LABEL: &str = "In a microVM";
 
-pub const AGENT_ACCESS_FORK_TITLE: &str = "Code from a pull request";
+pub const AGENT_ACCESS_FORK_TITLE: &str = "Unconfirmed commit";
 pub const AGENT_ACCESS_FORK_CLOSE: &str = "Cancel";
 pub const AGENT_ACCESS_FORK_RUN: &str = "Run";
+
+pub const ACCOUNT_PREFERENCE_TITLE: &str = "Model account";
+pub const ACCOUNT_PREFERENCE_CLOSE: &str = "Cancel";
+pub const ACCOUNT_PREFERENCE_BOTH_BODY: &str = "This repository has both a subscription account and an account paid by key. Choose how \
+     agents use them.";
+pub const ACCOUNT_PREFERENCE_SOLO_BODY: &str =
+    "This repository has an account paid by key and no subscription account. May agents use it?";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_LABEL: &str =
+    "Subscription first, API key when it is at its limit or busy";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL: &str = "At the spending limit the run ends with the reason; it does not move to the key account \
+     silently.";
+pub const ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_LABEL: &str = "Subscription only";
+pub const ACCOUNT_PREFERENCE_KEY_FIRST_LABEL: &str = "API key first";
+pub const ACCOUNT_PREFERENCE_ALLOW_LABEL: &str = "Agents may use it";
+pub const ACCOUNT_PREFERENCE_DENY_LABEL: &str = "Only when I choose it for a run";
 
 pub fn agent_access_repository(name: &str) -> String {
     format!("Repository: {name}")
 }
 
 pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice has been made yet for this repository";
+pub const AGENT_ACCESS_SETTINGS_LOADING: &str = "Loading the current choice\u{2026}";
 pub const AGENT_ACCESS_REMOTE_NOTICE: &str = "This choice belongs to the computer where this repository lives. Set it there with \
      gv repo agents set.";
 pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run";

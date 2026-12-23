@@ -21,8 +21,7 @@ use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentR
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
     LocalPullRequestId, LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome,
-    MergeLocalPullRequestRequest, RepositoryAgentChoice, RunLocalChecksOutcome,
-    RunLocalChecksRequest,
+    MergeLocalPullRequestRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 
 use tokio::sync::watch;
@@ -32,7 +31,7 @@ use crate::agent_author::{
 };
 use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::{
-    RunServices, admit_agent_commit, confirm_fork_commit, show_repository_choice,
+    RunServices, admit_agent_commit, confirm_fork_commit, is_commit_confirmed_or_own,
 };
 use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
@@ -1350,8 +1349,7 @@ impl LiveFlowRunner {
         if target_oid != expected_start {
             return Err(unavailable());
         }
-        let on_this_computer = show_repository_choice(self.store.as_ref(), &common)?
-            == Some(RepositoryAgentChoice::OnThisComputer);
+        let mut sources_confirmed = true;
         for pull_request in pull_requests {
             progress.ensure_active()?;
             if pull_request.state == git_engine::LocalPullRequestState::Merged {
@@ -1365,6 +1363,12 @@ impl LiveFlowRunner {
                 )
                 .await?;
             }
+            sources_confirmed &= is_commit_confirmed_or_own(
+                self.store.as_ref(),
+                &common,
+                &execution.package.repository_path,
+                &pull_request.head_oid,
+            )?;
             let request = MergeLocalPullRequestRequest {
                 repository_path: execution.package.repository_path.clone(),
                 id: LocalPullRequestId::new(pull_request.id.as_str()),
@@ -1421,7 +1425,7 @@ impl LiveFlowRunner {
             {
                 MergeLocalPullRequestOutcome::Merged { merge_oid, .. } => {
                     target_oid = merge_oid.as_str().to_owned();
-                    if on_this_computer {
+                    if sources_confirmed {
                         confirm_fork_commit(self.store.as_ref(), &common, &target_oid)?;
                     }
                 }

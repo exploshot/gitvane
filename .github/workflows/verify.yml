@@ -74,14 +74,6 @@ jobs:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
         run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ matrix.shard }}-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}"
 
-      - name: Load Dagger Cloud token
-        uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8
-        with:
-          export-env: true
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          DAGGER_CLOUD_TOKEN: ${{ secrets.DAGGER_CLOUD_TOKEN_REFERENCE }}
-
       - name: Install Dagger
         run: |
           set -euo pipefail

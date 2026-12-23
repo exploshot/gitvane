@@ -40,7 +40,7 @@ It is informational only, never the proof for landing: the pull request's own br
 | Actions, General | "Require approval for all external contributors". Approve only when the pull request does not touch `.github/`; see the section above. |
 | Actions, General | Workflow permissions: read repository contents only |
 | Security | Private vulnerability reporting: on. `SECURITY.md` sends people there |
-| Environment `ci` | Deployment branches and tags: `main` and `v*`. Secrets: `DAGGER_BROKER_URL`, `DAGGER_BROKER_TOKEN`, `GUEST_IMAGE_DEV_REGISTRY`, `TS_OAUTH_SECRET`, `OP_SERVICE_ACCOUNT_TOKEN`, `DAGGER_CLOUD_TOKEN_REFERENCE` and the `APPLE_*` secrets |
+| Environment `ci` | Deployment branches and tags: `main` and `v*`. Secrets: `DAGGER_BROKER_URL`, `DAGGER_BROKER_TOKEN`, `GUEST_IMAGE_DEV_REGISTRY`, `TS_OAUTH_SECRET` and the `APPLE_*` secrets |
 | Environment `release` | Deployment tags: `v*`, a required reviewer. Secrets: `TS_OAUTH_SECRET`, `GUEST_IMAGE_DEV_REGISTRY` |
 | Environment `verified` | Deployment branches: `main`. No secrets |
 | Secrets, Actions | No repository secrets. They would reach every branch |

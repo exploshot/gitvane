@@ -50,6 +50,7 @@ pub use discard::DISCARD_AVAILABLE_HINT;
 pub use discard::deleted as discard_deleted;
 pub use discard::render as discards;
 pub use discard::restored as discard_restored;
+pub use discard::unsaved_note as discard_unsaved_note;
 pub use graph::{GraphRefIndex, ref_index as graph_ref_index, render as graph};
 pub use history::{
     finalized as history_finalized, purges as history_purges, report as history_report,

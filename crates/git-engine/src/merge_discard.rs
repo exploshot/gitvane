@@ -4,9 +4,8 @@ use std::path::Path;
 
 use git2::{Repository, RepositoryState};
 use shared_errors::Error;
-use shared_types::{DiscardOperation, MergeCleanup, MergeOutcome, MergeStatus};
+use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 
-use crate::discard::{capture_external_discard, unix_now};
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
 use crate::merge::{
     command, head_oid, output_error, process_error, remove_structural_merge_record,
@@ -47,7 +46,6 @@ pub(crate) fn discard_merge(
         return Err(Error::Validation { reason: NOT_IN_MERGE.to_owned() });
     }
     let backup = write_backup(&repo, environment)?;
-    register_discard_ledger_entry(&repo, &backup, environment)?;
     let mut reset = command(&repo, environment)?;
     reset.arg(RESET).arg(HARD).arg(HEAD);
     let output = capture_capped_output(
@@ -71,39 +69,6 @@ pub(crate) fn discard_merge(
         cleanup: MergeCleanup::default(),
         discard_backup: Some(backup),
     })
-}
-
-// see NGG-4365: makes the merge-abort backup visible in the discard ledger
-// (listing, 14-day/500MB retention, cleanup) without duplicating its bytes.
-fn register_discard_ledger_entry(
-    repo: &Repository,
-    backup: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
-    let patch_path = Path::new(backup).join(MERGE_DISCARD_WORKING_PATCH);
-    let patch_bytes = fs::read(&patch_path).map_err(io_error)?;
-    let affected_paths = affected_paths_from_patch(&patch_bytes);
-    capture_external_discard(
-        repo,
-        DiscardOperation::MergeAbort,
-        Path::new(backup),
-        affected_paths,
-        unix_now()?,
-        environment,
-    )?;
-    Ok(())
-}
-
-fn affected_paths_from_patch(bytes: &[u8]) -> Vec<String> {
-    let mut paths = std::collections::BTreeSet::new();
-    for line in bytes.split(|&byte| byte == b'\n') {
-        let Ok(text) = std::str::from_utf8(line) else { continue };
-        let Some(rest) = text.strip_prefix("diff --git ") else { continue };
-        if let Some((_, tail)) = rest.split_once(" b/") {
-            paths.insert(tail.to_owned());
-        }
-    }
-    paths.into_iter().collect()
 }
 
 fn write_backup(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<String, Error> {

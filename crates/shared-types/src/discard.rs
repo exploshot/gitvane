@@ -1,61 +1,9 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum DiscardSide {
-    Staged,
-    Unstaged,
-    Untracked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum DiscardOperation {
     Paths,
     Hunk,
     ResetHard,
-    MergeAbort,
-    WorktreeRemoval,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscardFileState {
-    pub mode: u32,
-    pub oid: String,
-    pub symlink: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscardFileEntry {
-    pub path: String,
-    pub side: DiscardSide,
-    pub original: DiscardFileState,
-    pub baseline: Option<DiscardFileState>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-pub enum DiscardPayload {
-    Files { entries: Vec<DiscardFileEntry> },
-    // see NGG-4365: a merge-abort backup already written to disk by the
-    // existing merge_discard.rs mechanism; the ledger only tracks it for
-    // listing, retention and cleanup, it does not duplicate the content.
-    External { backup_path: String, affected_paths: Vec<String> },
-}
-
-// see NGG-4365: format_version guards the ledger layout the way
-// SCHEMA_VERSION guards the redb layout; bump it on any incompatible change.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscardManifest {
-    pub format_version: u32,
-    pub id: String,
-    pub operation: DiscardOperation,
-    pub created_at: i64,
-    pub total_bytes: u64,
-    pub payload: DiscardPayload,
-    pub ignored_paths: Vec<String>,
-    pub oversized_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -66,8 +14,6 @@ pub struct DiscardSummary {
     pub created_at: i64,
     pub paths: Vec<String>,
     pub byte_size: u64,
-    pub ignored_paths: Vec<String>,
-    pub oversized_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -96,10 +42,11 @@ pub struct DiscardRestoreOutcome {
     pub conflicted_paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DiscardCleanupReport {
-    pub removed_entries: usize,
-    pub removed_bytes: u64,
-    pub unreadable_entries: Vec<String>,
+pub struct DiscardCaptureOutcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discard_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaved_paths: Vec<String>,
 }

@@ -8,7 +8,6 @@ pub use git_engine::WorktreePlacement;
 use git_engine::{GitEnvironmentPolicy, StagePathspecOutcome, WorktreePruneResult};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::DiscardRestoreOutcome;
 use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
@@ -27,6 +26,7 @@ use shared_types::{
     RebasePause, RebasePlan, RebaseRecovery, SuggestionApplyRequest, WorkingFileSave,
     WorkingFileSaveRequest,
 };
+use shared_types::{DiscardCaptureOutcome, DiscardRestoreOutcome, RestorePathsOutcome};
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
@@ -397,8 +397,8 @@ pub enum MutationResult {
     IgnoreFile(()),
     WriteProjectConfig(usize),
     WriteDependencyBump(usize),
-    DiscardHunk(()),
-    RestorePaths(Vec<String>),
+    DiscardHunk(DiscardCaptureOutcome),
+    RestorePaths(RestorePathsOutcome),
     RestoreDiscard(DiscardRestoreOutcome),
     DeleteDiscard(()),
     ApplyPatch(PatchApplyOutcome),
@@ -667,8 +667,8 @@ impl MutationResult {
         into_ignore_file => IgnoreFile: (),
         into_write_project_config => WriteProjectConfig: usize,
         into_write_dependency_bump => WriteDependencyBump: usize,
-        into_discard_hunk => DiscardHunk: (),
-        into_restore_paths => RestorePaths: Vec<String>,
+        into_discard_hunk => DiscardHunk: DiscardCaptureOutcome,
+        into_restore_paths => RestorePaths: RestorePathsOutcome,
         into_restore_discard => RestoreDiscard: DiscardRestoreOutcome,
         into_delete_discard => DeleteDiscard: (),
         into_apply_patch => ApplyPatch: PatchApplyOutcome,
@@ -759,6 +759,8 @@ impl MutationResult {
                 | (Self::WriteDependencyBump(_), MutationOperation::WriteDependencyBump { .. })
                 | (Self::DiscardHunk(_), MutationOperation::DiscardHunk { .. })
                 | (Self::RestorePaths(_), MutationOperation::RestorePaths { .. })
+                | (Self::RestoreDiscard(_), MutationOperation::RestoreDiscard { .. })
+                | (Self::DeleteDiscard(_), MutationOperation::DeleteDiscard { .. })
                 | (
                     Self::ApplyPatch(_),
                     MutationOperation::ApplyPatch { .. } | MutationOperation::RevertHunk { .. },

@@ -1,19 +1,9 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use git2::{ErrorCode, Oid, Reference, Repository};
+use git2::{Reference, Repository};
 use shared_errors::Error;
 
 use crate::repository::git_err;
 
 const LEDGER: &str = "ref_ledger";
-const LEDGER_REF_NAME_NOT_UTF8: &str = "ledger ref name is not valid UTF-8";
-
-pub(crate) fn unix_now() -> Result<i64, Error> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .map_err(|error| Error::Validation { reason: error.to_string() })
-}
 
 /// The next unused sequence number under `prefix`, so entries are named
 /// `<prefix><n>` and read back oldest-first by that number.
@@ -22,7 +12,7 @@ pub(crate) fn next_sequence(repo: &Repository, prefix: &str) -> Result<u128, Err
     let mut highest: Option<u128> = None;
     for reference in repo.references_glob(&glob).map_err(|err| git_err(LEDGER, err))? {
         let reference = reference.map_err(|err| git_err(LEDGER, err))?;
-        let Some(name) = reference.name() else { continue };
+        let name = reference.name().map_err(|err| git_err(LEDGER, err))?;
         let Some(suffix) = name.strip_prefix(prefix) else { continue };
         let Ok(sequence) = suffix.parse::<u128>() else { continue };
         highest = Some(match highest {
@@ -52,39 +42,18 @@ pub(crate) fn all_entries<'repo>(
     let mut entries = Vec::new();
     for reference in repo.references_glob(&glob).map_err(|err| git_err(LEDGER, err))? {
         let reference = reference.map_err(|err| git_err(LEDGER, err))?;
-        let name = reference
-            .name()
-            .ok_or_else(|| Error::Validation { reason: LEDGER_REF_NAME_NOT_UTF8.to_owned() })?;
-        let id = name.strip_prefix(prefix).unwrap_or(name).to_owned();
-        entries.push(LedgerEntryRef { id, reference });
+        let name = reference.name().map_err(|err| git_err(LEDGER, err))?;
+        let Some(id) = name.strip_prefix(prefix) else {
+            return Err(Error::Validation {
+                reason: format!("ref '{name}' matched glob '{glob}' without the prefix"),
+            });
+        };
+        entries.push(LedgerEntryRef { id: id.to_owned(), reference });
         if entries.len() >= max_entries {
             break;
         }
     }
     Ok(entries)
-}
-
-pub(crate) enum PublishOutcome {
-    Published,
-    Collision,
-}
-
-/// Publishes `ref_name` to `commit_oid` only if it does not already exist,
-/// so two writers racing for the same id never silently overwrite a ledger
-/// entry; the caller maps `Collision` to its own typed refusal.
-pub(crate) fn publish_entry(
-    repo: &Repository,
-    ref_name: &str,
-    commit_oid: Oid,
-    message: &str,
-) -> Result<PublishOutcome, Error> {
-    match repo.reference(ref_name, commit_oid, false, message) {
-        Ok(_) => Ok(PublishOutcome::Published),
-        Err(error) if matches!(error.code(), ErrorCode::Exists | ErrorCode::Locked) => {
-            Ok(PublishOutcome::Collision)
-        }
-        Err(error) => Err(git_err(LEDGER, error)),
-    }
 }
 
 /// Splits ledger handles into expired and kept, oldest first by time then

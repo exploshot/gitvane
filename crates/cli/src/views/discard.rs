@@ -55,4 +55,15 @@ pub fn deleted(id: &str) -> String {
     format!("{DELETED_PREFIX}{}\n", sanitize(id))
 }
 
+pub fn unsaved_note(paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{} file(s) were not saved and cannot be brought back: {}\n",
+        paths.len(),
+        paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
+    )
+}
+
 pub const DISCARD_AVAILABLE_HINT: &str = "You can bring this back: see `gv discard list`.\n";

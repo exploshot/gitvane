@@ -40,7 +40,7 @@ fn reset_hard_moves_branch_and_workdir_to_target() {
         json_in(&fixture.path, ["reset", &branch, &fixture.head.to_string(), "--mode", "hard"]);
     assert_eq!(exit, 0);
     common::assert_success(&reply, "reset", "resetBranch");
-    assert_eq!(reply["result"]["data"]["commit"]["commitOid"], fixture.head.to_string());
+    assert_eq!(reply["result"]["data"]["commitOid"], fixture.head.to_string());
     let branch_ref = fixture.repo.find_branch(&branch, git2::BranchType::Local).unwrap();
     assert_eq!(branch_ref.get().target().unwrap(), fixture.head);
     assert_ne!(fixture.head, second);

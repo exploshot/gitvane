@@ -369,9 +369,8 @@ pub use stash::{
 pub mod discard;
 
 pub use discard::{
-    DiscardCleanupReport, DiscardFileEntry, DiscardFileState, DiscardListing, DiscardManifest,
-    DiscardOperation, DiscardPayload, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSide,
-    DiscardSummary,
+    DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardRestoreOutcome,
+    DiscardRestoreStatus, DiscardSummary,
 };
 
 pub mod branch_integration;
@@ -1127,9 +1126,20 @@ pub struct CommitOutcome {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetOutcome {
+    #[serde(flatten)]
     pub commit: CommitOutcome,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discard_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaved_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorePathsOutcome {
+    pub paths: Vec<String>,
+    #[serde(flatten)]
+    pub discard: DiscardCaptureOutcome,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

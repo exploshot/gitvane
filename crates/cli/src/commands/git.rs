@@ -658,10 +658,13 @@ async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
     expect_read!(result, DiffFile(file), HUNK_DISCARD);
     let selection = resolve_selection(id, &file)?;
     let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
-    expect_mutation!(result, DiscardHunk(()), HUNK_DISCARD);
-    let text =
-        format!("Discarded hunk in {}\n{}", views::sanitize(&path), views::DISCARD_AVAILABLE_HINT);
-    Output::new(HUNK_DISCARD, &(), text)
+    expect_mutation!(result, DiscardHunk(discard), HUNK_DISCARD);
+    let mut text = format!("Discarded hunk in {}\n", views::sanitize(&path));
+    if discard.discard_id.is_some() {
+        text.push_str(views::DISCARD_AVAILABLE_HINT);
+    }
+    text.push_str(&views::discard_unsaved_note(&discard.unsaved_paths));
+    Output::new(HUNK_DISCARD, &discard, text)
 }
 
 async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Output, Failure> {

@@ -5,7 +5,7 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffTarget, HunkSelection, WorkingTreeStatus};
+use shared_types::{DiffFile, DiffTarget, HunkSelection, RestorePathsOutcome, WorkingTreeStatus};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -42,6 +42,16 @@ pub struct PathsArgs {
 #[derive(Debug, serde::Serialize)]
 struct StageOutcome {
     paths: Vec<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreOutcome {
+    paths: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discard_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unsaved_paths: Vec<String>,
 }
 
 pub async fn stage(
@@ -196,12 +206,22 @@ pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<O
     }
     let paths = path_arguments(&paths, target)?;
     let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
-    expect_mutation!(result, RestorePaths(paths), RESTORE_COMMAND);
+    expect_mutation!(result, RestorePaths(outcome), RESTORE_COMMAND);
+    let RestorePathsOutcome { paths, discard } = outcome;
     let mut text = views::path_action(RESTORED, &paths);
-    if !paths.is_empty() {
+    if discard.discard_id.is_some() {
         text.push_str(views::DISCARD_AVAILABLE_HINT);
     }
-    Output::new(RESTORE_COMMAND, &StageOutcome { paths }, text)
+    text.push_str(&views::discard_unsaved_note(&discard.unsaved_paths));
+    Output::new(
+        RESTORE_COMMAND,
+        &RestoreOutcome {
+            paths,
+            discard_id: discard.discard_id,
+            unsaved_paths: discard.unsaved_paths,
+        },
+        text,
+    )
 }
 
 async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result<Output, Failure> {

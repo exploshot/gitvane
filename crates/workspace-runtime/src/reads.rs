@@ -765,6 +765,7 @@ impl ReadOperation {
             Self::SubmoduleInspection { .. } => GitOperationKind::HeavyRead,
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
+            Self::Discards { .. } => GitOperationKind::Read,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
             | Self::DependencyInventory { .. }
@@ -1026,6 +1027,7 @@ impl ReadResult {
                 | (Self::SubmoduleInspection(_), ReadOperation::SubmoduleInspection { .. })
                 | (Self::Subtrees(_), ReadOperation::Subtrees { .. })
                 | (Self::Stashes(_), ReadOperation::Stashes { .. })
+                | (Self::Discards(_), ReadOperation::Discards { .. })
                 | (Self::HistoryPurges(_), ReadOperation::HistoryPurges { .. })
                 | (Self::HistorySize(_), ReadOperation::HistorySize { .. })
                 | (Self::DependencyInventory(_), ReadOperation::DependencyInventory { .. })

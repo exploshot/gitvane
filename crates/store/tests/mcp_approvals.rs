@@ -220,9 +220,8 @@ fn explicit_revocation_removes_only_the_selected_tool() {
     let second = approval(ToolApprovalScope::Global, GitVaneTool::RepositoryStatus);
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &first)).expect("first approval");
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &second)).expect("second approval");
-    let revoked = runtime
-        .block_on(revoke_tool_approvals(&store, vec![(REPOSITORY.to_owned(), first)]))
-        .expect("revoke first");
+    let revoked =
+        runtime.block_on(revoke_tool_approvals(&store, vec![first])).expect("revoke first");
     assert_eq!(revoked, 1);
     let matching = runtime
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
@@ -354,6 +353,7 @@ fn several_permissions_are_revoked_in_one_commit() {
     let runtime = runtime();
     save_two(&runtime, &store);
     let saved = runtime.block_on(list_tool_approvals(&store)).expect("saved approvals");
+    let saved = saved.into_iter().map(|(_, approval)| approval).collect::<Vec<_>>();
     assert_eq!(saved.len(), 2);
     let before = commit_count(&store);
     let revoked = runtime.block_on(revoke_tool_approvals(&store, saved)).expect("revoked");

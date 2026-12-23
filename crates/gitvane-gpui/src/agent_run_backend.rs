@@ -19,8 +19,8 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{AgentRunReplay, AgentWorktreeOwnershipSnapshot};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, RunToolGrantPreview, ToolApprovalScope, ToolCallAnswerer,
-    WaitingToolCall,
+    GitVaneTool, RunToolGrant, RunToolGrantPreview, SavedToolApproval, ToolApprovalScope,
+    ToolCallAnswerer, WaitingToolCall,
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -336,9 +336,12 @@ impl AgentRunBackend {
             let status =
                 tooling.get_tooling_configuration_status(&path, live.then_some(run_id)).await?;
             let calls = tooling.list_run_tool_calls(&path, run_id).await?;
-            let saved = tooling.list_saved_tool_approvals().await?;
-            Ok(RunToolingSnapshot { live, status, calls, saved })
+            Ok(RunToolingSnapshot { live, status, calls })
         })
+    }
+
+    pub fn saved_tool_approvals(&self) -> RuntimeFuture<Vec<SavedToolApproval>> {
+        self.with_tooling(|tooling| async move { tooling.list_saved_tool_approvals().await })
     }
 
     pub fn tool_preview(

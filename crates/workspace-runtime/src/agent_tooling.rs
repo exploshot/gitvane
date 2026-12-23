@@ -45,8 +45,8 @@ pub enum TakeBack {
     All,
 }
 
-fn saved_approval_id(origin: &str, approval: &ToolApproval) -> Result<String> {
-    let bytes = serde_json::to_vec(&(origin, approval))
+fn saved_approval_id(approval: &ToolApproval) -> Result<String> {
+    let bytes = serde_json::to_vec(approval)
         .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
@@ -836,15 +836,19 @@ impl<S: ToolingSource> AgentToolingService<S> {
 
     pub async fn list_saved_tool_approvals(&self) -> Result<Vec<SavedToolApproval>> {
         let stored = list_tool_approvals(&self.store).await?;
-        let origins = stored.iter().map(|(origin, _)| origin.clone()).collect();
-        let known = self.repository_paths(origins).await?;
-        stored
+        let mut approvals = stored.into_iter().map(|(_, approval)| approval).collect::<Vec<_>>();
+        approvals.dedup();
+        let wanted =
+            approvals.iter().filter_map(|row| row.repository_identity().map(str::to_owned));
+        let known = self.repository_paths(wanted.collect()).await?;
+        approvals
             .into_iter()
-            .map(|(origin, approval)| {
+            .map(|approval| {
                 Ok(SavedToolApproval {
-                    id: saved_approval_id(&origin, &approval)?,
-                    repository_path: known.get(&origin).cloned(),
-                    repository_identity: origin,
+                    id: saved_approval_id(&approval)?,
+                    repository_path: approval
+                        .repository_identity()
+                        .and_then(|identity| known.get(identity).cloned()),
                     approval,
                 })
             })
@@ -854,23 +858,24 @@ impl<S: ToolingSource> AgentToolingService<S> {
     pub async fn take_back_tool_approvals(&self, selection: TakeBack) -> Result<usize> {
         let chosen = match selection {
             TakeBack::One(id) => {
-                let mut chosen = list_tool_approvals(&self.store).await?;
-                let mut ids = Vec::with_capacity(chosen.len());
-                for (origin, approval) in &chosen {
-                    ids.push(saved_approval_id(origin, approval)?);
+                let mut chosen = None;
+                for (_, approval) in list_tool_approvals(&self.store).await? {
+                    if saved_approval_id(&approval)? == id {
+                        chosen = Some(approval);
+                        break;
+                    }
                 }
-                let row = ids
-                    .iter()
-                    .position(|saved| *saved == id)
-                    .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
-                vec![chosen.swap_remove(row)]
+                vec![chosen.ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?]
             }
             TakeBack::Repository(path) => {
                 let identity =
                     repository_identity_from_directory(self.admit_path(&path)?.common())?;
-                let mut chosen = list_tool_approvals(&self.store).await?;
-                chosen.retain(|(origin, _)| origin == identity.as_str());
-                chosen
+                list_tool_approvals(&self.store)
+                    .await?
+                    .into_iter()
+                    .filter(|(origin, _)| origin == identity.as_str())
+                    .map(|(_, approval)| approval)
+                    .collect()
             }
             TakeBack::All => return clear_tool_approvals(&self.store).await,
         };

@@ -32,9 +32,10 @@ const SCOPE_ABOUT: &str = "Show or set the tool approval scope";
 const APPROVALS_ABOUT: &str = "List saved tool permissions, or take them back";
 const APPROVALS_LONG_ABOUT: &str = "List the saved tool permissions of every repository, or take them back. A permission that \
     is taken back also ends for agents that run now: their next call of that tool is refused. A Global \
-    permission that was also saved from another repository stays valid until that one is taken back too.";
+    permission counts for all repositories and ends in all of them, wherever it was saved.";
 const TAKE_BACK_HELP: &str = "Take back the permission with this identifier";
-const TAKE_BACK_REPOSITORY_HELP: &str = "Take back every permission saved from this repository";
+const TAKE_BACK_REPOSITORY_HELP: &str =
+    "Take back every permission saved from this repository; a Global one ends in all repositories";
 const TAKE_BACK_ALL_HELP: &str = "Take back every permission of every repository";
 const WAITING_ABOUT: &str = "List tool calls that wait for the user's answer on a run host";
 const ANSWER_ABOUT: &str = "Answer one waiting tool call; agents cannot answer their own calls";
@@ -61,9 +62,10 @@ const WAITING_COMMAND: &str = "agent.tool.waiting";
 const ANSWER_COMMAND: &str = "agent.tool.answer";
 const NOTHING_WAITS: &str =
     "no tool call waits on a run host; the app answers calls of its own runs";
+const ALL_REPOSITORIES: &str = "all repositories";
 const NO_SAVED_APPROVALS: &str = "no tool permission is saved";
 const NOTHING_TAKEN_BACK: &str = "no saved tool permission matched, nothing was taken back";
-const TAKEN_BACK: &str = "permissions taken back: ";
+const TAKEN_BACK: &str = "saved entries removed: ";
 const MORE_ROWS: &str = "more rows, not shown here; use --json to see all: ";
 const ANSWER_NEEDS_TERMINAL: &str =
     "agents cannot answer their own calls; answering a tool call needs a terminal";
@@ -370,9 +372,10 @@ fn approvals_text(rows: &[SavedToolApproval]) -> String {
         .iter()
         .take(MAX_HUMAN_ROWS)
         .map(|row| {
-            let repository = match &row.repository_path {
-                Some(path) => field(path),
-                None => field(&row.repository_identity),
+            let repository = match (&row.repository_path, row.approval.repository_identity()) {
+                (Some(path), _) => field(path),
+                (None, Some(identity)) => field(identity),
+                (None, None) => ALL_REPOSITORIES.to_owned(),
             };
             let line = format!(
                 "{}\t{}\t{:?}\t{repository}",

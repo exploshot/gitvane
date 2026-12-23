@@ -52,7 +52,6 @@ pub struct RunToolingSnapshot {
     pub live: bool,
     pub status: ToolingConfigurationStatus,
     pub calls: Vec<ToolCallRecord>,
-    pub saved: Vec<SavedToolApproval>,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +78,7 @@ pub struct AgentChannelsModel {
     pub run: Option<AgentRunId>,
     pub bus: PanelGate<Option<RunBusSnapshot>>,
     pub tooling: PanelGate<RunToolingSnapshot>,
+    pub saved: PanelGate<Vec<SavedToolApproval>, ()>,
     pending: Option<ChannelAction>,
     preview: Option<RunToolGrantPreview>,
     grants: HashMap<AgentRunId, RunToolGrant>,
@@ -109,6 +109,7 @@ impl AgentChannelsModel {
         }
         self.bus.reset();
         self.tooling.reset();
+        self.saved.reset();
         self.pending = None;
         self.preview = None;
         self.selected_tools.clear();

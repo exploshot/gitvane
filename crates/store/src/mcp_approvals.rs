@@ -9,10 +9,11 @@ use shared_types::agent_tooling::{
 use shared_types::repository_configuration::MAX_MCP_SERVERS;
 
 use crate::engine::{
-    MCP_APPROVAL_BOUNDARIES, MCP_APPROVAL_POLICY_DIGESTS, MCP_APPROVAL_SCOPE,
+    AGENT_RUNS, MCP_APPROVAL_BOUNDARIES, MCP_APPROVAL_POLICY_DIGESTS, MCP_APPROVAL_SCOPE,
     MCP_SERVER_ACTIVATIONS, MCP_TOOL_APPROVALS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
+use crate::sql::agent_runs::{is_terminal_state, run_key, run_state_of};
 use crate::sql::{SqlStore, payload_bytes_of};
 
 const MATCH_OPERATION: &str = "mcp_tool_approval_match";
@@ -90,11 +91,10 @@ fn approval_scope_keys(approval: &ToolApproval) -> (String, String) {
     (run_key, repository_key)
 }
 
-fn approval_key(approval: &ToolApproval, origin_repository_identity: &str) -> RecordKey {
+fn permission_prefix(approval: &ToolApproval) -> RecordKey {
     let (run_key, repository_key) = approval_scope_keys(approval);
     approval_prefix(approval.scope(), &run_key, &repository_key, approval.configuration_digest())
         .text(approval.tool().wire_name())
-        .text(origin_repository_identity)
 }
 
 fn validated_approval(approval: &ToolApproval) -> Result<()> {
@@ -222,8 +222,14 @@ fn stage_approval(
         }
         Some(_) | None => return Err(stale()),
     };
+    if let Some(run_id) = approval.run_id()
+        && let Some(run) = snapshot.get(&AGENT_RUNS, &run_key(&run_id.to_hex()))?
+        && is_terminal_state(run_state_of(&run.value)?)
+    {
+        return Err(stale());
+    }
     let mut writes = WriteSet::new();
-    let key = approval_key(approval, repository_identity);
+    let key = permission_prefix(approval).text(repository_identity);
     if snapshot.version(&MCP_TOOL_APPROVALS, &key)? != RecordVersion::ABSENT {
         return Ok(writes);
     }
@@ -243,21 +249,14 @@ fn stage_approval(
     Ok(writes)
 }
 
-fn stage_revocations(
-    snapshot: &Snapshot,
-    approvals: &[(String, ToolApproval)],
-) -> Result<(WriteSet, usize)> {
+fn stage_revocations(snapshot: &Snapshot, approvals: &[ToolApproval]) -> Result<(WriteSet, usize)> {
     let mut writes = WriteSet::new();
     let mut revoked = 0;
-    for (origin, approval) in approvals {
+    for approval in approvals {
         validated_approval(approval)?;
-        ToolApproval::validate_lookup(origin, approval.configuration_digest())?;
-        let key = approval_key(approval, origin);
-        let version = snapshot.version(&MCP_TOOL_APPROVALS, &key)?;
-        if version != RecordVersion::ABSENT {
-            writes.delete_if(&MCP_TOOL_APPROVALS, &key, version)?;
-            revoked += 1;
-        }
+        let saved = permission_prefix(approval);
+        revoked += snapshot.keys_in_prefix(&MCP_TOOL_APPROVALS, &saved)?.len();
+        writes.delete_prefix(&MCP_TOOL_APPROVALS, &saved)?;
     }
     Ok((writes, revoked))
 }
@@ -496,7 +495,7 @@ pub async fn list_tool_approvals(store: &SqlStore) -> Result<Vec<(String, ToolAp
 
 pub async fn revoke_tool_approvals(
     store: &SqlStore,
-    approvals: Vec<(String, ToolApproval)>,
+    approvals: Vec<ToolApproval>,
 ) -> Result<usize> {
     let durable = store.durable_handle();
     store

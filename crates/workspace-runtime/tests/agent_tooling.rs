@@ -437,7 +437,7 @@ async fn a_second_run_gets_no_grant_after_the_repository_permission_is_taken_bac
     let saved = service.list_saved_tool_approvals().await.expect("saved approvals");
     assert_eq!(saved.len(), BOTH_TOOLS.len());
     assert!(saved.iter().all(|row| row.repository_path.is_some()));
-    let identity = saved[0].repository_identity.clone();
+    let identity = saved[0].approval.repository_identity().expect("identity").to_owned();
     let second_run = || {
         store::matching_tool_approvals(
             fixture.store.as_ref(),
@@ -484,6 +484,41 @@ async fn taking_back_a_repository_leaves_another_repository_and_all_takes_both()
     let taken = service.take_back_tool_approvals(TakeBack::All).await.expect("all taken back");
     assert_eq!(taken, BOTH_TOOLS.len() + 1);
     assert!(service.list_saved_tool_approvals().await.expect("no approvals").is_empty());
+}
+
+#[tokio::test]
+async fn taking_back_one_global_permission_ends_it_in_every_repository_that_saved_it() {
+    let fixture = workspace_fixture().await;
+    let service = app_service(&fixture);
+    service.set_tool_approval_scope(ToolApprovalScope::Global).await.expect("scope");
+    let grant =
+        service.tooling().approve_run_tool_grant(run_id(), &BOTH_TOOLS).await.expect("grant");
+    let store = fixture.store.as_ref();
+    let digest = grant.configuration_digest();
+    store::set_tool_approval_policy_digest(store, REPOSITORY, digest).await.expect("other policy");
+    let same = ToolApproval::new(
+        ToolApprovalScope::Global,
+        None,
+        None,
+        digest.to_owned(),
+        GitVaneTool::CommitDiff,
+    )
+    .expect("same permission");
+    store::put_tool_approval(store, REPOSITORY, &same).await.expect("saved from the other one");
+    let stored = store::list_tool_approvals(store).await.expect("stored rows");
+    assert_eq!(stored.iter().filter(|(_, approval)| *approval == same).count(), 2);
+    let elsewhere = || store::matching_tool_approvals(store, run_id(), REPOSITORY, digest);
+    assert!(elsewhere().await.expect("before").contains(&GitVaneTool::CommitDiff));
+    let mut saved = service.list_saved_tool_approvals().await.expect("saved approvals");
+    saved.retain(|row| row.approval == same);
+    assert_eq!(saved.len(), 1);
+    let taken = service
+        .take_back_tool_approvals(TakeBack::One(saved[0].id.clone()))
+        .await
+        .expect("taken back");
+    assert_eq!(taken, 2);
+    assert_eq!(next_call(&service, &grant, GitVaneTool::CommitDiff).await, TAKEN_BACK);
+    assert_eq!(elsewhere().await.expect("after"), vec![GitVaneTool::RepositoryStatus]);
 }
 
 #[tokio::test]

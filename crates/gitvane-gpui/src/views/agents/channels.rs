@@ -91,7 +91,31 @@ impl AgentsView {
         );
     }
 
+    fn load_saved(&mut self, cx: &mut Context<Self>) {
+        let label = match self.channels.model.saved.start() {
+            Begin::Deferred => return,
+            Begin::First => Some(copy::JOB_LOADING_AGENT_TOOLING),
+            Begin::Refresh => None,
+        };
+        let job =
+            RunsJob::new(label, copy::AGENT_TOOLING_SAVED_FAILED, copy::AGENT_TOOLING_SAVED_GROUP);
+        self.runs_job(
+            job.failing(|view| {
+                view.channels.model.saved.reset();
+                view.channels.model.saved.abort();
+            }),
+            self.runs_backend.saved_tool_approvals(),
+            move |view, saved, cx| {
+                if view.channels.model.saved.apply(Some(()), (), saved) {
+                    view.load_saved(cx);
+                }
+            },
+            cx,
+        );
+    }
+
     fn load_tooling(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+        self.load_saved(cx);
         let Some(path) = self.repository_key() else {
             return;
         };

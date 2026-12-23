@@ -84,6 +84,11 @@ pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str = "Changing this deletes eve
 pub const AGENT_TOOLING_SAVED: &str = "Saved permissions";
 pub const AGENT_TOOLING_SAVED_EMPTY: &str = "No tool permission is saved.";
 pub const AGENT_TOOLING_SAVED_UNKNOWN: &str = "Unknown repository";
+pub const AGENT_TOOLING_SAVED_EVERYWHERE: &str = "All repositories";
+pub const AGENT_TOOLING_SAVED_GROUP: &str = "agent-tooling-saved";
+pub const AGENT_TOOLING_SAVED_FAILED: &str = "Saved permissions could not be read";
+pub const AGENT_TOOLING_SAVED_FAILED_DETAIL: &str =
+    "The saved permissions could not be read. You can still take back all of them.";
 pub const AGENT_TOOLING_TAKE_BACK: &str = "Take back";
 pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY: &str = "Take back this repository";
 pub const AGENT_TOOLING_TAKE_BACK_ALL: &str = "Take back all";
@@ -93,7 +98,7 @@ pub const AGENT_TOOLING_TAKE_BACK_ALL_SUBJECT: &str = "All saved permissions of 
 pub const AGENT_TOOLING_TAKE_BACK_WARNING: &str =
     "Agents that run now lose these tools at once. Their next call is refused.";
 pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_WARNING: &str = "Agents that run now lose these tools \
-     at once. A Global permission that was also saved from another repository stays valid.";
+     at once. A permission for all repositories ends in all of them.";
 pub const JOB_TAKING_BACK_AGENT_TOOLS: &str = "Taking back tool permissions";
 pub const AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING: &str =
     "This server will run the executable below on your machine for agents.";

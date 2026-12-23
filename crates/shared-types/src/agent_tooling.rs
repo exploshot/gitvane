@@ -1817,7 +1817,6 @@ pub struct ToolingConfigurationStatus {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedToolApproval {
     pub id: String,
-    pub repository_identity: String,
     pub repository_path: Option<String>,
     pub approval: ToolApproval,
 }

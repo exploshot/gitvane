@@ -20,6 +20,7 @@ env:
 jobs:
   check:
     name: Informational check (${{ matrix.lane }})
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

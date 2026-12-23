@@ -51,6 +51,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(len(jobs), 1)
         job = jobs[0]
         self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(job['if'], 'github.event.pull_request.head.repo.full_name != github.repository')
         self.assertNotIn('permissions', job)
         self.assertIs(job['steps'][0]['with']['persist-credentials'], False)
         self.assertEqual(job['timeout-minutes'], 30)

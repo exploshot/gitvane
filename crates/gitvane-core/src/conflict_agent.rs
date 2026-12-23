@@ -396,7 +396,9 @@ pub async fn proposal(
             })?
         }
     };
-    let parsed = proposal_from_output(&current_bundle, &output)?;
+    let mut parsed = proposal_from_output(&current_bundle, &output)?;
+    verified_paused_node(repository.canonical()?, &operation, branch_name)?
+        .pin_proposal(&current_bundle, &mut parsed)?;
     store::save_conflict_agent_draft(
         store.as_ref(),
         repository_identity(repository)?,

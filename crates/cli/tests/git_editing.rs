@@ -268,9 +268,11 @@ fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
     let pause = &entries[0]["value"]["execution"]["pause"];
     assert_eq!(entries[0]["kind"], "available");
     let sequencer = Path::new(pause["sequencerPath"].as_str().unwrap());
+    let listed = git_engine::get_merge_conflicts(sequencer.to_str().unwrap()).unwrap();
     let resolution = json!([{
         "path": TRACKED,
-        "choice": {"kind": "merged", "content": RESOLVED.as_bytes()}
+        "choice": {"kind": "merged", "content": RESOLVED.as_bytes()},
+        "workdirOid": listed[0].workdir_oid
     }])
     .to_string();
     let (resolve_exit, resolved) =

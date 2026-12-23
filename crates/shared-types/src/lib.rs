@@ -1012,6 +1012,8 @@ pub struct ConflictEditor {
 #[serde(rename_all = "camelCase")]
 pub struct MergeConflict {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_oid: Option<String>,
     pub ancestor: Option<ConflictBlob>,
     pub ours: Option<ConflictBlob>,
     pub theirs: Option<ConflictBlob>,
@@ -1031,6 +1033,8 @@ pub enum ConflictResolutionChoice {
 #[serde(rename_all = "camelCase")]
 pub struct ConflictResolution {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_oid: Option<String>,
     pub choice: ConflictResolutionChoice,
 }
 

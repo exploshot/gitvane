@@ -711,10 +711,10 @@ impl RepositoryView {
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => {
-                if self.operations.rebase.is_none() {
-                    self.close_panels();
+                let ready = self.operations.rebase.is_some() || self.close_panels(cx);
+                if ready {
+                    self.spawn_rebase_build(upstream, head, cx)
                 }
-                self.spawn_rebase_build(upstream, head, cx)
             }
             ContextEffect::CreateBranchAt(sha) => {
                 self.detail_intent(DetailIntent::Navigate(sha.clone()), cx);

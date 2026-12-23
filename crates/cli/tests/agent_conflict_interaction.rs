@@ -17,6 +17,7 @@ use std::sync::Arc;
 use store::AgentRunRecord;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::conflict_agent::verified_paused_node;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
 const OPERATION_ID: &str = "missing-operation";
@@ -235,15 +236,28 @@ async fn recorded_proposal(
     store::record_conflict_agent_run(&store, repository_id.clone(), run_id, bundle.clone())
         .await
         .unwrap();
-    let proposal = ConflictAgentProposal {
+    let mut proposal = ConflictAgentProposal {
         node: bundle.node().clone(),
         resolutions: vec![ConflictResolution {
+            workdir_oid: None,
             path: resolution_path.to_owned(),
             choice: ConflictResolutionChoice::Merged {
                 content: RESOLVED_CONTENT.as_bytes().to_vec(),
             },
         }],
     };
+    let operation = gitvane_core::stack_commands::get_stack_operation_impl(
+        &gitvane_core::stack_commands::STACK_SERVICES,
+        &store,
+        identity,
+        bundle.node().operation_id.as_str().to_owned(),
+    )
+    .await
+    .unwrap();
+    verified_paused_node(fixture.path.to_str().unwrap(), &operation, FEATURE_BRANCH)
+        .unwrap()
+        .pin_proposal(bundle, &mut proposal)
+        .unwrap();
     store::save_conflict_agent_draft(&store, repository_id, run_id, bundle.clone(), proposal)
         .await
         .unwrap();

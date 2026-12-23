@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
-    SharedString, WeakEntity,
+    AnyElement, App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, Point, SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -15,20 +15,21 @@ use shared_types::{
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
-use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
+use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
-    classify_results, discard_capture, discard_summary, finish_plan, integration_leftover,
-    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, save_required_plan,
-    session_from_outcome, session_rows, submit_plan, syntax_language, undo_offer,
+    classify_results, discard_capture, discard_summary, ends_conflicts, finish_plan,
+    integration_leftover, mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block,
+    save_required_plan, session_from_outcome, session_rows, submit_plan, syntax_language,
+    undo_offer,
 };
 use crate::organisms::{
-    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions, sequence_abort,
+    conflicts_leave_modal, conflicts_panel, integration_dialog, integration_undo,
+    operations_toolbar, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
 };
 use crate::theme;
 
@@ -95,10 +96,10 @@ impl RepositoryView {
                 self.start_operation(OperationAction::Abort, cx)
             }
             OperationAction::CancelAbort => self.operations.confirming_abort = false,
-            OperationAction::Conflicts => self.open_conflicts(ConflictScope::Repository, cx),
+            OperationAction::Conflicts => self.replace_conflicts(ConflictScope::Repository, cx),
             OperationAction::Resume(index) => {
                 if let Some(session) = self.operations.sessions.get(index).cloned() {
-                    self.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
+                    self.replace_conflicts(ConflictScope::Session(Box::new(session)), cx);
                 }
             }
             OperationAction::RecoverContinue(index) => {
@@ -177,37 +178,63 @@ impl RepositoryView {
             }
             OperationAction::CloseIntegration => self.operations.dialog = None,
             OperationAction::SelectConflict(index) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.select(index);
-                }
-            }
-            OperationAction::ChooseSide(side) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.choose(side);
-                }
-            }
-            OperationAction::ChooseHunk(hunk, side) => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.choose_hunk(hunk, side);
-                }
+                self.with_conflicts(|c| {
+                    c.select(index);
+                });
                 self.reveal_conflict_hunk();
             }
-            OperationAction::ToggleAncestor => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.toggle_ancestor();
-                }
+            OperationAction::ChooseSide(side) => self.with_conflicts(|c| {
+                c.choose(side);
+            }),
+            OperationAction::ChooseHunk(hunk, pick) => {
+                self.pick_conflict(|c| c.choose_hunk(hunk, pick.into_choice()), cx);
+                self.reveal_conflict_hunk();
             }
+            OperationAction::ToggleHunkLine(hunk, side, line) => {
+                self.pick_conflict(|c| c.toggle_hunk_line(hunk, side, line), cx)
+            }
+            OperationAction::SelectHunk(hunk) => {
+                self.with_conflicts(|c| {
+                    c.select_hunk(hunk);
+                });
+                self.reveal_conflict_hunk();
+            }
+            OperationAction::NextOpenConflict => {
+                self.with_conflicts(|c| {
+                    c.next_open();
+                });
+                self.reveal_conflict_hunk();
+            }
+            OperationAction::UndoConflict => self.with_conflicts(|c| {
+                c.undo();
+            }),
+            OperationAction::RedoConflict => self.with_conflicts(|c| {
+                c.redo();
+            }),
+            OperationAction::ToggleAncestor => self.with_conflicts(ConflictsModel::toggle_ancestor),
             OperationAction::PreviousHunk | OperationAction::NextHunk => {
-                if let Some(conflicts) = self.operations.conflicts.as_mut() {
-                    conflicts.step_hunk(matches!(action, OperationAction::NextHunk));
-                }
+                let forward = matches!(action, OperationAction::NextHunk);
+                self.with_conflicts(|c| {
+                    c.step_hunk(forward);
+                });
                 self.reveal_conflict_hunk();
             }
             OperationAction::SubmitConflicts => {
                 let plan = self.operations.conflicts.as_ref().map(submit_plan);
                 self.run_plan_at(self.conflict_target(), plan, cx);
             }
-            OperationAction::CloseConflicts => self.operations.conflicts = None,
+            OperationAction::CloseConflicts => {
+                if self.guard_conflicts_choices(cx) {
+                    self.operations.close_conflicts();
+                }
+            }
+            OperationAction::ConfirmCloseConflicts => {
+                self.operations.conflicts_leave_confirm = false;
+                self.operations.close_conflicts();
+            }
+            OperationAction::CancelCloseConflicts => {
+                self.operations.conflicts_leave_confirm = false
+            }
             OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
             OperationAction::SetStepAction(index, action) => {
                 self.with_rebase(|d| d.set_action(index, action))
@@ -229,6 +256,22 @@ impl RepositoryView {
     fn with_rebase<T>(&mut self, apply: impl FnOnce(&mut RebaseDraft) -> T) {
         if let Some(draft) = self.operations.rebase.as_mut() {
             apply(draft);
+        }
+    }
+
+    fn with_conflicts<T>(&mut self, apply: impl FnOnce(&mut ConflictsModel) -> T) {
+        if let Some(conflicts) = self.operations.conflicts.as_mut() {
+            apply(conflicts);
+        }
+    }
+
+    fn pick_conflict(
+        &mut self,
+        pick: impl FnOnce(&mut ConflictsModel) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.operations.conflicts.as_mut().is_some_and(|conflicts| !pick(conflicts)) {
+            self.refuse_operation(OperationRefusal::EditCrossesConflict, cx);
         }
     }
 
@@ -401,6 +444,7 @@ impl RepositoryView {
             .map(ConflictFile::hunk_cursor);
         if let Some(cursor) = cursor {
             self.conflict_scrolls.hunks.scroll_to_item(cursor);
+            self.conflict_scrolls.lines.set_offset(Point::default());
         }
     }
 
@@ -417,8 +461,9 @@ impl RepositoryView {
             OperationAction::Integrate => match context.integration_refs() {
                 Ok(refs) => {
                     let (source, target) = (refs.source.to_owned(), refs.target.to_owned());
-                    self.close_panels();
-                    self.spawn_preview(source, target, false, cx);
+                    if self.close_panels(cx) {
+                        self.spawn_preview(source, target, false, cx);
+                    }
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
@@ -432,10 +477,10 @@ impl RepositoryView {
             }
             OperationAction::Rebase => match context.rebase_bounds() {
                 Ok((upstream, head)) => {
-                    if self.operations.rebase.is_none() {
-                        self.close_panels();
+                    let ready = self.operations.rebase.is_some() || self.close_panels(cx);
+                    if ready {
+                        self.spawn_rebase_build(upstream, head, cx)
                     }
-                    self.spawn_rebase_build(upstream, head, cx)
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
@@ -568,6 +613,16 @@ impl RepositoryView {
     ) {
         let OperationPlan { operations, job, failure } = plan;
         self.release_shown_stash(&operations);
+        let ending = self
+            .operations
+            .conflicts
+            .as_ref()
+            .filter(|shown| {
+                operations
+                    .iter()
+                    .any(|operation| ends_conflicts(operation, &self.path, &path, shown.scope()))
+            })
+            .map(|shown| shown.scope().clone());
         let request = self.session_request();
         let retry_operations = operations.clone();
         let retry_path = path.clone();
@@ -585,7 +640,13 @@ impl RepositoryView {
                         }
                         let discard = discard_capture(&results)
                             .map(|capture| (discard_summary(&retry_operations).text(), capture));
-                        view.finish_plan_outcome(outcome, job, discard, cx);
+                        let ends = ending.as_ref().is_some_and(|scope| {
+                            view.operations
+                                .conflicts
+                                .as_ref()
+                                .is_some_and(|shown| shown.scope() == scope)
+                        });
+                        view.finish_plan_outcome(outcome, job, discard, ends, cx);
                     }
                     Err(error) => {
                         let prompt =
@@ -598,6 +659,7 @@ impl RepositoryView {
                                 view.report_operation_error(failure, &error, cx);
                                 if !matches!(view.state, RepositoryState::Unavailable(_)) {
                                     view.reload(cx);
+                                    view.reread_conflicts(cx);
                                 }
                             }
                         }
@@ -613,13 +675,14 @@ impl RepositoryView {
         outcome: OperationOutcome,
         job: &'static str,
         discard: Option<(String, DiscardCaptureOutcome)>,
+        ends: bool,
         cx: &mut Context<Self>,
     ) {
         self.load_recoverable(cx);
         self.reload(cx);
         match outcome {
             OperationOutcome::Completed => {
-                self.operations.close_all();
+                self.close_finished(ends, cx);
                 match discard {
                     Some((summary, capture)) => {
                         self.announce_discard(summary, &capture, self.path.clone(), cx)
@@ -628,7 +691,7 @@ impl RepositoryView {
                 }
             }
             OperationOutcome::HeadKept(detail) => {
-                self.operations.close_all();
+                self.close_finished(ends, cx);
                 let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
                 self.messages.update(cx, |messages, cx| {
                     messages.push_severity(severity, summary, Some(detail), None, cx)
@@ -761,7 +824,7 @@ impl RepositoryView {
                         view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                     }
                     None => {
-                        view.operations.close_all();
+                        view.close_finished(false, cx);
                         view.operations.undo = undo_offer(&outcome);
                         view.warn_leftover(outcome.leftover(), cx);
                         view.announce(copy::INTEGRATION_APPLIED, cx);
@@ -774,7 +837,28 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+    pub(super) fn replace_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+        if self.guard_conflicts_choices(cx) {
+            self.open_conflicts(scope, cx);
+        }
+    }
+
+    fn close_finished(&mut self, ends_conflicts: bool, cx: &mut Context<Self>) {
+        self.operations.close_finished(ends_conflicts);
+        if !ends_conflicts {
+            self.reread_conflicts(cx);
+        }
+    }
+
+    fn reread_conflicts(&mut self, cx: &mut Context<Self>) {
+        let open = self.operations.conflicts.as_ref().map(ConflictsModel::scope).cloned();
+        if let Some(scope) = open {
+            self.open_conflicts(scope, cx);
+        }
+    }
+
+    fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+        let epoch = self.operations.begin_conflicts_load();
         let loading = match &scope {
             ConflictScope::Repository => self.runtime.merge_conflicts(self.path.clone()),
             ConflictScope::Worktree(path) => self.runtime.merge_conflicts(path.clone()),
@@ -786,8 +870,9 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(conflicts) => {
-                    view.operations.dialog = None;
-                    view.operations.conflicts = Some(ConflictsModel::new(scope, &conflicts));
+                    if !view.operations.finish_conflicts_load(epoch, scope, &conflicts) {
+                        return;
+                    }
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);
                 }
@@ -984,7 +1069,7 @@ impl RepositoryView {
     }
 
     pub(super) fn operation_panels(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let RepositoryState::Ready(_) = &self.state else {
+        let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
         };
         let handler = self.operation_handler(cx);
@@ -993,12 +1078,24 @@ impl RepositoryView {
             panels.push(integration_dialog(dialog, &handler));
         }
         if let Some(conflicts) = &self.operations.conflicts {
-            panels.push(conflicts_panel(
+            let panel = conflicts_panel(
                 conflicts,
                 &handler,
                 self.conflict_result_field(cx),
                 &self.conflict_scrolls,
-            ));
+                conflicts.sides_swapped(data.operation()),
+            )
+            .track_focus(&self.conflicts_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.conflicts_focus, cx)
+                }),
+            )
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, _, cx| this.conflict_panel_key(event, cx)),
+            );
+            panels.push(panel);
         }
         if let Some(draft) = &self.operations.rebase {
             let dirty = draft.dirty();
@@ -1057,5 +1154,30 @@ impl RepositoryView {
 
     fn operation_handler(&self, cx: &mut Context<Self>) -> ActionHandler<OperationAction> {
         Self::bind(&cx.entity(), Self::operation_action)
+    }
+
+    fn conflict_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let modifiers = &event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let Some(conflicts) = self.operations.conflicts.as_mut() else {
+            return;
+        };
+        let handled = match (modifiers.secondary(cx), modifiers.shift, key) {
+            (true, false, KEY_Z) => conflicts.undo(),
+            (true, true, KEY_Z) => conflicts.redo(),
+            (true, false, KEY_RIGHT) => conflicts.next_open(),
+            _ => false,
+        };
+        if handled {
+            self.reveal_conflict_hunk();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn conflicts_leave_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.operations.conflicts_leave_confirm {
+            return None;
+        }
+        Some(conflicts_leave_modal(&self.conflicts_leave.focus, &self.operation_handler(cx)))
     }
 }

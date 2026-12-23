@@ -265,7 +265,12 @@ fn branch_integration_merge_conflict_can_be_resolved_and_continued() {
         gv_in(&fixture.path, ["branch", "integrate", "conflicts", "--session-json", &session]);
     assert_eq!(human_conflicts.status.code(), Some(0));
     assert!(String::from_utf8(human_conflicts.stdout).expect("human conflicts").contains(FILE));
-    let resolution = json!([{"path": FILE, "choice": {"kind": "theirs"}}]).to_string();
+    let resolution = json!([{
+        "path": FILE,
+        "choice": {"kind": "theirs"},
+        "workdirOid": conflicts["result"][0]["workdirOid"]
+    }])
+    .to_string();
     let (resolved_exit, resolved) = json_in(
         &fixture.path,
         [
@@ -319,7 +324,12 @@ fn branch_integration_rebase_pause_can_be_resolved_and_continued() {
     let (conflicts_exit, conflicts) = session_command(&fixture, "conflicts", &session);
     assert_eq!(conflicts_exit, 0, "{conflicts}");
     assert_eq!(conflicts["result"].as_array().expect("conflicts").len(), 1);
-    let resolution = json!([{"path": FILE, "choice": {"kind": "theirs"}}]).to_string();
+    let resolution = json!([{
+        "path": FILE,
+        "choice": {"kind": "theirs"},
+        "workdirOid": conflicts["result"][0]["workdirOid"]
+    }])
+    .to_string();
     let (resolved_exit, resolved) = json_in(
         &fixture.path,
         [

@@ -88,7 +88,9 @@ impl RepositoryView {
         tab: RepositorySettingsTab,
         cx: &mut Context<Self>,
     ) {
-        self.close_panels();
+        if !self.close_panels(cx) {
+            return;
+        }
         self.settings.open(tab);
         match tab {
             RepositorySettingsTab::General => {

@@ -277,8 +277,8 @@ pub use composer::{
     ComposerRefusal, commit_prefix, message_notices,
 };
 pub use conflicts::{
-    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
-    PaneText, ResultEditor,
+    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkPick,
+    HunkState, LineSelection, PaneLine, PaneText, ResultEditor,
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
@@ -497,7 +497,7 @@ pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
     OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
-    finish_plan, integration_commits_line, integration_label, integration_leftover,
+    ends_conflicts, finish_plan, integration_commits_line, integration_label, integration_leftover,
     integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
     submit_plan, undo_offer,
 };

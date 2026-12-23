@@ -7,7 +7,6 @@ use shared_types::{
 };
 
 use crate::{
-    commit_graph::commit_node,
     conflicts::conflict_paths,
     diff::tree_diff,
     git_environment::{
@@ -232,7 +231,7 @@ pub fn revert_commit_consequence(
             commit_oid: target.id().to_string(),
             mainline_parent_index,
         },
-        discarded_commits: vec![commit_node(&repo, target.id())?],
+        discarded_commits: Vec::new(),
         deleted_refs: Vec::new(),
         discarded_paths: Vec::new(),
         changed_paths,

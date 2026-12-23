@@ -67,7 +67,7 @@ pub const INTEGRATION_UNDO_FAILED: &str = "Could not undo the integration";
 pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
 pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
 pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
-pub const INTEGRATION_CONFLICTED: &str = "Integration stopped on conflicts";
+pub const INTEGRATION_CONFLICTED: &str = "Stopped on conflicts";
 pub const INTEGRATION_APPLIED: &str = "Branches integrated";
 
 pub const INTEGRATION_TITLE: &str = "Integrate branches";

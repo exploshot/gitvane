@@ -30,7 +30,7 @@ impl RepositoryView {
         }
     }
 
-    fn settle_hover(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn settle_hover(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         self.graph_hover_epoch += 1;
         let epoch = self.graph_hover_epoch;
         self.graph_hover_target = target.clone();

@@ -512,6 +512,18 @@ impl RepositoryView {
         });
     }
 
+    fn warn_conflicted(&self, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::INTEGRATION_CONFLICTED,
+                None,
+                None,
+                cx,
+            )
+        });
+    }
+
     fn warn_leftover(&self, leftover: Option<&IntegrationLeftover>, cx: &mut Context<Self>) {
         let Some(leftover) = leftover else {
             return;
@@ -622,7 +634,7 @@ impl RepositoryView {
                     (None, Some(conflicts)) => conflicts.scope().clone(),
                     (None, None) => ConflictScope::Repository,
                 };
-                self.announce(copy::INTEGRATION_CONFLICTED, cx);
+                self.warn_conflicted(cx);
                 self.open_conflicts(scope, cx);
             }
         }
@@ -737,7 +749,7 @@ impl RepositoryView {
             match outcome {
                 Ok(outcome) => match session_from_outcome(&outcome, &request) {
                     Some(session) => {
-                        view.announce(copy::INTEGRATION_CONFLICTED, cx);
+                        view.warn_conflicted(cx);
                         view.load_recoverable(cx);
                         view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                     }
@@ -769,6 +781,8 @@ impl RepositoryView {
                 Ok(conflicts) => {
                     view.operations.dialog = None;
                     view.operations.conflicts = Some(ConflictsModel::new(scope, &conflicts));
+                    view.dismiss_commit_card(cx);
+                    view.settle_hover(None, cx);
                 }
                 Err(error) => view.report_operation_error(copy::CONFLICTS_LOAD_FAILED, &error, cx),
             }

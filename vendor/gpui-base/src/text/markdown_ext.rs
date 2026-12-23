@@ -286,12 +286,7 @@ impl MarkdownExtensions {
         self
     }
 
-    /// Keep a single newline inside a paragraph as a rendered line break.
-    ///
-    /// Off by default: a CommonMark soft break collapses to a space so a
-    /// paragraph reflows to the available width. Set this for text whose
-    /// author already chose its line breaks (a provider comment or issue
-    /// body), not for hard-wrapped Markdown files such as a README.
+    // see NGG-4283
     pub fn preserve_hard_wraps(mut self) -> Self {
         self.preserve_hard_wraps = true;
         self.bump_revision();

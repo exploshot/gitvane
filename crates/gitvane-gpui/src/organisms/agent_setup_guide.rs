@@ -41,7 +41,7 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
 
 fn readiness_row(model: &AgentSetupModel) -> Div {
     let missing = model.missing_lines();
-    let body = if model.gaps.failed() && !model.gaps.loading() {
+    let body = if model.gaps.ready().is_none() && !model.gaps.loading() {
         v_flex().child(meta_text(copy::AGENT_SETUP_NOT_CHECKED))
     } else if model.gaps.ready().is_none() {
         v_flex().child(meta_text(copy::AGENT_SETUP_CHECKING))

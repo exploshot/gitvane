@@ -84,7 +84,7 @@ impl AgentSetupModel {
         match self.gaps.ready() {
             Some(gaps) if gaps.iter().any(|gap| needed.contains(gap)) => SetupStepState::Missing,
             Some(_) => SetupStepState::Done,
-            None if self.gaps.failed() && !self.gaps.loading() => SetupStepState::Unknown,
+            None if !self.gaps.loading() => SetupStepState::Unknown,
             None => SetupStepState::Checking,
         }
     }

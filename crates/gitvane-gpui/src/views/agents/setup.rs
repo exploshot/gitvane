@@ -22,6 +22,9 @@ impl AgentsView {
     }
 
     pub(super) fn repository_choice_changed(&mut self, cx: &mut Context<Self>) {
+        if self.setup.visible(self.has_no_runs()) {
+            self.setup.request();
+        }
         self.setup.gaps.reset();
         self.refresh_setup(cx);
     }
@@ -30,6 +33,10 @@ impl AgentsView {
         if self.setup.needs_check() {
             self.load_setup(cx);
         }
+    }
+
+    fn has_no_runs(&self) -> bool {
+        self.runs.loaded() && self.runs.runs().is_empty()
     }
 
     fn setup_key(&self) -> SetupKey {
@@ -76,11 +83,10 @@ impl AgentsView {
     }
 
     pub(super) fn setup_surface(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let no_runs = self.runs.loaded() && self.runs.runs().is_empty();
         let entity = cx.entity();
         let on_action: ActionHandler<AgentSetupAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.setup_action(action, cx)));
-        self.setup.visible(no_runs).then(|| {
+        self.setup.visible(self.has_no_runs()).then(|| {
             agent_setup_guide(
                 &self.setup,
                 self.runs.repository_choice_load(),

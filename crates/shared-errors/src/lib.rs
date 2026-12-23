@@ -192,6 +192,14 @@ fn hook_output_display(stderr: &str) -> String {
     if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
 }
 
+fn schema_update_guidance(found: &u32, expected: &u32) -> &'static str {
+    if found > expected {
+        "; a newer GitVane or gv version wrote this data; update GitVane or gv before trying again"
+    } else {
+        ""
+    }
+}
+
 const REJECTION_SEPARATOR: &str = "; ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -845,7 +853,10 @@ pub enum Error {
     #[error("{detail}")]
     RecordNotFound { table: &'static str, detail: String },
 
-    #[error("on-disk schema mismatch: found version {version_found}, expected {version_expected}")]
+    #[error(
+        "on-disk schema mismatch: found version {version_found}, expected {version_expected}{}",
+        schema_update_guidance(version_found, version_expected)
+    )]
     Migration { version_found: u32, version_expected: u32 },
 
     #[error(

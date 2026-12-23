@@ -798,6 +798,9 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }
         LeaseError::StateUnavailable => Error::RepositoryLeaseStateUnavailable,
+        LeaseError::Storage { detail } => {
+            Error::Store { operation: "lease", table: "lease_ledger".to_owned(), detail }
+        }
         LeaseError::RepositoryLeaseClosed { lease_id, fence } => {
             Error::RepositoryLeaseClosed { lease_id, fence }
         }

@@ -74,7 +74,7 @@ pub fn discard_row_size(bytes: u64) -> String {
 
 pub fn discard_row_files(paths: &[String]) -> String {
     match paths.split_first() {
-        Some((first, rest)) if rest.is_empty() => first.clone(),
+        Some((first, [])) => first.clone(),
         Some((first, rest)) => format!("{first} + {} more", rest.len()),
         None => DISCARDS_NO_PATHS.to_owned(),
     }

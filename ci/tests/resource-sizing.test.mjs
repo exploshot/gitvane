@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { sizeGate, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
 test('one and four broker slots divide gate and release budgets and reject invalid capacity', () => {
@@ -19,6 +20,19 @@ test('one and four broker slots divide gate and release budgets and reject inval
   for (const lease_slots of [0, -1, 1.5, Number.NaN, Infinity, null]) {
     assert.throws(() => sizeGate({ ...capacity, lease_slots }))
     assert.throws(() => sizeReleaseBuild({ ...capacity, lease_slots }))
+  }
+})
+
+test('every group of the pull request checks fits a hosted runner', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/pr-checks.yml', import.meta.url), 'utf8')
+  const matrix = workflow.match(/^ +lanes:\n((?: +- \S+\n)+)/m)
+  assert.ok(matrix)
+  const groups = matrix[1].trim().split('\n').map(line => line.trim().slice(2))
+  assert.ok(groups.length >= 3)
+  for (const group of groups) {
+    const lanes = selectLanes(VERIFY_LANE_NAMES, group)
+    assert.ok(lanes.length > 0)
+    assert.ok(sizeGate({ lease_slots: 1, cpu_count: 4, memory_bytes: 15 * GIB }, 0, 0, lanes, CARGO_LANE_NAMES).cargoJobs >= 1, group)
   }
 })
 

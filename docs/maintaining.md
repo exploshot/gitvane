@@ -58,6 +58,8 @@ install -o root -g root -m 755 tools/ci/runner_job_guard.sh /opt/runner-job-guar
 ```
 
 Set `ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/runner-job-guard.sh` in the environment of the runner. Name the script itself, not a wrapper: it kills the process that started it.
+
+A refused job shows no reason on GitHub: no log and no message. The sign is a failure after a few seconds with no step run. Each refused job uses up a runner for about 40 seconds.
 Use the runner label configured in `.github/workflows/verify.yml` in the trial below.
 
 Try it on the real runner before the repository is public, and again after every update of the runner image:

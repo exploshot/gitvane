@@ -779,16 +779,23 @@ fn parse_paragraph(
             // line ending. The renderer treats a newline in a text run as a
             // line break, so a paragraph hard-wrapped in the source would
             // render one visual line per source line instead of reflowing to
-            // the available width. Collapse soft breaks to spaces; *hard*
-            // breaks never reach here, they arrive as their own Node::Break.
+            // the available width. Collapse soft breaks to spaces unless the
+            // extensions keep them (NGG-4283); *hard* breaks never reach here,
+            // they arrive as their own Node::Break.
             //
             // mdast hands the line ending over exactly as the source wrote it,
             // so a CRLF document still carries its carriage return here. Take
             // the CR with the newline: dropping only the newline would strand
             // the CR in the middle of the reflowed line.
-            let line_break =
-                if cx.markdown_extensions.preserves_hard_wraps() { "\n" } else { " " };
-            text = val.value.replace("\r\n", "\n").replace(['\n', '\r'], line_break);
+            let line_break = if cx.markdown_extensions.preserves_hard_wraps() {
+                "\n"
+            } else {
+                " "
+            };
+            text = val
+                .value
+                .replace("\r\n", "\n")
+                .replace(['\n', '\r'], line_break);
             paragraph.push(mapped_inline(source, text.clone(), node, cx))
         }
         Node::Emphasis(val) => {

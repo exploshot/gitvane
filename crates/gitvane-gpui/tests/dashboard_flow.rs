@@ -15,7 +15,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_SELECTOR,
-    MESSAGE_TOAST_SELECTOR, TAB_UNAVAILABLE_BODY_ID, message_entry_selector,
+    MESSAGE_TOAST_SELECTOR, RAIL_DASHBOARD_ID, TAB_UNAVAILABLE_BODY_ID, message_entry_selector,
     repository_action_selector, tab_close_id, tab_local_selector, tab_remote_host_selector,
     tab_repository_id, tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
 };
@@ -28,7 +28,7 @@ use gitvane_gpui::runtime::{
     DashboardRuntime, OpenFuture, RepositoryActions, RepositoryRuntime, RuntimeFuture,
 };
 use gitvane_gpui::theme;
-use gitvane_gpui::views::{AppShell, ConsentDialog, ConsentOutcome, DashboardView};
+use gitvane_gpui::views::{AppShell, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
     VisualTestContext, Window, div,
@@ -517,6 +517,60 @@ fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_messa
 }
 
 #[test]
+fn dragging_the_first_repository_tab_uses_repository_indexes() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    enable_session_restore(&store);
+    seed_session(&store, vec![session_tab(PRESENT), session_tab(THIRD_PATH)], PRESENT);
+    let mut cx = TestAppContext::single();
+    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    mounted.settle_launch_jobs();
+    assert_eq!(mounted.tab_count(), 2);
+    let first = mounted.bounds(tab_repository_id(0).to_string()).expect("first tab");
+    let second = mounted.bounds(tab_repository_id(1).to_string()).expect("second tab");
+    let mut target = second.center();
+    target.x = second.right();
+    mounted.cx.simulate_mouse_down(
+        first.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    mounted.cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    mounted.redraw();
+    mounted.cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    mounted.redraw();
+    let reordered = saved_session(&store);
+    let ids: Vec<_> = reordered.tabs.iter().map(|tab| tab.id.as_str()).collect();
+    assert_eq!(ids, [THIRD_PATH, PRESENT]);
+    assert_eq!(reordered.active_tab_id.as_deref(), Some(PRESENT));
+}
+
+#[test]
+fn a_session_left_on_the_dashboard_reopens_there_with_its_tabs() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    enable_session_restore(&store);
+    seed_session(&store, vec![session_tab(PRESENT), session_tab(THIRD_PATH)], THIRD_PATH);
+    let mut first = TestAppContext::single();
+    let mut mounted = restored(&mut first, &fixture, Arc::clone(&store), data.path());
+    mounted.settle_launch_jobs();
+    mounted.click(RAIL_DASHBOARD_ID.to_owned());
+    mounted.redraw();
+    assert_eq!(saved_session(&store).active_tab_id, None);
+    drop(mounted);
+    let mut second = TestAppContext::single();
+    let mut mounted = restored(&mut second, &fixture, Arc::clone(&store), data.path());
+    mounted.settle_launch_jobs();
+    assert_eq!(mounted.tab_count(), 2);
+    assert!(mounted.bounds(TAB_UNAVAILABLE_BODY_ID.to_owned()).is_none());
+    mounted.click(tab_repository_id(1).to_string());
+    mounted.redraw();
+    assert_eq!(saved_session(&store).active_tab_id.as_deref(), Some(THIRD_PATH));
+}
+
+#[test]
 fn a_session_is_not_restored_while_restore_on_launch_is_off() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
@@ -564,12 +618,21 @@ fn a_granted_repository_reopens_its_view_after_a_restart() {
     let kept: Vec<_> =
         saved_session(&store).tabs.into_iter().map(|tab| tab.repository_path).collect();
     assert_eq!(kept, vec![Some(path.to_owned())]);
+    let dashboard = mounted.dashboard.clone();
+    for _ in 0..2 {
+        mounted.click(RAIL_DASHBOARD_ID.to_owned());
+        mounted.redraw();
+        assert_eq!(saved_session(&store).active_tab_id, None);
+        dashboard
+            .update(&mut *mounted.cx, |_, cx| cx.emit(DashboardEvent::Opened(canonical.clone())));
+        mounted.redraw();
+        assert!(saved_session(&store).active_tab_id.is_some());
+    }
 }
 
 fn assert_remote_health_is_mounted(health: RemoteHealth, color: u32) {
     let mut cx = TestAppContext::single();
-    let window =
-        mount_tab(&mut cx, Some(TabStatus::Remote { host: REMOTE_HOST.to_owned(), health }));
+    let window = mount_tab(&mut cx, TabStatus::Remote { host: REMOTE_HOST.to_owned(), health });
     assert_eq!(pills_present(window), [false, true, true]);
     let dot =
         support::bounds(window, gitvane_gpui::element_ids::tab_remote_health_selector(0)).unwrap();
@@ -611,10 +674,10 @@ const REMOTE_HOST: &str = "build-host";
 const TAB_LABEL: &str = "project";
 
 struct TabHost {
-    status: Option<TabStatus>,
+    status: TabStatus,
 }
 
-fn mount_tab(cx: &mut TestAppContext, status: Option<TabStatus>) -> &mut VisualTestContext {
+fn mount_tab(cx: &mut TestAppContext, status: TabStatus) -> &mut VisualTestContext {
     let (_, window) = cx.add_window_view(move |_, _| TabHost { status });
     support::redraw(window);
     window
@@ -633,11 +696,7 @@ impl Render for TabHost {
                 icon: gitvane_gpui::atoms::IconName::Folder,
                 label: TAB_LABEL.into(),
                 current: true,
-                repository: self.status.clone().map(|status| TabRepository {
-                    index: 0,
-                    status,
-                    agents: 0,
-                }),
+                repository: TabRepository { index: 0, status: self.status.clone(), agents: 0 },
                 offset_px: 0.0,
                 width_px: f32::MAX,
             },

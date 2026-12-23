@@ -1,19 +1,19 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, div, px, rgb};
+use gpui::{Div, Role, div, px, rgb};
 use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
     ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, press, pressable,
-    provider_icon, rail_item,
+    provider_icon, rail_item, tab_reachable,
 };
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_FEEDBACK_ID,
     RAIL_PULL_REQUESTS_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID, account_line_selector,
 };
-use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
+use crate::model::{ChromeAction, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -71,14 +71,17 @@ fn account_menu(
 
 pub fn icon_rail(
     active: ShellPage,
-    entries: &[ShellEntry],
+    repository_open: bool,
     account_menu_open: bool,
     accounts: &[(ProviderKind, String)],
     on_select: &ActionHandler<ShellPage>,
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
     let item = |page: ShellPage, id: &'static str, name: IconName, selected: bool| {
-        rail_item(id, name, selected).cursor_pointer().on_click(action_click(on_select, page))
+        rail_item(id, name, selected)
+            .debug_selector(|| id.to_owned())
+            .cursor_pointer()
+            .on_click(action_click(on_select, page))
     };
     let rail = v_flex()
         .items_center()
@@ -89,21 +92,23 @@ pub fn icon_rail(
         .border_r_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
-    let selected =
-        |kind: ShellEntryKind| entries.iter().any(|entry| entry.kind == kind && entry.selected);
-    let repository_open = entries.iter().any(|entry| entry.kind == ShellEntryKind::Repository);
-    rail.child(item(
-        ShellPage::Dashboard,
-        RAIL_DASHBOARD_ID,
-        IconName::House,
-        selected(ShellEntryKind::Dashboard),
-    ))
+    rail.child(
+        tab_reachable(item(
+            ShellPage::Dashboard,
+            RAIL_DASHBOARD_ID,
+            IconName::House,
+            active == ShellPage::Dashboard || (active == ShellPage::Workspace && !repository_open),
+        ))
+        .role(Role::Button)
+        .aria_label(copy::TAB_DASHBOARD)
+        .hint(copy::TAB_DASHBOARD),
+    )
     .when(repository_open, |rail| {
         rail.child(item(
             ShellPage::Workspace,
             RAIL_REPOSITORY_ID,
             IconName::Folder,
-            selected(ShellEntryKind::Repository),
+            active == ShellPage::Workspace,
         ))
     })
     .child(

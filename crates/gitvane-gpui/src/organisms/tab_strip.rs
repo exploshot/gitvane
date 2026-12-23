@@ -15,11 +15,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SCROLL_FRAME_SUFFIX, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID,
-    SOURCE_MENU_FORGE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID,
-    TAB_MENU_ID, TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id,
-    tab_menu_selected_selector, tab_repository_id,
+    SOURCE_MENU_FORGE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_MENU_ID,
+    TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
+    tab_repository_id,
 };
-use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
+use crate::model::{ChromeAction, TabStatus, WindowControlAction};
 use crate::molecules::{
     DropdownAlign, OverflowItem, OverflowMenu, TabRepository, WindowControlHandler, WorkspaceTab,
     dropdown_host, icon_menu_row, overflow_menu, perform_window_control, split_button,
@@ -76,9 +76,9 @@ impl TabScroll {
     }
 }
 
-pub struct TabStrip<'a> {
+pub struct TabStrip {
     pub scroll: Rc<TabScroll>,
-    pub entries: &'a [ShellEntry],
+    pub active_tab: Option<usize>,
     pub repositories: Vec<RepositoryTab>,
     pub maximized: bool,
     pub decorations: Decorations,
@@ -106,44 +106,30 @@ fn tab_width_px(scroll: &TabScroll, count: usize) -> f32 {
 }
 
 fn tabs(props: &TabStrip) -> Vec<Tab> {
-    let width_px = tab_width_px(&props.scroll, props.entries.len());
+    let width_px = tab_width_px(&props.scroll, props.repositories.len());
     props
-        .entries
+        .repositories
         .iter()
-        .filter_map(|entry| match entry.tab {
-            None => Some(Tab {
-                props: WorkspaceTab {
-                    id: SharedString::from(TAB_DASHBOARD_ID),
-                    icon: IconName::House,
-                    label: SharedString::from(copy::TAB_DASHBOARD),
-                    current: entry.selected,
-                    repository: None,
-                    offset_px: 0.0,
-                    width_px,
+        .enumerate()
+        .map(|(index, repository)| Tab {
+            props: WorkspaceTab {
+                id: tab_repository_id(index),
+                icon: match repository.status {
+                    TabStatus::Review => IconName::GitPullRequest,
+                    _ => IconName::Folder,
                 },
-                action: ChromeAction::Select(entry.page),
-                close: ChromeAction::Select(entry.page),
-            }),
-            Some(index) => props.repositories.get(index).map(|repository| Tab {
-                props: WorkspaceTab {
-                    id: tab_repository_id(index),
-                    icon: match repository.status {
-                        TabStatus::Review => IconName::GitPullRequest,
-                        _ => IconName::Folder,
-                    },
-                    label: repository.label.clone(),
-                    current: entry.selected,
-                    repository: Some(TabRepository {
-                        index,
-                        status: repository.status.clone(),
-                        agents: repository.agents,
-                    }),
-                    offset_px: repository.offset_px,
-                    width_px,
+                label: repository.label.clone(),
+                current: props.active_tab == Some(index),
+                repository: TabRepository {
+                    index,
+                    status: repository.status.clone(),
+                    agents: repository.agents,
                 },
-                action: ChromeAction::SelectTab(index),
-                close: ChromeAction::CloseTab(index),
-            }),
+                offset_px: repository.offset_px,
+                width_px,
+            },
+            action: ChromeAction::SelectTab(index),
+            close: ChromeAction::CloseTab(index),
         })
         .collect()
 }
@@ -174,12 +160,14 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
 fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<Div> {
     let items = tabs
         .iter()
-        .filter_map(|tab| tab.props.repository.as_ref().map(|repository| (tab, repository.index)))
-        .map(|(tab, index)| OverflowItem {
-            id: tab_menu_repository_id(index),
-            label: tab.props.label.clone(),
-            selected: tab.props.current.then(|| tab_menu_selected_selector(index)),
-            on_click: Box::new(action_click(on_action, tab.action)),
+        .map(|tab| {
+            let index = tab.props.repository.index;
+            OverflowItem {
+                id: tab_menu_repository_id(index),
+                label: tab.props.label.clone(),
+                selected: tab.props.current.then(|| tab_menu_selected_selector(index)),
+                on_click: Box::new(action_click(on_action, tab.action)),
+            }
         })
         .collect();
     let dismiss = Rc::clone(on_action);
@@ -307,19 +295,16 @@ pub fn tab_strip(
         .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
+        .h(px(theme::CONTROL_H_LG_PX))
         .id(TAB_STRIP_SCROLL_ID)
         .children(tabs.into_iter().map(|tab| {
             let press = Rc::clone(on_press);
-            let slot = tab.props.repository.as_ref().map(|repository| repository.index);
+            let index = tab.props.repository.index;
             workspace_tab(
                 tab.props,
                 action_click(on_action, tab.action),
                 action_click(on_action, tab.close),
-                move |event, window, cx| {
-                    if let Some(index) = slot {
-                        press(index, event, window, cx)
-                    }
-                },
+                move |event, window, cx| press(index, event, window, cx),
             )
         }));
     layout::inline(px(theme::SPACE_10_PX))

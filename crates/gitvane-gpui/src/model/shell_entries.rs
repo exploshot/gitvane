@@ -1,46 +1,9 @@
 use std::path::Path;
 
-use super::settings::ShellPage;
 use crate::copy;
 use crate::remote::RemoteRuntime;
 use shared_errors::{Error, Result};
 use shared_types::endpoint::is_remote_endpoint;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShellEntryKind {
-    Dashboard,
-    Repository,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShellEntry {
-    pub kind: ShellEntryKind,
-    pub page: ShellPage,
-    pub tab: Option<usize>,
-    pub selected: bool,
-}
-
-pub fn shell_entries(
-    page: ShellPage,
-    tab_count: usize,
-    active_tab: Option<usize>,
-) -> Vec<ShellEntry> {
-    let dashboard =
-        page == ShellPage::Dashboard || (page == ShellPage::Workspace && tab_count == 0);
-    let mut entries = vec![ShellEntry {
-        kind: ShellEntryKind::Dashboard,
-        page: ShellPage::Dashboard,
-        tab: None,
-        selected: dashboard,
-    }];
-    entries.extend((0..tab_count).map(|index| ShellEntry {
-        kind: ShellEntryKind::Repository,
-        page: ShellPage::Workspace,
-        tab: Some(index),
-        selected: page == ShellPage::Workspace && active_tab == Some(index),
-    }));
-    entries
-}
 
 pub struct RepositoryDisplay {
     pub name: String,

@@ -30,7 +30,7 @@ pub struct WorkspaceTab {
     pub icon: IconName,
     pub label: SharedString,
     pub current: bool,
-    pub repository: Option<TabRepository>,
+    pub repository: TabRepository,
     pub offset_px: f32,
     pub width_px: f32,
 }
@@ -98,12 +98,12 @@ pub fn workspace_tab(
     let palette = theme::palette();
     let id = props.id;
     let selector = id.to_string();
-    let status = props.repository.as_ref().map(|repository| &repository.status);
+    let status = &props.repository.status;
     let max_width = match status {
-        Some(TabStatus::Remote { .. }) => theme::TAB_REMOTE_WIDTH_PX,
+        TabStatus::Remote { .. } => theme::TAB_REMOTE_WIDTH_PX,
         _ => theme::TAB_MAX_WIDTH_PX,
     };
-    let unavailable = matches!(status, Some(TabStatus::Unavailable));
+    let unavailable = matches!(status, TabStatus::Unavailable);
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
     let tab_hint = props.label.clone();
     let show_label = props.width_px >= theme::TAB_LABEL_COLLAPSE_WIDTH_PX;
@@ -131,6 +131,10 @@ pub fn workspace_tab(
     .when(unavailable, |member| member.opacity(theme::DISABLED_OPACITY))
     .debug_selector(move || selector.clone())
     .hint(tab_hint);
+    let repository = props.repository;
+    let close_id = tab_close_id(repository.index);
+    let close_selector = close_id.to_string();
+    let agents = (repository.agents > 0).then(|| agent_badge(&repository));
     div()
         .group(GROUP)
         .relative()
@@ -157,35 +161,30 @@ pub fn workspace_tab(
             tab.group_hover(GROUP, |hover| hover.bg(rgb(palette.wash_hover)))
         })
         .child(member)
-        .when_some(props.repository, |tab, repository| {
-            let close_id = tab_close_id(repository.index);
-            let close_selector = close_id.to_string();
-            let agents = (repository.agents > 0).then(|| agent_badge(&repository));
-            tab.when(show_pills, |tab| {
-                tab.children(agents).child(status_pills(repository.index, repository.status))
-            })
-            .child(
-                pressable(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(theme::CONTROL_H_SM_PX))
-                        .mr_1()
-                        .rounded(px(theme::RADIUS_MD_PX))
-                        .opacity(if props.current {
-                            theme::REVEAL_VISIBLE_OPACITY
-                        } else {
-                            theme::REVEAL_HIDDEN_OPACITY
-                        })
-                        .child(icon(IconName::X, color)),
-                    close_id,
-                    press(on_close),
-                )
-                .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
-                .hint(close_label)
-                .debug_selector(move || close_selector.clone()),
-            )
+        .when(show_pills, |tab| {
+            tab.children(agents).child(status_pills(repository.index, repository.status))
         })
+        .child(
+            pressable(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(theme::CONTROL_H_SM_PX))
+                    .mr_1()
+                    .rounded(px(theme::RADIUS_MD_PX))
+                    .opacity(if props.current {
+                        theme::REVEAL_VISIBLE_OPACITY
+                    } else {
+                        theme::REVEAL_HIDDEN_OPACITY
+                    })
+                    .child(icon(IconName::X, color)),
+                close_id,
+                press(on_close),
+            )
+            .group_hover(GROUP, |hover| hover.opacity(theme::REVEAL_VISIBLE_OPACITY))
+            .hint(close_label)
+            .debug_selector(move || close_selector.clone()),
+        )
 }

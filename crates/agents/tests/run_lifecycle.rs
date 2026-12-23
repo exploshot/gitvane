@@ -1,34 +1,31 @@
+#[path = "private/run_support.rs"]
+mod run_support;
+use run_support::{TestPermit, queued_record};
+#[path = "private/lost_runner.rs"]
+mod lost_runner;
+use lost_runner::LostRunner;
+#[path = "private/run_fence.rs"]
+mod run_fence;
+use run_fence::AllowRunStartFence;
+
 use agents::{
-    AgentRunFuture, AgentRunner, GuestLaunchProfile, GuestRunLaunch, LeaseError, LeaseId,
-    LeaseService, MAX_LIMIT_ATTEMPTS, PublicationPermit, ReconcileObservation,
-    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
-    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition, RunnerLiveness,
-    RunnerStopReport, SystemLeaseClock, WorkerProcessLimits, WorkerTiming, WorktreeAuthority,
+    GuestLaunchProfile, GuestRunLaunch, LeaseError, LeaseId, LeaseService, MAX_LIMIT_ATTEMPTS,
+    ReconcileObservation, RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeaseHolder, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunLifecycle,
+    RunTransition, SystemLeaseClock, WorkerProcessLimits, WorkerTiming, WorktreeAuthority,
     apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure,
-    RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunFailure, RunKind,
+    RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use store::{AgentRunRecord, open_app_sql_store};
-
-struct AllowRunStartFence;
-
-impl RunStartFence for AllowRunStartFence {
-    fn publish(
-        &self,
-        operation: &mut dyn FnMut() -> shared_errors::Result<()>,
-    ) -> shared_errors::Result<()> {
-        operation()
-    }
-}
 
 const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
@@ -103,46 +100,26 @@ fn worktree_id() -> WorktreeId {
 
 fn record(state: RunState, repository_id: &str, worktree_path: Option<&str>) -> AgentRunRecord {
     let worktree_id = worktree_path.map(|_| worktree_id());
-    AgentRunRecord {
-        run: AgentRun {
-            run_id: run_id(),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("valid group"),
-            repository_id: repository_id.to_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id,
-            worktree_path: worktree_path.map(str::to_owned),
-            kind: RunKind::LocalTask,
-            state,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: worktree_id.map(|_| IsolationClass::MicroVm),
-            attempt: RunAttempt::new(if state == RunState::Queued { 0 } else { 1 }),
-            revision: 0,
-            disposition: if worktree_id.is_some() {
-                WorktreeDisposition::Active
-            } else {
-                WorktreeDisposition::None
-            },
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: FIRST_TIME,
-            updated_at_ms: FIRST_TIME,
-        },
-        resume_session_id: if state == RunState::Idle {
-            Some(CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"))
-        } else {
-            None
-        },
-        source_worktree_path: None,
-        task_ref: TASK.to_owned(),
-        input: None,
-        worktree_admin_identity: worktree_id.map(|_| admin_identity()),
-        lease_id: if state == RunState::Queued { None } else { Some(LEASE_ID.to_owned()) },
-        lease_fence: if state == RunState::Queued { None } else { Some(FIRST_FENCE) },
-        owner_instance_id: if state == RunState::Queued { None } else { Some(OWNER.to_owned()) },
-        ended_at_ms: None,
+    let mut record = queued_record(run_id(), "group", repository_id, TASK, FIRST_TIME);
+    record.run.state = state;
+    record.run.worktree_id = worktree_id;
+    record.run.worktree_path = worktree_path.map(str::to_owned);
+    record.run.actual_isolation = worktree_id.map(|_| IsolationClass::MicroVm);
+    record.run.attempt = RunAttempt::new(if state == RunState::Queued { 0 } else { 1 });
+    record.run.disposition =
+        if worktree_id.is_some() { WorktreeDisposition::Active } else { WorktreeDisposition::None };
+    record.resume_session_id = if state == RunState::Idle {
+        Some(CliSessionId::new(CLI_SESSION.to_owned()).expect("session ID"))
+    } else {
+        None
+    };
+    record.worktree_admin_identity = worktree_id.map(|_| admin_identity());
+    if state != RunState::Queued {
+        record.lease_id = Some(LEASE_ID.to_owned());
+        record.lease_fence = Some(FIRST_FENCE);
+        record.owner_instance_id = Some(OWNER.to_owned());
     }
+    record
 }
 
 fn admin_identity() -> String {
@@ -260,39 +237,6 @@ fn transition_matrix_covers_every_state_and_event() {
     assert_eq!(legal + illegal, population);
 }
 
-struct TestPublication;
-
-impl PublicationPermit for TestPublication {
-    fn checkpoint(&self) -> Result<(), LeaseError> {
-        Ok(())
-    }
-
-    fn release(self) -> Result<(), LeaseError> {
-        Ok(())
-    }
-}
-
-struct TestPermit(RepositoryLeaseGrant, bool);
-
-impl RepositoryLeasePermit for TestPermit {
-    type Publication<'permit>
-        = TestPublication
-    where
-        Self: 'permit;
-
-    fn grant(&self) -> &RepositoryLeaseGrant {
-        &self.0
-    }
-
-    fn enter_publication(&self) -> Result<Self::Publication<'_>, LeaseError> {
-        if self.1 { Ok(TestPublication) } else { Err(LeaseError::Fenced) }
-    }
-
-    fn release(self) -> Result<(), LeaseError> {
-        Ok(())
-    }
-}
-
 fn permit(repository_id: &Path, worktree_path: &Path, fence: u64) -> TestPermit {
     let holder = RepositoryLeaseHolder::new(
         LeaseId::from_hex(LEASE_ID).expect("lease ID"),
@@ -307,45 +251,11 @@ fn permit(repository_id: &Path, worktree_path: &Path, fence: u64) -> TestPermit 
         RepositoryLeaseStatus::Active,
     )
     .expect("control record");
-    TestPermit(
-        RepositoryLeaseGrant::new(repository_id.to_path_buf(), control).expect("grant"),
-        true,
-    )
+    TestPermit(RepositoryLeaseGrant::new(repository_id.to_path_buf(), control).expect("grant"))
 }
 
 fn lifecycle(store: Arc<store::SqlStore>) -> RunLifecycle {
-    RunLifecycle::new(store, Arc::new(FencedRunner))
-}
-
-struct FencedRunner;
-
-impl AgentRunner for FencedRunner {
-    git_fixtures::recover_nothing!();
-    fn isolation(&self) -> IsolationClass {
-        IsolationClass::MicroVm
-    }
-
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        Box::pin(async move {
-            Err(Error::AgentRun {
-                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
-            })
-        })
-    }
-
-    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
-        let run_id = handle.run_id();
-        Box::pin(async move {
-            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
-        })
-    }
-
-    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
-        let run_id = handle.run_id();
-        Box::pin(async move {
-            Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() } })
-        })
-    }
+    RunLifecycle::new(store, Arc::new(LostRunner))
 }
 
 struct TestWorktreeAuthority {
@@ -400,7 +310,7 @@ async fn filtered_worktree_refuses_microvm_before_launch() {
         store.insert_agent_run(initial).await.expect("insert run");
         let lease_path = common.join(git_engine::AGENT_WORKTREE_DIRECTORY).join(run_id().to_hex());
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
-        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FencedRunner));
+        let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(LostRunner));
         let prepared = lifecycle
             .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY)
             .await

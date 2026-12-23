@@ -51,7 +51,7 @@ async fn collect(
         })
         .await
         .expect("exit event");
-    let (backend, _, _, _) = contained_backend(true, events, clean_contained_report(), None, false);
+    let backend = contained_backend(events, false);
     let (worker, mut output) = start_owned_contained_worker(
         service,
         worktree,

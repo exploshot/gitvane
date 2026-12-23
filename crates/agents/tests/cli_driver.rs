@@ -175,6 +175,28 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
     )?))
 }
 
+fn limit_fixture(
+    wait_for_cooling: bool,
+) -> Result<(Arc<AccountPool>, PoolPackage, AccountLeaseGuard, StatedLimitDriver)> {
+    let pool = pool_fixture()?;
+    let package = PoolPackage::new(
+        AgentRunId::generate()?,
+        POOL_MODEL_FAMILY.to_owned(),
+        None,
+        wait_for_cooling,
+    )?
+    .enable_fallback_on_limit();
+    let PoolAdmission::Leased(first) = pool.acquire(&package)? else {
+        panic!("initial account unavailable");
+    };
+    let lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
+    let driver = StatedLimitDriver {
+        inner: ClaudeCodeDriver::new(model(CLAUDE_MODEL)?),
+        resume_attempts: Arc::new(AtomicUsize::new(NO_RESUME_ATTEMPTS)),
+    };
+    Ok((pool, package, lease, driver))
+}
+
 fn guest_frame(payload: &[u8]) -> Vec<u8> {
     let mut bytes = u32::try_from(payload.len()).expect("frame length").to_be_bytes().to_vec();
     bytes.extend_from_slice(payload);
@@ -352,22 +374,14 @@ fn antigravity_built_in_tool_ends_the_run_and_a_denied_one_does_not() -> Result<
     }
     assert!(driver.parse_record(step("run_command", denied).as_bytes())?.0.is_empty());
     for refused in [step("run_command", serde_json::Value::Null), step("call_mcp_tool", foreign)] {
-        assert!(matches!(
-            driver.parse_record(refused.as_bytes()),
-            Err(Error::AgentTooling {
-                reason: AgentToolingRejection::StreamRejected {
-                    cause: AgentStreamRejection::BuiltInTool
-                }
-            })
-        ));
+        assert_eq!(
+            stream_cause(driver.parse_record(refused.as_bytes())).0,
+            AgentStreamRejection::BuiltInTool
+        );
     }
     assert!(matches!(
-        driver.parse_record(br#"{"event":"error"}"#),
-        Err(Error::AgentTooling {
-            reason: AgentToolingRejection::StreamRejected {
-                cause: AgentStreamRejection::UnknownEvent { .. }
-            }
-        })
+        stream_cause(driver.parse_record(br#"{"event":"error"}"#)).0,
+        AgentStreamRejection::UnknownEvent { .. }
     ));
     Ok(())
 }
@@ -378,14 +392,10 @@ fn malformed_fixture_is_refused() -> Result<()> {
     let lines: Vec<_> = MALFORMED_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
     for line in lines {
-        assert!(matches!(
-            driver.parse_event(line.as_bytes()),
-            Err(Error::AgentTooling {
-                reason: AgentToolingRejection::StreamRejected {
-                    cause: AgentStreamRejection::RecordNotJson
-                }
-            })
-        ));
+        assert_eq!(
+            stream_cause(driver.parse_event(line.as_bytes())).0,
+            AgentStreamRejection::RecordNotJson
+        );
     }
     Ok(())
 }
@@ -399,14 +409,10 @@ fn missing_terminal_fixture_is_refused() -> Result<()> {
     for line in lines {
         stream.push_line(line.as_bytes())?;
     }
-    assert!(matches!(
-        stream.finish(),
-        Err(Error::AgentTooling {
-            reason: AgentToolingRejection::StreamRejected {
-                cause: AgentStreamRejection::Ending { ending: AgentStreamEnding::WithoutTerminal }
-            }
-        })
-    ));
+    assert_eq!(
+        stream_cause(stream.finish()).0,
+        AgentStreamRejection::Ending { ending: AgentStreamEnding::WithoutTerminal }
+    );
     Ok(())
 }
 
@@ -464,14 +470,10 @@ fn failed_terminal_cannot_finish_as_success() -> Result<()> {
         terminal = stream.push_line(line.as_bytes())?;
     }
     assert_eq!(terminal, vec![AgentStreamEvent::Completed { success: false }]);
-    assert!(matches!(
-        stream.finish(),
-        Err(Error::AgentTooling {
-            reason: AgentToolingRejection::StreamRejected {
-                cause: AgentStreamRejection::Ending { ending: AgentStreamEnding::Unsuccessful }
-            }
-        })
-    ));
+    assert_eq!(
+        stream_cause(stream.finish()).0,
+        AgentStreamRejection::Ending { ending: AgentStreamEnding::Unsuccessful }
+    );
     Ok(())
 }
 
@@ -482,44 +484,24 @@ fn two_terminal_events_in_one_record_cannot_replace_failure_with_success() -> Re
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
     stream.push_line(lines[0].as_bytes())?;
-    assert!(matches!(
-        stream.push_line(DOUBLE_TERMINAL_RECORD),
-        Err(Error::AgentTooling {
-            reason: AgentToolingRejection::StreamRejected {
-                cause: AgentStreamRejection::Transition {
-                    record: AgentStreamRecord::TurnCompleted,
-                    transition: AgentStreamTransition::AfterTerminal
-                }
-            }
-        })
-    ));
-    assert!(matches!(
-        stream.finish(),
-        Err(Error::AgentTooling {
-            reason: AgentToolingRejection::StreamRejected {
-                cause: AgentStreamRejection::Ending { ending: AgentStreamEnding::AfterRejection }
-            }
-        })
-    ));
+    assert_eq!(
+        stream_cause(stream.push_line(DOUBLE_TERMINAL_RECORD)).0,
+        AgentStreamRejection::Transition {
+            record: AgentStreamRecord::TurnCompleted,
+            transition: AgentStreamTransition::AfterTerminal
+        }
+    );
+    assert_eq!(
+        stream_cause(stream.finish()).0,
+        AgentStreamRejection::Ending { ending: AgentStreamEnding::AfterRejection }
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
-    let pool = pool_fixture()?;
-    let package =
-        PoolPackage::new(AgentRunId::generate()?, POOL_MODEL_FAMILY.to_owned(), None, false)?
-            .enable_fallback_on_limit();
-    let PoolAdmission::Leased(first) = pool.acquire(&package)? else {
-        panic!("initial account unavailable");
-    };
-    let first_account = first.account_id.clone();
-    let mut lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
-    let resume_attempts = Arc::new(AtomicUsize::new(NO_RESUME_ATTEMPTS));
-    let driver = StatedLimitDriver {
-        inner: ClaudeCodeDriver::new(model(CLAUDE_MODEL)?),
-        resume_attempts: Arc::clone(&resume_attempts),
-    };
+    let (pool, package, mut lease, driver) = limit_fixture(false)?;
+    let first_account = lease.lease()?.account_id.clone();
     let mut protocol = GuestTaskProtocol::new();
     let mut stream = AgentCliStream::new(&driver, None);
     let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
@@ -544,7 +526,7 @@ async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
             .cooling,
         Some(agents::CoolingUntil::Stated(PositiveTimestamp::new(STATED_RESET_MS)?))
     );
-    assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
+    assert_eq!(driver.resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
     stream.push_line(first_line.as_bytes())?;
     lease.complete()?;
     Ok(())
@@ -552,19 +534,7 @@ async fn cli_limit_resumes_the_same_session_on_another_account() -> Result<()> {
 
 #[tokio::test]
 async fn credential_resolution_failure_is_redacted_and_retriable() -> Result<()> {
-    let pool = pool_fixture()?;
-    let package =
-        PoolPackage::new(AgentRunId::generate()?, POOL_MODEL_FAMILY.to_owned(), None, true)?
-            .enable_fallback_on_limit();
-    let PoolAdmission::Leased(first) = pool.acquire(&package)? else {
-        panic!("initial account unavailable");
-    };
-    let mut lease = AccountLeaseGuard::new(Arc::clone(&pool), first);
-    let resume_attempts = Arc::new(AtomicUsize::new(NO_RESUME_ATTEMPTS));
-    let driver = StatedLimitDriver {
-        inner: ClaudeCodeDriver::new(model(CLAUDE_MODEL)?),
-        resume_attempts: Arc::clone(&resume_attempts),
-    };
+    let (_pool, package, mut lease, driver) = limit_fixture(true)?;
     let mut protocol = GuestTaskProtocol::new();
     let mut stream = AgentCliStream::new(&driver, None);
     let first_line = CLAUDE_FIXTURE.lines().next().expect("CLI init event");
@@ -587,7 +557,7 @@ async fn credential_resolution_failure_is_redacted_and_retriable() -> Result<()>
     let resumed =
         stream.resume_after_cooldown(&mut lease, &package, resume_request_for_account).await?;
     assert!(matches!(resumed, PoolSwitchOutcome::Resume { .. }));
-    assert_eq!(resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
+    assert_eq!(driver.resume_attempts.load(Ordering::SeqCst), EXPECTED_RESUME_ATTEMPTS);
     lease.complete()?;
     Ok(())
 }
@@ -599,17 +569,13 @@ fn resume_refuses_another_session() -> Result<()> {
         AgentCliStream::new(&driver, Some(CliSessionId::new(CLAUDE_SESSION.to_owned())?));
     let lines: Vec<_> = CODEX_FIXTURE.lines().collect();
     assert!(!lines.is_empty());
-    assert!(matches!(
-        stream.push_line(lines[0].as_bytes()),
-        Err(Error::AgentTooling {
-            reason: AgentToolingRejection::StreamRejected {
-                cause: AgentStreamRejection::Transition {
-                    record: AgentStreamRecord::ThreadStarted,
-                    transition: AgentStreamTransition::SessionMismatch
-                }
-            }
-        })
-    ));
+    assert_eq!(
+        stream_cause(stream.push_line(lines[0].as_bytes())).0,
+        AgentStreamRejection::Transition {
+            record: AgentStreamRecord::ThreadStarted,
+            transition: AgentStreamTransition::SessionMismatch
+        }
+    );
     Ok(())
 }
 
@@ -935,19 +901,6 @@ fn stream_cause<T>(result: Result<T>) -> (AgentStreamRejection, String) {
     (*cause, error.to_string())
 }
 
-fn replay(fixture: &str) -> Result<Vec<AgentStreamEvent>> {
-    let driver = CodexDriver::new(model(CODEX_MODEL)?);
-    let mut stream = AgentCliStream::new(&driver, None);
-    let lines: Vec<_> = fixture.lines().collect();
-    assert!(!lines.is_empty());
-    let mut events = Vec::new();
-    for line in lines {
-        events.extend(stream.push_line(line.as_bytes())?);
-    }
-    stream.finish()?;
-    Ok(events)
-}
-
 #[test]
 fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
     let fixtures = [CODEX_0_157_PLAN_FIXTURE, CODEX_0_157_WARNING_FIXTURE];
@@ -955,7 +908,8 @@ fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
     assert!(fixtures.iter().all(|fixture| fixture.lines().count() > 1));
     let model = model(CODEX_MODEL)?;
     for fixture in fixtures {
-        let events = replay(fixture)?;
+        let driver = CodexDriver::new(model.clone());
+        let events = events(&driver, fixture)?;
         assert_eq!(events.len(), 2);
         assert!(matches!(&events[0], AgentStreamEvent::Started { session_id, cli_version, .. }
             if session_id.as_str() == CODEX_SESSION

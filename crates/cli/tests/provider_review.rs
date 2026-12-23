@@ -2,6 +2,7 @@ use crate::record_seed::SeedStore;
 
 use crate::common;
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -644,6 +645,20 @@ async fn gv_provider_submit_requires_repository_mutation_admission() {
     assert_eq!(source.submissions.load(Ordering::SeqCst), 0);
 }
 
+fn transition_draft(
+    data_dir: &Path,
+    draft_id: &store::RecordId,
+    expected: store::OutboxState,
+    next: store::OutboxState,
+    updated_at: i64,
+) {
+    let sql = store::open_peer_sql_store(data_dir).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(sql.transition_review_draft_state(draft_id.clone(), expected, next, updated_at))
+        .unwrap();
+}
+
 fn submission_identity() -> ConnectedAccountIdentity {
     ConnectedAccountIdentity {
         provider_kind: store::StoredProviderKind::GitHub,
@@ -845,70 +860,50 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     assert_eq!(human.status.code(), Some(0));
     assert!(human.stderr.is_empty());
 
-    let sql = store::open_peer_sql_store(&data_dir).unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime
-        .block_on(sql.transition_review_draft_state(
-            draft_id.clone(),
-            store::OutboxState::Queued,
-            store::OutboxState::Uncertain,
-            2,
-        ))
-        .unwrap();
-    drop(runtime);
-    drop(sql);
+    transition_draft(
+        &data_dir,
+        &draft_id,
+        store::OutboxState::Queued,
+        store::OutboxState::Uncertain,
+        2,
+    );
 
     let reopen = ["review", "draft", "reopen", "--review-draft-id", id];
     let human = invoke(&fixture, &reopen, false);
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(human.stdout, b"review draft reopened\n".to_vec());
 
-    let sql = store::open_peer_sql_store(&data_dir).unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime
-        .block_on(sql.transition_review_draft_state(
-            draft_id.clone(),
-            store::OutboxState::Queued,
-            store::OutboxState::Uncertain,
-            3,
-        ))
-        .unwrap();
-    drop(runtime);
-    drop(sql);
+    transition_draft(
+        &data_dir,
+        &draft_id,
+        store::OutboxState::Queued,
+        store::OutboxState::Uncertain,
+        3,
+    );
     let json_output = invoke(&fixture, &reopen, true);
     assert_eq!(json_output.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(reply["command"], "review.draft.reopen");
     assert_eq!(reply["result"], true);
-    let sql = store::open_peer_sql_store(&data_dir).unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime
-        .block_on(sql.transition_review_draft_state(
-            draft_id.clone(),
-            store::OutboxState::Queued,
-            store::OutboxState::Uncertain,
-            4,
-        ))
-        .unwrap();
-    drop(runtime);
-    drop(sql);
+    transition_draft(
+        &data_dir,
+        &draft_id,
+        store::OutboxState::Queued,
+        store::OutboxState::Uncertain,
+        4,
+    );
     let confirm = ["review", "draft", "confirm", "--review-draft-id", id];
     let human = invoke(&fixture, &confirm, false);
     assert_eq!(human.status.code(), Some(0));
     assert_eq!(human.stdout, b"review draft submission confirmed\n".to_vec());
 
-    let sql = store::open_peer_sql_store(&data_dir).unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime
-        .block_on(sql.transition_review_draft_state(
-            draft_id.clone(),
-            store::OutboxState::Sent,
-            store::OutboxState::Uncertain,
-            5,
-        ))
-        .unwrap();
-    drop(runtime);
-    drop(sql);
+    transition_draft(
+        &data_dir,
+        &draft_id,
+        store::OutboxState::Sent,
+        store::OutboxState::Uncertain,
+        5,
+    );
     let json_output = invoke(&fixture, &confirm, true);
     assert_eq!(json_output.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&json_output.stdout).unwrap();
@@ -918,16 +913,15 @@ fn gv_reconciles_reopens_confirms_and_recovers_a_submitting_draft() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let saved = runtime.block_on(sql.find_review_draft(draft_id.clone())).unwrap().unwrap();
     assert_eq!(saved.state, store::OutboxState::Sent);
-    runtime
-        .block_on(sql.transition_review_draft_state(
-            draft_id.clone(),
-            store::OutboxState::Sent,
-            store::OutboxState::Sending,
-            6,
-        ))
-        .unwrap();
     drop(runtime);
     drop(sql);
+    transition_draft(
+        &data_dir,
+        &draft_id,
+        store::OutboxState::Sent,
+        store::OutboxState::Sending,
+        6,
+    );
 
     let discarded =
         invoke(&fixture, &["review", "draft", "discard", "--review-draft-id", id], true);

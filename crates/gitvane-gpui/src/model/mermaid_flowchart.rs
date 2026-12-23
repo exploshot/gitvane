@@ -617,8 +617,27 @@ impl Flowchart {
         let reversed = self.direction.reversed();
         let axes =
             |(width, height): Axes| if horizontal { (width, height) } else { (height, width) };
+        let drawn = |edge: &Edge| edge.spec.line != LineStyle::Hidden;
         let rank = self.ranks();
-        let sizes: Vec<Axes> = self.nodes.iter().map(|node| node.size(horizontal)).collect();
+        let mut sizes: Vec<Axes> = self.nodes.iter().map(|node| node.size(horizontal)).collect();
+        let mut entry_ports = vec![0usize; self.nodes.len()];
+        let mut exit_ports = vec![0usize; self.nodes.len()];
+        let mut loop_ports = vec![0usize; self.nodes.len()];
+        for edge in self.edges.iter().filter(|edge| drawn(edge)) {
+            if edge.from == edge.to {
+                loop_ports[edge.from] += 2;
+            } else {
+                exit_ports[edge.from] += 1;
+                entry_ports[edge.to] += 1;
+            }
+        }
+        for (index, size) in sizes.iter_mut().enumerate() {
+            let (main, cross) = axes(*size);
+            let cross_min = (entry_ports[index].max(exit_ports[index]) + 1) as f32
+                * theme::DIAGRAM_MIN_PORT_GAP_PX;
+            let main_min = (loop_ports[index] + 1) as f32 * theme::DIAGRAM_MIN_PORT_GAP_PX;
+            *size = axes((main.max(main_min), cross.max(cross_min)));
+        }
         let owners = self.nodes.iter().map(|node| node.group);
         let mut groups = GroupLayout::new(
             &self.groups,
@@ -633,7 +652,6 @@ impl Flowchart {
         }
         let mut chains = Vec::new();
         let mut loops = Vec::new();
-        let drawn = |edge: &Edge| edge.spec.line != LineStyle::Hidden;
         for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| drawn(edge)) {
             let label = edge.spec.label.as_deref().map(|text| axes(label_size(text)));
             if edge.from == edge.to {
@@ -696,19 +714,43 @@ impl Flowchart {
             }
         }
         groups.arrange(&items, depth, &mut center);
+        let is_rail_candidate =
+            |edge: &Edge| drawn(edge) && edge.from != edge.to && rank[edge.from] >= rank[edge.to];
+        let mut back_from_legs = vec![0usize; depth];
+        let mut back_to_legs = vec![0usize; depth];
+        let mut from_slot = vec![0usize; self.edges.len()];
+        let mut to_slot = vec![0usize; self.edges.len()];
+        for (index, edge) in
+            self.edges.iter().enumerate().filter(|(_, edge)| is_rail_candidate(edge))
+        {
+            let from_level = rank[edge.from] * theme::DIAGRAM_RANK_STEP;
+            from_slot[index] = back_from_legs[from_level];
+            back_from_legs[from_level] += 1;
+            let to_level = rank[edge.to] * theme::DIAGRAM_RANK_STEP;
+            to_slot[index] = back_to_legs[to_level];
+            back_to_legs[to_level] += 1;
+        }
+        let rank_gap = |legs: usize| {
+            theme::DIAGRAM_RANK_GAP_PX.max((legs + 1) as f32 * theme::DIAGRAM_EDGE_LANE_PX)
+        };
         let mut band = vec![(0.0, 0.0); depth];
         let mut cursor = 0.0;
+        let mut previous_level = None;
         for (level, layer) in layers.iter().enumerate().filter(|(_, layer)| !layer.is_empty()) {
+            if let Some(previous) = previous_level {
+                cursor += rank_gap(back_from_legs[previous] + back_to_legs[level]);
+            }
             let extent = layer
                 .iter()
                 .map(|item| items.main[*item])
                 .fold(groups.level_extent(level), f32::max);
             let (before, after) = groups.level_room(level);
             band[level] = (cursor + before, cursor + before + extent);
-            cursor += before + extent + after + theme::DIAGRAM_RANK_GAP_PX;
+            cursor += before + extent + after;
+            previous_level = Some(level);
         }
         let frames = groups.frames(&band);
-        let total_main = (cursor - theme::DIAGRAM_RANK_GAP_PX).max(0.0);
+        let total_main = cursor.max(0.0);
         let (left, right) = (0..count)
             .map(|item| {
                 let half = items.cross[item] / 2.0;
@@ -718,9 +760,9 @@ impl Flowchart {
             .fold((f32::MAX, f32::MIN), |(low, high), (from, to)| (low.min(from), high.max(to)));
         let mut rails = vec![None; self.edges.len()];
         let mut rail = left;
-        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| {
-            drawn(edge) && edge.from != edge.to && rank[edge.from] >= rank[edge.to]
-        }) {
+        for (index, edge) in
+            self.edges.iter().enumerate().filter(|(_, edge)| is_rail_candidate(edge))
+        {
             let room = edge.spec.label.as_deref().map_or(0.0, |label| axes(label_size(label)).1);
             rail -= theme::DIAGRAM_NODE_GAP_PX + room;
             rails[index] = Some(rail + room / 2.0);
@@ -828,8 +870,10 @@ impl Flowchart {
                 *last = end;
             }
             if let Some(rail) = rails[chain.edge] {
-                let from = band[items.rank[edge.from]].1 + theme::DIAGRAM_RANK_GAP_PX / 2.0;
-                let to = band[items.rank[edge.to]].0 - theme::DIAGRAM_RANK_GAP_PX / 2.0;
+                let from = band[items.rank[edge.from]].1
+                    + (from_slot[chain.edge] + 1) as f32 * theme::DIAGRAM_EDGE_LANE_PX;
+                let to = band[items.rank[edge.to]].0
+                    - (to_slot[chain.edge] + 1) as f32 * theme::DIAGRAM_EDGE_LANE_PX;
                 points = vec![start, (from, start.1), (from, rail), (to, rail), (to, end.1), end];
             } else {
                 points = points

@@ -12,7 +12,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{KEY_EQUALS, KEY_MINUS, KEY_PLUS};
-use crate::model::{CanvasBounds, DetailLevel, Point2, Rect, Viewport};
+use crate::model::{CanvasBounds, Point2, Rect, Viewport, ZOOM_STEP_FACTOR};
 use crate::organisms::node_canvas::{local, measure_layer};
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::theme;
@@ -30,11 +30,12 @@ pub struct FullSizeView {
     pub inline: AnyElement,
     pub content: Rc<dyn Fn(f32) -> AnyElement>,
     pub size: Point2,
-    pub title: Option<SharedString>,
+    pub title: SharedString,
     pub source: Option<SharedString>,
     pub opens_on_click: bool,
     pub open_on_mount: bool,
     pub inset_px: f32,
+    pub on_close: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 struct Opening {
@@ -54,14 +55,14 @@ impl Opening {
             (f32::from(available.height) - theme::TITLEBAR_HEIGHT_PX) * WINDOW_SHARE,
         );
         let content = Rect::new(0.0, 0.0, size.0.max(1.0), size.1.max(1.0));
-        let mut viewport = Viewport::new((maximum.0, maximum.1 - HEADER_PX));
+        let mut viewport = Viewport::new((maximum.0, (maximum.1 - HEADER_PX).max(0.0)));
         viewport.fit_between(content, FIT_RANGE);
         let padding = crate::model::FIT_PADDING_PX * 2.0;
         let panel = (
             (size.0 * viewport.scale + padding).max(MIN_SIZE.0).min(maximum.0),
             (size.1 * viewport.scale + padding + HEADER_PX).max(MIN_SIZE.1).min(maximum.1),
         );
-        viewport.size = (panel.0, panel.1 - HEADER_PX);
+        viewport.size = (panel.0, (panel.1 - HEADER_PX).max(0.0));
         viewport.fit_between(content, FIT_RANGE);
         let focus = cx.focus_handle();
         let previous = window.focused(cx);
@@ -75,6 +76,18 @@ impl Opening {
 
     fn zoom_to(&mut self, scale: f32, at: Point2) {
         self.viewport.zoom_to(scale, at, ZOOM_RANGE);
+    }
+
+    fn zoom_by(&mut self, factor: f32, at: Point2) {
+        self.viewport.zoom_at(factor, at, ZOOM_RANGE);
+    }
+
+    fn refit_if_changed(&mut self, size: Point2) {
+        let content = Rect::new(0.0, 0.0, size.0.max(1.0), size.1.max(1.0));
+        if content.width != self.content.width || content.height != self.content.height {
+            self.content = content;
+            self.fit();
+        }
     }
 }
 
@@ -93,7 +106,12 @@ fn change(state: &Entity<Viewer>, cx: &mut App, update: impl FnOnce(&mut Opening
     });
 }
 
-fn close_viewer(state: &Entity<Viewer>, window: &mut Window, cx: &mut App) {
+fn close_viewer(
+    state: &Entity<Viewer>,
+    on_close: Option<&Rc<dyn Fn(&mut App)>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     state.update(cx, |viewer, cx| {
         match viewer.open.take().and_then(|open| open.previous) {
             Some(previous) => window.focus(&previous, cx),
@@ -101,6 +119,9 @@ fn close_viewer(state: &Entity<Viewer>, window: &mut Window, cx: &mut App) {
         }
         cx.notify();
     });
+    if let Some(on_close) = on_close {
+        on_close(cx);
+    }
     window.refresh();
 }
 
@@ -159,7 +180,7 @@ impl RenderOnce for FullSizeView {
             }));
         state.update(cx, |viewer, _| {
             if let Some(open) = &mut viewer.open {
-                open.content = Rect::new(0.0, 0.0, self.size.0.max(1.0), self.size.1.max(1.0));
+                open.refit_if_changed(size);
             }
         });
         let viewer = state.read(cx);
@@ -170,47 +191,46 @@ impl RenderOnce for FullSizeView {
             (open.panel, open.viewport, open.focus.clone(), viewer.bounds.clone());
         let [fit, reset, close, keyboard, wheel, pinch, down, drag, up] =
             std::array::from_fn(|_| state.clone());
+        let on_close = self.on_close.clone();
+        let close_on_close = on_close.clone();
         let centre = (viewport.size.0 / 2.0, viewport.size.1 / 2.0);
-        let header =
-            modal_bar()
-                .h(px(HEADER_PX))
-                .flex_none()
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(
-                    self.title.map_or(SharedString::from(copy::FULL_SIZE_TITLE), |title| title),
-                ))
-                .child(
-                    div()
-                        .w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
-                        .flex_none()
-                        .child(copy::full_size_zoom(viewport.scale * PERCENT)),
-                )
-                .child(secondary_button(
-                    (self.id.clone(), "fit"),
-                    copy::FULL_SIZE_FIT,
-                    move |_, _, cx| change(&fit, cx, Opening::fit),
-                ))
-                .child(secondary_button(
-                    (self.id.clone(), "reset"),
-                    copy::FULL_SIZE_ACTUAL,
-                    move |_, _, cx| change(&reset, cx, |open| open.zoom_to(1.0, centre)),
-                ))
-                .child(button(
-                    ButtonKind::Secondary,
-                    (self.id.clone(), "copy"),
-                    copy::FULL_SIZE_COPY,
-                    self.source.and_then(|source| {
-                        press(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()))
-                        })
-                    }),
-                ))
-                .child(icon_button(
-                    format!("{}-close", self.id),
-                    IconName::X,
-                    copy::FULL_SIZE_CLOSE,
-                    IconButtonKind::Compact,
-                    press(move |_, w, cx| close_viewer(&close, w, cx)),
-                ));
+        let header = modal_bar()
+            .h(px(HEADER_PX))
+            .flex_none()
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(self.title))
+            .child(
+                div()
+                    .w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
+                    .flex_none()
+                    .child(copy::full_size_zoom(viewport.scale * PERCENT)),
+            )
+            .child(secondary_button(
+                (self.id.clone(), "fit"),
+                copy::FULL_SIZE_FIT,
+                move |_, _, cx| change(&fit, cx, Opening::fit),
+            ))
+            .child(secondary_button(
+                (self.id.clone(), "reset"),
+                copy::FULL_SIZE_ACTUAL,
+                move |_, _, cx| change(&reset, cx, |open| open.zoom_to(1.0, centre)),
+            ))
+            .child(button(
+                ButtonKind::Secondary,
+                (self.id.clone(), "copy"),
+                copy::FULL_SIZE_COPY,
+                self.source.and_then(|source| {
+                    press(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()))
+                    })
+                }),
+            ))
+            .child(icon_button(
+                format!("{}-close", self.id),
+                IconName::X,
+                copy::FULL_SIZE_CLOSE,
+                IconButtonKind::Compact,
+                press(move |_, w, cx| close_viewer(&close, close_on_close.as_ref(), w, cx)),
+            ));
         let (wheel_bounds, pinch_bounds, down_bounds, drag_bounds) =
             (bounds.clone(), bounds.clone(), bounds.clone(), bounds.clone());
         let body = div()
@@ -257,14 +277,16 @@ impl RenderOnce for FullSizeView {
                 change(&down, cx, |open| open.drag = Some(local(&down_bounds, event.position)))
             })
             .on_mouse_move(move |event, _, cx| {
-                change(&drag, cx, |open| {
+                drag.update(cx, |viewer, cx| {
+                    let Some(open) = &mut viewer.open else { return };
                     let at = local(&drag_bounds, event.position);
                     if event.pressed_button == Some(MouseButton::Left) {
                         if let Some(previous) = open.drag.replace(at) {
                             open.viewport.pan_by(at.0 - previous.0, at.1 - previous.1);
                         }
-                    } else {
-                        open.drag = None;
+                        cx.notify();
+                    } else if open.drag.take().is_some() {
+                        cx.notify();
                     }
                 })
             })
@@ -276,17 +298,12 @@ impl RenderOnce for FullSizeView {
             .relative()
             .size_full()
             .on_key_down(move |event, _, cx| {
-                let direction = match event.keystroke.key.as_str() {
-                    KEY_PLUS | KEY_EQUALS => 1,
-                    KEY_MINUS => -1,
+                let factor = match event.keystroke.key.as_str() {
+                    KEY_PLUS | KEY_EQUALS => ZOOM_STEP_FACTOR,
+                    KEY_MINUS => ZOOM_STEP_FACTOR.recip(),
                     _ => return,
                 };
-                change(&keys, cx, |open| {
-                    open.zoom_to(
-                        DetailLevel::from_zoom(open.viewport.scale).step(direction).zoom(),
-                        centre,
-                    )
-                });
+                change(&keys, cx, |open| open.zoom_by(factor, centre));
                 cx.stop_propagation();
             })
             .child(modal_shell(
@@ -297,7 +314,7 @@ impl RenderOnce for FullSizeView {
                     focus: &focus,
                 },
                 ModalSections { header, toolbar: div(), body, footer: div() },
-                move |_, w, cx| close_viewer(&keyboard, w, cx),
+                move |_, w, cx| close_viewer(&keyboard, on_close.as_ref(), w, cx),
             ));
         let available = window.viewport_size();
         gpui_base::v_flex()

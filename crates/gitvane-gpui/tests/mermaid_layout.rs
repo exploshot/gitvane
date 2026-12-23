@@ -284,6 +284,80 @@ fn labelled_state_becomes_the_composite_it_names() {
     assert_eq!(layout.groups[0].label, "Long name");
 }
 
+fn collinear_overlap(a: (Vertex, Vertex), b: (Vertex, Vertex)) -> bool {
+    const PERPENDICULAR_EPS: f32 = 0.5;
+    let (p1, p2) = a;
+    let direction = (p2.0 - p1.0, p2.1 - p1.1);
+    let length = direction.0.hypot(direction.1);
+    if length < PERPENDICULAR_EPS {
+        return false;
+    }
+    let cross = |(x, y): Vertex| (x - p1.0) * direction.1 - (y - p1.1) * direction.0;
+    let perpendicular_tolerance = PERPENDICULAR_EPS * length;
+    if cross(b.0).abs() > perpendicular_tolerance || cross(b.1).abs() > perpendicular_tolerance {
+        return false;
+    }
+    let project = |(x, y): Vertex| ((x - p1.0) * direction.0 + (y - p1.1) * direction.1) / length;
+    let (mut low, mut high) = (project(b.0), project(b.1));
+    if low > high {
+        std::mem::swap(&mut low, &mut high);
+    }
+    length.min(high) - 0.0_f32.max(low) > PERPENDICULAR_EPS
+}
+
+#[test]
+fn back_edges_never_share_an_overlapping_collinear_segment() {
+    let source = "graph LR\n A --> B --> C\n C --> A\n C --> B";
+    for direction in ["LR", "TD", "RL", "BT"] {
+        let layout =
+            Flowchart::parse(&source.replacen("LR", direction, 1)).expect("back edges").layout();
+        let arrow_count = layout.edges.iter().filter(|edge| edge.arrow).count();
+        assert_eq!(arrow_count, 4);
+        let segments: Vec<(Vertex, Vertex)> =
+            layout.edges.iter().map(|edge| (edge.tail, edge.tip)).collect();
+        assert!(segments.len() >= MIN_POPULATION);
+        for (index, segment) in segments.iter().enumerate() {
+            for other in &segments[index + 1..] {
+                assert!(!collinear_overlap(*segment, *other), "{segment:?} overlaps {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn many_edges_on_one_node_keep_a_minimum_port_distance() {
+    const FANOUT: usize = 20;
+    let mut source = String::from("graph LR\n");
+    for index in 0..FANOUT {
+        source.push_str(&format!(" Hub --> N{index}\n"));
+    }
+    let layout = Flowchart::parse(&source).expect("fan-out source").layout();
+    assert_eq!(layout.nodes.len(), FANOUT + 1);
+    let hub = layout.nodes.iter().find(|node| node.label == "Hub").expect("hub node");
+    let (left, top, width, height) = node_rect(hub);
+    let right = left + width;
+    let mut ports: Vec<f32> = layout
+        .edges
+        .iter()
+        .flat_map(|edge| [edge.tail, edge.tip])
+        .filter(|point| {
+            (point.0 - right).abs() < f32::EPSILON && point.1 >= top && point.1 <= top + height
+        })
+        .map(|point| point.1)
+        .collect();
+    ports.sort_by(f32::total_cmp);
+    ports.dedup_by(|a, b| (*a - *b).abs() < f32::EPSILON);
+    assert_eq!(ports.len(), FANOUT);
+    for pair in ports.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= theme::DIAGRAM_MIN_PORT_GAP_PX - NODE_SHRINK_PX,
+            "ports at {} and {} are too close",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
 #[test]
 fn no_two_edges_share_the_same_end_point_on_a_node() {
     let source = "flowchart LR

@@ -773,7 +773,6 @@ fn canvas_frame(
         .on_scroll(on_scroll)
         .on_pinch(on_pinch)
         .on_key_down(on_key)
-        .child(crate::atoms::canvas_background())
         .child(measure)
         .child(body)
 }

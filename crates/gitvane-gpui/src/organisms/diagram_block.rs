@@ -185,23 +185,25 @@ impl RenderOnce for DiagramView {
             return diagram_source_block(self.id, &self.source).into_any_element();
         };
         let inline = v_flex().scroll_x((self.id.clone(), "inline")).child(canvas(&diagram, 1.0));
+        let found_title =
+            self.source.lines().map(str::trim).find_map(|line| {
+                line.strip_prefix("title:").or_else(|| line.strip_prefix("title "))
+            });
+        let title = match found_title {
+            Some(title) => title.trim().trim_matches('"').to_owned().into(),
+            None => copy::FULL_SIZE_TITLE.into(),
+        };
         FullSizeView {
             id: self.id,
             inline: inline.into_any_element(),
             size: diagram.size,
-            title: self
-                .source
-                .lines()
-                .map(str::trim)
-                .find_map(|line| {
-                    line.strip_prefix("title:").or_else(|| line.strip_prefix("title "))
-                })
-                .map(|title| title.trim().trim_matches('"').to_owned().into()),
+            title,
             source: Some(self.source.into()),
             content: Rc::new(move |scale| canvas(&diagram, scale).into_any_element()),
             opens_on_click: true,
             open_on_mount: false,
             inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+            on_close: None,
         }
         .into_any_element()
     }

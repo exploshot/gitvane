@@ -50,12 +50,13 @@ pub fn image_sheet(preview: &ImagePreview) -> Div {
         id: ElementId::NamedInteger("image-sheet".into(), image.image.id()),
         inline: inline.into_any_element(),
         size,
-        title: Some(copy::FULL_SIZE_IMAGE.into()),
+        title: copy::FULL_SIZE_IMAGE.into(),
         source: None,
         content: Rc::new(move |scale| image_canvas(&images, scale).into_any_element()),
         opens_on_click: true,
         open_on_mount: false,
         inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+        on_close: None,
     })
 }
 
@@ -231,11 +232,12 @@ impl RenderOnce for ImageCompare {
             inline: block.into_any_element(),
             content: Rc::new(move |scale| image_canvas(&images, scale).into_any_element()),
             size,
-            title: Some(copy::FULL_SIZE_IMAGE.into()),
+            title: copy::FULL_SIZE_IMAGE.into(),
             source: None,
             opens_on_click: false,
             open_on_mount: false,
             inset_px: 0.0,
+            on_close: None,
         }
         .into_any_element()
     }

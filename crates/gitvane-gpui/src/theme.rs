@@ -1277,6 +1277,7 @@ pub const DIAGRAM_NODE_HEIGHT_PX: f32 = 32.0;
 pub const DIAGRAM_NODE_GAP_PX: f32 = 28.0;
 pub const DIAGRAM_RANK_GAP_PX: f32 = 20.0;
 pub const DIAGRAM_EDGE_LANE_PX: f32 = 8.0;
+pub const DIAGRAM_MIN_PORT_GAP_PX: f32 = 10.0;
 pub const DIAGRAM_LABEL_PAD_PX: f32 = 6.0;
 pub const DIAGRAM_LABEL_HEIGHT_PX: f32 = 20.0;
 pub const DIAGRAM_ORDER_SWEEPS: usize = 4;

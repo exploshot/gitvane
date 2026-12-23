@@ -264,17 +264,24 @@ impl RenderOnce for Description {
         let size = (u32::from(extent.width) as f32, u32::from(extent.height) as f32);
         let key =
             gpui::ElementId::NamedInteger(format!("{id}-image-preview").into(), preview.generation);
+        let closed = open.clone();
         v_flex()
             .child(FullSizeView {
                 id: key,
                 inline: body.into_any_element(),
                 size,
-                title: Some(copy::FULL_SIZE_IMAGE.into()),
+                title: copy::FULL_SIZE_IMAGE.into(),
                 source: None,
                 content: Rc::new(move |scale| div_image(source.clone(), size, scale)),
                 opens_on_click: false,
                 open_on_mount: true,
                 inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+                on_close: Some(Rc::new(move |cx| {
+                    closed.update(cx, |parsed, cx| {
+                        parsed.preview = None;
+                        cx.notify();
+                    });
+                })),
             })
             .into_any_element()
     }

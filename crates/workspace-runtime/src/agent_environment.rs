@@ -6,17 +6,15 @@ use std::sync::Arc;
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Serialize};
-use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::microvm::valid_egress_host_pattern;
 
+use crate::bounded_yaml::bounded_options;
+
 pub const AGENT_CONFIG_PATH: &str = ".gitvane/agent.yaml";
 pub const AGENT_CONFIG_BYTES: usize = 64 * 1024;
 pub const AGENT_SCHEMA_VERSION: u16 = 2;
-const MAX_YAML_DEPTH: usize = 16;
-const MAX_YAML_EVENTS: usize = 2048;
-const MAX_YAML_NODES: usize = 1024;
 const MAX_SETUP_COMMANDS: usize = 32;
 const MAX_DECLARED_INPUTS: usize = 64;
 const MAX_MATCHED_INPUTS: usize = 4096;
@@ -146,26 +144,9 @@ pub fn parse_agent_environment(yaml: &str) -> Result<AgentEnvironmentConfig> {
     if yaml.len() > AGENT_CONFIG_BYTES || yaml.contains(char::REPLACEMENT_CHARACTER) {
         return Err(invalid());
     }
-    let options = serde_saphyr::options! {
-        budget: serde_saphyr::budget! {
-            max_anchors: 0,
-            max_aliases: 0,
-            max_depth: MAX_YAML_DEPTH,
-            max_events: MAX_YAML_EVENTS,
-            max_nodes: MAX_YAML_NODES,
-            max_total_scalar_bytes: AGENT_CONFIG_BYTES,
-            max_total_comment_bytes: AGENT_CONFIG_BYTES,
-            max_reader_input_bytes: Some(AGENT_CONFIG_BYTES),
-            max_documents: 1,
-        },
-        duplicate_keys: DuplicateKeyPolicy::Error,
-        merge_keys: MergeKeyPolicy::Error,
-        strict_booleans: true,
-        no_schema: true,
-        reject_unsupported_tags: true,
-    };
     let config: AgentEnvironmentConfig =
-        serde_saphyr::from_str_with_options(yaml, options).map_err(|_| invalid())?;
+        serde_saphyr::from_str_with_options(yaml, bounded_options(AGENT_CONFIG_BYTES))
+            .map_err(|_| invalid())?;
     config.validate()?;
     Ok(config)
 }

@@ -91,6 +91,13 @@ fn blob_at(repository: &Repository, tree: &Tree<'_>, path: &Path) -> Result<Blob
     }
 }
 
+fn blob_len(blob: &BlobAt) -> usize {
+    match blob {
+        BlobAt::Present(bytes) => bytes.len(),
+        _ => 0,
+    }
+}
+
 fn dropped_from_resolution(
     repository: &Repository,
     line: &RestackLine,
@@ -167,19 +174,7 @@ fn dropped_from_resolution(
         {
             continue;
         }
-        let bytes = ours.len()
-            + match &ancestor {
-                BlobAt::Present(bytes) => bytes.len(),
-                _ => 0,
-            }
-            + match &theirs {
-                BlobAt::Present(bytes) => bytes.len(),
-                _ => 0,
-            }
-            + match &result {
-                BlobAt::Present(bytes) => bytes.len(),
-                _ => 0,
-            };
+        let bytes = ours.len() + blob_len(&ancestor) + blob_len(&theirs) + blob_len(&result);
         let next_bytes = inspected_bytes.checked_add(bytes);
         if next_bytes.is_none_or(|size| size > MAX_STRUCTURAL_STEP_BYTES)
             || started.elapsed() >= MAX_DROP_INSPECTION_DURATION

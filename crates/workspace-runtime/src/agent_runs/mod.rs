@@ -527,6 +527,19 @@ async fn retire_limit_error(
     released
 }
 
+async fn retire_admission_failure(
+    services: &RunServices,
+    entries: &mut HashMap<AgentRunId, LiveRun>,
+    current: &AgentRunRecord,
+    recovery_failure: RunFailure,
+) {
+    if let Err(error) = retire_limit_error(services, entries, current, RunFailure::Admission).await
+    {
+        eprintln!("agent run limit retirement failed: {error}");
+        services.hand_off_terminal_recovery(current.run.run_id, recovery_failure).await;
+    }
+}
+
 fn apply_control(
     runtime: &tokio::runtime::Handle,
     store: &SqlStore,

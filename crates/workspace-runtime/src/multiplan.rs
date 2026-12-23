@@ -316,15 +316,7 @@ pub fn approve_snapshot(
     {
         return Err(rejected(MultiplanRejection::Stale));
     }
-    if pr.status == MultiplanPrStatus::Merged {
-        return Err(rejected(MultiplanRejection::AlreadyMerged));
-    }
-    if pr.status == MultiplanPrStatus::Closed {
-        return Err(rejected(MultiplanRejection::InvalidState));
-    }
-    if pr.repository_state != MultiplanRepositoryState::Available {
-        return Err(rejected(MultiplanRejection::RepositoryUnavailable));
-    }
+    require_open_and_available(pr)?;
     let pr_id = pr.id.clone();
     let invalidate_build = pr.status == MultiplanPrStatus::ReadyMerge
         && approval_state(snapshot, &pr_id)? != MultiplanApprovalState::Approved;
@@ -622,6 +614,14 @@ pub fn approval_gate<'a>(
     gate: &MultiplanFlowApproval,
 ) -> Result<&'a MultiplanPr> {
     let pr = approved_pr(snapshot, gate)?;
+    require_open_and_available(pr)?;
+    if build_state(snapshot, &pr.id)? != MultiplanBuildState::Ready {
+        return Err(rejected(MultiplanRejection::BuildBlocked));
+    }
+    Ok(pr)
+}
+
+fn require_open_and_available(pr: &MultiplanPr) -> Result<()> {
     if pr.status == MultiplanPrStatus::Merged {
         return Err(rejected(MultiplanRejection::AlreadyMerged));
     }
@@ -631,10 +631,7 @@ pub fn approval_gate<'a>(
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Err(rejected(MultiplanRejection::RepositoryUnavailable));
     }
-    if build_state(snapshot, &pr.id)? != MultiplanBuildState::Ready {
-        return Err(rejected(MultiplanRejection::BuildBlocked));
-    }
-    Ok(pr)
+    Ok(())
 }
 
 fn approved_pr<'a>(

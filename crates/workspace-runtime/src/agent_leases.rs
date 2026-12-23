@@ -16,13 +16,7 @@ pub fn list_repository_leases(
     leases: &LeaseService,
 ) -> Result<Vec<AgentWorktreeLease>, Error> {
     let common = git_engine::repository_identity(repo_path)?;
-    leases
-        .snapshot()
-        .map_err(map_lease_error)?
-        .into_iter()
-        .filter(|entry| entry.common == common)
-        .map(to_dto)
-        .collect()
+    list_leases_where(leases, |entry| entry.common == common)
 }
 
 /// Fences the `WorkerLease` on its next heartbeat/checkpoint; it does not
@@ -33,18 +27,7 @@ pub fn break_agent_lease(
     lease_id: &str,
     leases: &LeaseService,
 ) -> Result<(), Error> {
-    let requested = parse_agent_lease_id(lease_id)?;
-    let snapshot = leases.snapshot().map_err(map_lease_error)?;
-    let scoped = snapshot
-        .iter()
-        .any(|entry| entry.common == repository_identity && entry.lease_id == requested);
-    if !scoped {
-        return Err(not_found(lease_id));
-    }
-    leases.break_lease(requested).map_err(|error| match error {
-        LeaseError::NotFound => not_found(lease_id),
-        other => map_lease_error(other),
-    })
+    break_scoped_lease(lease_id, leases, |entry| entry.common == repository_identity)
 }
 
 // Remote scope is the admitted worktree itself, in every status, so a
@@ -53,26 +36,14 @@ pub fn list_admitted_leases(
     admission: &RepositoryAdmission,
     leases: &LeaseService,
 ) -> Result<Vec<AgentWorktreeLease>, Error> {
-    leases
-        .snapshot()
-        .map_err(map_lease_error)?
-        .into_iter()
-        .filter(|entry| admitted(entry, admission))
-        .map(to_dto)
-        .collect()
+    list_leases_where(leases, |entry| admitted(entry, admission))
 }
 
 pub fn list_common_leases(
     admission: &RepositoryAdmission,
     leases: &LeaseService,
 ) -> Result<Vec<AgentWorktreeLease>, Error> {
-    leases
-        .snapshot()
-        .map_err(map_lease_error)?
-        .into_iter()
-        .filter(|entry| entry.common.as_path() == admission.common())
-        .map(to_dto)
-        .collect()
+    list_leases_where(leases, |entry| entry.common.as_path() == admission.common())
 }
 
 pub fn break_admitted_lease(
@@ -80,11 +51,24 @@ pub fn break_admitted_lease(
     lease_id: &str,
     leases: &LeaseService,
 ) -> Result<(), Error> {
+    break_scoped_lease(lease_id, leases, |entry| admitted(entry, admission))
+}
+
+fn list_leases_where(
+    leases: &LeaseService,
+    scoped: impl Fn(&LeaseSnapshot) -> bool,
+) -> Result<Vec<AgentWorktreeLease>, Error> {
+    leases.snapshot().map_err(map_lease_error)?.into_iter().filter(scoped).map(to_dto).collect()
+}
+
+fn break_scoped_lease(
+    lease_id: &str,
+    leases: &LeaseService,
+    scoped: impl Fn(&LeaseSnapshot) -> bool,
+) -> Result<(), Error> {
     let requested = parse_agent_lease_id(lease_id)?;
     let snapshot = leases.snapshot().map_err(map_lease_error)?;
-    let scoped =
-        snapshot.iter().any(|entry| entry.lease_id == requested && admitted(entry, admission));
-    if !scoped {
+    if !snapshot.iter().any(|entry| entry.lease_id == requested && scoped(entry)) {
         return Err(not_found(lease_id));
     }
     leases.break_lease(requested).map_err(|error| match error {

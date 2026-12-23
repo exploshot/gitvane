@@ -410,6 +410,15 @@ fn owned_entry<'entries>(
         .ok_or(Error::HistorySnapshotExpired)
 }
 
+fn join_pin_worker(handle: JoinHandle<Result<()>>, failures: &mut Vec<Error>) {
+    match handle.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(Error::HistoryIndexCancelled)) => {}
+        Ok(Err(error)) => failures.push(error),
+        Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
+    }
+}
+
 fn join_pin_workers(entry: &mut Entry) -> Result<()> {
     let mut failures = Vec::new();
     for worker in entry
@@ -419,12 +428,7 @@ fn join_pin_workers(entry: &mut Entry) -> Result<()> {
         .chain(entry.retired_pin_workers.drain(..))
     {
         worker.cancel.store(true, Ordering::Release);
-        match worker.handle.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(Error::HistoryIndexCancelled)) => {}
-            Ok(Err(error)) => failures.push(error),
-            Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
-        }
+        join_pin_worker(worker.handle, &mut failures);
     }
     settle(failures)
 }
@@ -442,12 +446,7 @@ fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<Error> {
             running.push(worker);
             continue;
         }
-        match worker.handle.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(Error::HistoryIndexCancelled)) => {}
-            Ok(Err(error)) => failures.push(error),
-            Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
-        }
+        join_pin_worker(worker.handle, &mut failures);
     }
     entry.retired_pin_workers = running;
     failures

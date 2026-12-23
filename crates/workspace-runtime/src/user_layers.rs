@@ -66,9 +66,7 @@ struct BuiltUserManifest {
 
 pub async fn status(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
     let data_dir = data_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || status_blocking(&data_dir))
-        .await
-        .map_err(|_| unavailable())?
+    blocking(move || status_blocking(&data_dir)).await
 }
 
 fn status_blocking(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
@@ -96,9 +94,7 @@ fn status_blocking(data_dir: &Path) -> Result<Vec<UserLayerStatus>> {
 pub async fn activate(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
     let data_dir = data_dir.to_path_buf();
     let name = name.to_owned();
-    tokio::task::spawn_blocking(move || activate_blocking(&data_dir, &name))
-        .await
-        .map_err(|_| unavailable())?
+    blocking(move || activate_blocking(&data_dir, &name)).await
 }
 
 fn activate_blocking(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
@@ -127,9 +123,7 @@ fn activate_blocking(data_dir: &Path, name: &str) -> Result<UserLayerStatus> {
 pub async fn remove(data_dir: &Path, name: &str) -> Result<()> {
     let data_dir = data_dir.to_path_buf();
     let name = name.to_owned();
-    tokio::task::spawn_blocking(move || GuestLayerCache::new(&data_dir)?.remove_user(&name))
-        .await
-        .map_err(|_| unavailable())?
+    blocking(move || GuestLayerCache::new(&data_dir)?.remove_user(&name)).await
 }
 
 pub fn verified_attachment(
@@ -170,10 +164,7 @@ pub async fn build(
         return Err(unavailable());
     }
     let lock_root = data_dir.to_path_buf();
-    let _operation =
-        tokio::task::spawn_blocking(move || GuestLayerCache::new(&lock_root)?.fetch_operation())
-            .await
-            .map_err(|_| unavailable())??;
+    let _operation = blocking(move || GuestLayerCache::new(&lock_root)?.fetch_operation()).await?;
     let manifest = crate::guest_layers::base_manifest(data_dir)?;
     let revision = manifest.nixpkgs_revision().map_err(|_| invalid())?;
     let builder =
@@ -355,4 +346,11 @@ fn unavailable() -> Error {
         stage: MicroVmStage::Artifact,
         reason: MicroVmRefusal::GuestLayerUnavailable,
     }
+}
+
+async fn blocking<T>(task: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T>
+where
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(task).await.map_err(|_| unavailable())?
 }

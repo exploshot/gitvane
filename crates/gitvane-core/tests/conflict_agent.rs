@@ -6,7 +6,7 @@ use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
 };
 use shared_errors::{ConflictAgentRefusal, Error};
-use shared_types::account_registry::{AccountToolKind, LoginEmail};
+use shared_types::account_registry::{AccountToolKind, KeyAccountUse, LoginEmail};
 use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::agent_tooling::SHA1_OID_HEX_BYTES;
 use shared_types::{
@@ -143,6 +143,11 @@ fn lane_account(
         login_command: None,
         login_email: LoginEmail::Absent,
         automatic_use,
+        key_account_use: if automatic_use {
+            KeyAccountUse::WhenNeeded
+        } else {
+            KeyAccountUse::Unasked
+        },
         run_limit: None,
         service_url: None,
         model: None,

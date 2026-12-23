@@ -61,7 +61,10 @@ const KEY_READ_FAILED: &str = "the API key could not be read from standard input
 const SERVICE_ADDRESS_REQUIRED: &str = "a compatible service needs --url and --model";
 const SERVICE_ADDRESS_UNEXPECTED: &str =
     "--url belongs to a compatible service, --model to openrouter or a compatible service";
-const AUTOMATIC_LABEL: &str = "  used for automatic runs";
+const KEY_ACCOUNT_USE_WHEN_NEEDED_LABEL: &str =
+    "  subscription first, API key when it is at its limit or busy";
+const KEY_ACCOUNT_USE_ONLY_WHEN_CHOSEN_LABEL: &str = "  subscription only";
+const KEY_ACCOUNT_USE_FIRST_LABEL: &str = "  API key first";
 const KEY_LINE_END_BYTES: usize = 2;
 const VERIFY_OPENED: &str = "Verification page opened\n";
 const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
@@ -235,13 +238,13 @@ pub enum ModelAccountCommand {
         account_id: String,
     },
     #[command(
-        about = "Choose whether automatic runs may use an API key account; they move to it when the subscriptions are at their limit or fully in use"
+        about = "Choose whether automatic runs use this API key account: subscription first, subscription only, or API key first"
     )]
     Automatic {
         #[arg(help = "Model account ID to change")]
         account_id: String,
-        #[arg(long, action = clap::ArgAction::Set, help = "Whether automatic runs may use the account")]
-        enabled: bool,
+        #[arg(value_enum, help = "Preference for automatic runs")]
+        preference: KeyAccountUseArg,
     },
     #[command(
         about = "Set how much one run may spend with an API key account; the run ends at the limit"
@@ -558,7 +561,12 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         Some(model) => format!("  {model}"),
                         None => String::new(),
                     };
-                    let automatic = if account.automatic_use { AUTOMATIC_LABEL } else { "" };
+                    let automatic = match account.key_account_use {
+                        KeyAccountUse::WhenNeeded => KEY_ACCOUNT_USE_WHEN_NEEDED_LABEL,
+                        KeyAccountUse::OnlyWhenChosen => KEY_ACCOUNT_USE_ONLY_WHEN_CHOSEN_LABEL,
+                        KeyAccountUse::First => KEY_ACCOUNT_USE_FIRST_LABEL,
+                        KeyAccountUse::Unasked => "",
+                    };
                     let limit = match account.run_limit {
                         Some(limit) => format!("  at most {limit} per run"),
                         None => String::new(),
@@ -629,15 +637,10 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         enabled: false,
                     }
                 }
-                ModelAccountCommand::Automatic { account_id, enabled } => {
-                    let key_account_use = if enabled {
-                        KeyAccountUse::WhenNeeded
-                    } else {
-                        KeyAccountUse::OnlyWhenChosen
-                    };
+                ModelAccountCommand::Automatic { account_id, preference } => {
                     store::AccountRegistryMutation::SetKeyAccountUse {
                         account: model_account_id(account_id)?,
-                        key_account_use,
+                        key_account_use: preference.into(),
                     }
                 }
                 ModelAccountCommand::Limit { account_id, limit } => {
@@ -675,6 +678,17 @@ crate::value_enum! {
 }
 
 crate::value_enum! { pub enum DeploymentArg => ProviderDeployment { Cloud, SelfHosted, } }
+
+crate::value_enum! {
+    pub enum KeyAccountUseArg => KeyAccountUse {
+        #[value(name = "subscription-first")]
+        WhenNeeded,
+        #[value(name = "subscription-only")]
+        OnlyWhenChosen,
+        #[value(name = "api-key-first")]
+        First,
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ProviderAccountCommand {

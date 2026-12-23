@@ -659,7 +659,7 @@ fn cleanup_removes_a_landed_branch_while_another_worktree_has_a_paused_merge() {
 fn failed_branch_deletion_restores_registered_worktree_and_keeps_full_cause() {
     const DELETE_LOCK_FILE: &str = "refs/heads/wip/linked.lock";
     let scratch = init_repo("hygiene-cleanup-branch-delete-lock");
-    let (root, branch_tip) = linked_history(&scratch, true);
+    let (_, branch_tip) = linked_history(&scratch, true);
     check_out(&scratch, BASE_BRANCH);
     let linked = common::add_worktree(scratch.path(), LINKED_WORKTREE_NAME, LINKED_BRANCH);
     let lock = scratch.repo.path().join(DELETE_LOCK_FILE);

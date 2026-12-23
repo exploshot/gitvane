@@ -34,6 +34,13 @@ pub struct SyntaxName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxDefinition {
+    pub line: u32,
+    pub name: String,
+    pub owner: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxImport {
     pub lines: RangeInclusive<u32>,
     pub specifier: String,
@@ -43,7 +50,7 @@ pub struct SyntaxImport {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyntaxFacts {
-    pub definitions: Vec<SyntaxName>,
+    pub definitions: Vec<SyntaxDefinition>,
     pub references: Vec<SyntaxName>,
     pub imports: Vec<SyntaxImport>,
     pub public_lines: BTreeSet<u32>,
@@ -57,6 +64,7 @@ enum FactsLanguage {
     Indexed(StructuralLanguage),
     Python,
     Go,
+    CSharp,
 }
 
 fn skipped(reason: CodeIndexSkip) -> Error {
@@ -145,6 +153,7 @@ fn grammar(path: &str) -> Result<FactsLanguage> {
         "tsx" | "js" | "jsx" | "mjs" | "cjs" => Ok(FactsLanguage::Indexed(StructuralLanguage::Tsx)),
         "py" | "pyi" | "pyw" => Ok(FactsLanguage::Python),
         "go" => Ok(FactsLanguage::Go),
+        "cs" => Ok(FactsLanguage::CSharp),
         _ => Err(skipped(CodeIndexSkip::UnsupportedLanguage)),
     }
 }
@@ -258,8 +267,63 @@ fn definition<'tree>(
             }
             _ => None,
         },
-        FactsLanguage::Go => None,
+        FactsLanguage::Go | FactsLanguage::CSharp => None,
     }
+}
+
+fn csharp_type(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class_declaration"
+            | "record_declaration"
+            | "struct_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+    )
+}
+
+fn csharp_definition<'tree>(
+    node: Node<'tree>,
+    source: &str,
+    budget: &mut Budget,
+) -> Result<Option<Node<'tree>>> {
+    if node.kind() == "variable_declarator" {
+        let Some(field) = node
+            .parent()
+            .and_then(|parent| parent.parent())
+            .filter(|parent| parent.kind() == "field_declaration")
+        else {
+            return Ok(None);
+        };
+        let mut constant = false;
+        let mut static_field = false;
+        let mut readonly = false;
+        for (child, _) in syntax_children(field) {
+            budget.visit(0, 0)?;
+            if child.kind() == "modifier" {
+                match text(child, source)? {
+                    "const" => constant = true,
+                    "static" => static_field = true,
+                    "readonly" => readonly = true,
+                    _ => {}
+                }
+            }
+        }
+        if !constant && !(static_field && readonly) {
+            return Ok(None);
+        }
+    } else if !csharp_type(node.kind())
+        && !matches!(
+            node.kind(),
+            "enum_member_declaration"
+                | "delegate_declaration"
+                | "method_declaration"
+                | "property_declaration"
+        )
+    {
+        return Ok(None);
+    }
+    Ok(node.child_by_field_name("name"))
 }
 
 fn rust_imports(
@@ -406,6 +470,7 @@ fn walk(
         FactsLanguage::Indexed(language) => grammar_for(language),
         FactsLanguage::Python => tree_sitter_python::LANGUAGE.into(),
         FactsLanguage::Go => tree_sitter_go::LANGUAGE.into(),
+        FactsLanguage::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
     };
     let tree = match parse_tree(grammar, source.as_bytes(), &|| Instant::now() >= budget.deadline)?
     {
@@ -420,9 +485,11 @@ fn walk(
     for declarations in [true, false] {
         budget.declarations = declarations;
         let mut scope = Vec::new();
+        let mut owners: Vec<(usize, &str)> = Vec::new();
         let mut pending = vec![(tree.root_node(), 0, false, false, "", None)];
         while let Some((node, depth, broken, in_block, parent, field)) = pending.pop() {
             scope.truncate(scope.partition_point(|(level, _)| *level < depth));
+            owners.truncate(owners.partition_point(|(level, _)| *level < depth));
             let first = line_number(offset + node.start_position().row)?;
             let last = line_number(offset + node.end_position().row)?;
             if !touches(changed, first, last) {
@@ -431,7 +498,9 @@ fn walk(
             budget.visit(depth, pending.len())?;
             let broken = broken || node.is_error() || node.is_missing();
             let range = first..=last;
-            if node.kind().contains("comment") {
+            if node.kind().contains("comment")
+                || (language == FactsLanguage::CSharp && node.kind() == "using_directive")
+            {
                 continue;
             }
             if !declarations
@@ -442,6 +511,8 @@ fn walk(
                         | "string"
                         | "string_literal"
                         | "interpreted_string_literal"
+                        | "verbatim_string_literal"
+                        | "interpolated_string_expression"
                 )
                 && first < last
             {
@@ -466,18 +537,34 @@ fn walk(
                     facts.unreadable_import_lines.insert(first);
                 }
                 if !broken {
-                    if let Some(name) = definition(node, language, in_block, parent, field)
-                        .filter(|n| identifier(*n) && !n.has_error())
-                    {
+                    let name = if language == FactsLanguage::CSharp {
+                        csharp_definition(node, source, budget)?
+                    } else {
+                        definition(node, language, in_block, parent, field)
+                    };
+                    if let Some(name) = name.filter(|n| identifier(*n) && !n.has_error()) {
                         let name_text = text(name, source)?;
                         let line = changed
                             .get(changed.partition_point(|range| *range.end() < first))
                             .map(|range| (*range.start()).max(first))
                             .ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
                         if usable(name_text) {
-                            facts
-                                .definitions
-                                .push(SyntaxName { line, name: budget.copy(name_text)? });
+                            let owner = if language == FactsLanguage::CSharp
+                                && matches!(
+                                    node.kind(),
+                                    "enum_member_declaration"
+                                        | "variable_declarator"
+                                        | "method_declaration"
+                                ) {
+                                owners.last().map(|(_, owner)| budget.copy(owner)).transpose()?
+                            } else {
+                                None
+                            };
+                            facts.definitions.push(SyntaxDefinition {
+                                line,
+                                name: budget.copy(name_text)?,
+                                owner,
+                            });
                         }
                     }
                     if rust
@@ -495,6 +582,9 @@ fn walk(
                 }
                 if (rust && node.kind() == "visibility_modifier")
                     || (script && node.kind() == "export_statement")
+                    || (language == FactsLanguage::CSharp
+                        && node.kind() == "modifier"
+                        && text(node, source)? == "public")
                 {
                     facts.public_lines.insert(first);
                 }
@@ -519,7 +609,10 @@ fn walk(
             }
             if matches!(
                 node.kind(),
-                "string_literal" | "raw_string_literal" | "interpreted_string_literal"
+                "string_literal"
+                    | "raw_string_literal"
+                    | "interpreted_string_literal"
+                    | "verbatim_string_literal"
             ) {
                 continue;
             }
@@ -537,6 +630,12 @@ fn walk(
                     return Err(skipped(CodeIndexSkip::NodeBudget));
                 }
                 scope.push((depth, name));
+            }
+            if language == FactsLanguage::CSharp
+                && csharp_type(node.kind())
+                && let Some(name) = node.child_by_field_name("name")
+            {
+                owners.push((depth, text(name, source)?));
             }
             let start = pending.len();
             for (child, field) in syntax_children(node) {

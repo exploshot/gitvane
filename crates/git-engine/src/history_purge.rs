@@ -441,6 +441,7 @@ pub fn finalize_history_purge(
         }
     }
     transaction.finish()?;
+    crate::discard::delete_all_discards(&repo, environment)?;
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
     let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for name in &expire_names {
@@ -554,6 +555,9 @@ fn ensure_no_remaining_purge_references(
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
+        if name.starts_with(crate::discard::DISCARD_REF_PREFIX) {
+            continue;
+        }
         if pending_backups.get(name).is_some_and(|old_oid| {
             reference.target().is_some_and(|oid| oid.to_string() == old_oid.as_str())
         }) {

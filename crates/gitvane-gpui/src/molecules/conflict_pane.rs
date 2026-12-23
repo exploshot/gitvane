@@ -40,7 +40,7 @@ pub fn conflict_file_row(
     if selected { row } else { hover_wash(row) }
 }
 
-pub fn conflict_editor_pane(title: &'static str, field: TextInput) -> Div {
+pub fn conflict_editor_pane(title: impl Into<SharedString>, field: TextInput) -> Div {
     let body = div()
         .flex_1()
         .min_h_0()
@@ -51,7 +51,7 @@ pub fn conflict_editor_pane(title: &'static str, field: TextInput) -> Div {
 
 pub fn conflict_pane(
     id: SharedString,
-    title: &'static str,
+    title: impl Into<SharedString>,
     text: Option<&PaneText>,
     scroll: &ScrollHandle,
 ) -> Div {
@@ -104,13 +104,13 @@ fn scrolling(id: SharedString, body: impl IntoElement) -> impl IntoElement {
     div().flex_1().min_h_0().scroll_y(ElementId::from(id)).child(body)
 }
 
-fn pane_frame(title: &'static str, body: impl IntoElement) -> Div {
+fn pane_frame(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
         .border_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().px_2().py_1().child(section_title(title)))
+        .child(div().px_2().py_1().child(section_title(title.into())))
         .child(v_flex().flex_1().min_h_0().child(body))
 }

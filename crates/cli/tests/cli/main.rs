@@ -195,6 +195,8 @@ mod store_engine;
 mod store_transfer;
 #[path = "../subprojects.rs"]
 mod subprojects;
+#[path = "../switch.rs"]
+mod switch;
 #[path = "../tag.rs"]
 mod tag;
 #[path = "../transport.rs"]

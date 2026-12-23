@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
@@ -17,6 +19,8 @@ use shared_types::{
 
 use crate::{
     conflicts::{ConflictPathsError, conflicted_index_paths},
+    discard::marked_changes,
+    path_identity::encode,
     repository::{git_err, open_repository},
 };
 
@@ -27,7 +31,7 @@ const APPLY_OPERATION: &str = "apply_stash";
 const POP_OPERATION: &str = "pop_stash";
 const DROP_OPERATION: &str = "drop_stash";
 const INVALID_CONFLICT_PATH: &str = "stash conflict path is not valid UTF-8";
-const NEWEST_STASH_MISSING: &str = "no stash entry found after a successful save";
+const SAVED_STASH_MISSING: &str = "saved stash entry is no longer in the stash list";
 const STASH_INDEX_PATH_MISSING: &str = "stash index has no on-disk path";
 const STASH_INDEX_TIMESTAMP_INVALID: &str = "stash index timestamp predates the Unix epoch";
 const GITLINK_MODE: u32 = 0o160000;
@@ -35,6 +39,8 @@ const INDEX_MODE_MASK: u32 = 0o170000;
 const INVALID_INTENT_TO_ADD_PATH: &str = "intent-to-add stash path is not valid UTF-8";
 const INVALID_LOCAL_CHANGE_PATH: &str = "locally changed stash path is not valid UTF-8";
 const MISSING_DELTA_PATH: &str = "stash change did not identify a path";
+const FOLDER_END: &[u8] = b"/";
+const UNTRACKED: Status = Status::WT_NEW.union(Status::IGNORED);
 const STASH_BASE_PARENT: usize = 0;
 const STASH_INDEX_PARENT: usize = 1;
 const MERGED_INDEX_STAGE: i32 = 0;
@@ -59,6 +65,16 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     }
     mark_same_second_index_entries_for_content_check(&repository)?;
     require_local_changes(SAVE_OPERATION, &repository, request.include_untracked)?;
+    let marked = marked_changes(&repository, &index)?;
+    if !marked.is_empty() {
+        let paths = marked.iter().map(|path| encode(path)).collect();
+        return Err(refused(SAVE_OPERATION, StashMutationRefusal::MarkedFilesChanged { paths }));
+    }
+    let paths = unsaved_in_untracked_folders(&repository, &index, request.include_untracked)?;
+    if !paths.is_empty() {
+        let refusal = StashMutationRefusal::UnsavedFilesInUntrackedFolder { paths };
+        return Err(refused(SAVE_OPERATION, refusal));
+    }
     let signature = repository
         .signature()
         .map_err(|_| refused(SAVE_OPERATION, StashMutationRefusal::MissingIdentity))?;
@@ -70,11 +86,70 @@ pub fn save_stash(repo_path: &str, request: &StashSaveRequest) -> Result<StashEn
     if request.keep_index {
         flags |= StashFlags::KEEP_INDEX;
     }
-    repository
-        .stash_save2(&signature, request.message.as_deref(), Some(flags))
-        .map_err(|err| git_err(SAVE_OPERATION, err))?;
+    let oid = repository.stash_save2(&signature, request.message.as_deref(), Some(flags)).map_err(
+        |error| Error::Git {
+            operation: SAVE_OPERATION,
+            detail: format!("{error}; changes may be in the stash list"),
+        },
+    )?;
+    let saved = || {
+        crate::stash::list_stashes(repo_path)?
+            .entries
+            .into_iter()
+            .find(|entry| entry.oid == oid.to_string())
+            .ok_or_else(|| Error::Git {
+                operation: SAVE_OPERATION,
+                detail: SAVED_STASH_MISSING.to_owned(),
+            })
+    };
+    saved().map_err(|error| Error::Git {
+        operation: SAVE_OPERATION,
+        detail: format!("stash {oid}: {error}; changes may be in the stash list"),
+    })
+}
 
-    newest_entry(SAVE_OPERATION, repo_path)
+fn unsaved_in_untracked_folders(
+    repository: &Repository,
+    index: &Index,
+    include_untracked: bool,
+) -> Result<Vec<String>, Error> {
+    let failed = |err| git_err(SAVE_OPERATION, err);
+    let mut top_level = StatusOptions::new();
+    top_level.include_untracked(true).update_index(false);
+    let mut contents = StatusOptions::new();
+    contents
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(true)
+        .update_index(false);
+    let mut removed = BTreeSet::new();
+    for entry in repository.statuses(Some(&mut top_level)).map_err(failed)?.iter() {
+        let path = entry.path_bytes();
+        let Some(folder) = path.strip_suffix(FOLDER_END) else {
+            continue;
+        };
+        let relative = Path::new(OsStr::from_bytes(folder));
+        if include_untracked || index.get_path(relative, MERGED_INDEX_STAGE).is_some() {
+            removed.insert(path.to_vec());
+        }
+    }
+    if removed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let contents = repository.statuses(Some(&mut contents)).map_err(failed)?;
+    Ok(contents
+        .iter()
+        .filter(|entry| {
+            let path = entry.path_bytes();
+            let saved = include_untracked
+                && entry.status() != Status::IGNORED
+                && !path.ends_with(FOLDER_END);
+            !saved
+                && entry.status().intersects(UNTRACKED)
+                && removed.iter().any(|folder| path.starts_with(folder) && path != folder)
+        })
+        .map(|entry| encode(entry.path_bytes()))
+        .collect())
 }
 
 fn mark_same_second_index_entries_for_content_check(repository: &Repository) -> Result<(), Error> {
@@ -138,6 +213,16 @@ pub fn pop_stash(
     request: &StashPopRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<StashListing, Error> {
+    pop_stash_reporting_removal(repo_path, request, environment)??;
+    crate::stash::list_stashes(repo_path)
+}
+
+// see NGG-4366
+pub(crate) fn pop_stash_reporting_removal(
+    repo_path: &str,
+    request: &StashPopRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<Result<(), Error>, Error> {
     let mut repository = open_repository(repo_path)?;
     let lock_repository = open_repository(repo_path)?;
     let stash = LockedStash::new(
@@ -154,9 +239,7 @@ pub fn pop_stash(
         &request.oid,
         request.reinstate_index,
     )?;
-    stash.remove()?;
-    drop(repository);
-    crate::stash::list_stashes(repo_path)
+    Ok(stash.remove())
 }
 
 fn apply_without_conflict(
@@ -382,13 +465,4 @@ fn require_local_changes(
         return Err(refused(operation, StashMutationRefusal::NoLocalChanges));
     }
     Ok(())
-}
-
-fn newest_entry(operation: &'static str, repo_path: &str) -> Result<StashEntry, Error> {
-    let listing = crate::stash::list_stashes(repo_path)?;
-    listing
-        .entries
-        .into_iter()
-        .find(|entry| entry.index == 0)
-        .ok_or_else(|| Error::Git { operation, detail: NEWEST_STASH_MISSING.to_string() })
 }

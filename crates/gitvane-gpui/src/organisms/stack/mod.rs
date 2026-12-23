@@ -161,6 +161,7 @@ pub fn stack_panel(
                 &text,
                 &ConsequenceView::none(),
                 cancel_label,
+                true,
                 Box::new(action_click(on_action, StackAction::Confirm)),
                 Box::new(action_click(on_action, StackAction::Cancel)),
             )

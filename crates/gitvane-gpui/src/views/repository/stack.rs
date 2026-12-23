@@ -127,7 +127,10 @@ impl RepositoryView {
             StackAction::AdoptRemote(index) => {
                 self.run_stack(self.stack.remote_adopt_plan(index), cx)
             }
-            StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
+            StackAction::Checkout(index) => match self.stack.branch_name(index) {
+                Ok(name) => self.spawn_switch(name, None, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
             StackAction::OpenPullRequest(index) => match self.stack.pull_request_number(index) {
                 Ok(number) => {
@@ -163,14 +166,14 @@ impl RepositoryView {
                 }
             }
             StackAction::OpenResolver => match self.stack.resolver_path() {
-                Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
+                Ok(path) => self.replace_conflicts(ConflictScope::Worktree(path), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::ResolveWithAgent => self.run_stack(self.stack.conflict_agent_plan(), cx),
             StackAction::AcceptAgentProposal => self.run_stack(self.stack.accept_agent_plan(), cx),
             StackAction::RejectAgentProposal => self.run_stack(self.stack.reject_agent_plan(), cx),
             StackAction::ResolveBranch(index) => match self.stack.resolve_branch(index) {
-                Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
+                Ok(path) => self.replace_conflicts(ConflictScope::Worktree(path), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::Restore(index) => {

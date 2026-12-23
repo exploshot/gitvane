@@ -193,7 +193,7 @@ impl WorkingMutation {
             HunkAction::Discard => (
                 copy::JOB_DISCARDING,
                 copy::DISCARD_FAILED,
-                MutationOperation::DiscardHunk { selection },
+                MutationOperation::DiscardHunk { selection, confirm_without_backup: false },
             ),
         };
         Self { job, failure, operations: vec![operation], follow: None }

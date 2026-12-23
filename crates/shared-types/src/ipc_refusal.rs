@@ -47,6 +47,9 @@ pub enum IpcRefusal {
         reason: IpcAgentToolingRefusal,
     },
     FlowAgentRunFailed,
+    Switch {
+        reason: shared_errors::SwitchMutationRefusal,
+    },
     Stash {
         reason: IpcStashRefusal,
     },
@@ -122,6 +125,7 @@ impl IpcRefusal {
             }
             Self::AgentTooling { reason } => code == reason.code(),
             Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
+            Self::Switch { .. } => code == "switch_mutation_refused",
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -561,6 +565,8 @@ ipc_refusal!(IpcStashRefusal, StashMutationRefusal {
     ConflictsOnApply { .. },
     LocalChangesWouldBeOverwritten { .. },
     IntentToAddEntry { .. },
+    MarkedFilesChanged { .. },
+    UnsavedFilesInUntrackedFolder { .. },
     MissingIdentity,
     EntryMoved { .. },
 });
@@ -669,10 +675,14 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::Flow {
             reason: shared_errors::FlowRejection::AgentRunFailed { .. },
         } => Some(IpcRefusal::FlowAgentRunFailed),
-        shared_errors::Error::Dispatch { source, .. } => refusal(source),
+        shared_errors::Error::Dispatch { source, .. }
+        | shared_errors::Error::DiscardInterrupted { primary: source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {
             Some(IpcRefusal::SavedPrView { reason: reason.into() })
+        }
+        shared_errors::Error::SwitchMutationRefused { reason, .. } => {
+            Some(IpcRefusal::Switch { reason: reason.clone() })
         }
         shared_errors::Error::StashMutationRefused { reason, .. } => {
             Some(IpcRefusal::Stash { reason: reason.into() })

@@ -43,6 +43,10 @@ impl Error {
             Self::PrimaryCleanup { primary, .. } if audience == MessageAudience::Remote => {
                 primary.user_message(audience)
             }
+            Self::DiscardInterrupted { primary, id } => {
+                let primary = primary.user_message(audience);
+                format!("{primary}{}", crate::render_saved_discard(id))
+            }
             Self::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
             Self::WorktreeRemoveDirty { .. } => WORKTREE_REMOVE_DIRTY_MESSAGE.to_owned(),
             Self::WorktreeRemoveDirtyCounts { modified, untracked, .. } => format!(

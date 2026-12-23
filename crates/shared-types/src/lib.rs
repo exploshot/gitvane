@@ -372,6 +372,20 @@ pub use stash::{
     StashSaveRequest,
 };
 
+pub mod switch;
+
+pub use switch::{
+    SwitchChangesChoice, SwitchReturnOutcome, SwitchReturnStatus, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest,
+};
+
+pub mod discard;
+
+pub use discard::{
+    DiscardCaptureOutcome, DiscardConflict, DiscardListing, DiscardNotSavedReason,
+    DiscardOperation, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
+};
+
 pub mod branch_integration;
 pub mod durable;
 pub mod shortcut_ids;
@@ -1002,6 +1016,8 @@ pub struct ConflictEditor {
 #[serde(rename_all = "camelCase")]
 pub struct MergeConflict {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_oid: Option<String>,
     pub ancestor: Option<ConflictBlob>,
     pub ours: Option<ConflictBlob>,
     pub theirs: Option<ConflictBlob>,
@@ -1021,6 +1037,8 @@ pub enum ConflictResolutionChoice {
 #[serde(rename_all = "camelCase")]
 pub struct ConflictResolution {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_oid: Option<String>,
     pub choice: ConflictResolutionChoice,
 }
 
@@ -1144,6 +1162,15 @@ pub struct CommitOutcome {
     pub stdout: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stderr: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetOutcome {
+    #[serde(flatten)]
+    pub commit: CommitOutcome,
+    #[serde(flatten)]
+    pub discard: DiscardCaptureOutcome,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1804,6 +1831,10 @@ pub struct ResetRequest {
     pub mode: ResetMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_without_backup: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirmed_unsaved_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

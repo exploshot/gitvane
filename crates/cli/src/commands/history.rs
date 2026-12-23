@@ -139,7 +139,10 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
 }
 
 pub fn finalize_prompt(purge_id: &str) -> String {
-    format!("Finalize purge {}? This cannot be undone.\n", views::sanitize(purge_id))
+    format!(
+        "Finalize purge {}? This cannot be undone and removes every saved discard in this repository.\n",
+        views::sanitize(purge_id)
+    )
 }
 
 fn matcher(path: &Path) -> Result<PathMatcher, Failure> {

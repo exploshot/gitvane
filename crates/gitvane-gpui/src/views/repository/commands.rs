@@ -187,10 +187,8 @@ impl RepositoryView {
                 }
             }
             CommandAction::Options(kind) => {
-                if self.commands.open().is_none() {
-                    self.close_panels();
-                }
-                if let Err(refusal) = self.commands.toggle(kind) {
+                let ready = self.commands.open().is_some() || self.close_panels(cx);
+                if ready && let Err(refusal) = self.commands.toggle(kind) {
                     self.refuse_command(refusal, cx);
                 }
             }

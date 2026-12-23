@@ -401,7 +401,6 @@ impl RebaseDraft {
             operations: vec![MutationOperation::ExecuteRebase { plan: self.plan.clone() }],
             job: copy::JOB_REBASING,
             failure: copy::REBASE_FAILED,
-            checkout: false,
         })
     }
 }

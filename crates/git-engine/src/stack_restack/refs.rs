@@ -9,6 +9,7 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 #[cfg(not(target_os = "macos"))]
 use crate::checkout_filters::require_unfiltered_checkout;
+use crate::discard::marked_changes;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 use crate::stack_graph::rejected;
@@ -483,7 +484,10 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
             .update_index(false);
         let statuses =
             repository.statuses(Some(&mut options)).map_err(|err| git_err(OPERATION, err))?;
-        if statuses.iter().any(|entry| entry.status() != Status::CURRENT) {
+        let index = repository.index().map_err(|err| git_err(OPERATION, err))?;
+        if statuses.iter().any(|entry| entry.status() != Status::CURRENT)
+            || !marked_changes(&repository, &index)?.is_empty()
+        {
             return Err(rejected(StackRejection::CheckedOutBranchDirty {
                 branch_name: checkout.branch_name.clone(),
                 worktree_path: checkout.worktree_path.display().to_string(),

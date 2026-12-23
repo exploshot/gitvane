@@ -49,6 +49,9 @@ impl Fixture {
         git_engine::resolve_merge_conflicts(
             self.path(),
             &[ConflictResolution {
+                workdir_oid: git_engine::get_merge_conflicts(self.path()).unwrap()[0]
+                    .workdir_oid
+                    .clone(),
                 path: CONFLICT.to_owned(),
                 choice: ConflictResolutionChoice::Ours,
             }],

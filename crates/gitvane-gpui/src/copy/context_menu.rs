@@ -166,12 +166,13 @@ pub const CONFIRM_ACTION: &str = "Confirm";
 pub const CONFIRM_WARNING_DELETE_BRANCH: &str =
     "The branch is deleted; commits only it holds can become unreachable.";
 pub const CONFIRM_WARNING_DELETE_TAG: &str = "The tag is deleted.";
-pub const CONFIRM_WARNING_RESET_HARD: &str =
-    "The current branch moves to this commit and uncommitted changes are discarded.";
+pub const CONFIRM_WARNING_RESET_HARD: &str = "The current branch moves to this commit and uncommitted changes are discarded. You can \
+    bring this back: discarded changes are kept for 14 days or 500 MB per repository, \
+    whichever comes first.";
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
-pub const CONFIRM_WARNING_RESTORE_FILE: &str =
-    "Working-tree changes to this file are discarded and cannot be recovered.";
+pub const CONFIRM_WARNING_RESTORE_FILE: &str = "Working-tree changes to this file are discarded. You can bring this back: discarded \
+    changes are kept for 14 days or 500 MB per repository, whichever comes first.";
 pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
 pub const CONFIRM_WARNING_MOVE_COMMIT: &str =
     "This commit may already be on a remote. Moving it rewrites published history.";

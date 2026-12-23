@@ -1,4 +1,4 @@
-use shared_types::RepositoryAgentChoice;
+use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
 use crate::agent_author::planned_run_commit;
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
@@ -107,27 +107,35 @@ pub fn is_queued_waiting_for_choice(
 pub fn resolve_repository_choice(store: &SqlStore, common: &Path) -> Result<IsolationClass> {
     let identity = repository_identity_from_directory(common)?;
     let repository_id = repository_id(common)?;
-    if let Some(choice) = store::get_repository_agent_choice(store, &repository_id, &identity)? {
-        return match choice {
-            RepositoryAgentChoice::NotAllowed => {
-                Err(run_error(AgentRunError::RunsNotAllowed { repository_id }))
-            }
-            RepositoryAgentChoice::OnThisComputer => Ok(IsolationClass::Host),
-            RepositoryAgentChoice::InMicroVm => Ok(IsolationClass::MicroVm),
-        };
+    if let Some(isolation) = stored_isolation(store, &repository_id, &identity)? {
+        return Ok(isolation);
     }
-    if store.repository_has_microvm_agent_run(&repository_id)?
-        && store::set_first_repository_agent_choice(
+    if store.repository_has_microvm_agent_run(&repository_id)? {
+        store::set_first_repository_agent_choice(
             store,
             &repository_id,
             &identity,
             RepositoryAgentChoice::InMicroVm,
             now_ms()?,
-        )?
-    {
-        return Ok(IsolationClass::MicroVm);
+        )?;
     }
-    Err(run_error(AgentRunError::ChoiceRequired { repository_id }))
+    stored_isolation(store, &repository_id, &identity)?
+        .ok_or_else(|| run_error(AgentRunError::ChoiceRequired { repository_id }))
+}
+
+fn stored_isolation(
+    store: &SqlStore,
+    repository_id: &str,
+    identity: &RepositoryIdentity,
+) -> Result<Option<IsolationClass>> {
+    match store::get_repository_agent_choice(store, repository_id, identity)? {
+        None => Ok(None),
+        Some(RepositoryAgentChoice::NotAllowed) => Err(run_error(AgentRunError::RunsNotAllowed {
+            repository_id: repository_id.to_owned(),
+        })),
+        Some(RepositoryAgentChoice::OnThisComputer) => Ok(Some(IsolationClass::Host)),
+        Some(RepositoryAgentChoice::InMicroVm) => Ok(Some(IsolationClass::MicroVm)),
+    }
 }
 
 pub fn is_commit_confirmed_or_own(

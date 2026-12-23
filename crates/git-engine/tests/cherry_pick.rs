@@ -158,6 +158,9 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
     resolve_merge_conflicts(
         path(&fixture),
         &[ConflictResolution {
+            workdir_oid: git_engine::get_merge_conflicts(path(&fixture)).unwrap()[0]
+                .workdir_oid
+                .clone(),
             path: TRACKED_FILE.to_owned(),
             choice: ConflictResolutionChoice::Theirs,
         }],

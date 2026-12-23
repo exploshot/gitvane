@@ -76,11 +76,11 @@ pub fn plan_pull_request_checkout(
     {
         return Err(Error::Validation { reason: INVALID_HEAD.to_owned() });
     }
+    if let Some(branch) = &input.head_branch {
+        validated(branch, INVALID_BRANCH)?;
+    }
     let branch_name = match input.head_branch {
-        Some(branch) => {
-            validated(&branch, INVALID_BRANCH)?;
-            branch
-        }
+        Some(branch) => branch,
         None => format!("{FALLBACK_BRANCH_PREFIX}{}", input.number),
     };
     let fetched_ref = format!("{DESTINATION_PREFIX}{}", input.number);

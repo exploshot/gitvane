@@ -136,17 +136,18 @@ use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
-    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
-    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphPageRequest,
-    GraphSeedFilter, HistorySearchHit, HistorySearchOutcome, HistorySearchRequest, IssueTransition,
-    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken,
-    OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
+    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity,
+    CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest, DiffFile,
+    DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, DiscardListing, GraphPage,
+    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, IssueTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SuggestionApplyRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    SubmoduleInspection, SuggestionApplyRequest, SwitchWithChangesOutcome,
+    SwitchWithChangesRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -2328,6 +2329,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn switch_with_changes(
+        &self,
+        path: PathBuf,
+        request: SwitchWithChangesRequest,
+    ) -> RuntimeFuture<SwitchWithChangesOutcome> {
+        self.on_session(move |session| async move {
+            session
+                .mutate(path, MutationOperation::SwitchWithChanges { request })
+                .await?
+                .into_switch_with_changes()
+        })
+    }
+
     pub fn provider_issue_url(
         &self,
         repository: ProviderRepository,
@@ -3353,14 +3367,6 @@ impl RepositoryRuntime {
                         stack_panel::confirm_import(&session, path, tool, *preview, sink).await?;
                     return Ok(StackOutcome::Imported(Box::new(outcome)));
                 }
-                StackPlan::Checkout(target) => {
-                    session
-                        .mutate(
-                            path,
-                            MutationOperation::Checkout { request: CheckoutRequest { target } },
-                        )
-                        .await?;
-                }
             }
             Ok(StackOutcome::Done)
         })
@@ -4056,6 +4062,10 @@ impl RepositoryRuntime {
                 .into_list_rebase_recoveries()?;
             Ok(listing.entries)
         })
+    }
+
+    pub fn list_discards(&self, path: PathBuf) -> RuntimeFuture<DiscardListing> {
+        self.read_operation(path, ReadOperation::Discards {}, ReadResult::into_list_discards)
     }
 
     pub fn integrate(

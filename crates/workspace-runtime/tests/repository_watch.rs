@@ -372,7 +372,7 @@ fn native_watcher_recovers_the_ref_namespace_minted_by_the_first_fast_forward_pu
 
     let outcome = git_engine::pull_branch(
         repo_path,
-        &PullRequest { policy: PullPolicy::FastForwardOnly },
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::FastForwardOnly },
         &RefusingCredentials,
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,

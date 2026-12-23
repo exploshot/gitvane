@@ -345,6 +345,7 @@ async fn run_read(
                             views::sanitize(&item.status)
                         )
                     })
+                    .chain(page.only_in_fork().then(|| views::PIPELINE_IN_FORK.to_owned()))
                     .collect::<Vec<_>>()
                     .join("\n"),
             };

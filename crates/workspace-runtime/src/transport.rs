@@ -199,20 +199,39 @@ where
         _ => None,
     };
     let common = admission.common().to_path_buf();
+    let kind = if credentials.unattended() {
+        GitOperationKind::AutomaticFetch
+    } else {
+        GitOperationKind::BackgroundTransportMutation
+    };
+    let jobs = scheduler.clone();
     scheduler
-        .run(GitOperationKind::BackgroundTransportMutation, Some(common), job, move |context| {
+        .run(kind, Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
+            let unattended = credentials.unattended();
+            if unattended {
+                gate.try_acquire(Arc::clone(&publication_admission))?.release()?;
+            }
+            let fetch_publication = std::cell::RefCell::new(None);
             external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
             let path = admission
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
             let publication = LazyPublication::new(gate.as_ref(), publication_admission)
-                .for_transport(&operation);
+                .for_transport(&operation)
+                .try_only(unattended);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
                 context.checkpoint()?;
+                let mut publishing = fetch_publication.borrow_mut();
+                if unattended
+                    && phase != git_engine::TransportCheckpointPhase::BeforeDispatch
+                    && publishing.is_none()
+                {
+                    *publishing = Some(jobs.begin_fetch_publication(&context)?);
+                }
                 publication.enter_for(phase)?;
                 external_checkpoint(phase)?;
                 publication.checkpoint()
@@ -250,17 +269,29 @@ pub(crate) struct LazyPublication<'a> {
     admission: Arc<RepositoryAdmission>,
     held: std::cell::RefCell<Option<Box<dyn HeldPublication>>>,
     transport: Option<&'a TransportOperation>,
+    try_only: bool,
 }
 impl<'a> LazyPublication<'a> {
     pub(crate) fn new(
         gate: &'a dyn MutationAdmission,
         admission: Arc<RepositoryAdmission>,
     ) -> Self {
-        Self { gate, admission, held: std::cell::RefCell::new(None), transport: None }
+        Self {
+            gate,
+            admission,
+            held: std::cell::RefCell::new(None),
+            transport: None,
+            try_only: false,
+        }
     }
 
     fn for_transport(mut self, operation: &'a TransportOperation) -> Self {
         self.transport = Some(operation);
+        self
+    }
+
+    fn try_only(mut self, try_only: bool) -> Self {
+        self.try_only = try_only;
         self
     }
 
@@ -276,14 +307,18 @@ impl<'a> LazyPublication<'a> {
         );
         let mut held = self.held.borrow_mut();
         if acquiring && held.is_none() {
-            let guard = match self.transport {
-                Some(operation)
-                    if phase
-                        != git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
-                {
-                    self.gate.acquire_for_transport(Arc::clone(&self.admission), operation)?
+            let guard = if self.try_only {
+                self.gate.try_acquire(Arc::clone(&self.admission))?
+            } else {
+                match self.transport {
+                    Some(operation)
+                        if phase
+                            != git_engine::TransportCheckpointPhase::FetchBeforeLocalBranchUpdate =>
+                    {
+                        self.gate.acquire_for_transport(Arc::clone(&self.admission), operation)?
+                    }
+                    _ => self.gate.acquire(Arc::clone(&self.admission))?,
                 }
-                _ => self.gate.acquire(Arc::clone(&self.admission))?,
             };
             *held = Some(guard.enter_publication()?);
         }

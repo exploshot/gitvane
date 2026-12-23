@@ -940,11 +940,10 @@ where
         }
         return Box::pin(agent_bus::run(command.clone(), &crate::data_dir::app_data_dir()?)).await;
     }
-    if let Command::Agent {
-        command: agent::AgentCommand::Tool { command: agent_tool::ToolCommand::Scope { set } },
-    } = &command
+    if let Command::Agent { command: agent::AgentCommand::Tool { command } } = &command
+        && !command.needs_repository()
     {
-        return Box::pin(agent_tool::scope(*set, global)).await;
+        return Box::pin(agent_tool::run_without_repository(command.clone(), global)).await;
     }
     let insights_command = match &command {
         Command::Insights { command } => Some(command.clone()),

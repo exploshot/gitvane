@@ -199,6 +199,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         assert!(result.matches(&operation));
         match result {
             ReadResult::IssuePrefixSources(_)
+            | ReadResult::AutomaticFetchStatus(_)
             | ReadResult::MessageInsights(_)
             | ReadResult::MessageInsightsSample(_)
             | ReadResult::Remotes(_)
@@ -243,6 +244,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::DependencyUsages(_)
             | ReadResult::DependencyBumpPlan(_)
             | ReadResult::StatusSnapshot(_)
+            | ReadResult::RejectedPush(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::CommitPatch(_)
             | ReadResult::FileHotspots(_)

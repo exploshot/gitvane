@@ -291,6 +291,9 @@ const CLI_OPTIONS: &[SettingChoice] = &[Codex, ClaudeCode];
 
 #[rustfmt::skip]
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
+    SettingDescriptor::global(SettingId::AutomaticFetchScope, Git, choice(&[Off, ActiveRepository, AllRepositories])),
+    SettingDescriptor::global(SettingId::AutomaticFetchInterval, Git, choice(&[FiveMinutes, FifteenMinutes, SixtyMinutes])),
+    SettingDescriptor::global(SettingId::AutomaticFetchPrune, Git, Toggle),
     SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, Toggle),
     SettingDescriptor::global(SettingId::FeedbackEmail, General, Text),
     SettingDescriptor::global(SettingId::FeedbackIdentified, General, Toggle),

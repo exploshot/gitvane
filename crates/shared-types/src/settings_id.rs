@@ -1,5 +1,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingId {
+    AutomaticFetchScope,
+    AutomaticFetchInterval,
+    AutomaticFetchPrune,
     RestoreSessionOnLaunch,
     FeedbackEmail,
     FeedbackIdentified,
@@ -59,6 +62,9 @@ pub enum SettingId {
 impl SettingId {
     pub const fn key(self) -> &'static str {
         match self {
+            Self::AutomaticFetchScope => "automaticFetch.scope",
+            Self::AutomaticFetchInterval => "automaticFetch.interval",
+            Self::AutomaticFetchPrune => "automaticFetch.prune",
             Self::RestoreSessionOnLaunch => "general.restoreSessionOnLaunch",
             Self::FeedbackEmail => "feedback.lastEmail",
             Self::FeedbackIdentified => "feedback.identified",
@@ -119,6 +125,11 @@ impl SettingId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingChoice {
+    SixtyMinutes,
+    FifteenMinutes,
+    FiveMinutes,
+    AllRepositories,
+    ActiveRepository,
     Compact,
     Comfortable,
     Spacious,
@@ -167,6 +178,11 @@ pub enum SettingChoice {
 impl SettingChoice {
     pub const fn value(self) -> &'static str {
         match self {
+            Self::ActiveRepository => "active",
+            Self::AllRepositories => "all",
+            Self::FiveMinutes => "5",
+            Self::FifteenMinutes => "15",
+            Self::SixtyMinutes => "60",
             Self::Compact => "compact",
             Self::Comfortable => "comfortable",
             Self::Spacious => "spacious",

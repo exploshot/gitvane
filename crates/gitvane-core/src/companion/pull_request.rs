@@ -22,7 +22,7 @@ use workspace_runtime::pull_request_snapshot::complete_files_at_head;
 use super::writing::provider_repository;
 use super::{CompanionHost, MAX_DIFF_LINE_CHARACTERS, Right, Work, rejected, text, within_budget};
 use crate::provider_commands::{
-    get_provider_job_log_impl, get_provider_target_status_impl,
+    get_provider_job_log_impl, get_provider_review_status_impl,
     run_provider_pull_request_action_impl,
 };
 use crate::provider_environment::ProviderEnvironment;
@@ -107,7 +107,7 @@ async fn deciding_checks(
             runs: pipeline.jobs,
         });
     }
-    let status = get_provider_target_status_impl(provider, repository.clone(), number).await?;
+    let status = get_provider_review_status_impl(provider, repository.clone(), number).await?;
     if status.head_oid != head {
         return Err(rejected(CompanionRejection::StateChanged));
     }

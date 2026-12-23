@@ -150,7 +150,11 @@ async fn pull_fast_forward(
         .request(
             grant,
             RepositoryOperation::Transport(TransportOperation::Pull {
-                request: PullRequest { policy: PullPolicy::FastForwardOnly },
+                request: PullRequest {
+                    target: None,
+                    expected_branch: None,
+                    policy: PullPolicy::FastForwardOnly,
+                },
             }),
         )
         .await?;

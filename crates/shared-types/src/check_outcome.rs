@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::provider::ProviderCheck;
 
+pub const FORK_PIPELINE_NOT_COUNTED: &str = "fork_pipeline_not_counted";
 const STARTED_BY_HAND: &str = "manual";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,7 +24,7 @@ impl CheckOutcome {
             "failure" | "failed" | "error" | "timed_out" | "timedout" | "action_required"
             | "actionrequired" | "startup_failure" => Self::Failed,
             "cancelled" | "canceled" => Self::Cancelled,
-            "neutral" | "skipped" => Self::Neutral,
+            "neutral" | "skipped" | FORK_PIPELINE_NOT_COUNTED => Self::Neutral,
             "running"
             | "in_progress"
             | "preparing"

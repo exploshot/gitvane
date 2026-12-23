@@ -1,12 +1,13 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, div, px};
 use gpui_base::v_flex;
 use shared_types::agent_tooling::{
-    McpServerActivation, McpServerStatus, ToolCallRecord, ToolDecision, ToolGrantPreviewDecision,
+    McpServerActivation, McpServerStatus, SavedToolApproval, ToolCallRecord, ToolDecision,
+    ToolGrantPreviewDecision,
 };
 
-use super::consequence_confirmation;
+use super::{consequence_confirmation, scrim_modal};
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, meta_text,
     muted_text, press_if, secondary_button, skeleton_block, toggle,
@@ -14,8 +15,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
-    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, agent_tooling_scope_id,
-    agent_tooling_server_id, agent_tooling_tool_id,
+    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, AGENT_TOOLING_SAVED_LIST_ID,
+    AGENT_TOOLING_TAKE_BACK_ALL_ID, AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id,
+    agent_tooling_server_id, agent_tooling_take_back_id, agent_tooling_tool_id,
 };
 use crate::messages::escape_control;
 use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
@@ -112,6 +114,68 @@ fn digest_line((label, value): (&str, &str)) -> Div {
     meta_text(format!("{label}{separator}{}", escape_control(value)))
 }
 
+fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
+    let sep = copy::AGENT_CHANNELS_SEPARATOR;
+    let repository = match (&saved.repository_path, saved.approval.repository_identity()) {
+        (Some(path), _) => escape_control(path),
+        (None, Some(_)) => copy::AGENT_TOOLING_SAVED_UNKNOWN.to_owned(),
+        (None, None) => copy::AGENT_TOOLING_SAVED_EVERYWHERE.to_owned(),
+    };
+    let scope = copy::tooling_scope(saved.approval.scope());
+    let run = saved.approval.run_id().map(|run| meta_text(run.to_hex()).truncate());
+    let headline =
+        format!("{}{sep}{scope}{sep}{repository}", copy::tooling_tool(saved.approval.tool()));
+    let head = layout::inline(layout::NORMAL)
+        .child(layout::flexible().truncate().child(headline))
+        .child(secondary_button(
+            agent_tooling_take_back_id(&saved.id),
+            copy::AGENT_TOOLING_TAKE_BACK,
+            action_click(on_action, ChannelAction::TakeBackOne(saved.id.clone())),
+        ));
+    v_flex().child(head).children(run)
+}
+
+fn saved_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
+    let failed = model.saved.failed();
+    let saved = model.saved.ready();
+    let any = saved.is_some_and(|rows| !rows.is_empty());
+    let buttons = [
+        (
+            AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID,
+            copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY,
+            any,
+            ChannelAction::TakeBackRepository,
+        ),
+        (
+            AGENT_TOOLING_TAKE_BACK_ALL_ID,
+            copy::AGENT_TOOLING_TAKE_BACK_ALL,
+            any || failed,
+            ChannelAction::TakeBackAll,
+        ),
+    ]
+    .map(|(id, label, enabled, action)| {
+        let press = press_if(enabled, action_click(on_action, action));
+        button(ButtonKind::Secondary, id, label, press).into_any_element()
+    });
+    let area = match saved {
+        Some(rows) if any => {
+            let rows = rows.iter().map(|row| saved_row(row, on_action));
+            let list = v_flex().size_full().gap_2().scroll_y(AGENT_TOOLING_SAVED_LIST_ID);
+            Some(div().flex_1().min_h_0().child(list.children(rows)))
+        }
+        None if !failed => Some(div().child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS))),
+        _ => None,
+    };
+    let empty = if failed {
+        copy::AGENT_TOOLING_SAVED_FAILED_DETAIL
+    } else {
+        copy::AGENT_TOOLING_SAVED_EMPTY
+    };
+    titled_section(copy::AGENT_TOOLING_SAVED, buttons, area, empty)
+        .flex_none()
+        .h(px(theme::AGENT_TOOLING_SAVED_HEIGHT_PX))
+}
+
 fn call_row(call: &ToolCallRecord) -> Div {
     let (sep, unit) = (copy::AGENT_CHANNELS_SEPARATOR, copy::AGENT_TOOLING_MS_UNIT);
     let (server, tool) = (escape_control(call.server()), escape_control(call.tool()));
@@ -186,18 +250,18 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         return panel.child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)).into_any_element();
     }
     let confirmation = model.confirmation().map(|(text, consequence)| {
-        consequence_confirmation(
+        scrim_modal(consequence_confirmation(
             AGENT_TOOLING_CONFIRMATION,
             &text,
             &consequence,
             Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
             Box::new(action_click(on_action, ChannelAction::DismissPending)),
-        )
+        ))
     });
-    panel
-        .children(confirmation)
+    let panel = panel
         .child(scope_row(model, on_action))
         .child(grant_section(model, on_action))
+        .child(saved_section(model, on_action))
         .child(titled_section(
             copy::AGENT_TOOLING_SERVERS,
             [],
@@ -223,6 +287,6 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
             [],
             [],
             copy::AGENT_TOOLING_PROPOSALS_DETAIL,
-        ))
-        .into_any_element()
+        ));
+    div().size_full().child(panel).children(confirmation).into_any_element()
 }

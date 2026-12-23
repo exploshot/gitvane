@@ -46,9 +46,11 @@ fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
 fn data() -> RepositoryData {
     RepositoryData {
         trunk: Listing::Listed("main".to_owned()),
+        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: vec![branch("main", true, HEAD_OID), branch("feature", false, FEATURE_OID)],
         tags: Listing::Listed(Vec::new()),
         remotes: Vec::new(),
+        fetch_status: Listing::Listed(Default::default()),
         stashes: Vec::new(),
         worktrees: Listing::Listed(Vec::new()),
         submodules: Listing::Listed(SubmoduleListing {

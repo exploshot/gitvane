@@ -302,15 +302,16 @@ pub struct CommandReport {
     pub tone: MessageSeverity,
     pub summary: String,
     pub details: Vec<String>,
+    pub fetched: bool,
 }
 
 impl CommandReport {
     fn info(summary: String) -> Self {
-        Self { tone: MessageSeverity::Info, summary, details: Vec::new() }
+        Self { tone: MessageSeverity::Info, summary, details: Vec::new(), fetched: false }
     }
 
     fn warning(summary: String) -> Self {
-        Self { tone: MessageSeverity::Warning, summary, details: Vec::new() }
+        Self { tone: MessageSeverity::Warning, summary, details: Vec::new(), fetched: false }
     }
 }
 
@@ -325,6 +326,29 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn overwrite(&self, report: &shared_types::RejectedPush, protected: bool) -> Option<Self> {
+        let shared_types::RemoteCommitLoss::Known { commits, lost_total, .. } = &report.comparison
+        else {
+            return None;
+        };
+        if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT
+            || commits.iter().filter(|commit| commit.would_be_lost).count() != *lost_total
+            || protected
+            || !valid_oid(&report.local_oid)
+            || report.is_default_branch != Some(false)
+        {
+            return None;
+        }
+        let oid = report.remote_oid.as_ref().filter(|oid| valid_oid(oid))?;
+        let mut plan = self.clone();
+        let TransportOperation::PushRefspec { request } = &mut plan.operation else {
+            return None;
+        };
+        request.expected_remote_oid = Some(oid.clone());
+        request.expected_local_oid = Some(report.local_oid.clone());
+        Some(plan)
+    }
+
     pub fn branch(&self) -> Option<&str> {
         self.branch.as_deref()
     }
@@ -347,7 +371,9 @@ impl CommandPlan {
         require(outcome.updates.iter().all(|update| {
             !update.ref_name.is_empty() && valid_oid(&update.old_oid) && valid_oid(&update.new_oid)
         }))?;
-        Ok(CommandReport::info(copy::fetch_done(&outcome.remote_name, outcome.updates.len())))
+        let report =
+            CommandReport::info(copy::fetch_done(&outcome.remote_name, outcome.updates.len()));
+        Ok(CommandReport { fetched: true, ..report })
     }
 
     fn push_report(&self, outcome: PushOutcome) -> Result<CommandReport> {
@@ -362,6 +388,7 @@ impl CommandPlan {
             tone,
             summary: copy::push_done(&outcome.branch_name, &outcome.remote_name),
             details: warnings,
+            fetched: false,
         })
     }
 }
@@ -395,6 +422,7 @@ fn refusal_line(reason: PullRefusalReason) -> &'static str {
         PullRefusalReason::OperationInProgress => copy::REFUSAL_OPERATION_IN_PROGRESS,
         PullRefusalReason::Diverged => copy::REFUSAL_DIVERGED,
         PullRefusalReason::HeadChanged => copy::REFUSAL_HEAD_CHANGED,
+        PullRefusalReason::RemoteChanged => copy::REJECTED_PUSH_REMOTE_CHANGED,
         PullRefusalReason::UnrelatedHistories => copy::REFUSAL_UNRELATED_HISTORIES,
     }
 }
@@ -425,7 +453,10 @@ impl CommandPlan {
 
     fn pull_report(&self, outcome: &PullOutcome) -> Result<CommandReport> {
         let policy = self.policy.ok_or_else(invalid_outcome)?;
-        require(status_fits_policy(outcome.status, policy))?;
+        require(
+            matches!(&self.operation, TransportOperation::Pull { request } if request.target.is_some())
+                || status_fits_policy(outcome.status, policy),
+        )?;
         self.require_pull_identity(outcome)?;
         require((outcome.status == PullStatus::Refused) == outcome.refusal_reason.is_some())?;
         let report = match (outcome.status, outcome.refusal_reason) {
@@ -442,7 +473,8 @@ impl CommandPlan {
             }
             (PullStatus::Refused, None) => return Err(invalid_outcome()),
         };
-        Ok(CommandReport { details: pull_detail_lines(outcome), ..report })
+        let fetched = outcome.target_oid.is_some();
+        Ok(CommandReport { details: pull_detail_lines(outcome), fetched, ..report })
     }
 }
 
@@ -505,6 +537,20 @@ impl CommandsModel {
 
     pub fn clear_pull_outcome(&mut self) {
         self.pull_outcome = None;
+    }
+
+    pub fn overwrite(
+        &mut self,
+        plan: &CommandPlan,
+        report: &shared_types::RejectedPush,
+        protected: bool,
+    ) -> Option<CommandPlan> {
+        if self.running.is_some() {
+            return None;
+        }
+        let plan = plan.overwrite(report, protected)?;
+        self.running = Some(plan.kind);
+        Some(plan)
     }
 
     pub fn set_pull_job(&mut self, job: Option<u64>) {
@@ -660,7 +706,11 @@ fn build_plan(
             Ok(CommandPlan {
                 kind,
                 operation: TransportOperation::Pull {
-                    request: PullRequest { policy: options.pull_policy },
+                    request: PullRequest {
+                        target: None,
+                        expected_branch: branch.map(str::to_owned),
+                        policy: options.pull_policy,
+                    },
                 },
                 remote: None,
                 branch: branch.map(str::to_owned),
@@ -676,6 +726,7 @@ fn build_plan(
                 kind,
                 operation: TransportOperation::PushRefspec {
                     request: PushRefspecRequest {
+                        expected_local_oid: None,
                         remote_name: remote_name.clone(),
                         source_branch: push_ref.clone(),
                         destination_branch: push_ref,

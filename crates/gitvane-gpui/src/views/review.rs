@@ -4276,6 +4276,7 @@ impl Render for ReviewView {
                     pending_busy: self.threads_writing.contains(&WriteKey::Pending),
                     pending_stale: self.model.pending_review_stale(),
                     checks: self.model.checks(),
+                    checks_empty: self.model.checks_empty(),
                     check_runs: self.model.check_runs(),
                     now_seconds: chrono::Utc::now().timestamp(),
                     ci: self.ci.as_ref(),

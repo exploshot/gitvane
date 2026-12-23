@@ -1,26 +1,36 @@
+use crate::engine_format;
 use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use serde::Serialize;
-use shared_types::provider::ProviderReviewComment;
+use shared_types::provider::{ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
     SnapshotResource, SnapshotResourceState, SnapshotUpsert,
 };
-use store::DURABLE_ENGINE_FILE_NAME;
 use store::engine::{
     PULL_REQUEST_SNAPSHOT_BODY_BYTES, PULL_REQUEST_SNAPSHOT_COMMENTS,
     PULL_REQUEST_SNAPSHOT_MANIFESTS,
 };
+use store::{
+    DURABLE_ENGINE_FILE_NAME, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
+    PullRequestRecord, StoredProviderKind,
+};
 
-use crate::sql_support::{open_store, scratch};
+use crate::record_seed::SeedStore;
+use crate::sql_support::{
+    open_store, provider_account, provider_repository, pull_request, scratch, seeded_id, seeded_oid,
+};
 
 const BEFORE_MANIFEST_FLAGS_FORMAT: u32 = 16;
 const BEFORE_BODY_TOTALS_FORMAT: u32 = 17;
+const BEFORE_CHECKS_RESET_FORMAT: u32 = 23;
 const LEGACY_VALUE_FORMAT: u8 = 1;
 const RECORD_VERSION_BYTES: usize = 8;
 const HEAD: &str = "aaaa";
 const PINNED_AT: i64 = 5;
 const FETCHED_AT: i64 = 6;
 const VALIDATOR: &str = "etag-1";
+const GREEN: &str = "success";
+const GITLAB_SEEDS: [&str; 3] = ["31", "32", "33"];
 const NUMBERS: [u64; 2] = [7, 8];
 
 #[derive(Serialize)]
@@ -217,4 +227,105 @@ async fn format_seventeen_snapshots_gain_a_body_total_matching_their_bodies() {
         records_with_prefix(&path, PULL_REQUEST_SNAPSHOT_BODY_BYTES.prefix().bytes).len(),
         1
     );
+}
+
+#[tokio::test]
+async fn format_twenty_three_checks_are_dropped_and_read_again() {
+    let directory = scratch();
+    let [account_id, repository_id, gitlab_id] = GITLAB_SEEDS.map(seeded_id);
+    let mut github = pull_request(&seeded_oid("ab"));
+    github.facts.ci_status = Some(GREEN.to_owned());
+    github.display.ci_rollup = Some(GREEN.to_owned());
+    let gitlab = PullRequestRecord {
+        id: gitlab_id,
+        provider_repository_id: repository_id.clone(),
+        ..github.clone()
+    };
+    let without_checks = {
+        let store = open_store(directory.path());
+        store.upsert_provider_account(provider_account()).await.expect("GitHub account");
+        let gitlab_account = ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: StoredProviderKind::GitLab,
+            host: ProviderHost::parse("gitlab.com").expect("host"),
+            origin: "https://gitlab.com:443".to_owned(),
+            ..provider_account()
+        };
+        store.upsert_provider_account(gitlab_account).await.expect("GitLab account");
+        store.seed_provider_repository(provider_repository()).await.expect("GitHub repository");
+        let gitlab_repository = ProviderRepositoryRecord {
+            id: repository_id,
+            provider_account_id: account_id,
+            ..provider_repository()
+        };
+        store.seed_provider_repository(gitlab_repository).await.expect("GitLab repository");
+        for record in [&github, &gitlab] {
+            store.upsert_pull_request(record.clone()).await.expect("listed row");
+            let stored = store.find_pull_request(record.id.clone()).await.expect("read");
+            assert_eq!(stored.expect("row").facts.ci_status.as_deref(), Some(GREEN));
+        }
+        let mut stored = manifest(NUMBERS[0]);
+        stored.resources.push(SnapshotResourceState::pending(SnapshotResource::CiChecks));
+        let key = store.cache_pull_request_snapshot(stored).await.expect("cache").key;
+        store
+            .commit_snapshot_delta(key.clone(), comment_delta(&["c1"]), None)
+            .await
+            .expect("comments");
+        let without_checks =
+            store.pull_request_snapshot_body_bytes(key.clone()).await.expect("bytes");
+        let check: ProviderCheck = serde_json::from_value(serde_json::json!({
+            "id": "1", "name": "build", "status": "completed", "conclusion": "success",
+            "headOid": HEAD, "webUrl": null
+        }))
+        .expect("check");
+        let delta = SnapshotDelta {
+            resource: SnapshotResource::CiChecks,
+            synced_head: HEAD.to_owned(),
+            mark: SnapshotMark {
+                validator: Some(VALIDATOR.to_owned()),
+                cursor: None,
+                server_at: FETCHED_AT,
+            },
+            upserts: vec![SnapshotUpsert {
+                id: "1".to_owned(),
+                provider_version: None,
+                body: check,
+            }],
+            deletes: Vec::new(),
+            replace: true,
+        };
+        store.commit_snapshot_delta(key.clone(), delta, None).await.expect("checks");
+        let checks: Vec<ProviderCheck> =
+            store.read_pull_request_snapshot_bodies(key).await.expect("checks");
+        assert_eq!(checks.len(), 1);
+        without_checks
+    };
+    engine_format::set_format(
+        &directory.path().join(DURABLE_ENGINE_FILE_NAME),
+        BEFORE_CHECKS_RESET_FORMAT,
+    );
+
+    let store = open_store(directory.path());
+
+    for (record, kept) in [(github, Some(GREEN)), (gitlab, None)] {
+        let row = store.find_pull_request(record.id).await.expect("read").expect("row survives");
+        assert_eq!(row.facts.ci_status.as_deref(), kept);
+        assert_eq!(row.display.ci_rollup.as_deref(), kept);
+        assert_eq!(row.title, record.title);
+    }
+    let key = key(NUMBERS[0]);
+    let checks: Vec<ProviderCheck> =
+        store.read_pull_request_snapshot_bodies(key.clone()).await.expect("checks");
+    assert!(checks.is_empty());
+    assert_eq!(
+        store.pull_request_snapshot_body_bytes(key.clone()).await.expect("bytes"),
+        without_checks
+    );
+    let resources = store
+        .read_pull_request_snapshot(key)
+        .await
+        .expect("read")
+        .expect("manifest survives")
+        .resources;
+    assert!(resources.contains(&SnapshotResourceState::pending(SnapshotResource::CiChecks)));
 }

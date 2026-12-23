@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use shared_types::companion::CompanionCapability;
 
 pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
@@ -20,75 +18,129 @@ pub const COMPANION_ACTION_STARTED: &str = "not finished";
 pub const COMPANION_ACTION_DONE: &str = "done";
 pub const COMPANION_ACTION_FAILED: &str = "refused";
 pub const COMPANION_LAST_ACTIVE: &str = "Last active";
-pub const COMPANION_ENDPOINT_TITLE: &str = "Connection of this computer";
-pub const COMPANION_ENDPOINT_OFF: &str = "Off. It starts when you pair a phone.";
+pub const COMPANION_ENDPOINT_TITLE: &str = "This computer";
+pub const COMPANION_ENDPOINT_OFF: &str =
+    "Phones cannot reach it yet. This starts when you pair a phone.";
+pub const COMPANION_REACH_RELAY: &str =
+    "Phones can reach it on the same network and through the relay.";
+pub const COMPANION_REACH_RELAY_DOWN: &str =
+    "Phones can reach it on the same network only. The relay is not connected.";
+pub const COMPANION_REACH_NOT_OFFERED: &str =
+    "Phones can reach it on the same network only. Your account server offers no relay.";
+pub const COMPANION_REACH_UNREACHABLE: &str =
+    "Phones can reach it on the same network only. The account server cannot be reached.";
+pub const COMPANION_REACH_NO_RELAY: &str = "Phones can reach it on the same network only.";
+pub const COMPANION_DETAILS: &str = "Details";
+pub const COMPANION_DETAILS_TITLE: &str = "Connection of this computer";
+pub const COMPANION_COPY: &str = "Copy";
 pub const COMPANION_ADDRESSES: &str = "Addresses";
 pub const COMPANION_RELAY: &str = "Relay";
-pub const COMPANION_RELAY_NOT_OFFERED: &str = "The account server offers no relay";
-pub const COMPANION_RELAY_UNREACHABLE: &str = "The account server cannot be reached";
+pub const COMPANION_NO_RELAY: &str = "None";
 pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current list of phones";
-pub const COMPANION_NO_RELAY: &str = "none, phones must share a network with this computer";
-pub const COMPANION_LIST_SEPARATOR: &str = ", ";
+pub const COMPANION_LIST_SEPARATOR: &str = "\n";
+pub const COMPANION_SUMMARY_SEPARATOR: &str = " · ";
 pub const COMPANION_PAIR_AGAIN: &str = "New code";
 pub const COMPANION_PAIRED: &str = "Paired";
-pub const COMPANION_READS: &str =
-    "Can read repositories, stored reviews, agent runs with the agent's answers, and approvals";
-pub const COMPANION_REVOKE_TITLE: &str = "Revoke access for";
-pub const COMPANION_REVOKE_WARNING: &str =
+pub const COMPANION_NONE_TITLE: &str = "No phone paired";
+pub const COMPANION_NOT_ACTIVE: &str = "Not active yet";
+pub const COMPANION_MANAGE: &str = "Manage";
+pub const COMPANION_CLOSE: &str = "Close";
+pub const COMPANION_REMOVE: &str = "Remove phone";
+pub const COMPANION_REMOVE_TITLE: &str = "Remove this phone?";
+pub const COMPANION_REMOVE_WARNING: &str =
     "The phone is disconnected at once and has to be paired again.";
-pub const COMPANION_REVOKE_CONFIRM: &str = "Revoke access";
+pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
+pub const COMPANION_ALWAYS_READS: &str = "A paired phone can always read repositories, stored \
+    reviews, agent runs with the agent's answers, and approvals.";
+pub const COMPANION_REVIEW: &str = "Review phone";
+pub const COMPANION_REVIEW_HINT: &str = "A phone is waiting to be confirmed.";
+pub const COMPANION_EXPIRED: &str = "This code has expired";
+pub const COMPANION_NEW_CODE: &str = "Show a new code";
+pub const COMPANION_PERMISSION_FAILED: &str = "The permission could not be changed";
 pub const COMPANION_PAIRING_FAILED: &str = "The pairing code could not be created";
 pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
 pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
-const COMPANION_RIGHT_SEPARATOR: &str = "; ";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionGroup {
+    PullRequests,
+    Agents,
+}
 
-fn companion_right(capability: CompanionCapability) -> &'static str {
-    match capability {
-        CompanionCapability::DecideApprovals => "can approve or reject waiting flows",
-        CompanionCapability::CancelRuns => "can cancel agent runs",
-        CompanionCapability::SteerRuns => "can send instructions to running agents",
-        CompanionCapability::SubmitReviews => "can approve and request changes on pull requests",
-        CompanionCapability::ReadToolOutput => {
-            "can read tool results of agent runs, file contents included"
-        }
-        CompanionCapability::WriteReviews => "can write, answer and submit review comments",
-        CompanionCapability::ManagePullRequests => {
-            "can rerun checks and change reviewers, labels and draft state"
-        }
-        CompanionCapability::MergePullRequests => "can merge pull requests",
-        CompanionCapability::DecideToolCalls => {
-            "can allow or deny single tool calls of agent runs and read their arguments"
+impl PermissionGroup {
+    pub const ALL: [Self; 2] = [Self::PullRequests, Self::Agents];
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::PullRequests => "Pull requests",
+            Self::Agents => "Agents",
         }
     }
 }
 
-pub fn companion_rights(capabilities: &BTreeSet<CompanionCapability>) -> String {
-    std::iter::once(COMPANION_READS)
-        .chain(capabilities.iter().copied().map(companion_right))
-        .collect::<Vec<_>>()
-        .join(COMPANION_RIGHT_SEPARATOR)
+pub struct Permission {
+    pub group: PermissionGroup,
+    pub order: u8,
+    pub title: &'static str,
+    pub line: &'static str,
 }
 
-pub fn companion_action(capability: CompanionCapability, allowed: bool) -> &'static str {
-    match (capability, allowed) {
-        (CompanionCapability::DecideApprovals, false) => "Allow approvals",
-        (CompanionCapability::DecideApprovals, true) => "Stop approvals",
-        (CompanionCapability::CancelRuns, false) => "Allow cancelling runs",
-        (CompanionCapability::CancelRuns, true) => "Stop cancelling runs",
-        (CompanionCapability::SteerRuns, false) => "Allow instructing agents",
-        (CompanionCapability::SteerRuns, true) => "Stop instructing agents",
-        (CompanionCapability::SubmitReviews, false) => "Allow review decisions",
-        (CompanionCapability::SubmitReviews, true) => "Stop review decisions",
-        (CompanionCapability::WriteReviews, false) => "Allow review comments",
-        (CompanionCapability::WriteReviews, true) => "Stop review comments",
-        (CompanionCapability::ManagePullRequests, false) => "Allow pull request changes",
-        (CompanionCapability::ManagePullRequests, true) => "Stop pull request changes",
-        (CompanionCapability::MergePullRequests, false) => "Allow merging",
-        (CompanionCapability::MergePullRequests, true) => "Stop merging",
-        (CompanionCapability::ReadToolOutput, false) => "Allow tool results",
-        (CompanionCapability::ReadToolOutput, true) => "Stop tool results",
-        (CompanionCapability::DecideToolCalls, false) => "Allow deciding tool calls",
-        (CompanionCapability::DecideToolCalls, true) => "Stop deciding tool calls",
+const fn permission(
+    group: PermissionGroup,
+    order: u8,
+    title: &'static str,
+    line: &'static str,
+) -> Permission {
+    Permission { group, order, title, line }
+}
+
+pub const fn companion_permission(capability: CompanionCapability) -> Permission {
+    use PermissionGroup::{Agents, PullRequests};
+    match capability {
+        CompanionCapability::SubmitReviews => permission(
+            PullRequests,
+            0,
+            "Review decisions",
+            "Approve pull requests and request changes.",
+        ),
+        CompanionCapability::WriteReviews => permission(
+            PullRequests,
+            1,
+            "Review comments",
+            "Write, answer and submit review comments.",
+        ),
+        CompanionCapability::ManagePullRequests => permission(
+            PullRequests,
+            2,
+            "Pull request changes",
+            "Rerun checks and change reviewers, labels and draft state.",
+        ),
+        CompanionCapability::MergePullRequests => permission(
+            PullRequests,
+            3,
+            "Merging",
+            "Merge pull requests. Face ID is asked each time.",
+        ),
+        CompanionCapability::DecideApprovals => {
+            permission(Agents, 0, "Flow approvals", "Approve or reject waiting flows.")
+        }
+        CompanionCapability::DecideToolCalls => permission(
+            Agents,
+            1,
+            "Tool calls",
+            "Allow or deny single tool calls and read their arguments.",
+        ),
+        CompanionCapability::ReadToolOutput => permission(
+            Agents,
+            2,
+            "Tool results",
+            "Read what agent tools returned, file contents included.",
+        ),
+        CompanionCapability::SteerRuns => {
+            permission(Agents, 3, "Instructions", "Send instructions to running agents.")
+        }
+        CompanionCapability::CancelRuns => {
+            permission(Agents, 4, "Cancel runs", "Cancel agent runs.")
+        }
     }
 }
 
@@ -119,4 +171,8 @@ pub fn companion_subject(name: &str, fingerprint: &str) -> String {
 pub fn companion_relay(url: &str, connected: bool) -> String {
     let state = if connected { "connected" } else { "not connected" };
     format!("{url} ({state})")
+}
+
+pub fn companion_permission_count(held: usize, all: usize) -> String {
+    format!("{held} of {all} permissions on")
 }

@@ -12,6 +12,7 @@ pub struct SwitchDialogState {
     pub target: String,
     pub reveal: Option<String>,
     pub head_oid: Option<String>,
+    pub head_branch: Option<String>,
     pub tracked: Vec<String>,
     pub untracked: Vec<String>,
     pub ignored: Vec<String>,

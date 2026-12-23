@@ -55,7 +55,7 @@ fn header(state: &SwitchDialogState) -> Div {
     )
 }
 
-fn file_section(label: &'static str, paths: &[String]) -> Option<Div> {
+fn file_section(label: &'static str, paths: &[String], hint: Option<&'static str>) -> Option<Div> {
     if paths.is_empty() {
         return None;
     }
@@ -65,14 +65,8 @@ fn file_section(label: &'static str, paths: &[String]) -> Option<Div> {
             .px_3()
             .pb_2()
             .child(section_title(label))
-            .children(paths.iter().map(|path| div().type_secondary().child(path.clone()))),
-    )
-}
-
-fn ignored_section(state: &SwitchDialogState) -> Option<Div> {
-    Some(
-        file_section(copy::SWITCH_DIALOG_IGNORED_HEADER, &state.ignored)?
-            .child(div().type_secondary().child(copy::SWITCH_DIALOG_IGNORED_HINT)),
+            .children(paths.iter().map(|path| div().type_secondary().child(path.clone())))
+            .children(hint.map(|hint| div().type_secondary().child(hint))),
     )
 }
 
@@ -105,16 +99,32 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
 }
 
 fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
-    v_flex().flex_1().min_h_0().child(
-        v_flex()
-            .size_full()
-            .gap_1()
-            .scroll_y(SWITCH_DIALOG_BODY_ID)
-            .children(file_section(copy::SWITCH_DIALOG_TRACKED_HEADER, &state.tracked))
-            .children(file_section(copy::SWITCH_DIALOG_UNTRACKED_HEADER, &state.untracked))
-            .children(ignored_section(state))
-            .children(untracked_consent(state, on_action)),
-    )
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .scroll_y(SWITCH_DIALOG_BODY_ID)
+                .children(file_section(
+                    copy::SWITCH_DIALOG_TRACKED_HEADER,
+                    &state.tracked,
+                    Some(copy::SWITCH_DIALOG_TRACKED_HINT),
+                ))
+                .children(file_section(
+                    copy::SWITCH_DIALOG_UNTRACKED_HEADER,
+                    &state.untracked,
+                    None,
+                ))
+                .children(file_section(
+                    copy::SWITCH_DIALOG_IGNORED_HEADER,
+                    &state.ignored,
+                    Some(copy::SWITCH_DIALOG_IGNORED_HINT),
+                )),
+        )
+        .children(untracked_consent(state, on_action))
 }
 
 fn choice_button(

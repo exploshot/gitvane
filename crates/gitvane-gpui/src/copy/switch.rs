@@ -2,17 +2,21 @@ use shared_errors::{SwitchMutationRefusal, render_conflict_location};
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
 
 pub const SWITCH_DIALOG_CARRY: &str = "Take the changes along";
-pub const SWITCH_DIALOG_STASH_RETURN: &str = "Stash, switch, and put them back when I return";
+pub const SWITCH_DIALOG_STASH_RETURN: &str = "Stash, switch, restore later";
 pub const SWITCH_DIALOG_STASH_SWITCH: &str = "Stash and switch";
 pub const SWITCH_DIALOG_CANCEL: &str = "Cancel";
 pub const SWITCH_DIALOG_TRACKED_HEADER: &str = "Tracked files";
 pub const SWITCH_DIALOG_UNTRACKED_HEADER: &str = "Untracked files";
 pub const SWITCH_DIALOG_IGNORED_HEADER: &str = "Ignored files";
+pub const SWITCH_DIALOG_TRACKED_HINT: &str =
+    "Stashing takes every local change to tracked files, not only the files listed above.";
 pub const SWITCH_DIALOG_IGNORED_HINT: &str =
     "Move these files out of the repository, then retry the switch.";
 pub const SWITCH_DIALOG_UNTRACKED_REQUIRED: &str =
     "Tick the box above to stash the untracked files blocking this switch.";
 pub const OPEN_THAT_WORKTREE: &str = "Open that worktree";
+pub const SWITCH_BLOCKED_OPEN_REPOSITORY: &str =
+    "Open the repository window to choose how to handle these changes.";
 
 const SWITCH_RETURN_APPLIED: &str = "Local changes are back on this branch";
 const SWITCH_RETURN_APPLIED_ENTRY_KEPT: &str =

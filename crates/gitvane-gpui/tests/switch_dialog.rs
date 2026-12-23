@@ -89,7 +89,7 @@ fn untracked_files_need_the_checkbox_before_stash_choices_work() {
 }
 
 #[test]
-fn head_moving_after_the_dialog_opens_refuses_the_retry_and_stashes_nothing() {
+fn head_moving_after_the_dialog_opens_refreshes_and_completes_on_retry() {
     let root = tempfile::tempdir().expect("root");
     let repository = init_repository(root.path());
     commit_files(&repository, &[(SHARED_FILE.to_owned(), "base\n".to_owned())], "base");
@@ -110,9 +110,15 @@ fn head_moving_after_the_dialog_opens_refuses_the_retry_and_stashes_nothing() {
     });
     git(&repository, &["commit", "--quiet", "--allow-empty", "-m", "head moved"]);
     click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
-    wait_until(window, "switch dialog never closed", |window| {
-        !present(window, SWITCH_DIALOG_SELECTOR)
+    wait_until(window, "switch never recovered from the stale head and completed", |window| {
+        if current_branch(&repository) == "feature" {
+            return true;
+        }
+        if present(window, SWITCH_DIALOG_SELECTOR) {
+            click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
+        }
+        false
     });
-    assert_eq!(current_branch(&repository), "main");
-    assert!(git(&repository, &["stash", "list"]).is_empty());
+    assert_eq!(fs::read_to_string(repository.join(SHARED_FILE)).expect("file"), "feature\n");
+    assert!(!git(&repository, &["stash", "list"]).is_empty());
 }

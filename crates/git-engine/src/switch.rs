@@ -37,13 +37,17 @@ impl Blockers {
         self.tracked.is_empty() && self.untracked.is_empty() && self.ignored.is_empty()
     }
 
-    fn refusal(self) -> Error {
-        refused(SwitchMutationRefusal::FilesInTheWay {
-            tracked: self.tracked,
-            untracked: self.untracked,
-            ignored: self.ignored,
-            carry_available: self.carry_available,
-        })
+    fn refusal(self, before: &(Option<Oid>, Option<String>), target: &str) -> Error {
+        refused(
+            SwitchMutationRefusal::FilesInTheWay {
+                tracked: self.tracked,
+                untracked: self.untracked,
+                ignored: self.ignored,
+                carry_available: self.carry_available,
+            },
+            before,
+            target,
+        )
     }
 }
 
@@ -242,14 +246,14 @@ pub fn switch_with_changes(
 ) -> Result<SwitchWithChangesOutcome, Error> {
     let repo = open_repository(repo_path)?;
     crate::checkout::require_clean_operation(&repo)?;
-    if crate::agent_worktrees::is_managed_filter_worktree(&repo)? {
-        return Err(refused(SwitchMutationRefusal::AgentWorktree));
-    }
     let before = head_state(&repo)?;
+    if crate::agent_worktrees::is_managed_filter_worktree(&repo)? {
+        return Err(refused(SwitchMutationRefusal::AgentWorktree, &before, &request.target));
+    }
     let expected =
         request.expected_head_oid.as_deref().map(crate::validation::validated_oid).transpose()?;
-    if before.0 != expected {
-        return Err(refused(SwitchMutationRefusal::StaleHead));
+    if before.0 != expected || before.1 != request.expected_branch {
+        return Err(refused(SwitchMutationRefusal::StaleHead, &before, &request.target));
     }
     let (to, target_branch) = match crate::checkout::resolve_branch(&repo, &request.target)? {
         Some((branch, remote)) => (
@@ -268,31 +272,42 @@ pub fn switch_with_changes(
         && let Some(worktree_path) =
             crate::checkout::other_worktree_for_branch(&repo, repo_path, branch)?
     {
-        return Err(refused(SwitchMutationRefusal::CheckedOutElsewhere {
-            branch_name: branch.clone(),
-            worktree_path,
-        }));
+        return Err(refused(
+            SwitchMutationRefusal::CheckedOutElsewhere {
+                branch_name: branch.clone(),
+                worktree_path,
+            },
+            &before,
+            &request.target,
+        ));
     }
     let blockers = blockers(&repo, before.0, to)?;
     if (!blockers.is_empty() && request.choice == SwitchChangesChoice::Unspecified)
         || (request.choice == SwitchChangesChoice::Carry && !blockers.carry_available)
         || !blockers.ignored.is_empty()
     {
-        return Err(blockers.refusal());
+        return Err(blockers.refusal(&before, &request.target));
     }
     if !blockers.untracked.is_empty() && !request.include_untracked {
-        return Err(refused(SwitchMutationRefusal::UntrackedConsentRequired {
-            paths: blockers.untracked,
-        }));
+        return Err(refused(
+            SwitchMutationRefusal::UntrackedConsentRequired { paths: blockers.untracked },
+            &before,
+            &request.target,
+        ));
     }
     if request.choice != SwitchChangesChoice::Unspecified
         && let Some(path) = crate::merge_cleanup::first_dirty_submodule(repo_path, environment)?
     {
-        return Err(refused(SwitchMutationRefusal::SubmoduleChanges { path }));
+        return Err(refused(
+            SwitchMutationRefusal::SubmoduleChanges { path },
+            &before,
+            &request.target,
+        ));
     }
     let message = if request.choice == SwitchChangesChoice::StashAndReturn {
-        let branch =
-            before.1.as_ref().ok_or_else(|| refused(SwitchMutationRefusal::DetachedHead))?;
+        let branch = before.1.as_ref().ok_or_else(|| {
+            refused(SwitchMutationRefusal::DetachedHead, &before, &request.target)
+        })?;
         return_message(&repo, branch)?
     } else {
         STASH_MESSAGE.to_owned()
@@ -324,7 +339,7 @@ pub fn switch_with_changes(
     let mut outcome =
         perform_switch(repo_path, &request.target, &before, stash.as_ref(), environment).map_err(
             |error| match &stash {
-                Some(stash) => stash_failure(stash, error),
+                Some(stash) => stash_failure(stash, error, &before, &request.target),
                 None => error,
             },
         )?;
@@ -414,15 +429,34 @@ fn perform_switch(
     })
 }
 
-fn refused(reason: SwitchMutationRefusal) -> Error {
-    Error::SwitchMutationRefused { operation: SWITCH, reason }
+fn refused(
+    reason: SwitchMutationRefusal,
+    before: &(Option<Oid>, Option<String>),
+    target: &str,
+) -> Error {
+    Error::SwitchMutationRefused {
+        operation: SWITCH,
+        reason,
+        target: target.to_owned(),
+        head_oid: before.0.map(|oid| oid.to_string()),
+        head_branch: before.1.clone(),
+    }
 }
 
-fn stash_failure(stash: &StashEntry, error: Error) -> Error {
-    refused(SwitchMutationRefusal::StashOperationFailed {
-        stash_oid: stash.oid.clone(),
-        detail: error.to_string(),
-    })
+fn stash_failure(
+    stash: &StashEntry,
+    error: Error,
+    before: &(Option<Oid>, Option<String>),
+    target: &str,
+) -> Error {
+    refused(
+        SwitchMutationRefusal::StashOperationFailed {
+            stash_oid: stash.oid.clone(),
+            detail: error.to_string(),
+        },
+        before,
+        target,
+    )
 }
 
 fn restore_stash(
@@ -497,5 +531,7 @@ fn apply_pending_switch_return(
         }
         restore_stash(repo_path, &stash, environment)
     };
-    apply().map(Some).map_err(|error| stash_failure(&stash, error))
+    apply()
+        .map(Some)
+        .map_err(|error| stash_failure(&stash, error, &(None, Some(branch.to_owned())), branch))
 }

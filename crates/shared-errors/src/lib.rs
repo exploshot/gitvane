@@ -1420,7 +1420,13 @@ pub enum Error {
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
     #[error("switch operation refused: {reason}")]
-    SwitchMutationRefused { operation: &'static str, reason: SwitchMutationRefusal },
+    SwitchMutationRefused {
+        operation: &'static str,
+        reason: SwitchMutationRefusal,
+        target: String,
+        head_oid: Option<String>,
+        head_branch: Option<String>,
+    },
 
     // see NGG-193
     #[error(

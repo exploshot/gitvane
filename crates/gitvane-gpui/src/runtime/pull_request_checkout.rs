@@ -71,7 +71,8 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<()> {
-        let expected_head_oid = super::resolve_head(&self.session, &self.path).await?;
+        let (expected_head_oid, expected_branch) =
+            super::resolve_head_state(&self.session, &self.path).await?;
         self.session
             .mutate(
                 self.path.clone(),
@@ -81,6 +82,7 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
                         choice: SwitchChangesChoice::Unspecified,
                         include_untracked: false,
                         expected_head_oid,
+                        expected_branch,
                     },
                 },
             )

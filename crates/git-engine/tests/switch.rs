@@ -52,6 +52,17 @@ impl Fixture {
         choice: SwitchChangesChoice,
         include_untracked: bool,
     ) -> Result<SwitchWithChangesOutcome, Error> {
+        let branch = git(self.path(), &["symbolic-ref", "--short", "HEAD"]);
+        self.switch_with_expected_branch(target, choice, include_untracked, Some(branch))
+    }
+
+    fn switch_with_expected_branch(
+        &self,
+        target: &str,
+        choice: SwitchChangesChoice,
+        include_untracked: bool,
+        expected_branch: Option<String>,
+    ) -> Result<SwitchWithChangesOutcome, Error> {
         git_engine::switch_with_changes(
             self.path().to_str().expect("UTF-8 repository"),
             &SwitchWithChangesRequest {
@@ -59,6 +70,7 @@ impl Fixture {
                 choice,
                 include_untracked,
                 expected_head_oid: Some(git(self.path(), &["rev-parse", "HEAD"])),
+                expected_branch,
             },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
@@ -365,6 +377,7 @@ fn linked_worktree_does_not_take_the_main_worktrees_return_stash() {
             choice: SwitchChangesChoice::Unspecified,
             include_untracked: false,
             expected_head_oid: Some(git(&linked, &["rev-parse", "HEAD"])),
+            expected_branch: Some("linked-start".to_owned()),
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
@@ -375,4 +388,58 @@ fn linked_worktree_does_not_take_the_main_worktrees_return_stash() {
     let remaining = fixture.stashes();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].oid, stash.oid);
+}
+
+#[test]
+fn a_branch_created_at_the_same_commit_refuses_a_return_stash_as_stale() {
+    let fixture = Fixture::new();
+    git(fixture.path(), &["checkout", "-qb", "tmp"]);
+    let error = fixture
+        .switch_with_expected_branch(
+            TARGET,
+            SwitchChangesChoice::StashAndReturn,
+            false,
+            Some(MAIN.to_owned()),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SwitchMutationRefused { reason: SwitchMutationRefusal::StaleHead, .. }
+    ));
+    assert_eq!(fixture.stashes().len(), 0);
+    assert_eq!(git(fixture.path(), &["branch", "--show-current"]), "tmp");
+}
+
+#[test]
+fn a_stale_head_refusal_reports_the_current_commit_and_branch() {
+    let fixture = Fixture::new();
+    let head = git(fixture.path(), &["rev-parse", "HEAD"]);
+    git(fixture.path(), &["commit", "--quiet", "--allow-empty", "-m", "moved"]);
+    let moved = git(fixture.path(), &["rev-parse", "HEAD"]);
+    let error = git_engine::switch_with_changes(
+        fixture.path().to_str().expect("UTF-8 repository"),
+        &SwitchWithChangesRequest {
+            target: TARGET.to_owned(),
+            choice: SwitchChangesChoice::Unspecified,
+            include_untracked: false,
+            expected_head_oid: Some(head),
+            expected_branch: Some(MAIN.to_owned()),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    match error {
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::StaleHead,
+            target,
+            head_oid,
+            head_branch,
+            ..
+        } => {
+            assert_eq!(target, TARGET);
+            assert_eq!(head_oid, Some(moved));
+            assert_eq!(head_branch, Some(MAIN.to_owned()));
+        }
+        other => panic!("expected a stale head refusal, got {other:?}"),
+    }
 }

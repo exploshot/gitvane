@@ -17,14 +17,15 @@ impl RepositoryView {
         reveal: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let resolving = self.runtime.resolve_head_oid(self.path.clone());
+        let resolving = self.runtime.resolve_head_state(self.path.clone());
         self.spawn_restore(resolving, cx, move |view, resolved, cx| match resolved {
-            Ok(head_oid) => view.run_switch(
+            Ok((head_oid, head_branch)) => view.run_switch(
                 target,
                 SwitchChangesChoice::Unspecified,
                 false,
                 reveal,
                 head_oid,
+                head_branch,
                 cx,
             ),
             Err(error) => view.report_operation_error(copy::CHECKOUT_FAILED, &error, cx),
@@ -54,8 +55,17 @@ impl RepositoryView {
                 let target = dialog.target.clone();
                 let reveal = dialog.reveal.clone();
                 let head_oid = dialog.head_oid.clone();
+                let head_branch = dialog.head_branch.clone();
                 let include_untracked = dialog.agree_stash_untracked;
-                self.run_switch(target, choice, include_untracked, reveal, head_oid, cx);
+                self.run_switch(
+                    target,
+                    choice,
+                    include_untracked,
+                    reveal,
+                    head_oid,
+                    head_branch,
+                    cx,
+                );
             }
             SwitchDialogAction::Cancel => self.switch_dialog = None,
         }
@@ -69,18 +79,21 @@ impl RepositoryView {
         include_untracked: bool,
         reveal: Option<String>,
         head_oid: Option<String>,
+        head_branch: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let path = self.path.clone();
         let working = self.runtime.switch_with_changes(
             path,
-            target.clone(),
+            target,
             choice,
             include_untracked,
-            head_oid.clone(),
+            head_oid,
+            head_branch,
         );
         self.ref_mutations += 1;
         let selected = self.graph_selected.clone();
+        let reload_on_refusal = choice != SwitchChangesChoice::Unspecified;
         self.spawn_tracked(copy::JOB_CONTEXT_CHECKOUT, working, cx, move |view, outcome, cx| {
             view.ref_mutations = view.ref_mutations.saturating_sub(1);
             match outcome {
@@ -99,8 +112,10 @@ impl RepositoryView {
                     }
                 }
                 Err(error) => {
-                    view.reload(cx);
-                    if !view.switch_blocked(target, reveal, head_oid, &error, cx) {
+                    if reload_on_refusal {
+                        view.reload(cx);
+                    }
+                    if !view.switch_blocked(reveal, &error, cx) {
                         view.switch_dialog = None;
                         view.report_operation_error(copy::CHECKOUT_FAILED, &error, cx);
                     }
@@ -111,16 +126,19 @@ impl RepositoryView {
 
     pub(super) fn switch_blocked(
         &mut self,
-        target: String,
         reveal: Option<String>,
-        head_oid: Option<String>,
         error: &Error,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Error::SwitchMutationRefused { reason, .. } = error else {
+        let Error::SwitchMutationRefused { reason, target, head_oid, head_branch, .. } = error
+        else {
             return false;
         };
         match reason {
+            SwitchMutationRefusal::StaleHead => {
+                self.spawn_switch(target.clone(), reveal, cx);
+                true
+            }
             SwitchMutationRefusal::FilesInTheWay {
                 tracked,
                 untracked,
@@ -128,9 +146,10 @@ impl RepositoryView {
                 carry_available,
             } => {
                 self.switch_dialog = Some(SwitchDialogState {
-                    target,
+                    target: target.clone(),
                     reveal,
-                    head_oid,
+                    head_oid: head_oid.clone(),
+                    head_branch: head_branch.clone(),
                     tracked: tracked.clone(),
                     untracked: untracked.clone(),
                     ignored: ignored.clone(),

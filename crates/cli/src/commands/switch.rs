@@ -46,11 +46,16 @@ pub async fn run(target: &Target, args: SwitchArgs) -> Result<Output, Failure> {
     };
     let head_result = target.read(ReadOperation::ResolveHeadCommit {}).await?;
     expect_read!(head_result, ResolveHeadCommit(expected_head_oid), COMMAND);
+    let branches_result = target.read(ReadOperation::Branches {}).await?;
+    expect_read!(branches_result, Branches(branches), COMMAND);
+    let expected_branch =
+        branches.into_iter().find(|branch| branch.is_head).map(|branch| branch.name);
     let request = SwitchWithChangesRequest {
         target: args.revision,
         choice,
         include_untracked: args.include_untracked,
         expected_head_oid,
+        expected_branch,
     };
     let result = target.mutate(MutationOperation::SwitchWithChanges { request }).await?;
     expect_mutation!(&result, SwitchWithChanges(outcome), COMMAND);

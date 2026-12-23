@@ -14,6 +14,7 @@ enum Destination: Hashable {
     case run(RunReference)
     case repository(CompanionRepository)
     case review(ReviewReference)
+    case file(ReviewFileReference)
     case computer(Computer.ID)
 }
 
@@ -33,12 +34,14 @@ final class AppModel {
     @ObservationIgnored private let files: SnapshotFiles
     @ObservationIgnored private let open: OpenConnection
     @ObservationIgnored private let sequences: SequenceBook
+    @ObservationIgnored private let lossGrace: Duration
     @ObservationIgnored private var isInBackground = true
 
     init(
         secrets: any SecretStore, files: SnapshotFiles, owner: any OwnerCheck,
-        open: @escaping OpenConnection
+        open: @escaping OpenConnection, lossGrace: Duration = HostModel.lossGrace
     ) {
+        self.lossGrace = lossGrace
         self.secrets = secrets
         self.files = files
         self.owner = owner
@@ -87,7 +90,8 @@ final class AppModel {
         host?.stop()
         paths = paths.filter { $0.key == .computers }
         let next = HostModel(
-            computer, connection: connection, owner: owner, sequences: sequences, files: files)
+            computer, connection: connection, owner: owner, sequences: sequences, files: files,
+            lossGrace: lossGrace)
         next.onAnswer = { [weak self] accepts in self?.mark(computer.id, revoked: !accepts) }
         next.onAddress = { [weak self] device in self?.move(computer.id, to: device) }
         host = next
@@ -180,7 +184,7 @@ final class AppModel {
     func enterForeground() {
         guard isInBackground else { return }
         isInBackground = false
-        host?.connection.resume()
+        host?.resume()
         if isUnread { readComputersAgain() } else { Task { await lock.uncover() } }
     }
 }

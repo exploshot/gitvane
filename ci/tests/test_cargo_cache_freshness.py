@@ -37,7 +37,7 @@ if sys.argv[1] == 'clean':
         (target / f'{crate}.artifact').unlink(missing_ok=True)
     sys.exit(0)
 (target / 'manifest-during-build').write_text(manifest.read_text() if manifest.exists() else '')
-if sys.argv[1] != 'build':
+if sys.argv[1] not in ('build', 'rustc'):
     sys.exit(2)
 rebuilt = []
 selected = ('alpha', 'beta')
@@ -81,9 +81,9 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         self.environment = dict(os.environ, NGG_CARGO_CACHE_TARGET=str(self.target),
                                 NGG_TEST_MANIFEST=MANIFEST)
 
-    def build(self, *arguments, succeeds=True):
+    def build(self, *arguments, succeeds=True, command='build'):
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), 'run', str(self.cargo), 'build',
+            [sys.executable, str(SCRIPT), 'run', str(self.cargo), command,
              *(arguments or ('--workspace',))],
             cwd=self.root, env=self.environment, capture_output=True, text=True,
         )
@@ -109,6 +109,13 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         manifest = json.loads((self.target / MANIFEST).read_text())
         self.assertEqual(manifest['files']['crates/alpha/src/lib.rs']['digest'],
                          hashlib.sha256(b'alpha A').hexdigest())
+
+    def test_rustc_rebuilds_older_source_content(self):
+        self.assertEqual(self.build(command='rustc'), list(CRATES))
+        changed = self.sources['alpha']
+        changed.write_text('alpha B')
+        os.utime(changed, (1, 1))
+        self.assertEqual(self.build(command='rustc'), ['alpha'])
 
     def test_failed_build_restores_prior_content_after_partial_compile(self):
         self.build()

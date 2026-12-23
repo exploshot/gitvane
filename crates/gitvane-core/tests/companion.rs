@@ -28,6 +28,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Request, StatusCode};
 use serde_json::json;
 use shared_errors::{CompanionRejection, Error, Result};
+use shared_types::DiffFileStatus;
 use shared_types::TeamRelay;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -35,15 +36,24 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice, CompanionOutcome,
-    CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionToolCall, PairingLink,
+    CompanionAction, CompanionActionRecord, CompanionCapability, CompanionDevice,
+    CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff, CompanionOutcome,
+    CompanionReply, CompanionRequest, CompanionReviewDecision, CompanionReviewSummary,
+    CompanionToolCall, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    ProviderChangedFile, ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile,
+    ProviderReviewComment, ProviderTokenKind,
 };
-use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
+    SnapshotResource, SnapshotUpsert,
+};
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use store::{AgentRunRecord, ProviderRepositoryRecord, RecordId, SqlStore};
+use store::{
+    AgentRunRecord, CommitOid, ProviderRepositoryRecord, PullRequestRecord, PullRequestState,
+    RecordId, SqlStore,
+};
 use team_docs::{DeviceId, KeyVault};
 use tokio::sync::mpsc;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
@@ -62,6 +72,10 @@ const LEFT_AFTER: Duration = Duration::from_millis(20);
 const WATCH_ENDS_WITHIN: Duration = Duration::from_secs(20);
 const ONLY_SHOWN: &str = "only-shown-while-it-waits.txt";
 const MINUTE_MS: i64 = 60_000;
+const LONG_PATCH_LINES: usize = 4_000;
+const LONG_PATH_CHARACTERS: usize = 1_100;
+const LINE_CHARACTERS: usize = 1_000;
+const MANY_COMMENTS: usize = 100;
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PULL_PATH: &str = "/repositories/42/pulls/7";
 const REVIEWS_PATH: &str = "/repositories/42/pulls/7/reviews";
@@ -574,7 +588,11 @@ impl OAuthCredentialStore for Credentials {
     }
 }
 
-async fn hold_pull_request(store: &SqlStore, provider: &ProviderService, github: Arc<GitHub>) {
+async fn hold_pull_request(
+    store: &SqlStore,
+    provider: &ProviderService,
+    github: Arc<GitHub>,
+) -> PullRequestSnapshotKey {
     let request = ProviderConnectRequest {
         kind: ProviderKind::GitHub,
         deployment: ProviderDeployment::Cloud,
@@ -606,7 +624,292 @@ async fn hold_pull_request(store: &SqlStore, provider: &ProviderService, github:
         pinned: false,
         opened_at: 1,
     };
+    let key = held.key.clone();
     store.cache_pull_request_snapshot(held).await.unwrap();
+    hold_files(store, &key, Vec::new()).await;
+    key
+}
+
+async fn hold_files(
+    store: &SqlStore,
+    key: &PullRequestSnapshotKey,
+    upserts: Vec<SnapshotUpsert<ProviderChangedFile>>,
+) {
+    let delta = SnapshotDelta {
+        resource: SnapshotResource::FilesAndDiff,
+        synced_head: HEAD.to_owned(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: 1 },
+        upserts,
+        deletes: Vec::new(),
+        replace: true,
+    };
+    store.commit_snapshot_delta(key.clone(), delta, None).await.unwrap();
+}
+
+fn changed_file(
+    path: &str,
+    kind: DiffFileStatus,
+    patch: Option<String>,
+) -> SnapshotUpsert<ProviderChangedFile> {
+    let added = patch.as_ref().map_or(0, |patch| patch.lines().count() as u64 - 1);
+    let body = ProviderChangedFile {
+        path: path.to_owned(),
+        previous_path: None,
+        mode_change: None,
+        kind,
+        additions: Some(added),
+        deletions: Some(0),
+        binary: None,
+        patch,
+        blob_oid: None,
+    };
+    SnapshotUpsert { id: path.to_owned(), provider_version: None, body }
+}
+
+fn added_lines(line: &str, count: usize) -> Option<String> {
+    Some(format!("@@ -0,0 +1,{count} @@\n{}", format!("+{line}\n").repeat(count)))
+}
+
+fn comment(id: usize, path: &str, side: &str, body: &str) -> SnapshotUpsert<ProviderReviewComment> {
+    let body: ProviderReviewComment = serde_json::from_value(json!({
+        "id": id.to_string(), "author": {"login": "mira"}, "body": body,
+        "createdAt": "2026-12-22T10:00:00Z", "path": path, "line": 1, "side": side,
+        "reactions": []
+    }))
+    .unwrap();
+    SnapshotUpsert { id: id.to_string(), provider_version: None, body }
+}
+
+struct Reviewed {
+    desktop: Desktop,
+    _repository: tempfile::TempDir,
+    phone: DeviceId,
+    key: PullRequestSnapshotKey,
+    repository: String,
+}
+
+async fn reviewed() -> Reviewed {
+    let mut connected = None;
+    let desktop = desktop_with(|store| {
+        let github = Arc::new(GitHub {
+            store: Arc::clone(&store),
+            phone: DeviceId::from_bytes([1; 32]).to_hex(),
+            sent: Mutex::new(Vec::new()),
+        });
+        let provider = Arc::new(
+            ProviderService::with_dependencies(
+                Arc::clone(&store),
+                Arc::clone(&store),
+                Arc::new(Credentials),
+                Arc::new(Credentials),
+                Arc::new(Transports(Arc::clone(&github))),
+                SpendCaller::ManualRefresh,
+            )
+            .unwrap(),
+        );
+        connected = Some((github, Arc::clone(&provider)));
+        ProviderEnvironment::with_provider(store, provider)
+    });
+    let (github, provider) = connected.unwrap();
+    let (directory, phone, _run) = phone_with_run(&desktop).await;
+    git2::Repository::open(directory.path())
+        .unwrap()
+        .remote("origin", "https://github.com/group/project.git")
+        .unwrap();
+    let key = hold_pull_request(&desktop.store, &provider, github).await;
+    let record = PullRequestRecord {
+        id: RecordId::generate().unwrap(),
+        provider_repository_id: RecordId::parse(&key.provider_repository_id).unwrap(),
+        remote_pull_request_id: "900".to_owned(),
+        number: 7,
+        title: "Review".to_owned(),
+        state: PullRequestState::Open,
+        head_oid: CommitOid::parse(HEAD).unwrap(),
+        fetched_at: 1,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+        display: Default::default(),
+    };
+    desktop.store.upsert_pull_request(record).await.unwrap();
+    let repository = first_repository(&desktop.host, phone).await;
+    Reviewed { desktop, _repository: directory, phone, key, repository }
+}
+
+impl Reviewed {
+    async fn reply(&self, request: CompanionRequest) -> Result<CompanionReply> {
+        let (replies, mut queued) = mpsc::channel(REPLIES);
+        self.desktop.host.answer(self.phone, request, replies).await?;
+        let reply = queued.recv().await.unwrap();
+        assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_COMPANION_REPLY_BYTES);
+        Ok(reply)
+    }
+
+    async fn summary(&self) -> CompanionReviewSummary {
+        let repository = self.repository.clone();
+        match self.reply(CompanionRequest::ReviewSummary { repository, number: 7 }).await {
+            Ok(CompanionReply::ReviewSummary { summary }) => summary,
+            reply => panic!("no summary: {reply:?}"),
+        }
+    }
+
+    async fn file_at(&self, head: &str, file: &str, from: u64) -> Result<CompanionFileDiff> {
+        let request = CompanionRequest::ReviewFile {
+            repository: self.repository.clone(),
+            number: 7,
+            head: head.to_owned(),
+            file: file.to_owned(),
+            from,
+        };
+        match self.reply(request).await? {
+            CompanionReply::ReviewFile { file } => Ok(file),
+            reply => panic!("no file: {reply:?}"),
+        }
+    }
+
+    async fn file(&self, file: &str) -> CompanionFileDiff {
+        self.file_at(HEAD, file, 0).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_one_stored_file_of_a_review_in_parts_within_the_reply_limit() {
+    let reviewed = reviewed().await;
+    let store = &reviewed.desktop.store;
+    let long_path = "p".repeat(LONG_PATH_CHARACTERS);
+    let (first_twin, second_twin) = (format!("{long_path}a"), format!("{long_path}b"));
+    let wide = format!("\u{200b}{}", "q".repeat(LINE_CHARACTERS * 2));
+    let mut binary = changed_file("image.png", DiffFileStatus::Modified, None);
+    binary.body.binary = Some(true);
+    let mut renamed = changed_file("new.txt", DiffFileStatus::Renamed, None);
+    renamed.body.previous_path = Some("old.txt".to_owned());
+    let files = vec![
+        changed_file(
+            "long.txt",
+            DiffFileStatus::Added,
+            added_lines("\"a\"\t\"b\"", LONG_PATCH_LINES),
+        ),
+        changed_file("wide.txt", DiffFileStatus::Added, added_lines(&wide, 1)),
+        changed_file(&first_twin, DiffFileStatus::Added, added_lines("first", 1)),
+        changed_file(&second_twin, DiffFileStatus::Added, added_lines("second", 1)),
+        changed_file(
+            "crlf.txt",
+            DiffFileStatus::Modified,
+            Some("@@ -1 +1 @@\n-same\r\n+same\r\r\n".to_owned()),
+        ),
+        changed_file("large.bin", DiffFileStatus::Added, None),
+        binary,
+        renamed,
+    ];
+    let file_count = files.len();
+    hold_files(store, &reviewed.key, files).await;
+    let body = "\"\n".repeat(2_000);
+    let comments = (0..MANY_COMMENTS)
+        .map(|id| comment(id, "long.txt", if id == 0 { "old" } else { "new" }, &body))
+        .collect();
+    let delta = SnapshotDelta {
+        resource: SnapshotResource::Threads,
+        synced_head: HEAD.to_owned(),
+        mark: SnapshotMark { validator: None, cursor: None, server_at: 1 },
+        upserts: comments,
+        deletes: Vec::new(),
+        replace: true,
+    };
+    store.commit_snapshot_delta(reviewed.key.clone(), delta, None).await.unwrap();
+
+    let summary = reviewed.summary().await;
+    assert!(!summary.files_loading);
+    assert_eq!(summary.files.len(), file_count);
+    assert!(!summary.comments.is_empty() && summary.comments.len() < MANY_COMMENTS);
+
+    let mut rows = Vec::new();
+    let mut from = Some(0);
+    let mut parts = 0;
+    while let Some(start) = from {
+        let part = reviewed.file_at(HEAD, "long.txt", start).await.unwrap();
+        assert_eq!(part.content, CompanionDiffContent::Text);
+        if start == 0 {
+            assert!(part.comments[0].old_side && !part.comments[1].old_side);
+        }
+        rows.extend(part.lines);
+        from = part.next;
+        parts += 1;
+    }
+    assert!(parts > 1);
+    assert_eq!(rows.len(), LONG_PATCH_LINES + 1);
+    assert_eq!(rows[0].kind, CompanionDiffLineKind::Hunk);
+    assert_eq!(rows[LONG_PATCH_LINES].new, Some(LONG_PATCH_LINES as u32));
+    assert_eq!(rows[1].text, "\"a\"\t\"b\"");
+
+    let line = reviewed.file("wide.txt").await.lines.remove(1);
+    assert!(line.cut && line.text.starts_with("\\u{200b}q"));
+    assert_eq!(line.text.chars().count(), LINE_CHARACTERS);
+    let ending = reviewed.file("crlf.txt").await.lines;
+    assert_eq!(ending[1].kind, CompanionDiffLineKind::Deletion);
+    assert_eq!(ending[1].text, "same");
+    assert_eq!(ending[2].kind, CompanionDiffLineKind::Addition);
+    assert_eq!(ending[2].text, "same\\u{d}");
+    let first = reviewed.file(&first_twin).await;
+    let second = reviewed.file(&second_twin).await;
+    assert_eq!(first.path, second.path);
+    assert_eq!(first.lines[1].text, "first");
+    assert_eq!(second.lines[1].text, "second");
+    assert_eq!(reviewed.file("large.bin").await.content, CompanionDiffContent::Omitted);
+    assert_eq!(reviewed.file("image.png").await.content, CompanionDiffContent::Binary);
+    let moved = reviewed.file("new.txt").await;
+    assert_eq!(moved.content, CompanionDiffContent::Unchanged);
+    assert_eq!(moved.previous_path.as_deref(), Some("old.txt"));
+
+    let unknown = reviewed.file_at(HEAD, "../secret", 0).await;
+    refused(unknown.map(drop), CompanionRejection::ReviewUnknown);
+    let stale = reviewed.file_at(&"c".repeat(40), "long.txt", 0).await;
+    refused(stale.map(drop), CompanionRejection::StateChanged);
+    let elsewhere = CompanionRequest::ReviewFile {
+        repository: "other".to_owned(),
+        number: 7,
+        head: HEAD.to_owned(),
+        file: "long.txt".to_owned(),
+        from: 0,
+    };
+    refused(reviewed.reply(elsewhere).await.map(drop), CompanionRejection::RepositoryUnknown);
+}
+
+#[tokio::test]
+async fn a_head_without_its_files_shows_no_diff_and_takes_no_approval() {
+    let reviewed = reviewed().await;
+    let store = &reviewed.desktop.store;
+    let old = changed_file("old.txt", DiffFileStatus::Added, added_lines("old", 1));
+    hold_files(store, &reviewed.key, vec![old]).await;
+    let moved = "c".repeat(40);
+    let mut manifest =
+        store.read_pull_request_snapshot(reviewed.key.clone()).await.unwrap().unwrap();
+    manifest.head_oid = moved.clone();
+    store.cache_pull_request_snapshot(manifest).await.unwrap();
+
+    let summary = reviewed.summary().await;
+    assert!(summary.files_loading);
+    assert_eq!(summary.head, moved);
+    assert!(summary.files.is_empty());
+    let diff = reviewed.file_at(&moved, "old.txt", 0).await;
+    refused(diff.map(drop), CompanionRejection::FilesNotLoaded);
+
+    let right = CompanionCapability::SubmitReviews;
+    allow_companion(store, &reviewed.phone.to_hex(), right, true).unwrap();
+    let review = CompanionReviewDecision {
+        repository: reviewed.repository.clone(),
+        number: 7,
+        head: moved,
+        approve: true,
+        body: String::new(),
+    };
+    let action = CompanionAction::SubmitReviewDecision(review);
+    refused(
+        ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await,
+        CompanionRejection::FilesNotLoaded,
+    );
 }
 
 #[tokio::test]

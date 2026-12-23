@@ -18,19 +18,24 @@ use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDevice, CompanionDeviceInfo, CompanionFile, CompanionOutcome, CompanionReply,
-    CompanionRepository, CompanionRequest, CompanionReview, CompanionReviewComment,
-    CompanionReviewDecision, CompanionReviewFile, CompanionReviewSummary, CompanionRun,
-    CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
-    MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses, valid_relay_scheme,
+    CompanionDevice, CompanionDeviceInfo, CompanionDiffContent, CompanionDiffLine,
+    CompanionDiffLineKind, CompanionFile, CompanionFileComment, CompanionFileDiff,
+    CompanionOutcome, CompanionReply, CompanionRepository, CompanionRequest, CompanionReview,
+    CompanionReviewComment, CompanionReviewDecision, CompanionReviewFile, CompanionReviewSummary,
+    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
+    MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses, pairing_addresses,
+    valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use shared_types::provider::{
     ProviderChangedFile, ProviderReviewAction, ProviderReviewComment, ProviderReviewSubmit,
 };
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use shared_types::text_safety::{bounded_line, bounded_passage};
-use shared_types::{BranchRef, RepositoryStatus, StatusEntry, WorkingTreeStatus, Worktree};
+use shared_types::text_safety::{bounded_line, bounded_passage, revealed};
+use shared_types::{
+    BranchRef, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, RepositoryStatus, StatusEntry,
+    WorkingTreeStatus, Worktree,
+};
 use store::AgentRunRecord;
 use team_docs::{DeviceId, encode_hex};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
@@ -47,6 +52,7 @@ use workspace_runtime::flow_service::{self, FlowService};
 use workspace_runtime::gitvane_account::AccountRelay;
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::multiplan::now_ms;
+use workspace_runtime::pull_request_snapshot::{complete_file_at_head, complete_files_at_head};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_operation::RepositoryOperation;
 use workspace_runtime::repository_scope::GrantSource;
@@ -58,6 +64,7 @@ use crate::provider_commands::{
     submit_provider_review_impl,
 };
 use crate::provider_environment::ProviderEnvironment;
+use crate::provider_patch::parse_provider_patch;
 use crate::pull_requests::map_store_pr_state_to_filter;
 use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
 use crate::run_host::{self, RunOwner, RunOwners};
@@ -75,10 +82,15 @@ const MAX_STATUS_FILES: usize = 1_000;
 const MAX_REVIEWS: usize = 50;
 const MAX_REVIEW_FILES: usize = 300;
 const MAX_REVIEW_COMMENTS: usize = 200;
-const MAX_REVIEW_FILE_BYTES: usize = 64 * 1024;
+const MAX_REVIEW_FILE_BYTES: usize = 96 * 1024;
 const MAX_REVIEW_COMMENT_BYTES: usize = 96 * 1024;
 const MAX_REVIEW_PATH_CHARACTERS: usize = 1024;
 const MAX_COMMENT_CHARACTERS: usize = 4000;
+const MAX_DESCRIPTION_CHARACTERS: usize = 4_000;
+const CUT_MARK: char = '…';
+const MAX_DIFF_REPLY_BYTES: usize = 256 * 1024;
+const REPLY_UNENCODABLE: &str = "companion reply could not be encoded";
+const MAX_DIFF_LINE_CHARACTERS: usize = 1_000;
 const GIT_DIRECTORY: &str = ".git";
 const MAX_WORKTREES: usize = 100;
 const MAX_APPROVALS: usize = 50;
@@ -357,7 +369,7 @@ impl CompanionHost {
         relay: Option<String>,
         addresses: Vec<SocketAddr>,
     ) -> Result<PairingLink> {
-        let addresses = bounded_host_addresses(addresses);
+        let addresses = pairing_addresses(addresses);
         if relay.is_none() && addresses.is_empty() {
             return Err(rejected(CompanionRejection::NoAddress));
         }
@@ -586,7 +598,7 @@ impl CompanionHost {
         &self,
         repository: &store::RecordId,
         number: u64,
-    ) -> Result<Option<CompanionReview>> {
+    ) -> Result<Option<(CompanionReview, Option<String>)>> {
         let stored =
             i32::try_from(number).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
         let record = self
@@ -594,13 +606,16 @@ impl CompanionHost {
             .store()
             .find_pull_request_by_provider_repository_and_number(repository.clone(), stored)
             .await?;
-        Ok(record.map(|record| CompanionReview {
-            number,
-            title: text(&record.title),
-            author: record.author.as_deref().map(text),
-            decision: record.shared_review_decision(),
-            state: map_store_pr_state_to_filter(record.state),
-            updated_at: record.provider_updated_at,
+        Ok(record.map(|record| {
+            let review = CompanionReview {
+                number,
+                title: text(&record.title),
+                author: record.author.as_deref().map(text),
+                decision: record.shared_review_decision(),
+                state: map_store_pr_state_to_filter(record.state),
+                updated_at: record.provider_updated_at,
+            };
+            (review, record.display.description)
         }))
     }
 
@@ -641,7 +656,8 @@ impl CompanionHost {
             let mut held = store.list_pull_request_snapshots(stored.id.as_str().to_owned()).await?;
             held.sort_by_key(|snapshot| Reverse(snapshot.opened_at));
             for snapshot in held.into_iter().take(MAX_REVIEWS) {
-                reviews.extend(self.review(&stored.id, snapshot.key.number).await?);
+                let held = self.review(&stored.id, snapshot.key.number).await?;
+                reviews.extend(held.map(|(review, _)| review));
             }
         }
         Ok(CompanionReply::Reviews { reviews })
@@ -649,19 +665,53 @@ impl CompanionHost {
 
     async fn review_summary(&self, repository: &str, number: u64) -> Result<CompanionReply> {
         let (_, stored) = self.stored_repository(repository).await?;
-        let review = self
+        let (review, description) = self
             .review(&stored, number)
             .await?
             .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?;
         let (key, head) = self.held_head(&stored, number).await?;
         let store = self.session.store();
-        let files: Vec<ProviderChangedFile> =
-            store.read_pull_request_snapshot_bodies(key.clone()).await?;
+        let files = complete_files_at_head(&store, key.clone(), head.clone()).await?;
+        let files_loading = files.is_none();
         let comments: Vec<ProviderReviewComment> =
             store.read_pull_request_snapshot_bodies(key).await?;
+        let description = description
+            .map(|description| description_passage(&description))
+            .filter(|description| !description.is_empty());
+        let files = files.into_iter().flatten().collect::<Vec<_>>();
         Ok(CompanionReply::ReviewSummary {
-            summary: review_summary(review, head, &files, comments),
+            summary: CompanionReviewSummary {
+                description,
+                files_loading,
+                ..review_summary(review, head, &files, comments)?
+            },
         })
+    }
+
+    async fn review_file(
+        &self,
+        repository: &str,
+        number: u64,
+        head: &str,
+        file: String,
+        from: u64,
+    ) -> Result<CompanionReply> {
+        let (_, stored) = self.stored_repository(repository).await?;
+        let (key, held) = self.held_head(&stored, number).await?;
+        if held != head {
+            return Err(rejected(CompanionRejection::StateChanged));
+        }
+        let store = self.session.store();
+        let file = complete_file_at_head(&store, key.clone(), held, file)
+            .await?
+            .ok_or_else(|| rejected(CompanionRejection::FilesNotLoaded))?
+            .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?;
+        let comments = if from == 0 {
+            file_comments(&file.path, store.read_pull_request_snapshot_bodies(key).await?)?
+        } else {
+            Vec::new()
+        };
+        Ok(CompanionReply::ReviewFile { file: file_diff(file, from, comments)? })
     }
 
     async fn approvals(&self) -> Result<CompanionReply> {
@@ -948,8 +998,12 @@ impl CompanionHost {
     async fn submit_review(&self, decision: CompanionReviewDecision, right: Right) -> Result<Work> {
         let CompanionReviewDecision { repository, number, head, approve, body } = decision;
         let (source, stored) = self.stored_repository(&repository).await?;
-        if self.held_head(&stored, number).await?.1 != head {
+        let (key, held) = self.held_head(&stored, number).await?;
+        if held != head {
             return Err(rejected(CompanionRejection::StateChanged));
+        }
+        if approve && complete_files_at_head(&self.session.store(), key, held).await?.is_none() {
+            return Err(rejected(CompanionRejection::FilesNotLoaded));
         }
         let body = bounded_passage(&body, MAX_COMMENT_CHARACTERS);
         let environment = Arc::clone(&self.providers);
@@ -1141,6 +1195,9 @@ impl CompanionHost {
             CompanionRequest::ReviewSummary { repository, number } => {
                 self.review_summary(&repository, number).await?
             }
+            CompanionRequest::ReviewFile { repository, number, head, file, from } => {
+                self.review_file(&repository, number, &head, file, from).await?
+            }
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
             CompanionRequest::Device => self.device(&device).await?,
@@ -1330,50 +1387,174 @@ fn take_budget(remaining: &mut usize, wanted: usize) -> bool {
     }
 }
 
+fn reply_bytes(value: &impl serde::Serialize) -> Result<usize> {
+    serde_json::to_vec(value)
+        .map(|encoded| encoded.len() + 1)
+        .map_err(|_| Error::Ipc { detail: REPLY_UNENCODABLE.to_owned() })
+}
+
+fn within_budget<T: serde::Serialize>(
+    items: impl Iterator<Item = T>,
+    mut remaining: usize,
+) -> Result<Vec<T>> {
+    let mut kept = Vec::new();
+    for item in items {
+        if !take_budget(&mut remaining, reply_bytes(&item)?) {
+            break;
+        }
+        kept.push(item);
+    }
+    Ok(kept)
+}
+
 fn review_summary(
     review: CompanionReview,
     head: String,
     files: &[ProviderChangedFile],
     mut comments: Vec<ProviderReviewComment>,
-) -> CompanionReviewSummary {
-    let path = |path: &str| bounded_line(path, MAX_REVIEW_PATH_CHARACTERS);
-    let (mut file_bytes, mut comment_bytes) = (MAX_REVIEW_FILE_BYTES, MAX_REVIEW_COMMENT_BYTES);
-    comments.retain(|comment| !comment.body.trim().is_empty());
-    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
-    CompanionReviewSummary {
+) -> Result<CompanionReviewSummary> {
+    order_comments(&mut comments);
+    let listed = files.iter().take(MAX_REVIEW_FILES).map(|file| CompanionReviewFile {
+        key: file.path.clone(),
+        path: shown_path(&file.path),
+        kind: file.kind,
+        additions: file.additions,
+        deletions: file.deletions,
+    });
+    Ok(CompanionReviewSummary {
         review,
         head,
         file_count: files.len(),
-        files: files
-            .iter()
-            .take(MAX_REVIEW_FILES)
-            .map(|file| CompanionReviewFile {
-                path: path(&file.path),
-                kind: file.kind,
-                additions: file.additions,
-                deletions: file.deletions,
-            })
-            .take_while(|file| take_budget(&mut file_bytes, file.path.len()))
-            .collect(),
+        files: within_budget(listed, MAX_REVIEW_FILE_BYTES)?,
         comment_count: comments.len(),
-        comments: comments
-            .iter()
-            .take(MAX_REVIEW_COMMENTS)
-            .map(|comment| CompanionReviewComment {
-                author: text(&comment.author.login),
-                body: bounded_passage(&comment.body, MAX_COMMENT_CHARACTERS),
-                path: comment.path.as_deref().map(path),
-                line: comment.line,
-                thread: comment.thread_id.as_deref().map(text),
-                resolved: comment.resolved,
-                created_at: text(&comment.created_at),
-            })
-            .take_while(|comment| {
-                let path = comment.path.as_ref().map_or(0, String::len);
-                take_budget(&mut comment_bytes, comment.body.len() + path)
-            })
-            .collect(),
+        comments: within_budget(
+            comments.iter().take(MAX_REVIEW_COMMENTS).map(shown_comment),
+            MAX_REVIEW_COMMENT_BYTES,
+        )?,
+        description: None,
+        files_loading: false,
+    })
+}
+
+fn description_passage(description: &str) -> String {
+    let shown = bounded_passage(description, MAX_DESCRIPTION_CHARACTERS + 1);
+    if shown.chars().count() <= MAX_DESCRIPTION_CHARACTERS {
+        return shown;
     }
+    shown.chars().take(MAX_DESCRIPTION_CHARACTERS - 1).chain([CUT_MARK]).collect()
+}
+
+fn shown_path(path: &str) -> String {
+    let (mut shown, cut) = revealed(path, MAX_REVIEW_PATH_CHARACTERS, |_| false);
+    if cut {
+        shown.push(CUT_MARK);
+    }
+    shown
+}
+
+fn order_comments(comments: &mut Vec<ProviderReviewComment>) {
+    comments.retain(|comment| !comment.body.trim().is_empty());
+    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+}
+
+fn shown_comment(comment: &ProviderReviewComment) -> CompanionReviewComment {
+    CompanionReviewComment {
+        author: text(&comment.author.login),
+        body: bounded_passage(&comment.body, MAX_COMMENT_CHARACTERS),
+        path: comment.path.as_deref().map(shown_path),
+        line: comment.line,
+        thread: comment.thread_id.as_deref().map(text),
+        resolved: comment.resolved,
+        created_at: text(&comment.created_at),
+    }
+}
+
+fn file_comments(
+    path: &str,
+    mut comments: Vec<ProviderReviewComment>,
+) -> Result<Vec<CompanionFileComment>> {
+    comments.retain(|comment| comment.path.as_deref() == Some(path));
+    order_comments(&mut comments);
+    let shown = comments.iter().take(MAX_REVIEW_COMMENTS).map(|comment| CompanionFileComment {
+        old_side: comment.side == Some(DiffSide::Old),
+        comment: shown_comment(comment),
+    });
+    within_budget(shown, MAX_REVIEW_COMMENT_BYTES)
+}
+
+fn diff_content(file: &ProviderChangedFile, has_lines: bool) -> CompanionDiffContent {
+    let moved = matches!(file.kind, DiffFileStatus::Renamed | DiffFileStatus::Copied)
+        || file.mode_change.is_some();
+    if file.binary == Some(true) {
+        CompanionDiffContent::Binary
+    } else if has_lines {
+        CompanionDiffContent::Text
+    } else if moved && file.additions == Some(0) && file.deletions == Some(0) {
+        CompanionDiffContent::Unchanged
+    } else {
+        CompanionDiffContent::Omitted
+    }
+}
+
+fn diff_row(
+    kind: CompanionDiffLineKind,
+    old: Option<u32>,
+    new: Option<u32>,
+    content: &str,
+) -> CompanionDiffLine {
+    let mut content = content.split_terminator('\n').next().into_iter().collect::<String>();
+    if content.ends_with('\r') {
+        content.pop();
+    }
+    let (text, cut) = revealed(&content, MAX_DIFF_LINE_CHARACTERS, |character| character == '\t');
+    CompanionDiffLine { kind, old, new, text, cut }
+}
+
+fn diff_rows(hunk: DiffHunk) -> impl Iterator<Item = CompanionDiffLine> {
+    let header = diff_row(CompanionDiffLineKind::Hunk, None, None, &hunk.header);
+    std::iter::once(header).chain(hunk.lines.into_iter().map(|line| {
+        let kind = match line.origin {
+            DiffLineOrigin::Context => CompanionDiffLineKind::Context,
+            DiffLineOrigin::Addition => CompanionDiffLineKind::Addition,
+            DiffLineOrigin::Deletion => CompanionDiffLineKind::Deletion,
+        };
+        diff_row(kind, line.old_lineno, line.new_lineno, &line.content)
+    }))
+}
+
+fn file_diff(
+    file: ProviderChangedFile,
+    from: u64,
+    comments: Vec<CompanionFileComment>,
+) -> Result<CompanionFileDiff> {
+    let hunks = parse_provider_patch(file.patch.as_deref())?;
+    let content = diff_content(&file, !hunks.is_empty());
+    let start =
+        usize::try_from(from).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
+    let mut diff = CompanionFileDiff {
+        path: shown_path(&file.path),
+        previous_path: file.previous_path.as_deref().map(shown_path),
+        kind: file.kind,
+        additions: file.additions,
+        deletions: file.deletions,
+        content,
+        lines: Vec::new(),
+        next: Some(u64::MAX),
+        comments,
+    };
+    let mut remaining = MAX_DIFF_REPLY_BYTES;
+    if !take_budget(&mut remaining, reply_bytes(&diff)?) {
+        return Err(Error::Ipc { detail: REPLY_UNENCODABLE.to_owned() });
+    }
+    let mut rows = hunks.into_iter().flat_map(diff_rows).skip(start).peekable();
+    while let Some(row) = rows.peek() {
+        if !take_budget(&mut remaining, reply_bytes(row)?) {
+            break;
+        }
+        diff.lines.extend(rows.next());
+    }
+    diff.next = rows.peek().is_some().then(|| from + diff.lines.len() as u64);
+    Ok(diff)
 }
 
 fn worktree_summary(worktree: &Worktree) -> CompanionWorktree {

@@ -16,6 +16,8 @@ mod branch_integration_contract;
 mod branch_integration_settings;
 #[path = "../code_retrieval.rs"]
 mod code_retrieval;
+#[path = "../companion.rs"]
+mod companion;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../daemon_artifact.rs"]

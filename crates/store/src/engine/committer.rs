@@ -116,12 +116,10 @@ fn run(
         let outcome = apply_batch(database, &mut batch, metrics);
         publish_outcome = publish_outcome.and(deliver(batch, outcome, published, metrics));
         if let Some(peers) = peers.filter(|_| metrics.publish_due()) {
-            peer_outcome = peer_outcome.and(peers.directory.publish(&metrics.snapshot()));
+            peer_outcome = peer_outcome.and(peers.publish(&metrics.snapshot()));
         }
     }
-    publish_outcome
-        .and(peer_outcome)
-        .and(peers.map_or(Ok(()), |enrollment| enrollment.directory.retire()))
+    publish_outcome.and(peer_outcome).and(peers.map_or(Ok(()), PeerEnrollment::retire))
 }
 
 fn collect_batch(

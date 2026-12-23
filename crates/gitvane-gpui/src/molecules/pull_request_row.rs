@@ -191,9 +191,7 @@ pub fn pull_request_row(
     };
     let compact = options.density == PrDensity::Compact;
     let chip = row.head.as_ref().and_then(|head| head.branch.as_deref()).map(|branch| {
-        let color = options
-            .branch_color
-            .or_else(|| Some(theme::branch_color_index(branch, None)));
+        let color = options.branch_color.or_else(|| Some(theme::branch_color_index(branch, None)));
         ref_chip(branch.to_owned(), color, RefRowKind::LocalBranch)
     });
     let headline = layout::inline(layout::NORMAL)

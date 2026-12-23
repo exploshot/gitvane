@@ -72,6 +72,7 @@ mod inbox;
 mod issues;
 mod pull_request;
 mod refresh;
+mod repository;
 mod writing;
 
 use writing::comment_rights;
@@ -210,6 +211,7 @@ pub struct CompanionHost {
     acted: broadcast::Sender<CompanionActionRecord>,
     owners: RunOwners,
     refreshes: Arc<refresh::Refreshes>,
+    history: repository::HistoryReads,
     phones_changed: Notify,
     phone_revoked: AtomicBool,
     registration_failure: watch::Sender<Option<Arc<Error>>>,
@@ -329,6 +331,7 @@ impl CompanionHost {
             acted,
             owners,
             refreshes: Arc::default(),
+            history: repository::HistoryReads::default(),
             phones_changed: Notify::new(),
             phone_revoked: AtomicBool::new(false),
             registration_failure: watch::Sender::new(None),
@@ -1250,6 +1253,17 @@ impl CompanionHost {
             CompanionRequest::Issue { repository, tracker, key } => {
                 self.issue(&device, &repository, tracker, &key).await?
             }
+            CompanionRequest::History { repository, reference, after } => {
+                self.history(&repository, reference, after).await?
+            }
+            CompanionRequest::Changes { repository, commit, stash } => {
+                self.changes(&repository, &commit, stash).await?
+            }
+            CompanionRequest::ChangeFile { repository, commit, stash, file, from } => {
+                self.change_file(&repository, &commit, stash, &file, from).await?
+            }
+            CompanionRequest::Refs { repository } => self.refs(&repository).await?,
+            CompanionRequest::Stashes { repository } => self.stashes(&repository).await?,
             CompanionRequest::Approvals => self.approvals().await?,
             CompanionRequest::PendingToolCalls => self.pending_tool_calls(&device).await?,
             CompanionRequest::Device { knows } => self.device(&device, &knows).await?,
@@ -1592,9 +1606,7 @@ fn file_diff(
 ) -> Result<CompanionFileDiff> {
     let hunks = parse_provider_patch(file.patch.as_deref())?;
     let content = diff_content(&file, !hunks.is_empty());
-    let start =
-        usize::try_from(from).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
-    let mut diff = CompanionFileDiff {
+    let diff = CompanionFileDiff {
         path: shown_path(&file.path),
         previous_path: file.previous_path.as_deref().map(shown_path),
         kind: file.kind,
@@ -1605,6 +1617,16 @@ fn file_diff(
         next: Some(u64::MAX),
         comments,
     };
+    paged_diff(diff, hunks, from)
+}
+
+fn paged_diff(
+    mut diff: CompanionFileDiff,
+    hunks: Vec<DiffHunk>,
+    from: u64,
+) -> Result<CompanionFileDiff> {
+    let start =
+        usize::try_from(from).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
     let mut remaining = MAX_DIFF_REPLY_BYTES;
     if !take_budget(&mut remaining, reply_bytes(&diff)?) {
         return Err(Error::Ipc { detail: REPLY_UNENCODABLE.to_owned() });

@@ -305,6 +305,29 @@ pub enum CompanionRequest {
         tracker: Option<String>,
         key: String,
     },
+    History {
+        repository: String,
+        reference: Option<String>,
+        after: Option<CompanionHistoryCursor>,
+    },
+    Changes {
+        repository: String,
+        commit: String,
+        stash: bool,
+    },
+    ChangeFile {
+        repository: String,
+        commit: String,
+        stash: bool,
+        file: String,
+        from: u64,
+    },
+    Refs {
+        repository: String,
+    },
+    Stashes {
+        repository: String,
+    },
     Approvals,
     PendingToolCalls,
     Device {
@@ -622,6 +645,18 @@ pub enum CompanionReply {
     Issue {
         issue: CompanionIssue,
     },
+    History {
+        history: CompanionHistory,
+    },
+    Changes {
+        changes: CompanionChanges,
+    },
+    Refs {
+        refs: CompanionRefs,
+    },
+    Stashes {
+        stashes: CompanionStashes,
+    },
     Approvals {
         approvals: Vec<CompanionApproval>,
     },
@@ -650,6 +685,70 @@ pub enum CompanionReply {
     Refused {
         code: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionHistoryCursor {
+    pub tip: String,
+    pub snapshot: String,
+    pub position: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionCommit {
+    pub id: String,
+    pub subject: String,
+    pub author: String,
+    pub at_seconds: Option<i64>,
+    pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionHistory {
+    pub branch: Option<String>,
+    pub commits: Vec<CompanionCommit>,
+    pub next: Option<CompanionHistoryCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionChanges {
+    pub commit: CompanionCommit,
+    pub message: String,
+    pub files: Vec<CompanionReviewFile>,
+    pub file_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionBranch {
+    pub reference: String,
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    pub upstream: Option<String>,
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionRefs {
+    pub branches: Vec<CompanionBranch>,
+    pub branch_count: usize,
+    pub tags: Vec<String>,
+    pub tag_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionStashes {
+    pub stashes: Vec<CompanionCommit>,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

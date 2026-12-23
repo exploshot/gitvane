@@ -63,12 +63,16 @@ impl Refreshes {
     }
 
     pub(super) async fn admit(&self) -> bool {
+        self.admit_within(READS_PER_WINDOW).await
+    }
+
+    pub(super) async fn admit_within(&self, limit: usize) -> bool {
         let mut reads = self.reads.lock().await;
         let now = Instant::now();
         while reads.front().is_some_and(|at| now.duration_since(*at) >= READ_WINDOW) {
             reads.pop_front();
         }
-        if reads.len() >= READS_PER_WINDOW {
+        if reads.len() >= limit {
             return false;
         }
         reads.push_back(now);

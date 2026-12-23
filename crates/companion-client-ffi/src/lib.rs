@@ -10,25 +10,28 @@ use shared_types::check_outcome::CheckOutcome as CoreCheckOutcome;
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
     CompanionAnchor as CoreAnchor, CompanionApproval as CoreApproval,
-    CompanionCapability as CoreCapability, CompanionChange as CoreChange,
+    CompanionBranch as CoreBranch, CompanionCapability as CoreCapability,
+    CompanionChange as CoreChange, CompanionChanges as CoreChanges, CompanionCommit as CoreCommit,
     CompanionDashboard as CoreDashboard, CompanionDashboardRow as CoreDashboardRow,
     CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
     CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
     CompanionFileComment as CoreFileComment, CompanionFileDiff as CoreFileDiff,
+    CompanionHistory as CoreHistory, CompanionHistoryCursor as CoreHistoryCursor,
     CompanionInbox as CoreInbox, CompanionInboxItem as CoreInboxItem,
     CompanionInboxReason as CoreInboxReason, CompanionIssue as CoreIssue,
     CompanionIssueChange as CoreIssueChange, CompanionIssueList as CoreIssueList,
     CompanionIssueQuery as CoreIssueQuery, CompanionIssueRow as CoreIssueRow,
     CompanionIssueWrite as CoreIssueWrite, CompanionMergeBlocker as CoreMergeBlocker,
     CompanionOutcome as CoreOutcome, CompanionPullRequest as CorePullRequest,
-    CompanionPullRequestWrite as CorePullRequestWrite, CompanionRepository as CoreRepository,
-    CompanionRepositoryState as CoreRepositoryState, CompanionReview as CoreReview,
-    CompanionReviewComment as CoreReviewComment, CompanionReviewFile as CoreReviewFile,
-    CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
-    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
-    CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
-    CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
-    CompanionWriting as CoreWriting,
+    CompanionPullRequestWrite as CorePullRequestWrite, CompanionRefs as CoreRefs,
+    CompanionRepository as CoreRepository, CompanionRepositoryState as CoreRepositoryState,
+    CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
+    CompanionReviewFile as CoreReviewFile, CompanionReviewSummary as CoreReviewSummary,
+    CompanionReviewWrite as CoreReviewWrite, CompanionRun as CoreRun,
+    CompanionRunStep as CoreRunStep, CompanionStashes as CoreStashes,
+    CompanionStatus as CoreStatus, CompanionToolCall as CoreToolCall,
+    CompanionVerdict as CoreVerdict, CompanionWorktree as CoreWorktree,
+    CompanionWrite as CoreWrite, CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
 use shared_types::provider::ProviderMergeMethod as CoreMergeMethod;
@@ -809,6 +812,135 @@ impl From<CoreFileDiff> for CompanionFileDiff {
 }
 
 #[derive(uniffi::Record)]
+pub struct CompanionHistoryCursor {
+    pub tip: String,
+    pub snapshot: String,
+    pub position: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionCommit {
+    pub id: String,
+    pub subject: String,
+    pub author: String,
+    pub at_seconds: Option<i64>,
+    pub names: Vec<String>,
+}
+
+impl From<CoreCommit> for CompanionCommit {
+    fn from(commit: CoreCommit) -> Self {
+        Self {
+            id: commit.id,
+            subject: commit.subject,
+            author: commit.author,
+            at_seconds: commit.at_seconds,
+            names: commit.names,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionHistory {
+    pub branch: Option<String>,
+    pub commits: Vec<CompanionCommit>,
+    pub next: Option<CompanionHistoryCursor>,
+}
+
+impl From<CoreHistory> for CompanionHistory {
+    fn from(history: CoreHistory) -> Self {
+        Self {
+            branch: history.branch,
+            commits: history.commits.into_iter().map(CompanionCommit::from).collect(),
+            next: history.next.map(|next| CompanionHistoryCursor {
+                tip: next.tip,
+                snapshot: next.snapshot,
+                position: next.position,
+            }),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionChanges {
+    pub commit: CompanionCommit,
+    pub message: String,
+    pub files: Vec<CompanionReviewFile>,
+    pub file_count: u64,
+}
+
+impl From<CoreChanges> for CompanionChanges {
+    fn from(changes: CoreChanges) -> Self {
+        Self {
+            commit: changes.commit.into(),
+            message: changes.message,
+            files: changes.files.into_iter().map(CompanionReviewFile::from).collect(),
+            file_count: changes.file_count as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionBranch {
+    pub reference: String,
+    pub name: String,
+    pub remote: bool,
+    pub current: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    pub upstream: Option<String>,
+    pub worktree: Option<String>,
+}
+
+impl From<CoreBranch> for CompanionBranch {
+    fn from(branch: CoreBranch) -> Self {
+        Self {
+            reference: branch.reference,
+            name: branch.name,
+            remote: branch.remote,
+            current: branch.current,
+            ahead: branch.ahead,
+            behind: branch.behind,
+            upstream: branch.upstream,
+            worktree: branch.worktree,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRefs {
+    pub branches: Vec<CompanionBranch>,
+    pub branch_count: u64,
+    pub tags: Vec<String>,
+    pub tag_count: u64,
+}
+
+impl From<CoreRefs> for CompanionRefs {
+    fn from(refs: CoreRefs) -> Self {
+        Self {
+            branches: refs.branches.into_iter().map(CompanionBranch::from).collect(),
+            branch_count: refs.branch_count as u64,
+            tags: refs.tags,
+            tag_count: refs.tag_count as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionStashes {
+    pub stashes: Vec<CompanionCommit>,
+    pub count: u64,
+}
+
+impl From<CoreStashes> for CompanionStashes {
+    fn from(stashes: CoreStashes) -> Self {
+        Self {
+            stashes: stashes.stashes.into_iter().map(CompanionCommit::from).collect(),
+            count: stashes.count as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct CompanionAnchor {
     pub path: String,
     pub old_side: bool,
@@ -1535,6 +1667,57 @@ impl CompanionClient {
             .await
             .map(CompanionFileDiff::from)
             .map_err(map_error)
+    }
+
+    pub async fn history(
+        &self,
+        repository: String,
+        reference: Option<String>,
+        after: Option<CompanionHistoryCursor>,
+    ) -> Result<CompanionHistory, CompanionError> {
+        let after = after.map(|after| CoreHistoryCursor {
+            tip: after.tip,
+            snapshot: after.snapshot,
+            position: after.position,
+        });
+        let history = self.core.history(repository, reference, after).await.map_err(map_error)?;
+        Ok(history.into())
+    }
+
+    pub async fn changes(
+        &self,
+        repository: String,
+        commit: String,
+        stash: bool,
+    ) -> Result<CompanionChanges, CompanionError> {
+        self.core
+            .changes(repository, commit, stash)
+            .await
+            .map(CompanionChanges::from)
+            .map_err(map_error)
+    }
+
+    pub async fn change_file(
+        &self,
+        repository: String,
+        commit: String,
+        stash: bool,
+        file: String,
+        from: u64,
+    ) -> Result<CompanionFileDiff, CompanionError> {
+        self.core
+            .change_file(repository, commit, stash, file, from)
+            .await
+            .map(CompanionFileDiff::from)
+            .map_err(map_error)
+    }
+
+    pub async fn refs(&self, repository: String) -> Result<CompanionRefs, CompanionError> {
+        self.core.refs(repository).await.map(CompanionRefs::from).map_err(map_error)
+    }
+
+    pub async fn stashes(&self, repository: String) -> Result<CompanionStashes, CompanionError> {
+        self.core.stashes(repository).await.map(CompanionStashes::from).map_err(map_error)
     }
 
     pub async fn pull_request(

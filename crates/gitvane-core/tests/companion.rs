@@ -44,10 +44,10 @@ use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput}
 use shared_types::companion::{
     CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionCapability, CompanionChange,
     CompanionDevice, CompanionDiffContent, CompanionDiffLineKind, CompanionFileDiff,
-    CompanionIssueChange, CompanionIssueQuery, CompanionIssueWrite, CompanionOutcome,
-    CompanionPullRequest, CompanionPullRequestWrite, CompanionReply, CompanionRequest,
-    CompanionReviewSummary, CompanionReviewWrite, CompanionToolCall, CompanionVerdict,
-    CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
+    CompanionHistory, CompanionHistoryCursor, CompanionIssueChange, CompanionIssueQuery,
+    CompanionIssueWrite, CompanionOutcome, CompanionPullRequest, CompanionPullRequestWrite,
+    CompanionReply, CompanionRequest, CompanionReviewSummary, CompanionReviewWrite,
+    CompanionToolCall, CompanionVerdict, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
     ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
@@ -1929,4 +1929,135 @@ async fn an_issue_change_answered_with_the_old_state_is_reported_as_unknown() {
     let outcome = ask(&reviewed.desktop.host, reviewed.phone, act(1, close)).await;
     refused(outcome, CompanionRejection::OutcomeUnknown);
     assert_eq!(provider_writes(&reviewed).len(), 1);
+}
+
+const MORE_THAN_A_PAGE: usize = 55;
+const PAGE: usize = 50;
+const KEPT: &str = "kept.txt";
+const UNTRACKED: &str = "untracked.txt";
+
+fn committed(repository: &git2::Repository, content: &str) -> String {
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
+    let mut tree = repository.treebuilder(None).unwrap();
+    let blob = repository.blob(content.as_bytes()).unwrap();
+    tree.insert(KEPT, blob, i32::from(git2::FileMode::Blob)).unwrap();
+    let tree = repository.find_tree(tree.write().unwrap()).unwrap();
+    let parents = parent.iter().collect::<Vec<_>>();
+    repository.commit(Some("HEAD"), &author, &author, content, &tree, &parents).unwrap().to_string()
+}
+
+async fn answered(
+    host: &CompanionHost,
+    device: DeviceId,
+    request: CompanionRequest,
+) -> Result<CompanionReply> {
+    let (replies, mut queued) = mpsc::channel(REPLIES);
+    host.answer(device, request, replies).await?;
+    Ok(queued.recv().await.unwrap())
+}
+
+struct Browsed {
+    desktop: Desktop,
+    directory: tempfile::TempDir,
+    phone: DeviceId,
+    repository: String,
+}
+
+async fn browsed() -> Browsed {
+    let desktop = desktop();
+    let (directory, phone, _run) = phone_with_run(&desktop).await;
+    let repository = first_repository(&desktop.host, phone).await;
+    Browsed { desktop, directory, phone, repository }
+}
+
+impl Browsed {
+    async fn ask(&self, request: CompanionRequest) -> Result<CompanionReply> {
+        answered(&self.desktop.host, self.phone, request).await
+    }
+
+    async fn history(
+        &self,
+        reference: Option<&str>,
+        after: Option<CompanionHistoryCursor>,
+    ) -> Result<CompanionHistory> {
+        let request = CompanionRequest::History {
+            repository: self.repository.clone(),
+            reference: reference.map(str::to_owned),
+            after,
+        };
+        match self.ask(request).await? {
+            CompanionReply::History { history } => Ok(history),
+            reply => panic!("no history: {reply:?}"),
+        }
+    }
+
+    fn file(&self, commit: &str, stash: bool, file: &str) -> CompanionRequest {
+        CompanionRequest::ChangeFile {
+            repository: self.repository.clone(),
+            commit: commit.to_owned(),
+            stash,
+            file: file.to_owned(),
+            from: 0,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_history_page_by_page_and_only_of_references_that_exist() {
+    let browsed = browsed().await;
+    let repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    let written = (0..MORE_THAN_A_PAGE)
+        .map(|index| committed(&repository, &format!("commit {index}")))
+        .collect::<Vec<_>>();
+
+    let first = browsed.history(None, None).await.unwrap();
+    let second = browsed.history(None, first.next.clone()).await.unwrap();
+
+    assert_eq!(first.commits.len(), PAGE);
+    assert_eq!(second.commits.len(), MORE_THAN_A_PAGE - PAGE);
+    assert!(second.next.is_none());
+    let read = first.commits.iter().chain(&second.commits).map(|commit| &commit.id);
+    assert_eq!(read.collect::<Vec<_>>(), written.iter().rev().collect::<Vec<_>>());
+    for reference in ["refs/heads/none", "HEAD~1", ":/commit"] {
+        let asked = browsed.history(Some(reference), None).await.map(drop);
+        refused(asked, CompanionRejection::StateChanged);
+    }
+}
+
+#[tokio::test]
+async fn a_phone_reads_only_files_a_commit_or_a_stash_changed() {
+    let browsed = browsed().await;
+    let mut repository = git2::Repository::open(browsed.directory.path()).unwrap();
+    committed(&repository, "one\n");
+    let head = committed(&repository, "two\n");
+    repository.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+    std::fs::write(browsed.directory.path().join(UNTRACKED), "new\n").unwrap();
+    let author = git2::Signature::now("a", "a@example.com").unwrap();
+    let stash = repository
+        .stash_save(&author, "wip", Some(git2::StashFlags::INCLUDE_UNTRACKED))
+        .unwrap()
+        .to_string();
+
+    for (commit, stashed, file) in [(&head, false, KEPT), (&stash, true, UNTRACKED)] {
+        let reply = browsed.ask(browsed.file(commit, stashed, file)).await.unwrap();
+        let CompanionReply::ReviewFile { file } = reply else { panic!("no diff: {reply:?}") };
+        assert!(file.lines.iter().any(|line| line.kind == CompanionDiffLineKind::Addition));
+    }
+    for (commit, stashed, file) in [(&head, false, "../kept.txt"), (&head, true, KEPT)] {
+        let asked = browsed.ask(browsed.file(commit, stashed, file)).await.map(drop);
+        refused(asked, CompanionRejection::StateChanged);
+    }
+    let asked = browsed.ask(browsed.file("HEAD", false, KEPT)).await.map(drop);
+    refused(asked, CompanionRejection::MalformedRequest);
+}
+
+#[tokio::test]
+async fn a_repository_that_is_gone_is_answered_as_unknown() {
+    let browsed = browsed().await;
+    std::fs::remove_dir_all(browsed.directory.path()).unwrap();
+
+    let asked = browsed.history(None, None).await.map(drop);
+
+    refused(asked, CompanionRejection::RepositoryUnknown);
 }

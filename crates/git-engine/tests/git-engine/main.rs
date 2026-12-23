@@ -152,6 +152,8 @@ mod pinned_directory_resolution;
 mod pre_push_hook;
 #[path = "../pull.rs"]
 mod pull;
+#[path = "../push_over_http.rs"]
+mod push_over_http;
 #[path = "../raw_git_paths.rs"]
 mod raw_git_paths;
 #[path = "../rebase_application.rs"]

@@ -238,6 +238,8 @@ pub enum TransportCause {
     HostKey,
     RepositoryNotFound,
     Protocol,
+    StalledTransfer,
+    ConnectionClosed,
     Other,
 }
 
@@ -275,6 +277,14 @@ impl std::fmt::Display for TransportCause {
             Self::HostKey => "SSH host key verification failed; verify the host key",
             Self::RepositoryNotFound => "repository was not found; check its path and access",
             Self::Protocol => "remote protocol failed; check the remote URL and server",
+            Self::StalledTransfer => {
+                "the connection stopped responding; the server may still be processing the \
+                 request, wait and retry"
+            }
+            Self::ConnectionClosed => {
+                "the server closed the connection before the transfer was complete; try again, and \
+                 send a large push in smaller parts"
+            }
             Self::Other => "network connection failed; check the remote and network",
         };
         formatter.write_str(message)

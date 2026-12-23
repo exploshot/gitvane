@@ -531,6 +531,8 @@ define_error_codes! {
     Error::Transport { cause: TransportCause::HostKey, .. } => "transport_host_key", Transport,
     Error::Transport { cause: TransportCause::RepositoryNotFound, .. } => "transport_repository_not_found", Transport,
     Error::Transport { cause: TransportCause::Protocol, .. } => "transport_protocol", Transport,
+    Error::Transport { cause: TransportCause::StalledTransfer, .. } => "transport_stalled_transfer", Transport,
+    Error::Transport { cause: TransportCause::ConnectionClosed, .. } => "transport_connection_closed", Transport,
     Error::Transport { cause: TransportCause::Other, .. } => "transport", Transport,
     Error::FeedbackAttachmentInvalid { .. } => "feedback_attachment_invalid", InvalidInput,
     Error::FeedbackAttachmentLimit { .. } => "feedback_attachment_limit", InvalidInput,

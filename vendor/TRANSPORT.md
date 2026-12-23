@@ -36,6 +36,15 @@ close-on-exec, closes the status pipe after startup and reaps a child that fails
 to exec. SSH write failures retain their diagnostic through child shutdown;
 writes after the session ends report end of file.
 
+## Push connection
+
+The advertisement connection idles while a push builds its pack, and a server
+or proxy may close it. The receive-pack POST therefore opens a new connection
+(`git_http_client_disconnect`) before its first byte. NTLM and Negotiate on the
+server authenticate the connection itself and keep it; this build has neither.
+A request
+whose body has started is never repeated. WinHTTP is unchanged.
+
 ## HTTP TLS trust
 
 Native HTTP reads `http.sslCAInfo` and `http.sslCAPath` for the full request URL

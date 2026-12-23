@@ -1,18 +1,53 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{
+    App, ClickEvent, Div, ElementId, ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
+};
 
 use crate::atoms::{
-    ScrollRegion, TextInput, diff_line, flow_rows, flow_window, flow_window_after, muted_text,
-    scrollbar_frame, section_title,
+    IconName, ScrollRegion, TextInput, diff_line, flow_rows, flow_window, flow_window_after,
+    hover_wash, icon, muted_text, press, pressable, scrollbar_frame, section_title, selected_wash,
+    status_code,
 };
 use crate::copy;
 use crate::element_ids::SCROLL_FRAME_SUFFIX;
-use crate::model::{PaneText, RowHeights};
+use crate::model::{PaneText, RowHeights, StatusCode};
 use crate::theme;
 use gpui_base::v_flex;
 
+pub fn conflict_file_row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    resolved: bool,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let selector = id.clone();
+    let row = div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(theme::ROW_H_DENSE_PX))
+        .gap(px(theme::SPACE_6_PX))
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .child(status_code(StatusCode::Conflicted))
+        .child(
+            div().flex_1().min_w_0().truncate().font_family(theme::MONO_FONT_FAMILY).child(label),
+        )
+        .children(resolved.then(|| icon(IconName::Check, theme::palette().success)));
+    let row = pressable(selected_wash(row, selected), id, press(on_click))
+        .debug_selector(move || selector.to_string());
+    if selected { row } else { hover_wash(row) }
+}
+
 pub fn conflict_editor_pane(id: SharedString, title: &'static str, field: TextInput) -> Div {
-    pane_frame(title, scrolling(id, field))
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .bg(rgb(theme::palette().diff_surface))
+        .scroll_y(ElementId::from(id))
+        .child(field.fill_height().embedded());
+    pane_frame(title, body)
 }
 
 pub fn conflict_pane(
@@ -74,8 +109,9 @@ fn pane_frame(title: &'static str, body: impl IntoElement) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
+        .min_h_0()
         .border_1()
         .border_color(rgb(theme::palette().border))
         .child(div().px_2().py_1().child(section_title(title)))
-        .child(v_flex().h(px(theme::CONFLICT_PANES_HEIGHT_PX)).child(body))
+        .child(v_flex().flex_1().min_h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX)).child(body))
 }

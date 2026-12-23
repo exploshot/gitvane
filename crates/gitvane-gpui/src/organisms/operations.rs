@@ -1,7 +1,7 @@
 use super::discard_confirmation;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, SharedString, div, px};
+use gpui::{Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
@@ -35,9 +35,9 @@ use crate::model::{
     integration_commits_line, integration_label, integration_slug, short_oid,
 };
 use crate::molecules::{
-    HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state,
-    file_row_fill, hunk_stepper, labeled_input, muted_row, panel_frame, panel_header,
-    rebase_preview_row, rebase_step_row, recovery_row,
+    HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_file_row,
+    conflict_pane, empty_state, file_row_fill, hunk_stepper, labeled_input, muted_row, panel_frame,
+    panel_header, rebase_preview_row, rebase_step_row, recovery_row,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -378,6 +378,21 @@ pub struct ConflictScrolls {
     pub theirs: ScrollHandle,
 }
 
+fn conflict_submit(
+    model: &ConflictsModel,
+    on_action: &ActionHandler<OperationAction>,
+) -> Stateful<Div> {
+    button(
+        ButtonKind::Primary,
+        CONFLICTS_SUBMIT_ID,
+        copy::CONFLICT_SUBMIT,
+        press_if(
+            !model.files().is_empty(),
+            action_click(on_action, OperationAction::SubmitConflicts),
+        ),
+    )
+}
+
 pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
@@ -390,44 +405,27 @@ pub fn conflicts_panel(
             model.files().len(),
         ))),
     );
-    let footer = layout::row(layout::LOOSE)
-        .child(button(
-            ButtonKind::Secondary,
-            CONFLICTS_SUBMIT_ID,
-            copy::CONFLICT_SUBMIT,
-            press_if(
-                !model.files().is_empty(),
-                action_click(on_action, OperationAction::SubmitConflicts),
-            ),
-        ))
-        .child(text_action(
-            CONFLICTS_CLOSE_ID,
-            copy::OPS_CLOSE,
-            press(action_click(on_action, OperationAction::CloseConflicts)),
-        ));
     let Some(selected) = model.selected() else {
         return panel_frame(CONFLICTS_PANEL_SELECTOR)
             .child(header)
             .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
-            .child(footer);
+            .child(layout::row(layout::LOOSE).child(conflict_submit(model, on_action)).child(
+                text_action(
+                    CONFLICTS_CLOSE_ID,
+                    copy::OPS_CLOSE,
+                    press(action_click(on_action, OperationAction::CloseConflicts)),
+                ),
+            ));
     };
     let files = v_flex().w(px(theme::PANE_NAV_DEFAULT_PX)).flex_none().children(
         model.files().iter().enumerate().map(|(index, file)| {
-            let resolved = if file.is_resolved() {
-                copy::marked(copy::MARK_DONE, &file.path)
-            } else {
-                file.path.clone()
-            };
-            let label = if index == model.selected_index() {
-                copy::marked(copy::MARK_CURRENT, &resolved)
-            } else {
-                resolved
-            };
-            div().child(text_action(
+            conflict_file_row(
                 conflict_file_id(index),
-                SharedString::from(label),
-                press(action_click(on_action, OperationAction::SelectConflict(index))),
-            ))
+                SharedString::from(file.path.clone()),
+                file.is_resolved(),
+                index == model.selected_index(),
+                action_click(on_action, OperationAction::SelectConflict(index)),
+            )
         }),
     );
     let result_pane = match result_field {
@@ -460,6 +458,7 @@ pub fn conflicts_panel(
         .flex()
         .flex_1()
         .min_w_0()
+        .min_h_0()
         .gap_2()
         .children(ancestor)
         .child(conflict_pane(
@@ -475,11 +474,35 @@ pub fn conflicts_panel(
             Some(&selected.theirs),
             &scrolls.theirs,
         ));
+    let toolbar = layout::inline(layout::LOOSE)
+        .child(hunk_navigation(selected, on_action))
+        .child(secondary_button(
+            CONFLICT_OURS_ID,
+            copy::CONFLICT_TAKE_OURS,
+            action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
+        ))
+        .child(secondary_button(
+            CONFLICT_THEIRS_ID,
+            copy::CONFLICT_TAKE_THEIRS,
+            action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
+        ))
+        .child(text_action(
+            CONFLICT_ANCESTOR_TOGGLE_ID,
+            ancestor_label,
+            press(action_click(on_action, OperationAction::ToggleAncestor)),
+        ))
+        .child(div().flex_1())
+        .child(text_action(
+            CONFLICTS_CLOSE_ID,
+            copy::OPS_CLOSE,
+            press(action_click(on_action, OperationAction::CloseConflicts)),
+        ))
+        .child(conflict_submit(model, on_action));
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(case_notice(selected))
-        .child(layout::row(layout::NORMAL).child(files).child(panes))
-        .child(hunk_navigation(selected, on_action))
+        .child(layout::row(layout::NORMAL).flex_1().min_h_0().child(files).child(panes))
+        .child(toolbar)
         .children(selected.editor.as_ref().map(|editor| {
             scrollbar_frame(
                 (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
@@ -493,25 +516,6 @@ pub fn conflicts_panel(
             .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
             .flex_none()
         }))
-        .child(
-            layout::row(layout::LOOSE)
-                .child(secondary_button(
-                    CONFLICT_OURS_ID,
-                    copy::CONFLICT_TAKE_OURS,
-                    action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
-                ))
-                .child(secondary_button(
-                    CONFLICT_THEIRS_ID,
-                    copy::CONFLICT_TAKE_THEIRS,
-                    action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
-                ))
-                .child(text_action(
-                    CONFLICT_ANCESTOR_TOGGLE_ID,
-                    ancestor_label,
-                    press(action_click(on_action, OperationAction::ToggleAncestor)),
-                )),
-        )
-        .child(footer)
 }
 
 fn bounds_field(

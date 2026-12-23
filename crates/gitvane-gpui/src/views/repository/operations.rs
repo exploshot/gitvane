@@ -933,7 +933,6 @@ impl RepositoryView {
                     })
                 },
             )
-            .multiline(theme::CONFLICT_PANES_HEIGHT_PX)
             .language(language),
         )
     }

@@ -58,6 +58,16 @@ fn cherry_pick_applies_multiple_revisions_in_order_with_revert_style_json() {
 }
 
 #[test]
+fn cherry_pick_conflict_text_lists_the_conflicted_path() {
+    let (fixture, picks, _) = sequence(true);
+    let output =
+        common::gv_in(&fixture.path, ["cherry-pick", &picks[0].to_string(), &picks[1].to_string()]);
+    assert_ne!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(TRACKED), "{text}");
+}
+
+#[test]
 fn cherry_pick_resolves_with_existing_conflict_command_and_continues_remaining_commits() {
     let (fixture, picks, target) = sequence(true);
     let (exit, reply) =

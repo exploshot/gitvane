@@ -242,6 +242,16 @@ macro_rules! remote_operation {
 }
 
 impl Target {
+    pub(crate) async fn conflicted_paths(&self) -> Result<Vec<String>, Failure> {
+        let status = self.read(ReadOperation::Status {}).await?.into_status()?;
+        Ok(status
+            .entries
+            .iter()
+            .filter(|entry| entry.is_conflicted())
+            .map(|entry| crate::views::sanitize(&entry.path))
+            .collect())
+    }
+
     pub(crate) fn request_limit(&self) -> usize {
         match self {
             Self::Local(_) => shared_types::remote_protocol::MAX_REQUEST_BYTES,

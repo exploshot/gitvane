@@ -1480,7 +1480,7 @@ fn push_named_branch_with_checkpoint(
     let local_oid_text = local_oid.to_string();
     let (destination_ref, branch_name, is_tag) =
         if let Some(short_name) = destination_branch.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
-            push_short_name_destination(short_name, source_is_tag)?
+            push_short_name_destination(short_name, false)?
         } else if let Some(tag) = destination_branch.strip_prefix(LOCAL_TAG_REF_PREFIX) {
             let tag_name = validated_tag_name(tag)?;
             (format!("{LOCAL_TAG_REF_PREFIX}{tag_name}"), tag_name, true)

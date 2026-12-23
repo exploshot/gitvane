@@ -699,6 +699,20 @@ fn push_refspec_refuses_stale_expected_oid_and_non_fast_forward() {
 }
 
 #[test]
+fn a_full_branch_destination_stays_a_branch_for_a_tag_source() {
+    let fixture = common::repository();
+    let head = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag_lightweight("v1", &head, false).unwrap();
+    let bare_path = init_bare_remote(fixture.temp.path(), "tag-source-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", "v1:refs/heads/release"]);
+    assert_eq!(exit, 0, "{reply}");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(fixture.head));
+    assert!(bare.find_reference("refs/tags/release").is_err());
+}
+
+#[test]
 fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

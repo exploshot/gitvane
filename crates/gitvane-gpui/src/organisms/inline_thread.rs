@@ -6,7 +6,7 @@ use crate::copy;
 use crate::element_ids::{diff_thread_full_id, diff_thread_id, diff_ticket_id};
 use crate::model::{CommentPromptKind, CommentRef, ThreadBlock, hunk_tail};
 use crate::molecules::TicketLinks;
-use crate::molecules::thread_comment::{ThreadFace, intent_button, row, thread_header};
+use crate::organisms::thread_comment::{ThreadFace, intent_button, row, thread_header};
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 use shared_types::provider::{ProviderMinimizeClassifier, ProviderReaction};

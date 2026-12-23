@@ -183,6 +183,14 @@ pub enum EdgeTone {
 pub type Stroke = (Vertex, Vertex, EdgeTone);
 
 pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElement + use<> {
+    edge_layer_scaled(segments, arrows, 1.0)
+}
+
+pub fn edge_layer_scaled(
+    segments: Rc<[Stroke]>,
+    arrows: Rc<[Stroke]>,
+    scale: f32,
+) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
     let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_EDGE_OPACITY);
@@ -198,7 +206,7 @@ pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElem
                     if let Some(path) = stroke(
                         (a.0 + ox, a.1 + oy),
                         (b.0 + ox, b.1 + oy),
-                        theme::CANVAS_EDGE_WIDTH_PX,
+                        theme::CANVAS_EDGE_WIDTH_PX * scale,
                     ) {
                         window.paint_path(path, color);
                     }
@@ -207,11 +215,38 @@ pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElem
                     if let Some(path) = arrowhead(
                         (tip.0 + ox, tip.1 + oy),
                         (tail.0 + ox, tail.1 + oy),
-                        theme::CANVAS_ARROW_LENGTH_PX,
-                        theme::CANVAS_ARROW_HALF_WIDTH_PX,
+                        theme::CANVAS_ARROW_LENGTH_PX * scale,
+                        theme::CANVAS_ARROW_HALF_WIDTH_PX * scale,
                     ) {
                         window.paint_path(path, color);
                     }
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+pub fn canvas_background() -> impl IntoElement {
+    canvas(
+        |area, _, _| area,
+        |_, area, window, _| {
+            let gap = theme::FLOW_GRID_PX;
+            let columns = (f32::from(area.size.width) / gap).ceil() as usize;
+            let rows = (f32::from(area.size.height) / gap).ceil() as usize;
+            for column in 0..columns.min(theme::CANVAS_GRID_MAX_STEPS) {
+                for row in 0..rows.min(theme::CANVAS_GRID_MAX_STEPS) {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(
+                                area.origin.x + px(column as f32 * gap),
+                                area.origin.y + px(row as f32 * gap),
+                            ),
+                            size(px(theme::SPACE_HAIRLINE_PX), px(theme::SPACE_HAIRLINE_PX)),
+                        ),
+                        rgb(theme::palette().border),
+                    ));
                 }
             }
         },

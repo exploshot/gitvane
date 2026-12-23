@@ -1040,7 +1040,6 @@ pub const LIST_OVERDRAW_PX: f32 = 300.0;
 pub const CONFLICT_HUNKS_MAX_HEIGHT_PX: f32 = 120.0;
 pub const ISSUE_ID_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_STATE_WIDTH_PX: f32 = 96.0;
-pub const IMAGE_PREVIEW_PRIORITY: usize = 2;
 pub const ISSUE_ASSIGNEE_WIDTH_PX: f32 = 56.0;
 pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
@@ -1285,8 +1284,6 @@ pub const DIAGRAM_PLACE_PASSES: usize = 2;
 pub const DIAGRAM_RANK_STEP: usize = 2;
 pub const MODAL_SHELL_PRIORITY: usize = 1;
 pub const DIAGRAM_EXPAND_ICON_INSET_PX: f32 = 4.0;
-pub const DIAGRAM_VIEWER_INSET_PX: f32 = 32.0;
-pub const DIAGRAM_VIEWER_PRIORITY: usize = 2;
 pub const DIAGRAM_MARGIN_PX: f32 = 12.0;
 pub const DIAGRAM_MAX_SOURCE_BYTES: usize = 16_384;
 pub const DIAGRAM_MAX_LABEL_CHARS: usize = 480;
@@ -1404,3 +1401,5 @@ pub const DEPENDENCY_EXPLORE_USAGES_SHOWN: usize = 25;
 pub const DEPENDENCY_BUMP_DIFF_LINES_MAX: usize = 12;
 
 pub const ISSUE_PROPERTY_LABEL_FRACTION: f32 = 0.42;
+
+pub const CANVAS_GRID_MAX_STEPS: usize = 512;

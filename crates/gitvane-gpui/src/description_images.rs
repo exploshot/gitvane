@@ -10,10 +10,10 @@ use gitvane_core::{
     provider_service::ProviderService,
 };
 use gpui::{
-    AnyImageCache, App, AppContext, Asset, Entity, FocusHandle, Global, Image, ImageCache,
-    ImageCacheError, ImageCacheProvider, ImageFormat, ImageSource, ImgResourceLoader, IntoElement,
-    ObjectFit, ParentElement, RenderImage, Resource, SharedString, Styled, Window, anchored,
-    deferred, image_cache, img, prelude::*, rgb,
+    AnyImageCache, App, AppContext, Asset, Entity, Global, Image, ImageCache, ImageCacheError,
+    ImageCacheProvider, ImageFormat, ImageSource, ImgResourceLoader, IntoElement, ObjectFit,
+    ParentElement, RenderImage, Resource, SharedString, Styled, Window, image_cache, img,
+    prelude::*, px,
 };
 use gpui_base::v_flex;
 use tokio::runtime::Handle;
@@ -27,10 +27,8 @@ use crate::{
         install_diagram_reports,
     },
     model::{BodySegment, body_segments},
-    molecules::{
-        FocusTrap, PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, diagram_block, dismissable_overlay,
-        rendered_bytes, suggestion_block,
-    },
+    molecules::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, rendered_bytes, suggestion_block},
+    organisms::{FullSizeView, diagram_block},
     runtime::run_read_on,
     theme,
 };
@@ -172,8 +170,13 @@ impl DescriptionImages {
         source: ImageSource,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<ImageSource> {
-        let ImageSource::Resource(resource) = source else { return Some(source) };
+    ) -> Option<Arc<RenderImage>> {
+        let resource = match source {
+            ImageSource::Resource(resource) => resource,
+            ImageSource::Render(image) => return Some(image),
+            ImageSource::Image(image) => return image.get_render_image(window, cx),
+            ImageSource::Custom(_) => return None,
+        };
         let loaded = if let Some(image) = self.classify(&resource) {
             let request = Request { scope: self.scope.clone()?, image };
             if !cx.has_asset::<Request>(&request) {
@@ -187,7 +190,7 @@ impl DescriptionImages {
             window.get_asset::<ImgResourceLoader>(&resource, cx)
         };
         self.report(&loaded, cx);
-        loaded?.ok().map(ImageSource::Render)
+        loaded?.ok()
     }
 }
 
@@ -204,18 +207,8 @@ struct Parsed {
 }
 
 struct Preview {
-    source: ImageSource,
-    focus: FocusHandle,
-    previous: Option<FocusHandle>,
-}
-
-fn dismiss(state: &Entity<Parsed>, window: &mut Window, cx: &mut App) {
-    state.update(cx, |parsed, cx| {
-        if let Some(previous) = parsed.preview.take().and_then(|item| item.previous) {
-            window.focus(&previous, cx);
-        }
-        cx.notify();
-    });
+    source: Arc<RenderImage>,
+    generation: u64,
 }
 
 impl RenderOnce for Description {
@@ -243,10 +236,11 @@ impl RenderOnce for Description {
                             .on_image_click(move |source, window, cx| {
                                 let Some(source) = scope.cached(source, window, cx) else { return };
                                 open.update(cx, |parsed, cx| {
-                                    let focus = cx.focus_handle();
-                                    let previous = window.focused(cx);
-                                    window.focus(&focus, cx);
-                                    parsed.preview = Some(Preview { source, focus, previous });
+                                    let generation = parsed
+                                        .preview
+                                        .as_ref()
+                                        .map_or(0, |preview| preview.generation.wrapping_add(1));
+                                    parsed.preview = Some(Preview { source, generation });
                                     cx.notify();
                                 });
                             })
@@ -264,27 +258,34 @@ impl RenderOnce for Description {
                 }
             }));
         let body = image_cache(self.scope).w_full().child(text);
-        let Some(preview) = &state.read(cx).preview else { return body };
-        let keyboard = state.clone();
-        let viewport = window.viewport_size();
-        let overlay = dismissable_overlay(
-            img(preview.source.clone())
-                .max_w(viewport.width)
-                .max_h(viewport.height)
-                .object_fit(ObjectFit::Contain),
-            move |_, window, cx| dismiss(&state, window, cx),
-        )
-        .relative()
-        .w(viewport.width)
-        .h(viewport.height)
-        .bg(rgb(theme::palette().surface))
-        .trap_focus(&preview.focus)
-        .on_escape(move |_, window, cx| dismiss(&keyboard, window, cx));
-        body.child(
-            deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
-                .with_priority(theme::IMAGE_PREVIEW_PRIORITY),
-        )
+        let Some(preview) = &state.read(cx).preview else { return body.into_any_element() };
+        let source = preview.source.clone();
+        let extent = source.size(0);
+        let size = (u32::from(extent.width) as f32, u32::from(extent.height) as f32);
+        let key =
+            gpui::ElementId::NamedInteger(format!("{id}-image-preview").into(), preview.generation);
+        v_flex()
+            .child(FullSizeView {
+                id: key,
+                inline: body.into_any_element(),
+                size,
+                title: Some(copy::FULL_SIZE_IMAGE.into()),
+                source: None,
+                content: Rc::new(move |scale| div_image(source.clone(), size, scale)),
+                opens_on_click: false,
+                open_on_mount: true,
+                inset_px: theme::DIAGRAM_EXPAND_ICON_INSET_PX,
+            })
+            .into_any_element()
     }
+}
+
+fn div_image(source: Arc<RenderImage>, size: (f32, f32), scale: f32) -> gpui::AnyElement {
+    gpui::div()
+        .w(px(size.0 * scale))
+        .h(px(size.1 * scale))
+        .child(img(ImageSource::Render(source)).size_full().object_fit(ObjectFit::Contain))
+        .into_any_element()
 }
 
 impl ImageCacheProvider for DescriptionImages {

@@ -9,7 +9,7 @@ use crate::atoms::muted_text;
 use crate::copy;
 use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR};
 use crate::model::{DiffLayout, UassetPreview, UassetReady, uasset_notice_line};
-use crate::molecules::image_compare;
+use crate::organisms::image_compare;
 use crate::theme;
 use gpui_base::v_flex;
 

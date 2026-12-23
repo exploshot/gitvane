@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, div, px};
 use crate::atoms::{avatar, meta_text};
 use crate::element_ids::repo_pr_conversation_comment_id;
 use crate::model::{ConversationComment, initials};
-use crate::molecules::comment_body;
+use crate::organisms::comment_body;
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
 

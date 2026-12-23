@@ -38,6 +38,7 @@ mod agent_task_draft;
 mod blame;
 mod branch_contains;
 mod branch_review;
+mod canvas_zoom;
 mod change_request_links;
 mod check_log;
 mod check_log_parse;
@@ -481,10 +482,10 @@ pub use multiplan_panel::{
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MARGIN_PX, MINIMAP_MIN_MARK_PX,
-    MINIMAP_WIDTH_PX, Minimap, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, UNIT_SCALE,
-    Viewport, canvas_centre, dashed, hit_test, minimap_frame, minimap_shown, route_bounds,
-    step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
+    MINIMAP_MIN_MARK_PX, MINIMAP_WIDTH_PX, Minimap, PanZoom, Point2, Rect, Scene, SceneEdge,
+    SceneFrame, UNIT_SCALE, Viewport, canvas_centre, dashed, hit_test, minimap_frame,
+    minimap_shown, route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

@@ -150,10 +150,14 @@ impl Viewport {
     }
 
     pub fn zoom_at(&mut self, factor: f32, pointer: Point2, (min, max): Point2) {
+        let scaled = super::canvas_zoom::zoom_to(self.scale * factor, (min, max));
+        let scale = if (scaled - UNIT_SCALE).abs() < UNIT_SCALE_SNAP { UNIT_SCALE } else { scaled };
+        self.zoom_to(scale, pointer, (min, max));
+    }
+
+    pub fn zoom_to(&mut self, scale: f32, pointer: Point2, limits: Point2) {
         let world = self.to_world(pointer);
-        let scaled = (self.scale * factor).clamp(min, max);
-        self.scale =
-            if (scaled - UNIT_SCALE).abs() < UNIT_SCALE_SNAP { UNIT_SCALE } else { scaled };
+        self.scale = super::canvas_zoom::zoom_to(scale, limits);
         self.keep_under(pointer, world);
     }
 
@@ -206,24 +210,17 @@ impl Viewport {
     }
 
     pub fn fit(&mut self, content: Rect) {
-        self.pan =
-            (FIT_PADDING_PX - content.x * self.scale, FIT_PADDING_PX - content.y * self.scale);
+        let scale = self.scale;
+        super::canvas_zoom::fit(self, content, (scale, scale), false);
     }
 
     pub fn fit_scaled(&mut self, content: Rect, max_scale: f32) {
-        if !content.has_extent() {
-            return;
-        }
-        let available = (self.size.0 - FIT_PADDING_PX * 2.0, self.size.1 - FIT_PADDING_PX * 2.0);
-        self.scale = (available.0 / content.width)
-            .min(available.1 / content.height)
-            .clamp(FIT_MIN_SCALE, max_scale);
-        self.pan = (
-            FIT_PADDING_PX + (available.0 - content.width * self.scale).max(0.0) * HALF
-                - content.x * self.scale,
-            FIT_PADDING_PX + (available.1 - content.height * self.scale).max(0.0) * HALF
-                - content.y * self.scale,
-        );
+        super::canvas_zoom::fit(self, content, (FIT_MIN_SCALE, max_scale), true);
+    }
+
+    pub fn fit_between(&mut self, content: Rect, (min, max): Point2) {
+        super::canvas_zoom::fit(self, content, (min, max), true);
+        self.keep_under((self.size.0 * HALF, self.size.1 * HALF), content.center());
     }
 
     pub fn center_on(&mut self, target: Rect) {

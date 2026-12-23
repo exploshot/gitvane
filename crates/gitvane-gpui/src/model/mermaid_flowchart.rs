@@ -142,6 +142,8 @@ const SUBGRAPH_KEYWORD: &str = "subgraph";
 const SUBGRAPH_END: &str = "end";
 const OPEN_LINK_MIN: usize = 3;
 const MAX_EDGE_LANES: usize = 1024;
+const WIDE_RATIO: f32 = 3.0;
+const WIDE_WRAP_CHARS: usize = 24;
 pub(super) const QUOTE: char = '"';
 
 pub(super) fn content_lines(source: &str) -> impl Iterator<Item = &str> {
@@ -594,6 +596,23 @@ impl Flowchart {
     }
 
     pub fn layout(&self) -> FlowchartLayout {
+        let layout = self.layout_inner();
+        if self.direction == Direction::LeftRight && layout.size.0 > layout.size.1 * WIDE_RATIO {
+            let mut compact = self.clone();
+            for label in compact
+                .nodes
+                .iter_mut()
+                .map(|node| &mut node.label)
+                .chain(compact.edges.iter_mut().filter_map(|edge| edge.spec.label.as_mut()))
+            {
+                *label = crate::model::mermaid_sequence::wrap_at(label, WIDE_WRAP_CHARS);
+            }
+            return compact.layout_inner();
+        }
+        layout
+    }
+
+    fn layout_inner(&self) -> FlowchartLayout {
         let horizontal = self.direction.horizontal();
         let reversed = self.direction.reversed();
         let axes =
@@ -622,11 +641,7 @@ impl Flowchart {
                 if let Some((main, _)) = label {
                     items.main[edge.from] = items.main[edge.from].max(main);
                 }
-                loops.push(SelfLoop {
-                    edge: index,
-                    offset: items.extra[edge.from],
-                    label_cross: cross,
-                });
+                loops.push(SelfLoop { edge: index, offset: items.extra[edge.from] });
                 items.extra[edge.from] += theme::DIAGRAM_SELF_LOOP_PX + cross;
                 continue;
             }
@@ -701,6 +716,16 @@ impl Flowchart {
             })
             .chain(frames.iter().flatten().map(|frame| (frame.low.1, frame.high.1)))
             .fold((f32::MAX, f32::MIN), |(low, high), (from, to)| (low.min(from), high.max(to)));
+        let mut rails = vec![None; self.edges.len()];
+        let mut rail = left;
+        for (index, edge) in self.edges.iter().enumerate().filter(|(_, edge)| {
+            drawn(edge) && edge.from != edge.to && rank[edge.from] >= rank[edge.to]
+        }) {
+            let room = edge.spec.label.as_deref().map_or(0.0, |label| axes(label_size(label)).1);
+            rail -= theme::DIAGRAM_NODE_GAP_PX + room;
+            rails[index] = Some(rail + room / 2.0);
+        }
+        let left = rail - theme::DIAGRAM_NODE_GAP_PX;
         let total_cross = right - left;
         let margin = theme::DIAGRAM_MARGIN_PX;
         let screen = |main: f32, cross: f32| {
@@ -730,19 +755,46 @@ impl Flowchart {
                 Some(PlacedNode { style: self.styles.group(id), ..placed_group(title, a, b) })
             })
             .collect();
+        let side = |edge: &Edge, tail: bool| (edge.from == edge.to, tail && edge.from != edge.to);
+        let port = |index: usize, tail: bool| {
+            let edge = &self.edges[index];
+            let node = if tail { edge.from } else { edge.to };
+            let node_side = side(edge, tail);
+            let peers = self
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(_, edge)| drawn(edge))
+                .flat_map(|(index, edge)| [(index, edge, true), (index, edge, false)])
+                .filter(|(_, edge, tail)| {
+                    (if *tail { edge.from } else { edge.to }) == node
+                        && node_side == side(edge, *tail)
+                });
+            let count = peers.clone().count();
+            let before = peers.filter(|(other, _, end)| (*other, !*end) < (index, !tail)).count();
+            let fraction = (before + 1) as f32 / (count + 1) as f32 - 0.5;
+            let (main, cross) = axes(sizes[node]);
+            match node_side {
+                (false, false) => (middle(node) - main / 2.0, center[node] + fraction * cross),
+                (false, true) => (middle(node) + main / 2.0, center[node] + fraction * cross),
+                (true, _) => (middle(node) + fraction * main, center[node] + cross / 2.0),
+            }
+        };
         let mut edges = Vec::new();
         let mut route = |edge: &Edge, points: &[Axes], label: Option<(usize, Axes)>| {
-            for (step, pair) in points.windows(2).enumerate() {
-                let tail = screen(pair[0].0, pair[0].1);
+            let points: Vec<_> = points.iter().map(|&(main, cross)| screen(main, cross)).collect();
+            let smooth = crate::model::rounded_polyline(&points, crate::model::CORNER_RADIUS_PX);
+            for (step, pair) in smooth.windows(2).enumerate() {
+                let tail = pair[0];
                 edges.push(PlacedEdge {
                     tail,
-                    tip: screen(pair[1].0, pair[1].1),
+                    tip: pair[1],
                     label: match label {
-                        Some((at, _)) if at == step => edge.spec.label.clone(),
+                        Some(_) if step == 0 => edge.spec.label.clone(),
                         _ => None,
                     },
                     label_center: label.map_or(tail, |(_, at)| screen(at.0, at.1)),
-                    arrow: edge.spec.arrow && step + 2 == points.len(),
+                    arrow: edge.spec.arrow && step + 2 == smooth.len(),
                     back: edge.spec.back && step == 0,
                     dashed: edge.spec.line == LineStyle::Dashed,
                 });
@@ -768,6 +820,27 @@ impl Flowchart {
             if chain.flipped {
                 points.reverse();
             }
+            let (start, end) = (port(chain.edge, true), port(chain.edge, false));
+            if let Some(first) = points.first_mut() {
+                *first = start;
+            }
+            if let Some(last) = points.last_mut() {
+                *last = end;
+            }
+            if let Some(rail) = rails[chain.edge] {
+                let from = band[items.rank[edge.from]].1 + theme::DIAGRAM_RANK_GAP_PX / 2.0;
+                let to = band[items.rank[edge.to]].0 - theme::DIAGRAM_RANK_GAP_PX / 2.0;
+                points = vec![start, (from, start.1), (from, rail), (to, rail), (to, end.1), end];
+            } else {
+                points = points
+                    .windows(2)
+                    .flat_map(|pair| {
+                        let mid = (pair[0].0 + pair[1].0) / 2.0;
+                        [pair[0], (mid, pair[0].1), (mid, pair[1].1), pair[1]]
+                    })
+                    .collect();
+                points.dedup();
+            }
             let border = |group: Option<usize>| group.and_then(|group| frames[group]);
             if let Some(frame) = border(edge.to_group) {
                 frame.stop(&mut points);
@@ -777,21 +850,38 @@ impl Flowchart {
                 frame.stop(&mut points);
                 points.reverse();
             }
-            route(edge, &points, chain.label.map(|item| (0, (middle(item), center[item]))));
+            let points = crate::model::edge_router::simplified(points);
+            let label = chain
+                .label
+                .filter(|_| rails[chain.edge].is_none())
+                .map(|item| (0, (middle(item), center[item])))
+                .or_else(|| {
+                    points
+                        .windows(2)
+                        .filter(|pair| {
+                            rails[chain.edge]
+                                .is_none_or(|rail| pair[0].1 == rail && pair[1].1 == rail)
+                        })
+                        .max_by(|a, b| {
+                            let length = |pair: &[Axes]| {
+                                (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1)
+                            };
+                            length(a).total_cmp(&length(b))
+                        })
+                        .map(|pair| {
+                            (0, ((pair[0].0 + pair[1].0) / 2.0, (pair[0].1 + pair[1].1) / 2.0))
+                        })
+                });
+            route(edge, &points, label);
         }
         for self_loop in &loops {
             let edge = &self.edges[self_loop.edge];
-            let (main_size, cross_size) = axes(sizes[edge.from]);
-            let (main, base) = (middle(edge.from), center[edge.from] + cross_size / 2.0);
+            let (_, cross_size) = axes(sizes[edge.from]);
+            let base = center[edge.from] + cross_size / 2.0;
             let rail = base + self_loop.offset + theme::DIAGRAM_SELF_LOOP_PX;
-            let quarter = main_size / 4.0;
-            let corners = [
-                (main - quarter, base),
-                (main - quarter, rail),
-                (main + quarter, rail),
-                (main + quarter, base),
-            ];
-            route(edge, &corners, Some((1, (main, rail + self_loop.label_cross / 2.0))));
+            let (start, end) = (port(self_loop.edge, true), port(self_loop.edge, false));
+            let corners = [start, (start.0, rail), (end.0, rail), end];
+            route(edge, &corners, Some((0, ((start.0 + end.0) / 2.0, rail))));
         }
         let (width, height) =
             if horizontal { (total_main, total_cross) } else { (total_cross, total_main) };
@@ -836,7 +926,6 @@ struct Chain {
 struct SelfLoop {
     edge: usize,
     offset: f32,
-    label_cross: f32,
 }
 
 fn mean_or(values: impl Iterator<Item = f32>, fallback: f32) -> f32 {

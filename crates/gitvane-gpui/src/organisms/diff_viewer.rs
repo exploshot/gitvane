@@ -34,13 +34,13 @@ use crate::model::{
     RangeGesture, RowHeights, ThreadColumn, UassetPreview, syntax_language,
 };
 use crate::molecules::{
-    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
-    blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
-    image_compare, image_sheet, inline_thread, inspection_row, review_mark_toggle,
-    segmented_control, uasset_compare,
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, TicketLinks, blame_cell,
+    context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
+    inspection_row, review_mark_toggle, segmented_control,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
+use crate::organisms::{ThreadAction, image_compare, image_sheet, inline_thread, uasset_compare};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 

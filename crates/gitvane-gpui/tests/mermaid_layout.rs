@@ -283,3 +283,46 @@ fn labelled_state_becomes_the_composite_it_names() {
     assert_eq!(layout.nodes.len(), 3);
     assert_eq!(layout.groups[0].label, "Long name");
 }
+
+#[test]
+fn no_two_edges_share_the_same_end_point_on_a_node() {
+    let source = "flowchart LR
+  A[Browser] --> B[Gateway] -->|first request| C[Worker manager]
+  C -->|check package| D[Check] -->|start process| E[Worker with runtime]
+  E -->|ready: version and features| C
+  C <-->|long messages in several parts, up to 4 MiB| E
+  E -.->|nothing to do for a while| F[Stopped]
+  C -->|wake up| E
+  F --> E";
+    for direction in ["LR", "TD", "RL", "BT"] {
+        let chart =
+            Flowchart::parse(&source.replacen("LR", direction, 1)).expect("neutral diagram");
+        let layout = chart.layout();
+        let edge_count = layout.edges.iter().filter(|edge| edge.arrow).count();
+        assert!(edge_count > 0);
+        assert!(!layout.nodes.is_empty());
+        for node in &layout.nodes {
+            let (left, top, width, height) = node_rect(node);
+            let on_boundary = |(x, y): Vertex| {
+                ((x - left).abs() < f32::EPSILON || (x - left - width).abs() < f32::EPSILON)
+                    && y >= top
+                    && y <= top + height
+                    || ((y - top).abs() < f32::EPSILON || (y - top - height).abs() < f32::EPSILON)
+                        && x >= left
+                        && x <= left + width
+            };
+            let mut ports = std::collections::BTreeSet::new();
+            for edge in &layout.edges {
+                for endpoint in [edge.tail, edge.tip].into_iter().filter(|at| on_boundary(*at)) {
+                    assert!(
+                        ports.insert((endpoint.0.to_bits(), endpoint.1.to_bits())),
+                        "{}: {:?}",
+                        node.label,
+                        endpoint
+                    );
+                }
+            }
+            assert!(!ports.is_empty(), "{} has no connected edge", node.label);
+        }
+    }
+}

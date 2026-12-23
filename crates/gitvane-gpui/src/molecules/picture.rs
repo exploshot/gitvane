@@ -28,6 +28,7 @@ pub fn rendered_bytes(rendered: &RenderImage) -> usize {
 pub struct Picture {
     pub image: Arc<Image>,
     pub raster_bytes: usize,
+    pub fit: ObjectFit,
 }
 
 impl RenderOnce for Picture {
@@ -47,6 +48,6 @@ impl RenderOnce for Picture {
             }
             image.remove_asset(cx);
         }
-        img(self.image).absolute().size_full().object_fit(ObjectFit::ScaleDown)
+        img(self.image).absolute().size_full().object_fit(self.fit)
     }
 }

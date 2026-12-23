@@ -1,3 +1,4 @@
+use gitvane_core::gitvane_account::INVITE_ONLY;
 use gpui::prelude::*;
 use gpui::{AnyElement, div};
 use shared_types::gitvane_account::{
@@ -70,5 +71,6 @@ pub fn gitvane_account_row(
             },
         )
     });
-    v_flex().child(row).children(panel.map(|panel| div().pb_3().child(panel))).into_any_element()
+    let panel = panel.map(|panel| div().pb_3().child(panel).child(muted_text(INVITE_ONLY)));
+    v_flex().child(row).children(panel).into_any_element()
 }

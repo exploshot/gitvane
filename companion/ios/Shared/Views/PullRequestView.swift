@@ -65,10 +65,7 @@ struct PullRequestView: View {
                 .disabled(trimmedLabel.isEmpty)
             Button(role: .cancel) {} label: { Text(.cancel) }
         }
-        .confirmationDialog(
-            Text(.pullMergeQuestion), isPresented: $asksMerge, titleVisibility: .visible,
-            presenting: asked
-        ) { merge in
+        .alert(Text(.pullMergeQuestion), isPresented: $asksMerge, presenting: asked) { merge in
             Button {
                 let change = CompanionChange.merge(
                     method: merge.method, targetBranch: merge.pull.targetBranch)
@@ -76,8 +73,9 @@ struct PullRequestView: View {
             } label: {
                 Text(merge.method.label)
             }
+            Button(role: .cancel) {} label: { Text(.cancel) }
         } message: { merge in
-            Text(merge.meaning)
+            Text(verbatim: [merge.meaning, .pullMergeFaceID].map { String(localized: $0) }.joined(separator: " "))
         }
     }
 
@@ -164,7 +162,7 @@ struct PullRequestView: View {
             Fact(label: .factTarget, value: HostText.line(pull.targetBranch), isCode: true)
             Fact(label: .factCommit, value: HostText.commit(pull.head), isCode: true)
             if pull.autoMerge {
-                Text(.refusedAutoMergeOn).font(.callout).foregroundStyle(Palette.warning)
+                Text(.pullMergeScheduled).font(.callout).foregroundStyle(Palette.warning)
             }
             if let blocker = pull.mergeBlocker {
                 Text(blocker.label).font(.callout).foregroundStyle(Palette.muted)
@@ -186,9 +184,18 @@ struct PullRequestView: View {
         } header: {
             Text(.pullMergeSection)
         } footer: {
-            if pull.state == .open && !(pull.mayManage && pull.mayMerge) { Text(.pullNoRight) }
+            if pull.state == .open, let missing = missingRight(pull) { Text(missing) }
         }
         .surfaceRow()
+    }
+
+    private func missingRight(_ pull: CompanionPullRequest) -> LocalizedStringResource? {
+        switch (pull.mayManage, pull.mayMerge) {
+        case (true, true): nil
+        case (true, false): .pullNoMergeRight
+        case (false, true): .pullNoManageRight
+        case (false, false): .pullNoRight
+        }
     }
 
     private func chosen(in pull: CompanionPullRequest) -> MergeMethod? {
@@ -259,6 +266,7 @@ private struct ReviewerSheet: View {
     let choose: (String) -> Void
     @State private var query = ""
     @State private var found: [ReviewerCandidate] = []
+    @State private var foundNobody = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -278,6 +286,13 @@ private struct ReviewerSheet: View {
                 .surfaceRow()
             }
             .page()
+            .overlay {
+                if query.isEmpty {
+                    EmptyNote(title: .pullFindReviewer, symbol: "person.badge.plus", detail: .pullFindReviewerDetail)
+                } else if foundNobody {
+                    EmptyNote(title: .pullNobodyFound, symbol: "person.slash", detail: .pullNobodyFoundDetail)
+                }
+            }
             .navigationTitle(Text(.pullAddReviewer))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -290,11 +305,20 @@ private struct ReviewerSheet: View {
             .autocorrectionDisabled()
             .task(id: query) {
                 let asked = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                foundNobody = false
                 guard !asked.isEmpty else { return found = [] }
                 do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                found = await host.reviewerCandidates(asked, in: repository)
+                let answer = await host.reviewerCandidates(asked, in: repository)
+                guard !Task.isCancelled else { return }
+                if let answer {
+                    found = answer
+                    foundNobody = answer.isEmpty
+                } else {
+                    found = []
+                }
             }
         }
+        .sheetNotices(host)
     }
 }
 
@@ -323,7 +347,7 @@ struct JobLogView: View {
             }
             .padding(Spacing.page)
         }
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
         .background(Palette.background)
         .overlay {
             if log == nil {

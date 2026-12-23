@@ -317,6 +317,19 @@ extension FixtureWorld {
         return pull
     }()
 
+    static let scheduledPull: CompanionPullRequest = {
+        var pull = openPull
+        pull.autoMerge = true
+        return pull
+    }()
+
+    static let unallowedPull: CompanionPullRequest = {
+        var pull = openPull
+        pull.mayManage = false
+        pull.mayMerge = false
+        return pull
+    }()
+
     static let log = CompanionJobLog(
         lines: ["running 3 tests", "test graph::pages ... ok", "test graph::lanes ... FAILED"],
         missingBefore: true, missingAfter: false)

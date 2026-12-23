@@ -64,6 +64,7 @@ enum PreviewHost {
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
         if screen == "failing" { world.pull = FixtureWorld.failingPull }
+        if let pull = pulls[settings.string(forKey: "pull") ?? ""] { world.pull = pull }
         let made = world
         let fileRefusal = settings.string(forKey: "fileRefusal")
         let open: OpenConnection = { _, _ in
@@ -97,6 +98,10 @@ enum PreviewHost {
                 path: FixtureWorld.filePaths[0], oldSide: false, line: 88, start: nil),
             body: body, editable: !cut, outdated: outdated, cut: cut)
     }
+
+    private static let pulls: [String: CompanionPullRequest] = [
+        "scheduled": FixtureWorld.scheduledPull, "unallowed": FixtureWorld.unallowedPull,
+    ]
 
     private static let states: [String: ConnectionState] = [
         "connected": .connected, "connecting": .connecting, "silent": .silent,

@@ -2481,6 +2481,28 @@
         }
       }
     },
+    "pullFindReviewer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find a reviewer"
+          }
+        }
+      }
+    },
+    "pullFindReviewerDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type a name or login in the search field."
+          }
+        }
+      }
+    },
     "pullLabelName" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2525,6 +2547,17 @@
         }
       }
     },
+    "pullMergeFaceID" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID is asked next."
+          }
+        }
+      }
+    },
     "pullMergeMethod" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2547,6 +2580,17 @@
         }
       }
     },
+    "pullMergeScheduled" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A merge is scheduled for this pull request. Reviewers and labels can only be changed on the computer."
+          }
+        }
+      }
+    },
     "pullMergeSection" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2554,6 +2598,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Merge"
+          }
+        }
+      }
+    },
+    "pullNobodyFound" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nobody found"
+          }
+        }
+      }
+    },
+    "pullNobodyFoundDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try another name or login."
           }
         }
       }
@@ -2576,6 +2642,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No labels"
+          }
+        }
+      }
+    },
+    "pullNoManageRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone may not change checks, reviewers, labels or draft state. Allow it in GitVane on the computer: Settings, Phone companion."
+          }
+        }
+      }
+    },
+    "pullNoMergeRight" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone may not merge. Allow it in GitVane on the computer: Settings, Phone companion."
           }
         }
       }

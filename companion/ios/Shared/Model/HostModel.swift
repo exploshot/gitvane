@@ -331,8 +331,8 @@ final class HostModel {
         return log
     }
 
-    func reviewerCandidates(_ query: String, in repository: String) async -> [ReviewerCandidate] {
-        var found: [ReviewerCandidate] = []
+    func reviewerCandidates(_ query: String, in repository: String) async -> [ReviewerCandidate]? {
+        var found: [ReviewerCandidate]?
         await reading {
             found = try await connection.reviewerCandidates(repository: repository, query: query)
         }

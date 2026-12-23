@@ -182,6 +182,26 @@ struct CompanionTests {
         #expect(anchor(0, 1) == nil)
     }
 
+    @Test func aSubmissionSavedByAnEarlierAppIsStillRead() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        let files = SnapshotFiles(folder: folder)
+        let action = CompanionAction.review(
+            repository: "a", number: 412, head: "head",
+            write: .submit(verdict: .requestChanges, body: "why", revision: nil, mergeShown: false))
+        let saved = [
+            Self.commented: Unsent(
+                text: "why", attempt: .init(sequence: 7, action: action, text: "why", isUnknown: true))
+        ]
+        try files.writeUnsent(saved, of: PreviewHost.computer)
+        let file = folder.appending(path: PreviewHost.computer.id).appendingPathExtension("unsent.json")
+        let older = try String(contentsOf: file, encoding: .utf8)
+            .replacing("\"mergeShown\":false,", with: "").replacing(",\"mergeShown\":false", with: "")
+        try #require(!older.contains("mergeShown"))
+        try Data(older.utf8).write(to: file)
+
+        #expect(try files.readUnsent(PreviewHost.computer) == saved)
+    }
+
     @Test func unsentTextIsStillThereAfterARestart() async throws {
         let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString))
         let first = try await writer(FixtureConnection(), files: files)

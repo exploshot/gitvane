@@ -101,7 +101,7 @@ struct WriteSheet: View {
 
     private var title: LocalizedStringResource {
         switch target.id.target {
-        case .lines, .summary: .commentOnLines
+        case .lines, .summary, .change: .commentOnLines
         case .reply: .commentReply
         case .edit, .draft: .commentEdit
         }
@@ -110,7 +110,7 @@ struct WriteSheet: View {
     private var footnote: LocalizedStringResource {
         switch target.id.target {
         case .lines, .draft: .commentPending
-        case .reply, .edit, .summary: .commentPublic
+        case .reply, .edit, .summary, .change: .commentPublic
         }
     }
 
@@ -137,7 +137,7 @@ struct WriteSheet: View {
                 button(.commentSave, role: .primary) {
                     .editDraft(comment: comment, body: $0, revision: target.revision)
                 }
-            case .summary:
+            case .summary, .change:
                 EmptyView()
             }
         }

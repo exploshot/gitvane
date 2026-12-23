@@ -71,11 +71,7 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     }
 
     async fn checkout(&self, request: CheckoutRequest) -> Result<()> {
-        let expected_head_oid = match self.resolve(super::HEAD_REVISION.to_owned()).await {
-            Ok(oid) => Some(oid),
-            Err(Error::RevisionNotFound { .. }) => None,
-            Err(error) => return Err(error),
-        };
+        let expected_head_oid = super::resolve_head(&self.session, &self.path).await?;
         self.session
             .mutate(
                 self.path.clone(),

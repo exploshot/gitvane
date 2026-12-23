@@ -17,7 +17,18 @@ impl RepositoryView {
         reveal: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.run_switch(target, SwitchChangesChoice::Unspecified, false, reveal, cx);
+        let resolving = self.runtime.resolve_head_oid(self.path.clone());
+        self.spawn_restore(resolving, cx, move |view, resolved, cx| match resolved {
+            Ok(head_oid) => view.run_switch(
+                target,
+                SwitchChangesChoice::Unspecified,
+                false,
+                reveal,
+                head_oid,
+                cx,
+            ),
+            Err(error) => view.report_operation_error(copy::CHECKOUT_FAILED, &error, cx),
+        });
     }
 
     pub(super) fn switch_dialog_action(
@@ -25,26 +36,26 @@ impl RepositoryView {
         action: SwitchDialogAction,
         cx: &mut Context<Self>,
     ) {
+        let Some(dialog) = self.switch_dialog.as_mut() else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
         match action {
             SwitchDialogAction::ToggleUntrackedConsent => {
-                if let Some(dialog) = self.switch_dialog.as_mut() {
-                    dialog.agree_stash_untracked = !dialog.agree_stash_untracked;
-                }
+                dialog.agree_stash_untracked = !dialog.agree_stash_untracked;
             }
             SwitchDialogAction::Choose(choice) => {
-                let Some(dialog) = self.switch_dialog.as_ref() else {
-                    return;
-                };
                 if !dialog.choice_enabled(choice) {
                     return;
                 }
+                dialog.busy = true;
                 let target = dialog.target.clone();
                 let reveal = dialog.reveal.clone();
+                let head_oid = dialog.head_oid.clone();
                 let include_untracked = dialog.agree_stash_untracked;
-                if let Some(dialog) = self.switch_dialog.as_mut() {
-                    dialog.busy = true;
-                }
-                self.run_switch(target, choice, include_untracked, reveal, cx);
+                self.run_switch(target, choice, include_untracked, reveal, head_oid, cx);
             }
             SwitchDialogAction::Cancel => self.switch_dialog = None,
         }
@@ -57,11 +68,17 @@ impl RepositoryView {
         choice: SwitchChangesChoice,
         include_untracked: bool,
         reveal: Option<String>,
+        head_oid: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let path = self.path.clone();
-        let working =
-            self.runtime.switch_with_changes(path, target.clone(), choice, include_untracked);
+        let working = self.runtime.switch_with_changes(
+            path,
+            target.clone(),
+            choice,
+            include_untracked,
+            head_oid.clone(),
+        );
         self.ref_mutations += 1;
         let selected = self.graph_selected.clone();
         self.spawn_tracked(copy::JOB_CONTEXT_CHECKOUT, working, cx, move |view, outcome, cx| {
@@ -82,7 +99,8 @@ impl RepositoryView {
                     }
                 }
                 Err(error) => {
-                    if !view.switch_blocked(target, reveal, &error, cx) {
+                    view.reload(cx);
+                    if !view.switch_blocked(target, reveal, head_oid, &error, cx) {
                         view.switch_dialog = None;
                         view.report_operation_error(copy::CHECKOUT_FAILED, &error, cx);
                     }
@@ -95,6 +113,7 @@ impl RepositoryView {
         &mut self,
         target: String,
         reveal: Option<String>,
+        head_oid: Option<String>,
         error: &Error,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -111,6 +130,7 @@ impl RepositoryView {
                 self.switch_dialog = Some(SwitchDialogState {
                     target,
                     reveal,
+                    head_oid,
                     tracked: tracked.clone(),
                     untracked: untracked.clone(),
                     ignored: ignored.clone(),

@@ -2233,20 +2233,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn resolve_head_oid(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
+        self.on_session(move |session| async move { resolve_head(&session, &path).await })
+    }
+
     pub fn switch_with_changes(
         &self,
         path: PathBuf,
         target: String,
         choice: SwitchChangesChoice,
         include_untracked: bool,
+        expected_head_oid: Option<String>,
     ) -> RuntimeFuture<SwitchWithChangesOutcome> {
         self.on_session(move |session| async move {
-            let expected_head_oid =
-                match resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await {
-                    Ok(oid) => Some(oid),
-                    Err(Error::RevisionNotFound { .. }) => None,
-                    Err(error) => return Err(error),
-                };
             let request =
                 SwitchWithChangesRequest { target, choice, include_untracked, expected_head_oid };
             session
@@ -4796,6 +4795,14 @@ async fn resolve_revision(
         .load(path.to_path_buf(), ReadOperation::ResolveRevision { revision })
         .await?
         .into_resolve_revision()
+}
+
+async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<Option<String>> {
+    match resolve_revision(session, path, HEAD_REVISION.to_owned()).await {
+        Ok(oid) => Ok(Some(oid)),
+        Err(Error::RevisionNotFound { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 async fn history_range(

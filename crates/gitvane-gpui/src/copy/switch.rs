@@ -1,4 +1,4 @@
-use shared_errors::SwitchMutationRefusal;
+use shared_errors::{SwitchMutationRefusal, render_conflict_location};
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
 
 pub const SWITCH_DIALOG_CARRY: &str = "Take the changes along";
@@ -10,7 +10,6 @@ pub const SWITCH_DIALOG_UNTRACKED_HEADER: &str = "Untracked files";
 pub const SWITCH_DIALOG_IGNORED_HEADER: &str = "Ignored files";
 pub const SWITCH_DIALOG_IGNORED_HINT: &str =
     "Move these files out of the repository, then retry the switch.";
-pub const SWITCH_DIALOG_UNTRACKED_CHECKBOX: &str = "Stash the untracked files listed above too";
 pub const SWITCH_DIALOG_UNTRACKED_REQUIRED: &str =
     "Tick the box above to stash the untracked files blocking this switch.";
 pub const OPEN_THAT_WORKTREE: &str = "Open that worktree";
@@ -19,15 +18,8 @@ const SWITCH_RETURN_APPLIED: &str = "Local changes are back on this branch";
 const SWITCH_RETURN_APPLIED_ENTRY_KEPT: &str =
     "Local changes are back on this branch; the stash entry could not be removed";
 const SWITCH_RETURN_KEPT: &str = "Local changes stayed in the stash";
-
-const SWITCH_STALE_HEAD: &str =
-    "The branch moved since this was last checked. Refresh and try the switch again.";
-const SWITCH_FILES_IN_THE_WAY: &str = "Local changes are in the way of this switch.";
 const SWITCH_UNTRACKED_CONSENT_REQUIRED: &str =
     "Untracked files are in the way of this switch; agree to stash them and retry.";
-const SWITCH_DETACHED_HEAD: &str =
-    "A return stash needs an attached branch; this switch would leave HEAD detached.";
-const SWITCH_AGENT_WORKTREE: &str = "An agent worktree cannot be switched this way.";
 
 pub fn switch_dialog_title(target: &str) -> String {
     format!("Switching to {target} is blocked by local changes")
@@ -37,24 +29,24 @@ pub fn switch_checked_out_elsewhere(branch_name: &str) -> String {
     format!("{branch_name} is already checked out in another worktree")
 }
 
+pub fn switch_dialog_untracked_checkbox(listed: usize) -> String {
+    format!("Stash every untracked file in the repository, not only the {listed} listed above")
+}
+
 pub fn switch_refusal_detail(reason: &SwitchMutationRefusal) -> String {
     match reason {
-        SwitchMutationRefusal::StaleHead => SWITCH_STALE_HEAD.to_owned(),
-        SwitchMutationRefusal::FilesInTheWay { .. } => SWITCH_FILES_IN_THE_WAY.to_owned(),
+        SwitchMutationRefusal::FilesInTheWay { tracked, untracked, ignored, .. } => {
+            let paths: Vec<String> =
+                tracked.iter().chain(untracked).chain(ignored).cloned().collect();
+            format!(
+                "Local changes are in the way of this switch{}",
+                render_conflict_location(&paths)
+            )
+        }
         SwitchMutationRefusal::UntrackedConsentRequired { .. } => {
             SWITCH_UNTRACKED_CONSENT_REQUIRED.to_owned()
         }
-        SwitchMutationRefusal::SubmoduleChanges { path } => {
-            format!("Submodule {path} has local changes; resolve them before switching")
-        }
-        SwitchMutationRefusal::CheckedOutElsewhere { branch_name, .. } => {
-            switch_checked_out_elsewhere(branch_name)
-        }
-        SwitchMutationRefusal::DetachedHead => SWITCH_DETACHED_HEAD.to_owned(),
-        SwitchMutationRefusal::AgentWorktree => SWITCH_AGENT_WORKTREE.to_owned(),
-        SwitchMutationRefusal::StashOperationFailed { detail, .. } => {
-            format!("The stash step of this switch failed: {detail}")
-        }
+        other => other.to_string(),
     }
 }
 

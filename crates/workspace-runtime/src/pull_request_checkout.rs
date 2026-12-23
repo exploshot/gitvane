@@ -64,6 +64,13 @@ fn head_prefix(provider: ProviderKind) -> &'static str {
     }
 }
 
+pub fn pull_request_checkout_branch_name(head_branch: Option<&str>, number: u64) -> String {
+    match head_branch {
+        Some(branch) => branch.to_owned(),
+        None => format!("{FALLBACK_BRANCH_PREFIX}{number}"),
+    }
+}
+
 pub fn plan_pull_request_checkout(
     input: PullRequestCheckoutInput,
 ) -> Result<PullRequestCheckoutPlan, Error> {
@@ -76,13 +83,10 @@ pub fn plan_pull_request_checkout(
     {
         return Err(Error::Validation { reason: INVALID_HEAD.to_owned() });
     }
-    let branch_name = match input.head_branch {
-        Some(branch) => {
-            validated(&branch, INVALID_BRANCH)?;
-            branch
-        }
-        None => format!("{FALLBACK_BRANCH_PREFIX}{}", input.number),
-    };
+    if let Some(branch) = &input.head_branch {
+        validated(branch, INVALID_BRANCH)?;
+    }
+    let branch_name = pull_request_checkout_branch_name(input.head_branch.as_deref(), input.number);
     let fetched_ref = format!("{DESTINATION_PREFIX}{}", input.number);
     let source = format!("{}{}{HEAD_SUFFIX}", head_prefix(input.provider), input.number);
     Ok(PullRequestCheckoutPlan {

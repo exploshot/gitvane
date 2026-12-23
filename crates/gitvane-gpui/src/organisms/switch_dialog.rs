@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, Stateful, div, px};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, Stateful, div};
 use gpui_base::v_flex;
 
 use crate::atoms::{
@@ -9,10 +9,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    SWITCH_DIALOG_CANCEL_ID, SWITCH_DIALOG_CARRY_ID, SWITCH_DIALOG_IGNORED_LIST_ID,
-    SWITCH_DIALOG_SELECTOR, SWITCH_DIALOG_STASH_RETURN_ID, SWITCH_DIALOG_STASH_SWITCH_ID,
-    SWITCH_DIALOG_TRACKED_LIST_ID, SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
-    SWITCH_DIALOG_UNTRACKED_LIST_ID,
+    SWITCH_DIALOG_BODY_ID, SWITCH_DIALOG_CANCEL_ID, SWITCH_DIALOG_CARRY_ID, SWITCH_DIALOG_SELECTOR,
+    SWITCH_DIALOG_STASH_RETURN_ID, SWITCH_DIALOG_STASH_SWITCH_ID,
+    SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
 };
 use crate::model::{SwitchDialogAction, SwitchDialogState};
 use crate::molecules::option_row;
@@ -56,36 +55,29 @@ fn header(state: &SwitchDialogState) -> Div {
     )
 }
 
-fn file_section(id: &'static str, label: &'static str, paths: &[String]) -> Option<Div> {
+fn file_section(label: &'static str, paths: &[String]) -> Option<Div> {
     if paths.is_empty() {
         return None;
     }
     Some(
-        v_flex().gap_1().px_3().pb_2().child(section_title(label)).child(
-            v_flex()
-                .max_h(px(theme::SWITCH_DIALOG_FILE_LIST_HEIGHT_PX))
-                .scroll_y_fit(id)
-                .children(paths.iter().map(|path| div().type_secondary().child(path.clone()))),
-        ),
+        v_flex()
+            .gap_1()
+            .px_3()
+            .pb_2()
+            .child(section_title(label))
+            .children(paths.iter().map(|path| div().type_secondary().child(path.clone()))),
     )
 }
 
 fn ignored_section(state: &SwitchDialogState) -> Option<Div> {
-    if state.ignored.is_empty() {
-        return None;
-    }
     Some(
-        file_section(
-            SWITCH_DIALOG_IGNORED_LIST_ID,
-            copy::SWITCH_DIALOG_IGNORED_HEADER,
-            &state.ignored,
-        )?
-        .child(div().type_secondary().child(copy::SWITCH_DIALOG_IGNORED_HINT)),
+        file_section(copy::SWITCH_DIALOG_IGNORED_HEADER, &state.ignored)?
+            .child(div().type_secondary().child(copy::SWITCH_DIALOG_IGNORED_HINT)),
     )
 }
 
 fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Option<Div> {
-    if !state.needs_untracked_consent() {
+    if state.untracked.is_empty() {
         return None;
     }
     Some(
@@ -94,7 +86,7 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
             .px_3()
             .pb_2()
             .child(option_row(
-                copy::SWITCH_DIALOG_UNTRACKED_CHECKBOX,
+                copy::switch_dialog_untracked_checkbox(state.untracked.len()),
                 toggle(
                     SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
                     state.agree_stash_untracked,
@@ -113,22 +105,16 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
 }
 
 fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .gap_1()
-        .children(file_section(
-            SWITCH_DIALOG_TRACKED_LIST_ID,
-            copy::SWITCH_DIALOG_TRACKED_HEADER,
-            &state.tracked,
-        ))
-        .children(file_section(
-            SWITCH_DIALOG_UNTRACKED_LIST_ID,
-            copy::SWITCH_DIALOG_UNTRACKED_HEADER,
-            &state.untracked,
-        ))
-        .children(ignored_section(state))
-        .children(untracked_consent(state, on_action))
+    v_flex().flex_1().min_h_0().child(
+        v_flex()
+            .size_full()
+            .gap_1()
+            .scroll_y(SWITCH_DIALOG_BODY_ID)
+            .children(file_section(copy::SWITCH_DIALOG_TRACKED_HEADER, &state.tracked))
+            .children(file_section(copy::SWITCH_DIALOG_UNTRACKED_HEADER, &state.untracked))
+            .children(ignored_section(state))
+            .children(untracked_consent(state, on_action)),
+    )
 }
 
 fn choice_button(
@@ -149,7 +135,7 @@ fn choice_button(
 
 fn footer(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
     modal_footer()
-        .children((!state.blocked_by_ignored()).then(|| {
+        .children((state.ignored.is_empty()).then(|| {
             div()
                 .flex()
                 .gap_2()

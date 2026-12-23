@@ -11,6 +11,7 @@ pub enum SwitchDialogAction {
 pub struct SwitchDialogState {
     pub target: String,
     pub reveal: Option<String>,
+    pub head_oid: Option<String>,
     pub tracked: Vec<String>,
     pub untracked: Vec<String>,
     pub ignored: Vec<String>,
@@ -20,19 +21,11 @@ pub struct SwitchDialogState {
 }
 
 impl SwitchDialogState {
-    pub fn blocked_by_ignored(&self) -> bool {
-        !self.ignored.is_empty()
-    }
-
-    pub fn needs_untracked_consent(&self) -> bool {
-        !self.untracked.is_empty()
-    }
-
     pub fn choice_enabled(&self, choice: SwitchChangesChoice) -> bool {
-        if self.blocked_by_ignored() {
+        if !self.ignored.is_empty() {
             return false;
         }
-        if self.needs_untracked_consent() && !self.agree_stash_untracked {
+        if !self.untracked.is_empty() && !self.agree_stash_untracked {
             return false;
         }
         match choice {

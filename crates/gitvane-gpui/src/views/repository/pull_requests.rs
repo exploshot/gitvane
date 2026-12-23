@@ -11,6 +11,7 @@ use gpui::{
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
+use workspace_runtime::pull_request_checkout::pull_request_checkout_branch_name;
 
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
@@ -1302,7 +1303,10 @@ impl RepositoryView {
 
     fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
         let blocked_branch = match &command {
-            PullRequestCommand::Checkout(target) => target.head_branch.clone(),
+            PullRequestCommand::Checkout(target) => Some(pull_request_checkout_branch_name(
+                target.head_branch.as_deref(),
+                target.number,
+            )),
             _ => None,
         };
         match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
@@ -1313,7 +1317,7 @@ impl RepositoryView {
                 self.messages.clone(),
                 move |view: &mut Self, error: &Error, cx: &mut Context<Self>| match &blocked_branch
                 {
-                    Some(name) => view.switch_blocked(name.clone(), None, error, cx),
+                    Some(name) => view.switch_blocked(name.clone(), None, None, error, cx),
                     None => false,
                 },
                 |view: &mut Self, delivered, cx| {

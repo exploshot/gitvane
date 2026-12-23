@@ -2,9 +2,16 @@
 
 ## Verify a contribution
 
-Nothing runs by itself on a pull request. A maintainer starts the verification for one exact commit:
+Nothing runs by itself on a pull request. A maintainer starts the verification for one exact commit.
 
-1. Read the whole change before you start anything. The commit brings its own `ci/` and `tools/ci/`, and the run gives them our secrets; only the workflow file comes from `main`. So read `ci/`, `tools/`, `Makefile`, `flake.nix`, `nix/`, `.cargo/`, `.gitmodules`, every `build.rs`, every `Cargo.toml` and `.github/` first.
+This run is only for the landing. Start it when the whole change has been read and you have decided to merge it. From then on it is our own code: `main` runs it on the same machines right after the merge. The first check of a contribution never happens here.
+
+- **Exact commit.** Name the full 40-character id of the commit you have read, never a branch or a short id. A new push needs a new reading.
+- **Same commit on `main`.** Exactly this commit goes to `main`, as a fast-forward. The run refuses a commit that lacks something `main` has. After a squash, a rebase or when `main` has moved, start again with the new commit.
+- **Only after the decision to merge.** The run writes into build caches that releases read. If the change is not merged after such a run, also when the run fails and the change is given up, treat these caches as untrusted until the owner has cleared them.
+- **Who may start it.** Only the owner has write access today. When others get it, put an environment with the owner as required reviewer in front of the job first.
+
+1. Read the whole change before you start anything. The commit brings its own `ci/` and `tools/ci/`, and the run gives them our secrets; only the workflow file comes from `main`. So read `ci/`, `tools/`, `Makefile`, `flake.nix`, `nix/`, `.cargo/`, `.gitmodules`, every `build.rs`, every `Cargo.toml` and `.github/` first, then the tests, `Cargo.lock`, `flake.lock` and package lock files, and every changed download address, hash, container image and action version. A new dependency runs its build script on our runner.
 2. Copy the full id of the commit you have read. Starting the run is your approval of this commit and no other:
 
    ```sh
@@ -12,9 +19,9 @@ Nothing runs by itself on a pull request. A maintainer starts the verification f
    ```
 
    The run stops if the pull request ends at another commit by then. If a commit lacks the sign-off of its author, the run stops and tells the contributor in a comment.
-3. Land the verified commit itself: `git push origin <full commit id>:main`. Do not use the merge button, it makes a new commit that nobody verified.
+3. Land the verified commit itself: `git push origin <full commit id>:main`. If `main` has moved in the meantime this push is refused: start again. Do not use the merge button, it makes a new commit that nobody verified.
 
-The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Its code also reaches the engine and the caches later runs and release builds use. Run a commit from outside on an engine of its own, or throw the engine away afterwards. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
+The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Its code also reaches the engine and the caches later runs and release builds use. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
 
 A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can, through the GitHub API, so the record protects against outsiders and mistakes, not against a person with write access.
 

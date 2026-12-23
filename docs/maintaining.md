@@ -21,13 +21,13 @@ This run is only for the landing. Start it when the whole change has been read a
    The run stops if the pull request ends at another commit by then. If a commit lacks the sign-off of its author, the run stops and tells the contributor in a comment.
 3. Land the verified commit itself: `git push origin <full commit id>:main`. If `main` has moved in the meantime this push is refused: start again. Do not use the merge button, it makes a new commit that nobody verified.
 
-The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Its code also reaches the engine and the caches later runs and release builds use. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
+The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Its code also reaches the engine and the caches later runs and release builds use. A change to `verify.yml` takes effect only after it is on `main`. For a commit of our own, leave the `pull_request` input of the run out.
 
 A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can, through the GitHub API, so the record protects against outsiders and mistakes, not against a person with write access.
 
 ## The first check of a contribution
 
-`.github/workflows/pr-checks.yml` runs on GitHub's hosted `ubuntu-latest` runners when someone opens or updates a pull request. For a contributor from outside, each run waits for your approval (see the settings below); look at the changed files first. It reads only `contents`, gets no secret, no environment, no tailnet, no broker and no engine lease: it provisions its own throwaway Dagger engine through Docker, the same way a workstation without `.env.dagger` does. Each job times out at 30 minutes.
+`.github/workflows/pr-checks.yml` runs on GitHub's hosted `ubuntu-latest` runners when someone opens or updates a pull request. For a contributor from outside, each run waits for your approval (see the settings below). Look at the changed files first and never approve a run when the pull request touches `.github/`: approving starts every workflow the pull request brings, also one it has added for our own runners. It reads only `contents`, gets no secret, no environment, no tailnet, no broker and no engine lease: it provisions its own throwaway Dagger engine through Docker, the same way a workstation without `.env.dagger` does. Each job times out at 30 minutes.
 
 It runs the lanes measured to fit a GitHub-hosted runner's budget (4 CPU, 16 GiB memory, 14 GB disk) with an empty cache; a lane too large for that budget stays out of this workflow and still runs only through "Verify a contribution" above.
 
@@ -37,7 +37,7 @@ It is informational only, never the proof for landing: the pull request's own br
 
 | Where | Setting |
 | --- | --- |
-| Actions, General | "Require approval for all external contributors". Approving a run lets `pr-checks.yml` start for that push; `verify.yml` has no `pull_request` trigger at all, so there is never a landing run to approve here. |
+| Actions, General | "Require approval for all external contributors". Approve only when the pull request does not touch `.github/`; see the section above. |
 | Actions, General | Workflow permissions: read repository contents only |
 | Security | Private vulnerability reporting: on. `SECURITY.md` sends people there |
 | Environment `ci` | Deployment branches and tags: `main` and `v*`. Secrets: `DAGGER_BROKER_URL`, `DAGGER_BROKER_TOKEN`, `GUEST_IMAGE_DEV_REGISTRY`, `TS_OAUTH_SECRET`, `OP_SERVICE_ACCOUNT_TOKEN`, `DAGGER_CLOUD_TOKEN_REFERENCE` and the `APPLE_*` secrets |

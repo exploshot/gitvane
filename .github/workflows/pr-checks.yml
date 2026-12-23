@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           submodules: true
+          persist-credentials: false
 
       - name: Install Dagger
         run: |
@@ -50,4 +51,4 @@ jobs:
           "$tools/dagger" version
 
       - name: Run the lane
-        run: dagger --mod ci call --engine-slots=1 verify --source=. --lanes="${{ matrix.lane }}" --verify-minutes=30 --progress plain
+        run: dagger --mod ci call --engine-slots=1 verify --source=. --lanes="${{ matrix.lane }}" --progress plain

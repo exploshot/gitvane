@@ -45,12 +45,14 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(workflow[TRIGGERS], {'pull_request': None})
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         self.assertNotIn('environment', str(workflow))
-        self.assertNotIn('secrets.', str(workflow))
+        self.assertNotIn('secrets', str(workflow))
         self.assertTrue(workflow['concurrency']['cancel-in-progress'])
         jobs = list(workflow['jobs'].values())
         self.assertEqual(len(jobs), 1)
         job = jobs[0]
         self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertNotIn('permissions', job)
+        self.assertIs(job['steps'][0]['with']['persist-credentials'], False)
         self.assertEqual(job['timeout-minutes'], 30)
         lanes = job['strategy']['matrix']['lane']
         self.assertEqual(len(lanes), len(set(lanes)))
@@ -59,7 +61,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         known = set(re.findall(r"'(\w+)'", inventory))
         self.assertGreaterEqual(len(known), 8)
         self.assertTrue(set(lanes) <= known)
-        self.assertNotIn('rust', lanes)
+        self.assertTrue(set(lanes).isdisjoint({'rust', 'muslDaemonTests'}))
 
     def test_a_job_that_may_write_never_checks_out_the_commit_under_test(self):
         jobs = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())['jobs']

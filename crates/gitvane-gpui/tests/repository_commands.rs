@@ -265,17 +265,16 @@ fn open_rejected_push(window: &mut gpui::VisualTestContext, jobs: &Entity<Backgr
     use crate::{click_support::click, repository_mount::wait_until, support};
 
     let push = gitvane_gpui::element_ids::command_run_id("push").to_string();
-    wait_until(window, "push command options ready", |window| {
-        support::bounds(window, push.clone()).is_some()
-            && jobs.read_with(&*window, |jobs, _| {
-                jobs.finished()
-                    .iter()
-                    .any(|job| job.label == gitvane_gpui::copy::JOB_LOADING_COMMAND_OPTIONS)
-            })
-    });
-    click(window, push.clone());
     wait_until(window, "rejected push dialog", |window| {
-        support::bounds(window, "rejected-push-modal".into()).is_some()
+        if support::bounds(window, "rejected-push-modal".into()).is_some() {
+            return true;
+        }
+        if jobs.read_with(&*window, |jobs, _| jobs.active_count() == 0)
+            && support::bounds(window, push.clone()).is_some()
+        {
+            click(window, push.clone());
+        }
+        false
     });
     wait_until(window, "rejected push comparison", |window| {
         support::bounds(window, "rejected-push-pull".into()).is_some()
@@ -292,6 +291,7 @@ fn rejected_push_without_configured_pull_policy_merges_and_pushes() {
     let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
     open_rejected_push(window, &jobs);
     let before = git(&repository, &["rev-parse", "HEAD"]);
+    assert!(support::bounds(window, "rejected-push-overwrite".into()).is_none());
     click(window, "rejected-push-pull".into());
     repository_mount::wait_until(window, "merged result was not pushed", |_| {
         git(&root.path().join("remote.git"), &["rev-parse", "refs/heads/main"]) != remote_oid

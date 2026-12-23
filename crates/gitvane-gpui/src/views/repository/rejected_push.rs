@@ -7,7 +7,7 @@ use shared_types::{PullPolicy, PullTarget, RejectedPush, RemoteCommitLoss};
 use workspace_runtime::transport::TransportOperation;
 
 use super::{RepositoryView, modal_focus::ModalFocus};
-use crate::atoms::{ButtonKind, button, muted_text, press, press_if};
+use crate::atoms::{ButtonKind, ScrollRegion, button, muted_text, press, press_if};
 use crate::model::{CommandKind, CommandPlan, CommandReport, short_oid};
 use crate::molecules::{Segment, segmented_control};
 use crate::organisms::{ModalSections, ModalShell, discard_confirmation, modal_bar, modal_shell};
@@ -320,22 +320,22 @@ impl RepositoryView {
             Some(copy::REJECTED_PUSH_LOADING.to_owned())
         } else if let Some(reason) = &self.rejected_push.failure {
             Some(reason.clone())
+        } else if self.rejected_push.protection == Ok(true) {
+            Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
         } else if matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
             comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
         })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
         {
             Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
-        } else if has_comparison && !own && default_branch == Some(true) {
+        } else if has_comparison && default_branch == Some(true) {
             Some(copy::rejected_push_default_branch(
                 &request.remote_name,
                 &request.destination_branch,
             ))
-        } else if has_comparison && !own && default_branch.is_none() {
+        } else if has_comparison && default_branch.is_none() {
             Some(copy::REJECTED_PUSH_DEFAULT_BRANCH_UNKNOWN.to_owned())
         } else if has_comparison && !own && needs_expand {
             Some(copy::REJECTED_PUSH_EXPAND_FIRST.to_owned())
-        } else if self.rejected_push.protection == Ok(true) {
-            Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
         } else if can_overwrite && self.rejected_push.protection.is_err() {
             self.rejected_push
                 .protection
@@ -349,7 +349,7 @@ impl RepositoryView {
         } else {
             None
         };
-        let policy = div().p_3().child(match &self.rejected_push.configured_policy {
+        let policy = match &self.rejected_push.configured_policy {
             Err(error) => muted_text(error.to_string()).into_any_element(),
             Ok(Some(policy)) => muted_text(if *policy == PullPolicy::FastForwardOnly {
                 copy::REJECTED_PUSH_FF_ONLY.to_owned()
@@ -384,14 +384,14 @@ impl RepositoryView {
                 .collect(),
             )
             .into_any_element(),
-        });
-        let text_row = |text: Option<String>| {
+        };
+        let row = |id: &'static str, content: Option<AnyElement>| {
             div()
                 .flex_none()
-                .min_h(px(theme::REJECTED_PUSH_TEXT_MIN_HEIGHT_PX))
-                .p_3()
-                .children(text.map(muted_text))
+                .h(px(theme::REJECTED_PUSH_TEXT_HEIGHT_PX))
+                .child(div().size_full().p_3().children(content).scroll_y(id))
         };
+        let text = |text: String| muted_text(text).into_any_element();
         let list_section = if self.rejected_push.confirming {
             let confirm = cx.entity();
             let cancel = cx.entity();
@@ -416,9 +416,9 @@ impl RepositoryView {
             v_flex().gap_2().p_3().children(rows).into_any_element()
         };
         let body = crate::atoms::scroll_column("rejected-push-body")
-            .child(policy)
-            .child(text_row(Some(summary)))
-            .child(text_row(notice))
+            .child(row("rejected-push-policy", Some(policy)))
+            .child(row("rejected-push-summary", Some(text(summary))))
+            .child(row("rejected-push-notice", notice.map(text)))
             .child(list_section);
         Some(modal_shell(
             &ModalShell {

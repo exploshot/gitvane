@@ -32,6 +32,7 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
+use self::modal_focus::ModalFocus;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
@@ -428,6 +429,8 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     conflict_scrolls: ConflictScrolls,
+    conflicts_focus: FocusHandle,
+    conflicts_leave: ModalFocus,
     working: WorkingTreeModel,
     inspected: Option<InspectedWorktree>,
     inspected_working: WorkingTreeModel,
@@ -660,6 +663,8 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             conflict_scrolls: ConflictScrolls::default(),
+            conflicts_focus: cx.focus_handle(),
+            conflicts_leave: ModalFocus::new(cx),
             working: WorkingTreeModel::default(),
             inspected: None,
             inspected_working: WorkingTreeModel::default(),
@@ -6612,6 +6617,7 @@ impl Render for RepositoryView {
         self.composer_focus = None;
         self.settle_context_focus(window, cx);
         self.worktrees_modal.take_focus(window, cx);
+        self.conflicts_leave.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
         self.revision_browser.take_focus(window, cx);
         let surface_open = self.surface_open();
@@ -6684,6 +6690,7 @@ impl Render for RepositoryView {
             .children(self.preview_form(&Self::preview_handler(&cx.entity())))
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
+            .children(self.conflicts_leave_modal(cx))
             .children(self.submodule_modal(cx))
             .children(self.revision_browser_modal(cx))
             .children(self.context_panel(window, cx))

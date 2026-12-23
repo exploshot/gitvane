@@ -1,38 +1,44 @@
-use super::discard_confirmation;
+use super::{ModalSections, ModalShell, discard_confirmation, modal_confirmation, modal_shell};
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, KeyDownEvent, ScrollHandle,
+    SharedString, Stateful, Window, div, px, rgb,
+};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, TextInput, action_click, badge, button,
-    edit_action, muted_text, press, press_if, scrollbar_frame, secondary_button, section_title,
-    text_action, text_input,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
+    action_click, badge, button, edit_action, icon_button, muted_text, press, press_if, pressable,
+    scrollbar_frame, secondary_button, section_title, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_CASE_SELECTOR, CONFLICT_HUNK_LIST_ID,
-    CONFLICT_NEXT_HUNK_ID, CONFLICT_OURS_ID, CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_OURS_SLUG,
-    CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID,
-    CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID,
-    INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
+    CONFLICT_NEXT_HUNK_ID, CONFLICT_NEXT_OPEN_ID, CONFLICT_OURS_ID, CONFLICT_OVERVIEW_SELECTOR,
+    CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_BOTH_OURS_SLUG, CONFLICT_PANE_BOTH_THEIRS_SLUG,
+    CONFLICT_PANE_NEITHER_SLUG, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_REDO_ID, CONFLICT_THEIRS_ID,
+    CONFLICT_UNDO_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_LEAVE_MODAL_SELECTOR,
+    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID,
+    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
     OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG,
     OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
     REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
     REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
     REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
     SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID,
-    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_pane_id,
-    integration_choice_id, operation_button_id, recovery_abort_id, recovery_close_id,
-    recovery_continue_id, session_resume_id,
+    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_hunk_line_id,
+    conflict_overview_tick_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_close_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
-    BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState,
-    IntegrationDialog, OperationAction, OperationKind, PageMove, RebaseDraft, RebaseTyped,
-    RecoveryRow, RepositoryData, ResultEditor, SessionRow, StepMove, UndoOffer,
-    integration_commits_line, integration_label, integration_slug, short_oid,
+    BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, ConsequenceView,
+    HunkState, IntegrationDialog, LineSelection, ManagementConfirmation, OperationAction,
+    OperationKind, PageMove, RebaseDraft, RebaseTyped, RecoveryRow, RepositoryData, ResultEditor,
+    SessionRow, StepMove, UndoOffer, integration_commits_line, integration_label, integration_slug,
+    short_oid,
 };
 use crate::molecules::{
     HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_file_row,
@@ -247,8 +253,76 @@ fn hunk_state_label(state: HunkState) -> &'static str {
         HunkState::Unresolved => copy::CONFLICT_STATE_UNRESOLVED,
         HunkState::Ours => copy::CONFLICT_STATE_OURS,
         HunkState::Theirs => copy::CONFLICT_STATE_THEIRS,
+        HunkState::Both => copy::CONFLICT_STATE_BOTH,
+        HunkState::Neither => copy::CONFLICT_STATE_NEITHER,
+        HunkState::Lines => copy::CONFLICT_STATE_LINES,
         HunkState::Edited => copy::CONFLICT_STATE_EDITED,
     }
+}
+
+fn line_picked(selection: Option<&LineSelection>, side: ConflictSide, index: usize) -> bool {
+    let Some(selection) = selection else {
+        return false;
+    };
+    let flags = match side {
+        ConflictSide::Ours => &selection.ours,
+        ConflictSide::Theirs => &selection.theirs,
+    };
+    match flags.get(index) {
+        Some(picked) => *picked,
+        None => false,
+    }
+}
+
+fn line_toggles(
+    hunk: usize,
+    side: ConflictSide,
+    slug: &'static str,
+    lines: &[String],
+    selection: Option<&LineSelection>,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
+    v_flex().flex_1().min_w_0().children(lines.iter().enumerate().map(|(index, text)| {
+        let kind = if line_picked(selection, side, index) {
+            ButtonKind::Pressed
+        } else {
+            ButtonKind::Ghost
+        };
+        button(
+            kind,
+            conflict_hunk_line_id(hunk, slug, index),
+            SharedString::from(
+                text.trim_end_matches(|ch: char| ch == '\n' || ch == '\r').to_owned(),
+            ),
+            press(action_click(on_action, OperationAction::ToggleHunkLine(hunk, side, index))),
+        )
+    }))
+}
+
+fn hunk_line_picker(
+    editor: &ResultEditor,
+    hunk: usize,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
+    let (ours, theirs) = editor.lines(hunk);
+    let selection = editor.line_selection(hunk);
+    layout::row(layout::COMPACT)
+        .child(line_toggles(
+            hunk,
+            ConflictSide::Ours,
+            CONFLICT_PANE_OURS_SLUG,
+            ours,
+            selection,
+            on_action,
+        ))
+        .child(line_toggles(
+            hunk,
+            ConflictSide::Theirs,
+            CONFLICT_PANE_THEIRS_SLUG,
+            theirs,
+            selection,
+            on_action,
+        ))
 }
 
 fn hunk_rows(
@@ -258,31 +332,98 @@ fn hunk_rows(
 ) -> impl Iterator<Item = Div> {
     (0..editor.hunks()).filter_map(move |index| {
         let state = editor.hunk_state(index)?;
-        Some(
-            layout::inline(layout::LOOSE)
-                .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
-                .child(muted_text(SharedString::from(copy::conflict_hunk_label(
-                    index,
-                    hunk_state_label(state),
-                ))))
-                .child(text_action(
-                    conflict_hunk_id(index, CONFLICT_PANE_OURS_SLUG),
-                    copy::CONFLICT_HUNK_OURS,
-                    press(action_click(
-                        on_action,
-                        OperationAction::ChooseHunk(index, ConflictSide::Ours),
-                    )),
-                ))
-                .child(text_action(
-                    conflict_hunk_id(index, CONFLICT_PANE_THEIRS_SLUG),
-                    copy::CONFLICT_HUNK_THEIRS,
-                    press(action_click(
-                        on_action,
-                        OperationAction::ChooseHunk(index, ConflictSide::Theirs),
-                    )),
+        let row = layout::inline(layout::LOOSE)
+            .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
+            .child(muted_text(SharedString::from(copy::conflict_hunk_label(
+                index,
+                hunk_state_label(state),
+            ))))
+            .child(text_action(
+                conflict_hunk_id(index, CONFLICT_PANE_OURS_SLUG),
+                copy::CONFLICT_HUNK_OURS,
+                press(action_click(
+                    on_action,
+                    OperationAction::ChooseHunk(index, ConflictSide::Ours),
                 )),
-        )
+            ))
+            .child(text_action(
+                conflict_hunk_id(index, CONFLICT_PANE_THEIRS_SLUG),
+                copy::CONFLICT_HUNK_THEIRS,
+                press(action_click(
+                    on_action,
+                    OperationAction::ChooseHunk(index, ConflictSide::Theirs),
+                )),
+            ))
+            .child(text_action(
+                conflict_hunk_id(index, CONFLICT_PANE_BOTH_OURS_SLUG),
+                copy::CONFLICT_TAKE_BOTH_OURS_FIRST,
+                press(action_click(
+                    on_action,
+                    OperationAction::ChooseHunkBoth(index, ConflictSide::Ours),
+                )),
+            ))
+            .child(text_action(
+                conflict_hunk_id(index, CONFLICT_PANE_BOTH_THEIRS_SLUG),
+                copy::CONFLICT_TAKE_BOTH_THEIRS_FIRST,
+                press(action_click(
+                    on_action,
+                    OperationAction::ChooseHunkBoth(index, ConflictSide::Theirs),
+                )),
+            ))
+            .child(text_action(
+                conflict_hunk_id(index, CONFLICT_PANE_NEITHER_SLUG),
+                copy::CONFLICT_TAKE_NEITHER,
+                press(action_click(on_action, OperationAction::ChooseHunkNeither(index))),
+            ));
+        Some(if index == cursor {
+            row.child(hunk_line_picker(editor, index, on_action))
+        } else {
+            row
+        })
     })
+}
+
+fn overview_tick_color(state: HunkState) -> u32 {
+    let palette = theme::palette();
+    match state {
+        HunkState::Unresolved => palette.text_faint,
+        HunkState::Edited => palette.blue,
+        _ => palette.success,
+    }
+}
+
+fn conflict_overview(
+    file: &ConflictFile,
+    cursor: usize,
+    on_action: &ActionHandler<OperationAction>,
+) -> Option<Div> {
+    let editor = file.editor.as_ref()?;
+    let total = editor.hunks();
+    if total == 0 {
+        return None;
+    }
+    Some(
+        v_flex()
+            .debug_selector(|| CONFLICT_OVERVIEW_SELECTOR.to_owned())
+            .flex_none()
+            .w(px(theme::CONFLICT_OVERVIEW_WIDTH_PX))
+            .gap(px(theme::SPACE_4_PX))
+            .children((0..total).filter_map(|index| {
+                let state = editor.hunk_state(index)?;
+                let tick = div()
+                    .h(px(theme::CONFLICT_OVERVIEW_TICK_PX))
+                    .rounded(px(theme::RADIUS_SM_PX))
+                    .bg(rgb(overview_tick_color(state)))
+                    .when(index == cursor, |tick| {
+                        tick.border_2().border_color(rgb(theme::palette().text))
+                    });
+                Some(pressable(
+                    tick,
+                    conflict_overview_tick_id(index),
+                    press(action_click(on_action, OperationAction::SelectHunk(index))),
+                ))
+            })),
+    )
 }
 
 pub fn paused_rebases(
@@ -459,14 +600,14 @@ pub fn conflicts_panel(
         .children(ancestor)
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_OURS_SLUG),
-            copy::CONFLICT_OURS,
+            selected.ours_title(),
             Some(&selected.ours),
             &scrolls.ours,
         ))
         .child(result_pane)
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_THEIRS_SLUG),
-            copy::CONFLICT_THEIRS,
+            selected.theirs_title(),
             Some(&selected.theirs),
             &scrolls.theirs,
         ));
@@ -488,6 +629,25 @@ pub fn conflicts_panel(
             ancestor_label,
             press(action_click(on_action, OperationAction::ToggleAncestor)),
         ))
+        .child(text_action(
+            CONFLICT_NEXT_OPEN_ID,
+            copy::CONFLICT_NEXT_OPEN,
+            press(action_click(on_action, OperationAction::NextOpenConflict)),
+        ))
+        .child(icon_button(
+            CONFLICT_UNDO_ID,
+            IconName::Undo2,
+            copy::OPS_UNDO,
+            IconButtonKind::Compact,
+            press_if(model.can_undo(), action_click(on_action, OperationAction::UndoConflict)),
+        ))
+        .child(icon_button(
+            CONFLICT_REDO_ID,
+            IconName::Redo2,
+            copy::CONFLICT_REDO,
+            IconButtonKind::Compact,
+            press_if(model.can_redo(), action_click(on_action, OperationAction::RedoConflict)),
+        ))
         .child(
             layout::inline(layout::LOOSE)
                 .ml_auto()
@@ -506,7 +666,8 @@ pub fn conflicts_panel(
                 .flex_1()
                 .min_h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX))
                 .child(files)
-                .child(panes),
+                .child(panes)
+                .children(conflict_overview(selected, selected.hunk_cursor(), on_action)),
         )
         .child(toolbar)
         .children(selected.editor.as_ref().map(|editor| {
@@ -522,6 +683,43 @@ pub fn conflicts_panel(
             .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
             .flex_none()
         }))
+}
+
+pub fn conflicts_leave_modal(
+    focus: &FocusHandle,
+    on_action: &ActionHandler<OperationAction>,
+) -> AnyElement {
+    let text = ManagementConfirmation {
+        title: copy::CONFLICTS_LEAVE_TITLE,
+        warning: copy::CONFLICTS_LEAVE_WARNING,
+        confirm: copy::CONFLICTS_LEAVE_CONFIRM,
+        subject: String::new(),
+    };
+    modal_shell(
+        &ModalShell {
+            selector: CONFLICTS_LEAVE_MODAL_SELECTOR,
+            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
+            height_px: theme::CONFLICTS_LEAVE_MODAL_HEIGHT_PX,
+            focus,
+        },
+        ModalSections {
+            header: div(),
+            toolbar: div(),
+            body: modal_confirmation(
+                &text,
+                &ConsequenceView::none(),
+                Box::new(action_click(on_action, OperationAction::ConfirmCloseConflicts)),
+                Box::new(action_click(on_action, OperationAction::CancelCloseConflicts)),
+            ),
+            footer: div(),
+        },
+        {
+            let cancel = action_click(on_action, OperationAction::CancelCloseConflicts);
+            move |_: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                cancel(&ClickEvent::default(), window, cx)
+            }
+        },
+    )
 }
 
 fn bounds_field(

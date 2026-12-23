@@ -275,8 +275,8 @@ pub use composer::{
     ComposerRefusal, commit_prefix, message_notices,
 };
 pub use conflicts::{
-    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
-    PaneText, ResultEditor,
+    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, HunkState,
+    LineSelection, PaneLine, PaneText, ResultEditor,
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{

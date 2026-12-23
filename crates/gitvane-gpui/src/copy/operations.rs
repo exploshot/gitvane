@@ -107,7 +107,19 @@ pub const CONFLICT_HUNK_THEIRS: &str = "Theirs";
 pub const CONFLICT_STATE_UNRESOLVED: &str = "unresolved";
 pub const CONFLICT_STATE_OURS: &str = "ours";
 pub const CONFLICT_STATE_THEIRS: &str = "theirs";
+pub const CONFLICT_STATE_BOTH: &str = "both";
+pub const CONFLICT_STATE_NEITHER: &str = "neither";
+pub const CONFLICT_STATE_LINES: &str = "mixed lines";
 pub const CONFLICT_STATE_EDITED: &str = "edited";
+pub const CONFLICT_TAKE_BOTH_OURS_FIRST: &str = "Both, ours first";
+pub const CONFLICT_TAKE_BOTH_THEIRS_FIRST: &str = "Both, theirs first";
+pub const CONFLICT_TAKE_NEITHER: &str = "Neither";
+pub const CONFLICT_NEXT_OPEN: &str = "Next open conflict";
+pub const CONFLICT_REDO: &str = "Redo";
+pub const CONFLICTS_LEAVE_TITLE: &str = "Leave without applying?";
+pub const CONFLICTS_LEAVE_WARNING: &str =
+    "Your choices for these files are not saved until you apply resolutions.";
+pub const CONFLICTS_LEAVE_CONFIRM: &str = "Leave anyway";
 
 pub const MARK_DONE: &str = "\u{2713}";
 pub const REBASE_DROPPED_NOTE: &str = "removed";

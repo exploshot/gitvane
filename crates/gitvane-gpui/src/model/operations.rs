@@ -97,11 +97,20 @@ pub enum OperationAction {
     SelectConflict(usize),
     ChooseSide(ConflictSide),
     ChooseHunk(usize, ConflictSide),
+    ChooseHunkBoth(usize, ConflictSide),
+    ChooseHunkNeither(usize),
+    ToggleHunkLine(usize, ConflictSide, usize),
+    SelectHunk(usize),
+    NextOpenConflict,
+    UndoConflict,
+    RedoConflict,
     ToggleAncestor,
     PreviousHunk,
     NextHunk,
     SubmitConflicts,
     CloseConflicts,
+    ConfirmCloseConflicts,
+    CancelCloseConflicts,
     ToggleStepMenu(usize),
     SetStepAction(usize, RebaseAction),
     SelectStep(usize),
@@ -769,6 +778,7 @@ pub struct OperationsModel {
     pub recoveries: Vec<RebaseRecoveryEntry>,
     pub undo: Option<UndoOffer>,
     pub conflicts: Option<ConflictsModel>,
+    pub conflicts_leave_confirm: bool,
     pub rebase: Option<RebaseDraft>,
     pub replacement: Option<RebaseDraft>,
     pub abort_confirmation: Option<usize>,
@@ -785,6 +795,7 @@ impl OperationsModel {
     pub fn close_all(&mut self) {
         self.dialog = None;
         self.conflicts = None;
+        self.conflicts_leave_confirm = false;
         self.abort_confirmation = None;
         self.confirming_abort = false;
         self.undo = None;

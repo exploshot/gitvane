@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, SharedString, WeakEntity,
+    AnyElement, App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -11,10 +11,11 @@ use shared_types::{
     CommitMoveDirection, IntegrationLeftover,
 };
 
+use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, TextInput, text_input};
 use crate::copy;
-use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
+use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
@@ -26,8 +27,8 @@ use crate::model::{
     syntax_language, undo_offer,
 };
 use crate::organisms::{
-    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions, sequence_abort,
+    conflicts_leave_modal, conflicts_panel, integration_dialog, integration_undo,
+    operations_toolbar, paused_rebases, rebase_panel, recovered_sessions, sequence_abort,
 };
 use crate::theme;
 
@@ -191,6 +192,45 @@ impl RepositoryView {
                 }
                 self.reveal_conflict_hunk();
             }
+            OperationAction::ChooseHunkBoth(hunk, first) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.choose_hunk_both(hunk, first);
+                }
+                self.reveal_conflict_hunk();
+            }
+            OperationAction::ChooseHunkNeither(hunk) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.choose_hunk_neither(hunk);
+                }
+                self.reveal_conflict_hunk();
+            }
+            OperationAction::ToggleHunkLine(hunk, side, line) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.toggle_hunk_line(hunk, side, line);
+                }
+            }
+            OperationAction::SelectHunk(hunk) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.select_hunk(hunk);
+                }
+                self.reveal_conflict_hunk();
+            }
+            OperationAction::NextOpenConflict => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.next_open();
+                }
+                self.reveal_conflict_hunk();
+            }
+            OperationAction::UndoConflict => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.undo();
+                }
+            }
+            OperationAction::RedoConflict => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.redo();
+                }
+            }
             OperationAction::ToggleAncestor => {
                 if let Some(conflicts) = self.operations.conflicts.as_mut() {
                     conflicts.toggle_ancestor();
@@ -206,7 +246,23 @@ impl RepositoryView {
                 let plan = self.operations.conflicts.as_ref().map(submit_plan);
                 self.run_plan_at(self.conflict_target(), plan, cx);
             }
-            OperationAction::CloseConflicts => self.operations.conflicts = None,
+            OperationAction::CloseConflicts => {
+                let dirty =
+                    self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
+                if dirty {
+                    self.operations.conflicts_leave_confirm = true;
+                    self.conflicts_leave.open();
+                } else {
+                    self.operations.conflicts = None;
+                }
+            }
+            OperationAction::ConfirmCloseConflicts => {
+                self.operations.conflicts_leave_confirm = false;
+                self.operations.conflicts = None;
+            }
+            OperationAction::CancelCloseConflicts => {
+                self.operations.conflicts_leave_confirm = false
+            }
             OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
             OperationAction::SetStepAction(index, action) => {
                 self.with_rebase(|d| d.set_action(index, action))
@@ -781,6 +837,7 @@ impl RepositoryView {
                 Ok(conflicts) => {
                     view.operations.dialog = None;
                     view.operations.conflicts = Some(ConflictsModel::new(scope, &conflicts));
+                    view.operations.conflicts_leave_confirm = false;
                     view.dismiss_commit_card(cx);
                     view.settle_hover(None, cx);
                 }
@@ -966,12 +1023,23 @@ impl RepositoryView {
             panels.push(integration_dialog(dialog, &handler));
         }
         if let Some(conflicts) = &self.operations.conflicts {
-            panels.push(conflicts_panel(
+            let panel = conflicts_panel(
                 conflicts,
                 &handler,
                 self.conflict_result_field(cx),
                 &self.conflict_scrolls,
-            ));
+            )
+            .track_focus(&self.conflicts_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.conflicts_focus, cx)
+                }),
+            )
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, _, cx| this.conflict_panel_key(event, cx)),
+            );
+            panels.push(panel);
         }
         if let Some(draft) = &self.operations.rebase {
             let panel =
@@ -1011,5 +1079,30 @@ impl RepositoryView {
 
     fn operation_handler(&self, cx: &mut Context<Self>) -> ActionHandler<OperationAction> {
         Self::bind(&cx.entity(), Self::operation_action)
+    }
+
+    fn conflict_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let modifiers = &event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        let Some(conflicts) = self.operations.conflicts.as_mut() else {
+            return;
+        };
+        let handled = match (modifiers.secondary(cx), modifiers.shift, key) {
+            (true, false, KEY_Z) => conflicts.undo(),
+            (true, true, KEY_Z) => conflicts.redo(),
+            (true, false, KEY_RIGHT) => conflicts.next_open(),
+            _ => false,
+        };
+        if handled {
+            self.reveal_conflict_hunk();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn conflicts_leave_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.operations.conflicts_leave_confirm {
+            return None;
+        }
+        Some(conflicts_leave_modal(&self.conflicts_leave.focus, &self.operation_handler(cx)))
     }
 }

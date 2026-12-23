@@ -202,6 +202,12 @@ struct MarkdownTests {
         #expect(try text([only(source)]) == source)
     }
 
+    @Test func thePreviewIsOneLineOfPlainText() {
+        let source = "## **Title**\n\n> [!WARNING]\n> two `lines`\n> here\n\n- [x] [done](https://example.org)"
+        #expect(MarkdownDocument.preview(source) == "Title two lines here done")
+        #expect(MarkdownDocument.preview(String(repeating: "word ", count: 100)).count == 201)
+    }
+
     @Test(arguments: [
         "**never closed <b>bold", "<details><summary>open", "```\nno end", "<!-- no end", "[x](", "</details></b>",
         "[a]: https://example.org",

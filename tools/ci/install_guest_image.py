@@ -31,7 +31,7 @@ ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT, 'antigravity')
 LAYER_SETS = tuple(set(names) - {'base'} for names in
                    (CORE_ARTIFACTS, (*CORE_ARTIFACTS, BUILDER_ARTIFACT), ARTIFACTS))
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
-CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/next-git-gui/'
+CERTIFICATE_IDENTITY = (r'^https://github\.com/exploshot/(?:next-git-gui|gitvane)/'
                         r'\.github/workflows/guest-image\.yml@refs/heads/main$')
 OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
 APP_IDENTIFIER = 'dev.gitvane.app'

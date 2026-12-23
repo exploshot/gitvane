@@ -60,6 +60,7 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
             draft.pull_request_id.clone(),
             SUBMITTING_AT,
             None,
+            None,
         )
         .await
         .expect("peer submission started");

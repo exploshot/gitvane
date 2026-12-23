@@ -13,7 +13,8 @@ extension FixtureWorld {
     private static func comment(_ author: String, _ body: String) -> CompanionReviewComment {
         CompanionReviewComment(
             author: author, body: body, path: nil, line: nil, thread: nil, resolved: nil,
-            createdAt: "2026-12-22T10:02:00Z")
+            createdAt: "2026-12-22T10:02:00Z", id: nil, canReply: false, canResolve: false,
+            canEdit: false, canDelete: false)
     }
 
     static let everything = #"""

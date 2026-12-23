@@ -58,7 +58,8 @@ struct ReviewView: View {
     let host: HostModel
     let reference: ReviewReference
     @State private var shown: CompanionReviewSummary?
-    @State private var decision: ReviewDraft?
+    @State private var submitting: SubmitStart?
+    @State private var writing: WriteTarget?
     @State private var hasRead = false
 
     var body: some View {
@@ -67,6 +68,9 @@ struct ReviewView: View {
                 if !isCurrent { StaleSection(current: true) { self.shown = latest } }
                 overview(shown)
                 files(shown)
+                if shown.pendingCount > 0 {
+                    PendingSection(host: host, reference: reference, summary: shown) { writing = $0 }
+                }
                 comments(shown)
             }
         }
@@ -89,22 +93,41 @@ struct ReviewView: View {
         }
         .toolbarVisibility(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let shown, shown.review.state == .open {
-                ActionBar {
-                    WideButton(title: .requestChanges, role: .dangerous) {
-                        decision = ReviewDraft(approve: false, summary: shown)
-                    }
-                    if !shown.filesLoading, latest?.filesLoading != true {
-                        WideButton(title: .approve, role: .primary, isBusy: host.isActing) {
-                            decision = ReviewDraft(approve: true, summary: shown)
-                        }
+            if let shown { bar(shown) }
+        }
+        .sheet(item: $submitting) { start in
+            SubmitSheet(host: host, reference: reference, start: start)
+        }
+        .sheet(item: $writing) { target in
+            WriteSheet(host: host, target: target)
+        }
+        .onChange(of: latest) {
+            if shown != nil, isCurrent { shown = latest }
+        }
+    }
+
+    @ViewBuilder
+    private func bar(_ summary: CompanionReviewSummary) -> some View {
+        let isOpen = summary.review.state == .open
+        if summary.pendingCount > 0 {
+            ActionBar {
+                WideButton(title: .reviewBar(summary.pendingCount), role: .primary) {
+                    submitting = SubmitStart(.comment, summary: summary)
+                }
+            }
+            .disabled(!host.isConnected || !isCurrent || host.isActing)
+        } else if isOpen {
+            ActionBar {
+                WideButton(title: .requestChanges, role: .dangerous) {
+                    submitting = SubmitStart(.requestChanges, summary: summary)
+                }
+                if !summary.filesLoading, latest?.filesLoading != true {
+                    WideButton(title: .approve, role: .primary, isBusy: host.isActing) {
+                        submitting = SubmitStart(.approve, summary: summary)
                     }
                 }
-                .disabled(!host.isConnected || !isCurrent || host.isActing)
             }
-        }
-        .sheet(item: $decision) { draft in
-            ReviewDecisionView(host: host, reference: reference, draft: draft)
+            .disabled(!host.isConnected || !isCurrent || host.isActing)
         }
     }
 
@@ -208,11 +231,22 @@ struct ReviewView: View {
             if summary.comments.isEmpty {
                 Text(.commentsEmpty).font(.callout).foregroundStyle(Palette.muted)
             }
-            ForEach(Array(summary.comments.enumerated()), id: \.offset) { _, comment in
-                CommentRow(comment: comment)
+            let ends = summary.comments.threadEnds
+            ForEach(Array(summary.comments.enumerated()), id: \.offset) { index, comment in
+                CommentRow(
+                    host: host, review: reference, comment: comment,
+                    writing: summary.writing.map { _ in
+                        CommentWriting(head: summary.head, endsThread: ends.contains(index)) {
+                            writing = $0
+                        }
+                    })
             }
         } header: {
-            Text(.reviewComments(Int(clamping: summary.commentCount)))
+            HStack(spacing: Spacing.medium) {
+                Text(.reviewComments(Int(clamping: summary.commentCount)))
+                Spacer()
+                if !summary.comments.isEmpty { foldAll(summary.comments) }
+            }
         } footer: {
             if summary.comments.count < summary.commentCount {
                 Text(.listShortened(summary.comments.count, Int(clamping: summary.commentCount)))
@@ -220,136 +254,18 @@ struct ReviewView: View {
         }
         .surfaceRow()
     }
-}
 
-struct CommentRow: View {
-    let comment: CompanionReviewComment
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.small) {
-            HStack(spacing: Spacing.medium) {
-                HostLine(comment.author).font(.footnote.weight(.semibold))
-                if comment.resolved == true { Pill(text: .commentResolved, tone: Palette.success) }
-                Spacer()
-            }
-            if let path = comment.path {
-                HostLine(comment.line.map { "\(path):\($0)" } ?? path)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Palette.muted)
-            }
-            MarkdownText(comment.body)
+    private func foldAll(_ comments: [CompanionReviewComment]) -> some View {
+        let areFolded = comments.allSatisfy { host.isFolded($0, in: reference) }
+        return Button {
+            host.fold(comments, in: reference, !areFolded)
+        } label: {
+            Text(areFolded ? .commentsExpandAll : .commentsCollapseAll)
+                .font(.callout)
+                .textCase(nil)
+                .frame(minHeight: Spacing.touch)
+                .contentShape(.rect)
         }
-        .padding(.vertical, Spacing.small)
-        .accessibilityElement(children: .contain)
-    }
-}
-
-struct ReviewDraft: Identifiable {
-    let approve: Bool
-    let head: String
-    let shownFiles: Int
-    let fileCount: Int
-
-    init(approve: Bool, summary: CompanionReviewSummary) {
-        self.approve = approve
-        head = summary.head
-        shownFiles = summary.files.count
-        fileCount = Int(clamping: summary.fileCount)
-    }
-
-    var id: Bool { approve }
-}
-
-private struct ReviewDecisionView: View {
-    let host: HostModel
-    let reference: ReviewReference
-    let draft: ReviewDraft
-    @State private var text = ""
-    @State private var problem: String?
-    @FocusState private var isTyping: Bool
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if isShortened {
-                    Section {
-                        Label { Text(.filesShortened(draft.shownFiles, draft.fileCount)) } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
-                        }
-                    }
-                    .surfaceRow()
-                }
-                Section {
-                    TextField(text: $text, axis: .vertical) {
-                        Text(draft.approve ? .reviewCommentOptional : .reviewCommentNeeded)
-                    }
-                    .lineLimit(5...12)
-                    .focused($isTyping)
-                } footer: {
-                    if !ActionText.fits(text) {
-                        Text(.textTooLong).foregroundStyle(Palette.danger)
-                    } else {
-                        Text(.reviewDecisionPublic)
-                    }
-                }
-                .surfaceRow()
-                if let problem {
-                    Section {
-                        Label { Text(verbatim: problem) } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.danger)
-                        }
-                    }
-                    .surfaceRow()
-                }
-            }
-            .page()
-            .navigationTitle(Text(draft.approve ? .approveReview : .requestChanges))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Text(.cancel) }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                WideButton(
-                    title: draft.approve ? .approve : .requestChanges,
-                    role: draft.approve ? .primary : .dangerous, isBusy: host.isActing, action: submit
-                )
-                .disabled(!isReady || host.isActing || !host.isConnected)
-                .padding(Spacing.page)
-            }
-        }
-        .presentationDetents(isShortened ? [.large] : [.medium, .large])
-        .interactiveDismissDisabled(host.isActing)
-        .modifier(LockCover(asksOwner: host.isAskingOwner))
-        .onAppear { isTyping = !draft.approve }
-    }
-
-    private var isShortened: Bool {
-        draft.approve && draft.shownFiles < draft.fileCount
-    }
-
-    private var isReady: Bool {
-        draft.approve ? ActionText.fits(text) : ActionText.isSendable(text)
-    }
-
-    private func submit() {
-        let decision = CompanionReviewDecision(
-            repository: reference.repository, number: reference.number, head: draft.head,
-            approve: draft.approve, body: ActionText.trimmed(text))
-        problem = nil
-        isTyping = false
-        let earlier = host.notice
-        Task {
-            let reason: LocalizedStringResource =
-                draft.approve ? .ownerApproveReview : .ownerRequestChanges
-            if await host.perform(.submitReviewDecision(decision), reason: reason) {
-                dismiss()
-            } else if let notice = host.notice, notice != earlier, notice.isProblem {
-                problem = notice.text
-                host.notice = nil
-            }
-        }
+        .buttonStyle(.borderless)
     }
 }

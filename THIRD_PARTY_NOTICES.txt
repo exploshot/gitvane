@@ -1207,4 +1207,9 @@ zvariant_utils@2.1.0 | MIT
 zvariant_utils@4.2.0 | MIT
 
 libgit2, bundled by libgit2-sys, is GPL-2.0 with a linking exception.
-Its full terms and bundled third-party notices are in LIBGIT2_COPYING.
+Its full terms and bundled third-party notices are in LIBGIT2_COPYING
+(vendor/libgit2-sys/libgit2/COPYING in the source tree).
+
+Lucide icons, bundled by gpui-kit-assets, are ISC licensed, those derived from
+Feather MIT licensed. Both texts are in LICENSE-LUCIDE
+(vendor/gpui-kit-assets/LICENSE-LUCIDE in the source tree).

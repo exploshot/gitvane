@@ -50,8 +50,8 @@ use shared_types::provider::{
     ProviderAccount, ProviderActor, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentKind, ProviderCommentPage, ProviderCompatibility,
     ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
-    ProviderFilePage, ProviderIssue, ProviderIssueCommentRequest, ProviderKind,
-    ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
+    ProviderFilePage, ProviderIssue, ProviderIssueCommentOutcome, ProviderIssueCommentRequest,
+    ProviderKind, ProviderMinimizeChange, ProviderMinimizeClassifier, ProviderMinimizeRequest,
     ProviderNewThreadRequest, ProviderPendingReview, ProviderProfile, ProviderPullRequestAction,
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
     ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
@@ -240,6 +240,19 @@ impl Adapter {
             number: u64,
             transition: shared_types::provider::ProviderIssueTransition,
         ) -> Result<ProviderIssue, Error> => transition_issue;
+    }
+
+    pub async fn comment_on_issue(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        body: &str,
+    ) -> Result<domain::WriteOutcome<shared_types::IssueComment>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.comment_on_issue(repository, number, body).await,
+            Self::GitLab(adapter) => adapter.comment_on_issue(repository, number, body).await,
+            Self::Forgejo(adapter) => adapter.comment_on_issue(repository, number, body).await,
+        }
     }
 
     pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome, Error> {
@@ -1406,6 +1419,33 @@ pub async fn pull_request_action(
     let repository = repository_identity(adapter.scope(), repository)?;
     let outcome = adapter.pull_request_action(&repository, number, expected_head, action).await?;
     Ok(action_receipt(outcome, action_confirmed_detail(action)))
+}
+
+pub fn issue_comment_outcome(
+    outcome: domain::WriteOutcome<shared_types::IssueComment>,
+) -> ProviderIssueCommentOutcome {
+    match outcome {
+        domain::WriteOutcome::Confirmed(comment)
+        | domain::WriteOutcome::ConfirmedWithFault { value: comment, .. } => {
+            ProviderIssueCommentOutcome::Posted { comment }
+        }
+        domain::WriteOutcome::Uncertain { detail } => {
+            ProviderIssueCommentOutcome::Uncertain { detail }
+        }
+    }
+}
+
+pub async fn post_provider_issue_comment(
+    adapter: &Adapter,
+    can_write: bool,
+    request: ProviderIssueCommentRequest,
+) -> Result<ProviderIssueCommentOutcome, Error> {
+    if !can_write {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    let repository = repository_identity(adapter.scope(), &request.repository)?;
+    let outcome = adapter.comment_on_issue(&repository, request.number, &request.body).await?;
+    Ok(issue_comment_outcome(outcome))
 }
 
 enum TargetScope {

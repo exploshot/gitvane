@@ -349,6 +349,25 @@ impl ForgejoAdapter {
         )
     }
 
+    pub async fn comment_on_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        body: &str,
+    ) -> Result<WriteOutcome<shared_types::IssueComment>> {
+        let body = pre_send(comment_body(body, "body"))?;
+        let number = pre_send(positive_number(number))?;
+        let base = pre_send(self.rest().repository_path(repository).await)?;
+        let path = extended(&base, &[ISSUES_SEGMENT, &number, COMMENTS_SEGMENT]);
+        map_write(
+            self.client().post(&borrow_path(&path), json!({ "body": body })).await?,
+            |value| {
+                crate::provider_issues::github_comment(value)?
+                    .ok_or_else(|| wire::rejected("comment"))
+            },
+        )
+    }
+
     fn review_threads(
         &self,
         responses: &[(ReviewVerdict, Value)],

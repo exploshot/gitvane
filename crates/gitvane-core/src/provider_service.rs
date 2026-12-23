@@ -29,8 +29,9 @@ use crate::provider_accounts::persist_pat_profile_with_credential;
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderCommentWrite, ProviderTransportFactory, RestoredAdapter,
     ReviewPresence, ReviewSubmission, SessionDependencies, SystemProviderTransportFactory,
-    account_registration, pull_request_action, reconcile_review, restore_adapter_with_transport,
-    review_permitted, scope_identity, server_clock_seconds, submit_review, write_review_comment,
+    account_registration, post_provider_issue_comment, pull_request_action, reconcile_review,
+    restore_adapter_with_transport, review_permitted, scope_identity, server_clock_seconds,
+    submit_review, write_review_comment,
 };
 use crate::provider_commands::{
     self as core, CommentPageReport, ProviderCommandConnection, ProviderCommandSource,
@@ -219,6 +220,13 @@ impl ProviderCommandConnection for Connection {
         write: ProviderCommentWrite,
     ) -> ProviderFuture<'a, ProviderReviewReceipt> {
         Box::pin(write_review_comment(&self.adapter, self.can_review(), write))
+    }
+
+    fn post_issue_comment<'a>(
+        &'a self,
+        request: ProviderIssueCommentRequest,
+    ) -> ProviderFuture<'a, ProviderIssueCommentOutcome> {
+        Box::pin(post_provider_issue_comment(&self.adapter, self.can_review(), request))
     }
 }
 

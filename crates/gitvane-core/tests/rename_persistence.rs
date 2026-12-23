@@ -227,6 +227,13 @@ impl ProviderCommandConnection for RenamedProject {
     ) -> ProviderFuture<'a, shared_types::provider::ProviderReviewReceipt> {
         unavailable()
     }
+
+    fn post_issue_comment<'a>(
+        &'a self,
+        _request: shared_types::provider::ProviderIssueCommentRequest,
+    ) -> ProviderFuture<'a, shared_types::provider::ProviderIssueCommentOutcome> {
+        unavailable()
+    }
 }
 
 struct RenamedSource {

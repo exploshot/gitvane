@@ -758,6 +758,13 @@ pub struct ProviderIssueCommentRequest {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum ProviderIssueCommentOutcome {
+    Posted { comment: crate::IssueComment },
+    Uncertain { detail: String },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderStartPendingRequest {
     pub repository: ProviderRepository,

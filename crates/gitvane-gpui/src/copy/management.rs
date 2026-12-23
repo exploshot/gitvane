@@ -270,7 +270,10 @@ pub const SUBTREE_SQUASH: &str = "Squash history";
 pub const JOB_ADDING_SUBTREE: &str = "Adding subtree";
 pub const SUBTREE_ADD_FAILED: &str = "Could not add the subtree";
 
-pub const MANAGEMENT_DONE: &str = "Done";
+pub fn job_finished(job: &str) -> String {
+    format!("{job} finished")
+}
+
 pub const REFUSAL_NAME_EMPTY: &str = "Enter a name first";
 pub const REFUSAL_NAME_INVALID: &str = "The name must not contain path separators or leading dots";
 pub const REFUSAL_NO_PARENT: &str = "The repository has no parent directory for a worktree";

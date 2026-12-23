@@ -76,13 +76,14 @@ rev = "f816e1f9263e3a8ef63c4baaa02e1441ce1c6038"
 licence = "Apache-2.0"
 registry_sha256 = "9303c771abf2acff2a96d706f69d9a82088c4770173a07cce88f0002431d887d"
 removed_dirs = ["benches/", "docs/", "examples/", "tests/"]
-local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269); one page script with a one-slot message channel and run_script (NGG-4152)"
+local_patch = "render_to_image compiled outside test-support so a release window can capture its last frame; PlatformWindow and Window gain supports_view_capture (NGG-2918); App::has_asset compiled outside test-support for the release build (NGG-4054); web_view element and WebViewHandle with the PlatformWebView contract, unavailable on platforms without a backend (NGG-4153); the SVG renderer loads no file or address an image element names, only data URLs (NGG-4269); one page script with a one-slot message channel and run_script (NGG-4152); pending tooltips are cancelled on mouse down and scroll (NGG-3719)"
 
 [crate.patched_files]
 "Cargo.toml" = "300d810947f1766a63fccee38d07077ab9d9299e8f0bbb91a29bacbf1baad1b7"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"
 "src/app.rs" = "62f812b94e9b156a20dd8e504da41ca051dc88147124ff3a071f5941c8367e5c"
 "src/elements/anchored.rs" = "935675e037f89fbd6854eb02dec4cf010a711c2ed2abc515f0d8fbfd5f26bf1c"
+"src/elements/div.rs" = "065874e1669a9c91097be1e1da490442bc208299eb76fd683717cedc475b9042"
 "src/elements/mod.rs" = "7705de5aae51bd90fcdad31269e35fac868e07df1df6a6bcbf52ab50cf3bc370"
 "src/elements/web_view.rs" = "b86746cfb0f3982fef361d35b2b82da976fc6e6340f01e53441b1e6816048917"
 "src/platform.rs" = "00a1aa1ae073384c7f6114613c092c4dab5c9613aea4c044852dc8f7327ced50"

@@ -209,6 +209,7 @@ use gpui_component::scroll::Scrollable;
 
 struct BaseSections {
     revision: u64,
+    clock: i64,
     query: String,
     sections: Vec<RefSection>,
 }
@@ -1585,6 +1586,9 @@ impl RepositoryView {
         } else if self.branch_review.is_open() {
             self.branch_review.close();
             cx.notify();
+        } else if self.shown_stash.is_some() {
+            self.leave_stash();
+            cx.notify();
         } else if self.diff_pane.collapse() {
             self.drag = None;
             cx.notify();
@@ -1845,8 +1849,7 @@ impl RepositoryView {
         match data.stash_id_for_oid(&oid) {
             Some(id) => self.selected = Some(id),
             None => {
-                self.selected = None;
-                self.clear_selection();
+                self.leave_stash();
                 self.refuse_management(copy::REFUSAL_STASH_GONE, cx);
             }
         }
@@ -1862,8 +1865,7 @@ impl RepositoryView {
             _ => false,
         });
         if removes_shown {
-            self.selected = None;
-            self.clear_selection();
+            self.leave_stash();
         }
     }
 
@@ -1955,8 +1957,7 @@ impl RepositoryView {
             StashCommand::ConfirmDrop => self.step_stash_drop(StashDropStep::Confirm, &row, cx),
             StashCommand::CancelDrop => self.step_stash_drop(StashDropStep::Cancel, &row, cx),
             StashCommand::ShowBase => {
-                self.selected = None;
-                self.clear_selection();
+                self.leave_stash();
                 self.reveal_commit(&stash.parent_oid, cx);
                 cx.notify();
             }
@@ -2471,15 +2472,21 @@ impl RepositoryView {
     }
 
     fn base_sections(&self, data: &RepositoryData, query: &str) -> Vec<RefSection> {
+        let clock = relative_bucket(SystemTime::now());
         let mut cache = self.base_sections.borrow_mut();
         match cache.as_ref() {
-            Some(cached) if cached.revision == self.data_revision && cached.query == query => {
+            Some(cached)
+                if cached.revision == self.data_revision
+                    && cached.clock == clock
+                    && cached.query == query =>
+            {
                 cached.sections.clone()
             }
             _ => {
                 let sections = sidebar_sections(data, query);
                 *cache = Some(BaseSections {
                     revision: self.data_revision,
+                    clock,
                     query: query.to_owned(),
                     sections: sections.clone(),
                 });
@@ -2497,6 +2504,12 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn leave_stash(&mut self) {
+        self.selected = None;
+        self.confirming_stash = None;
+        self.clear_selection();
     }
 
     fn clear_selection(&mut self) {
@@ -5633,6 +5646,10 @@ impl RepositoryView {
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
         self.views_menu_open = false;
+        if subview == RepositorySubview::History && self.shown_stash.is_some() {
+            self.leave_stash();
+            cx.notify();
+        }
         if subview == self.subview {
             if self.overlay_open() || self.management.branch_form_open() {
                 self.close_panels();
@@ -6035,8 +6052,10 @@ impl RepositoryView {
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
         let expanded = self.diff_pane.is_expanded();
-        let diff_pane_empty =
-            self.shown_diff().status() == DiffStatus::Idle && self.source.path().is_none();
+        let diff = self.shown_diff();
+        let diff_pane_empty = (diff.status() == DiffStatus::Idle
+            || (diff.reloads_in_place() && diff.status() == DiffStatus::Ready && diff.is_empty()))
+            && self.source.path().is_none();
         let dock = if self.diff_pane.is_closed() || (!expanded && diff_pane_empty) {
             DiffDock::Closed
         } else if expanded {

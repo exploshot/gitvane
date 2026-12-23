@@ -574,7 +574,7 @@ impl RepositoryView {
                             for leftover in results.iter().filter_map(integration_leftover) {
                                 view.warn_leftover(Some(leftover), cx);
                             }
-                            view.finish_plan_outcome(outcome, cx);
+                            view.finish_plan_outcome(outcome, job, cx);
                             if switched
                                 && view.graph_selected == selected
                                 && let Some(sha) = &reveal
@@ -595,13 +595,18 @@ impl RepositoryView {
         .detach();
     }
 
-    fn finish_plan_outcome(&mut self, outcome: OperationOutcome, cx: &mut Context<Self>) {
+    fn finish_plan_outcome(
+        &mut self,
+        outcome: OperationOutcome,
+        job: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.load_recoverable(cx);
         self.reload(cx);
         match outcome {
             OperationOutcome::Completed => {
                 self.operations.close_all();
-                self.announce(copy::OPERATION_DONE, cx);
+                self.announce(copy::job_finished(job), cx);
             }
             OperationOutcome::HeadKept(detail) => {
                 self.operations.close_all();

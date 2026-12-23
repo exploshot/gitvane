@@ -409,7 +409,7 @@ impl RepositoryView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(()) => {
-                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.announce(copy::job_finished(copy::JOB_BREAKING_LEASE), cx);
                     view.load_management(ManagementTab::Worktrees, cx);
                 }
                 Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
@@ -504,7 +504,7 @@ impl RepositoryView {
             Ok((skipped, warning))
         };
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.finish_ref_transport(outcome, failure, copy::TEAM_DOCUMENT_SKIPPED, cx);
+            view.finish_ref_transport(outcome, job, failure, copy::TEAM_DOCUMENT_SKIPPED, cx);
         });
     }
 
@@ -524,7 +524,7 @@ impl RepositoryView {
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.ref_mutations = view.ref_mutations.saturating_sub(1);
-            view.finish_ref_transport(outcome, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
+            view.finish_ref_transport(outcome, job, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
             view.reload(cx);
         });
     }
@@ -532,13 +532,14 @@ impl RepositoryView {
     fn finish_ref_transport(
         &mut self,
         outcome: Result<(Vec<String>, Option<String>)>,
+        job: &'static str,
         failure: &'static str,
         skipped_title: &'static str,
         cx: &mut Context<Self>,
     ) {
         match outcome {
             Ok((skipped, warning)) => {
-                self.announce(copy::MANAGEMENT_DONE, cx);
+                self.announce(copy::job_finished(job), cx);
                 if !skipped.is_empty() {
                     self.push_management_lines(
                         MessageSeverity::Warning,
@@ -610,7 +611,7 @@ impl RepositoryView {
                 let attention =
                     results.iter().flatten().flat_map(result_attention).collect::<Vec<_>>();
                 if attention.is_empty() {
-                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.announce(copy::job_finished(job), cx);
                 } else {
                     view.push_management_lines(
                         MessageSeverity::Error,

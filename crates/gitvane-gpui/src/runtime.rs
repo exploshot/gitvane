@@ -2956,14 +2956,13 @@ impl RepositoryRuntime {
         path: PathBuf,
         request: shared_types::PushRefspecRequest,
         list_limit: usize,
-    ) -> RuntimeFuture<(shared_types::RejectedPush, Result<bool>, Option<shared_types::PullPolicy>)>
-    {
+    ) -> RuntimeFuture<(
+        shared_types::RejectedPush,
+        Result<bool>,
+        Result<Option<shared_types::PullPolicy>>,
+    )> {
         let providers = self.providers.clone();
         let remote_name = request.remote_name.clone();
-        let branch = match request.destination_branch.strip_prefix("refs/heads/") {
-            Some(branch) => branch.to_owned(),
-            None => request.destination_branch.clone(),
-        };
         let policy = self.read_operation(
             path.clone(),
             ReadOperation::ConfiguredPullPolicy {},
@@ -2976,7 +2975,7 @@ impl RepositoryRuntime {
         );
         self.on_session(move |_| async move {
             let report = loading.await?;
-            let policy = policy.await?;
+            let policy = policy.await;
             let protection = async {
                 let providers = providers.ok_or_else(|| Error::Validation {
                     reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
@@ -2992,9 +2991,13 @@ impl RepositoryRuntime {
                     reason: crate::copy::REJECTED_PUSH_NOT_LINKED.to_owned(),
                 })?;
                 let identity = repository_identity(connection.adapter.scope(), &repository)?;
-                connection.adapter.branch_protected(&identity, &branch).await?.ok_or_else(|| {
-                    Error::Validation { reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned() }
-                })
+                connection
+                    .adapter
+                    .branch_protected(&identity, &report.branch_name)
+                    .await?
+                    .ok_or_else(|| Error::Validation {
+                        reason: crate::copy::REJECTED_PUSH_UNSUPPORTED.to_owned(),
+                    })
             }
             .await;
             Ok((report, protection, policy))

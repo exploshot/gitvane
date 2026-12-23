@@ -40,9 +40,9 @@ enum PullFastForward {
 fn configured_pull_bool(config: &Config, key: &str) -> Result<Option<bool>, Error> {
     match optional_config(config.get_string(key), PULL)? {
         Some(value) if value == REBASE_MERGES => Ok(Some(true)),
-        Some(value) => {
-            git2::Config::parse_bool(value).map(Some).map_err(|error| git_err(PULL, error))
-        }
+        Some(value) => git2::Config::parse_bool(value)
+            .map(Some)
+            .map_err(|error| Error::Git { operation: PULL, detail: format!("{key}: {error}") }),
         None => Ok(None),
     }
 }
@@ -51,7 +51,10 @@ fn configured_pull_ff(config: &Config) -> Result<PullFastForward, Error> {
     match optional_config(config.get_string(PULL_FF_CONFIG), PULL)? {
         Some(value) if value == FF_ONLY => Ok(PullFastForward::Only),
         Some(value) => {
-            let enabled = git2::Config::parse_bool(value).map_err(|error| git_err(PULL, error))?;
+            let enabled = git2::Config::parse_bool(value).map_err(|error| Error::Git {
+                operation: PULL,
+                detail: format!("{PULL_FF_CONFIG}: {error}"),
+            })?;
             if enabled { Ok(PullFastForward::Default) } else { Ok(PullFastForward::Never) }
         }
         None => Ok(PullFastForward::Default),

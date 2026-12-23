@@ -2517,6 +2517,7 @@ pub fn rejected_push(
         shared_types::RemoteCommitLoss::Unknown
     };
     Ok(shared_types::RejectedPush {
+        branch_name: branch,
         local_oid: local.to_string(),
         remote_url: url_without_userinfo(&url),
         remote_oid: tip.map(|oid| oid.to_string()),

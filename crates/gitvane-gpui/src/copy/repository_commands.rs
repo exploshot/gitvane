@@ -216,19 +216,8 @@ pub fn rejected_push_policy(policy: &str) -> String {
     format!("Git pull policy: {policy}")
 }
 
-pub fn rejected_push_limit(shown: usize, lost: usize) -> String {
-    let count = super::plural(lost, "commit", "commits");
-    if lost > shown {
-        format!(
-            "The list is limited to {shown} commits. {count} would be lost on the remote. Overwrite requires another confirmation."
-        )
-    } else {
-        format!(
-            "The list is limited to {shown} commits. All commits that would be lost are listed."
-        )
-    }
-}
-
-pub fn rejected_push_confirm(lost: usize) -> String {
-    format!("Overwrite will lose {} on the remote.", super::plural(lost, "commit", "commits"))
+pub fn rejected_push_limit(limit: usize) -> String {
+    format!(
+        "GitVane overwrites only when it can list every commit that would be lost. More than {limit} commits are too many; use Git on the command line."
+    )
 }

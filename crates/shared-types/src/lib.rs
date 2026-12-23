@@ -1627,6 +1627,7 @@ pub struct PushRefspecRequest {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RejectedPush {
+    pub branch_name: String,
     pub local_oid: String,
     pub remote_url: String,
     pub remote_oid: Option<String>,

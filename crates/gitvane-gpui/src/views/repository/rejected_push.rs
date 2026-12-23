@@ -24,7 +24,8 @@ pub(super) struct RejectedPushState {
     report: Option<Result<RejectedPush>>,
     protection: std::result::Result<bool, String>,
     confirming: bool,
-    configured_policy: Option<PullPolicy>,
+    configured_policy: Result<Option<PullPolicy>>,
+    loading: bool,
     selected_policy: PullPolicy,
     list_limit: usize,
     failure: Option<String>,
@@ -39,7 +40,8 @@ impl RejectedPushState {
             report: None,
             protection: Err(copy::REJECTED_PUSH_LOADING.to_owned()),
             confirming: false,
-            configured_policy: None,
+            configured_policy: Ok(None),
+            loading: false,
             selected_policy: PullPolicy::Merge,
             list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,
             failure: None,
@@ -68,7 +70,7 @@ impl RepositoryView {
         let TransportOperation::PushRefspec { request } = &pending.plan.operation else { return };
         let list_limit = self.rejected_push.list_limit;
         let loading = self.runtime.rejected_push(pending.path.clone(), request.clone(), list_limit);
-        self.rejected_push.report = None;
+        self.rejected_push.loading = true;
         self.rejected_push.confirming = false;
         self.spawn_restore(loading, cx, move |view, outcome, cx| {
             if view.rejected_push.pending.as_ref().is_some_and(|shown| Rc::ptr_eq(shown, &pending))
@@ -77,6 +79,7 @@ impl RepositoryView {
                 if let Err(error) = &outcome {
                     view.warn(copy::REJECTED_PUSH_UNKNOWN, Some(error.to_string()), cx);
                 }
+                view.rejected_push.loading = false;
                 view.rejected_push.report = Some(outcome.map(|(report, protection, policy)| {
                     view.rejected_push.protection = protection.map_err(|error| error.to_string());
                     view.rejected_push.configured_policy = policy;
@@ -91,33 +94,20 @@ impl RepositoryView {
     fn overwrite_shown_push(&self) -> Option<CommandPlan> {
         let pending = self.rejected_push.pending.as_ref()?;
         let report = self.rejected_push.report.as_ref()?.as_ref().ok()?;
-        let RemoteCommitLoss::Known { commits, lost_total, .. } = &report.comparison else {
-            return None;
-        };
-        if commits.iter().filter(|commit| commit.would_be_lost).count()
-            < (*lost_total).min(git_engine::PUSH_LOSS_EXPANDED_LIMIT)
-        {
-            return None;
-        }
         pending.plan.overwrite(report, self.rejected_push.protection == Ok(true))
     }
 
     fn retry_rejected_push(&mut self, overwrite: bool, cx: &mut Context<Self>) {
-        if self.commands.running().is_some() || self.rejected_push.pulling {
+        if self.commands.running().is_some()
+            || self.rejected_push.pulling
+            || self.rejected_push.loading
+        {
             return;
         }
         if overwrite && self.overwrite_shown_push().is_none() {
             return;
         }
-        let exceeds_limit = self.rejected_push.report.as_ref().is_some_and(|report| {
-            matches!(report, Ok(RejectedPush {
-                comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
-            }) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
-        });
-        if overwrite
-            && (self.rejected_push.protection.is_err() || exceeds_limit)
-            && !self.rejected_push.confirming
-        {
+        if overwrite && self.rejected_push.protection.is_err() && !self.rejected_push.confirming {
             self.rejected_push.confirming = true;
             cx.notify();
             return;
@@ -136,6 +126,11 @@ impl RepositoryView {
         } else {
             let Some(target) = self.rejected_pull_target() else { return };
             let Some((remotes, _)) = self.command_context() else { return };
+            let policy = match &self.rejected_push.configured_policy {
+                Ok(Some(policy)) => *policy,
+                Ok(None) => self.rejected_push.selected_policy,
+                Err(_) => return,
+            };
             let mut pull =
                 match self.commands.run(CommandKind::Pull, &remotes, pending.plan.branch()) {
                     Ok(plan) => plan,
@@ -146,10 +141,7 @@ impl RepositoryView {
                 };
             let TransportOperation::Pull { request } = &mut pull.operation else { return };
             request.target = Some(target);
-            request.policy = match self.rejected_push.configured_policy {
-                Some(policy) => policy,
-                None => self.rejected_push.selected_policy,
-            };
+            request.policy = policy;
             self.rejected_push.pulling = true;
             self.rejected_push.failure = None;
             let mut push = pending.plan.clone();
@@ -177,10 +169,7 @@ impl RepositoryView {
         }
         Some(PullTarget {
             remote_name: request.remote_name.clone(),
-            branch_name: match request.destination_branch.strip_prefix("refs/heads/") {
-                Some(branch) => branch.to_owned(),
-                None => request.destination_branch.clone(),
-            },
+            branch_name: report.branch_name.clone(),
             expected_oid: report.remote_oid.clone()?,
         })
     }
@@ -247,30 +236,25 @@ impl RepositoryView {
                             .into_any_element()
                     })
                     .collect();
-                if *total > commits.len() {
-                    if self.rejected_push.list_limit < git_engine::PUSH_LOSS_EXPANDED_LIMIT {
-                        let expand = cx.entity();
-                        rows.push(
-                            button(
-                                ButtonKind::Ghost,
-                                "rejected-push-more",
-                                copy::rejected_push_more(total - commits.len()),
-                                press_if(!self.rejected_push.pulling, move |_, _, cx| {
-                                    expand.update(cx, |view, cx| {
-                                        view.rejected_push.list_limit =
-                                            git_engine::PUSH_LOSS_EXPANDED_LIMIT;
-                                        view.load_rejected_push(cx);
-                                    });
-                                }),
-                            )
-                            .into_any_element(),
-                        );
-                    } else {
-                        rows.push(
-                            muted_text(copy::rejected_push_limit(commits.len(), *lost_total))
-                                .into_any_element(),
-                        );
-                    }
+                if *total > commits.len()
+                    && self.rejected_push.list_limit < git_engine::PUSH_LOSS_EXPANDED_LIMIT
+                {
+                    let expand = cx.entity();
+                    rows.push(
+                        button(
+                            ButtonKind::Ghost,
+                            "rejected-push-more",
+                            copy::rejected_push_more(total - commits.len()),
+                            press_if(!self.rejected_push.pulling, move |_, _, cx| {
+                                expand.update(cx, |view, cx| {
+                                    view.rejected_push.list_limit =
+                                        git_engine::PUSH_LOSS_EXPANDED_LIMIT;
+                                    view.load_rejected_push(cx);
+                                });
+                            }),
+                        )
+                        .into_any_element(),
+                    );
                 }
             }
             Some(Ok(_)) => summary = copy::REJECTED_PUSH_UNKNOWN.to_owned(),
@@ -280,7 +264,8 @@ impl RepositoryView {
         let escape = cx.entity();
         let enabled = self.commands.running().is_none()
             && !self.rejected_push.confirming
-            && !self.rejected_push.pulling;
+            && !self.rejected_push.pulling
+            && !self.rejected_push.loading;
         let can_pull = self.rejected_pull_target().is_some();
         let can_overwrite = self.overwrite_shown_push().is_some();
         let actions = v_flex()
@@ -302,9 +287,13 @@ impl RepositoryView {
                         kind,
                         id,
                         label,
-                        press_if(enabled, move |_, _, cx| {
-                            entity.update(cx, |view, cx| view.retry_rejected_push(overwrite, cx))
-                        }),
+                        press_if(
+                            enabled && (overwrite || self.rejected_push.configured_policy.is_ok()),
+                            move |_, _, cx| {
+                                entity
+                                    .update(cx, |view, cx| view.retry_rejected_push(overwrite, cx))
+                            },
+                        ),
                     )
                 }))
             }))
@@ -322,23 +311,11 @@ impl RepositoryView {
         let body = if self.rejected_push.confirming {
             let confirm = cx.entity();
             let cancel = cx.entity();
-            let lost = match &self.rejected_push.report {
-                Some(Ok(RejectedPush {
-                    comparison: RemoteCommitLoss::Known { lost_total, .. },
-                    ..
-                })) => *lost_total,
-                _ => return None,
-            };
-            let warning = if self.rejected_push.protection.is_err() {
-                copy::REJECTED_PUSH_PROTECTION_UNKNOWN
-            } else {
-                copy::REJECTED_PUSH_OVERWRITE
-            };
             discard_confirmation(
                 crate::element_ids::DISCARD_CONFIRMATION,
                 copy::REJECTED_PUSH_OVERWRITE,
-                &copy::rejected_push_confirm(lost),
-                warning,
+                &request.destination_branch,
+                copy::REJECTED_PUSH_PROTECTION_UNKNOWN,
                 copy::REJECTED_PUSH_OVERWRITE,
                 Box::new(move |_, _, cx| {
                     confirm.update(cx, |view, cx| view.retry_rejected_push(true, cx))
@@ -355,8 +332,15 @@ impl RepositoryView {
             v_flex().gap_2().p_3().children(rows).into_any_element()
         };
         let body = crate::atoms::scroll_column("rejected-push-body").child(body);
-        let notice = if let Some(reason) = &self.rejected_push.failure {
+        let notice = if self.rejected_push.loading {
+            Some(copy::REJECTED_PUSH_LOADING.to_owned())
+        } else if let Some(reason) = &self.rejected_push.failure {
             Some(reason.clone())
+        } else if matches!(&self.rejected_push.report, Some(Ok(RejectedPush {
+            comparison: RemoteCommitLoss::Known { lost_total, .. }, ..
+        })) if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+        {
+            Some(copy::rejected_push_limit(git_engine::PUSH_LOSS_EXPANDED_LIMIT))
         } else if self.rejected_push.protection == Ok(true) {
             Some(copy::rejected_push_protected(&request.remote_name, &request.destination_branch))
         } else if can_overwrite && self.rejected_push.protection.is_err() {
@@ -377,14 +361,15 @@ impl RepositoryView {
             .h(px(theme::REJECTED_PUSH_TEXT_HEIGHT_PX))
             .p_3()
             .scroll_y("rejected-push-policy")
-            .child(match self.rejected_push.configured_policy {
-                Some(policy) => muted_text(if policy == PullPolicy::FastForwardOnly {
+            .child(match &self.rejected_push.configured_policy {
+                Err(error) => muted_text(error.to_string()).into_any_element(),
+                Ok(Some(policy)) => muted_text(if *policy == PullPolicy::FastForwardOnly {
                     copy::REJECTED_PUSH_FF_ONLY.to_owned()
                 } else {
-                    copy::rejected_push_policy(crate::model::policy_label(policy))
+                    copy::rejected_push_policy(crate::model::policy_label(*policy))
                 })
                 .into_any_element(),
-                None => segmented_control(
+                Ok(None) => segmented_control(
                     [
                         (PullPolicy::Merge, "rejected-push-merge", copy::REJECTED_PUSH_MERGE),
                         (PullPolicy::Rebase, "rejected-push-rebase", copy::REJECTED_PUSH_REBASE),

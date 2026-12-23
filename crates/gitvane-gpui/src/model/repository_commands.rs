@@ -343,10 +343,15 @@ pub struct CommandPlan {
 
 impl CommandPlan {
     pub fn overwrite(&self, report: &shared_types::RejectedPush, protected: bool) -> Option<Self> {
-        if protected
+        let shared_types::RemoteCommitLoss::Known { commits, lost_total, .. } = &report.comparison
+        else {
+            return None;
+        };
+        if *lost_total > git_engine::PUSH_LOSS_EXPANDED_LIMIT
+            || commits.iter().filter(|commit| commit.would_be_lost).count() != *lost_total
+            || protected
             || !valid_oid(&report.local_oid)
             || report.is_default_branch != Some(false)
-            || !matches!(report.comparison, shared_types::RemoteCommitLoss::Known { .. })
         {
             return None;
         }

@@ -161,6 +161,7 @@ fn overwrite_requires_a_known_nondefault_unprotected_comparison() {
         .run(CommandKind::Push, &remotes(), Some("feature"))
         .unwrap();
     let report = RejectedPush {
+        branch_name: "feature".into(),
         local_oid: OID.into(),
         remote_url: "https://example.com/origin.git".into(),
         remote_oid: Some(OTHER_OID.into()),
@@ -173,6 +174,27 @@ fn overwrite_requires_a_known_nondefault_unprotected_comparison() {
     };
     assert_eq!(request.expected_local_oid.as_deref(), Some(OID));
     assert_eq!(request.expected_remote_oid.as_deref(), Some(OTHER_OID));
+    for (lost_total, listed, allowed) in [
+        (git_engine::PUSH_LOSS_EXPANDED_LIMIT + 1, git_engine::PUSH_LOSS_EXPANDED_LIMIT + 1, false),
+        (git_engine::PUSH_LOSS_EXPANDED_LIMIT, git_engine::PUSH_LOSS_LIST_LIMIT, false),
+        (git_engine::PUSH_LOSS_EXPANDED_LIMIT, git_engine::PUSH_LOSS_EXPANDED_LIMIT, true),
+    ] {
+        let mut report = report.clone();
+        report.comparison = RemoteCommitLoss::Known {
+            commits: (0..listed)
+                .map(|index| shared_types::RemoteOnlyCommit {
+                    oid: format!("{index:040x}"),
+                    subject: "remote commit".into(),
+                    author: "author".into(),
+                    time: 0,
+                    would_be_lost: true,
+                })
+                .collect(),
+            total: lost_total,
+            lost_total,
+        };
+        assert_eq!(plan.overwrite(&report, false).is_some(), allowed, "{lost_total} {listed}");
+    }
     for (default, known, protected) in [
         (Some(true), true, false),
         (None, true, false),

@@ -304,9 +304,9 @@ function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
 }
 
-function withInstalledGpuiBinaries(cargo: string, targets: string[], linkJobs: number, directory: string, binaries: string[], format: string, output: string): (container: Container) => Container {
+function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: number, directory: string, format: string, output: string): (container: Container) => Container {
   const install = binaries.flatMap((name) => [`file ${directory}/${name} | grep -E '${format}'`, `install -D -m 0755 ${directory}/${name} ${output}/${name}`])
-  return (container) => container.withExec(['sh', '-ec', [`${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`, `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${targets.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`, ...install].join('\n')])
+  return (container) => container.withExec(['sh', '-ec', [`${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`, `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`, ...install].join('\n')])
 }
 
 function cliSchemaFromSource(output: string): string {
@@ -1851,7 +1851,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
         linkJobs,
         `target/${target}/${GPUI_PROFILE}`,
-        [...MACOS_APP_EXECUTABLES, DAEMON_BINARY],
         `Mach-O 64-bit ${architecture} executable`,
         GPUI_MACOS_OUTPUT,
       ))
@@ -1904,7 +1903,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
       .with(withAccountRelayUrl(accountRelayUrl))
-      .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, [GPUI_PACKAGE], linkJobs, `target/${GPUI_PROFILE}`, [GPUI_PACKAGE], `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
+      .with(withInstalledGpuiBinaries(`build --locked --${GPUI_PROFILE} -p ${GPUI_PACKAGE} --features ${GPUI_FEATURES.join(',')}`, [GPUI_PACKAGE], linkJobs, `target/${GPUI_PROFILE}`, `ELF 64-bit LSB.*${architecture}`, GPUI_LINUX_OUTPUT))
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]

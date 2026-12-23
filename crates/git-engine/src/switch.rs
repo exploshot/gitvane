@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Tree, Worktree};
@@ -9,11 +10,13 @@ use shared_types::{
     SwitchWithChangesRequest,
 };
 
+use crate::merge::process_error;
 use crate::repository::{git_err, open_repository};
 
 const SWITCH: &str = "switch_with_changes";
 const RETURN_PREFIX: &str = "gitvane-switch-return: ";
 const STASH_MESSAGE: &str = "GitVane branch switch";
+const NO_WORKTREE: &str = "switch needs a working tree";
 const NON_UTF8_PATH: &str = "switch path is not valid UTF-8";
 const MAIN_WORKTREE: &str = "main";
 const MISSING_WORKTREE_NAME: &str = "linked worktree has no name";
@@ -73,6 +76,8 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
     if changed.is_empty() {
         return Ok(Blockers { carry_available: true, ..Blockers::default() });
     }
+    let root =
+        repo.workdir().ok_or_else(|| Error::Validation { reason: NO_WORKTREE.to_owned() })?;
     let mut options = StatusOptions::new();
     options
         .include_untracked(true)
@@ -82,8 +87,11 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
         .disable_pathspec_match(true)
         .update_index(false);
     for path in &changed {
-        for path in Path::new(path).ancestors().take_while(|path| !path.as_os_str().is_empty()) {
-            options.pathspec(path).map_err(|error| git_err(SWITCH, error))?;
+        options.pathspec(path).map_err(|error| git_err(SWITCH, error))?;
+        for parent in Path::new(path).ancestors().skip(1) {
+            if in_the_way_of_a_directory(&root.join(parent))? {
+                options.pathspec(parent).map_err(|error| git_err(SWITCH, error))?;
+            }
         }
     }
     let statuses = repo.statuses(Some(&mut options)).map_err(|error| git_err(SWITCH, error))?;
@@ -119,6 +127,16 @@ fn blockers(repo: &Repository, from: Option<Oid>, to: Oid) -> Result<Blockers, E
     Ok(blockers)
 }
 
+fn in_the_way_of_a_directory(path: &Path) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(!metadata.is_dir()),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
+        Err(error) => Err(process_error(error.to_string())),
+    }
+}
+
 fn tracked_carry_available(
     repo: &Repository,
     base: &Tree<'_>,
@@ -129,7 +147,16 @@ fn tracked_carry_available(
         return Ok(true);
     }
     let mut index = repo.index().map_err(|error| git_err(SWITCH, error))?;
+    let staged: Vec<_> =
+        paths.iter().filter_map(|path| index.get_path(Path::new(path), INDEX_STAGE)).collect();
+    if staged.len() != paths.len() {
+        return Ok(false);
+    }
     index.read_tree(base).map_err(|error| git_err(SWITCH, error))?;
+    for entry in &staged {
+        index.add(entry).map_err(|error| git_err(SWITCH, error))?;
+    }
+    let staged = index.write_tree().map_err(|error| git_err(SWITCH, error))?;
     for path in paths {
         let path = Path::new(path);
         let ours = match target.get_path(path) {
@@ -160,11 +187,17 @@ fn tracked_carry_available(
             }
         }
     }
-    let tree = index.write_tree().map_err(|error| git_err(SWITCH, error))?;
-    let tree = repo.find_tree(tree).map_err(|error| git_err(SWITCH, error))?;
-    let merged =
-        repo.merge_trees(base, target, &tree, None).map_err(|error| git_err(SWITCH, error))?;
-    Ok(!merged.has_conflicts())
+    let local = index.write_tree().map_err(|error| git_err(SWITCH, error))?;
+    for changes in [staged, local] {
+        let merged = repo
+            .find_tree(changes)
+            .and_then(|changes| repo.merge_trees(base, target, &changes, None))
+            .map_err(|error| git_err(SWITCH, error))?;
+        if merged.has_conflicts() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn return_message(repo: &Repository, branch: &str) -> Result<String, Error> {

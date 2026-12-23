@@ -321,6 +321,31 @@ fn carry_refuses_a_real_conflict_without_changing_the_repository() {
 }
 
 #[test]
+fn carry_refuses_when_only_the_staged_version_conflicts() {
+    const ORIGINAL: &str = "first\nsecond\nthird\nfourth\nfifth\nlast\n";
+    let fixture = Fixture::new();
+    write_file(fixture.path(), FILE, ORIGINAL);
+    git(fixture.path(), &["commit", "-qam", "multiline base"]);
+    git(fixture.path(), &["checkout", "-qB", TARGET]);
+    write_file(fixture.path(), FILE, &ORIGINAL.replace("first", "target"));
+    git(fixture.path(), &["commit", "-qam", "target first line"]);
+    git(fixture.path(), &["checkout", "-q", MAIN]);
+    write_file(fixture.path(), FILE, &ORIGINAL.replace("first", "staged"));
+    git(fixture.path(), &["add", FILE]);
+    write_file(fixture.path(), FILE, &ORIGINAL.replace("last", "local"));
+    let error = fixture.switch(TARGET, SwitchChangesChoice::Carry, false).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::FilesInTheWay { carry_available: false, .. },
+            ..
+        }
+    ));
+    assert_eq!(git(fixture.path(), &["branch", "--show-current"]), MAIN);
+    assert_eq!(fixture.stashes().len(), 0);
+}
+
+#[test]
 fn linked_worktree_does_not_take_the_main_worktrees_return_stash() {
     let fixture = Fixture::new();
     fixture.partial();

@@ -2,7 +2,7 @@ use super::{checkout, sanitize};
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
 
 const STASHED_PREFIX: &str = "Local changes are stashed as ";
-const RETURN_APPLIED: &str = "Local changes came along; applied and removed stash ";
+const RETURN_APPLIED: &str = "Local changes are on this branch; removed stash ";
 const RETURN_APPLIED_ENTRY_KEPT: &str =
     "Local changes are already applied; entry could not be removed: stash ";
 const RETURN_KEPT_PREFIX: &str = "Local changes stayed in stash ";

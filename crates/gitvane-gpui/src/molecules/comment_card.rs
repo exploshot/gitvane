@@ -1,12 +1,14 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ElementId, SharedString, div, px};
+use gpui::{AnyElement, Div, ElementId, SharedString, div, px, rgb};
 
-use crate::atoms::{ClickHandler, TooltipExt, avatar, meta_text, text_action};
+use crate::atoms::{
+    ClickHandler, SurfaceVariant, TooltipExt, avatar, meta_text, surface, text_action,
+};
 use crate::copy;
 use crate::model::initials;
 use crate::model::times::{MILLIS_PER_SECOND, absolute_label, relative_short};
 use crate::theme;
-use gpui_base::{h_flex, v_flex};
+use gpui_base::h_flex;
 
 pub enum CommentTime {
     Label(SharedString),
@@ -46,31 +48,36 @@ pub fn comment_card(card: CommentCard) -> Div {
         None => (false, false, None),
     };
     let palette = theme::palette();
-    v_flex()
-        .gap_1()
-        .pb(px(theme::SPACE_12_PX))
-        .border_b_1()
-        .border_color(palette.row_divider.rgba())
+    surface(SurfaceVariant::Standard)
+        .rounded(px(theme::RADIUS_LG_PX))
+        .overflow_hidden()
         .child(
             h_flex()
                 .items_center()
                 .gap(px(theme::INLINE_GROUP_GAP_PX))
+                .px(px(theme::SPACE_14_PX))
+                .py(px(theme::SPACE_8_PX))
+                .bg(rgb(palette.surface_raised))
+                .border_b_1()
+                .border_color(palette.row_divider.rgba())
                 .child(avatar(initials(&author), theme::AVATAR_GRAPH_PX))
-                .child(div().truncate().child(author))
+                .child(div().min_w_0().flex_1().truncate().child(author))
                 .children(time_label),
         )
         .child(
             div()
+                .px(px(theme::SPACE_14_PX))
+                .py(px(theme::SPACE_12_PX))
                 .when(long && folded, |el| {
                     el.max_h(px(theme::COMMENT_CARD_FOLD_HEIGHT_PX)).overflow_hidden()
                 })
                 .child(body),
         )
         .children(long.then(|| {
-            text_action(
+            div().px(px(theme::SPACE_14_PX)).pb(px(theme::SPACE_8_PX)).child(text_action(
                 (id, "fold"),
                 if folded { copy::ISSUE_COMMENT_SHOW_WHOLE } else { copy::ISSUE_COMMENT_SHOW_LESS },
                 on_toggle,
-            )
+            ))
         }))
 }

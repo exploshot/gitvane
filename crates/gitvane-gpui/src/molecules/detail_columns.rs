@@ -1,11 +1,22 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, div, px};
 
-use crate::molecules::IssueDetailSections;
 use crate::theme;
 use gpui_base::h_flex;
 
-pub fn detail_columns(sections: IssueDetailSections, stacked: bool) -> Div {
+pub struct DetailColumns {
+    pub read: Div,
+    pub side: Div,
+}
+
+impl DetailColumns {
+    pub fn stacked(self) -> Div {
+        layout::column(layout::NORMAL).child(self.side).child(self.read)
+    }
+}
+
+pub fn detail_columns(sections: DetailColumns, stacked: bool) -> Div {
     if stacked {
         return sections.stacked();
     }

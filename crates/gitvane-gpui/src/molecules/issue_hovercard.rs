@@ -19,8 +19,8 @@ use crate::model::{
     is_subtask_of_relation, triage::story_points,
 };
 use crate::molecules::{
-    CommentCard, CommentFold, CommentTime, comment_card, hovercard_frame, hovercard_header,
-    menu_row,
+    CommentCard, CommentFold, CommentTime, DetailColumns, comment_card, hovercard_frame,
+    hovercard_header, menu_row,
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
@@ -377,17 +377,6 @@ fn comments_section(
     Some(block)
 }
 
-pub struct IssueDetailSections {
-    pub read: Div,
-    pub side: Div,
-}
-
-impl IssueDetailSections {
-    pub fn stacked(self) -> Div {
-        layout::column(layout::NORMAL).child(self.side).child(self.read)
-    }
-}
-
 pub fn compact_issue_summary(issue: &TrackerIssuePreview) -> Div {
     let people =
         issue.assignees.iter().map(crate::model::assignee_label).collect::<Vec<_>>().join(", ");
@@ -430,7 +419,7 @@ pub fn issue_detail_content(
     mut markdown: impl FnMut(SharedString, SharedString) -> AnyElement,
     mut section: impl FnMut(&'static str, Div) -> Div,
     on_action: &ActionHandler<IssuesAction>,
-) -> IssueDetailSections {
+) -> DetailColumns {
     let IssueDetailProps {
         issue,
         now,
@@ -537,5 +526,5 @@ pub fn issue_detail_content(
             })
         })
         .child(section(copy::JIRA_DEVELOPMENT, development));
-    IssueDetailSections { read, side }
+    DetailColumns { read, side }
 }

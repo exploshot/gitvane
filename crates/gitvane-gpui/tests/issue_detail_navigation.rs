@@ -168,6 +168,20 @@ fn a_no_break_space_before_a_key_does_not_panic_and_still_links() {
 }
 
 #[test]
+fn linkify_cache_key_includes_the_reference_binding() {
+    let model = loaded();
+    let text = "see PROJ-9";
+    let bound_prefixes = vec!["PROJ".to_owned()];
+    let bound = ReferenceBinding { prefixes: &bound_prefixes, provider_path: None };
+    let linked = model.linkify("shared-id", text, bound);
+    assert_eq!(linked, format!("see [PROJ-9]({GITVANE_ISSUE_LINK_SCHEME}PROJ-9)"));
+    let other_prefixes = vec!["OTHER".to_owned()];
+    let unbound = ReferenceBinding { prefixes: &other_prefixes, provider_path: None };
+    let plain = model.linkify("shared-id", text, unbound);
+    assert_eq!(plain, text);
+}
+
+#[test]
 fn restoring_filters_undoes_a_relaxed_search_and_source() {
     let mut model = loaded();
     model.set_draft("needle".to_owned());

@@ -525,7 +525,7 @@ pub struct IssuesModel {
     toggles: IssueDetailToggles,
     trail: Vec<(IssueTarget, Point<Pixels>)>,
     pending_scroll_restore: Option<Point<Pixels>>,
-    linkify_cache: RefCell<BTreeMap<String, (String, SharedString)>>,
+    linkify_cache: RefCell<BTreeMap<String, (String, Vec<String>, Option<String>, SharedString)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1607,13 +1607,24 @@ impl IssuesModel {
         text: &str,
         binding: gitvane_core::issue_references::ReferenceBinding,
     ) -> SharedString {
-        if let Some((cached_text, cached_result)) = self.linkify_cache.borrow().get(id)
+        if let Some((cached_text, cached_prefixes, cached_provider_path, cached_result)) =
+            self.linkify_cache.borrow().get(id)
             && cached_text == text
+            && cached_prefixes.as_slice() == binding.prefixes
+            && cached_provider_path.as_deref() == binding.provider_path
         {
             return cached_result.clone();
         }
         let result = SharedString::from(super::linkify_issue_references(text, binding));
-        self.linkify_cache.borrow_mut().insert(id.to_owned(), (text.to_owned(), result.clone()));
+        self.linkify_cache.borrow_mut().insert(
+            id.to_owned(),
+            (
+                text.to_owned(),
+                binding.prefixes.to_vec(),
+                binding.provider_path.map(str::to_owned),
+                result.clone(),
+            ),
+        );
         result
     }
 

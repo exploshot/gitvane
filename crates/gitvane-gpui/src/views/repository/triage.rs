@@ -4,8 +4,8 @@ mod outbox;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{IconName, ScrollRegion, icon, press};
 use crate::atoms::{
-    muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top, secondary_button,
-    section_title, virtual_list,
+    caps_title, muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top,
+    secondary_button, virtual_list,
 };
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
@@ -18,7 +18,9 @@ use crate::model::{
     times::{epoch_seconds, relative_short},
     triage::{Inbox, reviewed},
 };
-use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row, section_frame,
+};
 use crate::views::open_external;
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
@@ -979,7 +981,7 @@ impl RepositoryView {
             .gap_1()
             .items_center()
             .child(icon(glyph, theme::palette().text_muted))
-            .child(section_title(label))
+            .child(caps_title(label))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.triage.collapsed.remove(label) {
                     this.triage.collapsed.insert(label);
@@ -991,15 +993,14 @@ impl RepositoryView {
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().border))
-            .child(title)
-            .when(!closed, |el| el.child(content))
+            .child(section_frame(title, None, (!closed).then(|| content.into_any_element())))
     }
 
     pub(super) fn triage_detail(
         &self,
         issue: &TrackerIssuePreview,
         cx: &mut Context<Self>,
-    ) -> crate::molecules::IssueDetailSections {
+    ) -> crate::molecules::DetailColumns {
         let images = self
             .issues
             .provider_repository()

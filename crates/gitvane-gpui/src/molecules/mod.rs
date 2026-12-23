@@ -98,6 +98,7 @@ mod review_mark_toggle;
 mod row_columns;
 mod secret_field;
 mod section_caption;
+mod section_frame;
 mod section_header;
 mod selectable_tab;
 mod settings_group;
@@ -160,7 +161,7 @@ pub use dependency_row::{
 };
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
-pub use detail_columns::detail_columns;
+pub use detail_columns::{DetailColumns, detail_columns};
 pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
 pub use diagram_source_block::diagram_source_block;
 pub use directory_row::directory_row;
@@ -196,9 +197,8 @@ pub use insight_charts::{
 pub use inspection_row::inspection_row;
 pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row, labelled_row};
 pub use issue_hovercard::{
-    IssueDetailProps, IssueDetailSections, LinkedIssueOpen, SourcePick, SourcePicker,
-    card_sections, compact_issue_summary, issue_detail_content, issue_hovercard,
-    issue_hovercard_loading,
+    IssueDetailProps, LinkedIssueOpen, SourcePick, SourcePicker, card_sections,
+    compact_issue_summary, issue_detail_content, issue_hovercard, issue_hovercard_loading,
 };
 pub use issue_row::{
     IssueMenu, IssueRowStyle, StatusOptions, issue_cells, issue_headings, issue_icon, issue_row,
@@ -265,6 +265,7 @@ pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
 pub use secret_field::{SecretField, secret_field};
 pub use section_caption::section_caption;
+pub use section_frame::section_frame;
 pub use section_header::{
     SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,
 };

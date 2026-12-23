@@ -140,7 +140,11 @@ pub fn flow_versions_title(count: usize) -> String {
 }
 
 pub fn flow_version_summary(version: u32, nodes: usize, connections: usize) -> String {
-    format!("v{version} · {nodes} steps · {connections} connections")
+    format!(
+        "v{version} · {} · {}",
+        super::plural(nodes, "step", "steps"),
+        super::plural(connections, "connection", "connections")
+    )
 }
 
 pub fn flow_version_saved(version: u32) -> String {
@@ -182,7 +186,11 @@ pub fn flow_outcome_label(outcome: &str) -> String {
 }
 
 pub fn flow_headline(steps: usize, max_parallel: u32) -> String {
-    format!("{steps} steps · up to {max_parallel} parallel agents")
+    format!(
+        "{} · up to {}",
+        super::plural(steps, "step", "steps"),
+        super::plural(max_parallel, "parallel agent", "parallel agents")
+    )
 }
 
 pub fn flow_unsaved_blocks(name: &str) -> String {

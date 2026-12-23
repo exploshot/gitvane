@@ -94,15 +94,11 @@ pub fn composer_suggestion_line(prefix: &str) -> String {
 }
 
 pub fn composer_commit_label(count: usize) -> String {
-    if count == 1 {
-        format!("{COMPOSER_COMMIT_LEAD}{count} file")
-    } else {
-        format!("{COMPOSER_COMMIT_LEAD}{count} files")
-    }
+    format!("{COMPOSER_COMMIT_LEAD}{}", super::plural(count, "file", "files"))
 }
 
 pub fn discard_lines_selected(count: usize) -> String {
-    if count == 1 { format!("{count} line selected") } else { format!("{count} lines selected") }
+    super::plural(count, "line selected", "lines selected")
 }
 
 pub fn filter_count(matched: usize, total: usize) -> String {

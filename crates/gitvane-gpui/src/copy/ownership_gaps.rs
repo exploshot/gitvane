@@ -8,14 +8,10 @@ pub fn ownership_limited(reason: &str) -> String {
     format!("CODEOWNERS coverage is unavailable: {reason}.")
 }
 
-fn counted(count: u32, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
 pub fn ownership_directory_detail(files: u32) -> String {
-    counted(files, "uncovered hotspot file", "uncovered hotspot files")
+    super::plural(files, "uncovered hotspot file", "uncovered hotspot files")
 }
 
 pub fn ownership_file_detail(commits: u32) -> String {
-    counted(commits, "commit", "commits")
+    super::plural(commits, "commit", "commits")
 }

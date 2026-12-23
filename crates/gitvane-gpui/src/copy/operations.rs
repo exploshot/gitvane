@@ -159,7 +159,7 @@ pub fn session_label(source: &str, target: &str, operation: &str) -> String {
 }
 
 pub fn conflict_truncated(omitted: usize) -> String {
-    format!("{omitted} more lines not shown")
+    super::plural(omitted, "more line not shown", "more lines not shown")
 }
 
 pub fn marked(mark: &str, label: &str) -> String {
@@ -189,16 +189,12 @@ pub fn conflict_progress(resolved: usize, total: usize) -> String {
     format!("{resolved} of {total} resolved")
 }
 
-pub const REBASE_STEP_SINGULAR: &str = "step";
-pub const REBASE_STEP_PLURAL: &str = "steps";
-
 pub fn rebase_summary(steps: usize, onto: &str) -> String {
-    let noun = if steps == 1 { REBASE_STEP_SINGULAR } else { REBASE_STEP_PLURAL };
-    format!("{steps} {noun} onto {onto}")
+    format!("{} onto {onto}", super::plural(steps, "step", "steps"))
 }
 
 pub fn integration_commits(source: u32, target: u32) -> String {
-    format!("{source} commits from source, {target} on target")
+    format!("{} from source, {target} on target", super::plural(source, "commit", "commits"))
 }
 
 pub fn dirty_paths(label: &str, paths: &[String], omitted: usize) -> String {

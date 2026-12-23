@@ -29,10 +29,7 @@ pub const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the bas
 pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
 pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
 pub fn review_pending_count(count: usize) -> String {
-    match count {
-        1 => "1 pending comment".to_owned(),
-        _ => format!("{count} pending comments"),
-    }
+    super::plural(count, "pending comment", "pending comments")
 }
 pub fn review_pending_location<T: std::fmt::Display + PartialOrd>(
     path: &str,

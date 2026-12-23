@@ -41,7 +41,7 @@ pub fn thread_state_title(state: ReviewThreadState) -> &'static str {
     }
 }
 pub fn diff_thread_replies(count: usize) -> String {
-    if count == 1 { "1 reply".to_owned() } else { format!("{count} replies") }
+    super::plural(count, "reply", "replies")
 }
 pub const DIFF_THREAD_FILE_LEVEL: &str = "File comment";
 pub const REVIEW_CHECK_FAILED: &str = "Failed";
@@ -192,10 +192,10 @@ pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
     }
 }
 pub fn review_check_log_lines(count: &str) -> String {
-    format!("{count} lines")
+    super::plural(count, "line", "lines")
 }
 pub fn review_check_log_lines_shown_all(count: &str) -> String {
-    format!("{count} lines \u{b7} showing all")
+    format!("{} \u{b7} showing all", review_check_log_lines(count))
 }
 pub fn review_check_log_fetched(label: &str) -> String {
     format!("Log fetched {label}")

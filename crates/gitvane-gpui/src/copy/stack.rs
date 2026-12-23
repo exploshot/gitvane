@@ -308,10 +308,7 @@ pub fn stack_restore_show_branches(count: usize) -> String {
 }
 
 pub fn stack_recovery_count(count: usize) -> String {
-    match count {
-        1 => "1 stack operation needs recovery.".to_owned(),
-        _ => format!("{count} stack operations need recovery."),
-    }
+    super::plural(count, "stack operation needs recovery.", "stack operations need recovery.")
 }
 
 pub fn stack_folded(count: usize) -> String {
@@ -323,10 +320,7 @@ pub fn stack_reparented(child: &str, base: &str) -> String {
 }
 
 pub fn stack_branch_count(count: usize) -> String {
-    match count {
-        1 => STACK_BRANCH_SINGULAR.to_owned(),
-        _ => format!("{count} branches"),
-    }
+    super::plural(count, "branch", "branches")
 }
 
 pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> String {
@@ -334,20 +328,14 @@ pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> Strin
 }
 
 pub fn stack_restack_layers(count: usize) -> String {
-    match count {
-        1 => "Restack 1 layer".to_owned(),
-        _ => format!("Restack {count} layers"),
-    }
+    format!("Restack {}", super::plural(count, "layer", "layers"))
 }
 
 pub fn stack_restack_alert(count: usize) -> String {
-    match count {
-        1 => "Needs restack. 1 layer is behind its parent. A restore point is saved first."
-            .to_owned(),
-        _ => format!(
-            "Needs restack. {count} layers are behind their parent. A restore point is saved first."
-        ),
-    }
+    format!(
+        "Needs restack. {} A restore point is saved first.",
+        super::plural(count, "layer is behind its parent.", "layers are behind their parent.")
+    )
 }
 
 pub fn stack_ci_count(passed: i64, failed: i64, cancelled: Option<i64>, pending: i64) -> String {
@@ -366,10 +354,7 @@ pub fn stack_more_pull_requests(count: usize) -> String {
 }
 
 pub fn stack_layers_on(count: usize, trunk: &str) -> String {
-    match count {
-        1 => format!("1 layer on {trunk}"),
-        _ => format!("{count} layers on {trunk}"),
-    }
+    format!("{} on {trunk}", super::plural(count, "layer", "layers"))
 }
 
 pub fn stack_overview_count(count: usize, label: &str) -> String {
@@ -409,7 +394,7 @@ pub fn stack_operation_chip(kind: &str, state: &str) -> String {
 }
 
 pub fn stack_diffstat(files: u32, additions: u64, deletions: u64) -> String {
-    format!("{files} files +{additions} -{deletions}")
+    format!("{} +{additions} -{deletions}", super::plural(files, "file", "files"))
 }
 
 pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
@@ -476,7 +461,7 @@ pub fn stack_membership_detail(keep: &str, existing: &str, imported: &str) -> St
 }
 
 pub fn stack_remote_detail(count: usize) -> String {
-    format!("Remote only: {count} open pull requests")
+    format!("Remote only: {}", super::plural(count, "open pull request", "open pull requests"))
 }
 
 pub fn stack_candidate_overlap(names: &str) -> String {
@@ -485,7 +470,6 @@ pub fn stack_candidate_overlap(names: &str) -> String {
 
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";
 
-pub const STACK_BRANCH_SINGULAR: &str = "1 branch";
 pub const STACK_MODE_NATIVE: &str = "Layers";
 pub const STACK_MODE_TREE: &str = "Tree";
 pub const STACK_MODE_OVERVIEW: &str = "Overview";
@@ -528,10 +512,7 @@ pub fn stack_import_subject(label: &str, imported: usize, moved: &[&str]) -> Str
 }
 
 fn stack_count(count: usize) -> String {
-    match count {
-        1 => "1 stack".to_owned(),
-        _ => format!("{count} stacks"),
-    }
+    super::plural(count, "stack", "stacks")
 }
 
 pub fn stack_import_issue(
@@ -772,10 +753,7 @@ pub const STACK_SUBMISSION_COLUMNS: &[&str] = &[
 ];
 
 pub fn stack_preview_moving(count: usize) -> String {
-    match count {
-        1 => "1 ref move".to_owned(),
-        _ => format!("{count} ref moves"),
-    }
+    super::plural(count, "ref move", "ref moves")
 }
 
 pub fn stack_preview_verdict(label: &str, count: usize) -> String {
@@ -807,7 +785,7 @@ pub fn stack_agent_resolution(path: &str, choice: &str) -> String {
 }
 
 pub fn stack_agent_merged(path: &str, bytes: usize) -> String {
-    format!("{path}: merged content, {bytes} bytes")
+    format!("{path}: merged content, {}", super::plural(bytes, "byte", "bytes"))
 }
 
 pub fn stack_pause_diverged_detail(paths: &str) -> String {

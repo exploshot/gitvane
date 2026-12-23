@@ -93,13 +93,15 @@ pub fn history_purge_confirm_hint(name: &str) -> String {
 
 pub fn history_purge_size_estimate(bytes: u64) -> String {
     format!(
-        "Listed unique blobs could recover up to {bytes} bytes before compression and retained references."
+        "Listed unique blobs could recover up to {} before compression and retained references.",
+        super::plural(bytes, "byte", "bytes")
     )
 }
 
 pub fn history_purge_size_row(bytes: u64, location: &str, first: &str, last: &str) -> String {
     format!(
-        "{bytes} bytes \u{b7} {location} \u{b7} {HISTORY_PURGE_SIZE_FIRST} {first} \u{b7} {HISTORY_PURGE_SIZE_LAST} {last}"
+        "{} \u{b7} {location} \u{b7} {HISTORY_PURGE_SIZE_FIRST} {first} \u{b7} {HISTORY_PURGE_SIZE_LAST} {last}",
+        super::plural(bytes, "byte", "bytes")
     )
 }
 
@@ -112,7 +114,7 @@ pub fn history_purge_remote(remote: &str, branch: &str, oid: &str) -> String {
 }
 
 pub fn history_purge_previous_row(id: &str, refs: usize, timestamp: i64) -> String {
-    format!("{id} \u{b7} {refs} refs \u{b7} {timestamp}")
+    format!("{id} \u{b7} {} \u{b7} {timestamp}", super::plural(refs, "ref", "refs"))
 }
 
 pub fn history_purge_paths_remainder(remaining: usize) -> String {

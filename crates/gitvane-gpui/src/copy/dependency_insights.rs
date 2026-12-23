@@ -120,7 +120,10 @@ pub fn dependency_identity(name: &str, manifest_path: &str, source: &str) -> Str
 }
 
 pub fn dependency_corpus_records(records: u64, bytes: u64, budget: u64) -> String {
-    format!("{records} records{DEPENDENCY_SEPARATOR}{bytes} of {budget} bytes")
+    format!(
+        "{}{DEPENDENCY_SEPARATOR}{bytes} of {budget} bytes",
+        plural(records, "record", "records")
+    )
 }
 
 pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> String {
@@ -167,7 +170,7 @@ pub fn dependency_advisories_heading(count: usize) -> String {
 }
 
 pub fn dependency_used_by(count: usize) -> String {
-    format!("Used by {count} package(s) in this workspace")
+    format!("Used by {} in this workspace", plural(count, "package", "packages"))
 }
 pub const DEPENDENCY_CHANGELOG_TITLE: &str = "Changelog";
 pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available for this package";

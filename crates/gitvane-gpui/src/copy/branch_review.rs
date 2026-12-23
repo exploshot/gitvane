@@ -26,7 +26,7 @@ pub const BRANCH_REVIEW_FAILED: &str = "Could not load the branch review";
 pub const JOB_BRANCH_REVIEW: &str = "Loading branch review";
 
 pub fn branch_review_count_line(count: usize, what: &str) -> String {
-    format!("{count} thread(s) {what}")
+    format!("{} {what}", super::plural(count, "thread", "threads"))
 }
 
 pub fn branch_review_head_line(branch: &str, head: &str) -> String {

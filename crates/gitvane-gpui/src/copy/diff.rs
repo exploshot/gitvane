@@ -87,7 +87,6 @@ pub const DIFF_MARKER_CONTEXT: &str = " ";
 
 pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
 pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
-pub const DIFF_CONTEXT_UNCHANGED: &str = "unchanged lines";
 pub const DIFF_CONTEXT_ALL_SHOWN: &str = "All context shown";
 pub const DIFF_CONTEXT_LESS: &str = "Show less context";
 pub const HUNK_COLLAPSE: &str = "Collapse change";
@@ -103,7 +102,7 @@ pub const JOB_LOADING_HIGHLIGHTING: &str = "Loading highlighting";
 pub const HIGHLIGHT_SOURCE_FAILED: &str = "Highlighting could not read a file";
 
 pub fn diff_context_count(count: u32) -> String {
-    format!("{count} {DIFF_CONTEXT_UNCHANGED}")
+    super::plural(count, "unchanged line", "unchanged lines")
 }
 pub const IMAGE_MISSING: &str = "\u{2014}";
 

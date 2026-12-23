@@ -43,17 +43,11 @@ pub fn commit_row_name(short: &str, summary: &str, author: &str) -> String {
 }
 
 pub fn changed_files(count: usize) -> String {
-    match count {
-        1 => "1 changed file".to_owned(),
-        _ => format!("{count} changed files"),
-    }
+    super::plural(count, "changed file", "changed files")
 }
 
 pub fn conflict_files(count: usize) -> String {
-    match count {
-        1 => "1 conflict".to_owned(),
-        _ => format!("{count} conflicts"),
-    }
+    super::plural(count, "conflict", "conflicts")
 }
 
 pub fn ahead(count: u32) -> String {

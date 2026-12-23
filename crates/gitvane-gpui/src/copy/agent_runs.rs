@@ -3,9 +3,11 @@ pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 
 pub fn agent_runs_ledger(total: usize, running: usize, attention: usize, queued: usize) -> String {
+    let total = super::plural(total, "run", "runs");
+    let attention = super::plural(attention, "needs you", "need you");
     let separator = AGENT_RUNS_SEPARATOR;
     format!(
-        "{total} runs{separator}{running} running{separator}{attention} need you{separator}\
+        "{total}{separator}{running} running{separator}{attention}{separator}\
          {queued} queued"
     )
 }
@@ -19,7 +21,7 @@ pub fn agent_runs_progress_steps(completed: u32, total: u32) -> String {
 }
 
 pub fn agent_runs_tokens(tokens: u64) -> String {
-    format!("{tokens} tokens")
+    super::plural(tokens, "token", "tokens")
 }
 
 pub fn agent_runs_cost_usd(micros: u64) -> String {

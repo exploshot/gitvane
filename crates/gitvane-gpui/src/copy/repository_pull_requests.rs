@@ -207,7 +207,7 @@ pub fn repo_pr_stack_row(designation: &str) -> String {
 }
 
 pub fn repo_pr_comments(count: i64) -> String {
-    if count == 1 { "1 comment".to_owned() } else { format!("{count} comments") }
+    super::plural(count, "comment", "comments")
 }
 
 pub fn repo_pr_branches(head: Option<&str>, base: &str) -> String {

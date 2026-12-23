@@ -57,8 +57,7 @@ pub fn relative_plural(amount: i64, unit: &str) -> String {
 pub const DETAIL_FILES_EYEBROW: &str = "CHANGED FILES";
 
 pub fn detail_files(count: usize) -> String {
-    let noun = if count == 1 { "file" } else { "files" };
-    format!("{count} {noun} changed")
+    super::plural(count, "file changed", "files changed")
 }
 pub const DETAIL_HISTORY: &str = "History";
 pub const DETAIL_BLAME: &str = "Blame";

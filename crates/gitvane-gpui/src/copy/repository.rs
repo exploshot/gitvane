@@ -49,17 +49,11 @@ pub fn host_daemon(version: &str) -> String {
 }
 
 pub fn host_repositories(count: usize) -> String {
-    match count {
-        1 => "1 repository open".to_owned(),
-        _ => format!("{count} repositories open"),
-    }
+    super::plural(count, "repository open", "repositories open")
 }
 
 pub fn host_specs(cpu_count: u32, memory_bytes: u64, kernel: &str) -> String {
-    let cores = match cpu_count {
-        1 => "1 core".to_owned(),
-        _ => format!("{cpu_count} cores"),
-    };
+    let cores = plural(cpu_count, "core", "cores");
     let memory = memory_bytes as f64 / BYTES_PER_GIBIBYTE;
     format!("{cores}{DETAIL_SEPARATOR}{memory:.1} GiB{DETAIL_SEPARATOR}{kernel}")
 }
@@ -140,8 +134,7 @@ pub const FIND_CLOSE: &str = "Clear find";
 pub fn find_counter(position: Option<usize>, total: usize) -> String {
     match position {
         Some(at) => format!("{} of {total}", at + 1),
-        None if total == 1 => "1 result".to_owned(),
-        None => format!("{total} results"),
+        None => plural(total, "result", "results"),
     }
 }
 pub const HISTORY_EMPTY: &str = "No commits yet";
@@ -254,10 +247,7 @@ pub const REPOSITORY_SETTINGS: &str = "Settings";
 pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 pub fn commit_count(count: u32) -> String {
-    match count {
-        1 => "1 commit".to_owned(),
-        _ => format!("{count} commits"),
-    }
+    super::plural(count, "commit", "commits")
 }
 
 #[derive(Debug, Clone, Copy)]

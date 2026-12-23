@@ -61,8 +61,7 @@ pub fn remote_ref(remote: &str, branch: &str) -> String {
 }
 
 pub fn remotes_count_label(count: usize) -> String {
-    let noun = if count == 1 { "remote" } else { "remotes" };
-    format!("{count} {noun}")
+    super::plural(count, "remote", "remotes")
 }
 
 pub fn pull_upstream(upstream: &str) -> String {
@@ -100,7 +99,7 @@ pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> St
 }
 
 pub fn fetch_done(remote: &str, updates: usize) -> String {
-    format!("Fetched {remote}: {updates} reference updates")
+    format!("Fetched {remote}: {}", super::plural(updates, "reference update", "reference updates"))
 }
 
 pub fn push_done(branch: &str, remote: &str) -> String {

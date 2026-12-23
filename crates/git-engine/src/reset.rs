@@ -18,7 +18,7 @@ use crate::{
     commit_graph::commit_node,
     consequences::MAX_CONSEQUENCE_ENTRIES,
     diff::workdir_diff,
-    discard::{DiscardRequest, Files, capture_around, standing},
+    discard::{DiscardRequest, Files, capture_around, marked_changes, standing},
     git_environment::{
         GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
     },
@@ -322,6 +322,7 @@ fn reset_hard_affected_paths(
     );
     dirty.extend(staged.iter().cloned());
     dirty.extend(resized_paths(repo, &index)?);
+    dirty.extend(marked_changes(repo, &index)?);
     let mut workdir = dirty.clone();
     for path in &dirty {
         workdir.extend(standing(repo, path)?);
@@ -334,7 +335,7 @@ fn reset_hard_affected_paths(
             continue;
         };
         for overwritten in standing(repo, path)? {
-            if dirty.contains(&overwritten) || !is_tracked(head_tree, &overwritten)? {
+            if dirty.contains(&overwritten) || !is_tracked_file(head_tree, &overwritten)? {
                 workdir.extend([path.to_vec(), overwritten]);
             }
         }
@@ -364,15 +365,15 @@ fn resized_paths(repo: &Repository, index: &Index) -> Result<PathSet, Error> {
     Ok(resized)
 }
 
-fn is_tracked(tree: &Tree<'_>, path: &[u8]) -> Result<bool, Error> {
+fn is_tracked_file(tree: &Tree<'_>, path: &[u8]) -> Result<bool, Error> {
     match tree.get_path(Path::new(OsStr::from_bytes(path))) {
-        Ok(_) => Ok(true),
+        Ok(entry) => Ok(entry.kind() == Some(ObjectType::Blob)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
         Err(error) => Err(git_err(RESET, error)),
     }
 }
 
-fn diff_paths(diff: &Diff<'_>) -> PathSet {
+pub(crate) fn diff_paths(diff: &Diff<'_>) -> PathSet {
     diff.deltas()
         .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
         .flatten()

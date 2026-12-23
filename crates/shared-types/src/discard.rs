@@ -72,4 +72,6 @@ pub struct DiscardCaptureOutcome {
     pub not_saved: Option<DiscardNotSavedReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_warning: Option<String>,
+    #[serde(default)]
+    pub evicted: usize,
 }

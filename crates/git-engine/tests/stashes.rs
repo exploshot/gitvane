@@ -417,3 +417,64 @@ fn apply_stash_keeps_an_ignored_file_at_a_stashed_path() {
         WORKTREE_BODY
     );
 }
+
+#[test]
+fn save_stash_refuses_to_delete_files_in_a_folder_that_it_does_not_save() {
+    const KEPT: &str = "new/inner/notes.txt";
+    const IGNORED: &str = "new/inner/trace.log";
+    const REPLACED: &str = "README.md/notes.txt";
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let save = |include_untracked| {
+        let request = StashSaveRequest { include_untracked, ..save_request() };
+        git_engine::save_stash(&fixture.path_argument(), &request)
+    };
+    let refused_paths = |include_untracked| match save(include_untracked).unwrap_err() {
+        Error::StashMutationRefused {
+            reason: StashMutationRefusal::UnsavedFilesInUntrackedFolder { paths },
+            ..
+        } => paths,
+        error => panic!("{error:?}"),
+    };
+    write_file(root, ".gitignore", "*.log\n");
+    write_file(root, KEPT, UNTRACKED_BODY);
+    write_file(root, IGNORED, UNTRACKED_BODY);
+
+    assert_eq!(refused_paths(true), [IGNORED]);
+    assert!(root.join(IGNORED).exists());
+
+    std::fs::remove_file(root.join(IGNORED)).unwrap();
+    save(true).unwrap();
+    assert!(!root.join(KEPT).exists());
+
+    std::fs::remove_file(root.join(README_FILE)).unwrap();
+    write_file(root, REPLACED, UNTRACKED_BODY);
+    assert_eq!(refused_paths(false), [REPLACED]);
+    assert!(root.join(REPLACED).exists());
+}
+
+#[test]
+fn save_stash_refuses_a_marked_edit_and_accepts_an_absent_sparse_file() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let save = || git_engine::save_stash(&fixture.path_argument(), &save_request());
+    test_support::write_and_stage(&fixture.repository, UNTRACKED_FILE, UNTRACKED_BODY);
+    test_support::git(root, &["update-index", "--skip-worktree", README_FILE]);
+    fixture.overwrite_readme(WORKTREE_BODY);
+
+    let error = save().unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            Error::StashMutationRefused {
+                reason: StashMutationRefusal::MarkedFilesChanged { paths },
+                ..
+            } if *paths == [README_FILE]
+        ),
+        "{error:?}"
+    );
+    assert_eq!(fixture.read_readme(), WORKTREE_BODY);
+
+    std::fs::remove_file(root.join(README_FILE)).unwrap();
+    save().unwrap();
+}

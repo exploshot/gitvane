@@ -35,7 +35,7 @@ fn conflicted(outcome: &DiscardRestoreOutcome) -> Vec<String> {
     outcome.conflicted_paths.iter().map(|conflict| conflict.path.clone()).collect()
 }
 
-fn reset_hard(repo_path: &str, target: git2::Oid) -> String {
+fn try_reset_hard(repo_path: &str, target: git2::Oid) -> Result<Option<String>, Error> {
     git_engine::reset_branch(
         repo_path,
         &ResetRequest {
@@ -49,10 +49,11 @@ fn reset_hard(repo_path: &str, target: git2::Oid) -> String {
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
-    .unwrap()
-    .discard
-    .discard_id
-    .unwrap()
+    .map(|outcome| outcome.discard.discard_id)
+}
+
+fn reset_hard(repo_path: &str, target: git2::Oid) -> String {
+    try_reset_hard(repo_path, target).unwrap().unwrap()
 }
 
 fn craft_discard_entry(
@@ -1304,4 +1305,77 @@ fn reset_hard_saves_line_endings_that_git_sees_as_unchanged() {
     let id = reset_hard(repo_path, head);
     git_engine::restore_discard(repo_path, &id).unwrap();
     assert_eq!(std::fs::read_to_string(workdir.join(TEXT_FILE)).unwrap(), MIXED);
+}
+
+#[test]
+fn restore_paths_leaves_a_marked_file_alone_until_it_is_named() {
+    let fixture = BareRemoteFixture::new("discard-marked-file");
+    let repo = &fixture.local;
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    let parent = repo.head().unwrap().target();
+    test_support::write_and_stage(repo, STAGED_FILE, STAGED_CONTENT);
+    test_support::commit_all(repo, "second file", parent);
+    test_support::git(&workdir, &["update-index", "--skip-worktree", TRACKED_FILE]);
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    let repo_path = workdir.to_str().unwrap();
+    let read = |path: &str| std::fs::read_to_string(workdir.join(path)).unwrap();
+    let restore = |path: &str| {
+        git_engine::restore_paths(repo_path, &[path.to_string()], false, &[]).unwrap().discard_id
+    };
+
+    assert_eq!(restore("."), None);
+    assert_eq!(read(TRACKED_FILE), DIRTY_CONTENT);
+
+    write_file(&workdir, STAGED_FILE, DIRTY_CONTENT);
+    assert!(restore(".").is_some());
+    assert_eq!(read(STAGED_FILE), STAGED_CONTENT);
+    assert_eq!(read(TRACKED_FILE), DIRTY_CONTENT);
+
+    let id = restore(TRACKED_FILE).unwrap();
+    assert_eq!(read(TRACKED_FILE), INITIAL_CONTENT);
+    git_engine::restore_discard(repo_path, &id).unwrap();
+    assert_eq!(read(TRACKED_FILE), DIRTY_CONTENT);
+}
+
+#[test]
+fn reset_hard_refuses_to_replace_a_clean_submodule_with_a_file() {
+    let fixture = BareRemoteFixture::new("discard-submodule-replaced");
+    let repo = &fixture.local;
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    const MODULE: &str = "module";
+    let parent = repo.head().unwrap().target();
+    test_support::write_and_stage(repo, MODULE, STAGED_CONTENT);
+    let target = test_support::commit_all(repo, "a file", parent);
+    std::fs::remove_file(workdir.join(MODULE)).unwrap();
+    let module = Repository::init(workdir.join(MODULE)).unwrap();
+    test_support::write_and_stage(&module, TRACKED_FILE, INITIAL_CONTENT);
+    test_support::commit_all(&module, "first", None);
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(MODULE)).unwrap();
+    index.write().unwrap();
+    test_support::commit_all(repo, "a submodule", Some(target));
+
+    let error = try_reset_hard(workdir.to_str().unwrap(), target).unwrap_err();
+
+    assert_save_required_for(&error, MODULE);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(MODULE).join(TRACKED_FILE)).unwrap(),
+        INITIAL_CONTENT
+    );
+}
+
+#[test]
+fn reset_hard_saves_an_assume_unchanged_edit_of_the_same_size() {
+    let fixture = BareRemoteFixture::new("discard-assume-unchanged");
+    let repo = &fixture.local;
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    let edited = INITIAL_CONTENT.to_uppercase();
+    test_support::git(&workdir, &["update-index", "--assume-unchanged", TRACKED_FILE]);
+    write_file(&workdir, TRACKED_FILE, &edited);
+    let repo_path = workdir.to_str().unwrap();
+
+    let id = reset_hard(repo_path, repo.head().unwrap().target().unwrap());
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
+    git_engine::restore_discard(repo_path, &id).unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), edited);
 }

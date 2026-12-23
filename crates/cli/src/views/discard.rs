@@ -117,6 +117,12 @@ pub fn note(capture: &DiscardCaptureOutcome) -> String {
             DiscardNotSavedReason::Failed => FAILED_NOTE,
         });
     }
+    if capture.evicted > 0 {
+        text.push_str(&format!(
+            "{} older discard(s) were deleted for good to make room\n",
+            capture.evicted
+        ));
+    }
     if let Some(warning) = &capture.cleanup_warning {
         text.push_str(&format!("Old discards were not fully cleaned up: {}\n", sanitize(warning)));
     }

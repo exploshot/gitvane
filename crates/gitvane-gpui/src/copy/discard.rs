@@ -24,6 +24,11 @@ pub fn discard_lines_message(count: usize) -> String {
     format!("{} discarded", plural(count, "line", "lines"))
 }
 
+pub fn discard_evicted_detail(count: usize) -> String {
+    let entries = plural(count, "older entry was", "older entries were");
+    format!("{entries} deleted for good to make room.")
+}
+
 pub fn discard_not_saved_detail(reason: DiscardNotSavedReason) -> &'static str {
     match reason {
         DiscardNotSavedReason::TooManyPaths => {

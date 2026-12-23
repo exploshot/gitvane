@@ -932,7 +932,7 @@ fn is_worktree_change(
     }
 }
 
-fn is_hidden(entry: &IndexEntry) -> bool {
+pub(crate) fn is_hidden(entry: &IndexEntry) -> bool {
     entry.flags & IndexEntryFlag::VALID.bits() != 0
         || entry.flags_extended & IndexEntryExtendedFlag::SKIP_WORKTREE.bits() != 0
 }

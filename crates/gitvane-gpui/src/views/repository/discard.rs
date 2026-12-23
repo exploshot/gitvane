@@ -104,8 +104,16 @@ impl RepositoryView {
         match (&outcome.discard_id, outcome.not_saved) {
             (Some(id), _) => {
                 let action = self.restore_discard_action(id.clone(), path, cx);
+                let evicted =
+                    (outcome.evicted > 0).then(|| copy::discard_evicted_detail(outcome.evicted));
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(MessageSeverity::Info, summary, None, Some(action), cx)
+                    messages.push_severity(
+                        MessageSeverity::Info,
+                        summary,
+                        evicted,
+                        Some(action),
+                        cx,
+                    )
                 });
             }
             (None, Some(reason)) => {

@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git2::{
-    ErrorCode, FileMode, Index, IndexEntry, IndexTime, ObjectType, Oid, Reference, Repository,
-    Signature,
+    DiffOptions, ErrorCode, FileMode, Index, IndexEntry, IndexTime, ObjectType, Oid, Reference,
+    Repository, Signature, Tree, TreeWalkMode, TreeWalkResult,
 };
 use shared_errors::{DiscardRejection, Error};
 use shared_types::{
@@ -21,9 +21,12 @@ use shared_types::{
 use crate::atomic_write::{publish, publish_if_matches};
 use crate::checkout_filters::{command, recovery_path};
 use crate::commit::is_intent_to_add;
+use crate::external_filter::with_clean_filters;
 use crate::git_environment::{GitEnvironmentPolicy, capture_capped_output};
+use crate::merge_cleanup::is_hidden;
 use crate::path_identity::encode;
 use crate::repository::{git_err, open_repository};
+use crate::reset::diff_paths;
 use crate::sequence_state::repository_operation_in_progress;
 use crate::validation::is_absent;
 
@@ -36,6 +39,8 @@ const DISCARD_RETENTION_SECONDS: i64 = DISCARD_RETENTION_DAYS as i64 * 24 * 60 *
 const DISCARD_MESSAGE_VERSION: u32 = 1;
 
 const MARKER_DIRECTORY: &str = "gitvane/discards";
+const OBJECTS_DIRECTORY: &str = "objects";
+const OBJECT_FOLDER_LENGTH: usize = 2;
 const SYMLINKS_KEY: &str = "core.symlinks";
 const OPERATION: &str = "discard";
 const SIGNATURE_NAME: &str = "gitvane";
@@ -138,6 +143,37 @@ fn mark(repo: &Repository, id: &str) -> Result<(), Error> {
     fs::write(&marker, b"").map_err(|error| io_error(&marker, error))
 }
 
+fn sync(path: &Path) -> Result<(), Error> {
+    match File::open(path).and_then(|file| file.sync_all()) {
+        Err(error) if !is_absent(&error) => Err(io_error(path, error)),
+        _ => Ok(()),
+    }
+}
+
+fn sync_with_parents(repo: &Repository, path: &Path) -> Result<(), Error> {
+    path.ancestors().take_while(|path| path.starts_with(repo.commondir())).try_for_each(sync)
+}
+
+fn sync_objects(repo: &Repository, commit: Oid, tree: &Tree<'_>) -> Result<(), Error> {
+    let mut objects = BTreeSet::from([commit, tree.id()]);
+    tree.walk(TreeWalkMode::PreOrder, |_, entry| {
+        objects.insert(entry.id());
+        TreeWalkResult::Ok
+    })
+    .map_err(git_error)?;
+    let store = repo.commondir().join(OBJECTS_DIRECTORY);
+    let mut folders = BTreeSet::new();
+    for object in objects {
+        let name = object.to_string();
+        let (folder, file) = name.split_at(OBJECT_FOLDER_LENGTH);
+        let folder = store.join(folder);
+        sync(&folder.join(file))?;
+        folders.insert(folder);
+    }
+    folders.iter().try_for_each(|folder| sync(folder))?;
+    sync(&store)
+}
+
 fn remove_entry(
     repo: &Repository,
     reference: &Reference<'_>,
@@ -220,6 +256,28 @@ pub(crate) fn standing(repo: &Repository, path: &[u8]) -> Result<BTreeSet<Vec<u8
         }
     }
     Ok(files)
+}
+
+pub(crate) fn marked_changes(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let root = workdir(repo)?;
+    let mut compared = Index::new_ext(repo.object_format()).map_err(git_error)?;
+    let mut options = DiffOptions::new();
+    options.disable_pathspec_match(true).update_index(false);
+    for entry in index.iter().filter(|entry| is_hidden(entry) && entry.mode != GITLINK_MODE) {
+        let relative = Path::new(OsStr::from_bytes(&entry.path));
+        if occupant(root, relative)?.is_some_and(|(found, _)| found == relative) {
+            options.pathspec(entry.path.as_slice()).map_err(git_error)?;
+            compared.add(&index_entry(entry.path, entry.id, entry.mode)).map_err(git_error)?;
+        }
+    }
+    if compared.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    with_clean_filters(repo, GitEnvironmentPolicy::ScrubInherited, || {
+        repo.diff_index_to_workdir(Some(&compared), Some(&mut options))
+            .map(|diff| diff_paths(&diff))
+            .map_err(git_error)
+    })
 }
 
 pub(crate) struct DiscardRequest {
@@ -481,13 +539,17 @@ fn write_entry(
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let commit =
         repo.commit(None, &signature, &signature, &message, &tree, &[]).map_err(git_error)?;
+    sync_objects(repo, commit, &tree)?;
     let id = commit.to_string();
     mark(repo, &id)?;
-    match repo.reference(&discard_ref_name(&id), commit, false, "discard entry") {
-        Ok(_) => Ok(id),
-        Err(error) if error.code() == ErrorCode::Exists => Ok(id),
-        Err(error) => Err(git_error(error)),
+    let name = discard_ref_name(&id);
+    match repo.reference(&name, commit, false, "discard entry") {
+        Err(error) if error.code() != ErrorCode::Exists => return Err(git_error(error)),
+        _ => {}
     }
+    sync_with_parents(repo, &marker_path(repo, &id))?;
+    sync_with_parents(repo, &repo.commondir().join(name))?;
+    Ok(id)
 }
 
 fn causes_detail(unsaved: &BTreeMap<Vec<u8>, String>) -> String {
@@ -552,12 +614,16 @@ pub(crate) fn capture_around<T>(
         }
         (result, _) => result?,
     };
+    let mut evicted = 0;
     let cleanup_warning = discard_id
         .as_deref()
-        .and_then(|id| cleanup(repo, id, request.environment).err())
+        .and_then(|id| cleanup(repo, id, request.environment, &mut evicted).err())
         .map(|error| error.to_string());
     let unsaved_paths = encode_paths(unsaved.keys());
-    Ok((value, DiscardCaptureOutcome { discard_id, unsaved_paths, not_saved, cleanup_warning }))
+    Ok((
+        value,
+        DiscardCaptureOutcome { discard_id, unsaved_paths, not_saved, cleanup_warning, evicted },
+    ))
 }
 
 struct DiscardEntry {
@@ -686,7 +752,12 @@ pub(crate) fn delete_all_discards(
 }
 
 // NGG-4365: oldest evicted first; a blob shared by entries counts once.
-fn cleanup(repo: &Repository, kept: &str, environment: GitEnvironmentPolicy) -> Result<(), Error> {
+fn cleanup(
+    repo: &Repository,
+    kept: &str,
+    environment: GitEnvironmentPolicy,
+    evicted: &mut usize,
+) -> Result<(), Error> {
     let now = unix_now()?;
     let mut unreadable = Ok(());
     let mut entries = Vec::new();
@@ -708,7 +779,10 @@ fn cleanup(repo: &Repository, kept: &str, environment: GitEnvironmentPolicy) -> 
             continue;
         }
         match repo.find_reference(&discard_ref_name(&entry.id)) {
-            Ok(reference) => remove_entry(repo, &reference, environment)?,
+            Ok(reference) => {
+                remove_entry(repo, &reference, environment)?;
+                *evicted += usize::from(!expired);
+            }
             Err(error) if error.code() == ErrorCode::NotFound => {}
             Err(error) => return Err(git_error(error)),
         }

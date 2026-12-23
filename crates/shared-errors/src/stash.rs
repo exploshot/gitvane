@@ -17,6 +17,19 @@ pub enum StashMutationRefusal {
     LocalChangesWouldBeOverwritten { paths: Vec<String> },
     #[error("cannot stash: {path} is an intent-to-add entry; add or reset it first")]
     IntentToAddEntry { path: String },
+    #[error(
+        "cannot stash: {} changed but is marked assume-unchanged or skip-worktree, so the change \
+         would be lost; clear the mark with git update-index --no-assume-unchanged \
+         --no-skip-worktree, or undo the change",
+        render_conflict_paths(paths)
+    )]
+    MarkedFilesChanged { paths: Vec<String> },
+    #[error(
+        "cannot stash: {} is in an untracked folder that would be deleted, and the stash does not \
+         save it; move it out of that folder first",
+        render_conflict_paths(paths)
+    )]
+    UnsavedFilesInUntrackedFolder { paths: Vec<String> },
     #[error("commit identity is not configured")]
     MissingIdentity,
     // The stash at `index` was resolved by the caller against

@@ -519,8 +519,6 @@ impl MutationOperation {
         match self {
             Self::SaveWorkingFile { .. }
             | Self::ApplySuggestion { .. }
-            | Self::DiscardHunk { .. }
-            | Self::RestorePaths { .. }
             | Self::ApplyPatch { .. }
             | Self::RevertHunk { .. }
             | Self::ResolveConflicts { .. }

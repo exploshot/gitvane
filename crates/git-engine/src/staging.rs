@@ -23,8 +23,10 @@ use crate::{
         GitEnvironmentPolicy, capture_capped_output, select_repository_location,
         worktree_git_command,
     },
+    merge_cleanup::is_hidden,
     patch::{hunk_range, matching_hunks},
     repository::{git_err, open_repository},
+    reset::diff_paths,
     validation::{
         PATHSPEC_MAGIC_CLOSE, PATHSPEC_MAGIC_MARKER, PATHSPEC_MAGIC_OPEN, short_magic_word,
         split_pathspec_magic, validated_index_entry_path, validated_pathspec, validated_repo_path,
@@ -616,6 +618,7 @@ pub fn restore_paths(
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().update_index(false).disable_pathspec_match(true);
     let mut entries = BTreeSet::new();
+    let mut named_marked = BTreeSet::new();
     for path in paths {
         let spec = validated_pathspec(path)?;
         if !spec.is_empty() {
@@ -635,7 +638,19 @@ pub fn restore_paths(
                 detail: format!("{UNMERGED_PATH}: {path}"),
             });
         }
-        entries.extend(covered.into_iter().map(|entry| entry.path));
+        for entry in covered {
+            if !is_hidden(&entry) {
+                entries.insert(entry.path);
+            } else if entry.path == spec {
+                named_marked.insert(entry.path);
+            }
+        }
+    }
+    let differing = changed_against_index(&repo, &index)?;
+    entries.retain(|path| differing.contains(path));
+    entries.append(&mut named_marked);
+    if entries.is_empty() {
+        return Ok(DiscardCaptureOutcome::default());
     }
     for entry in &entries {
         checkout.path(entry.as_slice()).map_err(|err| staging_err("restore_paths", err))?;
@@ -644,11 +659,10 @@ pub fn restore_paths(
     for blocker in &blockers {
         checkout.path(*blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
-    let differing = changed_against_index(&repo, &index)?;
     require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?;
     let mut workdir_paths = BTreeSet::new();
     let mut after = Files::new();
-    for path in entries.intersection(&differing) {
+    for path in &entries {
         workdir_paths.extend(standing(&repo, path)?);
         workdir_paths.insert(path.clone());
         let entry = index.get_path(Path::new(OsStr::from_bytes(path)), 0);
@@ -680,16 +694,7 @@ fn changed_against_index(repo: &Repository, index: &Index) -> Result<BTreeSet<Ve
     let diff = repo
         .diff_index_to_workdir(Some(index), Some(&mut options))
         .map_err(|err| staging_err("restore_paths_diff", err))?;
-    let mut changed = BTreeSet::new();
-    for delta in diff.deltas() {
-        if let Some(path) = delta.old_file().path_bytes() {
-            changed.insert(path.to_vec());
-        }
-        if let Some(path) = delta.new_file().path_bytes() {
-            changed.insert(path.to_vec());
-        }
-    }
-    Ok(changed)
+    Ok(diff_paths(&diff))
 }
 
 fn files_at_parent_paths<'entries>(

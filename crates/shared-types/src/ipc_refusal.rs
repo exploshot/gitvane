@@ -565,6 +565,8 @@ ipc_refusal!(IpcStashRefusal, StashMutationRefusal {
     ConflictsOnApply { .. },
     LocalChangesWouldBeOverwritten { .. },
     IntentToAddEntry { .. },
+    MarkedFilesChanged { .. },
+    UnsavedFilesInUntrackedFolder { .. },
     MissingIdentity,
     EntryMoved { .. },
 });

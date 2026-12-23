@@ -1585,7 +1585,7 @@ impl RepositoryView {
             self.branch_review.close();
             cx.notify();
         } else if self.shown_stash.is_some() {
-            self.clear_selection();
+            self.leave_stash();
             cx.notify();
         } else if self.diff_pane.collapse() {
             self.drag = None;
@@ -1847,8 +1847,7 @@ impl RepositoryView {
         match data.stash_id_for_oid(&oid) {
             Some(id) => self.selected = Some(id),
             None => {
-                self.selected = None;
-                self.clear_selection();
+                self.leave_stash();
                 self.refuse_management(copy::REFUSAL_STASH_GONE, cx);
             }
         }
@@ -1864,8 +1863,7 @@ impl RepositoryView {
             _ => false,
         });
         if removes_shown {
-            self.selected = None;
-            self.clear_selection();
+            self.leave_stash();
         }
     }
 
@@ -1957,8 +1955,7 @@ impl RepositoryView {
             StashCommand::ConfirmDrop => self.step_stash_drop(StashDropStep::Confirm, &row, cx),
             StashCommand::CancelDrop => self.step_stash_drop(StashDropStep::Cancel, &row, cx),
             StashCommand::ShowBase => {
-                self.selected = None;
-                self.clear_selection();
+                self.leave_stash();
                 self.reveal_commit(&stash.parent_oid, cx);
                 cx.notify();
             }
@@ -2505,6 +2502,12 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn leave_stash(&mut self) {
+        self.selected = None;
+        self.confirming_stash = None;
+        self.clear_selection();
     }
 
     fn clear_selection(&mut self) {
@@ -5637,7 +5640,7 @@ impl RepositoryView {
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
         self.views_menu_open = false;
         if subview == RepositorySubview::History && self.shown_stash.is_some() {
-            self.clear_selection();
+            self.leave_stash();
             cx.notify();
         }
         if subview == self.subview {

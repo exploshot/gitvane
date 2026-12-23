@@ -120,11 +120,16 @@ async fn github_comment_on_issue_distinguishes_a_rights_error_from_an_uncertain_
 #[tokio::test]
 async fn gitlab_comment_on_issue_posts_to_the_issue_notes_path_not_merge_requests() {
     let scope = scope_for(ProviderKind::GitLab);
-    let transport = ScriptedTransport::new(vec![response(posted_comment())]);
+    let transport = ScriptedTransport::new(vec![response(json!({
+        "id": 900, "author": {"username": "alice"}, "body": "Nice work", "created_at": CREATED
+    }))]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let repository = identity_for(&scope);
     let outcome = adapter.comment_on_issue(&repository, HEAD_NUMBER, "Nice work").await.unwrap();
-    assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
+    let WriteOutcome::Confirmed(comment) = outcome else {
+        panic!("expected a confirmed comment, got {outcome:?}");
+    };
+    assert_eq!(comment.author.as_deref(), Some("alice"));
     transport.assert_exhausted(1);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests[0].url().path(), "/api/v4/projects/42/issues/7/notes");

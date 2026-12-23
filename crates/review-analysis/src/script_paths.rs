@@ -78,7 +78,7 @@ fn jsonc(source: &str) -> std::result::Result<ConfigJson, CodeIndexSkip> {
                 index += if block {
                     source[index..].find("*/").ok_or(MalformedSyntax)? + 2
                 } else {
-                    source[index..].find('\n').map_or(source.len() - index, |end| end)
+                    bytes[index..].iter().take_while(|byte| **byte != b'\n').count()
                 };
                 bytes[start..index].fill(b' ');
                 continue;
@@ -393,6 +393,9 @@ impl ScriptPaths {
                             if path.is_some() {
                                 break;
                             }
+                        }
+                        if path.is_none() && value.references.len() > MAX_CHAIN_CONFIGS {
+                            return Err(skipped());
                         }
                     }
                 }

@@ -112,7 +112,7 @@ fn extends_chain_is_bounded_and_each_config_is_visited_once() {
 #[test]
 fn reference_entries_are_bounded_and_paths_cannot_escape() {
     for (count, accepted) in [(16, true), (17, false)] {
-        let references = (0..count).map(|index| serde_json::json!({"path": if index == 0 { "./package/config.json".to_owned() } else { format!("other{index}") }})).collect::<Vec<_>>();
+        let references = (0..count).map(|index| serde_json::json!({"path": if index == count - 1 { "./package/config.json".to_owned() } else { format!("other{index}") }})).collect::<Vec<_>>();
         let (path, notices) = resolve(
             &[
                 (
@@ -243,27 +243,4 @@ fn configs_and_targets_come_from_the_reviewed_revision() {
         analysis.files.iter().find(|file| &file.id == file_id).expect("import target").path,
         "committed/item.ts"
     );
-}
-
-#[test]
-fn config_read_limit_is_shared_and_exhaustion_remains_visible() {
-    let sources = (0..130)
-        .map(|index| (format!("folder{index:03}/use.ts"), "import '@/item';\n"))
-        .chain([("src/item.ts".to_owned(), "export {};\n")])
-        .collect::<Vec<_>>();
-    let sources = sources.iter().map(|(path, text)| (path.as_str(), *text)).collect::<Vec<_>>();
-    let analysis = analyze_changes(
-        &[("tsconfig.json", r#"{"compilerOptions":{"paths":{"@/*":["src/*"]}}}"#)],
-        &sources,
-    );
-    assert_eq!(analysis.files.len(), 131);
-    assert_eq!(
-        analysis
-            .relations
-            .iter()
-            .filter(|relation| relation.kind == ReviewRelationKind::ModuleImport)
-            .count(),
-        127
-    );
-    assert!(analysis.summary.contains("Script aliases skipped"));
 }

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::{Error, Result};
 use shared_types::pull_request_issue_links::{MAX_PULL_REQUEST_ISSUE_LINKS, PullRequestIssueScope};
 
-use crate::engine::{PULL_REQUEST_ISSUE_LINKS, RecordKey, Snapshot, WriteSet};
+use crate::engine::{PULL_REQUEST_ISSUE_LINKS, RecordKey, Snapshot};
 use crate::{RecordId, SqlStore, find_pull_request_by_provider_repository_and_number};
 
 const LINK_LIMIT: &str = "pull request issue link limit reached";
@@ -30,9 +30,8 @@ impl SqlStore {
         issue_key: String,
         linked_wanted: bool,
     ) -> Result<Vec<String>> {
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let mut keys = linked(snapshot, &scope)?;
-            let mut writes = WriteSet::new();
             if keys.contains(&issue_key) != linked_wanted {
                 if linked_wanted {
                     if keys.len() >= MAX_PULL_REQUEST_ISSUE_LINKS {
@@ -45,7 +44,7 @@ impl SqlStore {
                 }
                 writes.put(&PULL_REQUEST_ISSUE_LINKS, &scope_key(&scope), &keys)?;
             }
-            Ok((writes, keys))
+            Ok(keys)
         })
     }
 
@@ -112,7 +111,6 @@ impl SqlStore {
         &self,
         scope: PullRequestIssueScope,
     ) -> Result<Vec<String>> {
-        let durable = self.durable_handle();
-        self.read(move || linked(&durable.snapshot()?, &scope)).await
+        self.read_snapshot(move |snapshot| linked(snapshot, &scope)).await
     }
 }

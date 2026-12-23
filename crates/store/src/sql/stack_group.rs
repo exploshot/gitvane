@@ -550,16 +550,15 @@ impl<'engine> StackGroup<'engine> {
                 NON_IMPORTED_PROVENANCE_REQUIRED
             }));
         }
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             if snapshot.get(&STACK_IDENTITIES, &RecordKey::new().text(&stack.id))?.is_some() {
-                return Ok((writes, false));
+                return Ok(false);
             }
-            stage_stack_upsert(snapshot, &mut writes, stack)?;
+            stage_stack_upsert(snapshot, writes, stack)?;
             if import.is_some() {
-                stage_import(&mut writes, &stack.id, import)?;
+                stage_import(writes, &stack.id, import)?;
             }
-            Ok((writes, true))
+            Ok(true)
         })
     }
 
@@ -567,15 +566,13 @@ impl<'engine> StackGroup<'engine> {
         if matches!(record.provenance, StackProvenanceRecord::Imported) {
             return Err(rejected(NON_IMPORTED_PROVENANCE_REQUIRED));
         }
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             let operations = operations_of(snapshot, &record.repository_identity)?;
             if has_incomplete(&operations, &record.id, None) {
                 return Err(block_write(&record.id));
             }
-            stage_stack_upsert(snapshot, &mut writes, record)?;
-            stage_import(&mut writes, &record.id, None)?;
-            Ok((writes, ()))
+            stage_stack_upsert(snapshot, writes, record)?;
+            stage_import(writes, &record.id, None)
         })
     }
 
@@ -592,7 +589,7 @@ impl<'engine> StackGroup<'engine> {
                 NON_IMPORTED_PROVENANCE_REQUIRED
             }));
         }
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let revision = counter_value(
                 snapshot,
                 &STACK_REVISIONS,
@@ -609,15 +606,13 @@ impl<'engine> StackGroup<'engine> {
             if has_incomplete(&operations, &record.id, None) {
                 return Err(block_write(&record.id));
             }
-            let mut writes = WriteSet::new();
-            stage_stack_upsert(snapshot, &mut writes, record)?;
-            stage_import(&mut writes, &record.id, import)?;
-            Ok((writes, ()))
+            stage_stack_upsert(snapshot, writes, record)?;
+            stage_import(writes, &record.id, import)
         })
     }
 
     pub fn delete_stack(&self, id: &str, repository_identity: &str) -> Result<bool> {
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let operations = operations_of(snapshot, repository_identity)?;
             if has_incomplete(&operations, id, None) {
                 return Err(Error::Stack {
@@ -626,10 +621,9 @@ impl<'engine> StackGroup<'engine> {
                     },
                 });
             }
-            let mut writes = WriteSet::new();
             let stored_key = scoped_key(repository_identity, id);
             let Some(existing) = snapshot.get(&STACK_RECORDS, &stored_key)? else {
-                return Ok((writes, false));
+                return Ok(false);
             };
             writes.delete_if(&STACK_RECORDS, &stored_key, existing.version)?;
             writes.delete(&STACK_IDENTITIES, &RecordKey::new().text(id))?;
@@ -644,19 +638,14 @@ impl<'engine> StackGroup<'engine> {
                     &scoped_key(repository_identity, &node.branch_name),
                 )?;
             }
+            bump_counter(snapshot, writes, &STACK_REVISIONS, &repository_key(repository_identity))?;
             bump_counter(
                 snapshot,
-                &mut writes,
-                &STACK_REVISIONS,
-                &repository_key(repository_identity),
-            )?;
-            bump_counter(
-                snapshot,
-                &mut writes,
+                writes,
                 &STACK_OPERATION_GATES,
                 &gate_key(repository_identity, id),
             )?;
-            Ok((writes, true))
+            Ok(true)
         })
     }
 
@@ -718,12 +707,11 @@ impl<'engine> StackGroup<'engine> {
     pub fn begin_stack_operation(&self, record: &StackOperationRecord) -> Result<()> {
         record.validated()?;
         let repository = record.repository_identity.as_str();
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let key = scoped_key(repository, record.id.as_str());
             if snapshot.get(&STACK_OPERATIONS, &key)?.is_some() {
                 return Err(rejected(OPERATION_EXISTS));
             }
-            let mut writes = WriteSet::new();
             writes.put_if(&STACK_OPERATIONS, &key, RecordVersion::ABSENT, record)?;
             if record.kind == StoredStackOperationKind::Restack {
                 let stack =
@@ -736,12 +724,12 @@ impl<'engine> StackGroup<'engine> {
             }
             bump_counter(
                 snapshot,
-                &mut writes,
+                writes,
                 &STACK_OPERATION_GATES,
                 &gate_key(repository, &record.stack_id),
             )?;
-            stage_prune(snapshot, &mut writes, repository, Some(record))?;
-            Ok((writes, ()))
+            stage_prune(snapshot, writes, repository, Some(record))?;
+            Ok(())
         })
     }
 
@@ -752,17 +740,8 @@ impl<'engine> StackGroup<'engine> {
         next_state: &StackOperationStateRecord,
         updated_at: i64,
     ) -> Result<StackOperationRecord> {
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            let record = stage_transition(
-                snapshot,
-                &mut writes,
-                id,
-                repository_identity,
-                next_state,
-                updated_at,
-            )?;
-            Ok((writes, record))
+        self.engine.update(|snapshot, writes| {
+            stage_transition(snapshot, writes, id, repository_identity, next_state, updated_at)
         })
     }
 
@@ -777,11 +756,10 @@ impl<'engine> StackGroup<'engine> {
         if completion.stack.repository_identity != completion.repository_identity {
             return Err(rejected(COMPLETED_STACK_OPERATION_MISMATCH));
         }
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             let completed = stage_transition(
                 snapshot,
-                &mut writes,
+                writes,
                 &completion.operation_id,
                 &completion.repository_identity,
                 &StackOperationStateRecord::Completed,
@@ -796,9 +774,9 @@ impl<'engine> StackGroup<'engine> {
             if has_incomplete(&operations, &completion.stack.id, Some(&completion.operation_id)) {
                 return Err(block_write(&completion.stack.id));
             }
-            stage_stack_upsert(snapshot, &mut writes, &completion.stack)?;
-            stage_import(&mut writes, &completion.stack.id, completion.import.as_ref())?;
-            Ok((writes, completed))
+            stage_stack_upsert(snapshot, writes, &completion.stack)?;
+            stage_import(writes, &completion.stack.id, completion.import.as_ref())?;
+            Ok(completed)
         })
     }
 
@@ -810,7 +788,7 @@ impl<'engine> StackGroup<'engine> {
         state: StoredStackStepState,
         updated_at: i64,
     ) -> Result<()> {
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let current = open_operation(snapshot, operation_id, repository_identity)?;
             let tag = current.value.state.tag();
             let rolled_back_failure = tag == StoredStackOperationStateTag::Failed
@@ -826,14 +804,12 @@ impl<'engine> StackGroup<'engine> {
                 .ok_or_else(|| rejected(STEP_NOT_FOUND))?;
             step.state = state;
             record.updated_at_unix_ms = updated_at;
-            let mut writes = WriteSet::new();
             writes.put_if(
                 &STACK_OPERATIONS,
                 &scoped_key(repository_identity, operation_id.as_str()),
                 current.version,
                 &record,
-            )?;
-            Ok((writes, ()))
+            )
         })
     }
 
@@ -845,15 +821,14 @@ impl<'engine> StackGroup<'engine> {
         updated_at: i64,
     ) -> Result<()> {
         validate_step_timestamp(updated_at)?;
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let current = open_operation(snapshot, operation_id, repository_identity)?;
             if current.value.state.tag().is_terminal() {
                 return Err(rejected(OPERATION_ALREADY_TERMINAL));
             }
             validate_steps_from(current.value.kind, current.value.steps.len(), steps)?;
-            let mut writes = WriteSet::new();
             if steps.is_empty() {
-                return Ok((writes, ()));
+                return Ok(());
             }
             let mut record = current.value;
             record.steps.extend(steps.iter().cloned());
@@ -863,8 +838,7 @@ impl<'engine> StackGroup<'engine> {
                 &scoped_key(repository_identity, operation_id.as_str()),
                 current.version,
                 &record,
-            )?;
-            Ok((writes, ()))
+            )
         })
     }
 
@@ -964,15 +938,13 @@ impl<'engine> StackGroup<'engine> {
         if !matches!(stack.provenance, StackProvenanceRecord::Imported) {
             return Err(rejected(IMPORTED_PROVENANCE_REQUIRED));
         }
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let operations = operations_of(snapshot, &stack.repository_identity)?;
             if has_incomplete(&operations, &stack.id, None) {
                 return Err(block_write(&stack.id));
             }
-            let mut writes = WriteSet::new();
-            stage_stack_upsert(snapshot, &mut writes, stack)?;
-            stage_import(&mut writes, &stack.id, Some(import))?;
-            Ok((writes, ()))
+            stage_stack_upsert(snapshot, writes, stack)?;
+            stage_import(writes, &stack.id, Some(import))
         })
     }
 
@@ -987,7 +959,7 @@ impl<'engine> StackGroup<'engine> {
         {
             return Err(rejected(REPLACEMENT_STACK_MISMATCH));
         }
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let current = load_with_import(
                 snapshot,
                 &expected.stack.id,
@@ -1004,10 +976,8 @@ impl<'engine> StackGroup<'engine> {
             if has_incomplete(&operations, &replacement.id, None) {
                 return Err(block_write(&replacement.id));
             }
-            let mut writes = WriteSet::new();
-            stage_stack_upsert(snapshot, &mut writes, replacement)?;
-            stage_import(&mut writes, &replacement.id, expected.import.as_ref())?;
-            Ok((writes, ()))
+            stage_stack_upsert(snapshot, writes, replacement)?;
+            stage_import(writes, &replacement.id, expected.import.as_ref())
         })
     }
 
@@ -1019,7 +989,7 @@ impl<'engine> StackGroup<'engine> {
         display_name: &str,
         updated_at: i64,
     ) -> Result<StackWithImport> {
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let mut current = load_with_import(snapshot, stack_id, repository_identity)?
                 .ok_or_else(|| Error::RecordNotFound {
                     table: STACK_TABLE,
@@ -1037,16 +1007,15 @@ impl<'engine> StackGroup<'engine> {
             current.stack.display_name = Some(display_name.to_owned());
             current.stack.updated_at_unix_ms = updated_at;
             current.stack.validated()?;
-            let mut writes = WriteSet::new();
             let mut overlay = BranchOwnerOverlay::new();
             stage_stack_upsert_overlaid(
                 snapshot,
-                &mut writes,
+                writes,
                 &current.stack,
                 &mut overlay,
                 StackTitleWrite::Replace,
             )?;
-            Ok((writes, current))
+            Ok(current)
         })
     }
 
@@ -1068,7 +1037,7 @@ impl<'engine> StackGroup<'engine> {
         if records.iter().any(|record| record.repository_identity != identity) {
             return Err(rejected(IMPORT_REPOSITORY_MISMATCH));
         }
-        self.engine.commit_optimistic(|snapshot| {
+        self.engine.update(|snapshot, writes| {
             let revision = counter_value(snapshot, &STACK_REVISIONS, &repository_key(identity))?;
             if revision != application.expected_revision {
                 return Err(rejected(IMPORT_REVISION_CHANGED));
@@ -1090,17 +1059,16 @@ impl<'engine> StackGroup<'engine> {
                     },
                 });
             }
-            let mut writes = WriteSet::new();
             let mut overlay = BranchOwnerOverlay::new();
             for stack_id in &application.removed_stack_ids {
-                stage_removal(snapshot, &mut writes, &mut overlay, identity, stack_id)?;
+                stage_removal(snapshot, writes, &mut overlay, identity, stack_id)?;
             }
             for record in &records {
                 let stored = snapshot.get(&STACK_RECORDS, &scoped_key(identity, &record.id))?;
                 for node in stored.iter().flat_map(|stored| &stored.value.nodes) {
                     stage_branch_release(
                         snapshot,
-                        &mut writes,
+                        writes,
                         &mut overlay,
                         identity,
                         &node.branch_name,
@@ -1110,26 +1078,26 @@ impl<'engine> StackGroup<'engine> {
             for write in &application.imported {
                 stage_stack_upsert_overlaid(
                     snapshot,
-                    &mut writes,
+                    writes,
                     &write.stack,
                     &mut overlay,
                     StackTitleWrite::Preserve,
                 )?;
-                stage_import(&mut writes, &write.stack.id, Some(&write.import))?;
+                stage_import(writes, &write.stack.id, Some(&write.import))?;
             }
             for record in &application.rewritten {
                 stage_stack_upsert_overlaid(
                     snapshot,
-                    &mut writes,
+                    writes,
                     record,
                     &mut overlay,
                     StackTitleWrite::Preserve,
                 )?;
                 if !matches!(record.provenance, StackProvenanceRecord::Imported) {
-                    stage_import(&mut writes, &record.id, None)?;
+                    stage_import(writes, &record.id, None)?;
                 }
             }
-            Ok((writes, ()))
+            Ok(())
         })
     }
 
@@ -1219,19 +1187,15 @@ impl<'engine> StackGroup<'engine> {
     }
 
     pub fn prune_stack_operation_retention(&self, repository_identity: &str) -> Result<usize> {
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            let pruned = stage_prune(snapshot, &mut writes, repository_identity, None)?;
-            Ok((writes, pruned))
-        })
+        self.engine
+            .update(|snapshot, writes| stage_prune(snapshot, writes, repository_identity, None))
     }
 
     pub fn insert_dropped_entity_changes(&self, records: &[NewDroppedEntityChange]) -> Result<()> {
         for record in records {
             validate_dropped_change(record)?;
         }
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             let sequence = snapshot.get(&STACK_DROPPED_CHANGE_SEQUENCE, &RecordKey::new())?;
             let (sequence_version, mut last_id) = match sequence {
                 Some(sequence) => (sequence.version, sequence.value),
@@ -1277,7 +1241,7 @@ impl<'engine> StackGroup<'engine> {
                     &last_id,
                 )?;
             }
-            Ok((writes, ()))
+            Ok(())
         })
     }
 
@@ -1286,8 +1250,7 @@ impl<'engine> StackGroup<'engine> {
         repository_identity: &str,
         operation_id: &str,
     ) -> Result<()> {
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             let mut entries = snapshot
                 .scan_prefix(&STACK_DROPPED_CHANGES, &repository_key(repository_identity))?;
             let mut flipped = HashSet::new();
@@ -1330,7 +1293,7 @@ impl<'engine> StackGroup<'engine> {
                     }
                 }
             }
-            Ok((writes, ()))
+            Ok(())
         })
     }
 
@@ -1340,8 +1303,7 @@ impl<'engine> StackGroup<'engine> {
         operation_id: &str,
         branch_name: Option<&str>,
     ) -> Result<()> {
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             for (key, record) in snapshot
                 .scan_prefix(&STACK_DROPPED_CHANGES, &repository_key(repository_identity))?
             {
@@ -1352,7 +1314,7 @@ impl<'engine> StackGroup<'engine> {
                     writes.delete_if(&STACK_DROPPED_CHANGES, &key, record.version)?;
                 }
             }
-            Ok((writes, ()))
+            Ok(())
         })
     }
 
@@ -1394,8 +1356,7 @@ impl<'engine> StackGroup<'engine> {
         id: i64,
         reviewed_at_unix_ms: i64,
     ) -> Result<bool> {
-        self.engine.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
+        self.engine.update(|snapshot, writes| {
             for (key, record) in snapshot
                 .scan_prefix(&STACK_DROPPED_CHANGES, &scoped_key(repository_identity, stack_id))?
             {
@@ -1410,14 +1371,14 @@ impl<'engine> StackGroup<'engine> {
                         &record.value.change.operation_id,
                     )?;
                 if !reviewable {
-                    return Ok((writes, false));
+                    return Ok(false);
                 }
                 let mut reviewed = record.value;
                 reviewed.change.reviewed_at_unix_ms = Some(reviewed_at_unix_ms);
                 writes.put_if(&STACK_DROPPED_CHANGES, &key, record.version, &reviewed)?;
-                return Ok((writes, true));
+                return Ok(true);
             }
-            Ok((writes, false))
+            Ok(false)
         })
     }
 }

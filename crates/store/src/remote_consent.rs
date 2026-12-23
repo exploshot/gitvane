@@ -6,7 +6,7 @@ use shared_types::remote_consent::{
 use crate::SqlStore;
 use crate::authorized_repository::DurableGrantee;
 use crate::durable_blob::{self, grantee_key, grantee_prefix};
-use crate::engine::{REMOTE_DEPLOYMENT_CONSENT, RecordVersion, WriteSet};
+use crate::engine::{REMOTE_DEPLOYMENT_CONSENT, RecordVersion};
 use crate::error::{current_unix_seconds, store_err, store_failure};
 use crate::sql::payload_bytes_of;
 
@@ -17,6 +17,10 @@ pub const REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES: usize = 8 * 1024;
 pub const REMOTE_DEPLOYMENT_CONSENT_LIMIT: u64 = 64;
 
 const VALIDATION_OPERATION: &str = "remote_deployment_consent_validation";
+
+fn invalid(detail: &str) -> Error {
+    store_failure(VALIDATION_OPERATION, SUBJECT, detail)
+}
 
 #[derive(Debug)]
 pub struct RemoteDeploymentConsentLoad {
@@ -46,7 +50,7 @@ pub fn put_remote_deployment_consent(
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&grantee, &key, &value))?, move || {
         let record_key = grantee_key(grantee.as_str(), &key);
-        durable.commit_optimistic(|snapshot| {
+        durable.update(|snapshot, writes| {
             let existing = snapshot.version(&REMOTE_DEPLOYMENT_CONSENT, &record_key)?;
             let population = durable_blob::count(
                 snapshot,
@@ -54,22 +58,16 @@ pub fn put_remote_deployment_consent(
                 &grantee_prefix(grantee.as_str()),
             )?;
             if existing == RecordVersion::ABSENT && population >= REMOTE_DEPLOYMENT_CONSENT_LIMIT {
-                return Err(store_failure(
-                    VALIDATION_OPERATION,
-                    SUBJECT,
-                    "remote deployment consent limit reached",
-                ));
+                return Err(invalid("remote deployment consent limit reached"));
             }
-            let mut writes = WriteSet::new();
             durable_blob::put(
-                &mut writes,
+                writes,
                 &REMOTE_DEPLOYMENT_CONSENT,
                 &record_key,
                 &key,
                 &value,
                 REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES,
-            )?;
-            Ok((writes, ()))
+            )
         })
     })
 }
@@ -131,11 +129,7 @@ fn encode_grant(grant: &RemoteDeploymentConsentGrant) -> Result<Vec<u8>> {
     grant.validate().map_err(refusal)?;
     let body = serde_json::to_vec(grant).map_err(store_err("encode", SUBJECT))?;
     if body.len() + 1 > REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "remote deployment consent record exceeds its size limit",
-        ));
+        return Err(invalid("remote deployment consent record exceeds its size limit"));
     }
     let mut value = vec![REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION];
     value.extend(body);
@@ -147,27 +141,13 @@ pub(crate) fn decode_grant(key: &str, value: &[u8]) -> Result<RemoteDeploymentCo
     if value.len() > REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES
         || value.first() != Some(&REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION)
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "remote deployment consent record has an unsupported encoding",
-        ));
+        return Err(invalid("remote deployment consent record has an unsupported encoding"));
     }
-    let grant: RemoteDeploymentConsentGrant =
-        serde_json::from_slice(&value[1..]).map_err(|_| {
-            store_failure(
-                VALIDATION_OPERATION,
-                SUBJECT,
-                "remote deployment consent record is corrupt",
-            )
-        })?;
+    let grant: RemoteDeploymentConsentGrant = serde_json::from_slice(&value[1..])
+        .map_err(|_| invalid("remote deployment consent record is corrupt"))?;
     grant.validate().map_err(refusal)?;
     if grant.consent_key() != key {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "remote deployment consent key does not match its destination",
-        ));
+        return Err(invalid("remote deployment consent key does not match its destination"));
     }
     Ok(grant)
 }
@@ -177,11 +157,7 @@ fn validate_key(key: &str) -> Result<()> {
         || key.len() > MAX_REMOTE_CONSENT_KEY_BYTES
         || key.chars().any(char::is_control)
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            SUBJECT,
-            "remote deployment consent key is invalid",
-        ));
+        return Err(invalid("remote deployment consent key is invalid"));
     }
     Ok(())
 }

@@ -632,7 +632,7 @@ impl SqlStore {
     ) -> Result<(AccountRegistry, String)> {
         let durable = self.durable_handle();
         self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move || {
-            durable.commit_optimistic(|snapshot| {
+            durable.update(|snapshot, writes| {
                 let row = registry_record(snapshot)?;
                 if registry_revision(row.as_ref()) != expected_revision {
                     return Err(refusal(Rejection::RevisionConflict));
@@ -651,13 +651,12 @@ impl SqlStore {
                         .map_err(|_| refusal(Rejection::EncodingUnavailable))?,
                 );
                 let version = row.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
-                let mut writes = WriteSet::new();
                 writes.put_if(&DURABLE_ACCOUNT_REGISTRY, &singleton_key(), version, &payload)?;
                 if next.accounts().is_empty() {
                     writes.delete(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
                 }
                 let next_revision = revision(&payload);
-                Ok((writes, (next, next_revision)))
+                Ok((next, next_revision))
             })
         })
     }

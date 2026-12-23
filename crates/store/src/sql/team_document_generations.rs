@@ -150,17 +150,15 @@ pub fn advance_generation(
 pub fn forget_generation_copy(store: &SqlStore, earlier: &str) -> Result<()> {
     identifier(earlier)?;
     let key = RecordKey::new().text(earlier);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let Some(held) = snapshot.get(&TEAM_DOCUMENT_GENERATIONS, &key)? else {
-            return Ok((writes, ()));
+            return Ok(());
         };
         if held.value.copied.is_none() {
-            return Ok((writes, ()));
+            return Ok(());
         }
         let generation = StoredGeneration { copied: None, ..held.value };
-        writes.put_if(&TEAM_DOCUMENT_GENERATIONS, &key, held.version, &generation)?;
-        Ok((writes, ()))
+        writes.put_if(&TEAM_DOCUMENT_GENERATIONS, &key, held.version, &generation)
     })
 }
 
@@ -171,21 +169,19 @@ pub fn withdraw_generation(
 ) -> Result<()> {
     identifier(earlier)?;
     let key = RecordKey::new().text(earlier);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let Some(held) = snapshot.get(&TEAM_DOCUMENT_GENERATIONS, &key)? else {
-            return Ok((writes, ()));
+            return Ok(());
         };
         let withdrawn = changes_in(snapshot, &held.value.next)?;
         if let Some(merged) = give_back(&changes_in(snapshot, earlier)?, &withdrawn)? {
-            stage_snapshot(snapshot, &mut writes, earlier, merged)?;
+            stage_snapshot(snapshot, writes, earlier, merged)?;
         }
         let withdrawn = RecordKey::new().text(&held.value.next);
-        stage_removal(snapshot, &mut writes, &withdrawn)?;
+        stage_removal(snapshot, writes, &withdrawn)?;
         if let Some(owner) = snapshot.get(&TEAM_DOCUMENT_BINDINGS, &withdrawn)? {
             writes.delete_if(&TEAM_DOCUMENT_BINDINGS, &withdrawn, owner.version)?;
         }
-        writes.delete_if(&TEAM_DOCUMENT_GENERATIONS, &key, held.version)?;
-        Ok((writes, ()))
+        writes.delete_if(&TEAM_DOCUMENT_GENERATIONS, &key, held.version)
     })
 }

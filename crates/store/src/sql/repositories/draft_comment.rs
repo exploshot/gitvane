@@ -202,7 +202,7 @@ pub(crate) fn stage_relocate_if_current(
     Ok(true)
 }
 
-pub(crate) fn list_for_draft(
+pub fn list_for_draft(
     snapshot: &Snapshot,
     review_draft_id: &RecordId,
 ) -> Result<Vec<StoredDraftComment>> {
@@ -226,7 +226,7 @@ pub(crate) fn list_for_draft(
     Ok(held)
 }
 
-pub(crate) fn count_for_draft(snapshot: &Snapshot, review_draft_id: &RecordId) -> Result<i64> {
+pub fn count_for_draft(snapshot: &Snapshot, review_draft_id: &RecordId) -> Result<i64> {
     i64::try_from(stored_for_draft(snapshot, review_draft_id)?.len())
         .map_err(|_| Error::Validation { reason: CEILING_UNREPRESENTABLE.to_string() })
 }

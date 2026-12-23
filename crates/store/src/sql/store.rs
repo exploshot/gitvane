@@ -1,3 +1,64 @@
+pub(crate) use crate::sql::presets::stage_seed_default_presets_once as seed_default_presets_once;
+pub(crate) use crate::sql::pull_request_inbox::apply_pull_request_inbox_page;
+pub use crate::sql::pull_request_sync::find_state as find_pull_request_sync_state;
+pub(crate) use crate::sql::pull_request_sync::{
+    fail as fail_pull_request_refresh, ingest_page as ingest_pull_request_page,
+};
+pub(crate) use crate::sql::repositories::draft_comment::stage_append as append_draft_comment;
+pub(crate) use crate::sql::repositories::draft_comment::stage_delete_by_id as delete_draft_comment;
+pub use crate::sql::repositories::draft_comment::{
+    count_for_draft as count_draft_comments, list_for_draft as list_draft_comments,
+};
+pub(crate) use crate::sql::repositories::provider_account::stage_upsert as upsert_provider_account;
+pub use crate::sql::repositories::provider_account::{
+    find as find_provider_account, find_all_by_host as find_provider_accounts_by_host,
+    find_by_natural_key as find_provider_account_by_natural_key, list as list_provider_accounts,
+};
+pub(crate) use crate::sql::repositories::provider_repository::stage_rename as rename_provider_repository;
+pub use crate::sql::repositories::provider_repository::{
+    find as find_provider_repository,
+    find_by_account_and_full_path as find_provider_repository_by_full_path,
+    find_by_account_and_remote_repository_id as find_provider_repository_by_remote_id,
+    find_by_accounts_and_full_path as find_provider_repositories_by_accounts_and_full_path,
+    find_history as find_provider_repository_history,
+    list_for_account as list_provider_repositories,
+};
+pub use crate::sql::repositories::pull_request::{
+    find as find_pull_request,
+    find_by_provider_repository_and_number as find_pull_request_by_provider_repository_and_number,
+    find_by_provider_repository_and_remote_id as find_pull_request_by_provider_repository_and_remote_id,
+    identities_for_provider_repository as list_pull_request_identities,
+    list_for_provider_repository as list_pull_requests,
+    open_numbers_for_provider_repository as list_open_pull_request_numbers,
+    updated_since_for_provider_repository as list_pull_requests_updated_since,
+};
+pub use crate::sql::repositories::repository::{
+    find as find_repository, find_by_canonical_git_dir as find_repository_by_canonical_git_dir,
+    list as list_repositories,
+};
+pub(crate) use crate::sql::repositories::repository_provider_link::stage_delete_exact as remove_repository_provider_link;
+pub use crate::sql::repositories::repository_provider_link::{
+    find_by_local_repository as find_repository_provider_link_by_local_repository,
+    find_by_provider_repository as find_repository_provider_link_by_provider_repository,
+};
+pub(crate) use crate::sql::repositories::review_draft::stage_transition_state as stage_review_draft_transition;
+pub use crate::sql::repositories::review_draft::{
+    find as find_review_draft,
+    find_submission_started_at as find_review_draft_submission_started_at,
+    // NGG-2256
+    has_interrupted_submissions as has_interrupted_review_draft_submissions,
+    list_by_state as list_review_drafts_by_state,
+    list_for_pull_request as list_review_drafts_for_pull_request,
+};
+pub use crate::sql::repositories::saved_pr_view::load_owned as load_saved_pr_views_owned_by_account;
+pub(crate) use crate::sql::repositories::saved_pr_view::stage_delete_owned as delete_saved_pr_view;
+pub(crate) use crate::sql::repositories::saved_pr_view::stage_reorder_owned as reorder_saved_pr_views;
+pub(crate) use crate::sql::repositories::saved_pr_view::stage_upsert as upsert_saved_pr_view;
+pub(crate) use crate::sql::repositories::worktree::stage_upsert as upsert_worktree;
+pub use crate::sql::repositories::worktree::{
+    find as find_worktree, list_for_repository as list_worktrees,
+};
+
 use std::collections::HashSet;
 
 use shared_errors::{Error, Result, SavedPrViewRejection};
@@ -7,22 +68,15 @@ use crate::durable_engine::DurableEngine;
 use crate::engine::{Snapshot, WriteSet};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
-use crate::sql::presets;
-use crate::sql::pull_request_inbox::{
-    self, PullRequestInboxObservation, PullRequestInboxPageOutcome, PullRequestInboxSweep,
-};
 use crate::sql::pull_request_sync::{
-    self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
-    ReviewAnalysisEffect,
+    self, PullRequestSyncScope, PullRequestSyncState, ReviewAnalysisEffect,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    DraftCommentRecord, ProviderRepositoryRecord, PullRequestRecord, RepositoryProviderLinkOutcome,
+    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
 };
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
-use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
 use crate::sql::repositories::pull_request::{self, HeadReconciliation, StagedPullRequests};
 use crate::sql::repositories::repository;
@@ -30,12 +84,8 @@ use crate::sql::repositories::repository_provider_link;
 use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::review_draft;
 use crate::sql::repositories::saved_pr_view;
-use crate::sql::repositories::worktree;
 use crate::sql::subjects::{PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE};
-use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, OutboxConflictReason, OutboxState, ProviderHost,
-    PullRequestSyncFailure, RecordId, StoredProviderKind,
-};
+use crate::sql::types::{CommitOid, OutboxConflictReason, OutboxState, RecordId};
 
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
@@ -49,96 +99,29 @@ const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
 const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
     "provider repository path matches multiple rows in one account";
 
-pub fn list_repositories(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
-    repository::list(snapshot)
-}
-
-pub fn find_repository(snapshot: &Snapshot, id: &RecordId) -> Result<Option<RepositoryRecord>> {
-    repository::find(snapshot, id)
-}
-
-pub fn find_repository_by_canonical_git_dir(
-    snapshot: &Snapshot,
-    canonical_git_dir: &LocalDirectoryPath,
-) -> Result<Option<RepositoryRecord>> {
-    repository::find_by_canonical_git_dir(snapshot, canonical_git_dir)
-}
-
-pub(crate) fn upsert_worktree(engine: &DurableEngine, record: &WorktreeRecord) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        worktree::stage_upsert(snapshot, &mut writes, record)?;
-        Ok((writes, ()))
-    })
-}
-
-pub fn list_worktrees(
-    snapshot: &Snapshot,
-    repository_id: &RecordId,
-) -> Result<Vec<WorktreeRecord>> {
-    worktree::list_for_repository(snapshot, repository_id)
-}
-
-pub fn find_worktree(snapshot: &Snapshot, id: &RecordId) -> Result<Option<WorktreeRecord>> {
-    worktree::find(snapshot, id)
-}
-
-pub(crate) fn upsert_provider_account(
-    engine: &DurableEngine,
-    record: &ProviderAccountRecord,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        provider_account::stage_upsert(snapshot, &mut writes, record)?;
-        Ok((writes, ()))
-    })
-}
-
-pub fn list_provider_accounts(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
-    provider_account::list(snapshot)
-}
-
-pub fn find_provider_account(
-    snapshot: &Snapshot,
-    id: &RecordId,
-) -> Result<Option<ProviderAccountRecord>> {
-    provider_account::find(snapshot, id)
-}
-
-pub fn find_provider_account_by_natural_key(
-    snapshot: &Snapshot,
-    provider_kind: StoredProviderKind,
-    host: &ProviderHost,
-    origin: &str,
-    remote_account_id: &str,
-) -> Result<Option<ProviderAccountRecord>> {
-    provider_account::find_by_natural_key(snapshot, provider_kind, host, origin, remote_account_id)
-}
-
 pub(crate) fn cache_provider_repository(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     remote_repository_id: &str,
     full_path: &str,
 ) -> Result<ProviderRepositoryRecord> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         if let Some(cached) = provider_repository::find_by_account_and_remote_repository_id(
             snapshot,
             provider_account_id,
             remote_repository_id,
         )? {
             if cached.full_path == full_path {
-                return Ok((writes, cached));
+                return Ok(cached);
             }
             let renamed = provider_repository::stage_rename(
                 snapshot,
-                &mut writes,
+                writes,
                 provider_account_id,
                 remote_repository_id,
                 full_path,
             )?;
-            return Ok((writes, renamed));
+            return Ok(renamed);
         }
         let record = ProviderRepositoryRecord {
             id: RecordId::generate()?,
@@ -147,27 +130,8 @@ pub(crate) fn cache_provider_repository(
             display_name: full_path.to_owned(),
             full_path: full_path.to_owned(),
         };
-        provider_repository::stage_upsert(snapshot, &mut writes, &record, None)?;
-        Ok((writes, record))
-    })
-}
-
-pub(crate) fn rename_provider_repository(
-    engine: &DurableEngine,
-    provider_account_id: &RecordId,
-    remote_repository_id: &str,
-    full_path: &str,
-) -> Result<ProviderRepositoryRecord> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let renamed = provider_repository::stage_rename(
-            snapshot,
-            &mut writes,
-            provider_account_id,
-            remote_repository_id,
-            full_path,
-        )?;
-        Ok((writes, renamed))
+        provider_repository::stage_upsert(snapshot, writes, &record, None)?;
+        Ok(record)
     })
 }
 
@@ -177,7 +141,7 @@ pub(crate) fn supersede_provider_repository_path(
     remote_repository_id: &str,
     full_path: &str,
 ) -> Result<ProviderRepositoryRecord> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let current = provider_repository::find(snapshot, &cached.id)?;
         if current.as_ref() != Some(cached)
             || cached.remote_repository_id == remote_repository_id
@@ -187,42 +151,17 @@ pub(crate) fn supersede_provider_repository_path(
                 full_path: full_path.to_owned(),
             });
         }
-        let mut writes = WriteSet::new();
-        provider_repository::stage_supersede(snapshot, &mut writes, &cached.id)?;
-        let registered = provider_repository::stage_register(
+        provider_repository::stage_supersede(snapshot, writes, &cached.id)?;
+        provider_repository::stage_register(
             snapshot,
-            &mut writes,
+            writes,
             &cached.provider_account_id,
             remote_repository_id,
             full_path,
             full_path,
             Some(&cached.id),
-        )?;
-        Ok((writes, registered))
+        )
     })
-}
-
-pub fn list_provider_repositories(
-    snapshot: &Snapshot,
-    provider_account_id: &RecordId,
-) -> Result<ProviderRepositoryListing> {
-    provider_repository::list_for_account(snapshot, provider_account_id)
-}
-
-pub fn find_provider_repository_by_full_path(
-    snapshot: &Snapshot,
-    provider_account_id: &RecordId,
-    full_path: &str,
-) -> Result<Option<ProviderRepositoryRecord>> {
-    provider_repository::find_by_account_and_full_path(snapshot, provider_account_id, full_path)
-}
-
-pub fn find_provider_repositories_by_accounts_and_full_path(
-    snapshot: &Snapshot,
-    provider_account_ids: &[RecordId],
-    full_path: &str,
-) -> Result<Vec<ProviderRepositoryRecord>> {
-    provider_repository::find_by_accounts_and_full_path(snapshot, provider_account_ids, full_path)
 }
 
 pub fn find_linked_repositories_by_accounts_and_full_path(
@@ -257,53 +196,6 @@ pub fn find_linked_repositories_by_accounts_and_full_path(
         linked.push((provider_repository, link, local_repository));
     }
     Ok(linked)
-}
-
-pub fn find_provider_repository_by_remote_id(
-    snapshot: &Snapshot,
-    provider_account_id: &RecordId,
-    remote_repository_id: &str,
-) -> Result<Option<ProviderRepositoryRecord>> {
-    provider_repository::find_by_account_and_remote_repository_id(
-        snapshot,
-        provider_account_id,
-        remote_repository_id,
-    )
-}
-
-pub fn find_provider_repository(
-    snapshot: &Snapshot,
-    id: &RecordId,
-) -> Result<Option<ProviderRepositoryRecord>> {
-    provider_repository::find(snapshot, id)
-}
-
-pub fn find_provider_repository_history(
-    snapshot: &Snapshot,
-    id: &RecordId,
-) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
-    provider_repository::find_history(snapshot, id)
-}
-
-pub fn find_provider_accounts_by_host(
-    snapshot: &Snapshot,
-    host: &ProviderHost,
-) -> Result<Vec<ProviderAccountRecord>> {
-    provider_account::find_all_by_host(snapshot, host)
-}
-
-pub fn find_repository_provider_link_by_provider_repository(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-) -> Result<Option<RepositoryProviderLinkRecord>> {
-    repository_provider_link::find_by_provider_repository(snapshot, provider_repository_id)
-}
-
-pub fn find_repository_provider_link_by_local_repository(
-    snapshot: &Snapshot,
-    local_repository_id: &RecordId,
-) -> Result<Option<RepositoryProviderLinkRecord>> {
-    repository_provider_link::find_by_local_repository(snapshot, local_repository_id)
 }
 
 pub(crate) fn persist_repository_provider_link(
@@ -478,25 +370,6 @@ fn write_repository_provider_link(
     })
 }
 
-pub(crate) fn remove_repository_provider_link(
-    engine: &DurableEngine,
-    provider_repository_id: &RecordId,
-    link_id: &RecordId,
-    local_repository_id: &RecordId,
-) -> Result<usize> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let removed = repository_provider_link::stage_delete_exact(
-            snapshot,
-            &mut writes,
-            provider_repository_id,
-            link_id,
-            local_repository_id,
-        )?;
-        Ok((writes, removed))
-    })
-}
-
 pub(crate) fn upsert_pull_request(
     engine: &DurableEngine,
     record: &PullRequestRecord,
@@ -623,11 +496,10 @@ pub(crate) fn advance_pull_request_head(
     head_oid: &CommitOid,
     observed_at: i64,
 ) -> Result<HeadReconciliation> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         let reconciliation = pull_request::stage_reconcile_head(
             snapshot,
-            &mut writes,
+            writes,
             &mut StagedPullRequests::new(),
             pull_request_id,
             head_oid,
@@ -635,7 +507,7 @@ pub(crate) fn advance_pull_request_head(
         )?;
         review_analysis::stage_review_effects(
             snapshot,
-            &mut writes,
+            writes,
             &[ReviewAnalysisEffect {
                 pull_request_id: pull_request_id.clone(),
                 inserted: false,
@@ -643,37 +515,8 @@ pub(crate) fn advance_pull_request_head(
             }],
             observed_at,
         )?;
-        Ok((writes, reconciliation))
+        Ok(reconciliation)
     })
-}
-
-pub fn list_pull_requests(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-) -> Result<Vec<PullRequestRecord>> {
-    pull_request::list_for_provider_repository(snapshot, provider_repository_id)
-}
-
-pub fn list_pull_requests_updated_since(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-    since: i64,
-) -> Result<Vec<PullRequestRecord>> {
-    pull_request::updated_since_for_provider_repository(snapshot, provider_repository_id, since)
-}
-
-pub fn list_pull_request_identities(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-) -> Result<Vec<(RecordId, i32)>> {
-    pull_request::identities_for_provider_repository(snapshot, provider_repository_id)
-}
-
-pub fn list_open_pull_request_numbers(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-) -> Result<Vec<i32>> {
-    pull_request::open_numbers_for_provider_repository(snapshot, provider_repository_id)
 }
 
 pub fn list_pull_requests_matching_filter(
@@ -691,30 +534,6 @@ pub fn list_pull_requests_matching_filter_for_accounts(
     pr_query::list_matching_scoped(snapshot, Some(account_ids), filter)
 }
 
-pub fn find_pull_request(snapshot: &Snapshot, id: &RecordId) -> Result<Option<PullRequestRecord>> {
-    pull_request::find(snapshot, id)
-}
-
-pub fn find_pull_request_by_provider_repository_and_remote_id(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-    remote_pull_request_id: &str,
-) -> Result<Option<PullRequestRecord>> {
-    pull_request::find_by_provider_repository_and_remote_id(
-        snapshot,
-        provider_repository_id,
-        remote_pull_request_id,
-    )
-}
-
-pub fn find_pull_request_by_provider_repository_and_number(
-    snapshot: &Snapshot,
-    provider_repository_id: &RecordId,
-    number: i32,
-) -> Result<Option<PullRequestRecord>> {
-    pull_request::find_by_provider_repository_and_number(snapshot, provider_repository_id, number)
-}
-
 pub(crate) fn save_review_draft(
     engine: &DurableEngine,
     draft: &ReviewDraftRecord,
@@ -725,77 +544,17 @@ pub(crate) fn save_review_draft(
     for comment in comments {
         comment.validated_for(draft)?;
     }
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        review_draft::stage_save_metadata(snapshot, &mut writes, draft)?;
+    engine.update(|snapshot, writes| {
+        review_draft::stage_save_metadata(snapshot, writes, draft)?;
         review_draft::require_revision(snapshot, draft, expected_revision)?;
-        let written = draft_comment::stage_replace_for_draft(
+        draft_comment::stage_replace_for_draft(
             snapshot,
-            &mut writes,
+            writes,
             &draft.id,
             &draft.head_oid,
             comments,
-        )?;
-        Ok((writes, written))
+        )
     })
-}
-
-pub fn find_review_draft(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ReviewDraftRecord>> {
-    review_draft::find(snapshot, id)
-}
-
-pub fn find_review_draft_submission_started_at(
-    snapshot: &Snapshot,
-    id: &RecordId,
-) -> Result<Option<i64>> {
-    review_draft::find_submission_started_at(snapshot, id)
-}
-
-pub fn list_review_drafts_for_pull_request(
-    snapshot: &Snapshot,
-    pull_request_id: &RecordId,
-) -> Result<Vec<ReviewDraftRecord>> {
-    review_draft::list_for_pull_request(snapshot, pull_request_id)
-}
-
-pub fn list_review_drafts_by_state(
-    snapshot: &Snapshot,
-    state: OutboxState,
-) -> Result<Vec<ReviewDraftRecord>> {
-    review_draft::list_by_state(snapshot, state)
-}
-
-pub(crate) fn append_draft_comment(
-    engine: &DurableEngine,
-    comment: &DraftCommentRecord,
-) -> Result<AnchorState> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let anchor_state = draft_comment::stage_append(snapshot, &mut writes, comment)?;
-        Ok((writes, anchor_state))
-    })
-}
-
-pub fn list_draft_comments(
-    snapshot: &Snapshot,
-    review_draft_id: &RecordId,
-) -> Result<Vec<StoredDraftComment>> {
-    draft_comment::list_for_draft(snapshot, review_draft_id)
-}
-
-pub fn count_draft_comments(snapshot: &Snapshot, review_draft_id: &RecordId) -> Result<i64> {
-    draft_comment::count_for_draft(snapshot, review_draft_id)
-}
-
-pub(crate) fn stage_review_draft_transition(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    id: &RecordId,
-    expected: OutboxState,
-    next: OutboxState,
-    updated_at: i64,
-) -> Result<()> {
-    review_draft::stage_transition_state(snapshot, writes, id, expected, next, updated_at)
 }
 
 pub(crate) fn transition_review_draft_state(
@@ -805,17 +564,8 @@ pub(crate) fn transition_review_draft_state(
     next: OutboxState,
     updated_at: i64,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        review_draft::stage_transition_state(
-            snapshot,
-            &mut writes,
-            id,
-            expected,
-            next,
-            updated_at,
-        )?;
-        Ok((writes, ()))
+    engine.update(|snapshot, writes| {
+        review_draft::stage_transition_state(snapshot, writes, id, expected, next, updated_at)
     })
 }
 
@@ -826,11 +576,10 @@ pub(crate) fn begin_review_draft_submission(
     updated_at: i64,
     server_started_at: Option<i64>,
 ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    engine.update(|snapshot, writes| {
         let started = review_draft::stage_begin_submission(
             snapshot,
-            &mut writes,
+            writes,
             id,
             updated_at,
             server_started_at,
@@ -841,13 +590,8 @@ pub(crate) fn begin_review_draft_submission(
             });
         }
         let comments = draft_comment::list_for_draft(snapshot, id)?;
-        Ok((writes, (started.record, comments)))
+        Ok((started.record, comments))
     })
-}
-
-// NGG-2256
-pub fn has_interrupted_review_draft_submissions(snapshot: &Snapshot) -> Result<bool> {
-    review_draft::has_interrupted_submissions(snapshot)
 }
 
 // NGG-343: a stuck Submitting draft is swept to Unconfirmed and left to
@@ -856,11 +600,9 @@ pub fn recover_interrupted_review_draft_submissions(
     engine: &DurableEngine,
     swept_at: i64,
 ) -> Result<usize> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let swept =
-            review_draft::stage_sweep_interrupted_submissions(snapshot, &mut writes, swept_at)?;
-        Ok((writes, swept))
+    engine.update(|snapshot, writes| {
+        let swept = review_draft::stage_sweep_interrupted_submissions(snapshot, writes, swept_at)?;
+        Ok(swept)
     })
 }
 
@@ -869,21 +611,19 @@ pub(crate) fn discard_review_draft(
     id: &RecordId,
     discarded_at: i64,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         let draft = review_draft::require_stored(snapshot, id)?.record;
         if !matches!(draft.state, OutboxState::Queued | OutboxState::Uncertain) {
             return Err(Error::Validation { reason: format!("{DISCARD_STATE_CONFLICT}: {id}") });
         }
-        let mut writes = WriteSet::new();
         review_draft::stage_transition_state(
             snapshot,
-            &mut writes,
+            writes,
             id,
             draft.state,
             OutboxState::Conflict(OutboxConflictReason::Discarded),
             discarded_at,
-        )?;
-        Ok((writes, ()))
+        )
     })
 }
 
@@ -916,14 +656,6 @@ pub(crate) fn reopen_unconfirmed_review_draft(
     )
 }
 
-pub(crate) fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId) -> Result<bool> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let deleted = draft_comment::stage_delete_by_id(snapshot, &mut writes, comment_id)?;
-        Ok((writes, deleted))
-    })
-}
-
 pub(crate) fn relocate_draft_comment_if_current(
     engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,
@@ -933,11 +665,10 @@ pub(crate) fn relocate_draft_comment_if_current(
     anchor_head_oid: &CommitOid,
     relocated_at: i64,
 ) -> Result<bool> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let relocated = draft_comment::stage_relocate_if_current(
+    engine.update(|snapshot, writes| {
+        draft_comment::stage_relocate_if_current(
             snapshot,
-            &mut writes,
+            writes,
             expected_draft,
             expected_comment,
             draft_comment::CommentPlacement {
@@ -946,19 +677,7 @@ pub(crate) fn relocate_draft_comment_if_current(
                 anchor_head_oid,
                 updated_at: relocated_at,
             },
-        )?;
-        Ok((writes, relocated))
-    })
-}
-
-pub(crate) fn upsert_saved_pr_view(
-    engine: &DurableEngine,
-    record: &SavedPrViewRecord,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        saved_pr_view::stage_upsert(snapshot, &mut writes, record)?;
-        Ok((writes, ()))
+        )
     })
 }
 
@@ -967,7 +686,7 @@ pub(crate) fn upsert_saved_pr_view_for_account(
     account_id: &RecordId,
     record: &SavedPrViewRecord,
 ) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
+    engine.update(|snapshot, writes| {
         if record.provider_account_id.as_ref() != Some(account_id)
             || saved_pr_view::owned_elsewhere(snapshot, account_id, &record.id)?
         {
@@ -987,48 +706,8 @@ pub(crate) fn upsert_saved_pr_view_for_account(
                 });
             }
         }
-        let mut writes = WriteSet::new();
-        saved_pr_view::stage_upsert(snapshot, &mut writes, record)?;
-        Ok((writes, ()))
+        saved_pr_view::stage_upsert(snapshot, writes, record)
     })
-}
-
-pub(crate) fn delete_saved_pr_view(
-    engine: &DurableEngine,
-    account_id: &RecordId,
-    id: &RecordId,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        saved_pr_view::stage_delete_owned(snapshot, &mut writes, account_id, id)?;
-        Ok((writes, ()))
-    })
-}
-
-pub(crate) fn reorder_saved_pr_views(
-    engine: &DurableEngine,
-    account_id: &RecordId,
-    ordered_ids: &[RecordId],
-    updated_at: i64,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        saved_pr_view::stage_reorder_owned(
-            snapshot,
-            &mut writes,
-            account_id,
-            ordered_ids,
-            updated_at,
-        )?;
-        Ok((writes, ()))
-    })
-}
-
-pub fn load_saved_pr_views_owned_by_account(
-    snapshot: &Snapshot,
-    account_id: &RecordId,
-) -> Result<SavedPrViewLoad> {
-    saved_pr_view::load_owned(snapshot, account_id)
 }
 
 pub fn count_pull_requests_matching_filter_for_accounts(
@@ -1076,19 +755,6 @@ pub fn list_pull_requests_matching_saved_view(
     pr_query::list_matching_scoped(snapshot, Some(std::slice::from_ref(scope)), &view.filter)
 }
 
-pub(crate) fn seed_default_presets_once(
-    engine: &DurableEngine,
-    account: &ProviderAccountRecord,
-    seeded_at: i64,
-) -> Result<presets::PresetSeedOutcome> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let outcome =
-            presets::stage_seed_default_presets_once(snapshot, &mut writes, account, seeded_at)?;
-        Ok((writes, outcome))
-    })
-}
-
 pub(crate) fn begin_pull_request_refresh(
     engine: &DurableEngine,
     scope: &PullRequestSyncScope,
@@ -1103,38 +769,4 @@ pub(crate) fn begin_pull_request_full_refresh(
     started_at: i64,
 ) -> Result<PullRequestSyncState> {
     pull_request_sync::begin(engine, scope, started_at, true)
-}
-
-pub(crate) fn ingest_pull_request_page(
-    engine: &DurableEngine,
-    page: &PullRequestPage,
-) -> Result<PullRequestPageOutcome> {
-    pull_request_sync::ingest_page(engine, page)
-}
-
-pub(crate) fn apply_pull_request_inbox_page(
-    engine: &DurableEngine,
-    sweep: &PullRequestInboxSweep,
-    items: &[PullRequestInboxObservation],
-    observed_at: i64,
-) -> Result<PullRequestInboxPageOutcome> {
-    pull_request_inbox::apply_pull_request_inbox_page(engine, sweep, items, observed_at)
-}
-
-pub(crate) fn fail_pull_request_refresh(
-    engine: &DurableEngine,
-    scope: &PullRequestSyncScope,
-    generation: i64,
-    expected_revision: i64,
-    failure: PullRequestSyncFailure,
-    failed_at: i64,
-) -> Result<PullRequestSyncState> {
-    pull_request_sync::fail(engine, scope, generation, expected_revision, failure, failed_at)
-}
-
-pub fn find_pull_request_sync_state(
-    snapshot: &Snapshot,
-    scope: &PullRequestSyncScope,
-) -> Result<Option<PullRequestSyncState>> {
-    pull_request_sync::find_state(snapshot, scope)
 }

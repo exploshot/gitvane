@@ -142,11 +142,7 @@ pub fn upsert_local_pull_request_projection(
     store: &SqlStore,
     projection: &LocalPullRequestProjectionRecord,
 ) -> Result<()> {
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        stage_upsert(snapshot, &mut writes, projection)?;
-        Ok((writes, ()))
-    })
+    store.durable().update(|snapshot, writes| stage_upsert(snapshot, writes, projection))
 }
 
 pub fn upsert_local_pull_request_projection_if_unchanged(
@@ -154,16 +150,15 @@ pub fn upsert_local_pull_request_projection_if_unchanged(
     projection: &LocalPullRequestProjectionRecord,
     expected: Option<&LocalPullRequestProjectionRecord>,
 ) -> Result<bool> {
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let current =
             load(snapshot, &projection.record.repository_identity, &projection.record.id)?
                 .map(|(_, current)| current);
-        let mut writes = WriteSet::new();
         if current.as_ref() != expected {
-            return Ok((writes, false));
+            return Ok(false);
         }
-        stage_upsert(snapshot, &mut writes, projection)?;
-        Ok((writes, true))
+        stage_upsert(snapshot, writes, projection)?;
+        Ok(true)
     })
 }
 
@@ -212,15 +207,14 @@ pub fn delete_local_pull_request_projection_if_unchanged(
     projection
         .generation
         .ok_or_else(|| Error::Validation { reason: MISSING_GENERATION.to_owned() })?;
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let Some((version, current)) =
             load(snapshot, &projection.record.repository_identity, &projection.record.id)?
         else {
-            return Ok((writes, false));
+            return Ok(false);
         };
         if &current != projection {
-            return Ok((writes, false));
+            return Ok(false);
         }
         writes.delete_if(
             &LOCAL_PULL_REQUEST_PROJECTIONS,
@@ -230,6 +224,6 @@ pub fn delete_local_pull_request_projection_if_unchanged(
             ),
             version,
         )?;
-        Ok((writes, true))
+        Ok(true)
     })
 }

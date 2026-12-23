@@ -283,13 +283,9 @@ type BindingCandidate = (Option<i64>, Record<StoredModelPoolBinding>);
 
 fn commit_staged<T>(
     durable: &DurableEngine,
-    mut stage: impl FnMut(&Snapshot, &mut WriteSet) -> Result<T>,
+    stage: impl FnMut(&Snapshot, &mut WriteSet) -> Result<T>,
 ) -> Result<T> {
-    durable.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let value = stage(snapshot, &mut writes)?;
-        Ok((writes, value))
-    })
+    durable.update(stage)
 }
 
 fn artifact_key(id: &str) -> RecordKey {
@@ -682,8 +678,7 @@ impl SqlStore {
         T: Send + 'static,
         F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
     {
-        let durable = self.durable_handle();
-        self.read(move || work(&durable.snapshot()?)).await
+        self.read_snapshot(work).await
     }
 
     pub async fn agent_artifact_run_id(&self, artifact_id: String) -> Result<AgentRunId> {

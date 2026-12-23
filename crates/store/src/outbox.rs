@@ -194,7 +194,7 @@ impl SqlStore {
             return Err(Error::Validation { reason: LEGACY_KIND_ENQUEUE.to_owned() });
         }
         require_consistent_head(&enqueue)?;
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let index_key = sequence_key(&pull_request_id, &enqueue.idempotency_key);
             if let Some(index) = snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)? {
                 let live = snapshot
@@ -235,7 +235,6 @@ impl SqlStore {
                 state: OutboxState::Queued,
                 enqueued_at,
             };
-            let mut writes = WriteSet::new();
             writes.put_if(
                 &OUTBOX_OPERATIONS,
                 &operation_key(&pull_request_id, sequence),
@@ -254,7 +253,7 @@ impl SqlStore {
                 RecordVersion::ABSENT,
                 &sequence,
             )?;
-            Ok((writes, entry))
+            Ok(entry)
         })
     }
 
@@ -267,7 +266,7 @@ impl SqlStore {
         transitioned_at: i64,
     ) -> Result<OutboxEntry> {
         require_set(&[&pull_request_id, &idempotency_key])?;
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let index = snapshot.get(
                 &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
                 &sequence_key(&pull_request_id, &idempotency_key),
@@ -289,7 +288,6 @@ impl SqlStore {
             let current = decode_entry(&stored.value)?;
             require_transition(&idempotency_key, current.state, expected, next)?;
             let entry = OutboxEntry { state: next, ..current };
-            let mut writes = WriteSet::new();
             if next.is_finished() {
                 writes.delete_if(&OUTBOX_OPERATIONS, &key, stored.version)?;
                 if next == OutboxState::Conflict(OutboxConflictReason::Discarded) {
@@ -302,7 +300,7 @@ impl SqlStore {
             } else {
                 writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
             }
-            Ok((writes, entry))
+            Ok(entry)
         })
     }
 
@@ -314,7 +312,7 @@ impl SqlStore {
         current_head: String,
     ) -> Result<OutboxEntry> {
         require_set(&[&pull_request_id, &idempotency_key, &current_head])?;
-        self.durable().commit_optimistic(|snapshot| {
+        self.durable().update(|snapshot, writes| {
             let index = snapshot
                 .get(
                     &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
@@ -338,16 +336,14 @@ impl SqlStore {
                 state: OutboxState::Queued,
                 ..current
             };
-            let mut writes = WriteSet::new();
             writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
-            Ok((writes, entry))
+            Ok(entry)
         })
     }
 
     pub async fn list_outbox(&self, pull_request_id: String) -> Result<Vec<OutboxEntry>> {
         require_set(&[&pull_request_id])?;
-        let durable = self.durable_handle();
-        self.read(move || pull_request_entries(&durable.snapshot()?, &pull_request_id)).await
+        self.read_snapshot(move |snapshot| pull_request_entries(snapshot, &pull_request_id)).await
     }
 
     pub async fn list_repository_outbox(

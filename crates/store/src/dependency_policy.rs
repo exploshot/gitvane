@@ -5,7 +5,7 @@ use shared_types::{
 };
 
 use crate::SqlStore;
-use crate::engine::{DEPENDENCY_POLICIES, RecordKey, WriteSet};
+use crate::engine::{DEPENDENCY_POLICIES, RecordKey};
 
 const TOO_MANY_POLICIES: &str = "dependency policy limit reached for repository";
 const OVERSIZED_POLICY: &str = "dependency policy field exceeds its byte limit";
@@ -52,14 +52,13 @@ pub fn update_dependency_policy_state<T>(
     mut update: impl FnMut(&mut DependencyPolicyState) -> Result<T>,
 ) -> Result<T> {
     let key = RecordKey::new().text(repository_identity);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let mut state = snapshot
             .get(&DEPENDENCY_POLICIES, &key)?
             .map_or_else(DependencyPolicyState::default, |record| record.value);
         let outcome = update(&mut state)?;
         validate(&state)?;
-        let mut writes = WriteSet::new();
         writes.put(&DEPENDENCY_POLICIES, &key, &state)?;
-        Ok((writes, outcome))
+        Ok(outcome)
     })
 }

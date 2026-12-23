@@ -39,7 +39,7 @@ pub(crate) fn stage_upsert(
     writes.put(&WORKTREES_BY_REPOSITORY, &index_key(&record.repository_id, &record.id), &record.id)
 }
 
-pub(crate) fn list_for_repository(
+pub fn list_for_repository(
     snapshot: &Snapshot,
     repository_id: &RecordId,
 ) -> Result<Vec<WorktreeRecord>> {
@@ -56,6 +56,6 @@ pub(crate) fn list_for_repository(
     Ok(records)
 }
 
-pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<WorktreeRecord>> {
+pub fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<WorktreeRecord>> {
     Ok(snapshot.get(&WORKTREES, &worktree_key(id))?.map(|record| record.value))
 }

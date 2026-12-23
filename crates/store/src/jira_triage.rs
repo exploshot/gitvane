@@ -212,7 +212,7 @@ pub async fn save_queue(
     let key = RecordKey::new().text(&connection.connection_id);
     access(store, connection, None, move |store, _, _| {
         let saved = JiraQueue { revision: next_revision(queue.revision)?, ..queue };
-        store.durable().commit_optimistic(|snapshot| {
+        store.durable().update(|snapshot, writes| {
             let previous = read_queue(snapshot, &key)?;
             if previous.revision != queue.revision {
                 return Err(Error::StoreWriteConflict {
@@ -221,9 +221,7 @@ pub async fn save_queue(
                     found: previous.revision,
                 });
             }
-            let mut writes = WriteSet::new();
-            writes.put(&JIRA_QUEUE, &key, &saved)?;
-            Ok((writes, ()))
+            writes.put(&JIRA_QUEUE, &key, &saved)
         })?;
         Ok(saved)
     })
@@ -303,7 +301,7 @@ pub async fn sync_window(
         if !issue_cache_store::replace(&cache, &keys.scope, Some(&keys.fence), &view, &entries)? {
             return Err(Error::JiraResultsTooLarge);
         }
-        let progress = store.durable().commit_optimistic(|snapshot| {
+        let progress = store.durable().update(|snapshot, writes| {
             let mut progress = match snapshot.get(&JIRA_PROGRESS, &key)? {
                 Some(record) => record.value,
                 None => Progress { jql: jql.clone(), ..Progress::default() },
@@ -312,9 +310,8 @@ pub async fn sync_window(
             progress.window = window;
             progress.selected = progress.selected.filter(|id| keyset.contains(id));
             progress.keys.clone_from(&keyset);
-            let mut writes = WriteSet::new();
             writes.put(&JIRA_PROGRESS, &key, &progress)?;
-            Ok((writes, progress))
+            Ok(progress)
         })?;
         Ok(progress.snapshot(issues, Freshness::Fresh))
     })
@@ -331,7 +328,7 @@ pub async fn mark(
 ) -> Result<()> {
     access(store, connection, None, move |store, prefix, _| {
         let view = prefix.text(&jql);
-        store.durable().commit_optimistic(|snapshot| {
+        store.durable().update(|snapshot, writes| {
             let mut progress = snapshot.get(&JIRA_PROGRESS, &view)?.ok_or_else(invalid)?.value;
             if !progress.keys.contains(&key)
                 || selected.as_ref().is_some_and(|id| !progress.keys.contains(id))
@@ -344,9 +341,7 @@ pub async fn mark(
                 progress.reviewed.remove(&key);
             }
             progress.selected.clone_from(&selected);
-            let mut writes = WriteSet::new();
-            writes.put(&JIRA_PROGRESS, &view, &progress)?;
-            Ok((writes, ()))
+            writes.put(&JIRA_PROGRESS, &view, &progress)
         })
     })
     .await

@@ -297,6 +297,17 @@ impl Engine {
         Snapshot::begin(&self.database)
     }
 
+    pub(crate) fn update<T>(
+        &self,
+        mut stage: impl FnMut(&Snapshot, &mut WriteSet) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.commit_optimistic(|snapshot| {
+            let mut writes = WriteSet::new();
+            let value = stage(snapshot, &mut writes)?;
+            Ok((writes, value))
+        })
+    }
+
     pub fn commit_optimistic<T>(
         &self,
         mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,

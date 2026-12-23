@@ -107,8 +107,7 @@ pub fn untrust_device(store: &SqlStore, repository: &str, device: &str) -> Resul
     identifier(repository)?;
     identifier(device)?;
     let key = trusted_key(repository, device);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let mut removed = false;
         let mut trusted_elsewhere = false;
         for (other, record) in snapshot.scan_prefix(&TEAM_TRUSTED_DEVICES, &RecordKey::new())? {
@@ -125,7 +124,7 @@ pub fn untrust_device(store: &SqlStore, repository: &str, device: &str) -> Resul
         if !trusted_elsewhere {
             writes.delete_prefix(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device))?;
         }
-        Ok((writes, removed))
+        Ok(removed)
     })
 }
 
@@ -196,10 +195,8 @@ pub fn append_team_change_after(
 ) -> Result<()> {
     identifier(document)?;
     identifier(change_id)?;
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        stage_change(snapshot, &mut writes, document, change_id, change, head)?;
-        Ok((writes, ()))
+    store.durable().update(|snapshot, writes| {
+        stage_change(snapshot, writes, document, change_id, change, head)
     })
 }
 
@@ -272,11 +269,7 @@ pub fn rebind_team_documents(
 ) -> Result<ReboundTeamDocuments> {
     identifier(from)?;
     identifier(to)?;
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let moved = stage_rebind(snapshot, &mut writes, from, to)?;
-        Ok((writes, moved))
-    })
+    store.durable().update(|snapshot, writes| stage_rebind(snapshot, writes, from, to))
 }
 
 fn stage_rebind(
@@ -308,16 +301,15 @@ pub fn recognise_team_repository(store: &SqlStore, repository: &str, id: &str) -
     identifier(repository)?;
     identifier(id)?;
     let key = RecordKey::new().text(repository);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
+    store.durable().update(|snapshot, writes| {
         let known = snapshot.get(&TEAM_REPOSITORY_IDS, &key)?;
         let version = match known {
-            Some(known) if known.value == id => return Ok((writes, ())),
+            Some(known) if known.value == id => return Ok(()),
             Some(known) => {
                 let retired = format!("{repository}{RETIRED_REPOSITORY_SEPARATOR}{}", known.value);
                 let bindings = snapshot.scan_prefix(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new())?;
                 if bindings.iter().any(|(_, owner)| owner.value == repository) {
-                    stage_rebind(snapshot, &mut writes, repository, &retired)?;
+                    stage_rebind(snapshot, writes, repository, &retired)?;
                 } else {
                     writes.delete_prefix(&TEAM_TRUSTED_DEVICES, &key)?;
                 }
@@ -326,8 +318,7 @@ pub fn recognise_team_repository(store: &SqlStore, repository: &str, id: &str) -
             }
             None => RecordVersion::ABSENT,
         };
-        writes.put_if(&TEAM_REPOSITORY_IDS, &key, version, &id.to_owned())?;
-        Ok((writes, ()))
+        writes.put_if(&TEAM_REPOSITORY_IDS, &key, version, &id.to_owned())
     })
 }
 
@@ -342,23 +333,21 @@ pub fn create_team_document(
     identifier(repository)?;
     identifier(change_id)?;
     let binding = RecordKey::new().text(document);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         if snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)?.is_some()
             || !changes_in(snapshot, document)?.is_empty()
         {
             return Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists });
         }
-        let mut writes = WriteSet::new();
         stage_change(
             snapshot,
-            &mut writes,
+            writes,
             document,
             change_id,
             change,
             TeamLogHead(RecordVersion::ABSENT),
         )?;
-        writes.put(&TEAM_DOCUMENT_BINDINGS, &binding, &repository.to_owned())?;
-        Ok((writes, ()))
+        writes.put(&TEAM_DOCUMENT_BINDINGS, &binding, &repository.to_owned())
     })
 }
 
@@ -369,13 +358,11 @@ pub fn merge_team_snapshot(
 ) -> Result<()> {
     identifier(document)?;
     let snapshot_key = RecordKey::new().text(document).text(TEAM_SNAPSHOT_ID);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let previous = snapshot.get(&TEAM_CHANGE_LOG, &snapshot_key)?;
         let expected = previous.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
         let merged = merge(&changes_in(snapshot, document)?)?;
-        let mut writes = WriteSet::new();
-        writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
-        Ok((writes, ()))
+        writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)
     })
 }
 
@@ -404,11 +391,10 @@ pub fn replace_team_changes(
     identifier(document)?;
     let changes = RecordKey::new().text(document);
     let snapshot_key = changes.clone().text(TEAM_SNAPSHOT_ID);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         if changes_in(snapshot, document)? != expected {
             return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
         }
-        let mut writes = WriteSet::new();
         for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &changes)? {
             let id = change_id(&key)?;
             if id != TEAM_HEAD_ID && id != TEAM_SNAPSHOT_ID {
@@ -419,8 +405,7 @@ pub fn replace_team_changes(
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, version, &replacement.to_vec())?;
         let moved = TEAM_SNAPSHOT_ID.as_bytes().to_vec();
         let head = head_in(snapshot, document)?;
-        writes.put_if(&TEAM_CHANGE_LOG, &head_key(document), head.0, &moved)?;
-        Ok((writes, ()))
+        writes.put_if(&TEAM_CHANGE_LOG, &head_key(document), head.0, &moved)
     })
 }
 
@@ -435,16 +420,15 @@ pub fn migrate_team_document(
     let source = RecordKey::new().text(from);
     let target = RecordKey::new().text(to);
     let snapshot_key = target.clone().text(TEAM_SNAPSHOT_ID);
-    store.durable().commit_optimistic(|snapshot| {
+    store.durable().update(|snapshot, writes| {
         let mut legacy = Vec::new();
         for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &source)? {
             if change_id(&key)? != TEAM_HEAD_ID {
                 legacy.push((key, record));
             }
         }
-        let mut writes = WriteSet::new();
         if legacy.is_empty() {
-            return Ok((writes, ()));
+            return Ok(());
         }
         legacy.sort_by_key(|(_, record)| record.version);
         let expected = snapshot
@@ -456,7 +440,7 @@ pub fn migrate_team_document(
         for (key, record) in legacy.iter() {
             writes.delete_if(&TEAM_CHANGE_LOG, key, record.version)?;
         }
-        Ok((writes, ()))
+        Ok(())
     })
 }
 

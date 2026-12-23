@@ -34,7 +34,7 @@ repository = "https://github.com/exploshot/next-git-gui"
 uuid = "1"
 parking_lot = "0.12"
 open = "=5.4.4"
-rmcp = { version = "=3.5.0", default-features = false, features = ["server"] }
+rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 clap = { version = "4.5", features = ["derive"] }
@@ -124,7 +124,7 @@ chrono = "0.4.45"
 jiff = "=0.2.37"
 toml = "0.8"
 toml_edit = "0.22.27"
-zip = { version = "6", default-features = false, features = ["deflate"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 rustix = { version = "1.1.4", features = ["event", "fs", "pipe", "process", "stdio", "termios", "time"] }
 libc = "=0.2.189"
 syn = { version = "2", features = ["full", "visit", "extra-traits", "parsing", "proc-macro"] }

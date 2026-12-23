@@ -767,10 +767,7 @@ impl GithubAdapter {
         {
             return Ok(WriteOutcome::uncertain());
         }
-        match fault {
-            Some(fault) => Ok(WriteOutcome::ConfirmedWithFault { value: verified, fault }),
-            None => Ok(WriteOutcome::Confirmed(verified)),
-        }
+        Ok(WriteOutcome::confirmed(verified, fault))
     }
 
     async fn change_request_once(
@@ -1368,10 +1365,7 @@ impl GithubAdapter {
                 Err(uncertain) => return Ok(uncertain),
             }
         }
-        Ok(match fault {
-            Some(fault) => WriteOutcome::ConfirmedWithFault { value: (), fault },
-            None => WriteOutcome::Confirmed(()),
-        })
+        Ok(WriteOutcome::confirmed((), fault))
     }
 
     pub async fn create_change_request(
@@ -1824,10 +1818,7 @@ fn confirm_retarget(
             ),
         });
     }
-    Ok(match fault {
-        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
-        None => WriteOutcome::Confirmed(verified),
-    })
+    Ok(WriteOutcome::confirmed(verified, fault))
 }
 
 fn cross_fork_native_stack_rejected(number: u64) -> Error {
@@ -1863,10 +1854,7 @@ pub(crate) fn confirm_native_stack(
             ),
         });
     }
-    Ok(match fault {
-        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
-        None => WriteOutcome::Confirmed(verified),
-    })
+    Ok(WriteOutcome::confirmed(verified, fault))
 }
 
 pub(crate) fn confirm_unstacked(
@@ -1884,10 +1872,7 @@ pub(crate) fn confirm_unstacked(
             ),
         });
     }
-    Ok(match fault {
-        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
-        None => WriteOutcome::Confirmed(verified),
-    })
+    Ok(WriteOutcome::confirmed(verified, fault))
 }
 
 fn confirm_native_stack_member_at_top(
@@ -1904,10 +1889,7 @@ fn confirm_native_stack_member_at_top(
             ),
         });
     }
-    Ok(match fault {
-        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
-        None => WriteOutcome::Confirmed(verified),
-    })
+    Ok(WriteOutcome::confirmed(verified, fault))
 }
 
 fn native_stack_page_limit_exceeded() -> Error {

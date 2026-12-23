@@ -1,3 +1,4 @@
+use crate::connection::CancelOnDrop;
 use crate::ssh_staging::Input;
 use crate::{
     AuthSecret, Cancellation, SshDaemonLauncher, SshLauncherExit, SshStderrTail, StagedDaemon,
@@ -54,12 +55,6 @@ impl OwnedRemoteDaemon {
         let result = launcher.shutdown().await;
         drop((receipt, secret, expected_version));
         result
-    }
-}
-struct CancelOnDrop(Cancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.request();
     }
 }
 struct PreparedInput {

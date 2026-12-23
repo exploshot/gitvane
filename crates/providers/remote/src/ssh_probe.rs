@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use shared_errors::SshProbeError;
@@ -13,7 +13,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::Cancellation;
-use crate::ssh_invocation::{add_hardened_arguments, add_port};
+use crate::connection::CancelOnDrop;
+use crate::ssh_invocation;
 use crate::ssh_spawn::spawn_with_retry_async;
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -47,13 +48,6 @@ pub struct SshProbeResult {
     pub state: DaemonProbeState,
     pub stderr: Vec<u8>,
     pub stderr_truncated: bool,
-}
-
-struct CancelOnDrop(Cancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.request();
-    }
 }
 
 struct Readers {
@@ -97,20 +91,13 @@ fn command(config: &SshProbeConfig) -> ProbeResult<Command> {
         .parent()
         .and_then(Path::to_str)
         .ok_or_else(|| invalid("remote_binary"))?;
-    let mut command = Command::new(&config.ssh_binary);
-    add_hardened_arguments(&mut command);
-    add_port(&mut command, config.port);
-    if let Some(user) = &config.user {
-        command.arg("-l").arg(user);
-    }
-    command
-        .arg("--")
-        .arg(&config.host)
-        .arg(format!("sh -c '{PROBE_SCRIPT}' sh '{binary}' '{parent}'"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let mut command = ssh_invocation::command(
+        &config.ssh_binary,
+        config.port,
+        config.user.as_deref(),
+        &config.host,
+    );
+    command.arg(format!("sh -c '{PROBE_SCRIPT}' sh '{binary}' '{parent}'"));
     Ok(command)
 }
 

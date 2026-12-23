@@ -47,8 +47,8 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::connection::{
-    self, AuthSecret, CLIENT_URL, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
-    REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
+    self, AuthSecret, CLIENT_URL, CancelOnDrop, Cancellation, HANDSHAKE_TIMEOUT, Heartbeat,
+    HeartbeatTick, REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
 
 const LOCAL_DAEMON_AUTH_HOST: &str = "GitVane daemon";
@@ -121,13 +121,6 @@ struct Pending<P, R> {
 enum Command<P, R> {
     Request(Pending<P, R>),
     Close,
-}
-
-struct CancelOnDrop(Cancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.request();
-    }
 }
 
 impl<P: RpcOperation + Clone + Serialize + Send + 'static, R: DeserializeOwned + Send + 'static>

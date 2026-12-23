@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, back_action, badge, button, muted_text,
-    press, press_if, pressable, section_title, text_action, toggle,
+    ActionHandler, BadgeTone, ButtonKind, action_click, action_press, action_press_if, back_action,
+    badge, button, muted_text, press, pressable, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -38,7 +38,7 @@ fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) ->
                 settings_tree_row(tab.label(), active == tab, None)
                     .debug_selector(move || selector),
                 id,
-                press(action_click(on_action, RepositorySettingsAction::Select(tab))),
+                action_press(on_action, RepositorySettingsAction::Select(tab)),
             )
             .into_any_element()
         }),
@@ -114,10 +114,7 @@ fn grant_row(
         [text_action(
             repo_settings_action_id(index, copy::ACTION_REVOKE),
             copy::ACTION_REVOKE,
-            press(action_click(
-                on_action,
-                RepositorySettingsAction::RevokeGrant(grant.identity.clone()),
-            )),
+            action_press(on_action, RepositorySettingsAction::RevokeGrant(grant.identity.clone())),
         )
         .into_any_element()],
     )
@@ -133,7 +130,7 @@ fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) ->
         ButtonKind::Primary,
         AUTHORIZE_GRANT_ID,
         label,
-        press_if(!body.authorizing, action_click(on_action, RepositorySettingsAction::Authorize)),
+        action_press_if(!body.authorizing, on_action, RepositorySettingsAction::Authorize),
     );
     let help = div().py_3().child(muted_text(copy::REPO_SETTINGS_ACCESS_HELP)).into_any_element();
     let grants: Vec<AnyElement> = match &body.grants {
@@ -221,7 +218,7 @@ pub fn repository_settings_panel(
         back_action(
             REPO_SETTINGS_CLOSE_ID,
             copy::REPO_SETTINGS_CLOSE,
-            press(action_click(on_action, RepositorySettingsAction::Close)),
+            action_press(on_action, RepositorySettingsAction::Close),
         ),
         tree(tab, on_action),
         settings_page(Some(header), groups),

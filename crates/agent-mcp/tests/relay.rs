@@ -533,7 +533,7 @@ fn host_transport_has_no_tcp_listener_or_http_server_feature() {
     assert!(manifest.contains("name = \"agent-mcp\""));
     assert!(manifest.contains("rmcp = { workspace = true }"));
     assert!(workspace.contains(
-        "rmcp = { version = \"=3.5.0\", default-features = false, features = [\"server\"] }"
+        "rmcp = { version = \"=3.12.1\", default-features = false, features = [\"server\"] }"
     ));
     assert!(server.contains("ServerHandler\n    for RunHandler<A, E, U>"));
     for forbidden in ["TcpListener", "tokio::net", "axum", "hyper", "http-server"] {

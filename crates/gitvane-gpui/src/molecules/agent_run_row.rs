@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb, rgba};
 use shared_types::agent_run_metrics::RunProgress;
@@ -45,13 +46,10 @@ pub fn agent_run_row(
     let palette = theme::palette();
     let id = agent_run_row_id(&run.run_id);
     let selector = id.clone();
-    let trailing = div().flex().flex_none().items_center().gap_1().children(controls);
-    let body = div()
+    let trailing = layout::inline(layout::COMPACT).flex_none().children(controls);
+    let body = layout::inline(px(theme::SPACE_8_PX))
         .group(ROW_GROUP)
         .debug_selector(move || selector.to_string())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8_PX))
         .h(px(theme::AGENT_RUN_ROW_HEIGHT_PX))
         .px(px(theme::SPACE_8_PX))
         .when(selected, |body| body.bg(palette.accent_bg.rgba()))

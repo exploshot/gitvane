@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -40,12 +41,9 @@ pub fn code_search_panel(
                 .into_any_element(),
         );
     }
-    div()
+    layout::column(layout::COMPACT)
         .debug_selector(|| CODE_SEARCH_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_none()
-        .gap_1()
         .p_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
@@ -56,7 +54,7 @@ pub fn code_search_panel(
             scrollbar_frame(
                 (ElementId::from(CODE_SEARCH_HITS_ID), SCROLL_FRAME_SUFFIX),
                 scroll,
-                div().id(CODE_SEARCH_HITS_ID).flex().flex_col().children(hits).children(lines),
+                gpui_base::v_flex().id(CODE_SEARCH_HITS_ID).children(hits).children(lines),
             )
             .max_h(px(theme::CODE_SEARCH_PANEL_MAX_HEIGHT_PX))
             .flex_none(),

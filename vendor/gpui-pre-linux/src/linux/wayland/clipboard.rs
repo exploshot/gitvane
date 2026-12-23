@@ -21,8 +21,6 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 
-/// Mime type clipboard managers such as KDE Klipper use to skip history and
-/// overlay display for a clipboard entry holding a secret.
 pub(crate) const CONCEALED_MIME_TYPE: &str = "x-kde-passwordManagerHint";
 const CONCEALED_HINT_VALUE: &[u8] = b"secret";
 

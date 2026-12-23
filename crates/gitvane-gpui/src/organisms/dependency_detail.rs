@@ -6,8 +6,8 @@ use gpui_component::scroll::Scrollable;
 use super::dependency_package_facts::{comparison_section, dependency_package_facts, lines};
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
-    ActionHandler, ChipSize, IconButtonKind, IconName, ScrollRegion, action_click, badge,
-    icon_button, meta_text, mono_text, muted_text, outline_chip, press, pressable, skeleton_line,
+    ActionHandler, ChipSize, IconButtonKind, IconName, ScrollRegion, action_press, badge,
+    icon_button, meta_text, mono_text, muted_text, outline_chip, pressable, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -34,13 +34,11 @@ fn origin_row(
             .child(skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH))
             .into_any_element(),
         DependencyOriginView::Openable(line) => pressable(
-            div()
-                .flex_1()
-                .min_w_0()
+            layout::flexible()
                 .text_color(rgb(theme::palette().accent))
                 .child(SharedString::from(line.clone())),
             DEPENDENCIES_ORIGIN_ID,
-            press(action_click(on_action, DependencyAction::OpenOrigin)),
+            action_press(on_action, DependencyAction::OpenOrigin),
         )
         .into_any_element(),
         DependencyOriginView::Unavailable(line) => {
@@ -60,11 +58,8 @@ fn sub_row(row: &DependencyInventoryRowView) -> Div {
     } else {
         copy::DEPENDENCY_DETAIL_TRANSITIVE
     };
-    div()
-        .flex()
+    layout::inline(layout::NORMAL)
         .flex_wrap()
-        .items_center()
-        .gap_2()
         .mt_1()
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
         .text_color(rgb(palette.text_muted))
@@ -79,16 +74,14 @@ fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement
         IconName::X,
         copy::DEPENDENCY_DETAIL_CLOSE,
         IconButtonKind::Compact,
-        press(action_click(on_action, DependencyAction::CloseDetail)),
+        action_press(on_action, DependencyAction::CloseDetail),
     )
 }
 
 fn title(name: &str, version: Option<&str>) -> Div {
     let palette = theme::palette();
-    div()
-        .flex()
+    layout::row(layout::NORMAL)
         .items_baseline()
-        .gap_2()
         .min_w_0()
         .text_size(px(theme::DEPENDENCY_TITLE_TEXT_PX))
         .font_weight(FontWeight::SEMIBOLD)
@@ -104,10 +97,8 @@ fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Scrollable<Div>
         Some(version) => format!("{scope}-{name}-{version}"),
         None => format!("{scope}-{name}"),
     };
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .h_full()
         .pt(px(theme::SPACE_14_PX))
         .px(px(theme::SPACE_16_PX))

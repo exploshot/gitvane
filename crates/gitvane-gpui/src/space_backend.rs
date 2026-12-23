@@ -235,7 +235,7 @@ impl SpaceBackend {
                 account: account.status().await?.state,
                 device: None,
                 spaces: Vec::new(),
-                elsewhere: Vec::new(),
+                elsewhere: Some(Vec::new()),
                 failures: Vec::new(),
             };
             for stored in service.list().await? {
@@ -288,10 +288,14 @@ impl SpaceBackend {
                         let unknown = |space: &SpaceId| {
                             overview.spaces.iter().all(|stored| stored.space != *space)
                         };
-                        overview.elsewhere =
-                            listed.into_iter().map(|space| space.id).filter(unknown).collect();
+                        overview.elsewhere = Some(
+                            listed.into_iter().map(|space| space.id).filter(unknown).collect(),
+                        );
                     }
-                    Err(error) => overview.failures.push(error),
+                    Err(error) => {
+                        overview.elsewhere = None;
+                        overview.failures.push(error);
+                    }
                 }
             }
             Ok(overview)

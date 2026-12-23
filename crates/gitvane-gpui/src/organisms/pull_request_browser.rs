@@ -115,10 +115,8 @@ pub fn pull_request_browser(
     let row_px = density.row_height_px();
     let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
     let shown = visible(&entries, row_px, -f32::from(scroll.offset().y), viewport_px);
-    let list = div()
+    let list = gpui_base::v_flex()
         .id(PR_BROWSER_LIST_ID)
-        .flex()
-        .flex_col()
         .child(div().flex_none().h(px(shown.before_px)))
         .children(entries[shown.range].iter().map(|entry| -> AnyElement {
             match entry {

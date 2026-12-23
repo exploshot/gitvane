@@ -11,23 +11,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    SPACE_DIALOG_ADMITTED_CODE_ID, SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CONFIRM_ID,
-    SPACE_DIALOG_OWN_CODE_ID, SPACE_DIALOG_RECOVERY_CODE_ID, SPACE_DIALOG_SELECTOR,
+    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CODE_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_SELECTOR,
     SPACE_DIALOG_SUBMIT_ID, SPACE_FINGERPRINT_SELECTOR, space_control_id,
 };
 use crate::messages::escape_control;
 use crate::model::{SpaceAction, SpaceDialog, SpaceStep};
 use crate::molecules::{radio_row, secret_field};
 use crate::theme;
-
-fn shown_code_id(step: &SpaceStep) -> &'static str {
-    match step {
-        SpaceStep::JoinCode { .. } => SPACE_DIALOG_OWN_CODE_ID,
-        SpaceStep::Admitted { .. } => SPACE_DIALOG_ADMITTED_CODE_ID,
-        SpaceStep::RecoveryCode { .. } => SPACE_DIALOG_RECOVERY_CODE_ID,
-        _ => SPACE_DIALOG_SELECTOR,
-    }
-}
 
 fn fingerprint_block(title: &'static str, device: DeviceId) -> Div {
     layout::column(layout::COMPACT).child(section_title(title)).child(
@@ -74,7 +64,7 @@ pub fn space_dialog(
         let save = press_if(saves, action_click(on_action, SpaceAction::SaveCode));
         layout::column(layout::COMPACT)
             .child(section_title(lines.shown))
-            .child(secret_field(shown_code_id(&dialog.step), code).on_save(save))
+            .child(secret_field(SPACE_DIALOG_CODE_ID, code).on_save(save))
     });
     let masked = matches!(dialog.step, SpaceStep::JoinCode { .. } | SpaceStep::RecoverCode { .. });
     let input = lines.field.map(|(label, placeholder)| {

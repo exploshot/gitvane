@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
 
@@ -12,11 +13,8 @@ pub fn commit_identity(
     committed: &SharedString,
 ) -> Div {
     let palette = theme::palette();
-    div()
+    layout::inline(px(theme::INLINE_GROUP_GAP_PX))
         .debug_selector(|| DETAIL_IDENTITY_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap(px(theme::INLINE_GROUP_GAP_PX))
         .line_height(relative(theme::DETAIL_IDENTITY_LINE_HEIGHT))
         .child(avatar(initials.clone(), theme::AVATAR_DETAIL_PX).image(picture))
         .child(

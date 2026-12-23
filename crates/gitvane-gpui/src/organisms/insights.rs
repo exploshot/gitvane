@@ -4,8 +4,8 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
-    IconName, ScrollRegion, action_click, compact_tab, meta_text, press, pressable, refresh_button,
-    text_action,
+    IconName, ScrollRegion, action_click, action_press, compact_tab, meta_text, pressable,
+    refresh_button, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -69,7 +69,7 @@ fn segment(
     pressable(
         compact_tab(div().debug_selector(move || selector.clone()), selected).child(label),
         id,
-        press(action_click(on_action, action)),
+        action_press(on_action, action),
     )
     .into_any_element()
 }
@@ -115,35 +115,26 @@ fn dashboard_bar(
     updated: Option<String>,
     on_action: &InsightsHandler,
 ) -> Div {
-    div()
+    layout::inline(layout::NORMAL)
         .debug_selector(|| INSIGHTS_BAR_SELECTOR.to_owned())
         .flex_none()
-        .flex()
         .flex_wrap()
-        .items_center()
-        .gap_2()
         .px(px(theme::SPACE_8_PX))
         .py(px(theme::SPACE_8_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
         .child(
-            div()
+            layout::inline(layout::NORMAL)
                 .debug_selector(|| INSIGHTS_CONTROLS_SELECTOR.to_owned())
-                .flex()
                 .flex_wrap()
-                .items_center()
-                .gap_2()
                 .child(range_tabs(preset, on_action))
                 .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
                 .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.1)),
         )
         .child(
-            div()
+            layout::inline(layout::LOOSE)
                 .ml_auto()
-                .flex()
-                .items_center()
-                .gap_3()
                 .child(meta_text(match updated {
                     Some(at) => copy::insights_updated(&at),
                     None => copy::INSIGHTS_NOT_UPDATED.to_owned(),
@@ -371,7 +362,7 @@ fn matches_panel(frame: &Frame, ready: &InsightsReady, label: String) -> Div {
                 text_action(
                     INSIGHTS_CLEAR_ID,
                     copy::INSIGHTS_CLEAR_SELECTION,
-                    press(action_click(frame.on_action, InsightsAction::ClearPick)),
+                    action_press(frame.on_action, InsightsAction::ClearPick),
                 )
                 .into_any_element(),
             ],
@@ -460,13 +451,11 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
             grid_rows(&frame, Some(ready.as_ref()), grouping, ci, dependencies)
         }
     };
-    div()
+    gpui_base::v_flex()
         .debug_selector(|| INSIGHTS_PANEL_SELECTOR.to_owned())
         .w_full()
         .flex_1()
         .min_h_0()
-        .flex()
-        .flex_col()
         .child(dashboard_bar(preset, fields, updated, on_action))
         .child(
             div()

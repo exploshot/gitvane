@@ -7,8 +7,8 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click,
-    badge, button, edit_action, icon_button, meta_text, press, press_if, scrolled_rows,
-    selected_wash, virtual_list,
+    action_press, action_press_if, badge, button, edit_action, icon_button, meta_text,
+    scrolled_rows, secondary_button, selected_wash, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -99,10 +99,10 @@ fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
                     IconName::X,
                     copy::SUBMODULE_MODAL_CLOSE,
                     IconButtonKind::Chrome,
-                    press(action_click(
+                    action_press(
                         on_action,
                         SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
-                    )),
+                    ),
                 )),
         )
         .children(view.unavailable.as_ref().map(|reason| {
@@ -252,19 +252,17 @@ fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
     let view = props.view;
     modal_footer()
         .children(view.actions.iter().map(|(action, label)| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 submodule_modal_action_id(label),
                 *label,
-                press(action_click(on_action, SubmoduleModalAction::Manage(*action))),
+                action_click(on_action, SubmoduleModalAction::Manage(*action)),
             )
         }))
         .children(props.history.can_grow().then(|| {
-            button(
-                ButtonKind::Secondary,
+            secondary_button(
                 SUBMODULE_MODAL_MORE_ID,
                 copy::SUBMODULE_HISTORY_MORE,
-                press(action_click(on_action, SubmoduleModalAction::LoadMore)),
+                action_click(on_action, SubmoduleModalAction::LoadMore),
             )
         }))
         .child(div().flex_1())
@@ -273,14 +271,12 @@ fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
             ButtonKind::Primary,
             SUBMODULE_MODAL_CHECKOUT_ID,
             copy::SUBMODULE_CHECKOUT_COMMIT,
-            press_if(
+            action_press_if(
                 props.can_checkout,
-                action_click(
-                    on_action,
-                    SubmoduleModalAction::Manage(ManagementAction::CheckoutSubmoduleCommit(
-                        view.checkout_index,
-                    )),
-                ),
+                on_action,
+                SubmoduleModalAction::Manage(ManagementAction::CheckoutSubmoduleCommit(
+                    view.checkout_index,
+                )),
             ),
         ))
 }

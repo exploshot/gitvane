@@ -210,9 +210,9 @@ use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_rece
 
 pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
-    IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
-    deployment_text, sign_in_descriptor, sign_in_failure_detail, sign_in_finished, sign_in_line,
-    token_kind_text,
+    IntegrationKind, SCOPES, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
+    deployment_text, scope_text, sign_in_descriptor, sign_in_failure_detail, sign_in_finished,
+    sign_in_line, token_kind_text,
 };
 pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread,
@@ -420,7 +420,7 @@ pub use lane_geometry::{
     Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,
     lane_x, level_y, node_shape, overflows, pass_through, spans,
 };
-pub use layer_form::{LayerAction, LayerField, LayerForm};
+pub use layer_form::{LayerAction, LayerField, LayerForm, LayerSource};
 pub use live_effect::{EffectCard, EffectInputs, SavedSession, live_effect};
 pub use load_gate::Begin;
 pub use local_pull_request_form::{
@@ -481,9 +481,10 @@ pub use multiplan_panel::{
 };
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, UNIT_SCALE, Viewport, canvas_centre, dashed,
-    hit_test, minimap_frame, route_bounds, step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MARGIN_PX, MINIMAP_MIN_MARK_PX,
+    MINIMAP_WIDTH_PX, Minimap, PanZoom, Point2, Rect, Scene, SceneEdge, SceneFrame, UNIT_SCALE,
+    Viewport, canvas_centre, dashed, hit_test, minimap_frame, minimap_shown, route_bounds,
+    step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

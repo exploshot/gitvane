@@ -15,14 +15,12 @@ use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn positioned_text(top_left: Vertex, size: Vertex, label: String) -> Div {
-    div()
+    v_flex()
         .absolute()
         .left(px(top_left.0))
         .top(px(top_left.1))
         .w(px(size.0))
         .h(px(size.1))
-        .flex()
-        .flex_col()
         .items_center()
         .justify_center()
         .type_secondary()

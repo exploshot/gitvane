@@ -179,18 +179,14 @@ impl SettingsView {
             &on_action,
         );
         let progress = &self.accounts.gitvane;
-        let gitvane = progress
-            .status
-            .as_ref()
-            .filter(|status| status.state != GitVaneConnectionState::Unconfigured)
-            .map(|status| {
-                gitvane_account_row(
-                    status,
-                    progress.job.is_some() || progress.calling,
-                    progress.calling,
-                    &on_action,
-                )
-            });
+        let gitvane = progress.status.as_ref().map(|status| {
+            gitvane_account_row(
+                status,
+                progress.job.is_some() || progress.calling,
+                progress.calling,
+                &on_action,
+            )
+        });
         let accounts = account_connect(
             gitvane.into_iter().chain(connected),
             (&self.account_focus.openers, cx),
@@ -244,13 +240,13 @@ impl SettingsView {
                     cx.write_to_clipboard(ClipboardItem::new_string(enrollment.user_code.clone()));
                 }
             }
-            AccountAction::CycleScope => self.accounts.form.cycle_scope(),
             AccountAction::SetMenu(menu) => self.accounts.form.set_menu(menu),
             AccountAction::PickKind(kind) => self.accounts.form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => {
                 self.accounts.form.pick_deployment(deployment)
             }
             AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
+            AccountAction::PickScope(scope) => self.accounts.form.pick_scope(scope),
             AccountAction::Close => self.accounts.form.close(),
             AccountAction::RemoveRemaining => {
                 if let Some(tracker) = self.accounts.remaining.take() {

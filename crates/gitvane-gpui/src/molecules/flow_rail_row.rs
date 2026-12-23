@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
@@ -29,11 +30,8 @@ pub fn flow_rail_row_with_footer(
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let selector = view.selector.clone();
-    let body = div()
+    let body = layout::inline(px(theme::SPACE_6_PX))
         .debug_selector(move || selector.to_string())
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .min_h(px(theme::ROW_H_PX))
         .when(view.detail.is_some(), |row| row.py_1())
         .mx(px(theme::REF_ROW_INSET_PX))

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, FontWeight, MouseButton, Pixels, Point, SharedString, Stateful, Window,
-    div, px, rgb,
+    px, rgb,
 };
 
 use crate::atoms::{
@@ -53,11 +53,8 @@ pub fn section_header(
     action: Option<SectionAction>,
 ) -> Stateful<Div> {
     let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
-    let frame = div()
-        .flex()
+    let frame = layout::inline(px(theme::SPACE_6_PX))
         .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_6_PX))
         .h(px(theme::TABLE_HEADER_H_PX))
         .pl(px(theme::SPACE_8_PX))
         .pr(px(theme::SPACE_4_PX))

@@ -1,7 +1,8 @@
+use crate::molecules::content_layout as layout;
 use std::collections::HashMap;
 
 use gpui::prelude::*;
-use gpui::{Div, FocusHandle, div, px};
+use gpui::{Div, FocusHandle, px};
 
 use crate::atoms::{ActionHandler, BadgeTone};
 use crate::copy;
@@ -57,12 +58,10 @@ fn node_decisions(
             let rect = viewport.screen_rect(props.session.scene().nodes.get(slot)?);
             let target = format!("{}-{}", execution.id, node.node_id);
             Some(
-                div()
+                layout::row(px(theme::SPACE_4_PX))
                     .absolute()
                     .left(px(rect.x))
                     .top(px(rect.bottom() + theme::SPACE_4_PX))
-                    .flex()
-                    .gap(px(theme::SPACE_4_PX))
                     .children(decisions.iter().map(|decision| {
                         flow_decision_button(&target, execution, *decision, on_action)
                     })),

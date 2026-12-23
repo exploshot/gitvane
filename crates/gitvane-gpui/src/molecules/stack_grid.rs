@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
+use gpui::Div;
 use gpui::prelude::*;
-use gpui::{Div, div};
 
 use crate::atoms::muted_text;
 use crate::model::StackGrid;
@@ -15,10 +15,8 @@ pub fn stack_grid(selector: &'static str, grid: &StackGrid) -> Option<Div> {
         return None;
     }
     Some(
-        div()
+        gpui_base::v_flex()
             .debug_selector(move || selector.to_owned())
-            .flex()
-            .flex_col()
             .child(
                 layout::row(layout::NORMAL).px_2().children(
                     grid.headers.iter().map(|header| grow_cell().child(muted_text(*header))),

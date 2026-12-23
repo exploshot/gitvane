@@ -7,9 +7,9 @@ use gpui::{AnyElement, Div, FontWeight, MouseButton, SharedString, Stateful, div
 use shared_types::PolicyKind;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_click, badge,
-    count_badge, hover_reveal, icon_button, icon_sized, meta_text, mono_text, outline_chip, press,
-    press_if, pressable, ring_dot,
+    ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_press,
+    action_press_if, badge, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
+    mono_text, outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -112,13 +112,10 @@ fn column_frame(spec: &ColumnSpec) -> Div {
 }
 
 fn row_frame() -> Div {
-    div()
+    layout::inline(layout::NORMAL)
         .h(px(theme::ROW_H_PX))
         .w_full()
         .px(px(theme::SPACE_12_PX))
-        .flex()
-        .items_center()
-        .gap_2()
         .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
 }
 
@@ -213,22 +210,23 @@ fn row_menu(
             dependencies_part_id(DEPENDENCIES_PART_MENU_OPEN, key),
             copy::DEPENDENCY_ROW_MENU_OPEN,
             false,
-            press(action_click(on_action, DependencyAction::SelectRow(key))),
+            action_press(on_action, DependencyAction::SelectRow(key)),
         ))
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_COPY, key),
             copy::DEPENDENCY_ROW_MENU_COPY_URL,
             false,
-            press(action_click(on_action, DependencyAction::CopyPackageUrl(key))),
+            action_press(on_action, DependencyAction::CopyPackageUrl(key)),
         ))
         .children(POLICY_KINDS.into_iter().map(|kind| {
             menu_row(
                 dependencies_part_id(DEPENDENCIES_PART_MENU_POLICY, format!("{key}-{kind:?}")),
                 copy::dependency_policy_kind_label(kind),
                 false,
-                press_if(
+                action_press_if(
                     kind != PolicyKind::Stay || row.stay_allowed,
-                    action_click(on_action, DependencyAction::RowPolicy(key, kind)),
+                    on_action,
+                    DependencyAction::RowPolicy(key, kind),
                 ),
             )
         }))
@@ -277,7 +275,7 @@ pub fn dependency_inventory_row(
     let pressed = pressable(
         body,
         dependencies_row_id(key),
-        press(action_click(on_action, DependencyAction::SelectRow(key))),
+        action_press(on_action, DependencyAction::SelectRow(key)),
     );
     let dismiss = Rc::clone(on_action);
     dropdown_host(
@@ -313,7 +311,7 @@ pub fn dependency_table_header(
             pressable(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
-                press(action_click(on_action, DependencyAction::SortBy(spec.column))),
+                action_press(on_action, DependencyAction::SortBy(spec.column)),
             )
         }),
     )
@@ -342,7 +340,7 @@ pub fn dependency_group_row(
     pressable(
         body,
         dependencies_part_id(DEPENDENCIES_PART_GROUP, group.group as usize),
-        press(action_click(on_action, DependencyAction::ToggleGroup(group.group))),
+        action_press(on_action, DependencyAction::ToggleGroup(group.group)),
     )
 }
 
@@ -405,7 +403,7 @@ pub fn dependency_delta_row(
     let pressed = pressable(
         body,
         dependencies_row_id(row.key),
-        press(action_click(on_action, DependencyAction::SelectRow(row.key))),
+        action_press(on_action, DependencyAction::SelectRow(row.key)),
     );
     graph_row_states(pressed, row.selected, false, false, false)
 }

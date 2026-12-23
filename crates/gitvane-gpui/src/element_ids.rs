@@ -335,6 +335,7 @@ pub const MULTIPLAN_STACK_OPEN_ID: &str = "multiplan-stack-open";
 pub const MULTIPLAN_STACK_CANCEL_ID: &str = "multiplan-stack-cancel";
 pub const MULTIPLAN_WINDOW_APPLY_ID: &str = "multiplan-window-apply";
 pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
+pub const MULTIPLAN_SIDE_SCROLL_ID: &str = "multiplan-side-scroll";
 pub const MULTIPLAN_QUEUE_SELECTOR: &str = "multiplan-queue";
 pub const MULTIPLAN_QUEUE_SEARCH_ID: &str = "multiplan-queue-search";
 pub const MULTIPLAN_QUEUE_LIST_ID: &str = "multiplan-queue-list";
@@ -2441,8 +2442,6 @@ pub const SPACE_DIALOG_CANCEL_ID: &str = "space-dialog-cancel";
 pub const SPACE_DIALOG_SUBMIT_ID: &str = "space-dialog-submit";
 pub const SPACE_DIALOG_CONFIRM_ID: &str = "space-dialog-confirm";
 pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
-pub const SPACE_DIALOG_OWN_CODE_ID: &str = "space-dialog-own-code";
-pub const SPACE_DIALOG_ADMITTED_CODE_ID: &str = "space-dialog-admitted-code";
-pub const SPACE_DIALOG_RECOVERY_CODE_ID: &str = "space-dialog-recovery-code";
+pub const SPACE_DIALOG_CODE_ID: &str = "space-dialog-code";
 
 formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "space-{control}-{target}");

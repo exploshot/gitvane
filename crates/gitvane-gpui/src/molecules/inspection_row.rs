@@ -1,3 +1,4 @@
+use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, div, px};
 
@@ -11,11 +12,8 @@ fn shrinking(column: Div, width_px: f32) -> Div {
 }
 
 pub fn inspection_row(index: usize, row: &InspectionRow, navigate: ClickHandler) -> Div {
-    div()
-        .flex()
+    layout::inline(layout::NORMAL)
         .size_full()
-        .items_center()
-        .gap_2()
         .px(px(theme::SPACE_16_PX))
         .type_secondary()
         .child(

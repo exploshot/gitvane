@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, px, rgb};
 
 use crate::atoms::{muted_text, press, pressable};
 use crate::copy;
@@ -18,11 +18,8 @@ pub fn directory_row(
     let marker =
         if collapsed { copy::DETAIL_DIRECTORY_COLLAPSED } else { copy::DETAIL_DIRECTORY_EXPANDED };
     pressable(
-        div()
-            .flex()
+        layout::inline(layout::NORMAL)
             .size_full()
-            .items_center()
-            .gap_2()
             .pl(px(theme::SPACE_16_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::SPACE_16_PX))
             .type_primary()

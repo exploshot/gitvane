@@ -70,7 +70,7 @@ impl PeerDirectory {
         let path = self.file(PEER_LOCK_EXTENSION);
         for _ in 0..MAX_SELF_LOCK_ATTEMPTS {
             let Some(file) =
-                open_private_file_or_gone(&path, OFlags::empty(), true, "lock", PEER_SUBJECT)?
+                open_private_file_or_gone(&path, OFlags::empty(), "lock", PEER_SUBJECT)?
             else {
                 continue;
             };
@@ -146,10 +146,8 @@ fn remove_peer_files(peer_file: &Path) -> Result<(), Error> {
 
 fn is_live(peer_file: &Path) -> Result<bool, Error> {
     let lock_path = peer_file.with_extension(PEER_LOCK_EXTENSION);
-    let Some(lock) =
-        open_private_file_or_gone(&lock_path, OFlags::empty(), false, "lock", PEER_SUBJECT)?
+    let Some(lock) = open_private_file_or_gone(&lock_path, OFlags::empty(), "lock", PEER_SUBJECT)?
     else {
-        remove_peer_files(peer_file)?;
         return Ok(false);
     };
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {

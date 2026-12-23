@@ -5,7 +5,6 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use rustix::fs::{Mode, OFlags, fchmod};
-use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
 
@@ -53,7 +52,7 @@ pub(crate) fn open_private_file(
     operation: &'static str,
     table: &str,
 ) -> Result<OwnedFd> {
-    open_private_file_or_gone(path, extra_flags, true, operation, table)?
+    open_private_file_or_gone(path, extra_flags, operation, table)?
         .map(OwnedFd::from)
         .ok_or_else(|| store_failure(operation, table, INVALID_FILE))
 }
@@ -61,20 +60,15 @@ pub(crate) fn open_private_file(
 pub(crate) fn open_private_file_or_gone(
     path: &Path,
     extra_flags: OFlags,
-    create: bool,
     operation: &'static str,
     table: &str,
 ) -> Result<Option<File>> {
-    let mut open_flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | extra_flags;
-    if create {
-        open_flags |= OFlags::CREATE;
-    }
-    let opened = match rustix::fs::open(path, open_flags, Mode::RUSR | Mode::WUSR) {
-        Ok(fd) => fd,
-        Err(Errno::NOENT) if !create => return Ok(None),
-        Err(error) => return Err(store_err(operation, table)(error)),
-    };
-    let file = File::from(opened);
+    let open_flags =
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC | extra_flags;
+    let file = File::from(
+        rustix::fs::open(path, open_flags, Mode::RUSR | Mode::WUSR)
+            .map_err(store_err(operation, table))?,
+    );
     let metadata = file.metadata().map_err(store_err(operation, table))?;
     if metadata.nlink() == 0 {
         return Ok(None);

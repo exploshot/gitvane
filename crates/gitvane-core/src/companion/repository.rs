@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use git_engine::{GitEnvironmentPolicy, GraphPageLimits, GraphPageStore};
@@ -422,7 +422,7 @@ impl CompanionHost {
         let worktrees = worktrees
             .iter()
             .filter_map(|worktree| {
-                let folder = file_name(&PathBuf::from(&worktree.path));
+                let folder = file_name(Path::new(&worktree.path));
                 Some((worktree.branch_name.as_deref()?, folder))
             })
             .collect::<BTreeMap<_, _>>();

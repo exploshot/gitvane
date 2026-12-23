@@ -1947,7 +1947,7 @@ fn committed(repository: &git2::Repository, content: &str) -> String {
     repository.commit(Some("HEAD"), &author, &author, content, &tree, &parents).unwrap().to_string()
 }
 
-async fn answered(
+async fn replied(
     host: &CompanionHost,
     device: DeviceId,
     request: CompanionRequest,
@@ -1973,7 +1973,7 @@ async fn browsed() -> Browsed {
 
 impl Browsed {
     async fn ask(&self, request: CompanionRequest) -> Result<CompanionReply> {
-        answered(&self.desktop.host, self.phone, request).await
+        replied(&self.desktop.host, self.phone, request).await
     }
 
     async fn history(

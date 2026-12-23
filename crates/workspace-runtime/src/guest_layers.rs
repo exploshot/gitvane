@@ -150,11 +150,8 @@ pub fn status_against_pin(
     let (base, base_corrupt) = current_base_view(&cache, architecture, pin)?;
     let mut statuses = Vec::new();
     for name in ARTIFACTS {
-        let artifact_pin = if name == "base" {
-            pin.clone()
-        } else {
-            pinned_artifact(architecture, name)?
-        };
+        let artifact_pin =
+            if name == "base" { pin.clone() } else { pinned_artifact(architecture, name)? };
         let found = installed.iter().find(|entry| entry.name == name);
         let expected = match (&base, name) {
             (Some(manifest), "base") => {
@@ -344,11 +341,8 @@ pub async fn fetch_with_progress(
         if let Some(context) = context {
             context.report(BASE_FETCH_UNITS, Some(total))?;
         }
-        let layer = base
-            .layers()
-            .iter()
-            .find(|layer| layer.name() == name)
-            .ok_or_else(unavailable)?;
+        let layer =
+            base.layers().iter().find(|layer| layer.name() == name).ok_or_else(unavailable)?;
         if verified_layer_off_runtime(data_dir, name, layer.sha256(), layer.shipped_bytes())
             .await?
             .is_none()
@@ -467,11 +461,8 @@ fn verified_layer_disk_blocking(
     name: &str,
 ) -> Result<agents::microvm::backend::GuestLayerDisk> {
     let manifest = load_base(data_dir, host_architecture()?)?;
-    let layer = manifest
-        .layers()
-        .iter()
-        .find(|entry| entry.name() == name)
-        .ok_or_else(unavailable)?;
+    let layer =
+        manifest.layers().iter().find(|entry| entry.name() == name).ok_or_else(unavailable)?;
     let cache = GuestLayerCache::new(data_dir)?;
     let lease = cache.lease_object(layer.sha256())?;
     let path = cache

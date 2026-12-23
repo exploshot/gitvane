@@ -940,9 +940,9 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
         .iter()
         .map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
             Some(layer) => Ok(guest_layer_row(label, layer)),
-            None => Err(Error::Validation {
-                reason: copy::labelled(copy::GUEST_LAYER_MISSING, name),
-            }),
+            None => {
+                Err(Error::Validation { reason: copy::labelled(copy::GUEST_LAYER_MISSING, name) })
+            }
         })
         .collect::<Result<Vec<_>>>()?;
     rows.push(row(

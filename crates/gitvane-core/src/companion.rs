@@ -17,19 +17,17 @@ use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 use shared_types::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunState};
 use shared_types::agent_tooling::{ToolCallAnswerer, WaitingToolCall};
 use shared_types::companion::{
-    CompanionAction, CompanionActionRecord, CompanionApproval, CompanionCapability,
-    CompanionDevice, CompanionDeviceInfo, CompanionDiffContent, CompanionDiffLine,
-    CompanionDiffLineKind, CompanionFile, CompanionFileComment, CompanionFileDiff,
-    CompanionOutcome, CompanionReply, CompanionRepository, CompanionRequest, CompanionReview,
-    CompanionReviewComment, CompanionReviewDecision, CompanionReviewFile, CompanionReviewSummary,
-    CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall, CompanionWorktree,
-    MAX_COMPANION_TEXT_CHARACTERS, PairingLink, bounded_host_addresses, pairing_addresses,
-    valid_relay_scheme,
+    CompanionAction, CompanionActionRecord, CompanionAnchor, CompanionApproval,
+    CompanionCapability, CompanionDevice, CompanionDeviceInfo, CompanionDiffContent,
+    CompanionDiffLine, CompanionDiffLineKind, CompanionFile, CompanionFileComment,
+    CompanionFileDiff, CompanionOutcome, CompanionReply, CompanionRepository, CompanionRequest,
+    CompanionReview, CompanionReviewComment, CompanionReviewDecision, CompanionReviewFile,
+    CompanionReviewSummary, CompanionRun, CompanionRunStep, CompanionStatus, CompanionToolCall,
+    CompanionVerdict, CompanionWorktree, CompanionWrite, MAX_COMPANION_TEXT_CHARACTERS,
+    PairingLink, bounded_host_addresses, pairing_addresses, valid_relay_scheme,
 };
 use shared_types::flow::{FlowExecution, FlowExecutionState};
-use shared_types::provider::{
-    ProviderChangedFile, ProviderReviewAction, ProviderReviewComment, ProviderReviewSubmit,
-};
+use shared_types::provider::{ProviderChangedFile, ProviderReviewComment};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::text_safety::{bounded_line, bounded_passage, revealed};
 use shared_types::{
@@ -59,19 +57,19 @@ use workspace_runtime::repository_scope::GrantSource;
 
 use crate::flow_start::{installed_check_guest, live_flow_runner};
 use crate::gitvane_account::GitVaneAccountRelay;
-use crate::provider_commands::{
-    get_provider_review_overview_impl, load_provider_review_comments_impl,
-    submit_provider_review_impl,
-};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_patch::parse_provider_patch;
 use crate::pull_requests::map_store_pr_state_to_filter;
-use crate::repository_pull_requests::{RepositorySource, cached_repository, stored_repository};
+use crate::repository_pull_requests::{RepositorySource, stored_repository};
 use crate::run_host::{self, RunOwner, RunOwners};
 use crate::team_document_endpoint::uses_account_relay;
 use crate::waiting_tool_calls::{
     HostedToolCall, calls_waiting_elsewhere, calls_waiting_here, shown_call,
 };
+
+mod writing;
+
+use writing::{HeldReview, comment_rights};
 
 const COMPANION_OPERATION: &str = "companion";
 const HOST_NAME_PREFIX: &str = "GitVane ";
@@ -594,18 +592,25 @@ impl CompanionHost {
         Ok(CompanionReply::Runs { runs: page.into_parts().0.iter().map(run_summary).collect() })
     }
 
+    async fn pull_request(
+        &self,
+        repository: &store::RecordId,
+        number: u64,
+    ) -> Result<Option<store::PullRequestRecord>> {
+        let number =
+            i32::try_from(number).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
+        self.session
+            .store()
+            .find_pull_request_by_provider_repository_and_number(repository.clone(), number)
+            .await
+    }
+
     async fn review(
         &self,
         repository: &store::RecordId,
         number: u64,
     ) -> Result<Option<(CompanionReview, Option<String>)>> {
-        let stored =
-            i32::try_from(number).map_err(|_| rejected(CompanionRejection::MalformedRequest))?;
-        let record = self
-            .session
-            .store()
-            .find_pull_request_by_provider_repository_and_number(repository.clone(), stored)
-            .await?;
+        let record = self.pull_request(repository, number).await?;
         Ok(record.map(|record| {
             let review = CompanionReview {
                 number,
@@ -679,8 +684,10 @@ impl CompanionHost {
             .map(|description| description_passage(&description))
             .filter(|description| !description.is_empty());
         let files = files.into_iter().flatten().collect::<Vec<_>>();
+        let writing = Some(self.writing(&stored, number).await?);
         Ok(CompanionReply::ReviewSummary {
             summary: CompanionReviewSummary {
+                writing,
                 description,
                 files_loading,
                 ..review_summary(review, head, &files, comments)?
@@ -1002,49 +1009,16 @@ impl CompanionHost {
         if held != head {
             return Err(rejected(CompanionRejection::StateChanged));
         }
-        if approve && complete_files_at_head(&self.session.store(), key, held).await?.is_none() {
-            return Err(rejected(CompanionRejection::FilesNotLoaded));
-        }
+        let verdict =
+            if approve { CompanionVerdict::Approve } else { CompanionVerdict::RequestChanges };
         let body = bounded_passage(&body, MAX_COMMENT_CHARACTERS);
-        let environment = Arc::clone(&self.providers);
-        Ok(Box::pin(async move {
-            let provider = environment.provider();
-            provider.restore_once().await?;
-            let repository = cached_repository(&environment, &source)
-                .await?
-                .ok_or_else(|| rejected(CompanionRejection::ReviewUnknown))?
-                .repository;
-            let action = if approve {
-                ProviderReviewAction::Approve
-            } else {
-                ProviderReviewAction::RequestChanges
-            };
-            let (current, comments) = tokio::try_join!(
-                get_provider_review_overview_impl(provider.as_ref(), repository.clone(), number),
-                load_provider_review_comments_impl(
-                    provider.as_ref(),
-                    repository.clone(),
-                    number,
-                    &|_| Ok(())
-                ),
-            )?;
-            if current.request.head_oid != head {
-                return Err(rejected(CompanionRejection::StateChanged));
-            }
-            if !current.actions.contains(&action) {
-                return Err(rejected(CompanionRejection::ReviewActionUnavailable));
-            }
-            if comments.pending_review.is_some() {
-                return Err(rejected(CompanionRejection::ReviewStarted));
-            }
-            let submit =
-                ProviderReviewSubmit { repository, number, expected_head: head, action, body };
-            right.require()?;
-            if submit_provider_review_impl(provider.as_ref(), submit).await?.confirmed {
-                return Ok(());
-            }
-            Err(rejected(CompanionRejection::ReviewUnconfirmed))
-        }))
+        let held = HeldReview { source, stored, key, number, head };
+        self.submit_verdict(held, verdict, body, None, right).await
+    }
+
+    fn repository_name(&self, id: &str) -> Result<String> {
+        let known = self.repositories()?.into_iter().find(|held| held.id == id);
+        Ok(known.map_or_else(|| text(id), |held| file_name(&held.path)))
     }
 
     fn target_of(&self, action: &CompanionAction) -> Result<String> {
@@ -1056,13 +1030,26 @@ impl CompanionHost {
                 format!("{}: {instruction:?}", run_id.to_hex())
             }
             CompanionAction::SubmitReviewDecision(decision) => {
-                let known =
-                    self.repositories()?.into_iter().find(|held| held.id == decision.repository);
-                let repository =
-                    known.map_or_else(|| text(&decision.repository), |held| file_name(&held.path));
+                let repository = self.repository_name(&decision.repository)?;
                 text(&format!("{repository} #{} {}", decision.number, decision.head))
             }
             CompanionAction::DecideToolCall { call_id, .. } => text(call_id),
+            CompanionAction::Review(review) => {
+                let written = match &review.write {
+                    CompanionWrite::Reply { .. } => "reply".to_owned(),
+                    CompanionWrite::Resolve { resolved: true, .. } => "resolve".to_owned(),
+                    CompanionWrite::Resolve { resolved: false, .. } => "unresolve".to_owned(),
+                    CompanionWrite::Edit { .. } => "edit comment".to_owned(),
+                    CompanionWrite::Delete { .. } => "delete comment".to_owned(),
+                    CompanionWrite::Comment { anchor, .. } => anchor_target("comment", anchor),
+                    CompanionWrite::AddDraft { anchor, .. } => anchor_target("pending", anchor),
+                    CompanionWrite::EditDraft { .. } => "edit pending comment".to_owned(),
+                    CompanionWrite::RemoveDraft { .. } => "remove pending comment".to_owned(),
+                    CompanionWrite::Submit { .. } => "submit".to_owned(),
+                };
+                let repository = self.repository_name(&review.repository)?;
+                text(&format!("{repository} #{} {} {written}", review.number, review.head))
+            }
         })
     }
 
@@ -1089,6 +1076,7 @@ impl CompanionHost {
             CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
                 self.decide_tool_call(&call_id, &argument_sha256, approve, right, target).await
             }
+            CompanionAction::Review(review) => self.write_review(review, right).await,
         }
     }
 
@@ -1433,7 +1421,12 @@ fn review_summary(
         )?,
         description: None,
         files_loading: false,
+        writing: None,
     })
+}
+
+fn anchor_target(written: &str, anchor: &CompanionAnchor) -> String {
+    format!("{written} {}:{}", anchor.path, anchor.line)
 }
 
 fn description_passage(description: &str) -> String {
@@ -1458,7 +1451,13 @@ fn order_comments(comments: &mut Vec<ProviderReviewComment>) {
 }
 
 fn shown_comment(comment: &ProviderReviewComment) -> CompanionReviewComment {
+    let rights = comment_rights(comment);
     CompanionReviewComment {
+        id: comment.node_id.as_deref().map(text),
+        can_reply: rights.reply,
+        can_resolve: rights.resolve,
+        can_edit: rights.edit,
+        can_delete: rights.delete,
         author: text(&comment.author.login),
         body: bounded_passage(&comment.body, MAX_COMMENT_CHARACTERS),
         path: comment.path.as_deref().map(shown_path),

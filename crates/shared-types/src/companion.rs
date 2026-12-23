@@ -60,16 +60,18 @@ pub enum CompanionCapability {
     SubmitReviews,
     ReadToolOutput,
     DecideToolCalls,
+    WriteReviews,
 }
 
 impl CompanionCapability {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::DecideApprovals,
         Self::CancelRuns,
         Self::SteerRuns,
         Self::SubmitReviews,
         Self::ReadToolOutput,
         Self::DecideToolCalls,
+        Self::WriteReviews,
     ];
 }
 
@@ -258,6 +260,7 @@ pub enum CompanionAction {
     TriggerAgentStep { run_id: AgentRunId, revision: u64, text: String },
     SubmitReviewDecision(CompanionReviewDecision),
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
+    Review(CompanionReviewWrite),
 }
 
 impl CompanionAction {
@@ -268,6 +271,7 @@ impl CompanionAction {
             Self::TriggerAgentStep { .. } => CompanionCapability::SteerRuns,
             Self::SubmitReviewDecision(_) => CompanionCapability::SubmitReviews,
             Self::DecideToolCall { .. } => CompanionCapability::DecideToolCalls,
+            Self::Review(_) => CompanionCapability::WriteReviews,
         }
     }
 
@@ -275,7 +279,11 @@ impl CompanionAction {
         match self {
             Self::Decide { approve, .. } | Self::DecideToolCall { approve, .. } => Some(*approve),
             Self::SubmitReviewDecision(decision) => Some(decision.approve),
-            Self::CancelRun { .. } | Self::TriggerAgentStep { .. } => None,
+            Self::Review(CompanionReviewWrite {
+                write: CompanionWrite::Submit { verdict, .. },
+                ..
+            }) => verdict.approves(),
+            Self::CancelRun { .. } | Self::TriggerAgentStep { .. } | Self::Review(_) => None,
         }
     }
 }
@@ -288,6 +296,82 @@ pub struct CompanionReviewDecision {
     pub head: String,
     pub approve: bool,
     pub body: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionReviewWrite {
+    pub repository: String,
+    pub number: u64,
+    pub head: String,
+    pub write: CompanionWrite,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CompanionWrite {
+    Reply { thread: String, body: String },
+    Resolve { thread: String, resolved: bool },
+    Edit { comment: String, body: String },
+    Delete { comment: String },
+    Comment { anchor: CompanionAnchor, body: String },
+    AddDraft { anchor: CompanionAnchor, body: String },
+    EditDraft { comment: String, body: String },
+    RemoveDraft { comment: String },
+    Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionAnchor {
+    pub path: String,
+    pub old_side: bool,
+    pub line: u32,
+    pub start: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompanionVerdict {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+impl CompanionVerdict {
+    pub fn approves(self) -> Option<bool> {
+        match self {
+            Self::Comment => None,
+            Self::Approve => Some(true),
+            Self::RequestChanges => Some(false),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionWriting {
+    pub comment_now: bool,
+    pub draft: Option<CompanionDraft>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDraft {
+    pub revision: String,
+    pub head: String,
+    pub locked: bool,
+    pub comment_count: usize,
+    pub comments: Vec<CompanionDraftComment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionDraftComment {
+    pub id: String,
+    pub anchor: CompanionAnchor,
+    pub body: String,
+    pub editable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -488,6 +572,8 @@ pub struct CompanionReviewSummary {
     pub description: Option<String>,
     #[serde(default)]
     pub files_loading: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing: Option<CompanionWriting>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,6 +646,16 @@ pub struct CompanionReviewComment {
     pub thread: Option<String>,
     pub resolved: Option<bool>,
     pub created_at: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub can_reply: bool,
+    #[serde(default)]
+    pub can_resolve: bool,
+    #[serde(default)]
+    pub can_edit: bool,
+    #[serde(default)]
+    pub can_delete: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]

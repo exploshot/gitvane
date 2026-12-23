@@ -8,16 +8,19 @@ use companion_client::{PairedComputer as CorePairedComputer, PairedHost};
 use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
 use shared_types::companion::{
     CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
-    CompanionApproval as CoreApproval, CompanionCapability as CoreCapability,
-    CompanionDeviceInfo as CoreDeviceInfo, CompanionDiffContent as CoreDiffContent,
-    CompanionDiffLine as CoreDiffLine, CompanionDiffLineKind as CoreDiffLineKind,
-    CompanionFileComment as CoreFileComment, CompanionFileDiff as CoreFileDiff,
-    CompanionOutcome as CoreOutcome, CompanionRepository as CoreRepository,
-    CompanionReview as CoreReview, CompanionReviewComment as CoreReviewComment,
+    CompanionAnchor as CoreAnchor, CompanionApproval as CoreApproval,
+    CompanionCapability as CoreCapability, CompanionDeviceInfo as CoreDeviceInfo,
+    CompanionDiffContent as CoreDiffContent, CompanionDiffLine as CoreDiffLine,
+    CompanionDiffLineKind as CoreDiffLineKind, CompanionFileComment as CoreFileComment,
+    CompanionFileDiff as CoreFileDiff, CompanionOutcome as CoreOutcome,
+    CompanionRepository as CoreRepository, CompanionReview as CoreReview,
+    CompanionReviewComment as CoreReviewComment,
     CompanionReviewDecision as CoreReviewDecisionInput, CompanionReviewFile as CoreReviewFile,
-    CompanionReviewSummary as CoreReviewSummary, CompanionRun as CoreRun,
-    CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
-    CompanionToolCall as CoreToolCall, CompanionWorktree as CoreWorktree,
+    CompanionReviewSummary as CoreReviewSummary, CompanionReviewWrite as CoreReviewWrite,
+    CompanionRun as CoreRun, CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
+    CompanionToolCall as CoreToolCall, CompanionVerdict as CoreVerdict,
+    CompanionWorktree as CoreWorktree, CompanionWrite as CoreWrite,
+    CompanionWriting as CoreWriting,
 };
 use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
 use shared_types::{
@@ -141,6 +144,7 @@ pub enum CompanionCapability {
     SubmitReviews,
     ReadToolOutput,
     DecideToolCalls,
+    WriteReviews,
 }
 
 impl From<CoreCapability> for CompanionCapability {
@@ -152,6 +156,7 @@ impl From<CoreCapability> for CompanionCapability {
             CoreCapability::SubmitReviews => Self::SubmitReviews,
             CoreCapability::ReadToolOutput => Self::ReadToolOutput,
             CoreCapability::DecideToolCalls => Self::DecideToolCalls,
+            CoreCapability::WriteReviews => Self::WriteReviews,
         }
     }
 }
@@ -633,6 +638,11 @@ pub struct CompanionReviewComment {
     pub thread: Option<String>,
     pub resolved: Option<bool>,
     pub created_at: String,
+    pub id: Option<String>,
+    pub can_reply: bool,
+    pub can_resolve: bool,
+    pub can_edit: bool,
+    pub can_delete: bool,
 }
 
 impl From<CoreReviewComment> for CompanionReviewComment {
@@ -645,6 +655,11 @@ impl From<CoreReviewComment> for CompanionReviewComment {
             thread: comment.thread,
             resolved: comment.resolved,
             created_at: comment.created_at,
+            id: comment.id,
+            can_reply: comment.can_reply,
+            can_resolve: comment.can_resolve,
+            can_edit: comment.can_edit,
+            can_delete: comment.can_delete,
         }
     }
 }
@@ -659,6 +674,7 @@ pub struct CompanionReviewSummary {
     pub comments: Vec<CompanionReviewComment>,
     pub description: Option<String>,
     pub files_loading: bool,
+    pub writing: Option<CompanionWriting>,
 }
 
 impl From<CoreReviewSummary> for CompanionReviewSummary {
@@ -672,6 +688,7 @@ impl From<CoreReviewSummary> for CompanionReviewSummary {
             comments: summary.comments.into_iter().map(CompanionReviewComment::from).collect(),
             description: summary.description,
             files_loading: summary.files_loading,
+            writing: summary.writing.map(CompanionWriting::from),
         }
     }
 }
@@ -795,6 +812,124 @@ fn to_review_decision(decision: CompanionReviewDecision) -> CoreReviewDecisionIn
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct CompanionAnchor {
+    pub path: String,
+    pub old_side: bool,
+    pub line: u32,
+    pub start: Option<u32>,
+}
+
+impl From<CoreAnchor> for CompanionAnchor {
+    fn from(anchor: CoreAnchor) -> Self {
+        Self {
+            path: anchor.path,
+            old_side: anchor.old_side,
+            line: anchor.line,
+            start: anchor.start,
+        }
+    }
+}
+
+fn to_core_anchor(anchor: CompanionAnchor) -> CoreAnchor {
+    CoreAnchor {
+        path: anchor.path,
+        old_side: anchor.old_side,
+        line: anchor.line,
+        start: anchor.start,
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDraftComment {
+    pub id: String,
+    pub anchor: CompanionAnchor,
+    pub body: String,
+    pub editable: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDraft {
+    pub revision: String,
+    pub head: String,
+    pub locked: bool,
+    pub comment_count: u64,
+    pub comments: Vec<CompanionDraftComment>,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionWriting {
+    pub comment_now: bool,
+    pub draft: Option<CompanionDraft>,
+}
+
+impl From<CoreWriting> for CompanionWriting {
+    fn from(writing: CoreWriting) -> Self {
+        let draft = writing.draft.map(|draft| CompanionDraft {
+            revision: draft.revision,
+            head: draft.head,
+            locked: draft.locked,
+            comment_count: draft.comment_count as u64,
+            comments: draft
+                .comments
+                .into_iter()
+                .map(|comment| CompanionDraftComment {
+                    id: comment.id,
+                    anchor: comment.anchor.into(),
+                    body: comment.body,
+                    editable: comment.editable,
+                })
+                .collect(),
+        });
+        Self { comment_now: writing.comment_now, draft }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionVerdict {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionWrite {
+    Reply { thread: String, body: String },
+    Resolve { thread: String, resolved: bool },
+    Edit { comment: String, body: String },
+    Delete { comment: String },
+    Comment { anchor: CompanionAnchor, body: String },
+    AddDraft { anchor: CompanionAnchor, body: String },
+    EditDraft { comment: String, body: String },
+    RemoveDraft { comment: String },
+    Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
+}
+
+fn to_core_write(write: CompanionWrite) -> CoreWrite {
+    match write {
+        CompanionWrite::Reply { thread, body } => CoreWrite::Reply { thread, body },
+        CompanionWrite::Resolve { thread, resolved } => CoreWrite::Resolve { thread, resolved },
+        CompanionWrite::Edit { comment, body } => CoreWrite::Edit { comment, body },
+        CompanionWrite::Delete { comment } => CoreWrite::Delete { comment },
+        CompanionWrite::Comment { anchor, body } => {
+            CoreWrite::Comment { anchor: to_core_anchor(anchor), body }
+        }
+        CompanionWrite::AddDraft { anchor, body } => {
+            CoreWrite::AddDraft { anchor: to_core_anchor(anchor), body }
+        }
+        CompanionWrite::EditDraft { comment, body } => CoreWrite::EditDraft { comment, body },
+        CompanionWrite::RemoveDraft { comment } => CoreWrite::RemoveDraft { comment },
+        CompanionWrite::Submit { verdict, body, revision } => {
+            let verdict = match verdict {
+                CompanionVerdict::Comment => CoreVerdict::Comment,
+                CompanionVerdict::Approve => CoreVerdict::Approve,
+                CompanionVerdict::RequestChanges => CoreVerdict::RequestChanges,
+            };
+            CoreWrite::Submit { verdict, body, revision }
+        }
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum CompanionAction {
     Decide { execution: String, revision: u64, approve: bool },
@@ -802,6 +937,7 @@ pub enum CompanionAction {
     TriggerAgentStep { run_id: String, revision: u64, text: String },
     SubmitReviewDecision(CompanionReviewDecision),
     DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
+    Review { repository: String, number: u64, head: String, write: CompanionWrite },
 }
 
 fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
@@ -828,6 +964,10 @@ fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError>
         }
         CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
             CoreAction::DecideToolCall { call_id, argument_sha256, approve }
+        }
+        CompanionAction::Review { repository, number, head, write } => {
+            let write = to_core_write(write);
+            CoreAction::Review(CoreReviewWrite { repository, number, head, write })
         }
     })
 }

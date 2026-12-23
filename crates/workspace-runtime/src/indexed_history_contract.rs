@@ -768,8 +768,11 @@ impl ReadResult {
                         .len()
                         == page.refs.len()
             }
-            (Self::RejectedPush(value), ReadOperation::RejectedPush { list_limit, .. }) => {
+            (Self::RejectedPush(value), ReadOperation::RejectedPush { request, list_limit }) => {
                 sha(&value.local_oid)
+                    && (request.destination_branch == value.branch_name
+                        || request.destination_branch.strip_prefix(LOCAL_REF_PREFIX)
+                            == Some(value.branch_name.as_str()))
                     && !value.remote_url.is_empty()
                     && value.remote_oid.as_deref().is_none_or(sha)
                     && match &value.comparison {

@@ -26,9 +26,7 @@ use reqwest::{Method, Request, StatusCode, header::HeaderMap};
 #[cfg(unix)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueOutcome, TrackerIssuePreview,
 };
@@ -257,22 +255,7 @@ async fn tracker_asset_command_retrieves_an_asset_omitted_from_inline_preview() 
 fn saved_provider_accounts_list_without_a_repository_or_secret() {
     let temp = tempfile::tempdir().unwrap();
     let sql = store::open_app_sql_store(temp.path()).unwrap();
-    let profile = ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1".to_owned(),
-            login: "tester".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    };
+    let profile = crate::common::github_profile(CONNECTION_ID, "1", "tester");
     store::put_provider_profile(&sql, &profile).unwrap();
     common::close_gui_owner(&sql, temp.path());
     drop(sql);

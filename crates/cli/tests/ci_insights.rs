@@ -11,9 +11,6 @@ use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, Tran
 use reqwest::Request;
 use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
@@ -203,22 +200,7 @@ async fn assert_invalid_remote_grant(command: &[&str]) {
 async fn remote_session_remotes_resolve_connected_ci_repository() {
     let directory = tempfile::tempdir().expect("directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    let profile = ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: REMOTE_ACCOUNT_ID.to_owned(),
-            login: "fixture".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    };
+    let profile = crate::common::github_profile(CONNECTION_ID, REMOTE_ACCOUNT_ID, "fixture");
     let scope = gitvane_core::provider_commands::profile_scope(&profile).expect("profile scope");
     let registration =
         gitvane_core::provider_adapter::account_registration(&scope, &profile.account)

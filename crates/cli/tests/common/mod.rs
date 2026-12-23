@@ -197,6 +197,36 @@ where
     Command::new(env!("CARGO_BIN_EXE_gv")).args(arguments).output().unwrap()
 }
 
+fn data_command(data_dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
+    command
+}
+
+pub fn json_command(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = data_command(data_dir).arg("--json").args(arguments).output().unwrap();
+    json_reply(&output)
+}
+
+pub fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = data_command(data_dir)
+        .args(arguments)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .output()
+        .unwrap();
+    json_reply(&output)
+}
+
+fn json_reply(output: &Output) -> (i32, Value) {
+    assert_json_stderr(&output.stderr, false);
+    (
+        output.status.code().expect("gv exit code"),
+        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+    )
+}
+
 pub fn isolated_data_dir(repository: &Path) -> PathBuf {
     repository.parent().unwrap().join(ISOLATED_DATA_DIR)
 }
@@ -431,4 +461,31 @@ pub async fn ingest_pull_requests(
     })
     .await
     .expect("pull request page");
+}
+
+pub fn github_profile(
+    connection_id: &str,
+    account_id: &str,
+    login: &str,
+) -> shared_types::provider::ProviderProfile {
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: connection_id.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: account_id.to_owned(),
+            login: login.to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    }
 }

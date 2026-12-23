@@ -1,4 +1,5 @@
 use crate::common::{GITHUB_HOST, GITHUB_ORIGIN};
+use crate::common::{close_gui_owner, json_command};
 use gitvane_cli::commands::pr::{InboxBucketArg, InboxCommand, PrCommand, PrStateArg, ViewCommand};
 use serde_json::Value;
 use shared_types::pr_query::{PrQuery, PrQueryState};
@@ -20,53 +21,6 @@ use store::{
 const ACCOUNT_ONE: &str = "one";
 const ACCOUNT_TWO: &str = "two";
 const VIEW_NAME: &str = "Shared name";
-#[cfg(unix)]
-const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
-
-#[cfg(unix)]
-fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
-    let lock_path =
-        store::sidecar_path(&store::durable_engine_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .expect("GUI owner lock file");
-    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {
-            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock)
-                .expect("release GUI owner probe");
-            true
-        }
-        Err(rustix::io::Errno::WOULDBLOCK) => false,
-        Err(error) => panic!("GUI owner probe failed: {error}"),
-    }
-}
-
-fn close_gui_owner(sql: &store::SqlStore, data_dir: &Path) {
-    #[cfg(unix)]
-    assert!(!gui_owner_lock_is_free(data_dir));
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    runtime.block_on(sql.close()).expect("close GUI owner");
-    #[cfg(unix)]
-    assert!(gui_owner_lock_is_free(data_dir));
-    #[cfg(not(unix))]
-    let _ = data_dir;
-}
-
-fn json_command(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--json")
-        .args(arguments)
-        .env("GITVANE_DATA_DIR", data_dir)
-        .output()
-        .expect("gv output");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    (
-        output.status.code().expect("gv exit code"),
-        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
-    )
-}
 
 fn account(sql: &store::SqlStore, remote_account_id: &str) -> String {
     let runtime = tokio::runtime::Runtime::new().expect("runtime");

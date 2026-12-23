@@ -90,48 +90,34 @@ pub enum BranchCleanupSkipReason {
 
 impl fmt::Display for BranchCleanupSkipReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reason = match self {
-            Self::Fresh => "fresh",
-            Self::InUse => "in use",
-            Self::Busy => "busy",
-            Self::Head => "HEAD",
-            Self::Base => "base",
-            Self::DependentWorktree => "base of another worktree",
-            Self::NotLanded => "not landed",
-            Self::MainWorktree => "main worktree",
-            Self::CurrentWorktree => "current worktree",
-            Self::Locked => "locked",
-            Self::Dirty => "dirty",
-            Self::Ignored(_) => "ignored",
-            Self::StatusUnavailable => "status unavailable",
-            Self::MultipleWorktrees => "multiple worktrees",
-            Self::TipUnavailable => "tip unavailable",
-            Self::Refused(reason) => reason,
-        };
-        formatter.write_str(reason)
+        formatter.write_str(self.text().0)
     }
 }
 
 impl BranchCleanupSkipReason {
-    pub fn code(&self) -> &'static str {
+    fn text(&self) -> (&str, &'static str) {
         match self {
-            Self::Fresh => "fresh",
-            Self::InUse => "inUse",
-            Self::Busy => "busy",
-            Self::Head => "head",
-            Self::Base => "base",
-            Self::DependentWorktree => "dependentWorktree",
-            Self::NotLanded => "notLanded",
-            Self::MainWorktree => "mainWorktree",
-            Self::CurrentWorktree => "currentWorktree",
-            Self::Locked => "locked",
-            Self::Dirty => "dirty",
-            Self::Ignored(_) => "ignoredContent",
-            Self::StatusUnavailable => "statusUnavailable",
-            Self::MultipleWorktrees => "multipleWorktrees",
-            Self::TipUnavailable => "tipUnavailable",
-            Self::Refused(_) => "refused",
+            Self::Fresh => ("fresh", "fresh"),
+            Self::InUse => ("in use", "inUse"),
+            Self::Busy => ("busy", "busy"),
+            Self::Head => ("HEAD", "head"),
+            Self::Base => ("base", "base"),
+            Self::DependentWorktree => ("base of another worktree", "dependentWorktree"),
+            Self::NotLanded => ("not landed", "notLanded"),
+            Self::MainWorktree => ("main worktree", "mainWorktree"),
+            Self::CurrentWorktree => ("current worktree", "currentWorktree"),
+            Self::Locked => ("locked", "locked"),
+            Self::Dirty => ("dirty", "dirty"),
+            Self::Ignored(_) => ("ignored", "ignoredContent"),
+            Self::StatusUnavailable => ("status unavailable", "statusUnavailable"),
+            Self::MultipleWorktrees => ("multiple worktrees", "multipleWorktrees"),
+            Self::TipUnavailable => ("tip unavailable", "tipUnavailable"),
+            Self::Refused(reason) => (reason, "refused"),
         }
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.text().1
     }
 }
 

@@ -5,7 +5,7 @@ use git_engine::{
     capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
     stream_first_parent_history, with_repository_binding,
 };
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::CommitNode;
 use tempfile::TempDir;
@@ -17,8 +17,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let repo = Repository::init(directory.path()).expect("repository");
+        let (directory, repo) = test_support::repository();
         Self { repo, directory }
     }
 
@@ -27,13 +26,8 @@ impl Fixture {
     }
 
     fn commit(&self, message: &str, parents: &[Oid]) -> Oid {
-        let signature = Signature::now("Snapshot", "snapshot@example.test").expect("signature");
-        let tree_oid = self.repo.treebuilder(None).expect("tree builder").write().expect("tree");
-        let tree = self.repo.find_tree(tree_oid).expect("tree object");
-        let parents: Vec<_> =
-            parents.iter().map(|oid| self.repo.find_commit(*oid).unwrap()).collect();
-        let parents: Vec<_> = parents.iter().collect();
-        self.repo.commit(None, &signature, &signature, message, &tree, &parents).expect("commit")
+        let signature = test_support::signature("Snapshot", "snapshot@example.test");
+        test_support::commit_blob_tree(&self.repo, None, parents, &[], message, &signature)
     }
 
     fn branch(&self, name: &str, oid: Oid) {
@@ -100,7 +94,6 @@ fn captured_reads_refuse_replaced_main_git_directory() {
             GraphPageSession::capture(
                 fixture.path(),
                 GraphPageLimits::default(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(())
             ),
             Err(Error::RepositoryMetadataChanged { role: "common directory", path })
@@ -126,19 +119,14 @@ fn moved_branch_cache_miss_and_restarted_hit_use_the_captured_snapshot() {
     let database_path = fixture.directory.path().join("cache.redb");
     let database = store::open_or_create(&database_path).unwrap();
     assert!(store::get_commit_graph(&database, &cache_key).unwrap().is_none());
-    let nodes = store::get_or_compute_commit_graph(&database, &cache_key, || {
-        get_commit_graph_from_snapshot(&snapshot)
-    })
-    .unwrap();
+    let nodes = get_commit_graph_from_snapshot(&snapshot).unwrap();
+    store::put_commit_graph(&database, &cache_key, &nodes).unwrap();
     assert_graph(&nodes, &[original]);
     assert_graph(&get_commit_graph_from_snapshot(&refreshed).unwrap(), &[replacement]);
     assert!(store::get_commit_graph(&database, &key(&refreshed)).unwrap().is_none());
     drop(database);
     let database = store::open_or_create(&database_path).unwrap();
-    let cached = store::get_or_compute_commit_graph(&database, &cache_key, || {
-        panic!("cache hit must not compute or capture refs")
-    })
-    .unwrap();
+    let cached = store::get_commit_graph(&database, &cache_key).unwrap().expect("cached snapshot");
     assert_graph(&cached, &[original]);
     assert_eq!(cache_key, key(&snapshot));
 }

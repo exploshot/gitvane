@@ -10,7 +10,7 @@ use shared_errors::{
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
+use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -22,6 +22,7 @@ use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::isolation_backend::MicroVmDetection;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -50,33 +51,11 @@ const MACOS_RESOURCE_DIRECTORY: &str = "Resources";
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
 #[cfg(target_os = "linux")]
 const LINUX_LIB_DIRECTORY: &str = "../lib";
-#[cfg(target_os = "linux")]
-pub const PACKAGED_LINUX_PROBE_ARGUMENT: &str = "--gitvane-packaged-linux-probe";
-
-#[cfg(target_os = "linux")]
-pub fn run_packaged_linux_probe(
-    executable: &Path,
-) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
-    let resource = packaged_gui_resource_directory(executable)?.ok_or(Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::RunnerUnavailable,
-    })?;
-    let data = workspace_runtime::app_data::app_data_dir()?;
-    let bundle = locate_installed_bundle(&resource, &data)?.ok_or(Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::MissingGuestImage,
-    })?;
-    bundle.probe_linux_guest()
-}
-
 pub fn guest_image_installed(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory.join(GUEST_MANIFEST_PATH)) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
-        }),
+        Err(error) => Err(fingerprint_error(error)),
     }
 }
 
@@ -101,6 +80,7 @@ pub fn locate_installed_worker_backend(
 
 pub fn discover_packaged_resource_directory() -> Result<Option<PathBuf>> {
     let executable = std::env::current_exe()
+        .and_then(|executable| executable.canonicalize())
         .map_err(|error| Error::Ipc { detail: format!("{EXECUTABLE_LOCATION_FAILED}: {error}") })?;
     packaged_cli_resource_directory(&executable)
 }
@@ -186,7 +166,7 @@ pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathB
     }
 }
 
-fn resource_directory_available(directory: &Path) -> Result<bool> {
+pub(crate) fn resource_directory_available(directory: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
         Ok(_) => Err(Error::MicroVmRefused {
@@ -194,26 +174,13 @@ fn resource_directory_available(directory: &Path) -> Result<bool> {
             reason: MicroVmRefusal::GuestImageUnreadable(std::io::ErrorKind::NotADirectory.into()),
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
-        }),
+        Err(error) => Err(fingerprint_error(error)),
     }
 }
 
 pub struct RunServiceIntegrations {
     pub mcp_host: Arc<dyn RunMcpHost>,
     pub bus: Option<BusService>,
-    pub isolation_probe: Option<Arc<dyn RunServiceIsolationProbe>>,
-}
-
-pub trait RunServiceIsolationProbe: Send + Sync {
-    fn virtualization_available(&self) -> Result<()>;
-    fn locate_bundle(
-        &self,
-        resource_dir: &Path,
-        app_data_dir: &Path,
-    ) -> Result<Option<MicroVmBundle>>;
 }
 
 pub async fn selected_cli_profile_for_account(
@@ -231,12 +198,17 @@ pub async fn selected_cli_profile_for_account(
                 && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
         })
         .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    let profile_root = model_provider_profile_root(app_data_dir);
+    let directory = profile_root.join(profile.directory_name());
     let cli = match profile.tool {
         AccountToolKind::Codex => CODEX_CLI,
         AccountToolKind::ClaudeCode => CLAUDE_CLI,
+        AccountToolKind::Antigravity => {
+            return crate::antigravity::run_disks(app_data_dir, &directory)
+                .await
+                .map(SelectedCliProfile::with_account_disk);
+        }
     };
-    let profile_root = model_provider_profile_root(app_data_dir);
-    let directory = profile_root.join(profile.directory_name());
     let bytes = providers::subscription_auth::prepare_guest_subscription_credential(
         profile.tool,
         &profile_root,
@@ -289,7 +261,6 @@ struct MicroVmDetector {
     gateway: Arc<ProviderSessionGateway>,
     scheduler: GitScheduler,
     profile_loader: Arc<SelectedCliProfileLoader>,
-    isolation_probe: Option<Arc<dyn RunServiceIsolationProbe>>,
     verified: Mutex<Option<(String, GuestImageFingerprint)>>,
 }
 
@@ -404,7 +375,7 @@ impl GuestImageFingerprint {
 
 impl MicroVmDetector {
     fn detect(&self, current_digest: Option<&str>) -> MicroVmDetection {
-        if let Some(refusal) = virtualization_refusal(self.isolation_probe.as_ref()) {
+        if let Some(refusal) = virtualization_refusal() {
             return MicroVmDetection::Refused(refusal);
         }
         for _ in 0..GUEST_IMAGE_DETECTION_ATTEMPTS {
@@ -440,10 +411,7 @@ impl MicroVmDetector {
                 };
             }
         }
-        let located = match self.isolation_probe.as_ref() {
-            Some(probe) => probe.locate_bundle(&self.resource_dir, &self.app_data_dir),
-            None => locate_installed_bundle(&self.resource_dir, &self.app_data_dir),
-        };
+        let located = locate_installed_bundle(&self.resource_dir, &self.app_data_dir);
         let bundle = match located {
             Ok(Some(bundle)) => bundle,
             Ok(None) => return Some(MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage)),
@@ -476,14 +444,8 @@ impl MicroVmDetector {
     }
 }
 
-fn virtualization_refusal(
-    isolation_probe: Option<&Arc<dyn RunServiceIsolationProbe>>,
-) -> Option<MicroVmRefusal> {
-    let virtualization = match isolation_probe {
-        Some(probe) => probe.virtualization_available(),
-        None => agents::microvm::session::native_virtualization_available(),
-    };
-    virtualization.err().map(refusal_for)
+fn virtualization_refusal() -> Option<MicroVmRefusal> {
+    agents::microvm::session::native_virtualization_available().err().map(refusal_for)
 }
 
 fn refusal_for(error: Error) -> MicroVmRefusal {
@@ -511,6 +473,7 @@ pub fn build_local_run_services(
         scheduler.clone(),
         Arc::clone(&store),
         bus.clone(),
+        Arc::new(CodeIndexService::new(root.clone())),
     ));
     let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
         .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
@@ -521,7 +484,7 @@ pub fn build_local_run_services(
         scope,
         scheduler,
         Arc::new(leases),
-        RunServiceIntegrations { mcp_host, bus, isolation_probe: None },
+        RunServiceIntegrations { mcp_host, bus },
     )?;
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
@@ -535,39 +498,24 @@ pub fn initialize_run_services(
     leases: Arc<LeaseService>,
     integrations: RunServiceIntegrations,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
-    let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
+    let RunServiceIntegrations { mcp_host, bus } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
-    let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
+    initialize_model_pool(&store)?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let mut services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    } else {
-        RunServices::new_isolated(
-            scope,
-            Arc::clone(&store),
-            scheduler.clone(),
-            leases,
-            shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
-            launch,
-        )?
-    }
+    let mut services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler.clone(),
+        leases,
+        shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
+        launch,
+    )?
+    .with_durable_account_lanes(profile_root.clone())
     .with_mcp_host(mcp_host)
     .with_history_root(app_data_dir.to_path_buf())
     .with_live_launch_config();
     if let Some(bus) = bus {
         services = services.with_bus(bus);
-    }
-    if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
-        services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
-    } else {
-        services = services.with_durable_account_lanes(profile_root.clone());
     }
 
     let injected_credentials = services.injected_credentials();
@@ -607,7 +555,6 @@ pub fn initialize_run_services(
             gateway: Arc::clone(&gateway),
             scheduler: scheduler.clone(),
             profile_loader: Arc::clone(&profile_loader),
-            isolation_probe: isolation_probe.clone(),
             verified: Mutex::new(None),
         })),
         Ok(None) => Err(MicroVmRefusal::RunnerUnavailable),
@@ -616,7 +563,7 @@ pub fn initialize_run_services(
     let mut local_check_vm = None;
     let detection = match &detector {
         Ok(detector) => detector.detect(None),
-        Err(unresolved) => match virtualization_refusal(isolation_probe.as_ref()) {
+        Err(unresolved) => match virtualization_refusal() {
             Some(refusal) => MicroVmDetection::Refused(refusal),
             None => MicroVmDetection::Refused(*unresolved),
         },
@@ -634,12 +581,6 @@ pub fn initialize_run_services(
     if let Ok(detector) = detector {
         services =
             services.with_micro_vm_redetector(Arc::new(move |digest| detector.detect(digest)));
-    }
-    if local_check_vm.is_none()
-        && agents::os_sandbox::available()
-        && services.select_runner(IsolationClass::DirectProcess).is_err()
-    {
-        services = services.with_os_sandbox_runner()?;
     }
     Ok((Arc::new(services), local_check_vm))
 }

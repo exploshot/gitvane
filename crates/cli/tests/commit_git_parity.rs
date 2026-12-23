@@ -1,11 +1,12 @@
 use crate::common;
+use test_support::git_output as git;
 
 use crate::common::configure_identity;
 use common::{gv_in, repository};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 const AMENDED_MESSAGE: &str = "corrected message";
 const SECOND_FILE: &str = "second.txt";
@@ -29,10 +30,6 @@ const HOOK_STDERR: &str = "commit-msg stderr\n";
 #[cfg(unix)]
 const AMEND_HOOKS: [&str; 4] = ["pre-commit", "commit-msg", "post-commit", "post-rewrite"];
 
-fn git(repository: &Path, args: &[&str]) -> Output {
-    Command::new("git").arg("-C").arg(repository).args(args).output().unwrap()
-}
-
 fn add_second_commit(repository: &Path) {
     std::fs::write(repository.join(SECOND_FILE), SECOND_CONTENT).unwrap();
     let staged = git(repository, &["add", SECOND_FILE]);
@@ -51,9 +48,7 @@ fn default_author_offset_matches_git_in_local_timezone() {
         let staged = git(&fixture.path, &["add", SECOND_FILE]);
         assert!(staged.status.success(), "{staged:?}");
     }
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
+    let stock_output = test_support::git_command(&stock.path)
         .args(["commit", "-m", SECOND_MESSAGE])
         .env("TZ", LOCAL_TIMEZONE)
         .env_remove("GIT_AUTHOR_DATE")

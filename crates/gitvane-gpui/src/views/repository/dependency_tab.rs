@@ -9,7 +9,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
+    BumpTarget, DependencyCooldown, DependencyInsight, DependencyInventoryOutcome, PolicyGroup,
 };
 
 use super::{DiffSlot, LoadKind, RepositoryState, RepositoryView};
@@ -30,6 +30,7 @@ use crate::organisms::{
 };
 use crate::runtime::{DependencyDetailRequest, ReleaseSource};
 use crate::theme;
+use crate::views::open_external;
 use gitvane_core::dependency_policy::{PolicyChange, PolicyOutcome};
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
@@ -41,28 +42,25 @@ impl RepositoryView {
         let load = self.history_deps_mut().begin_inventory();
         let generation = load.generation;
         let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
             reading,
             cx,
             move |view, outcome, cx| {
-                let notices = match &outcome {
-                    Ok(MatchedInventory {
-                        outcome: DependencyInventoryOutcome::Ready(read),
-                        ..
-                    }) if view.history_deps().inventory_admits(generation) => {
-                        Some(read_notices(read))
-                    }
-                    _ => None,
-                };
-                let mut rows = None;
+                let mut notices = None;
+                let mut unmatched = None;
                 view.settle_dependency_load(
                     outcome,
                     copy::DEPENDENCY_INVENTORY_FAILED,
-                    |model, outcome| {
-                        let (matched, failures) = model.apply_inventory(generation, outcome);
-                        rows = matched;
-                        failures
+                    |model, (shown, listed)| {
+                        if model.inventory_admits(generation) {
+                            if let DependencyInventoryOutcome::Ready(read) = &shown.outcome {
+                                notices = Some(read_notices(read));
+                            }
+                            model.list_inventory(shown);
+                            unmatched = Some(listed);
+                        }
+                        None
                     },
                     move |model| model.fail_inventory(generation),
                     cx,
@@ -75,13 +73,53 @@ impl RepositoryView {
                         cx,
                     );
                 }
-                if let Some(rows) = rows {
-                    view.load_dependency_releases(generation, rows, cx);
+                if let Some(listed) = unmatched {
+                    view.match_dependency_inventory(generation, listed, cx);
                 }
             },
         );
         self.load_dependency_compare(cx);
         self.load_dependency_policies(cx);
+    }
+
+    fn match_dependency_inventory(
+        &mut self,
+        generation: u64,
+        listed: MatchedInventory,
+        cx: &mut Context<Self>,
+    ) {
+        let matching = self.runtime.dependency_matching(listed);
+        self.spawn_loading(
+            copy::JOB_MATCHING_DEPENDENCY_ADVISORIES,
+            matching,
+            cx,
+            move |view, outcome, cx| {
+                let mut rows = None;
+                let mut unresolved = None;
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_MATCHING_FAILED,
+                    |model, matched| {
+                        let (matched, failures) = model.apply_inventory(generation, matched);
+                        rows = matched;
+                        failures
+                    },
+                    |model| {
+                        let admitted = model.inventory_admits(generation);
+                        if admitted {
+                            unresolved = model.fail_matching();
+                        }
+                        admitted
+                    },
+                    cx,
+                );
+                view.report_dependency_failure(unresolved, cx);
+                if let Some(rows) = rows {
+                    view.settle_dependency_selection(cx);
+                    view.load_dependency_releases(generation, rows, cx);
+                }
+            },
+        );
     }
 
     fn load_dependency_policies(&mut self, cx: &mut Context<Self>) {
@@ -106,6 +144,23 @@ impl RepositoryView {
         );
     }
 
+    fn settle_dependency_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(selection) = self.history_deps_mut().settle_selection() {
+            self.load_dependency_selection(selection, false, cx);
+        }
+    }
+
+    fn apply_dependency_releases(
+        &mut self,
+        generation: u64,
+        fetch: ReleaseFetch,
+        cx: &mut Context<Self>,
+    ) {
+        self.history_deps_mut().apply_releases(generation, fetch);
+        self.settle_dependency_selection(cx);
+        cx.notify();
+    }
+
     fn load_dependency_releases(
         &mut self,
         generation: u64,
@@ -123,30 +178,26 @@ impl RepositoryView {
             generation,
             ReleaseSource::Cache,
         );
-        self.spawn_tracked(
+        self.spawn_tracked_if(
             copy::JOB_LOADING_CACHED_DEPENDENCY_RELEASES,
             reading,
             cx,
-            move |view, outcome, cx| {
-                if !view.history_deps_mut().inventory_admits(generation) {
-                    return;
+            move |view| view.history_deps_mut().inventory_admits(generation),
+            move |view, outcome, cx| match outcome {
+                Ok(ReleaseFetch::Fetched(fetched)) => {
+                    let policy_failure = fetched.policy_failure.clone();
+                    let scan = ReleaseScan::begin(*fetched);
+                    view.apply_dependency_releases(generation, scan.snapshot(), cx);
+                    if let Some(error) = policy_failure {
+                        view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
+                    }
+                    view.fetch_dependency_release_batch(generation, scan, cx);
                 }
-                match outcome {
-                    Ok(ReleaseFetch::Fetched(fetched)) => {
-                        let policy_failure = fetched.policy_failure.clone();
-                        let scan = ReleaseScan::begin(*fetched);
-                        view.history_deps_mut().apply_releases(generation, scan.snapshot());
-                        if let Some(error) = policy_failure {
-                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
-                        }
-                        view.fetch_dependency_release_batch(generation, scan, cx);
-                    }
-                    Ok(ReleaseFetch::Offline) => {
-                        view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
-                    }
+                Ok(ReleaseFetch::Offline) => {
+                    view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
                 }
             },
         );
@@ -173,37 +224,33 @@ impl RepositoryView {
             generation,
             ReleaseSource::Registry,
         );
-        self.spawn_tracked(
+        self.spawn_tracked_if(
             copy::JOB_FETCHING_DEPENDENCY_RELEASES,
             fetching,
             cx,
-            move |view, outcome, cx| {
-                if !view.history_deps_mut().inventory_admits(generation) {
-                    return;
+            move |view| view.history_deps_mut().inventory_admits(generation),
+            move |view, outcome, cx| match outcome {
+                Ok(ReleaseFetch::Offline) => {
+                    view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
                 }
-                match outcome {
-                    Ok(ReleaseFetch::Offline) => {
-                        view.history_deps_mut().apply_releases(generation, ReleaseFetch::Offline);
-                    }
-                    Ok(ReleaseFetch::Fetched(fetched)) => {
-                        if let Some(error) = fetched.incident() {
-                            let summary = copy::dependency_releases_failed(
-                                position,
-                                fetched.failures(),
-                                fetched.no_stable_release,
-                            );
-                            view.report_operation_error(summary, &error, cx);
-                        }
-                        if let Some(error) = scan.absorb(*fetched) {
-                            view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
-                        }
-                        view.history_deps_mut().apply_releases(generation, scan.snapshot());
-                        view.fetch_dependency_release_batch(generation, scan, cx);
-                    }
-                    Err(error) => {
-                        let summary = copy::dependency_release_batch_failed(position);
+                Ok(ReleaseFetch::Fetched(fetched)) => {
+                    if let Some(error) = fetched.incident() {
+                        let summary = copy::dependency_releases_failed(
+                            position,
+                            fetched.failures(),
+                            fetched.no_stable_release,
+                        );
                         view.report_operation_error(summary, &error, cx);
                     }
+                    if let Some(error) = scan.absorb(*fetched) {
+                        view.report_operation_error(copy::DEPENDENCY_POLICY_FAILED, &error, cx);
+                    }
+                    view.apply_dependency_releases(generation, scan.snapshot(), cx);
+                    view.fetch_dependency_release_batch(generation, scan, cx);
+                }
+                Err(error) => {
+                    let summary = copy::dependency_release_batch_failed(position);
+                    view.report_operation_error(summary, &error, cx);
                 }
             },
         );
@@ -363,7 +410,7 @@ impl RepositoryView {
         );
     }
 
-    fn plan_dependency_bump(&mut self, cx: &mut Context<Self>) {
+    fn plan_dependency_bump(&mut self, target: BumpTarget, cx: &mut Context<Self>) {
         let model = self.history_deps_mut();
         let (Some(generation), Some(identity)) =
             (model.explore_mut().begin_plan(), model.selected_identity().cloned())
@@ -371,7 +418,7 @@ impl RepositoryView {
             return;
         };
         let head = model.loaded_head().to_owned();
-        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity);
+        let planning = self.runtime.dependency_bump_plan(self.path.clone(), head, identity, target);
         self.spawn_tracked(
             copy::JOB_PLANNING_DEPENDENCY_BUMP,
             planning,
@@ -603,7 +650,16 @@ impl RepositoryView {
                 let target = self.history_deps().explore().usage(index);
                 self.open_dependency_file(target, cx);
             }
-            DependencyAction::PlanBump => self.plan_dependency_bump(cx),
+            DependencyAction::OpenAdvisory(index) => open_external(
+                Ok(self.history_deps().advisory_link(index)),
+                copy::DEPENDENCY_ADVISORY_OPEN_FAILED,
+                &self.messages,
+                None,
+                cx,
+            ),
+            DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
+            DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
+            DependencyAction::PlanWantedBump => self.plan_dependency_bump(BumpTarget::Wanted, cx),
             DependencyAction::ConfirmBump => self.confirm_dependency_bump(cx),
             DependencyAction::DismissBump => self.history_deps_mut().explore_mut().dismiss_plan(),
             DependencyAction::Scan
@@ -792,7 +848,7 @@ impl RepositoryView {
                         .searches
                         .get(DEPENDENCIES_REF_FILTER_ID)
                         .map(|search| search.state().clone()),
-                    config_available: model.config_available(),
+                    config_refusal: model.config_refusal(),
                 },
                 &handler,
             )

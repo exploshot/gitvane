@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::resolve_ownership_provider_kind;
 use gitvane_core::repository_provider_links::{
@@ -7,7 +11,7 @@ use gitvane_core::repository_provider_links::{
 #[cfg(unix)]
 use gitvane_core::repository_provider_links::{
     checked_admitted_repository_link_discovery, checked_relink_repository_link_discovery,
-    checked_repository_link_discovery, discover_admitted_repository_link,
+    discover_admitted_repository_link, repository_link_discovery,
 };
 use providers::transport::SpendCaller;
 use shared_errors::Error;
@@ -103,7 +107,7 @@ fn relink_discovery_uses_checked_directory_when_checkout_swaps_before_git_open()
         .with_checked_directory(|checked_directory| {
             std::fs::rename(&checkout, &displaced).expect("admitted checkout displaced");
             std::fs::rename(&foreign, &checkout).expect("foreign checkout installed");
-            git_engine::list_remotes_pinned(checked_directory)
+            git_engine::list_remote_url_views_pinned(checked_directory).map(|views| views.effective)
         })
         .expect("pinned remotes discovered");
     assert_eq!(remotes.len(), 1);
@@ -148,11 +152,10 @@ fn relink_recheck_refuses_replaced_worktree_with_the_original_git_directory() {
     std::fs::rename(displaced.join(".git"), checkout.join(".git"))
         .expect("original git directory moved into replacement");
 
-    let unchecked = checked_repository_link_discovery(
+    let unchecked = repository_link_discovery(
         &checkout,
         &git_engine::repository_identity(checkout.to_str().expect("checkout path"))
             .expect("replacement repository identity"),
-        &expected_git_dir,
     )
     .expect("unadmitted replacement remains discoverable");
     assert_eq!(unchecked.identities.len(), 1);
@@ -176,7 +179,7 @@ async fn local_id_resolution_validates_the_stored_repository_worktree() {
     let git_dir = LocalDirectoryPath::parse(repository.path().to_str().expect("git directory"))
         .expect("local directory");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             id: id.clone(),
             canonical_git_dir: git_dir,
             display_name: "project".to_string(),
@@ -210,8 +213,7 @@ async fn local_id_resolution_validates_the_stored_repository_worktree() {
 
 #[test]
 fn invalid_remote_reference_is_a_typed_unavailable_snapshot() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repository = git2::Repository::init(directory.path()).expect("repository initialized");
+    let (_directory, repository) = test_support::repository();
 
     let snapshot =
         snapshot_remote_branch_review_at(repository.path(), INVALID_REMOTE_REF.to_string())

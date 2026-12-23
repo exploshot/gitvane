@@ -1,11 +1,12 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use git_engine::{CredentialSource, MissingCredentialSource, RepositoryCredentials};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneJobUpdate,
@@ -18,50 +19,24 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
-const CLONE_SHIM: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/clone-shim.sh");
 const FIXTURE_URL: &str = "https://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
-const SHIM_WORKER: &str = "GV_LOCAL_CLONE_SHIM_WORKER";
-const REPOSITORY_HELPER: &str = "local_clone::clone_repository_helper";
 
-static SHIM_DIRECTORY: OnceLock<tempfile::TempDir> = OnceLock::new();
+struct NoStoredCredentials;
 
-fn run_with_isolated_shim(test: &str) -> bool {
-    if std::env::var(SHIM_WORKER).as_deref() == Ok("1") {
-        return false;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([test, "--nocapture", "--test-threads=1"])
-        .env(SHIM_WORKER, "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-    true
-}
-
-fn ensure_shim_on_path() {
-    let directory = SHIM_DIRECTORY.get_or_init(|| {
-        let directory = tempfile::tempdir().unwrap();
-        symlink(CLONE_SHIM, directory.path().join("git")).unwrap();
-        directory
-    });
-    let directory = directory.path().to_str().unwrap();
-    let current = std::env::var("PATH").unwrap_or_default();
-    if !current.split(':').any(|segment| segment == directory) {
-        unsafe { std::env::set_var("PATH", format!("{directory}:{current}")) };
+impl RepositoryCredentials for NoStoredCredentials {
+    fn for_repository(&self, _: &Path, _: Arc<AtomicBool>) -> Arc<dyn CredentialSource> {
+        Arc::new(MissingCredentialSource)
     }
 }
 
 fn request(destination: &Path) -> RemoteCloneRequest {
+    request_from(FIXTURE_URL, destination)
+}
+
+fn request_from(url: &str, destination: &Path) -> RemoteCloneRequest {
     RemoteCloneRequest::new(
-        CloneUrl::try_from(FIXTURE_URL.to_owned()).unwrap(),
+        CloneUrl::try_from(url.to_owned()).unwrap(),
         CloneDestination::try_from(destination.to_str().unwrap().to_owned()).unwrap(),
         CloneCredentialMode::HostCredentials,
         CloneDepthMode::Full,
@@ -110,7 +85,10 @@ impl CloneProgressPublisher for RecordingPublisher {
 fn runtime_refuses_declined_consent_before_starting_clone() {
     let root = tempfile::tempdir().unwrap();
     let destination = root.path().join("dest");
-    let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
+    let registry = LocalCloneRegistry::new(
+        Arc::new(RepositoryScope::default()),
+        Arc::new(NoStoredCredentials),
+    );
     let result = registry.start(
         request(&destination),
         Arc::new(RecordingPublisher::default()),
@@ -134,7 +112,7 @@ fn runtime_refuses_clone_into_scoped_repository() {
     let scope = Arc::new(RepositoryScope::default());
     let identity = repository_identity_from_directory(&checkout).unwrap();
     scope.grant_repository_identity(identity, &checkout, GrantSource::UserDialog).unwrap();
-    let registry = LocalCloneRegistry::new(scope);
+    let registry = LocalCloneRegistry::new(scope, Arc::new(NoStoredCredentials));
     let destination = checkout.join("clone");
     let result = registry.start(
         request(&destination),
@@ -170,7 +148,10 @@ fn runtime_refuses_clone_into_durable_gui_or_cli_grant_without_scope() {
             checkout.to_str().unwrap(),
         )
         .unwrap();
-        let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
+        let registry = LocalCloneRegistry::new(
+            Arc::new(RepositoryScope::default()),
+            Arc::new(NoStoredCredentials),
+        );
         let destination = checkout.join("clone");
         let result = registry.start_with_store(
             request(&destination),
@@ -190,31 +171,21 @@ fn runtime_refuses_clone_into_durable_gui_or_cli_grant_without_scope() {
 
 #[test]
 fn runtime_clone_publishes_progress_and_records_cli_grant() {
-    if run_with_isolated_shim("local_clone::runtime_clone_publishes_progress_and_records_cli_grant")
-    {
-        return;
-    }
-    ensure_shim_on_path();
     let root = tempfile::tempdir().unwrap();
     let canonical_root = root.path().canonicalize().unwrap();
-    fs::write(canonical_root.join("mode"), "repository").unwrap();
-    fs::write(
-        canonical_root.join("shim-executable"),
-        std::env::current_exe().unwrap().to_str().unwrap(),
-    )
-    .unwrap();
-    fs::write(canonical_root.join("shim-helper"), REPOSITORY_HELPER).unwrap();
+    let source = canonical_root.join("source");
+    git2::Repository::init(&source).unwrap();
     let data = canonical_root.join("data");
     fs::create_dir(&data).unwrap();
     let sql_store = Arc::new(store::open_app_sql_store(&data).unwrap());
     let scope = Arc::new(RepositoryScope::default());
-    let registry = LocalCloneRegistry::new(Arc::clone(&scope));
+    let registry = LocalCloneRegistry::new(Arc::clone(&scope), Arc::new(NoStoredCredentials));
     let publisher = Arc::new(RecordingPublisher::default());
     let destination = canonical_root.join("dest");
     let publisher_for_registry: Arc<dyn CloneProgressPublisher> = publisher.clone();
     let started = registry
         .start_with_store(
-            request(&destination),
+            request_from(source.to_str().unwrap(), &destination),
             publisher_for_registry,
             LocalCloneConsent::Granted,
             Arc::clone(&sql_store),
@@ -233,11 +204,4 @@ fn runtime_clone_publishes_progress_and_records_cli_grant() {
     assert_eq!(cli.grants[0].identity, identity.as_str());
     let gui = store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(gui.grants.len(), 0);
-}
-
-#[test]
-#[ignore = "child process fixture launched only by the clone shim"]
-fn clone_repository_helper() {
-    let destination = std::env::var("GITVANE_CLONE_DESTINATION").unwrap();
-    git2::Repository::init(destination).unwrap();
 }

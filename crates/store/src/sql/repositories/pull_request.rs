@@ -232,14 +232,10 @@ pub(crate) fn refresh_facts_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRefreshFacts>> {
-    Ok(snapshot
-        .scan_prefix(
-            &PULL_REQUEST_REFRESH_FACTS,
-            &PullRequestRefreshFacts::repository_prefix(provider_repository_id),
-        )?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(
+        &PULL_REQUEST_REFRESH_FACTS,
+        &PullRequestRefreshFacts::repository_prefix(provider_repository_id),
+    )
 }
 
 pub(crate) fn any_refresh_facts_for_provider_repository(
@@ -378,16 +374,11 @@ fn stage_metadata(
         None => None,
     };
     let display_json = crate::sql::records::serialize_pull_request_display(&record.display)?;
-    let assignees_json = record
-        .facts
-        .assignees
-        .as_ref()
-        .map(|names| crate::sql::records::serialize_labels(names))
-        .transpose()?;
+    let incoming = PullRequestFilterView::from_record(record, labels_json)?;
     let presence = record.facts.presence;
     let assignees_json = merged_fact(
         presence.assignees,
-        assignees_json,
+        incoming.assignees_json,
         previous.and_then(|stored| stored.assignees_json.clone()),
     );
     let head_advanced = previous.is_some_and(|stored| stored.head_oid != record.head_oid);
@@ -533,19 +524,6 @@ fn stage_metadata(
     };
     let next = StoredPullRequest {
         view: PullRequestFilterView {
-            id: record.id.clone(),
-            provider_repository_id: record.provider_repository_id.clone(),
-            remote_pull_request_id: record.remote_pull_request_id.clone(),
-            number: record.number,
-            title: record.title.clone(),
-            state: record.state,
-            head_oid: record.head_oid.clone(),
-            fetched_at: record.fetched_at,
-            base_oid: record.base_oid.clone(),
-            author: record.author.clone(),
-            labels_json,
-            review_decision: record.review_decision,
-            provider_updated_at: record.provider_updated_at,
             assignees_json,
             ci_status,
             has_conflict,
@@ -563,6 +541,7 @@ fn stage_metadata(
             facts_refreshed_at,
             head_ref_name,
             base_ref_name,
+            ..incoming
         },
         created_at,
         closed_at,
@@ -686,7 +665,7 @@ pub(crate) fn list_for_provider_repository(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRecord>> {
     let entries = snapshot
-        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?;
+        .scan_values(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?;
     let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT).map_err(|_| {
         list_limit_exceeded(LIST_OPERATION, PULL_REQUEST_TABLE, PULL_REQUEST_LIST_LIMIT)
     })?;
@@ -697,11 +676,24 @@ pub(crate) fn list_for_provider_repository(
             PULL_REQUEST_LIST_LIMIT,
         ));
     }
-    entries
-        .into_iter()
-        .rev()
-        .map(|(_, entry)| indexed(snapshot, &entry.value)?.into_record())
-        .collect()
+    entries.into_iter().rev().map(|entry| indexed(snapshot, &entry)?.into_record()).collect()
+}
+
+pub(crate) fn updated_since_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+    since: i64,
+) -> Result<Vec<PullRequestRecord>> {
+    let mut updated = Vec::new();
+    for (_, entry) in snapshot
+        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+    {
+        let record = indexed(snapshot, &entry.value)?.into_record()?;
+        if record.provider_updated_at.is_none_or(|at| at >= since) {
+            updated.push(record);
+        }
+    }
+    Ok(updated)
 }
 
 pub(crate) fn identities_for_provider_repository(
@@ -709,9 +701,9 @@ pub(crate) fn identities_for_provider_repository(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<(RecordId, i32)>> {
     snapshot
-        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+        .scan_values(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
         .into_iter()
-        .map(|(_, entry)| Ok((entry.value.clone(), indexed(snapshot, &entry.value)?.number)))
+        .map(|entry| Ok((entry.clone(), indexed(snapshot, &entry)?.number)))
         .collect()
 }
 

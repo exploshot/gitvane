@@ -2,7 +2,6 @@ use crate::common;
 
 use common::commit_all;
 use git_engine::{MAX_BLOB_TEXT_BYTES, RevisionBlobSource, export_preview_configuration_file};
-use git2::Repository;
 use shared_errors::Error;
 use shared_types::preview::{
     PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewExportOutcome,
@@ -26,6 +25,7 @@ fn export_proposal(project_root: &str) -> PreviewProposal {
         readiness: PreviewReadiness { port: 5173, route: "/".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
         requirements: Vec::new(),
+        egress_hosts: Vec::new(),
     }
 }
 
@@ -155,17 +155,9 @@ const REJECTED_PATHS: &[&str] = &[
 ];
 
 fn commit_fixture(files: &[(&str, &[u8])]) -> (tempfile::TempDir, String) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
-    for (relative, bytes) in files {
-        let full = directory.path().join(relative);
-        let parent = full.parent().expect("fixture parent");
-        std::fs::create_dir_all(parent).expect("fixture directory");
-        std::fs::write(&full, bytes).expect("fixture file");
-    }
-    let mut index = repo.index().expect("index");
-    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write index");
+    let (directory, repo) = test_support::repository();
+    test_support::write_files(directory.path(), files);
+    test_support::stage_all(&repo);
     let oid = commit_all(&repo, "fixture", None);
     (directory, oid.to_string())
 }

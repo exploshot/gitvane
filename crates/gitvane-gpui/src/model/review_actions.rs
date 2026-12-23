@@ -7,63 +7,44 @@ use crate::copy;
 
 pub const MAX_REVIEW_BODY_BYTES: usize = 65_536;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewVerdict {
-    Comment,
-    Approve,
-    RequestChanges,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ReviewVerdict {
+        Comment => (
+            ProviderReviewAction::Comment,
+            None,
+            ReviewDraftVerdictDto::Commented,
+            copy::REVIEW_VERDICT_COMMENT,
+            copy::REVIEW_DIALOG_COMMENT,
+            "comment",
+        ),
+        Approve => (
+            ProviderReviewAction::Approve,
+            Some(PrReviewDecision::Approved),
+            ReviewDraftVerdictDto::Approved,
+            copy::REVIEW_VERDICT_APPROVE,
+            copy::REVIEW_DIALOG_APPROVE,
+            "approve",
+        ),
+        RequestChanges => (
+            ProviderReviewAction::RequestChanges,
+            Some(PrReviewDecision::ChangesRequested),
+            ReviewDraftVerdictDto::ChangesRequested,
+            copy::REVIEW_VERDICT_REQUEST_CHANGES,
+            copy::REVIEW_DIALOG_REQUEST_CHANGES,
+            "request-changes",
+        ),
+    }
+    action: ProviderReviewAction = 0;
+    decision: Option<PrReviewDecision> = 1;
+    draft_verdict: ReviewDraftVerdictDto = 2;
+    label: &'static str = 3;
+    dialog_title: &'static str = 4;
+    slug: &'static str = 5;
 }
 
 impl ReviewVerdict {
     pub const ALL: [Self; 3] = [Self::Comment, Self::Approve, Self::RequestChanges];
-
-    pub fn action(self) -> ProviderReviewAction {
-        match self {
-            Self::Comment => ProviderReviewAction::Comment,
-            Self::Approve => ProviderReviewAction::Approve,
-            Self::RequestChanges => ProviderReviewAction::RequestChanges,
-        }
-    }
-
-    pub fn decision(self) -> Option<PrReviewDecision> {
-        match self {
-            Self::Comment => None,
-            Self::Approve => Some(PrReviewDecision::Approved),
-            Self::RequestChanges => Some(PrReviewDecision::ChangesRequested),
-        }
-    }
-
-    pub fn draft_verdict(self) -> ReviewDraftVerdictDto {
-        match self {
-            Self::Comment => ReviewDraftVerdictDto::Commented,
-            Self::Approve => ReviewDraftVerdictDto::Approved,
-            Self::RequestChanges => ReviewDraftVerdictDto::ChangesRequested,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Comment => copy::REVIEW_VERDICT_COMMENT,
-            Self::Approve => copy::REVIEW_VERDICT_APPROVE,
-            Self::RequestChanges => copy::REVIEW_VERDICT_REQUEST_CHANGES,
-        }
-    }
-
-    pub fn dialog_title(self) -> &'static str {
-        match self {
-            Self::Comment => copy::REVIEW_DIALOG_COMMENT,
-            Self::Approve => copy::REVIEW_DIALOG_APPROVE,
-            Self::RequestChanges => copy::REVIEW_DIALOG_REQUEST_CHANGES,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Comment => "comment",
-            Self::Approve => "approve",
-            Self::RequestChanges => "request-changes",
-        }
-    }
 }
 
 pub fn verdict_block(
@@ -81,7 +62,7 @@ pub fn verdict_block(
 
 pub fn offered_verdicts(kind: Option<ProviderKind>) -> &'static [ProviderReviewAction] {
     match kind {
-        Some(ProviderKind::GitHub) => &[
+        Some(ProviderKind::GitHub | ProviderKind::Forgejo) => &[
             ProviderReviewAction::Comment,
             ProviderReviewAction::Approve,
             ProviderReviewAction::RequestChanges,

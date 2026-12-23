@@ -4,7 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     HealthTableRow, HistoryPurgeModel, Listing, ManagementAction, ManagementBody, ManagementModel,
     ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget,
-    mutation_unavailable_reason, remove_worktree_plan, repository_name, worktree_entries,
+    SubmodulePage, mutation_unavailable_reason, remove_worktree_plan, repository_name,
+    worktree_entries,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -611,7 +612,11 @@ fn history_node(sha: &str) -> shared_types::CommitNode {
 fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
     let mut model = submodule_model(SubmodulePresence::Present);
     model.set_inspection(available_inspection());
-    model.history_mut().set(vec![history_node(OID), history_node(OTHER_OID)], false);
+    model.history_mut().set(SubmodulePage {
+        nodes: vec![history_node(OID), history_node(OTHER_OID)],
+        more: false,
+        refs: Listing::Listed(Vec::new()),
+    });
     assert!(!model.can_checkout(0));
     model.request_submodule_checkout(0);
     assert!(model.confirmation(&[]).is_none());
@@ -630,4 +635,17 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
         }
         other => panic!("unexpected plan {other:?}"),
     }
+}
+
+#[test]
+fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
+    let mut report = purge_report(None);
+    report.removed_paths = vec!["secret\n\t\r\u{1b}\u{202e}.env".to_owned()];
+    report.removed_path_count = 3;
+    let (heading, paths) = copy::history_purge_paths(&report).expect("matched paths");
+    assert_eq!(heading, copy::HISTORY_PURGE_MATCHED_PATHS);
+    assert_eq!(paths, ["secret\\n\\t\\r\\u{1b}\\u{202e}.env", "and 2 more"]);
+    report.removed_paths.clear();
+    report.removed_path_count = 0;
+    assert!(copy::history_purge_paths(&report).is_none());
 }

@@ -1,6 +1,6 @@
 use shared_errors::{Error, Result};
 
-use crate::sql::types::text_column;
+use crate::sql::types::text_newtype;
 
 pub const MAX_PATH_BYTES: usize = 4_096;
 
@@ -54,10 +54,6 @@ impl RepoRelativePath {
         }
         Ok(Self(raw.to_string()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl LocalDirectoryPath {
@@ -74,10 +70,6 @@ impl LocalDirectoryPath {
             }
         }
         Ok(Self(raw.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
@@ -113,5 +105,5 @@ fn invalid(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
-text_column!(RepoRelativePath);
-text_column!(LocalDirectoryPath);
+text_newtype!(RepoRelativePath);
+text_newtype!(LocalDirectoryPath);

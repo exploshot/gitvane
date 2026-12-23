@@ -1,6 +1,8 @@
 pub const PREVIEW_TITLE_PREFIX: &str = "Preview of pull request #";
 pub const PREVIEW_OPEN: &str = "Open preview";
 pub const PREVIEW_APPROVE: &str = "Approve configuration";
+pub const PREVIEW_ALLOW_HOSTS: &str = "Allow these hosts";
+pub const PREVIEW_EXPORT: &str = "Write preview.yaml";
 pub const PREVIEW_START: &str = "Start";
 pub const PREVIEW_STOP: &str = "Stop";
 pub const PREVIEW_REFRESH: &str = "Refresh";
@@ -16,6 +18,11 @@ pub const PREVIEW_IMAGE_PREFIX: &str = "Image: ";
 pub const PREVIEW_TOOLCHAIN_PREFIX: &str = "Toolchain: ";
 pub const PREVIEW_PROJECT_ROOT_PREFIX: &str = "Project root: ";
 pub const PREVIEW_PORT_PREFIX: &str = "Readiness port: ";
+pub const PREVIEW_EGRESS_PREFIX: &str = "Network during install: ";
+pub const PREVIEW_UNLISTED_HOSTS_WARNING: &str = "The install step also wants to connect to hosts that are not known package registries. Code from this pull request could send your source code there.";
+pub const PREVIEW_UNLISTED_HOST_PREFIX: &str = "Not a known registry: ";
+pub const PREVIEW_HOSTS_REQUIRED: &str =
+    "The configuration is approved. Allow the extra hosts to start the preview.";
 pub const PREVIEW_REQUIREMENTS_PREFIX: &str = "Requirement (not granted): ";
 pub const PREVIEW_REQUIREMENT_SEEDED: &str = " (seeds data)";
 pub const PREVIEW_BROWSER_REQUIRED: &str =
@@ -46,25 +53,116 @@ pub const PREVIEW_UNAVAILABLE_AUTHORIZATION: &str = "The preview needs authoriza
 pub const PREVIEW_UNAVAILABLE_CAPACITY: &str = "Too many previews are running. Stop one first.";
 pub const PREVIEW_UNAVAILABLE_SESSION: &str = "The preview session is no longer available.";
 pub const PREVIEW_UNAVAILABLE_WORKSPACE: &str = "The preview workspace is unavailable.";
-pub const PREVIEW_UNAVAILABLE_GUEST: &str = "The preview guest runtime is not installed.";
+pub const PREVIEW_UNAVAILABLE_GUEST_RUNTIME: &str =
+    "The preview guest is unavailable; stop the preview and start it again.";
+pub const PREVIEW_UNAVAILABLE_GUEST_COMMAND: &str =
+    "The preview command is unsupported; choose a command supported by the guest.";
+pub const PREVIEW_PREFLIGHT_FAILED: &str =
+    "The preview check failed; close the preview and open it again.";
+pub const PREVIEW_PREFLIGHT_KVM: &str =
+    "KVM is inaccessible; enable virtualization and grant this user read/write access to /dev/kvm.";
+pub const PREVIEW_PREFLIGHT_USERNS: &str =
+    "User namespaces are blocked; allow unprivileged user namespaces for GitVane.";
+pub const PREVIEW_PREFLIGHT_APPARMOR: &str = "AppArmor isolation is unavailable; load the GitVane profiles in enforce mode and launch GitVane under its profile.";
+pub const PREVIEW_PREFLIGHT_ENTITLEMENT: &str = "The virtualization signature or entitlement could not be verified; use a signed GitVane build with the virtualization entitlement.";
+pub const PREVIEW_PREFLIGHT_SCRATCH: &str = "The preview scratch disk is unavailable; configure its path, mount the disk, and grant this user access.";
+pub const PREVIEW_PREFLIGHT_IMAGE: &str =
+    "The preview guest image is not installed; install it to continue.";
+pub const PREVIEW_PREFLIGHT_IMAGE_INVALID: &str =
+    "The preview guest image failed verification; reinstall the guest image.";
+pub const PREVIEW_PREFLIGHT_SIDECARS: &str =
+    "Packaged preview resources are missing or invalid; reinstall GitVane with its sidecars.";
+pub const PREVIEW_PREFLIGHT_ISOLATION: &str =
+    "The kernel cannot provide preview process isolation; use a kernel with pidfd support.";
+pub const PREVIEW_PREFLIGHT_HYPERVISOR: &str =
+    "Hardware virtualization is unavailable; use a Mac that supports virtualization.";
 pub const PREVIEW_UNAVAILABLE_STORAGE: &str = "Preview storage is unavailable.";
 pub const PREVIEW_UNAVAILABLE_GROUP: &str = "pull-request-preview";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";
+pub const PREVIEW_ALLOW_HOSTS_FAILED: &str = "Could not allow the preview hosts";
+pub const PREVIEW_EXPORT_FAILED: &str = "Could not write .gitvane/preview.yaml";
+pub const PREVIEW_EXPORT_EXISTS: &str =
+    "This repository already has a preview configuration. Edit that file instead.";
+pub const PREVIEW_EXPORT_REJECTED: &str = "The preview configuration is not valid.";
+pub const PREVIEW_CONFIGURE: &str = "Edit configuration";
+pub const PREVIEW_CONFIGURE_HELP: &str = "Saved in .gitvane/preview.yaml in this checkout. Approve the changes before you start the preview.";
+pub const PREVIEW_CONFIGURE_REMOVES_COMMENTS: &str =
+    "Saving removes the comments from .gitvane/preview.yaml.";
+pub const PREVIEW_CONFIGURE_READ_FAILED: &str = "Could not open the preview configuration";
+pub const PREVIEW_CONFIGURE_SAVE: &str = "Save";
+pub const PREVIEW_FIELD_START: &str = "Start command";
+pub const PREVIEW_FIELD_INSTALL: &str = "Install command";
+pub const PREVIEW_FIELD_PORT: &str = "Port";
+pub const PREVIEW_FIELD_ENVIRONMENT: &str = "Environment names";
+pub const PREVIEW_FIELD_START_PLACEHOLDER: &str = "npm run dev";
+pub const PREVIEW_FIELD_INSTALL_PLACEHOLDER: &str = "npm ci";
+pub const PREVIEW_FIELD_PORT_PLACEHOLDER: &str = "5173";
+pub const PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER: &str = "DATABASE_URL, API_URL";
+pub const PREVIEW_CONFIGURE_FAILED: &str = "Could not save the preview configuration";
+pub const PREVIEW_REJECTED_COMMAND: &str =
+    "A command is not valid. Enter a program and its arguments, and close every quote.";
+pub const PREVIEW_REJECTED_PORT: &str = "The port must be a number from 1 to 65535.";
+pub const PREVIEW_REJECTED_ENVIRONMENT: &str =
+    "The environment names are not valid. Use each name once, separated by commas.";
+pub const PREVIEW_REJECTED_FILE: &str =
+    ".gitvane/preview.yaml cannot be read. Correct the file in this checkout first.";
+pub const PREVIEW_REJECTED_VERSION: &str =
+    ".gitvane/preview.yaml was written for another version of GitVane.";
+pub const PREVIEW_REJECTED_SIZE: &str = ".gitvane/preview.yaml is too large.";
 pub const PREVIEW_START_FAILED: &str = "Could not start the preview";
 pub const PREVIEW_STOP_FAILED: &str = "Could not stop the preview";
 pub const PREVIEW_REFRESH_FAILED: &str = "Could not refresh the preview";
+pub const PREVIEW_CLEAN: &str = "Retry cleanup";
+pub const PREVIEW_AFTER: &str = "After";
+pub const PREVIEW_BEFORE: &str = "Before";
+pub const PREVIEW_BACK: &str = "Back in the preview";
+pub const PREVIEW_FORWARD: &str = "Forward in the preview";
+pub const PREVIEW_RELOAD: &str = "Reload the preview page";
+pub const PREVIEW_PAGE_GROUP: &str = "pull-request-preview-page";
+pub const PREVIEW_PAGE_MISSING: &str = "Could not open the preview page";
+pub const PREVIEW_PAGE_FAILED: &str = "The preview page did not load. Reload it to try again.";
+pub const PREVIEW_PAGE_CRASHED: &str = "The preview page stopped working. Reload it to try again.";
+pub const PREVIEW_PAGE_REFUSED: &str =
+    "The preview tried to open another address, a new window or a download. GitVane blocked it.";
+pub const PREVIEW_PAGE_UNSUPPORTED: &str =
+    "The preview runs, but GitVane cannot show its page on this system yet.";
+pub const PREVIEW_PAGE_OUTDATED: &str = "GitVane can show the preview page on macOS 13.3 or later with the latest Safari update. This Mac runs an older version.";
+pub const PREVIEW_COMPONENTS_GROUP: &str = "pull-request-preview-components";
+pub const PREVIEW_COMPONENTS_FAILED: &str =
+    "The preview runs, but GitVane could not read the components of its page.";
+pub const PREVIEW_MAPPING_FAILED: &str =
+    "The preview runs, but GitVane could not save which changed files its page shows.";
+pub const PREVIEW_FILE_NEW: &str = "New in this pull request.";
+pub const PREVIEW_FILE_REMOVED: &str = "Removed in this pull request.";
+pub const PREVIEW_FILE_ABSENT: &str = "This file is not on the page shown.";
+pub const PREVIEW_FILE_WITHOUT_COMPONENT: &str = "This file has no component to show.";
+pub const PREVIEW_FILE_UNSUPPORTED: &str = "GitVane finds components only in development builds of React 18 or 19, Vue 3.4 or later, and Svelte 4 or 5.";
+pub const PREVIEW_FILE_PREVIOUS: &str = "Show the previous place of this file";
+pub const PREVIEW_FILE_NEXT: &str = "Show the next place of this file";
+pub const PREVIEW_PAGE_UNRESTRICTED: &str =
+    "The preview page was not opened because its network access could not be restricted.";
+pub const PREVIEW_PAIR_REFUSED: &str = "Could not start the base and head previews together";
+pub const PREVIEW_PAIR_CAPACITY: &str =
+    "There is no room for two previews. Stop other previews, or start one side at a time.";
+pub const JOB_RUNNING_PREVIEW: &str = "Pull request preview is active";
+pub const JOB_OPENING_PREVIEW_PAGE: &str = "Opening preview page";
+pub const JOB_STARTING_PREVIEW_PAIR: &str = "Starting base and head previews";
 pub const JOB_OPENING_PREVIEW: &str = "Preparing pull request preview";
 pub const JOB_APPROVING_PREVIEW: &str = "Approving preview configuration";
+pub const JOB_ALLOWING_PREVIEW_HOSTS: &str = "Allowing preview hosts";
+pub const JOB_EXPORTING_PREVIEW: &str = "Writing preview configuration";
+pub const JOB_READING_PREVIEW_CONFIGURATION: &str = "Reading preview configuration";
+pub const JOB_CONFIGURING_PREVIEW: &str = "Saving preview configuration";
 pub const JOB_STARTING_PREVIEW: &str = "Starting pull request preview";
 pub const JOB_STOPPING_PREVIEW: &str = "Stopping pull request preview";
 pub const JOB_REFRESHING_PREVIEW: &str = "Refreshing pull request preview";
 pub const PREVIEW_BASE_TITLE_PREFIX: &str = "Base preview of pull request #";
-pub const PREVIEW_BASE_UNAVAILABLE_GROUP: &str = "pull-request-preview-base";
 pub const PREVIEW_COMPARE_TITLE: &str = "Compare base and head";
 pub const PREVIEW_COMPARE: &str = "Compare";
 pub const PREVIEW_COMPARE_REFRESH: &str = "Refresh comparison";
+pub const PREVIEW_COMPARE_START: &str = "Start both";
 pub const PREVIEW_COMPARE_CLOSE: &str = "Close comparison";
 pub const PREVIEW_COMPARE_STALE: &str =
     "The pull request changed since this comparison was pinned. Refresh it.";
@@ -74,6 +172,14 @@ pub const PREVIEW_COMPARE_HEAD_PREFIX: &str = "Head: ";
 pub const JOB_LOADING_PREVIEW_COMPARISON: &str = "Loading preview comparison";
 pub const PREVIEW_COMPARISON_FAILED: &str = "Could not load the preview comparison";
 
+pub fn preview_file_position(position: usize, total: usize) -> String {
+    format!("Place {position} of {total}")
+}
+
+pub fn preview_components_limited(limit: usize) -> String {
+    format!("The page has many components. GitVane read the first {limit}.")
+}
+
 pub fn preview_comparison_hidden(count: usize) -> String {
-    format!("{count} more changed paths")
+    super::plural(count, "more changed path", "more changed paths")
 }

@@ -11,9 +11,8 @@ const HEX_RADIX: u32 = 16;
 const NIXPKGS_REVISION_BYTES: usize = 40;
 const LAYER_CONTRACT: [(&str, &str); 3] =
     [("codex", "/dev/vdc"), ("claude-code", "/dev/vdd"), ("rust-toolchain", "/dev/vde")];
-const BUILDER_LAYER: (&str, &str) = ("nix-builder", "/dev/vdf");
-const REQUIRED_LAYER_COUNT: usize = LAYER_CONTRACT.len();
-const MAX_LAYER_COUNT: usize = REQUIRED_LAYER_COUNT + 1;
+const OPTIONAL_LAYERS: [(&str, &str); 2] =
+    [("nix-builder", "/dev/vdf"), ("antigravity", "/dev/vdh")];
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,20 +134,19 @@ pub fn decode_guest_manifest(bytes: &[u8]) -> Result<GuestManifest, MicroVmRefus
         || raw.rootfs_uncompressed_bytes > MAX_UNCOMPRESSED_GUEST_BYTES
         || raw.rootfs_shipped_bytes == 0
         || raw.rootfs_shipped_bytes > raw.rootfs_uncompressed_bytes
-        || ![REQUIRED_LAYER_COUNT, MAX_LAYER_COUNT].contains(&raw.layers.len())
     {
         return Err(MicroVmRefusal::InvalidGuestDigest);
     }
-    for (name, device) in LAYER_CONTRACT.into_iter().chain([BUILDER_LAYER]) {
-        let matching: Vec<_> = raw.layers.iter().filter(|layer| layer.name == name).collect();
-        let required = name != BUILDER_LAYER.0 || raw.layers.len() == MAX_LAYER_COUNT;
-        if matching.len() != usize::from(required) {
-            return Err(MicroVmRefusal::InvalidGuestDigest);
-        }
-        if matching.is_empty() {
+    let mut known = 0_usize;
+    for (name, device) in LAYER_CONTRACT.into_iter().chain(OPTIONAL_LAYERS) {
+        let mut matching = raw.layers.iter().filter(|layer| layer.name == name);
+        let Some(layer) = matching.next() else {
+            if LAYER_CONTRACT.iter().any(|(required, _)| *required == name) {
+                return Err(MicroVmRefusal::InvalidGuestDigest);
+            }
             continue;
-        }
-        let layer = matching[0];
+        };
+        known += 1;
         if layer.device != device
             || layer.mount_point != format!("/run/gitvane/layers/{name}")
             || layer.format != "squashfs"
@@ -161,6 +159,9 @@ pub fn decode_guest_manifest(bytes: &[u8]) -> Result<GuestManifest, MicroVmRefus
             return Err(MicroVmRefusal::InvalidGuestDigest);
         }
         parse_digest(&layer.sha256)?;
+    }
+    if known != raw.layers.len() {
+        return Err(MicroVmRefusal::InvalidGuestDigest);
     }
     let kernel_digest = parse_digest(&raw.kernel_sha256)?;
     let rootfs_digest = parse_digest(&raw.rootfs_sha256)?;

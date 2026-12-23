@@ -7,15 +7,18 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
+use tokio::sync::broadcast;
 
-use crate::atoms::{ScrollRegion, press, text_action};
+use crate::atoms::{ScrollRegion, press_if, text_action};
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
-use crate::jobs::{is_endpoint_unsupported, is_superseded};
-use crate::model::{SyntaxFailure, WorktreeFailure, take_syntax_failures};
+use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
+use crate::model::{SyntaxFailure, WorktreeFailure, companion_action_line, take_syntax_failures};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
@@ -87,6 +90,35 @@ pub fn deliver_from_task(
     messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
 }
 
+pub fn follow_companion_actions(
+    messages: Entity<MessageCentre>,
+    mut actions: broadcast::Receiver<CompanionActionRecord>,
+    cx: &App,
+) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        loop {
+            match actions.recv().await {
+                Ok(action) => {
+                    let severity = match action.outcome {
+                        CompanionOutcome::Failed { .. } => MessageSeverity::Warning,
+                        CompanionOutcome::Started | CompanionOutcome::Done => MessageSeverity::Info,
+                    };
+                    let title = copy::companion_action_title(action.capability, action.approve);
+                    let detail = Some(companion_action_line(&action));
+                    messages.update(cx, |messages, cx| {
+                        messages.push_severity(severity, title, detail, None, cx)
+                    });
+                }
+                Err(broadcast::error::RecvError::Lagged(missed)) => {
+                    tracing::warn!(missed, "companion actions were not shown");
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn toast_dropped_pin(
     dropped: Option<String>,
     messages: &Entity<MessageCentre>,
@@ -117,6 +149,7 @@ pub enum MessageKind {
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
     RemoteWorkerBundleFailed,
+    RemoteWatchStopped,
     CouplingWarning,
     MessageInsightsNotice,
     AmendNotice,
@@ -138,6 +171,7 @@ pub enum MessageKind {
     AgentRunFailed,
     RepositoryUnavailable,
     ProgrammeSummariesFailed,
+    ProgrammeCut,
     PresenceFailed,
     TeamDocumentSyncFailed,
     AvatarFetchFailed,
@@ -217,31 +251,19 @@ fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
     key.group == path && key.kind == MessageKind::WorktreeStatusFailed
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageSeverity {
-    Error,
-    Warning,
-    Info,
+crate::model::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MessageSeverity {
+        Error => ("error", ToastKind::Error),
+        Warning => ("warning", ToastKind::Warning),
+        Info => ("info", ToastKind::Success),
+    }
+    slug: &'static str = 0;
+    toast_kind: ToastKind = 1;
 }
 
 impl MessageSeverity {
     pub const ALL: [Self; 3] = [Self::Error, Self::Warning, Self::Info];
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-        }
-    }
-
-    pub fn toast_kind(self) -> ToastKind {
-        match self {
-            Self::Error => ToastKind::Error,
-            Self::Warning => ToastKind::Warning,
-            Self::Info => ToastKind::Success,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,25 +294,56 @@ struct MessageOrigin {
     repository: Option<SharedString>,
 }
 
+impl MessageOrigin {
+    fn operation() -> Self {
+        Self { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None }
+    }
+
+    fn keyed(key: MessageKey, repository: Option<SharedString>) -> Self {
+        Self { source: key.kind.source(), key: Some(key), repository }
+    }
+}
+
 type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type DismissHandler = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone)]
 pub struct ToastAction {
     label: &'static str,
     handler: ToastHandler,
+    dismissed: Option<DismissHandler>,
+    job: Option<(Entity<BackgroundJobs>, &'static str)>,
 }
 
 impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label, handler: Rc::new(handler) }
+        Self { label, handler: Rc::new(handler), dismissed: None, job: None }
+    }
+
+    pub fn when_dismissed(self, handler: impl Fn(&mut App) + 'static) -> Self {
+        Self { dismissed: Some(Rc::new(handler)), ..self }
+    }
+
+    pub fn tracked(self, jobs: Entity<BackgroundJobs>, job: &'static str) -> Self {
+        Self { job: Some((jobs, job)), ..self }
+    }
+
+    pub fn busy(&self, cx: &App) -> bool {
+        self.job.as_ref().is_some_and(|(jobs, job)| jobs.read(cx).holds_any(&[job]))
     }
 
     pub fn label(&self) -> &'static str {
         self.label
     }
 
+    pub fn shown_label(&self, cx: &App) -> &'static str {
+        if self.busy(cx) { copy::ACTION_RUNNING } else { self.label }
+    }
+
     pub fn run(&self, window: &mut Window, cx: &mut App) {
-        (self.handler)(window, cx);
+        if !self.busy(cx) {
+            (self.handler)(window, cx);
+        }
     }
 }
 
@@ -325,6 +378,7 @@ struct Toast {
     details: Option<SharedString>,
     kind: ToastKind,
     action: Option<ToastAction>,
+    settling: Option<Rc<Subscription>>,
     remaining: Duration,
     started_at: Option<Instant>,
     generation: u64,
@@ -343,6 +397,7 @@ impl Toast {
             details: None,
             kind,
             action: None,
+            settling: None,
             remaining: toast_lifetime(kind),
             started_at: None,
             generation: 0,
@@ -390,10 +445,6 @@ impl MessageCentre {
 
     pub fn watermark(&self) -> u64 {
         self.next_id
-    }
-
-    pub fn toast_summaries(&self) -> Vec<SharedString> {
-        self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
 
     fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {
@@ -588,7 +639,7 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let detail = detail.map(|text| escape_control(&text));
-        self.publish(severity, summary.into(), detail, action, cx);
+        self.publish(MessageOrigin::operation(), severity, summary.into(), detail, action, cx);
     }
 
     pub fn push_lines(
@@ -598,20 +649,26 @@ impl MessageCentre {
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
-        self.publish(severity, summary.into(), lines_detail(lines), None, cx);
+        let detail = lines_detail(lines);
+        self.publish(MessageOrigin::operation(), severity, summary.into(), detail, None, cx);
     }
 
     fn publish(
         &mut self,
+        origin: MessageOrigin,
         severity: MessageSeverity,
         summary: SharedString,
         detail: Option<String>,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(key) = &origin.key
+            && (self.acknowledged.contains(key)
+                || self.entries.iter().any(|message| message.key.as_ref() == Some(key)))
+        {
+            return;
+        }
         let details = detail.clone().map(SharedString::from);
-        let origin =
-            MessageOrigin { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None };
         let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
         let toast = Toast {
             entries: vec![id],
@@ -670,6 +727,19 @@ impl MessageCentre {
         self.push_keyed_severity(key, MessageSeverity::Error, summary, detail, cx);
     }
 
+    pub fn push_keyed_with_action(
+        &mut self,
+        key: MessageKey,
+        summary: impl Into<SharedString>,
+        detail: String,
+        action: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        let detail = Some(escape_control(&detail));
+        let origin = MessageOrigin::keyed(key, None);
+        self.publish(origin, MessageSeverity::Error, summary.into(), detail, Some(action), cx);
+    }
+
     pub fn push_keyed_severity(
         &mut self,
         key: MessageKey,
@@ -691,7 +761,8 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let detail = detail.map(|text| escape_control(&text));
-        self.publish_keyed(key, severity, repository, summary.into(), detail, cx);
+        let origin = MessageOrigin::keyed(key, repository);
+        self.publish(origin, severity, summary.into(), detail, None, cx);
     }
 
     pub fn push_keyed_lines_in(
@@ -703,33 +774,8 @@ impl MessageCentre {
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
-        self.publish_keyed(key, severity, repository, summary.into(), lines_detail(lines), cx);
-    }
-
-    fn publish_keyed(
-        &mut self,
-        key: MessageKey,
-        severity: MessageSeverity,
-        repository: Option<SharedString>,
-        summary: SharedString,
-        detail: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.acknowledged.contains(&key)
-            || self.entries.iter().any(|message| message.key.as_ref() == Some(&key))
-        {
-            return;
-        }
-        let details = detail.clone().map(SharedString::from);
-        let origin = MessageOrigin { source: key.kind.source(), key: Some(key), repository };
-        let id = self.insert(severity, summary.clone(), detail, origin, None);
-        let toast = Toast {
-            entries: vec![id],
-            details,
-            ..Toast::new(id, severity.toast_kind(), summary, cx)
-        };
-        self.show(toast, cx);
-        cx.notify();
+        let origin = MessageOrigin::keyed(key, repository);
+        self.publish(origin, severity, summary.into(), lines_detail(lines), None, cx);
     }
 
     pub fn dismiss_group_except(&mut self, group: &str, codes: &[&str], cx: &mut Context<Self>) {
@@ -786,7 +832,17 @@ impl MessageCentre {
             kind: MessageKind::WorktreeStatusFailed,
             code: Some(detail.clone()),
         };
-        self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
+        self.acknowledged.retain(|other| other == &key || !is_worktree_status(other, path));
+        if !self.acknowledged.contains(&key)
+            && self.revise(
+                |other| is_worktree_status(other, path),
+                key.clone(),
+                escape_control(&detail),
+                cx,
+            )
+        {
+            return;
+        }
         self.push_keyed_in(
             key,
             MessageSeverity::Error,
@@ -795,6 +851,33 @@ impl MessageCentre {
             Some(detail),
             cx,
         );
+    }
+
+    fn revise(
+        &mut self,
+        matches: impl Fn(&MessageKey) -> bool,
+        key: MessageKey,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(message) =
+            self.entries.iter_mut().find(|message| message.key.as_ref().is_some_and(&matches))
+        else {
+            return false;
+        };
+        if message.key.as_ref() != Some(&key) || message.detail.as_deref() != Some(detail.as_str())
+        {
+            let detail = SharedString::from(detail);
+            message.key = Some(key);
+            message.detail = Some(detail.clone());
+            message.at = SystemTime::now();
+            let id = message.id;
+            for toast in self.toasts.iter_mut().filter(|toast| toast.entries.contains(&id)) {
+                toast.details = Some(detail.clone());
+            }
+            cx.notify();
+        }
+        true
     }
 
     pub fn report_ownership_unavailable(
@@ -836,25 +919,15 @@ impl MessageCentre {
             if self.acknowledged.contains(&key) {
                 continue;
             }
-            match self.entries.iter_mut().find(|message| message.key.as_ref() == Some(&key)) {
-                Some(message) => {
-                    let detail = SharedString::from(detail);
-                    message.detail = Some(detail.clone());
-                    let id = message.id;
-                    for toast in self.toasts.iter_mut().filter(|toast| toast.entries.contains(&id))
-                    {
-                        toast.details = Some(detail.clone());
-                    }
-                    cx.notify();
-                }
-                None => self.publish_keyed(
-                    key,
+            if !self.revise(|other| other == &key, key.clone(), detail.clone(), cx) {
+                self.publish(
+                    MessageOrigin::keyed(key, Some(repository.clone())),
                     MessageSeverity::Error,
-                    Some(repository.clone()),
                     SharedString::from((*line).to_owned()),
                     Some(detail),
+                    None,
                     cx,
-                ),
+                );
             }
         }
     }
@@ -891,6 +964,17 @@ impl MessageCentre {
             .filter_map(|message| message.key.clone())
             .filter(|key| acknowledgeable(key.kind));
         self.acknowledged.extend(keys);
+    }
+
+    fn answer_dismissed(&self, ids: Option<&[u64]>, cx: &mut Context<Self>) {
+        let dismissed = self
+            .entries
+            .iter()
+            .filter(|message| ids.is_none_or(|ids| ids.contains(&message.id)))
+            .filter_map(|message| message.action.as_ref()?.dismissed.clone());
+        for handler in dismissed {
+            cx.defer(move |cx| handler(cx));
+        }
     }
 
     fn forget_toast_entries(&mut self, ids: &[u64]) {
@@ -958,6 +1042,7 @@ impl MessageCentre {
 
     pub fn dismiss_entries(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         self.acknowledge_worktree_failures(Some(ids));
+        self.answer_dismissed(Some(ids), cx);
         self.entries.retain(|message| !ids.contains(&message.id));
         self.forget_toast_entries(ids);
         cx.notify();
@@ -965,6 +1050,7 @@ impl MessageCentre {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.acknowledge_worktree_failures(None);
+        self.answer_dismissed(None, cx);
         self.entries.clear();
         self.toasts.clear();
         cx.notify();
@@ -993,6 +1079,35 @@ impl MessageCentre {
         cx.notify();
     }
 
+    fn run_toast_action(
+        &mut self,
+        id: u64,
+        action: &ToastAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if action.busy(cx) {
+            return;
+        }
+        let Some((jobs, job)) = action.job.clone() else {
+            action.run(window, cx);
+            return self.dismiss_toast(id, cx);
+        };
+        let before = jobs.read(cx).started_count();
+        action.run(window, cx);
+        let settling = cx.observe(&jobs, move |this, jobs, cx| {
+            let jobs = jobs.read(cx);
+            if jobs.started_count() > before && !jobs.holds_any(&[job]) {
+                this.dismiss_toast(id, cx);
+            } else {
+                cx.notify();
+            }
+        });
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.settling = Some(Rc::new(settling));
+        }
+    }
+
     fn toast_element(
         toast: Toast,
         details_max_height_px: f32,
@@ -1000,14 +1115,16 @@ impl MessageCentre {
     ) -> AnyElement {
         let id = toast.id;
         let action = toast.action.map(|action| {
-            let handler = action.handler.clone();
+            let (label, busy) = (action.shown_label(cx), action.busy(cx));
             text_action(
                 (TOAST_ACTION_ID, id as usize),
-                action.label,
-                press(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    handler(window, cx);
-                    this.dismiss_toast(id, cx);
-                })),
+                label,
+                press_if(
+                    !busy,
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.run_toast_action(id, &action, window, cx);
+                    }),
+                ),
             )
             .debug_selector(move || toast_action_selector(id))
         });
@@ -1052,10 +1169,8 @@ impl Render for MessageCentre {
         div()
             .id(TOAST_HOST_ID)
             .debug_selector(|| TOAST_HOST_ID.to_owned())
-            .absolute()
-            .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
-            .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
+            .when(!toasts.is_empty(), InteractiveElement::occlude)
             .child(
                 gpui_base::v_flex()
                     .gap(px(theme::SPACE_8_PX))

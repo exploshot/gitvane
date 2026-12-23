@@ -9,10 +9,11 @@ use providers::contract::{
 use providers::oauth::attempt::SignInCompletion;
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::OAuthSession;
+use providers::provider_issues::IssueReport;
 use providers::token_scope::TokenWriteAccess;
 use providers::transport::{
-    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, conditional::ValidatorCapture,
-    pagination::PageCursor,
+    HttpTransport, ReqwestTransport, SpendCaller, TransportConfig, bounded::BoundedFifoMap,
+    conditional::ValidatorCapture, pagination::PageCursor,
 };
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::provider::*;
@@ -32,13 +33,15 @@ use crate::provider_adapter::{
     review_permitted, scope_identity, server_clock_seconds, submit_review, write_review_comment,
 };
 use crate::provider_commands::{
-    self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
+    self as core, CommentPageReport, ProviderCommandConnection, ProviderCommandSource,
+    ProviderFuture, profile_scope, report_partial_page,
 };
 use crate::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
 use crate::review_drafts::{ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture};
 use crate::stack_submission::SubmissionConnection;
 
 const MAX_CONNECTIONS: usize = 16;
+const MAX_SETTLED_HEADS: usize = 4_096;
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
 const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
@@ -70,16 +73,6 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub fn new(account: ProviderAccount, adapter: Adapter, verified: bool) -> Self {
-        Self {
-            account,
-            adapter,
-            verified: tokio::sync::Mutex::new(verified),
-            validators_seeded: tokio::sync::OnceCell::new(),
-            session: None,
-        }
-    }
-
     pub fn can_review(&self) -> bool {
         review_permitted(
             self.adapter.scope().instance().kind(),
@@ -98,7 +91,90 @@ impl FactRefreshConnection for Connection {
     }
 }
 
+macro_rules! forward_provider_command_methods {
+    ($(fn $name:ident<$lifetime:lifetime>($($argument:ident: $argument_type:ty),* $(,)?)
+        -> $result:ty => $method:ident;)+) => {
+        $(fn $name<$lifetime>(&$lifetime self, $($argument: $argument_type),*) -> $result {
+            Box::pin(self.adapter.$method($($argument),*))
+        })+
+    };
+}
+
 impl ProviderCommandConnection for Connection {
+    forward_provider_command_methods! {
+        fn token_write_access<'a>() -> ProviderFuture<'a, TokenWriteAccess> => token_write_access;
+
+        fn repository<'a>(
+            locator: &'a identity::RepositoryLocator,
+        ) -> ProviderFuture<'a, domain::RepositorySummary> => repository_within_token_scope;
+
+        fn repository_by_remote_id<'a>(
+            remote_id: &'a identity::RemoteRepositoryId,
+        ) -> ProviderFuture<'a, domain::RepositorySummary> => repository_by_remote_id_within_token_scope;
+
+        fn issues<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            cursor: PageCursor,
+            state: ProviderIssueState,
+        ) -> ProviderFuture<'a, providers::transport::pagination::Page<ProviderIssue>> => list_issues;
+
+        fn reference_issue<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, Option<ProviderIssue>> => reference_issue;
+
+        fn transition_issue<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+            transition: shared_types::provider::ProviderIssueTransition,
+        ) -> ProviderFuture<'a, ProviderIssue> => transition_issue;
+
+        fn request<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, domain::ChangeRequest> => request;
+
+        fn review_decision<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> => review_decision;
+
+        fn pull_request_events<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>> => pull_request_events;
+
+        fn files<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+            cursor: PageCursor,
+        ) -> ProviderFuture<'a, ProviderFilePage> => files;
+
+        fn comments<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+            cursor: PageCursor,
+        ) -> ProviderFuture<'a, ProviderCommentPage> => comments;
+
+        fn checks<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            request: &'a domain::ChangeRequest,
+            cursor: PageCursor,
+            statuses: bool,
+        ) -> ProviderFuture<'a, ProviderCheckPage> => checks;
+
+        fn approvals<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            number: u64,
+        ) -> ProviderFuture<'a, CapabilityOutcome<()>> => approvals;
+
+        fn job_log<'a>(
+            repository: &'a identity::RepositoryIdentity,
+            check_id: &'a str,
+            search_query: Option<&'a str>,
+        ) -> ProviderFuture<'a, domain::JobLog> => job_log;
+    }
+
     fn scope(&self) -> &identity::AccountScope {
         self.adapter.scope()
     }
@@ -107,126 +183,35 @@ impl ProviderCommandConnection for Connection {
         Connection::can_review(self)
     }
 
-    fn token_write_access<'a>(&'a self) -> ProviderFuture<'a, TokenWriteAccess> {
-        Box::pin(self.adapter.token_write_access())
-    }
-
-    fn repository<'a>(
-        &'a self,
-        locator: &'a identity::RepositoryLocator,
-    ) -> ProviderFuture<'a, domain::RepositorySummary> {
-        Box::pin(self.adapter.repository_within_token_scope(locator))
-    }
-
-    fn repository_by_remote_id<'a>(
-        &'a self,
-        remote_id: &'a identity::RemoteRepositoryId,
-    ) -> ProviderFuture<'a, domain::RepositorySummary> {
-        Box::pin(self.adapter.repository_by_remote_id_within_token_scope(remote_id))
-    }
-
-    fn issues<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        cursor: PageCursor,
-        state: ProviderIssueState,
-    ) -> ProviderFuture<'a, providers::transport::pagination::Page<ProviderIssue>> {
-        Box::pin(self.adapter.list_issues(repository, cursor, state))
-    }
-
     fn issue<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(self.adapter.issue(repository, number))
+        self.issue_reporting(repository, number, &|_| Ok(()))
     }
 
-    fn reference_issue<'a>(
+    fn issue_reporting<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
-    ) -> ProviderFuture<'a, Option<ProviderIssue>> {
-        Box::pin(self.adapter.reference_issue(repository, number))
-    }
-
-    fn transition_issue<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-        transition: shared_types::provider::ProviderIssueTransition,
+        report: &'a IssueReport,
     ) -> ProviderFuture<'a, ProviderIssue> {
-        Box::pin(self.adapter.transition_issue(repository, number, transition))
+        Box::pin(self.adapter.issue(repository, number, report))
     }
 
-    fn request<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, domain::ChangeRequest> {
-        Box::pin(self.adapter.request(repository, number))
-    }
-
-    fn review_decision<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
-        Box::pin(self.adapter.review_decision(repository, number))
-    }
-
-    fn pull_request_events<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, CapabilityOutcome<shared_types::provider::ProviderPullRequestTimeline>>
-    {
-        Box::pin(self.adapter.pull_request_events(repository, number))
-    }
-
-    fn files<'a>(
+    fn comments_reporting<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
         cursor: PageCursor,
-    ) -> ProviderFuture<'a, ProviderFilePage> {
-        Box::pin(self.adapter.files(repository, number, cursor))
-    }
-
-    fn comments<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
+        pages: &'a CommentPageReport,
     ) -> ProviderFuture<'a, ProviderCommentPage> {
-        Box::pin(self.adapter.comments(repository, number, cursor))
-    }
-
-    fn checks<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        request: &'a domain::ChangeRequest,
-        cursor: PageCursor,
-        statuses: bool,
-    ) -> ProviderFuture<'a, ProviderCheckPage> {
-        Box::pin(self.adapter.checks(repository, request, cursor, statuses))
-    }
-
-    fn approvals<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        number: u64,
-    ) -> ProviderFuture<'a, CapabilityOutcome<()>> {
-        Box::pin(self.adapter.approvals(repository, number))
-    }
-
-    fn job_log<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        check_id: &'a str,
-        search_query: Option<&'a str>,
-    ) -> ProviderFuture<'a, domain::JobLog> {
-        Box::pin(self.adapter.job_log(repository, check_id, search_query))
+        Box::pin(async move {
+            let page = self.adapter.comments_reporting(repository, number, cursor, pages).await?;
+            report_partial_page(&page, pages)?;
+            Ok(page)
+        })
     }
 
     fn write_review_comment<'a>(
@@ -287,6 +272,13 @@ fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str
         Some(reason) => Error::CredentialStoreUnavailable { reason: *reason },
         None => Error::ProviderAccountNotConnected,
     }
+}
+
+fn check_connection_capacity(state: &ProviderConnections, id: &str) -> Result<(), Error> {
+    if state.connections.len() >= MAX_CONNECTIONS && !state.connections.contains_key(id) {
+        return Err(invalid("Provider account limit reached"));
+    }
+    Ok(())
 }
 
 fn is_waiting_reason(reason: CredentialStoreUnavailableReason) -> bool {
@@ -423,6 +415,7 @@ pub struct ProviderService {
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     restore_gate: ProviderRestoreGate,
     caller: SpendCaller,
+    settled_heads: tokio::sync::Mutex<BoundedFifoMap<usize>>,
 }
 
 impl ProviderService {
@@ -472,7 +465,16 @@ impl ProviderService {
             fact_refresh,
             restore_gate: ProviderRestoreGate::default(),
             caller,
+            settled_heads: tokio::sync::Mutex::new(BoundedFifoMap::new(MAX_SETTLED_HEADS)?),
         })
+    }
+
+    pub(crate) async fn settled_checks(&self, head: &str) -> Option<usize> {
+        self.settled_heads.lock().await.get(head).copied()
+    }
+
+    pub(crate) async fn note_settled_checks(&self, head: &str, checks: usize) {
+        self.settled_heads.lock().await.insert(head, checks);
     }
 
     pub fn with_dependencies(
@@ -1014,17 +1016,6 @@ impl ProviderService {
             .ok_or_else(|| connection_unavailable_error(&state, connection_id))
     }
 
-    pub async fn install_test_connection(
-        &self,
-        connection: Arc<Connection>,
-        provider_account_id: store::RecordId,
-    ) {
-        let connection_id = connection.account.connection_id.clone();
-        let mut state = self.state.lock().await;
-        state.connections.insert(connection_id.clone(), connection);
-        state.account_ids.insert(connection_id, provider_account_id.as_str().to_owned());
-    }
-
     // see NGG-329
     pub async fn reconnect_required(&self) -> Result<Vec<ReconnectAccount>, Error> {
         let (connected, unavailable, credential_pending) = {
@@ -1101,11 +1092,7 @@ impl ProviderService {
         {
             let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
-            if state.connections.len() >= MAX_CONNECTIONS
-                && !state.connections.contains_key(&account.connection_id)
-            {
-                return Err(invalid("Provider account limit reached"));
-            }
+            check_connection_capacity(&state, &account.connection_id)?;
             let retired_previous = retire_previous_session(&state, &account.connection_id).await?;
             let persist = Arc::clone(&connection);
             let database = Arc::clone(&self.database);
@@ -1179,11 +1166,7 @@ impl ProviderService {
         let publication = {
             let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
-            if state.connections.len() >= MAX_CONNECTIONS
-                && !state.connections.contains_key(&account.connection_id)
-            {
-                return Err(invalid("Provider account limit reached"));
-            }
+            check_connection_capacity(&state, &account.connection_id)?;
             let publication = crate::provider_accounts::begin_oauth_publication(
                 &self.database,
                 &profile,
@@ -1306,6 +1289,9 @@ pub async fn merge_options_on_provider(
         Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
             adapter.merge_options(&identity, number, expected_head).await
         }
+        Adapter::Forgejo(adapter) if connection.can_review() && current.can_write => {
+            adapter.merge_options(&identity, number, expected_head).await
+        }
         _ => Ok(ProviderMergeOptions {
             mode: ProviderMergeMode::Blocked,
             methods: Vec::new(),
@@ -1330,6 +1316,7 @@ pub async fn reviewer_candidates_on_provider(
     match &connection.adapter {
         Adapter::GitHub(adapter) => adapter.assignable_reviewers(&identity, query).await,
         Adapter::GitLab(adapter) => adapter.assignable_reviewers(&identity, query).await,
+        Adapter::Forgejo(adapter) => adapter.assignable_reviewers(&identity, query).await,
     }
 }
 

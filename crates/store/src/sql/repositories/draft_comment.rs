@@ -63,11 +63,7 @@ pub(crate) fn stored_for_draft(
     snapshot: &Snapshot,
     review_draft_id: &RecordId,
 ) -> Result<Vec<StoredDraftComment>> {
-    Ok(snapshot
-        .scan_prefix(&DRAFT_COMMENTS, &draft_prefix(review_draft_id))?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(&DRAFT_COMMENTS, &draft_prefix(review_draft_id))
 }
 
 fn owner_of(snapshot: &Snapshot, comment_id: &RecordId) -> Result<Option<RecordId>> {
@@ -182,20 +178,6 @@ fn relocated(stored: StoredDraftComment, placement: CommentPlacement<'_>) -> Sto
         },
         anchor_state: AnchorState::Fresh,
     }
-}
-
-pub(crate) fn stage_relocate(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    comment_id: &RecordId,
-    placement: CommentPlacement<'_>,
-) -> Result<bool> {
-    let Some(stored) = find_owned(snapshot, comment_id)? else {
-        return Ok(false);
-    };
-    review_draft::ensure_content_mutable(snapshot, &stored.comment.review_draft_id)?;
-    stage_put(writes, &relocated(stored, placement), false)?;
-    Ok(true)
 }
 
 pub(crate) fn stage_relocate_if_current(

@@ -7,10 +7,7 @@ pub const REMOTE_SEPARATOR: &str = "·";
 pub const CLEAN_TREE: &str = "clean";
 
 pub fn change_count(count: usize) -> String {
-    match count {
-        1 => "1 change".to_owned(),
-        _ => format!("{count} changes"),
-    }
+    super::plural(count, "change", "changes")
 }
 
 pub fn footer_remote_repository(name: &str, location: &str) -> String {

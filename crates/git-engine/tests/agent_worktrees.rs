@@ -76,16 +76,14 @@ impl Fixture {
 
     fn commit_initial(&self) {
         let repo = Repository::open(&self.repo_path).expect("repository must open");
-        std::fs::write(self.repo_path.join(INITIAL_FILE), INITIAL_CONTENT)
-            .expect("initial file must be written");
-        let mut index = repo.index().expect("index must open");
-        index.add_path(std::path::Path::new(INITIAL_FILE)).expect("file must stage");
-        index.write().expect("index must write");
-        let tree_id = index.write_tree().expect("tree must write");
-        let tree = repo.find_tree(tree_id).expect("tree must be found");
         let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature must construct");
-        repo.commit(Some("HEAD"), &author, &author, INITIAL_COMMIT_MESSAGE, &tree, &[])
-            .expect("initial commit must be created");
+        test_support::commit_path(
+            &repo,
+            INITIAL_FILE,
+            INITIAL_CONTENT,
+            INITIAL_COMMIT_MESSAGE,
+            &author,
+        );
     }
 
     fn repo(&self) -> &str {
@@ -317,9 +315,7 @@ fn configured_nested_filter_worktree() -> (Fixture, git_engine::AgentWorktreeIde
         .expect("nested directory is created");
     std::fs::write(&nested_path, FILTERED_CONTENT).expect("nested payload is written");
     let repository = Repository::open(&identity.canonical_path).expect("worktree opens");
-    let mut index = repository.index().expect("index opens");
-    index.add_path(std::path::Path::new(NESTED_FILTERED_FILE)).expect("payload stages");
-    index.write().expect("index writes");
+    test_support::stage(&repository, NESTED_FILTERED_FILE);
     repository
         .config()
         .expect("config opens")

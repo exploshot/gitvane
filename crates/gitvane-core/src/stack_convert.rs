@@ -21,121 +21,94 @@ const SCHEMA_VERSION_EXCEEDS_STORE: &str = "stack schema version exceeds its sto
 const IMPORTED_PROVENANCE_MISSING_RECORD: &str =
     "stack provenance is imported but no import record was found";
 
-pub fn provider_kind_to_stored(kind: ProviderKind) -> store::StoredProviderKind {
-    match kind {
-        ProviderKind::GitHub => store::StoredProviderKind::GitHub,
-        ProviderKind::GitLab => store::StoredProviderKind::GitLab,
+macro_rules! stack_enum_conversions {
+    ($visibility:vis $to_stored:ident, $to_dto:ident, $dto:ident, $stored:ident {
+        $($variant:ident),+ $(,)?
+    }) => {
+        $visibility fn $to_stored(value: $dto) -> store::$stored {
+            match value {
+                $($dto::$variant => store::$stored::$variant,)+
+            }
+        }
+
+        $visibility fn $to_dto(value: store::$stored) -> $dto {
+            match value {
+                $(store::$stored::$variant => $dto::$variant,)+
+            }
+        }
+    };
+}
+
+stack_enum_conversions! {
+    pub provider_kind_to_stored,
+    stored_provider_kind_to_dto,
+    ProviderKind,
+    StoredProviderKind {
+        GitHub,
+        GitLab,
+        Forgejo,
     }
 }
 
-pub fn stored_provider_kind_to_dto(kind: store::StoredProviderKind) -> ProviderKind {
-    match kind {
-        store::StoredProviderKind::GitHub => ProviderKind::GitHub,
-        store::StoredProviderKind::GitLab => ProviderKind::GitLab,
+stack_enum_conversions! {
+    provider_request_state_to_stored,
+    stored_provider_request_state_to_dto,
+    ProviderRequestState,
+    StoredProviderRequestState {
+        Open,
+        Closed,
+        Merged,
+        Locked,
     }
 }
 
-fn provider_request_state_to_stored(
-    state: ProviderRequestState,
-) -> store::StoredProviderRequestState {
-    match state {
-        ProviderRequestState::Open => store::StoredProviderRequestState::Open,
-        ProviderRequestState::Closed => store::StoredProviderRequestState::Closed,
-        ProviderRequestState::Merged => store::StoredProviderRequestState::Merged,
-        ProviderRequestState::Locked => store::StoredProviderRequestState::Locked,
+stack_enum_conversions! {
+    foreign_stack_tool_to_stored,
+    stored_foreign_stack_tool_to_dto,
+    ForeignStackTool,
+    StoredForeignStackTool {
+        GhStack,
+        Graphite,
+        GitButler,
     }
 }
 
-fn stored_provider_request_state_to_dto(
-    state: store::StoredProviderRequestState,
-) -> ProviderRequestState {
-    match state {
-        store::StoredProviderRequestState::Open => ProviderRequestState::Open,
-        store::StoredProviderRequestState::Closed => ProviderRequestState::Closed,
-        store::StoredProviderRequestState::Merged => ProviderRequestState::Merged,
-        store::StoredProviderRequestState::Locked => ProviderRequestState::Locked,
+stack_enum_conversions! {
+    pub stack_operation_kind_to_stored,
+    stored_stack_operation_kind_to_dto,
+    StackOperationKind,
+    StoredStackOperationKind {
+        Restack,
+        Submit,
+        Import,
     }
 }
 
-fn foreign_stack_tool_to_stored(tool: ForeignStackTool) -> store::StoredForeignStackTool {
-    match tool {
-        ForeignStackTool::GhStack => store::StoredForeignStackTool::GhStack,
-        ForeignStackTool::Graphite => store::StoredForeignStackTool::Graphite,
-        ForeignStackTool::GitButler => store::StoredForeignStackTool::GitButler,
+stack_enum_conversions! {
+    pub stack_step_state_to_stored,
+    stored_stack_step_state_to_dto,
+    StackStepState,
+    StoredStackStepState {
+        Pending,
+        Dispatching,
+        Applied,
+        NotApplied,
+        Diverged,
+        Failed,
+        Uncertain,
+        RolledBack,
+        Skipped,
     }
 }
 
-fn stored_foreign_stack_tool_to_dto(tool: store::StoredForeignStackTool) -> ForeignStackTool {
-    match tool {
-        store::StoredForeignStackTool::GhStack => ForeignStackTool::GhStack,
-        store::StoredForeignStackTool::Graphite => ForeignStackTool::Graphite,
-        store::StoredForeignStackTool::GitButler => ForeignStackTool::GitButler,
-    }
-}
-
-pub fn stack_operation_kind_to_stored(kind: StackOperationKind) -> store::StoredStackOperationKind {
-    match kind {
-        StackOperationKind::Restack => store::StoredStackOperationKind::Restack,
-        StackOperationKind::Submit => store::StoredStackOperationKind::Submit,
-        StackOperationKind::Import => store::StoredStackOperationKind::Import,
-    }
-}
-
-pub fn stored_stack_operation_kind_to_dto(
-    kind: store::StoredStackOperationKind,
-) -> StackOperationKind {
-    match kind {
-        store::StoredStackOperationKind::Restack => StackOperationKind::Restack,
-        store::StoredStackOperationKind::Submit => StackOperationKind::Submit,
-        store::StoredStackOperationKind::Import => StackOperationKind::Import,
-    }
-}
-
-pub fn stack_step_state_to_stored(state: StackStepState) -> store::StoredStackStepState {
-    match state {
-        StackStepState::Pending => store::StoredStackStepState::Pending,
-        StackStepState::Dispatching => store::StoredStackStepState::Dispatching,
-        StackStepState::Applied => store::StoredStackStepState::Applied,
-        StackStepState::NotApplied => store::StoredStackStepState::NotApplied,
-        StackStepState::Diverged => store::StoredStackStepState::Diverged,
-        StackStepState::Failed => store::StoredStackStepState::Failed,
-        StackStepState::Uncertain => store::StoredStackStepState::Uncertain,
-        StackStepState::RolledBack => store::StoredStackStepState::RolledBack,
-        StackStepState::Skipped => store::StoredStackStepState::Skipped,
-    }
-}
-
-pub fn stored_stack_step_state_to_dto(state: store::StoredStackStepState) -> StackStepState {
-    match state {
-        store::StoredStackStepState::Pending => StackStepState::Pending,
-        store::StoredStackStepState::Dispatching => StackStepState::Dispatching,
-        store::StoredStackStepState::Applied => StackStepState::Applied,
-        store::StoredStackStepState::NotApplied => StackStepState::NotApplied,
-        store::StoredStackStepState::Diverged => StackStepState::Diverged,
-        store::StoredStackStepState::Failed => StackStepState::Failed,
-        store::StoredStackStepState::Uncertain => StackStepState::Uncertain,
-        store::StoredStackStepState::RolledBack => StackStepState::RolledBack,
-        store::StoredStackStepState::Skipped => StackStepState::Skipped,
-    }
-}
-
-pub fn stack_resolution_tier_to_stored(
-    tier: StackResolutionTier,
-) -> store::StoredStackResolutionTier {
-    match tier {
-        StackResolutionTier::CherryPick => store::StoredStackResolutionTier::CherryPick,
-        StackResolutionTier::SyntheticAnchor => store::StoredStackResolutionTier::SyntheticAnchor,
-        StackResolutionTier::Structural => store::StoredStackResolutionTier::Structural,
-    }
-}
-
-pub fn stored_stack_resolution_tier_to_dto(
-    tier: store::StoredStackResolutionTier,
-) -> StackResolutionTier {
-    match tier {
-        store::StoredStackResolutionTier::CherryPick => StackResolutionTier::CherryPick,
-        store::StoredStackResolutionTier::SyntheticAnchor => StackResolutionTier::SyntheticAnchor,
-        store::StoredStackResolutionTier::Structural => StackResolutionTier::Structural,
+stack_enum_conversions! {
+    pub stack_resolution_tier_to_stored,
+    stored_stack_resolution_tier_to_dto,
+    StackResolutionTier,
+    StoredStackResolutionTier {
+        CherryPick,
+        SyntheticAnchor,
+        Structural,
     }
 }
 
@@ -181,136 +154,59 @@ fn change_request_number_to_dto(value: i64) -> Result<u64> {
         .map_err(|_| Error::Validation { reason: CHANGE_REQUEST_NUMBER_OUT_OF_RANGE.to_string() })
 }
 
-pub fn stack_step_action_to_stored(
-    action: &StackStepAction,
-) -> Result<store::StoredStackStepAction> {
-    Ok(match action {
-        StackStepAction::RefUpdate { ref_name, expected_oid, new_oid, backup_ref } => {
-            store::StoredStackStepAction::RefUpdate {
-                ref_name: ref_name.clone(),
-                expected_oid: expected_oid.clone(),
-                new_oid: new_oid.clone(),
-                backup_ref: backup_ref.clone(),
-            }
+macro_rules! stack_step_action_conversions {
+    ($($variant:ident { $($field:ident),+ $(,)? }),+ $(,)?) => {
+        pub fn stack_step_action_to_stored(
+            action: &StackStepAction,
+        ) -> Result<store::StoredStackStepAction> {
+            Ok(match action {
+                $(StackStepAction::$variant { $($field),+ } => {
+                    store::StoredStackStepAction::$variant { $($field: $field.clone()),+ }
+                })+
+                StackStepAction::RetargetBase { change_request_number, target_branch } => {
+                    store::StoredStackStepAction::RetargetBase {
+                        change_request_number: change_request_number_to_stored(*change_request_number)?,
+                        target_branch: target_branch.clone(),
+                    }
+                }
+                StackStepAction::RecordImport { imported_stack_id } => {
+                    store::StoredStackStepAction::RecordImport {
+                        imported_stack_id: imported_stack_id.as_str().to_string(),
+                    }
+                }
+            })
         }
-        StackStepAction::Push { remote_name, expected_remote_oid, new_oid } => {
-            store::StoredStackStepAction::Push {
-                remote_name: remote_name.clone(),
-                expected_remote_oid: expected_remote_oid.clone(),
-                new_oid: new_oid.clone(),
-            }
+
+        pub fn stored_stack_step_action_to_dto(
+            action: store::StoredStackStepAction,
+        ) -> Result<StackStepAction> {
+            Ok(match action {
+                $(store::StoredStackStepAction::$variant { $($field),+ } => {
+                    StackStepAction::$variant { $($field),+ }
+                })+
+                store::StoredStackStepAction::RetargetBase { change_request_number, target_branch } => {
+                    StackStepAction::RetargetBase {
+                        change_request_number: change_request_number_to_dto(change_request_number)?,
+                        target_branch,
+                    }
+                }
+                store::StoredStackStepAction::RecordImport { imported_stack_id } => {
+                    StackStepAction::RecordImport { imported_stack_id: StackId::new(imported_stack_id) }
+                }
+            })
         }
-        StackStepAction::RetargetBase { change_request_number, target_branch } => {
-            store::StoredStackStepAction::RetargetBase {
-                change_request_number: change_request_number_to_stored(*change_request_number)?,
-                target_branch: target_branch.clone(),
-            }
-        }
-        StackStepAction::RecordImport { imported_stack_id } => {
-            store::StoredStackStepAction::RecordImport {
-                imported_stack_id: imported_stack_id.as_str().to_string(),
-            }
-        }
-        StackStepAction::LeasePush { remote_name, layer, lease_fence } => {
-            store::StoredStackStepAction::LeasePush {
-                remote_name: remote_name.clone(),
-                layer: layer.clone(),
-                lease_fence: lease_fence.clone(),
-            }
-        }
-        StackStepAction::CreateChangeRequest {
-            branch_name,
-            target_branch,
-            account_id,
-            repository,
-        } => store::StoredStackStepAction::CreateChangeRequest {
-            branch_name: branch_name.clone(),
-            target_branch: target_branch.clone(),
-            account_id: account_id.clone(),
-            repository: repository.clone(),
-        },
-        StackStepAction::SubmissionRetargetBase { branch_name, binding, projected_base } => {
-            store::StoredStackStepAction::SubmissionRetargetBase {
-                branch_name: branch_name.clone(),
-                binding: binding.clone(),
-                projected_base: projected_base.clone(),
-            }
-        }
-        StackStepAction::UnstackPullRequest { branch_name, binding, projected_chain } => {
-            store::StoredStackStepAction::UnstackPullRequest {
-                branch_name: branch_name.clone(),
-                binding: binding.clone(),
-                projected_chain: projected_chain.clone(),
-            }
-        }
-        StackStepAction::AddToNativeStack { branch_name, binding, projected_chain } => {
-            store::StoredStackStepAction::AddToNativeStack {
-                branch_name: branch_name.clone(),
-                binding: binding.clone(),
-                projected_chain: projected_chain.clone(),
-            }
-        }
-        StackStepAction::CreateNativeStack { projected_chain, bindings } => {
-            store::StoredStackStepAction::CreateNativeStack {
-                projected_chain: projected_chain.clone(),
-                bindings: bindings.clone(),
-            }
-        }
-    })
+    };
 }
 
-pub fn stored_stack_step_action_to_dto(
-    action: store::StoredStackStepAction,
-) -> Result<StackStepAction> {
-    Ok(match action {
-        store::StoredStackStepAction::RefUpdate { ref_name, expected_oid, new_oid, backup_ref } => {
-            StackStepAction::RefUpdate { ref_name, expected_oid, new_oid, backup_ref }
-        }
-        store::StoredStackStepAction::Push { remote_name, expected_remote_oid, new_oid } => {
-            StackStepAction::Push { remote_name, expected_remote_oid, new_oid }
-        }
-        store::StoredStackStepAction::RetargetBase { change_request_number, target_branch } => {
-            StackStepAction::RetargetBase {
-                change_request_number: change_request_number_to_dto(change_request_number)?,
-                target_branch,
-            }
-        }
-        store::StoredStackStepAction::RecordImport { imported_stack_id } => {
-            StackStepAction::RecordImport { imported_stack_id: StackId::new(imported_stack_id) }
-        }
-        store::StoredStackStepAction::LeasePush { remote_name, layer, lease_fence } => {
-            StackStepAction::LeasePush { remote_name, layer, lease_fence }
-        }
-        store::StoredStackStepAction::CreateChangeRequest {
-            branch_name,
-            target_branch,
-            account_id,
-            repository,
-        } => StackStepAction::CreateChangeRequest {
-            branch_name,
-            target_branch,
-            account_id,
-            repository,
-        },
-        store::StoredStackStepAction::SubmissionRetargetBase {
-            branch_name,
-            binding,
-            projected_base,
-        } => StackStepAction::SubmissionRetargetBase { branch_name, binding, projected_base },
-        store::StoredStackStepAction::UnstackPullRequest {
-            branch_name,
-            binding,
-            projected_chain,
-        } => StackStepAction::UnstackPullRequest { branch_name, binding, projected_chain },
-        store::StoredStackStepAction::AddToNativeStack {
-            branch_name,
-            binding,
-            projected_chain,
-        } => StackStepAction::AddToNativeStack { branch_name, binding, projected_chain },
-        store::StoredStackStepAction::CreateNativeStack { projected_chain, bindings } => {
-            StackStepAction::CreateNativeStack { projected_chain, bindings }
-        }
-    })
+stack_step_action_conversions! {
+    RefUpdate { ref_name, expected_oid, new_oid, backup_ref },
+    Push { remote_name, expected_remote_oid, new_oid },
+    LeasePush { remote_name, layer, lease_fence },
+    CreateChangeRequest { branch_name, target_branch, account_id, repository },
+    SubmissionRetargetBase { branch_name, binding, projected_base },
+    UnstackPullRequest { branch_name, binding, projected_chain },
+    AddToNativeStack { branch_name, binding, projected_chain },
+    CreateNativeStack { projected_chain, bindings },
 }
 
 pub fn stack_operation_step_to_stored(
@@ -351,47 +247,16 @@ pub fn stored_stack_operation_step_to_dto(
     })
 }
 
-fn stack_synthetic_anchor_verdict_to_stored(
-    verdict: StackSyntheticAnchorVerdict,
-) -> store::StoredStackSyntheticAnchorVerdict {
-    match verdict {
-        StackSyntheticAnchorVerdict::Recovered => {
-            store::StoredStackSyntheticAnchorVerdict::Recovered
-        }
-        StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged => {
-            store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged
-        }
-        StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged => {
-            store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged
-        }
-        StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired => {
-            store::StoredStackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired
-        }
-        StackSyntheticAnchorVerdict::Unrecorded => {
-            store::StoredStackSyntheticAnchorVerdict::Unrecorded
-        }
-    }
-}
-
-fn stored_synthetic_anchor_verdict_to_dto(
-    verdict: store::StoredStackSyntheticAnchorVerdict,
-) -> StackSyntheticAnchorVerdict {
-    match verdict {
-        store::StoredStackSyntheticAnchorVerdict::Recovered => {
-            StackSyntheticAnchorVerdict::Recovered
-        }
-        store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged => {
-            StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged
-        }
-        store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged => {
-            StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged
-        }
-        store::StoredStackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired => {
-            StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired
-        }
-        store::StoredStackSyntheticAnchorVerdict::Unrecorded => {
-            StackSyntheticAnchorVerdict::Unrecorded
-        }
+stack_enum_conversions! {
+    stack_synthetic_anchor_verdict_to_stored,
+    stored_synthetic_anchor_verdict_to_dto,
+    StackSyntheticAnchorVerdict,
+    StoredStackSyntheticAnchorVerdict {
+        Recovered,
+        DeclinedUpstreamPartiallyMerged,
+        DeclinedUpstreamRebaseMerged,
+        DeclinedForkPatchUnpaired,
+        Unrecorded,
     }
 }
 
@@ -514,10 +379,11 @@ pub fn stack_operation_to_stored(
 pub fn stored_stack_operation_to_dto(
     record: store::StackOperationRecord,
 ) -> Result<StackOperation> {
-    let mut steps = Vec::with_capacity(record.steps.len());
-    for step in record.steps {
-        steps.push(stored_stack_operation_step_to_dto(step)?);
-    }
+    let steps = record
+        .steps
+        .into_iter()
+        .map(stored_stack_operation_step_to_dto)
+        .collect::<Result<Vec<_>>>()?;
     Ok(StackOperation {
         id: StackOperationId::new(record.id.as_str().to_string()),
         stack_id: StackId::new(record.stack_id),
@@ -563,10 +429,7 @@ fn stored_provider_binding_to_dto(
 }
 
 fn stored_stack_node_to_dto(node: store::StackNodeRecord) -> Result<StackNode> {
-    let provider_binding = match node.provider_binding {
-        Some(details) => Some(stored_provider_binding_to_dto(details)?),
-        None => None,
-    };
+    let provider_binding = node.provider_binding.map(stored_provider_binding_to_dto).transpose()?;
     Ok(StackNode {
         branch_name: node.branch_name,
         tip_oid: node.tip_oid.as_str().to_string(),
@@ -608,10 +471,8 @@ pub fn stack_with_import_to_dto(with_import: store::StackWithImport) -> Result<D
             StackProvenance::Imported { record: stored_stack_import_record_to_dto(import) }
         }
     };
-    let mut nodes = Vec::with_capacity(stack.nodes.len());
-    for node in stack.nodes {
-        nodes.push(stored_stack_node_to_dto(node)?);
-    }
+    let nodes =
+        stack.nodes.into_iter().map(stored_stack_node_to_dto).collect::<Result<Vec<_>>>()?;
     let schema_version = u32::try_from(stack.schema_version)
         .map_err(|_| Error::Validation { reason: SCHEMA_VERSION_OUT_OF_RANGE.to_string() })?;
     Ok(DtoStack {
@@ -648,10 +509,8 @@ pub(crate) fn provider_binding_to_stored(
 }
 
 fn stack_node_to_stored(node: &StackNode) -> Result<store::StackNodeRecord> {
-    let provider_binding = match &node.provider_binding {
-        Some(binding) => Some(provider_binding_to_stored(binding)?),
-        None => None,
-    };
+    let provider_binding =
+        node.provider_binding.as_ref().map(provider_binding_to_stored).transpose()?;
     Ok(store::StackNodeRecord {
         branch_name: node.branch_name.clone(),
         tip_oid: store::CommitOid::parse(&node.tip_oid)?,
@@ -711,14 +570,8 @@ pub fn stack_to_stored(
         }
         StackProvenance::Imported { .. } => store::StackProvenanceRecord::Imported,
     };
-    let mut nodes = Vec::with_capacity(stack.nodes.len());
-    for node in &stack.nodes {
-        nodes.push(stack_node_to_stored(node)?);
-    }
-    let mut edges = Vec::with_capacity(stack.edges.len());
-    for edge in &stack.edges {
-        edges.push(stack_edge_to_stored(edge)?);
-    }
+    let nodes = stack.nodes.iter().map(stack_node_to_stored).collect::<Result<Vec<_>>>()?;
+    let edges = stack.edges.iter().map(stack_edge_to_stored).collect::<Result<Vec<_>>>()?;
     let native_chain_overrides =
         stack.native_chain_overrides.iter().map(stack_native_chain_override_to_stored).collect();
     Ok(store::StackRecord {

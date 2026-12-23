@@ -16,9 +16,7 @@ GV_SCHEMA = 16
 
 
 def binary_text(version: str, name: str) -> str:
-    if name != 'gv':
-        return f'{version}:{name}'
-    return f'#!/bin/sh\nprintf "%s\\n" "{version}:gv schema {GV_SCHEMA}"\n'
+    return f'{version}:{name}'
 
 
 class InstallCliTests(unittest.TestCase):
@@ -28,15 +26,20 @@ class InstallCliTests(unittest.TestCase):
             binary = directory / name
             binary.write_text(binary_text(version, name))
             binary.chmod(0o700)
+        (directory / install_cli.SCHEMA_FILE).write_text(f'{GV_SCHEMA}\n')
 
-    def test_invalid_bundle_schema_file_is_refused(self):
+    def test_bundle_without_valid_schema_file_is_refused_and_kept(self):
         with tempfile.TemporaryDirectory() as temporary:
             build = Path(temporary) / 'build'
             self.pair(build, 'foreign')
-            (build / install_cli.SCHEMA_FILE).write_text('\n')
+            schema = build / install_cli.SCHEMA_FILE
 
-            with self.assertRaises(ValueError):
-                install_cli.install(build, Path(temporary) / 'dist')
+            for text in ('\n', None):
+                schema.unlink() if text is None else schema.write_text(text)
+                with self.assertRaisesRegex(ValueError, 'database schema'):
+                    install_cli.install(build, Path(temporary) / 'dist')
+            for name in install_cli.BINARIES:
+                self.assertTrue((build / name).is_file())
 
     def store_builds(self, destination: Path) -> set:
         releases = destination / install_cli.RELEASES
@@ -89,6 +92,32 @@ class InstallCliTests(unittest.TestCase):
 
             with mock.patch.object(install_cli, 'prune_releases', side_effect=check_lock):
                 install_cli.install(source, destination)
+
+    def test_a_gv_that_does_not_start_keeps_the_installed_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            launcher = releases / install_cli.LAUNCHER
+            launcher.unlink()
+            launcher.write_text(binary_text('first', 'gv'))
+            launcher.chmod(0o700)
+            current = os.readlink(releases / install_cli.CURRENT)
+
+            (source / 'gv').write_text('#!/bin/sh\necho refused >&2\nexit 3\n')
+            with self.assertRaisesRegex(ValueError, 'did not start.*exit code 3: refused'):
+                install_cli.install(source, destination, start=True)
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), current)
+            self.assertEqual((destination / 'gv').read_text(), binary_text('first', 'gv'))
+            self.assertEqual(self.store_builds(destination), {current})
+
+            (source / 'gv').write_text('#!/bin/sh\nexit 0\n')
+            install_cli.install(source, destination, start=True)
+            self.assertEqual(os.readlink(launcher), install_cli.LAUNCHER_LINK)
+            self.assertNotEqual(os.readlink(releases / install_cli.CURRENT), current)
 
     def install_with_failing_replace(self, source: Path, destination: Path,
                                      failing: str) -> list:

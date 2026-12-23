@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use providers::issue_tracker::TrackerIssueQuery;
 use shared_errors::{Error, Result};
 use shared_types::jira_outbox::JiraQueueAction;
 use shared_types::{
@@ -11,8 +12,8 @@ use workspace_runtime::reads::IssuePrefixSources;
 
 pub use crate::issue_trackers::triage::TriageAction;
 use crate::issue_trackers::{
-    JiraIssueAction, JiraQueueRun, TrackerService, jira_action_admitted, list_assigned_admitted,
-    list_connections_impl, list_open_admitted, open_issue_admitted, preview_admitted,
+    JiraIssueAction, JiraQueueRun, TrackerService, jira_action_admitted, list_connections_impl,
+    list_issues_admitted, open_issue_admitted, preview_admitted, put_binding_admitted,
     put_binding_impl,
 };
 
@@ -255,30 +256,20 @@ impl IssueIntake {
         let admitted =
             move |_: Arc<store::SqlStore>, _: String| async move { Ok::<_, Error>(configured) };
         let repository = repo_path.to_owned();
-        match scope {
-            IssueScope::Open => {
-                list_open_admitted(
-                    &self.service,
-                    repository,
-                    connection_id,
-                    prefix,
-                    offset,
-                    admitted,
-                )
-                .await
-            }
-            IssueScope::Assigned => {
-                list_assigned_admitted(
-                    &self.service,
-                    repository,
-                    connection_id,
-                    prefix,
-                    offset,
-                    admitted,
-                )
-                .await
-            }
-        }
+        let query = match scope {
+            IssueScope::Open => TrackerIssueQuery::Open,
+            IssueScope::Assigned => TrackerIssueQuery::Assigned,
+        };
+        list_issues_admitted(
+            &self.service,
+            repository,
+            connection_id,
+            prefix,
+            offset,
+            query,
+            admitted,
+        )
+        .await
     }
 
     pub async fn open(
@@ -347,10 +338,12 @@ impl IssueIntake {
             connection_id: connection_id.to_owned(),
             prefixes: vec![prefix],
         };
-        let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || put_binding_impl(&store, &binding))
-            .await
-            .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+        put_binding_admitted(&self.service, binding, |store, binding| async move {
+            tokio::task::spawn_blocking(move || put_binding_impl(&store, &binding))
+                .await
+                .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+        })
+        .await
     }
 }
 

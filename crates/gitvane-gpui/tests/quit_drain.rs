@@ -1,17 +1,27 @@
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::quit::{
-    QUIT_DRAIN_OPERATION, QuitApplication, QuitGate, QuitStep, install,
+    CacheSettler, QUIT_DRAIN_OPERATION, QuitApplication, QuitGate, QuitStep, drain, install,
     route_window_close_through_drain,
 };
-use gitvane_gpui::runtime::RuntimeFuture;
+use gitvane_gpui::remote::RemoteRuntime;
+use gitvane_gpui::runtime::{DashboardRuntime, RuntimeFuture};
 use gpui::{App, AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::Error;
+use tokio::runtime::Runtime;
+use workspace_runtime::jobs::{GitOperationKind, named_job};
+
+use crate::support;
+
+const DEADLINE: Duration = Duration::from_secs(20);
+const STILL_RUNNING: Duration = Duration::from_millis(500);
 
 #[test]
 fn gate_admits_one_drain_until_it_settles() {
@@ -68,10 +78,10 @@ fn a_drained_quit_runs_one_tracked_job_terminates_once_and_ignores_repeats() {
     window.run_until_parked();
     assert_eq!((installed.drains.get(), installed.quits.get()), (1, 1));
     assert!(installed.gate.drained());
-    let finished = installed.jobs.read_with(&installed.cx, |jobs, _| jobs.finished().to_vec());
-    assert_eq!(finished.len(), 1);
-    assert_eq!(finished[0].label.as_ref(), copy::JOB_QUIT_DRAIN);
-    assert_eq!(finished[0].outcome, JobOutcome::Finished);
+    let (active, listed) = installed
+        .jobs
+        .read_with(&installed.cx, |jobs, _| (jobs.active_count(), jobs.finished().len()));
+    assert_eq!((active, listed), (0, 0));
     let raised =
         installed.messages.read_with(&installed.cx, |messages, _| messages.entries().len());
     assert_eq!(raised, 0);
@@ -98,8 +108,53 @@ fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
     assert_eq!(detail, Some(timed_out().unwrap_err().to_string()));
     let force = entries[0].action.clone().expect("force quit action on the stored entry");
     assert_eq!(force.label(), copy::FORCE_QUIT);
-    window.update(|window, cx| force.run(window, cx));
-    assert_eq!(installed.quits.get(), 1);
+    assert!(!installed.gate.settled());
     request_quit(window);
-    assert_eq!((installed.drains.get(), installed.quits.get()), (1, 2));
+    assert_eq!((installed.drains.get(), installed.quits.get()), (2, 0));
+    window.update(|window, cx| force.run(window, cx));
+    assert_eq!((installed.drains.get(), installed.quits.get()), (2, 1));
+    assert!(installed.gate.settled());
+}
+
+#[test]
+fn a_quit_waits_for_the_running_checkout_to_finish() {
+    let tokio = Runtime::new().expect("runtime");
+    let data = tempfile::tempdir().expect("data");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
+    let remote = RemoteRuntime::build(tokio.handle().clone(), Arc::clone(&store));
+    let remote = Arc::new(remote.expect("remote"));
+    let session = support::open_session(&tokio, store);
+    let cache = Arc::new(store::open_gui_cache_store(data.path()).expect("cache"));
+    let scheduler = session.scheduler();
+    let (entered, running) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let checkout = tokio.spawn({
+        let scheduler = scheduler.clone();
+        let job = named_job("quit-checkout").expect("job");
+        async move {
+            let repository = Some(PathBuf::from("repository"));
+            let work =
+                scheduler.run(GitOperationKind::Mutation, repository, Some(job), move |_| {
+                    entered.send(()).expect("entered");
+                    released.recv_timeout(DEADLINE).expect("released");
+                    Ok(())
+                });
+            work.await
+        }
+    });
+    running.recv_timeout(DEADLINE).expect("checkout runs");
+
+    let runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let settler = CacheSettler::new(data.path().to_path_buf(), cache);
+    let mut quitting = drain(&remote, &runtime, scheduler.clone(), settler, DEADLINE);
+    let early = tokio.block_on(async { tokio::time::timeout(STILL_RUNNING, &mut quitting).await });
+    assert!(early.is_err(), "the quit cut a running checkout");
+    let read = named_job("read-while-quitting").expect("job");
+    tokio
+        .block_on(scheduler.run(GitOperationKind::Read, None, Some(read), |_| Ok(())))
+        .expect("a user who stays can go on");
+
+    release.send(()).expect("release");
+    tokio.block_on(quitting).expect("drained");
+    tokio.block_on(checkout).expect("joined").expect("the checkout completed");
 }

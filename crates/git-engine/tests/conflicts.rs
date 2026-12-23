@@ -1,6 +1,7 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process;
+use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, WorktreeAddOptions, build::CheckoutBuilder};
 use shared_errors::Error;
@@ -8,7 +9,7 @@ use shared_types::{
     ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
     StackOperationId,
 };
-use test_support::{stage, test_signature};
+use test_support::{stage, test_signature, write_file};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -74,39 +75,13 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     path
 }
 
-fn write_file(repo_path: &Path, conflict_path: &str, content: &str) {
-    let path = repo_path.join(conflict_path);
-    let parent = path.parent().expect("fixture file must have a parent directory");
-    std::fs::create_dir_all(parent).expect("fixture parent directory must be creatable");
-    std::fs::write(path, content).expect("fixture file must be writable");
-}
-
-fn write_named_file(repo_path: &Path, file_name: &str, content: &str) {
-    let file_path = repo_path.join(file_name);
-    if let Some(parent) = file_path.parent() {
-        std::fs::create_dir_all(parent).expect("fixture directory must be creatable");
-    }
-    std::fs::write(file_path, content).expect("fixture file must be writable");
-}
-
-fn stage_named_file(repo: &Repository, file_name: &str) {
-    let mut index = repo.index().expect("index must be readable");
-    index.add_path(Path::new(file_name)).expect("path must be stageable");
-    index.write().expect("index must be writable");
-}
-
 fn commit(
     repo: &Repository,
     update_ref: Option<&str>,
     message: &str,
     parent: &git2::Commit<'_>,
 ) -> Oid {
-    let mut index = repo.index().expect("index must be readable");
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-    repo.commit(update_ref, &signature, &signature, message, &tree, &[parent])
-        .expect("commit must succeed")
+    commit_staged_to(repo, update_ref, &[parent.id()], message, &test_signature())
 }
 
 fn build_fixture(name: &str) -> Fixture {
@@ -186,8 +161,8 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     let repo = Repository::init(&path).expect("repository must be initializable");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_named_file(&path, file_name, INITIAL_CONTENT);
-        stage_named_file(&repo, file_name);
+        write_file(&path, file_name, INITIAL_CONTENT);
+        stage(&repo, file_name);
     }
     let signature = test_signature();
     let mut index = repo.index().expect("index must be readable");
@@ -199,16 +174,16 @@ fn build_two_conflict_fixture(name: &str) -> Fixture {
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_named_file(&path, file_name, OURS_CONTENT);
-        stage_named_file(&repo, file_name);
+        write_file(&path, file_name, OURS_CONTENT);
+        stage(&repo, file_name);
     }
     commit(&repo, Some("HEAD"), "ours", &base);
     let ours =
         repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
 
     for file_name in [CONFLICT_FILE, SECOND_CONFLICT_FILE] {
-        write_named_file(&path, file_name, THEIRS_CONTENT);
-        stage_named_file(&repo, file_name);
+        write_file(&path, file_name, THEIRS_CONTENT);
+        stage(&repo, file_name);
     }
     let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
     let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
@@ -285,7 +260,7 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
 fn get_merge_conflicts_rejects_parent_symlink_outside_repository() {
     let mut fixture = build_fixture_with_conflict_path("parent-symlink", NESTED_CONFLICT_FILE);
     let outside_path = create_outside_path(&mut fixture, "parent-symlink");
-    write_file(&outside_path, CONFLICT_FILE, &conflict_marker_content());
+    write_file(&outside_path, CONFLICT_FILE, conflict_marker_content());
     std::fs::remove_dir_all(fixture.path.join("nested"))
         .expect("fixture conflict parent directory must be removable");
     symlink(&outside_path, fixture.path.join("nested"))

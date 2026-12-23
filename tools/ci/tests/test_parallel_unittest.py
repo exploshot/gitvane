@@ -302,13 +302,13 @@ class RustLaneWiringTests(unittest.TestCase):
 
     def test_ci_tool_tests_run_in_parallel_beside_cargo(self):
         self.assertIn("const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'", self.source)
-        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withFile\(CHANGED_PATHS_FILE, changedPaths \?\? emptyChangedPaths\(\)\)\n\s*\.withExec\(\['python3', "
+        self.assertRegex(self.source, r"private async ciToolTestsBody\([^\n]*\n[^\n]*\n\s*\.withFile\(CHANGED_PATHS_FILE, changedPaths \?\? emptyChangedPaths\(\)\)\n\s*\.withExec\(\['python3', "
                                       r"PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, "
                                       r"'--jobs', String\(CI_TOOL_TEST_WORKERS\), '--changed-paths', CHANGED_PATHS_FILE\]\)")
         lanes = re.search(r'const rustSubLanes = \[(.*?)\n\s*\]', self.source, re.S)
         self.assertIsNotNone(lanes)
         names = re.findall(r"name: '(\w+)'", lanes.group(1))
-        self.assertEqual(names, ['ciToolTests', 'cargo'])
+        self.assertEqual(names, ['fmt', 'ciToolTests', 'cargo'])
         self.assertIn('rust: () => verifyLanes(rustSubLanes, '
                       '{ maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs })', self.source)
 

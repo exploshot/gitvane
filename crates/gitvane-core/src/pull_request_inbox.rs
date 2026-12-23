@@ -178,10 +178,11 @@ impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
         Box::pin(async move {
             match self.0.fetch_page(bucket, cursor).await? {
                 CapabilityOutcome::Available(page) => {
+                    let row_failure = page.row_error().map(classify_error_to_sync_failure);
                     let (items, next, _) = page.into_parts();
                     let observations =
                         items.into_iter().map(observation).collect::<Result<_, _>>()?;
-                    Ok(InboxFetch::Page(InboxPage { observations, next }))
+                    Ok(InboxFetch::Page(InboxPage { observations, next, row_failure }))
                 }
                 CapabilityOutcome::Unavailable { capability, detail } => {
                     Ok(InboxFetch::Unavailable {
@@ -213,7 +214,7 @@ impl<S: PullRequestInboxSource> InboxPageSource for InboxSweepSource<'_, S> {
         now: &'a (dyn Fn() -> Result<i64, Error> + Send + Sync),
     ) -> SourceFuture<'a, PrTeamMembershipStatus> {
         Box::pin(async move {
-            if self.0.scope().instance().kind() == ProviderKind::GitLab {
+            if self.0.scope().instance().kind() != ProviderKind::GitHub {
                 Ok(PrTeamMembershipStatus::Unavailable {
                     reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
                 })
@@ -355,16 +356,25 @@ pub(crate) async fn account_statuses(
     let now = clock.unix_seconds()?;
     let mut statuses =
         Vec::with_capacity(connected.len() * PR_INBOX_BUCKETS.len() + reconnect.len());
+    let recent_states = store
+        .pull_request_inbox_scope_states(provider_account_ids(connected), PrInboxStateScope::Recent)
+        .await?;
     for account in connected {
         if reconnect.iter().any(|entry| entry.connection_id == account.connection_id) {
             continue;
         }
         for bucket in PR_INBOX_BUCKETS {
-            let (state, last_complete_at) =
-                match find_state(connected_states, &account.provider_account_id, bucket) {
-                    Some(stored) => (account_state(stored, now)?, stored.last_complete_at),
-                    None => (PrInboxAccountState::NeverSynced, None),
-                };
+            let recent = find_state(&recent_states, &account.provider_account_id, bucket)
+                .filter(|recent| recent.status == store::PullRequestInboxStatus::Failed);
+            let open = find_state(connected_states, &account.provider_account_id, bucket);
+            let shown = match (open, recent) {
+                (Some(open), Some(recent)) if settled(open.status) => Some(recent),
+                _ => open,
+            };
+            let (state, last_complete_at) = match shown {
+                Some(stored) => (account_state(stored, now)?, stored.last_complete_at),
+                None => (PrInboxAccountState::NeverSynced, None),
+            };
             statuses.push(PrInboxAccountStatus {
                 connection_id: account.connection_id.clone(),
                 provider_account_id: Some(account.provider_account_id.as_str().to_string()),
@@ -529,13 +539,6 @@ async fn poll_account<S: PullRequestInboxSource>(
     Ok(AccountPoll { changed, poll_interval, changed_remote_ids, rate_limit_reset })
 }
 
-pub fn rate_limit_wait_seconds(
-    states: &[store::PullRequestInboxState],
-    now: i64,
-) -> Result<u32, Error> {
-    rate_limit_wait(latest_rate_limit_reset(states), now)
-}
-
 fn failure_rate_limit_reset(failure: &store::PullRequestSyncFailure) -> Option<i64> {
     match failure {
         store::PullRequestSyncFailure::RateLimited { reset_at } => *reset_at,
@@ -572,16 +575,6 @@ fn poll_seconds(poll_interval: Option<Duration>) -> Result<u32, Error> {
 }
 
 pub async fn poll_pull_request_inbox_with<S: PullRequestInboxSource, K: PrInboxChangeSink>(
-    store: &store::SqlStore,
-    gate: &PullRequestInboxGate,
-    accounts: &[InboxAccount<S>],
-    sink: &K,
-    clock: &dyn Clock,
-) -> Result<PrInboxPollOutcome, Error> {
-    poll_pull_request_inbox_with_selection(store, gate, accounts, sink, clock, true).await
-}
-
-async fn poll_pull_request_inbox_with_selection<S: PullRequestInboxSource, K: PrInboxChangeSink>(
     store: &store::SqlStore,
     gate: &PullRequestInboxGate,
     accounts: &[InboxAccount<S>],
@@ -723,6 +716,7 @@ pub async fn list_pull_request_inbox_with(
             provider_kind: match row.provider_kind {
                 store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
                 store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+                store::StoredProviderKind::Forgejo => shared_types::provider::ProviderKind::Forgejo,
             },
             provider_host: row.provider_host.as_str().to_string(),
             is_draft: row.is_draft,
@@ -859,15 +853,8 @@ pub async fn poll_pull_request_inbox_service_scoped<K: PrInboxChangeSink>(
         None => 0,
     };
     require_selected_account(scope.as_ref(), accounts.len(), reconnect_count)?;
-    poll_pull_request_inbox_with_selection(
-        store,
-        gate,
-        &accounts,
-        sink,
-        clock,
-        provider_account_id.is_none(),
-    )
-    .await
+    poll_pull_request_inbox_with(store, gate, &accounts, sink, clock, provider_account_id.is_none())
+        .await
 }
 
 pub async fn list_pull_request_inbox_service(

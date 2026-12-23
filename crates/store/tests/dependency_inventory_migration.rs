@@ -1,7 +1,6 @@
+use crate::engine_format;
 use redb::{Database, ReadableDatabase, TableDefinition};
-use store::engine::{
-    DEFAULT_COMMIT_LIMITS, DEPENDENCY_INVENTORY, Engine, MigrationBackup, REPOSITORY_SETTINGS,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, DEPENDENCY_INVENTORY, Engine, REPOSITORY_SETTINGS};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const OLDEST_ENGINE_FORMAT: u32 = 2;
@@ -16,14 +15,7 @@ fn stored(format: u8) -> Vec<u8> {
 }
 
 fn prefix_population(path: &std::path::Path, prefix: &[u8]) -> usize {
-    let database = Database::open(path).expect("raw open");
-    let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
-    table
-        .range(prefix..)
-        .expect("range")
-        .map(|entry| entry.expect("entry").0.value().to_vec())
-        .take_while(|key| key.starts_with(prefix))
-        .count()
+    crate::legacy_records::records_with_prefix(path, prefix).len()
 }
 
 fn raw_value(path: &std::path::Path, key: &[u8]) -> Option<Vec<u8>> {
@@ -45,10 +37,7 @@ fn stale_dependency_inventory_records_are_dropped_on_open_from_the_previous_form
 fn assert_stale_records_dropped(format: u32) {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("engine.redb");
-    Engine::open_at(&path, DEFAULT_COMMIT_LIMITS, format, &[], MigrationBackup::Skip)
-        .expect("create previous engine")
-        .close()
-        .expect("close");
+    engine_format::set_format(&path, format);
     let stale = [DEPENDENCY_INVENTORY.prefix().bytes, STALE_KEY_SUFFIX.as_slice()].concat();
     let unrelated = [REPOSITORY_SETTINGS.prefix().bytes, UNRELATED_KEY_SUFFIX.as_slice()].concat();
     {

@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RelaySpaceError, Result};
-use shared_types::SpaceRole;
+use shared_types::{OperationSpan, SpaceRole};
 
 use super::team_docs::identifier;
 use crate::engine::{
@@ -15,8 +15,10 @@ use crate::sql::worker::SqlStore;
 const MAX_PAGE_ROWS: usize = 500;
 const MAX_ADMIN_CHANGES: usize = 128;
 const MAX_DEVICE_CODE_BYTES: usize = 2048;
-const MAX_EPOCH_RECORD_BYTES: usize = 64 * 1024;
-const MAX_KNOWN_VERSION_BYTES: usize = 64 * 1024;
+pub const MAX_EPOCH_RECORD_BYTES: usize = 64 * 1024;
+pub const MAX_ENTRY_SPANS: usize = 64 * 1024;
+const REWIND_STEP: u64 = 1 << 32;
+pub const MAX_UNANSWERED_CUTS: usize = 128;
 
 pub type SpaceKey = [u8; 16];
 pub type SpaceHash = [u8; 32];
@@ -25,8 +27,10 @@ pub type SpaceHash = [u8; 32];
 pub struct StoredSpace {
     pub genesis: SpaceHash,
     pub head: SpaceHash,
+    pub seen: SpaceHash,
     pub role: SpaceRole,
     pub admin_work: Option<StoredSpaceAdminWork>,
+    pub unanswered_cuts: Vec<StoredSpaceChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +38,12 @@ pub struct StoredSpaceRecord {
     pub space: StoredSpace,
     pub cursor: u64,
     pub generation: u64,
+}
+
+impl StoredSpaceRecord {
+    pub fn adoption(&self) -> u64 {
+        self.generation % REWIND_STEP
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +74,8 @@ pub struct StoredSpaceEntry {
     pub kind: StoredSpaceEntryKind,
     pub document: Option<String>,
     pub author: SpaceHash,
+    pub spans: Vec<OperationSpan>,
+    pub seen_at: i64,
     pub state: StoredSpaceEntryState,
 }
 
@@ -103,6 +115,7 @@ pub enum SpaceRejection {
     ReusedOperation,
     Undecodable,
     Crashed,
+    ForeignBranch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,12 +124,50 @@ pub struct StoredSpaceLink {
     pub space: SpaceKey,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRecord {
+    link: StoredSpaceLink,
+    state: LinkState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum LinkState {
+    Active,
+    Ended,
+    GitPublishingAllowed,
+    ActiveWithProgrammes,
+    ActiveProgrammesDeclined,
+}
+
+impl LinkRecord {
+    fn is_active(&self) -> bool {
+        matches!(
+            self.state,
+            LinkState::Active
+                | LinkState::ActiveWithProgrammes
+                | LinkState::ActiveProgrammesDeclined
+        )
+    }
+
+    fn active(self) -> Option<StoredSpaceLink> {
+        self.is_active().then_some(self.link)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSpaceDocument {
+    pub name: String,
+    pub root: String,
+    pub scope: String,
+}
+
 #[derive(Debug, Default)]
 pub struct SpaceLogPage {
     pub after: u64,
     pub generation: u64,
     pub entries: Vec<(u64, StoredSpaceEntry)>,
-    pub known_versions: Vec<(String, Vec<u8>)>,
+    pub documents: Vec<StoredSpaceDocument>,
+    pub head: Option<(SpaceHash, SpaceRole)>,
 }
 
 fn space_key(space: &SpaceKey) -> RecordKey {
@@ -164,6 +215,7 @@ fn check_entry(entry: &StoredSpaceEntry) -> Result<()> {
     if let StoredSpaceEntryKind::Epoch { record } = &entry.kind {
         within(record.len(), MAX_EPOCH_RECORD_BYTES)?;
     }
+    within(entry.spans.len(), MAX_ENTRY_SPANS)?;
     entry.document.as_deref().map_or(Ok(()), identifier)
 }
 
@@ -178,23 +230,40 @@ fn rows_in(snapshot: &Snapshot, space: &SpaceKey) -> Result<Vec<(u64, StoredSpac
         .collect()
 }
 
-fn progress(state: StoredSpaceEntryState) -> Option<(bool, u8)> {
+type Rank = (u8, u8);
+
+const SETTLED: Rank = (1, 0);
+
+fn rank(state: StoredSpaceEntryState) -> Option<Rank> {
     match state {
-        StoredSpaceEntryState::Merged | StoredSpaceEntryState::Rejected(_) => Some((true, 0)),
-        StoredSpaceEntryState::Attempting(attempts) => Some((false, attempts)),
-        StoredSpaceEntryState::Pending(_) | StoredSpaceEntryState::NotLinked => None,
+        StoredSpaceEntryState::Rejected(
+            SpaceRejection::UnknownAuthor | SpaceRejection::NotAdmin,
+        )
+        | StoredSpaceEntryState::Pending(_)
+        | StoredSpaceEntryState::NotLinked => None,
+        StoredSpaceEntryState::Attempting(attempts) => Some((0, attempts)),
+        StoredSpaceEntryState::Rejected(_) => Some(SETTLED),
+        StoredSpaceEntryState::Merged => Some((2, 0)),
     }
 }
 
-fn progress_by_hash(
-    rows: &[(u64, StoredSpaceEntry)],
-) -> BTreeMap<SpaceHash, StoredSpaceEntryState> {
-    let mut states: Vec<_> = rows
-        .iter()
-        .filter_map(|(_, row)| progress(row.state).map(|rank| (rank, row.hash, row.state)))
-        .collect();
-    states.sort_by_key(|(rank, ..)| *rank);
-    states.into_iter().map(|(_, hash, state)| (hash, state)).collect()
+fn has_content(row: &StoredSpaceEntry) -> bool {
+    !row.spans.is_empty()
+        || matches!(&row.kind, StoredSpaceEntryKind::Epoch { record } if !record.is_empty())
+}
+
+fn without_content(row: StoredSpaceEntry) -> StoredSpaceEntry {
+    let kind = match row.kind {
+        StoredSpaceEntryKind::Epoch { .. } => StoredSpaceEntryKind::Epoch { record: Vec::new() },
+        kind => kind,
+    };
+    StoredSpaceEntry { kind, spans: Vec::new(), ..row }
+}
+
+fn best_by_hash(rows: &[(u64, StoredSpaceEntry)]) -> BTreeMap<SpaceHash, &StoredSpaceEntry> {
+    let mut best: Vec<&StoredSpaceEntry> = rows.iter().map(|(_, row)| row).collect();
+    best.sort_by_key(|row| (rank(row.state), has_content(row)));
+    best.into_iter().map(|row| (row.hash, row)).collect()
 }
 
 fn require_epoch_kept(
@@ -204,7 +273,7 @@ fn require_epoch_kept(
 ) -> Result<()> {
     let lost = rows.iter().any(|(held, row)| {
         *held == seq
-            && matches!(row.kind, StoredSpaceEntryKind::Epoch { .. })
+            && matches!(&row.kind, StoredSpaceEntryKind::Epoch { record } if !record.is_empty())
             && (row.hash != entry.hash || row.kind != entry.kind)
     });
     if lost {
@@ -228,17 +297,68 @@ fn stage_space(
     let previous = snapshot.get(&TEAM_SPACES, &key)?.map(|record| record.value);
     let next = change(previous)?;
     next.space.admin_work.as_ref().map_or(Ok(()), check_admin_work)?;
+    within(next.space.unanswered_cuts.len(), MAX_UNANSWERED_CUTS)?;
     writes.put_if(&TEAM_SPACES, &key, version, &next)
 }
 
-pub fn put_space(store: &SqlStore, space: &SpaceKey, value: &StoredSpace) -> Result<()> {
+fn next_generation(generation: u64) -> Result<u64> {
+    raised(generation, 1)
+}
+
+fn raised(generation: u64, step: u64) -> Result<u64> {
+    generation
+        .checked_add(step)
+        .ok_or_else(|| store_failure("put", TEAM_SPACES.name(), "rewind generation exhausted"))
+}
+
+fn open_removal(
+    work: StoredSpaceAdminWork,
+    records: &[(u64, StoredSpaceEntry)],
+) -> Option<StoredSpaceAdminWork> {
+    let removes = work.changes.iter().any(|change| {
+        matches!(change, StoredSpaceChange::RemoveDevice(_) | StoredSpaceChange::RemoveMember(_))
+    });
+    let logged = |bytes: &Vec<u8>| {
+        records.iter().any(|(_, row)| match &row.kind {
+            StoredSpaceEntryKind::Epoch { record } => record == bytes,
+            _ => false,
+        })
+    };
+    let record = work.record.filter(logged);
+    removes.then_some(StoredSpaceAdminWork { record, ..work })
+}
+
+pub fn adopt_space(
+    store: &SqlStore,
+    space: &SpaceKey,
+    value: &StoredSpace,
+    records: &[(u64, StoredSpaceEntry)],
+) -> Result<()> {
+    for (_, record) in records {
+        check_entry(record)?;
+    }
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         stage_space(snapshot, &mut writes, space, |previous| {
-            let (cursor, generation) =
-                previous.map_or((0, 0), |record| (record.cursor, record.generation));
-            Ok(StoredSpaceRecord { space: value.clone(), cursor, generation })
+            let mut space = value.clone();
+            let generation = match previous {
+                Some(held) => {
+                    if held.space.genesis == space.genesis {
+                        let removal =
+                            held.space.admin_work.and_then(|work| open_removal(work, records));
+                        space.admin_work = space.admin_work.or(removal);
+                        space.unanswered_cuts = held.space.unanswered_cuts;
+                    }
+                    next_generation(held.generation)?
+                }
+                None => 0,
+            };
+            Ok(StoredSpaceRecord { space, cursor: 0, generation })
         })?;
+        writes.delete_prefix(&TEAM_SPACE_ENTRIES, &space_key(space))?;
+        for (seq, record) in records {
+            writes.put(&TEAM_SPACE_ENTRIES, &entry_key(space, *seq), record)?;
+        }
         Ok((writes, ()))
     })
 }
@@ -277,12 +397,9 @@ pub fn list_spaces(store: &SqlStore) -> Result<Vec<(SpaceKey, StoredSpaceRecord)
 
 pub fn commit_space_page(store: &SqlStore, space: &SpaceKey, page: &SpaceLogPage) -> Result<()> {
     within(page.entries.len(), MAX_PAGE_ROWS)?;
-    within(page.known_versions.len(), MAX_PAGE_ROWS)?;
+    within(page.documents.len(), MAX_PAGE_ROWS)?;
     for (_, entry) in &page.entries {
         check_entry(entry)?;
-    }
-    for (_, version) in &page.known_versions {
-        within(version.len(), MAX_KNOWN_VERSION_BYTES)?;
     }
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
@@ -306,50 +423,39 @@ pub fn commit_space_page(store: &SqlStore, space: &SpaceKey, page: &SpaceLogPage
             if !page.entries.is_empty() {
                 record.cursor = record.cursor.max(last);
             }
+            if let Some((head, role)) = page.head {
+                record.space.head = head;
+                record.space.role = role;
+            }
             Ok(record)
         })?;
         let rows = rows_in(snapshot, space)?;
-        let known = progress_by_hash(&rows);
+        let known = best_by_hash(&rows);
+        let mut kept: BTreeMap<SpaceHash, u64> = rows
+            .iter()
+            .filter(|(_, row)| has_content(row))
+            .map(|(seq, row)| (row.hash, *seq))
+            .collect();
         for (seq, entry) in &page.entries {
-            require_epoch_kept(&rows, *seq, entry)?;
-            let state = match known.get(&entry.hash) {
-                Some(&settled) if progress(settled) == Some((true, 0)) => settled,
-                _ => entry.state,
+            let settled = known.get(&entry.hash).copied().filter(|held| {
+                rank(held.state) >= Some(SETTLED) && rank(held.state) >= rank(entry.state)
+            });
+            let mut row = match settled {
+                Some(held) => held.clone(),
+                None => entry.clone(),
             };
-            let row = StoredSpaceEntry { state, ..entry.clone() };
+            if row.state != StoredSpaceEntryState::Merged
+                || *kept.entry(entry.hash).or_insert(*seq) != *seq
+            {
+                row = without_content(row);
+            }
+            require_epoch_kept(&rows, *seq, &row)?;
             writes.put(&TEAM_SPACE_ENTRIES, &entry_key(space, *seq), &row)?;
         }
-        for (document, version) in &page.known_versions {
-            writes.put(&TEAM_SPACE_DOCUMENTS, &document_key(space, document)?, version)?;
+        for document in &page.documents {
+            writes.put(&TEAM_SPACE_DOCUMENTS, &document_key(space, &document.name)?, document)?;
         }
         Ok((writes, ()))
-    })
-}
-
-pub fn begin_space_entry_attempt(
-    store: &SqlStore,
-    space: &SpaceKey,
-    seq: u64,
-    entry: &StoredSpaceEntry,
-) -> Result<StoredSpaceEntryState> {
-    check_entry(entry)?;
-    let key = entry_key(space, seq);
-    store.durable().commit_optimistic(|snapshot| {
-        let version = snapshot.version(&TEAM_SPACE_ENTRIES, &key)?;
-        let rows = rows_in(snapshot, space)?;
-        let mut writes = WriteSet::new();
-        let state = match progress_by_hash(&rows).get(&entry.hash) {
-            Some(&StoredSpaceEntryState::Attempting(attempts)) => {
-                StoredSpaceEntryState::Attempting(attempts.saturating_add(1))
-            }
-            Some(&settled) => return Ok((writes, settled)),
-            None => StoredSpaceEntryState::Attempting(1),
-        };
-        stage_space(snapshot, &mut writes, space, |previous| previous.ok_or_else(missing_space))?;
-        require_epoch_kept(&rows, seq, entry)?;
-        let row = StoredSpaceEntry { state, ..entry.clone() };
-        writes.put_if(&TEAM_SPACE_ENTRIES, &key, version, &row)?;
-        Ok((writes, state))
     })
 }
 
@@ -360,37 +466,42 @@ pub fn list_space_entries(
     rows_in(&store.durable().snapshot()?, space)
 }
 
-pub fn remove_space_entry(
+pub fn rewind_space_cursor(
     store: &SqlStore,
     space: &SpaceKey,
-    seq: u64,
-    expected: &SpaceHash,
-) -> Result<bool> {
-    let key = entry_key(space, seq);
-    store.durable().commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let held = snapshot
-            .get(&TEAM_SPACE_ENTRIES, &key)?
-            .filter(|record| record.value.hash == *expected);
-        let removed = held.is_some();
-        if let Some(record) = held {
-            writes.delete_if(&TEAM_SPACE_ENTRIES, &key, record.version)?;
-        }
-        Ok((writes, removed))
-    })
-}
-
-pub fn rewind_space_cursor(store: &SqlStore, space: &SpaceKey) -> Result<()> {
+    log: &[(u64, SpaceHash)],
+) -> Result<()> {
+    let listed: BTreeSet<SpaceHash> = log.iter().map(|(_, hash)| *hash).collect();
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         stage_space(snapshot, &mut writes, space, |previous| {
             let record = previous.ok_or_else(missing_space)?;
-            let generation = record.generation.checked_add(1).ok_or_else(|| {
-                store_failure("put", TEAM_SPACES.name(), "rewind generation exhausted")
-            })?;
+            let generation = raised(record.generation, REWIND_STEP)?;
             Ok(StoredSpaceRecord { cursor: 0, generation, ..record })
         })?;
-        writes.delete_prefix(&TEAM_SPACE_DOCUMENTS, &space_key(space))?;
+        let rows = rows_in(snapshot, space)?;
+        let lost = rows.iter().any(|(_, row)| {
+            matches!(row.kind, StoredSpaceEntryKind::Epoch { .. })
+                && row.state == StoredSpaceEntryState::Merged
+                && !listed.contains(&row.hash)
+        });
+        if lost {
+            return Err(store_failure(
+                "put",
+                TEAM_SPACES.name(),
+                "accepted epoch record is missing from the log",
+            ));
+        }
+        let held = best_by_hash(&rows);
+        let mut placed = BTreeSet::new();
+        writes.delete_prefix(&TEAM_SPACE_ENTRIES, &space_key(space))?;
+        for (seq, hash) in log {
+            if let Some(row) = held.get(hash) {
+                let row = StoredSpaceEntry::clone(row);
+                let row = if placed.insert(*hash) { row } else { without_content(row) };
+                writes.put(&TEAM_SPACE_ENTRIES, &entry_key(space, *seq), &row)?;
+            }
+        }
         Ok((writes, ()))
     })
 }
@@ -404,30 +515,58 @@ pub fn remove_space(store: &SqlStore, space: &SpaceKey) -> Result<()> {
         }
         writes.delete_prefix(&TEAM_SPACE_ENTRIES, &key)?;
         writes.delete_prefix(&TEAM_SPACE_DOCUMENTS, &key)?;
-        for (repository, link) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
-            if link.value.space == *space {
-                writes.delete_if(&TEAM_SPACE_LINKS, &repository, link.version)?;
+        for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
+            if held.value.is_active() && held.value.link.space == *space {
+                let ended = LinkRecord { state: LinkState::Ended, ..held.value };
+                writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &ended)?;
             }
         }
         Ok((writes, ()))
     })
 }
 
-pub fn space_document_version(
+pub fn list_space_documents(
     store: &SqlStore,
     space: &SpaceKey,
-    document: &str,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Vec<StoredSpaceDocument>> {
     Ok(store
         .durable()
-        .get(&TEAM_SPACE_DOCUMENTS, &document_key(space, document)?)?
-        .map(|record| record.value))
+        .snapshot()?
+        .scan_prefix(&TEAM_SPACE_DOCUMENTS, &space_key(space))?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect())
+}
+
+pub fn register_linked_document(
+    store: &SqlStore,
+    repository: &str,
+    document: &StoredSpaceDocument,
+) -> Result<()> {
+    identifier(repository)?;
+    let repository = RecordKey::new().text(repository);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let link = snapshot
+            .get(&TEAM_SPACE_LINKS, &repository)?
+            .and_then(|held| held.value.active())
+            .filter(|link| link.root == document.root);
+        if let Some(link) = link {
+            let key = document_key(&link.space, &document.name)?;
+            let held = snapshot.get(&TEAM_SPACE_DOCUMENTS, &key)?;
+            if held.is_none_or(|held| held.value != *document) {
+                writes.put(&TEAM_SPACE_DOCUMENTS, &key, document)?;
+            }
+        }
+        Ok((writes, ()))
+    })
 }
 
 pub fn link_space_repository(
     store: &SqlStore,
     repository: &str,
     link: &StoredSpaceLink,
+    moves_from: Option<&SpaceKey>,
 ) -> Result<()> {
     identifier(repository)?;
     identifier(&link.root)?;
@@ -436,9 +575,28 @@ pub fn link_space_repository(
         stage_space(snapshot, &mut writes, &link.space, |previous| {
             previous.ok_or_else(missing_space)
         })?;
-        writes.put(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository), link)?;
+        let key = RecordKey::new().text(repository);
+        let version = snapshot.version(&TEAM_SPACE_LINKS, &key)?;
+        if let Some(held) = snapshot.get(&TEAM_SPACE_LINKS, &key)?.map(|held| held.value) {
+            let space = held.link.space;
+            if space != link.space && (held.is_active() || moves_from != Some(&space)) {
+                return Err(Error::RelaySpace {
+                    reason: RelaySpaceError::LinkedElsewhere { space },
+                });
+            }
+        }
+        let next = LinkRecord { link: link.clone(), state: LinkState::ActiveWithProgrammes };
+        writes.put_if(&TEAM_SPACE_LINKS, &key, version, &next)?;
         Ok((writes, ()))
     })
+}
+
+pub fn get_space_link(store: &SqlStore, repository: &str) -> Result<Option<StoredSpaceLink>> {
+    identifier(repository)?;
+    Ok(store
+        .durable()
+        .get(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository))?
+        .and_then(|record| record.value.active()))
 }
 
 pub fn unlink_space_repository(store: &SqlStore, repository: &str) -> Result<bool> {
@@ -446,20 +604,101 @@ pub fn unlink_space_repository(store: &SqlStore, repository: &str) -> Result<boo
     let key = RecordKey::new().text(repository);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let held = snapshot.get(&TEAM_SPACE_LINKS, &key)?;
+        let held = snapshot.get(&TEAM_SPACE_LINKS, &key)?.filter(|held| held.value.is_active());
         let removed = held.is_some();
-        if let Some(record) = held {
-            writes.delete_if(&TEAM_SPACE_LINKS, &key, record.version)?;
+        if let Some(held) = held {
+            let ended = LinkRecord { state: LinkState::Ended, ..held.value };
+            writes.put_if(&TEAM_SPACE_LINKS, &key, held.version, &ended)?;
         }
         Ok((writes, removed))
     })
 }
 
+pub fn git_publishing_refusal(
+    store: &SqlStore,
+    repository: &str,
+) -> Result<Option<RelaySpaceError>> {
+    identifier(repository)?;
+    let held = store.durable().get(&TEAM_SPACE_LINKS, &RecordKey::new().text(repository))?;
+    Ok(held.and_then(|held| match held.value.state {
+        LinkState::Active
+        | LinkState::ActiveWithProgrammes
+        | LinkState::ActiveProgrammesDeclined => Some(RelaySpaceError::LinkedToSpace),
+        LinkState::Ended => Some(RelaySpaceError::UnlinkedFromSpace),
+        LinkState::GitPublishingAllowed => None,
+    }))
+}
+
+pub fn allow_git_publishing(store: &SqlStore, repository: &str) -> Result<()> {
+    identifier(repository)?;
+    let key = RecordKey::new().text(repository);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if let Some(held) = snapshot.get(&TEAM_SPACE_LINKS, &key)? {
+            if held.value.is_active() {
+                return Err(Error::RelaySpace { reason: RelaySpaceError::LinkedToSpace });
+            }
+            let allowed = LinkRecord { state: LinkState::GitPublishingAllowed, ..held.value };
+            writes.put_if(&TEAM_SPACE_LINKS, &key, held.version, &allowed)?;
+        }
+        Ok((writes, ()))
+    })
+}
+
+pub fn answer_programme_question(store: &SqlStore, space: &SpaceKey, shared: bool) -> Result<()> {
+    share_programmes(store, shared, |_, held| {
+        held.state == LinkState::Active && held.link.space == *space
+    })
+}
+
+pub fn share_repository_programmes(store: &SqlStore, repository: &str, shared: bool) -> Result<()> {
+    identifier(repository)?;
+    let key = RecordKey::new().text(repository);
+    share_programmes(store, shared, |linked, held| *linked == key && held.is_active())
+}
+
+fn share_programmes(
+    store: &SqlStore,
+    shared: bool,
+    concerns: impl Fn(&RecordKey, &LinkRecord) -> bool,
+) -> Result<()> {
+    let state =
+        if shared { LinkState::ActiveWithProgrammes } else { LinkState::ActiveProgrammesDeclined };
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
+            if concerns(&repository, &held.value) {
+                let answered = LinkRecord { state, ..held.value };
+                writes.put_if(&TEAM_SPACE_LINKS, &repository, held.version, &answered)?;
+            }
+        }
+        Ok((writes, ()))
+    })
+}
+
+pub fn programmes_undecided(store: &SqlStore, space: &SpaceKey) -> Result<bool> {
+    let undecided = links_where(store, |held| held.state == LinkState::Active)?;
+    Ok(undecided.iter().any(|(_, link)| link.space == *space))
+}
+
 pub fn list_space_links(store: &SqlStore) -> Result<Vec<(String, StoredSpaceLink)>> {
+    links_where(store, LinkRecord::is_active)
+}
+
+pub fn list_programme_links(store: &SqlStore) -> Result<Vec<(String, StoredSpaceLink)>> {
+    links_where(store, |held| held.state == LinkState::ActiveWithProgrammes)
+}
+
+fn links_where(
+    store: &SqlStore,
+    wanted: impl Fn(&LinkRecord) -> bool,
+) -> Result<Vec<(String, StoredSpaceLink)>> {
     store
         .durable()
         .scan(&TEAM_SPACE_LINKS)?
         .into_iter()
-        .map(|(key, record)| Ok((key.single_text()?, record.value)))
+        .filter(|(_, record)| wanted(&record.value))
+        .map(|(key, record)| (key, record.value.link))
+        .map(|(key, link)| Ok((key.single_text()?, link)))
         .collect()
 }

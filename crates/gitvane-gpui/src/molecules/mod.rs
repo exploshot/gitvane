@@ -48,6 +48,7 @@ mod flow_port_chip;
 mod flow_rail_row;
 mod flow_run_row;
 mod flow_stepper_row;
+mod full_size_view;
 mod graph_column_header;
 mod head_chip;
 mod hovercard_frame;
@@ -72,6 +73,7 @@ mod mode_pill;
 mod multiplan_row;
 mod name_prompt;
 mod offline_actions;
+mod open_run;
 mod option_row;
 mod outbox_conflict_row;
 mod outlined_card;
@@ -79,6 +81,7 @@ mod overflow_menu;
 mod overlay_frame;
 mod ownership_panel;
 mod panel_header;
+mod picture;
 mod popover;
 mod pr_query_box;
 mod preview_runtime_hovercard;
@@ -116,6 +119,7 @@ mod thread_comment;
 mod timeline_row;
 mod titled_section;
 mod toast_card;
+mod uasset_compare;
 mod uncommitted_row;
 mod window_controls;
 mod window_frame;
@@ -133,7 +137,7 @@ pub use branch_hovercard::branch_hovercard;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{RowReveal, changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_rows, ci_slow_rows, ci_slow_table};
-pub use code_search_hit::code_search_hit;
+pub use code_search_hit::{code_file_header, code_line_hit, code_search_hit};
 pub use comment_body::{comment_body, plain_comment_body};
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
@@ -145,7 +149,7 @@ pub use commit_row::{
     BranchNameDraft, CommitRowHandlers, CommitRowState, author_cell, author_text,
     branch_name_field, commit_row, sha_text, subject_text, when_text,
 };
-pub use conflict_pane::{conflict_editor_pane, conflict_pane};
+pub use conflict_pane::{conflict_editor_pane, conflict_file_row, conflict_pane};
 pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,
 };
@@ -187,6 +191,7 @@ pub use flow_port_chip::{FlowPortChip, flow_port_chip};
 pub use flow_rail_row::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_stepper_row::flow_stepper_row;
+pub use full_size_view::FullSizeView;
 pub use graph_column_header::{
     ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };
@@ -195,7 +200,7 @@ pub use hovercard_frame::{hovercard_field, hovercard_frame, hovercard_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
-pub use image_compare::image_compare;
+pub use image_compare::{image_compare, image_sheet};
 pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
 pub use insight_charts::{
     BarKind, InsightsHandler, bar_chart, churn_legend, commit_lines, heat_calendar, heat_legend,
@@ -212,8 +217,8 @@ pub use issue_row::{
     state_pill,
 };
 pub use issue_text::{
-    IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_links,
-    issue_text,
+    IssueClick, IssueHover, IssueOpen, TicketHover, TicketLinks, issue_click, issue_key_links,
+    issue_links, issue_text,
 };
 pub use local_pull_request_row::local_pull_request_row;
 pub use log_box::{LogLine, log_box, log_list};
@@ -230,13 +235,15 @@ pub use mode_pill::mode_pill;
 pub use multiplan_row::{queue_row, step_circle};
 pub use name_prompt::{NamePromptIds, name_prompt};
 pub use offline_actions::offline_actions;
+pub use open_run::open_run_control;
 pub use option_row::{muted_row, option_row, recovery_row};
 pub use outbox_conflict_row::outbox_conflict_row;
 pub use outlined_card::outlined_card;
 pub use overflow_menu::{OverflowItem, OverflowMenu, overflow_menu};
-pub use overlay_frame::{FocusTrap, backdrop, dismissable_overlay};
+pub use overlay_frame::{DialogFocus, FocusTrap, backdrop, dismissable_overlay};
 pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
+pub(crate) use picture::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, Picture, rendered_bytes};
 pub use popover::{
     DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
     popover_host,
@@ -275,8 +282,8 @@ pub use section_header::{
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups, settings_rows};
 pub use settings_row_frame::{
-    SelectState, SettingRowMeta, cycle_row, field_row, label_actions_row, labeled_input,
-    select_row, setting_row_frame, settings_row_frame,
+    SelectState, SettingRowMeta, choice_list, cycle_row, field_row, label_actions_row,
+    labeled_input, select_row, setting_row_frame, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};
@@ -296,6 +303,7 @@ pub use thread_comment::{ThreadFace, thread_header};
 pub use timeline_row::{pickable_timeline_rows, timeline_rows};
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
+pub use uasset_compare::uasset_compare;
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, window_controls,

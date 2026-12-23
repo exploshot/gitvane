@@ -1,11 +1,14 @@
 pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_metrics;
+mod agent_run_outcomes;
+pub(crate) mod agent_run_spending;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;
 pub mod branch_review_roots;
 mod bus;
+pub mod companion;
 pub mod conditional_validators;
 mod db_models;
 mod dropped_entity_change;
@@ -33,6 +36,7 @@ pub mod pull_request_cache;
 pub mod pull_request_inbox;
 mod pull_request_inbox_poll;
 pub mod team_docs;
+pub mod team_document_generations;
 pub mod team_spaces;
 pub use pull_request_inbox_poll::PullRequestInboxPollClaim;
 pub mod pull_request_sync;
@@ -50,12 +54,7 @@ pub(crate) mod subjects;
 mod types;
 mod worker;
 
-#[cfg(feature = "test-support")]
-pub use bus::fixture::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
-    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
-};
+pub use agent_run_outcomes::AgentRunTool;
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,
@@ -105,9 +104,7 @@ pub use model_account_pool::{
     AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
     MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
-pub use open::{
-    GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX, durable_engine_path, sidecar_path,
-};
+pub use open::{durable_engine_path, sidecar_path};
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate as validate_pool_history_retention,
@@ -119,15 +116,17 @@ pub use presets::{
     PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PresetSeedOutcome, default_presets, preset_id,
 };
+pub use profile_changes::ProfileChangeFeed;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
     find_provider_account_team_refresh, team_organizations,
 };
 pub use pull_request_cache::{
-    ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
-    PullRequestCacheSnapshot, PullRequestCacheTarget, PullRequestCacheTargetCursor,
-    PullRequestCacheTargets, RegisteredPullRequestCache, list_pull_request_cache_targets,
-    next_conflict_retry_after, read_pull_request_cache, read_pull_request_cache_filtered,
+    ConflictRetrySchedule, ProviderAccountRegistration, PullRequestCacheCursor,
+    PullRequestCacheRegistration, PullRequestCacheSnapshot, PullRequestCacheTarget,
+    PullRequestCacheTargetCursor, PullRequestCacheTargets, RegisteredPullRequestCache,
+    list_pull_request_cache_targets, next_conflict_retry_after, read_pull_request_cache,
+    read_pull_request_cache_filtered,
 };
 pub use pull_request_inbox::{
     APPLY_INBOX_PAGE_OPERATION, BEGIN_INBOX_SWEEP_OPERATION, FINISH_INBOX_SWEEP_OPERATION,
@@ -142,8 +141,8 @@ pub use pull_request_sync::{
 };
 pub use recent_repositories::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
-    set_pinned_repository,
+    list_pinned_repositories, list_recent_repositories, record_recent_repository,
+    remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_TEXT_FIELD_BYTES,
@@ -161,6 +160,7 @@ pub use repositories::pull_request_reviewer::ReviewerReplacement;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
+pub use repositories::review_draft::review_draft_revision;
 pub use stack_plan_drafts::{
     StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,
     discard_stack_plan_title, load_stack_plan_draft, load_stack_plan_title, save_stack_plan_draft,
@@ -188,11 +188,11 @@ pub use store::{
     find_repository_provider_link_by_provider_repository, find_review_draft,
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,
     find_worktree, list_draft_comments, list_open_pull_request_numbers, list_provider_accounts,
-    list_provider_repositories, list_pull_request_reviewers, list_pull_requests,
-    list_pull_requests_matching_filter, list_pull_requests_matching_filter_for_accounts,
-    list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
-    list_review_drafts_for_pull_request, list_worktrees, load_saved_pr_views,
-    load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
+    list_provider_repositories, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
+    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
+    list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
+    load_saved_pr_views_owned_by_account,
 };
 pub use subjects::{
     PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
@@ -215,7 +215,8 @@ pub use types::{
 };
 pub(crate) use worker::payload_bytes_of;
 pub use worker::{
-    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, ReviewSubmissionGuard,
-    SqlStore, WORKER_QUEUE_CAPACITY, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT,
-    contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, ProfileChanges,
+    ReviewSubmissionGuard, SqlStore, WORKER_QUEUE_CAPACITY, WRITER_BATCH_BYTE_LIMIT,
+    WRITER_BATCH_JOB_LIMIT, contain_job_panic, open_app_sql_store, open_cli_bus_sql_store,
+    open_peer_sql_store,
 };

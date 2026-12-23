@@ -179,8 +179,9 @@ fn draft_comment_dto(stored: store::StoredDraftComment) -> DraftCommentDto {
 fn review_draft_dto(
     draft: store::ReviewDraftRecord,
     comments: Vec<store::StoredDraftComment>,
-) -> ReviewDraftDto {
-    ReviewDraftDto {
+) -> Result<ReviewDraftDto, Error> {
+    let revision = store::review_draft_revision(&draft, &comments)?;
+    Ok(ReviewDraftDto {
         id: draft.id.as_str().to_string(),
         pull_request_id: draft.pull_request_id.as_str().to_string(),
         local_repository_id: draft.local_repository_id.as_str().to_string(),
@@ -191,8 +192,9 @@ fn review_draft_dto(
         verdict: draft_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
+        revision,
         comments: comments.into_iter().map(draft_comment_dto).collect(),
-    }
+    })
 }
 
 fn invalid_line(reason: &str) -> Error {
@@ -231,6 +233,8 @@ pub async fn save_review_draft_impl(
     };
     let mut comments = Vec::with_capacity(draft.comments.len());
     for comment in draft.comments {
+        u32::try_from(comment.line_start).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_START))?;
+        u32::try_from(comment.line_end).map_err(|_| invalid_line(UNREPRESENTABLE_LINE_END))?;
         comments.push(store::DraftCommentRecord {
             id: store::RecordId::parse(&comment.id)?,
             review_draft_id: store::RecordId::parse(&comment.review_draft_id)?,
@@ -245,7 +249,7 @@ pub async fn save_review_draft_impl(
         });
     }
     let draft_id = record.id.clone();
-    store.save_review_draft(record, comments).await?;
+    store.save_review_draft(record, comments, draft.revision).await?;
     let persisted = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
             REVIEW_DRAFTS.name(),
@@ -253,7 +257,7 @@ pub async fn save_review_draft_impl(
         )
     })?;
     let stored_comments = store.list_draft_comments(draft_id).await?;
-    Ok(review_draft_dto(persisted, stored_comments))
+    review_draft_dto(persisted, stored_comments)
 }
 
 pub async fn load_review_draft_impl(
@@ -277,7 +281,7 @@ pub async fn load_review_draft_impl(
     match live {
         Some(draft) => {
             let comments = store.list_draft_comments(draft.id.clone()).await?;
-            Ok(Some(review_draft_dto(draft, comments)))
+            review_draft_dto(draft, comments).map(Some)
         }
         None => Ok(None),
     }

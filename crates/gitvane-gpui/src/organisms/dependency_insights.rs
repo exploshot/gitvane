@@ -189,6 +189,7 @@ pub fn dependency_inventory_panel(
             Some(copy::DEPENDENCY_DETAIL_EMPTY_DETAIL),
             DEPENDENCY_DETAIL_SELECTOR,
         )
+        .px(px(theme::SPACE_16_PX))
         .into_any_element(),
     };
     div()

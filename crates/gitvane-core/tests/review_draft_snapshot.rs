@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -64,7 +68,16 @@ impl Clock for SavingClock {
                             .enable_all()
                             .build()
                             .expect("clock runtime")
-                            .block_on(store.save_review_draft(draft, vec![comment]))
+                            .block_on(async {
+                                let id = draft.id.clone();
+                                let read = store.find_review_draft(id.clone()).await?;
+                                let comments = store.list_draft_comments(id).await?;
+                                let revision = store::review_draft_revision(
+                                    &read.expect("draft was read"),
+                                    &comments,
+                                )?;
+                                store.save_review_draft(draft, vec![comment], Some(revision)).await
+                            })
                     })
                     .join()
                     .expect("clock thread")
@@ -146,7 +159,7 @@ async fn submission_snapshot(error: Option<Error>) {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let local_repository_id = RecordId::generate().expect("local repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: local_repository_id.clone(),
         canonical_git_dir: LocalDirectoryPath::parse(
             directory.path().to_str().expect("fixture path"),
@@ -175,7 +188,7 @@ async fn submission_snapshot(error: Option<Error>) {
     .await
     .expect("provider account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account_id,
         remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -232,7 +245,7 @@ async fn submission_snapshot(error: Option<Error>) {
         anchor_head_oid: CommitOid::parse(HEAD_OID).expect("anchor head"),
         updated_at: NOW,
     };
-    sql.save_review_draft(draft.clone(), vec![comment.clone()])
+    sql.save_review_draft(draft.clone(), vec![comment.clone()], None)
         .await
         .expect("initial draft stored");
 
@@ -262,7 +275,7 @@ async fn submission_snapshot(error: Option<Error>) {
     ));
     let other_directory = tempfile::tempdir().expect("other checkout");
     let other_repository_id = RecordId::generate().expect("other repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: other_repository_id,
         canonical_git_dir: LocalDirectoryPath::parse(
             other_directory.path().to_str().expect("other checkout path"),
@@ -332,7 +345,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
     let local_repository_id = RecordId::generate().expect("local repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: local_repository_id.clone(),
         canonical_git_dir: LocalDirectoryPath::parse(
             directory.path().to_str().expect("fixture path"),
@@ -361,7 +374,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
     .await
     .expect("provider account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account_id,
         remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -423,7 +436,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         anchor_head_oid: CommitOid::parse(HEAD_OID).expect("anchor head"),
         updated_at: NOW,
     };
-    sql.save_review_draft(draft.clone(), vec![comment.clone()])
+    sql.save_review_draft(draft.clone(), vec![comment.clone()], None)
         .await
         .expect("initial draft stored");
     let before_comments = sql.list_draft_comments(draft_id.clone()).await.expect("comments");
@@ -439,6 +452,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         verdict: ReviewDraftVerdictDto::Approved,
         body: UPDATED_BODY.to_owned(),
         updated_at: NOW,
+        revision: None,
         comments: vec![DraftCommentDto {
             id: comment.id.as_str().to_owned(),
             review_draft_id: draft_id.as_str().to_owned(),

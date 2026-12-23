@@ -373,6 +373,22 @@ impl FlowService {
         Ok(())
     }
 
+    fn store_progress(
+        &self,
+        revision: u64,
+        driver: &DriverGuard,
+        execution: &FlowExecution,
+    ) -> StoreProgress {
+        StoreProgress::new(
+            Arc::clone(&self.store),
+            revision,
+            driver,
+            Arc::clone(&self.runner),
+            execution.package.repository_path.clone(),
+            self.admission.clone(),
+        )
+    }
+
     async fn unavailable_execution(&self, id: String, cause: &Error) -> Result<FlowExecution> {
         let mut execution = self.store.get_flow_execution(id).await?;
         if execution.state == FlowExecutionState::Unavailable {
@@ -496,6 +512,19 @@ impl FlowService {
         let mut execution = flow_execution::start(id, version, definition, package, now_ms()?)?;
         if repository_missing {
             flow_execution::unavailable(&mut execution, now_ms()?)?;
+        } else if let Err(refusal) = self.runner.admit_agents(&execution.definition) {
+            if let Some(revision) = expected_multiplan_revision {
+                flow_execution::unavailable_because(&mut execution, &refusal, now_ms()?)?;
+                self.store
+                    .admit_multiplan_flow_execution(
+                        execution,
+                        revision,
+                        synchronize,
+                        flows::validate,
+                    )
+                    .await?;
+            }
+            return Err(refusal);
         }
         execution = match expected_multiplan_revision {
             Some(revision) => {
@@ -518,14 +547,7 @@ impl FlowService {
             driver.acknowledge(&Ok(()));
             return Ok(execution);
         }
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            execution.revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = flow_execution::drive_with_progress(
             self.runner.as_ref(),
             &progress,
@@ -689,14 +711,7 @@ impl FlowService {
         }
         let (mut execution, review_decided) = self.claim(id, expected_revision, true).await?;
         drop(decision);
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            execution.revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = if review_decided {
             flow_execution::drive_with_progress(
                 self.runner.as_ref(),
@@ -726,14 +741,7 @@ impl FlowService {
         let mut driver = register_driver(&id, lock)?;
         let (mut execution, _) = self.claim(id, expected_revision, false).await?;
         drop(decision);
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            execution.revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let progress = self.store_progress(execution.revision, &driver, &execution);
         let driven = if execution.state == FlowExecutionState::Rejected {
             Ok(())
         } else {
@@ -858,14 +866,10 @@ impl FlowService {
             Err(error) => return Err(error),
         }
         crate::multiplan::require_resumable_flow_execution(self.store.as_ref(), &execution).await?;
-        let progress = StoreProgress::new(
-            Arc::clone(&self.store),
-            expected_revision,
-            &driver,
-            Arc::clone(&self.runner),
-            execution.package.repository_path.clone(),
-            self.admission.clone(),
-        );
+        let run_ids = execution.nodes.iter().flat_map(|node| node.run_ids());
+        let owners = run_ids.chain([&execution.id]).cloned().collect();
+        self.store.restart_spending(owners).await?;
+        let progress = self.store_progress(expected_revision, &driver, &execution);
         let driven = flow_execution::resume_with_progress(
             self.runner.as_ref(),
             &progress,
@@ -965,6 +969,14 @@ pub async fn reconcile_running(store: &store::SqlStore) -> Result<()> {
         reconcile_execution(store, execution.id).await?;
     }
     Ok(())
+}
+
+pub async fn list_live_executions(store: &store::SqlStore) -> Result<Vec<FlowExecution>> {
+    let mut executions = Vec::new();
+    for summary in crate::flow_library::list(store).await?.into_iter().filter(|s| !s.archived) {
+        executions.extend(list_flow_executions(store, summary.id).await?);
+    }
+    Ok(executions)
 }
 
 pub async fn list_flow_executions(

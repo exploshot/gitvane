@@ -19,11 +19,7 @@ fn commit(fixture: &Fixture, file: &str, content: &str, message: &str) -> git2::
 
 fn sequence(conflict: bool) -> (Fixture, [git2::Oid; 2], git2::Oid) {
     let fixture = common::repository();
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    config.set_bool("commit.gpgsign", false).unwrap();
-    config.set_str("core.editor", "true").unwrap();
+    common::configure_noninteractive(&fixture.repo);
     let target_ref = fixture.repo.head().unwrap().name().unwrap().to_owned();
     fixture.repo.reference(SOURCE_BRANCH, fixture.head, false, "fixture").unwrap();
     fixture.repo.set_head(SOURCE_BRANCH).unwrap();

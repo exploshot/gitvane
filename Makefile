@@ -114,7 +114,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle companion-ios-lib
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -200,13 +200,27 @@ build-cli:
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d "dist/cli/$$target/.bundle.XXXXXX"); \
 	$(DAGGER_RUN) "$$@" export --path="$$temporary"; \
-	$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; \
+	failed="dist/cli/$$target/.failed-bundle"; \
+	if ! $(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "$$temporary" "dist/cli/$$target"; then \
+		$(GATE_PRECOMMAND) rm -rf "$$failed"; $(GATE_PRECOMMAND) mv "$$temporary" "$$failed"; temporary=; \
+		echo "build-cli: install failed, bundle kept; rerun: python3 tools/ci/install_cli.py $$failed dist/cli/$$target" >&2; exit 1; \
+	fi; \
+	$(GATE_PRECOMMAND) rm -rf "$$failed"; \
 	echo "CLI exported to dist/cli/$$target"
 
-.PHONY: install-cli
+CLI_FIRST_START = $(if $(filter $(CLI_HOST_TARGET),$(CLI_TARGET)),--start)
+override define INSTALL_CLI
+	@$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py $(CLI_FIRST_START) "$(1)" "$$CLI_INSTALL_DIR" && \
+		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper" || \
+		{ echo "$@: failed, bundle kept; rerun: python3 tools/ci/install_cli.py $(CLI_FIRST_START) $(1) $$CLI_INSTALL_DIR" >&2; exit 1; }
+endef
+
+.PHONY: install-cli install-cli-from-app
 install-cli: build-cli
-	@$(GATE_PRECOMMAND) python3 tools/ci/install_cli.py "dist/cli/$$CLI_TARGET" "$$CLI_INSTALL_DIR" && \
-		test -L "$$CLI_INSTALL_DIR/gv" && test -L "$$CLI_INSTALL_DIR/gitvane-structural-helper"
+	$(call INSTALL_CLI,dist/cli/$$CLI_TARGET)
+
+install-cli-from-app:
+	$(call INSTALL_CLI,dist/gpui-macos/cli)
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.
@@ -237,6 +251,12 @@ test-store-sql:
 
 lint-musl:
 	$(DAGGER_RUN) musl-clippy --source=.
+
+.PHONY: lint-macos
+lint-macos:
+	@set -eu; sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'lint-macos: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	$(DAGGER_RUN) lint-macos --source=. --macos-sdk="$$sdk"
 
 .PHONY: test-history-index
 test-history-index:
@@ -316,6 +336,10 @@ license-audit:
 .PHONY: test-ci
 test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
+
+.PHONY: test-ci-tools
+test-ci-tools:
+	$(DAGGER_RUN) ci-tool-tests --source=.
 
 GUEST_IMAGE_ARCH ?=
 ifeq ($(origin GUEST_IMAGE_DEV_REGISTRY),undefined)
@@ -454,6 +478,10 @@ export DAEMON_TARGET
 .PHONY: build-daemon
 build-daemon:
 	@set -eu; \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'build-daemon: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'build-daemon: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'build-daemon: HEAD must be a full commit ID' >&2; exit 1; }; \
 	case "$${DAEMON_TARGET:-}" in $(DAEMON_TARGET_AARCH64)|$(DAEMON_TARGET_X86_64)|$(DAEMON_TARGET_MACOS)) ;; *) echo "build-daemon: unsupported DAEMON_TARGET (detected host arch: $(DAEMON_HOST_ARCH)); set DAEMON_TARGET to one of: $(DAEMON_TARGET_AARCH64), $(DAEMON_TARGET_X86_64), $(DAEMON_TARGET_MACOS)" >&2; exit 1;; esac; \
 	echo "build-daemon: using DAEMON_TARGET=$$DAEMON_TARGET"; \
 	$(GATE_PRECOMMAND) mkdir -p dist/daemon-bundles; \
@@ -470,9 +498,9 @@ build-daemon:
 	if [ "$$DAEMON_TARGET" = "$(DAEMON_TARGET_MACOS)" ]; then \
 		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-daemon: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" --build-commit="$$revision" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
 	else \
-		$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" --build-commit="$$revision" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
 	fi; \
 	test -s "$$temporary/bundle/gitvane-daemon"; \
 	test -s "$$temporary/bundle/manifest.json"; \
@@ -596,7 +624,8 @@ endef
 
 .PHONY: gpui-macos-binary gpui-linux-binary gpui-bundle
 gpui-macos-binary:
-	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,macos)
+	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; \
+	app="$$temporary/binary/GitVane.app/Contents/MacOS"; ln "$$app/gitvane-gpui" "$$temporary/binary/"; ln "$$app/gv" "$$app/gitvane-structural-helper" "$$temporary/binary/cli/"; $(call GPUI_BINARY_END,macos)
 
 gpui-linux-binary:
 	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
@@ -626,5 +655,27 @@ gpui-bundle:
 	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \
 	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"; \
 	echo "GPUI $(GPUI_BUNDLE_TARGET) bundle exported to dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)"
+
+COMPANION_IOS_PACKAGE ?= companion-client-ffi
+
+.PHONY: companion-ios-lib
+companion-ios-lib:
+	@set -eu; \
+	$(GATE_PRECOMMAND) xcodebuild -version > /dev/null || { echo 'companion-ios-lib: needs a Mac with Xcode' >&2; exit 1; }; \
+	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || revision="$$revision-dirty"; \
+	$(GATE_PRECOMMAND) mkdir -p dist; \
+	work=$$($(GATE_PRECOMMAND) mktemp -d dist/.companion-ios.XXXXXX); \
+	$(DAGGER_RUN) companion-ios-lib --source=. --package-name=$(call shell-quote,$(COMPANION_IOS_PACKAGE)) export --path="$$work/build"; \
+	$(GATE_PRECOMMAND) mkdir "$$work/bundle"; \
+	$(GATE_PRECOMMAND) xcodebuild -create-xcframework \
+		-library "$$work/build/aarch64-apple-ios/libcompanion_client.a" -headers "$$work/build/headers" \
+		-library "$$work/build/aarch64-apple-ios-sim/libcompanion_client.a" -headers "$$work/build/headers" \
+		-output "$$work/bundle/GitVaneCompanionClient.xcframework"; \
+	$(GATE_PRECOMMAND) cp "$$work/build/companion_client.swift" THIRD_PARTY_NOTICES.txt "$$work/bundle/"; \
+	echo "$$revision" > "$$work/bundle/VERSION"; \
+	if [ -e dist/companion-ios ]; then $(GATE_PRECOMMAND) mv dist/companion-ios "$$work/previous"; fi; \
+	$(GATE_PRECOMMAND) mv "$$work/bundle" dist/companion-ios; \
+	echo "iPhone library exported to dist/companion-ios, work files left in $$work"
 
 endif

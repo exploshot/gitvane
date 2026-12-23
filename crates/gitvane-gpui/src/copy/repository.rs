@@ -1,8 +1,11 @@
+use super::{DETACHED_HEAD, plural};
+
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
 pub const SIDEBAR_NEW_BRANCH: &str = "New branch";
 pub const SIDEBAR_MORE_ACTIONS: &str = "More repository actions";
+pub const SIDEBAR_REMOTE_ACTIONS: &str = "Remote actions";
 pub const SIDEBAR_REVEAL_HEAD: &str = "Scroll the graph to HEAD";
 pub const SECTION_ACTION_WORKTREES: &str = "Manage worktrees";
 pub const SECTION_ACTION_SUBMODULES: &str = "Refresh submodules";
@@ -13,6 +16,21 @@ pub fn sidebar_fetch_remote(remote: &str) -> String {
     format!("Fetch {remote}")
 }
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
+
+pub fn open_preview_summary(branch: Option<&str>, dirty_files: usize) -> String {
+    let branch = match branch {
+        Some(branch) => branch,
+        None => DETACHED_HEAD,
+    };
+    let status = if dirty_files == 0 {
+        SIDEBAR_HEAD_CLEAN.to_owned()
+    } else {
+        plural(dirty_files, "changed file", "changed files")
+    };
+    format!("{branch}{DETAIL_SEPARATOR}{status}")
+}
+
+pub const OPEN_SUMMARY_SAVE_FAILED: &str = "Could not save the repository summary";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
 pub const SECTION_COUNT_LOADING: &str = "…";
@@ -31,17 +49,11 @@ pub fn host_daemon(version: &str) -> String {
 }
 
 pub fn host_repositories(count: usize) -> String {
-    match count {
-        1 => "1 repository open".to_owned(),
-        _ => format!("{count} repositories open"),
-    }
+    super::plural(count, "repository open", "repositories open")
 }
 
 pub fn host_specs(cpu_count: u32, memory_bytes: u64, kernel: &str) -> String {
-    let cores = match cpu_count {
-        1 => "1 core".to_owned(),
-        _ => format!("{cpu_count} cores"),
-    };
+    let cores = plural(cpu_count, "core", "cores");
     let memory = memory_bytes as f64 / BYTES_PER_GIBIBYTE;
     format!("{cores}{DETAIL_SEPARATOR}{memory:.1} GiB{DETAIL_SEPARATOR}{kernel}")
 }
@@ -58,7 +70,7 @@ pub const SECTION_WORKTREES: &str = "Worktrees";
 pub const SECTION_SUBMODULES: &str = "Submodules";
 pub const SECTION_SUBTREES: &str = "Subtrees";
 pub const SECTION_PULL_REQUESTS: &str = "Pull requests";
-pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter… or contains:<commit>";
+pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter or contains:SHA";
 pub const BRANCH_CONTAINS_FAILED: &str = "Could not list the branches containing the commit";
 pub const JOB_BRANCH_CONTAINS: &str = "Finding branches containing the commit";
 pub const SIDEBAR_EMPTY: &str = "No matching entries";
@@ -74,6 +86,9 @@ pub fn back_to_parent(label: &str) -> String {
 }
 pub const REPOSITORY_LOCATE: &str = "Locate repository";
 pub const JOB_LOADING_REPOSITORY: &str = "Loading repository";
+pub const JOB_INDEXING_CODE: &str = "Indexing code for search";
+pub const CODE_INDEX_FAILED: &str = "The code index could not be updated";
+pub const CODE_INDEX_FULL: &str = "The code index reached its size limit";
 pub const JOB_LOADING_LISTINGS: &str = "Loading tags, worktrees and submodules";
 pub const LISTINGS_LOAD_FAILED: &str = "Could not load tags, worktrees and submodules";
 pub const JOB_LOADING_SUBTREES: &str = "Loading subtrees";
@@ -104,10 +119,14 @@ pub const HISTORY_ACTIONS: &str = "History actions";
 pub const COMPARE_ACTION: &str = "Compare";
 pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
 pub const COMPARE_LOAD: &str = "Load";
+pub const COMPARE_CLOSE: &str = "Close comparison form";
+pub const COMPARE_PICK_REF: &str = "References";
+pub const COMPARE_OLD_REF_TITLE: &str = "Old reference";
+pub const COMPARE_NEW_REF_TITLE: &str = "New reference";
 pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
 pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const COMPARE_PATH_PLACEHOLDER: &str = "Limit to path (optional)";
-pub const HISTORY_FIND_PLACEHOLDER: &str = "Filter commits by message, author or SHA";
+pub const HISTORY_FIND_PLACEHOLDER: &str = "Find commits by message, author or SHA";
 pub const CODE_SEARCH_PLACEHOLDER: &str = "Search added or removed code, or list a range A..B";
 pub const FIND_PREVIOUS: &str = "Previous match";
 pub const FIND_NEXT: &str = "Next match";
@@ -116,8 +135,7 @@ pub const FIND_CLOSE: &str = "Clear find";
 pub fn find_counter(position: Option<usize>, total: usize) -> String {
     match position {
         Some(at) => format!("{} of {total}", at + 1),
-        None if total == 1 => "1 result".to_owned(),
-        None => format!("{total} results"),
+        None => plural(total, "result", "results"),
     }
 }
 pub const HISTORY_EMPTY: &str = "No commits yet";
@@ -154,6 +172,14 @@ pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result 
 pub const CODE_SEARCH_TOO_LONG: &str = "Search text is too long";
 pub const CODE_SEARCH_FAILED: &str = "Code history search is unavailable";
 pub const JOB_CODE_SEARCH: &str = "Searching code history";
+pub const CODE_SEARCH_FILES_SCOPE: &str = "Current files (last commit)";
+pub const CODE_SEARCH_FILES_PLACEHOLDER: &str = "Search the code of the last commit";
+pub const CODE_SEARCH_NO_LINES: &str = "No matches in the last commit";
+pub const CODE_SEARCH_INCOMPLETE: &str =
+    "The code index is not complete yet; showing what is found so far";
+pub const CODE_SEARCH_FILES_TRUNCATED: &str = "Showing the best matches only";
+pub const CODE_SEARCH_FILES_FAILED: &str = "Code search is unavailable";
+pub const JOB_FILE_SEARCH: &str = "Searching current files";
 pub const GRAPH_COLUMN_REFS: &str = "Branch / tag";
 pub const GRAPH_COLUMN_GRAPH: &str = "Graph";
 pub const GRAPH_COLUMN_MESSAGE: &str = "Commit message";
@@ -222,10 +248,7 @@ pub const REPOSITORY_SETTINGS: &str = "Settings";
 pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 pub fn commit_count(count: u32) -> String {
-    match count {
-        1 => "1 commit".to_owned(),
-        _ => format!("{count} commits"),
-    }
+    super::plural(count, "commit", "commits")
 }
 
 #[derive(Debug, Clone, Copy)]

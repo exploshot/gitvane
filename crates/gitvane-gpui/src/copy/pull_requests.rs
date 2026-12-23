@@ -30,6 +30,7 @@ pub const PR_HIDDEN_COUNT_GROUP: &str = "pull-request-hidden-count";
 pub const PR_HIDDEN_COUNT_FAILED: &str = "Could not count pull requests hidden by the filter";
 pub const PR_NOTICE_GROUP: &str = "pull-request-notice";
 pub const PR_CI_GROUP: &str = "pull-request-ci";
+pub const PR_ISSUES_GROUP: &str = "pull-request-issues";
 pub const PR_CONVERSATION_GROUP: &str = "pull-request-conversation";
 pub const PR_LOAD_GROUP: &str = "pull-request-load";
 pub const JOB_SYNCING_PULL_REQUESTS: &str = "Syncing pull requests";
@@ -49,7 +50,7 @@ pub const PR_SHOW_ALL: &str = "Show all";
 pub const PR_FILTER_EMPTY: &str = "No pull requests match this view";
 pub const PR_NO_ACCOUNT: &str = "No provider account connected";
 pub const PR_NO_ACCOUNT_DETAIL: &str =
-    "Connect a GitHub or GitLab account to see your pull requests.";
+    "Connect a GitHub, GitLab or Forgejo account to see your pull requests.";
 pub const PR_OPEN_ACCOUNTS: &str = "Open accounts settings";
 pub const PR_REFRESH: &str = "Sync";
 pub const PR_VIEW_EMPTY: &str = "No pull requests yet";
@@ -69,8 +70,6 @@ pub const PR_NOTICE_REASON_OTHER: &str = "The provider refused or could not comp
 pub const PR_NOTICE_DETAIL_SEPARATOR: &str = ": ";
 pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown.";
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";
-const PR_TEAM_SINGULAR: &str = "team";
-const PR_TEAM_PLURAL: &str = "teams";
 pub const OFFLINE_READY: &str = "offline-ready";
 pub const OFFLINE_REVIEW_SUBMITTING: &str = "review submitting";
 pub const OFFLINE_LOAD_FAILED: &str = "Could not read offline pull request state";
@@ -84,7 +83,7 @@ pub fn offline_queued(count: usize) -> String {
 }
 
 pub fn offline_conflicts(count: usize) -> String {
-    format!("{count} {}", if count == 1 { "conflict" } else { "conflicts" })
+    super::plural(count, "conflict", "conflicts")
 }
 
 pub const AGO_NOW: &str = "just now";
@@ -178,6 +177,7 @@ pub const SAVED_MOVE_OUT_OF_RANGE: &str = "That view cannot move any further.";
 pub const SAVED_REORDER_FAILED: &str = "Could not reorder saved views";
 pub const JOB_REORDERING_VIEWS: &str = "Reordering saved views";
 pub const JOB_LOADING_SAVED: &str = "Loading saved filters and views";
+pub const JOB_LOADING_REPO_VIEWS: &str = "Loading the repository's saved views";
 pub const JOB_SAVING_FILTER: &str = "Saving filter";
 pub const JOB_SAVING_VIEW: &str = "Saving view";
 pub const JOB_DELETING_SAVED: &str = "Deleting saved entry";
@@ -195,16 +195,14 @@ pub fn saved_preview(matched: u32, truncated: bool) -> String {
 const PR_SYNC_SKIPPED_REASON: &str = "because the provider sent data GitVane cannot store.";
 
 pub fn pr_sync_skipped(count: usize) -> String {
-    if count == 1 {
-        format!("1 pull request was skipped {PR_SYNC_SKIPPED_REASON}")
-    } else {
-        format!("{count} pull requests were skipped {PR_SYNC_SKIPPED_REASON}")
-    }
+    format!(
+        "{} {PR_SYNC_SKIPPED_REASON}",
+        super::plural(count, "pull request was skipped", "pull requests were skipped")
+    )
 }
 
 fn pr_team_count(teams: usize) -> String {
-    let noun = if teams == 1 { PR_TEAM_SINGULAR } else { PR_TEAM_PLURAL };
-    format!("{teams} {noun}")
+    super::plural(teams, "team", "teams")
 }
 
 pub fn pr_notice_rate_limited_at(time: &str) -> String {
@@ -231,7 +229,7 @@ pub fn pr_number(number: impl std::fmt::Display) -> String {
 }
 
 pub fn pr_file_count(count: i64) -> String {
-    format!("{count} {} changed", if count == 1 { "file" } else { "files" })
+    super::plural(count, "file changed", "files changed")
 }
 
 pub fn pr_additions(additions: i64) -> String {
@@ -280,6 +278,9 @@ pub const PR_LOCAL_EMPTY: &str = "No local pull requests in the open repositorie
 pub const PR_LOCAL_LOAD_FAILED: &str = "Could not load local pull requests";
 pub const PR_LOCAL_REPOSITORY_CLOSED: &str =
     "The repository of this local pull request is no longer open";
+pub const PR_ISSUE_OPEN_FAILED: &str = "Could not open this issue";
+pub const PR_ISSUE_REPOSITORY_CLOSED: &str =
+    "Open the repository of this pull request to see its issues";
 pub const JOB_LOADING_LOCAL_PRS: &str = "Loading local pull requests";
 pub const PR_LOCAL_PANEL_MISSING: &str = "The pull requests view is not available";
 

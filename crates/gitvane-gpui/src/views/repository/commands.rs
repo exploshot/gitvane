@@ -16,7 +16,7 @@ use crate::jobs::{
 };
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
-use crate::organisms::{CommandHandler, RemoteHandler};
+use crate::organisms::RemoteHandler;
 use crate::runtime::RepositoryRuntime;
 
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
@@ -44,7 +44,7 @@ impl RepositoryView {
 
     fn reload_remotes(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.load_remotes(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_REMOTES, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_REMOTES, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(remotes) => {
                     view.management.set_remotes(remotes.clone());
@@ -325,10 +325,6 @@ impl RepositoryView {
         Rc::new(move |name: String, cx: &mut App| {
             entity.update(cx, |view, cx| view.choose_remote(&name, cx))
         })
-    }
-
-    pub(super) fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {
-        Self::bind(&cx.entity(), Self::command_action)
     }
 }
 

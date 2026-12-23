@@ -4,6 +4,8 @@ mod admitted_reads;
 mod agent_author;
 #[path = "../agent_bus.rs"]
 mod agent_bus;
+#[path = "../agent_deliveries.rs"]
+mod agent_deliveries;
 #[path = "../agent_environment.rs"]
 mod agent_environment;
 #[path = "../agent_history.rs"]
@@ -12,7 +14,7 @@ mod agent_history;
 mod agent_leases;
 #[path = "../agent_run_io.rs"]
 mod agent_run_io;
-#[path = "../agent_run_microvm.rs"]
+#[path = "../private/agent_run_microvm.rs"]
 mod agent_run_microvm;
 #[path = "../agent_runs.rs"]
 mod agent_runs;
@@ -20,8 +22,6 @@ mod agent_runs;
 mod agent_tooling;
 #[path = "../app_data_run_directory.rs"]
 mod app_data_run_directory;
-#[path = "../author_round_trip.rs"]
-mod author_round_trip;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]
@@ -30,6 +30,8 @@ mod branch_integration_protocol;
 mod branch_review_reanchor;
 #[path = "../build_window.rs"]
 mod build_window;
+#[path = "../../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
 #[path = "../changelog.rs"]
 mod changelog;
 #[path = "../cherry_pick.rs"]
@@ -38,6 +40,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../clone_operation.rs"]
 mod clone_operation;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../dashboard.rs"]
@@ -116,8 +120,6 @@ mod linked_worktree_refresh;
 mod live_control;
 #[path = "../local_agent_review.rs"]
 mod local_agent_review;
-#[path = "../local_agent_review_timeout.rs"]
-mod local_agent_review_timeout;
 #[path = "../local_check_definitions.rs"]
 mod local_check_definitions;
 #[path = "../local_checks.rs"]
@@ -144,6 +146,8 @@ mod missing_worktree_identity;
 mod multiplan;
 #[path = "../multiplan_actions.rs"]
 mod multiplan_actions;
+#[path = "../common/multiplan_fixture.rs"]
+mod multiplan_fixture;
 #[path = "../multiplan_flow_lifecycle.rs"]
 mod multiplan_flow_lifecycle;
 #[path = "../multiplan_imports.rs"]
@@ -178,6 +182,8 @@ mod presence_trust;
 mod preview;
 #[path = "../preview_configuration.rs"]
 mod preview_configuration;
+#[path = "../preview_preflight.rs"]
+mod preview_preflight;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
 #[path = "../pull_request_inbox_gate.rs"]
@@ -186,6 +192,8 @@ mod pull_request_inbox_gate;
 mod pull_request_snapshot_sync;
 #[path = "../pull_request_sync_coordinator.rs"]
 mod pull_request_sync_coordinator;
+#[path = "../../../store/tests/support/raw_records.rs"]
+mod raw_records;
 #[path = "../read_invalidation.rs"]
 mod read_invalidation;
 #[path = "../read_lane_isolation.rs"]
@@ -194,6 +202,8 @@ mod read_lane_isolation;
 mod reads;
 #[path = "../recent_repositories_remote.rs"]
 mod recent_repositories_remote;
+#[path = "../../../store/tests/support/record_seed.rs"]
+mod record_seed;
 #[path = "../remote_codec.rs"]
 mod remote_codec;
 #[path = "../remote_control_wrapper.rs"]
@@ -218,6 +228,8 @@ mod repository_scope;
 mod repository_watch;
 #[path = "../repository_watch_topology.rs"]
 mod repository_watch_topology;
+#[path = "../review_generations.rs"]
+mod review_generations;
 #[path = "../review_inventory.rs"]
 mod review_inventory;
 #[path = "../review_precompute.rs"]
@@ -228,12 +240,22 @@ mod settings_document;
 mod settings_watch;
 #[path = "../source_registry.rs"]
 mod source_registry;
+#[path = "../space_admin.rs"]
+mod space_admin;
+#[path = "../space_programmes.rs"]
+mod space_programmes;
+#[path = "../space_sync.rs"]
+mod space_sync;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
+#[path = "../status_cache.rs"]
+mod status_cache;
 #[path = "../support/stored_devices.rs"]
 mod stored_devices;
 #[path = "../team_document_replica_iroh.rs"]
 mod team_document_replica_iroh;
+#[path = "../team_identity.rs"]
+mod team_identity;
 #[path = "../team_thread_mirror.rs"]
 mod team_thread_mirror;
 #[path = "../transport.rs"]

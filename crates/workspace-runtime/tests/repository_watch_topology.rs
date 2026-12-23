@@ -1,18 +1,20 @@
 use std::collections::HashSet;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
-use workspace_runtime::repository_watch::{
-    RepositoryWatchEvent, RepositoryWatchService, TopologyScope, WatchProfile, topology_invalidated,
-};
+use workspace_runtime::repository_watch::RepositoryWatchEvent;
+use workspace_runtime::repository_watch::RepositoryWatchService;
+use workspace_runtime::repository_watch::TopologyScope;
+use workspace_runtime::repository_watch::WatchProfile;
+use workspace_runtime::repository_watch::topology_invalidated;
 
 const WATCH_DEADLINE: Duration = Duration::from_secs(10);
 
 fn fixture() -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
-    let output = Command::new("git").arg("-C").arg(directory.path()).arg("init").output().unwrap();
+    let output = git_fixtures::git_command(directory.path()).arg("init").output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     std::fs::create_dir_all(directory.path().join("existing/nested")).unwrap();
     std::fs::write(directory.path().join("existing/nested/file.txt"), "initial").unwrap();
@@ -56,7 +58,11 @@ fn assert_terminal(
     std::fs::create_dir_all(path.join("after/nested")).unwrap();
     std::fs::write(path.join("after/nested/changed.txt"), "must not emit old epoch").unwrap();
     std::fs::write(path.join("top-level.txt"), "old watcher also stopped").unwrap();
-    service.wait_for_subscription_completion(terminal.subscription).unwrap();
+    while service.attach_if_running(terminal.subscription, || Ok(true)).unwrap() {
+        assert!(std::time::Instant::now() < deadline, "old watcher did not exit");
+        std::thread::yield_now();
+    }
+    service.unsubscribe("session", "grant", terminal.subscription).unwrap();
     assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
@@ -134,12 +140,8 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
 fn remote_index_lock_rename_preserves_subscription_and_later_edits_arrive() {
     let directory = fixture();
     let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory.path())
-        .args(["add", "existing"])
-        .output()
-        .unwrap();
+    let output =
+        git_fixtures::git_command(directory.path()).args(["add", "existing"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let first = receiver.recv_timeout(WATCH_DEADLINE).unwrap();
     assert!(first.error.is_none(), "{:?}", first.error);
@@ -155,9 +157,7 @@ fn remote_index_lock_rename_preserves_subscription_and_later_edits_arrive() {
 }
 
 fn create_linked_worktree(path: &Path, destination: &Path) {
-    let commit = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let commit = git_fixtures::git_command(path)
         .args([
             "-c",
             "user.name=Test",
@@ -171,9 +171,7 @@ fn create_linked_worktree(path: &Path, destination: &Path) {
         .output()
         .unwrap();
     assert!(commit.status.success(), "{}", String::from_utf8_lossy(&commit.stderr));
-    let worktree = Command::new("git")
-        .arg("-C")
-        .arg(path)
+    let worktree = git_fixtures::git_command(path)
         .args(["worktree", "add", "--detach"])
         .arg(destination)
         .output()

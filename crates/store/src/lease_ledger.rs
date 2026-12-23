@@ -3,25 +3,23 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 
 use crate::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, LEASE_LEDGER, Record, RecordKey, RecordVersion, WriteSet,
+    DEFAULT_COMMIT_LIMITS, Engine, LEASE_LEDGER, Record, RecordKey, RecordVersion, ResilientEngine,
+    WriteSet,
 };
 use crate::error::store_failure;
 
 pub const LEASE_LEDGER_FILE_NAME: &str = "gitvane-lease-ledger.redb";
 pub const LEDGER_ID_BYTES: usize = 16;
 const LEDGER_SUBJECT: &str = "lease_ledger";
+const LEDGER_COMMIT_WAIT: Duration = Duration::from_secs(30);
 
 static OPEN_LEDGERS: Mutex<BTreeMap<PathBuf, Weak<LeaseLedgerStore>>> = Mutex::new(BTreeMap::new());
-
-#[cfg(feature = "test-support")]
-thread_local! {
-    pub static FAIL_NEXT_LEASE_LEDGER_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 
 pub type LedgerId = [u8; LEDGER_ID_BYTES];
 
@@ -90,7 +88,8 @@ impl LeaseLedger {
 }
 
 pub struct LeaseLedgerStore {
-    engine: Engine,
+    path: PathBuf,
+    engine: ResilientEngine,
 }
 
 impl LeaseLedgerStore {
@@ -103,25 +102,32 @@ impl LeaseLedgerStore {
         if let Some(ledger) = open.get(&path).and_then(Weak::upgrade) {
             return Ok(ledger);
         }
-        let ledger = Arc::new(Self { engine: Engine::open(&path, DEFAULT_COMMIT_LIMITS)? });
+        let engine = Arc::new(Engine::open(&path, DEFAULT_COMMIT_LIMITS)?);
+        let ledger = Arc::new(Self { path: path.clone(), engine: ResilientEngine::new(engine) });
         open.insert(path, Arc::downgrade(&ledger));
         Ok(ledger)
     }
 
+    fn open_engine(&self) -> Result<Arc<Engine>> {
+        Ok(Arc::new(Engine::open(&self.path, DEFAULT_COMMIT_LIMITS)?))
+    }
+
     pub fn read(&self) -> Result<Record<LeaseLedger>> {
-        match self.engine.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
-            Some(record) => Ok(record),
-            None => Ok(Record { version: RecordVersion::ABSENT, value: LeaseLedger::GENESIS }),
-        }
+        self.engine.run(
+            || self.open_engine(),
+            |engine| match engine.snapshot()?.get(&LEASE_LEDGER, &RecordKey::new())? {
+                Some(record) => Ok(record),
+                None => Ok(Record { version: RecordVersion::ABSENT, value: LeaseLedger::GENESIS }),
+            },
+        )
     }
 
     pub fn write(&self, expected: RecordVersion, ledger: &LeaseLedger) -> Result<RecordVersion> {
-        #[cfg(feature = "test-support")]
-        if FAIL_NEXT_LEASE_LEDGER_WRITE.replace(false) {
-            return Err(shared_errors::Error::StoreClosed);
-        }
         let mut set = WriteSet::new();
         set.put_if(&LEASE_LEDGER, &RecordKey::new(), expected, ledger)?;
-        self.engine.submit(set)?.wait()
+        self.engine.run(
+            || self.open_engine(),
+            |engine| engine.submit(set)?.wait_within(LEDGER_COMMIT_WAIT),
+        )
     }
 }

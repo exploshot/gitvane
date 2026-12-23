@@ -1021,7 +1021,7 @@ def cmd_status(args):
         and (DAEMON_BUNDLE_PATH / DAEMON_BUNDLE_BINARY_NAME).is_file()
     )
     if not bundle_complete:
-        log(f'note: {DAEMON_BUNDLE_PATH} is missing or incomplete; run `make build-daemon` first')
+        log(f'note: {DAEMON_BUNDLE_PATH} is missing or incomplete; run `make build-daemon` on a clean tree first')
     print_status(port, meta)
 
 

@@ -159,6 +159,21 @@ impl BackgroundJobs {
         .detach();
     }
 
+    pub fn start_routine_cancellable(
+        &mut self,
+        label: impl Into<SharedString>,
+        canceller: JobCanceller,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.start_routine(label, cx);
+        self.cancellers.insert(id, canceller);
+        id
+    }
+
+    pub fn holds_any(&self, labels: &[&str]) -> bool {
+        self.active.iter().any(|job| labels.contains(&job.label.as_ref()))
+    }
+
     pub fn start_cancellable(
         &mut self,
         label: impl Into<SharedString>,
@@ -206,10 +221,6 @@ impl BackgroundJobs {
         if let Some(canceller) = self.cancellers.get(&id).cloned() {
             canceller(id, cx);
         }
-    }
-
-    pub fn enqueue(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
-        self.admit(label.into(), JobStage::Queued, false, cx)
     }
 
     fn admit(
@@ -287,8 +298,8 @@ impl BackgroundJobs {
     ) -> Result<()> {
         let job = self.retire(id)?;
         let elapsed = job.elapsed(Instant::now());
-        if job.routine
-            && outcome != JobOutcome::Failed
+        if matches!(outcome, JobOutcome::Finished | JobOutcome::Cancelled)
+            && openable.is_none()
             && elapsed < theme::JOB_ROUTINE_VISIBLE_AFTER
         {
             cx.notify();
@@ -363,6 +374,7 @@ pub async fn track<T>(
 }
 
 pub struct JobTracking<T> {
+    pub routine: bool,
     pub canceller: Option<JobCanceller>,
     pub classify: fn(&T) -> JobOutcome,
     pub residual: fn(&T) -> Option<(&'static str, String)>,
@@ -370,7 +382,16 @@ pub struct JobTracking<T> {
 
 impl<T> JobTracking<T> {
     pub fn finished() -> Self {
-        Self { canceller: None, classify: |_| JobOutcome::Finished, residual: |_| None }
+        Self {
+            routine: false,
+            canceller: None,
+            classify: |_| JobOutcome::Finished,
+            residual: |_| None,
+        }
+    }
+
+    pub fn routine() -> Self {
+        Self { routine: true, ..Self::finished() }
     }
 }
 
@@ -383,14 +404,19 @@ pub fn spawn_tracked_with<V: 'static, T: 'static>(
     cx: &mut Context<V>,
     apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
 ) {
-    let JobTracking { canceller, classify, residual } = tracking;
+    let JobTracking { routine, canceller, classify, residual } = tracking;
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
         let outcome = match (label, canceller) {
             (Some(label), Some(canceller)) => {
                 track_cancellable_classified(&jobs, &messages, label, canceller, classify, work, cx)
                     .await
             }
-            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
+            (Some(label), None) if routine => {
+                track_routine(&jobs, &messages, label, work, classify, cx).await
+            }
+            (Some(label), None) => {
+                track_classified(&jobs, &messages, label, work, classify, cx).await
+            }
             (None, _) => work.await,
         };
         if let Ok(value) = &outcome
@@ -468,7 +494,7 @@ pub async fn track_read<T>(
     work: impl Future<Output = Result<T>> + ReadStart,
     cx: &mut AsyncApp,
 ) -> Result<T> {
-    let id = jobs.update(cx, |jobs, cx| jobs.enqueue(label, cx));
+    let id = jobs.update(cx, |jobs, cx| jobs.enqueue_routine(label, cx));
     let result = run_started(jobs, messages, id, work, cx).await;
     settle_result(jobs, messages, id, &result, |_| JobOutcome::Finished, cx);
     result
@@ -479,10 +505,11 @@ pub async fn track_routine<T>(
     messages: &Entity<MessageCentre>,
     label: &'static str,
     work: impl Future<Output = Result<T>>,
+    classify: impl Fn(&T) -> JobOutcome,
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
-    settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
+    settle_work(jobs, messages, id, work, classify, cx).await
 }
 
 pub async fn track_classified<T>(
@@ -530,7 +557,7 @@ pub async fn track_cancellable_classified<T>(
     settle_work(jobs, messages, id, work, classify, cx).await
 }
 
-async fn settle_work<T>(
+pub async fn settle_work<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     id: u64,
@@ -571,7 +598,10 @@ pub fn is_cancelled(error: &Error) -> bool {
 }
 
 pub fn is_user_cancelled(error: &Error) -> bool {
-    matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
+    match error {
+        Error::JobCancelled { cause, .. } => *cause == JobCancellationCause::RequestedByUser,
+        error => error.is_job_cancelled(),
+    }
 }
 
 pub fn is_endpoint_unsupported(error: &Error) -> bool {

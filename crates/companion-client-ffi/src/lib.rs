@@ -1,0 +1,868 @@
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use companion_client::RunEvent as CoreRunEvent;
+use companion_client::{CompanionClient as CoreClient, ConnectionState as CoreConnectionState};
+use companion_client::{PairedComputer as CorePairedComputer, PairedHost};
+use shared_errors::{CompanionRejection, Error as CoreError, TransportCause};
+use shared_types::companion::{
+    CompanionAction as CoreAction, CompanionActionRecord as CoreActionRecord,
+    CompanionApproval as CoreApproval, CompanionCapability as CoreCapability,
+    CompanionDeviceInfo as CoreDeviceInfo, CompanionOutcome as CoreOutcome,
+    CompanionRepository as CoreRepository, CompanionReview as CoreReview,
+    CompanionReviewComment as CoreReviewComment,
+    CompanionReviewDecision as CoreReviewDecisionInput, CompanionReviewFile as CoreReviewFile,
+    CompanionReviewSummary as CoreReviewSummary, CompanionRun as CoreRun,
+    CompanionRunStep as CoreRunStep, CompanionStatus as CoreStatus,
+    CompanionToolCall as CoreToolCall, CompanionWorktree as CoreWorktree,
+};
+use shared_types::flow::FlowExecutionState as CoreFlowExecutionState;
+use shared_types::{
+    AgentRunId, DiffFileStatus as CoreFileChange, PrQueryState as CoreReviewState,
+    PrReviewDecision as CoreReviewDecision, RunKind as CoreRunKind, RunState as CoreRunState,
+    RunStepKind as CoreRunStepKind, RunStepState as CoreRunStepState,
+};
+use zeroize::Zeroizing;
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum CompanionError {
+    #[error("the computer refused the request: {code}")]
+    Refused { code: String },
+    #[error("this phone is not paired with the computer")]
+    NotPaired,
+    #[error("no connection to the computer is open now")]
+    NotConnected,
+    #[error("the computer did not answer")]
+    Unanswered,
+    #[error("the request is too large to send")]
+    RequestTooLarge,
+    #[error("the computer's reply could not be read")]
+    MalformedReply,
+    #[error("the key is not 32 bytes long")]
+    InvalidKey,
+    #[error("the computer's address is invalid")]
+    InvalidAddress,
+    #[error("this is not the computer this phone paired with")]
+    WrongComputer,
+}
+
+fn map_error(error: CoreError) -> CompanionError {
+    match error {
+        CoreError::Companion { reason: CompanionRejection::NotPaired } => CompanionError::NotPaired,
+        CoreError::Companion { reason: CompanionRejection::NotConnected } => {
+            CompanionError::NotConnected
+        }
+        CoreError::Companion {
+            reason:
+                CompanionRejection::NoAddress
+                | CompanionRejection::LinkInvalid
+                | CompanionRejection::LinkUnsupported,
+        } => CompanionError::InvalidAddress,
+        CoreError::Companion { reason: CompanionRejection::MalformedRequest } => {
+            CompanionError::RequestTooLarge
+        }
+        CoreError::Companion { .. } => CompanionError::Refused { code: error.code().to_owned() },
+        CoreError::RemoteCall { code, .. } => CompanionError::Refused { code: code.to_owned() },
+        CoreError::Transport { cause: TransportCause::Protocol, .. } => {
+            CompanionError::MalformedReply
+        }
+        CoreError::Transport { cause: TransportCause::HostKey, .. } => {
+            CompanionError::WrongComputer
+        }
+        CoreError::Transport { .. } => CompanionError::Unanswered,
+        other => CompanionError::Refused { code: other.code().to_owned() },
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct ComputerAddress {
+    pub node: String,
+    pub relay: Option<String>,
+    pub addresses: Vec<String>,
+}
+
+fn to_paired_host(address: ComputerAddress) -> Result<PairedHost, CompanionError> {
+    let addresses = address
+        .addresses
+        .iter()
+        .map(|address| address.parse::<SocketAddr>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| CompanionError::InvalidAddress)?;
+    Ok(PairedHost { node: address.node, relay: address.relay, addresses })
+}
+
+#[derive(uniffi::Record)]
+pub struct PairedComputer {
+    pub host: String,
+    pub capabilities: Vec<CompanionCapability>,
+}
+
+impl From<CorePairedComputer> for PairedComputer {
+    fn from(paired: CorePairedComputer) -> Self {
+        Self { host: paired.host, capabilities: capability_list(&paired.capabilities) }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum ConnectionState {
+    Connecting,
+    Connected,
+    Silent,
+    Unreachable,
+    Busy,
+    HostFailed,
+    NotPaired,
+}
+
+impl From<CoreConnectionState> for ConnectionState {
+    fn from(state: CoreConnectionState) -> Self {
+        match state {
+            CoreConnectionState::Connecting => Self::Connecting,
+            CoreConnectionState::Connected => Self::Connected,
+            CoreConnectionState::Silent => Self::Silent,
+            CoreConnectionState::Unreachable => Self::Unreachable,
+            CoreConnectionState::Busy => Self::Busy,
+            CoreConnectionState::HostFailed => Self::HostFailed,
+            CoreConnectionState::NotPaired => Self::NotPaired,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CompanionCapability {
+    DecideApprovals,
+    CancelRuns,
+    SteerRuns,
+    SubmitReviews,
+    ReadToolOutput,
+    DecideToolCalls,
+}
+
+impl From<CoreCapability> for CompanionCapability {
+    fn from(capability: CoreCapability) -> Self {
+        match capability {
+            CoreCapability::DecideApprovals => Self::DecideApprovals,
+            CoreCapability::CancelRuns => Self::CancelRuns,
+            CoreCapability::SteerRuns => Self::SteerRuns,
+            CoreCapability::SubmitReviews => Self::SubmitReviews,
+            CoreCapability::ReadToolOutput => Self::ReadToolOutput,
+            CoreCapability::DecideToolCalls => Self::DecideToolCalls,
+        }
+    }
+}
+
+fn capability_list(capabilities: &BTreeSet<CoreCapability>) -> Vec<CompanionCapability> {
+    capabilities.iter().copied().map(CompanionCapability::from).collect()
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionDeviceInfo {
+    pub host: String,
+    pub capabilities: Vec<CompanionCapability>,
+    pub relay: Option<String>,
+    pub addresses: Vec<String>,
+}
+
+impl From<CoreDeviceInfo> for CompanionDeviceInfo {
+    fn from(device: CoreDeviceInfo) -> Self {
+        Self {
+            host: device.host,
+            capabilities: capability_list(&device.capabilities),
+            relay: device.relay,
+            addresses: device.addresses.iter().map(SocketAddr::to_string).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionOutcome {
+    Started,
+    Done,
+    Failed { code: String },
+}
+
+impl From<CoreOutcome> for CompanionOutcome {
+    fn from(outcome: CoreOutcome) -> Self {
+        match outcome {
+            CoreOutcome::Started => Self::Started,
+            CoreOutcome::Done => Self::Done,
+            CoreOutcome::Failed { code } => Self::Failed { code },
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionActionRecord {
+    pub sequence: u64,
+    pub capability: CompanionCapability,
+    pub approve: Option<bool>,
+    pub target: String,
+    pub at_ms: i64,
+    pub outcome: CompanionOutcome,
+}
+
+impl From<CoreActionRecord> for CompanionActionRecord {
+    fn from(record: CoreActionRecord) -> Self {
+        Self {
+            sequence: record.sequence,
+            capability: record.capability.into(),
+            approve: record.approve,
+            target: record.target,
+            at_ms: record.at_ms,
+            outcome: record.outcome.into(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRepository {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<CoreRepository> for CompanionRepository {
+    fn from(repository: CoreRepository) -> Self {
+        Self { id: repository.id, name: repository.name }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionFile {
+    pub path: String,
+    pub conflicted: bool,
+    pub staged: bool,
+    pub unstaged: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionStatus {
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+    pub changed: u64,
+    pub conflicted: u64,
+    pub staged: u64,
+    pub unstaged: u64,
+    pub files: Vec<CompanionFile>,
+}
+
+impl From<CoreStatus> for CompanionStatus {
+    fn from(status: CoreStatus) -> Self {
+        Self {
+            branch: status.branch,
+            head: status.head,
+            ahead: status.ahead,
+            behind: status.behind,
+            changed: status.changed as u64,
+            conflicted: status.conflicted as u64,
+            staged: status.staged as u64,
+            unstaged: status.unstaged as u64,
+            files: status
+                .files
+                .into_iter()
+                .map(|file| CompanionFile {
+                    path: file.path,
+                    conflicted: file.conflicted,
+                    staged: file.staged,
+                    unstaged: file.unstaged,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionWorktree {
+    pub name: String,
+    pub branch: Option<String>,
+    pub locked: bool,
+    pub current: bool,
+}
+
+impl From<CoreWorktree> for CompanionWorktree {
+    fn from(worktree: CoreWorktree) -> Self {
+        Self {
+            name: worktree.name,
+            branch: worktree.branch,
+            locked: worktree.locked,
+            current: worktree.current,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum RunKind {
+    LocalTask,
+    Author,
+    Reviewer,
+    Conflict,
+    UserLayerBuild,
+}
+
+fn to_run_kind(kind: CoreRunKind) -> Result<RunKind, CompanionError> {
+    match kind {
+        CoreRunKind::LocalTask => Ok(RunKind::LocalTask),
+        CoreRunKind::Author => Ok(RunKind::Author),
+        CoreRunKind::Reviewer => Ok(RunKind::Reviewer),
+        CoreRunKind::Conflict => Ok(RunKind::Conflict),
+        CoreRunKind::UserLayerBuild => Ok(RunKind::UserLayerBuild),
+        CoreRunKind::AccountSignIn => Err(CompanionError::MalformedReply),
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum RunState {
+    Queued,
+    WaitingForAccount,
+    Preparing,
+    Running,
+    Idle,
+    Pausing,
+    Paused,
+    Cancelling,
+    Completed,
+    Failed,
+    Cancelled,
+    RecoveryBlocked,
+}
+
+impl From<CoreRunState> for RunState {
+    fn from(state: CoreRunState) -> Self {
+        match state {
+            CoreRunState::Queued => Self::Queued,
+            CoreRunState::WaitingForAccount => Self::WaitingForAccount,
+            CoreRunState::Preparing => Self::Preparing,
+            CoreRunState::Running => Self::Running,
+            CoreRunState::Idle => Self::Idle,
+            CoreRunState::Pausing => Self::Pausing,
+            CoreRunState::Paused => Self::Paused,
+            CoreRunState::Cancelling => Self::Cancelling,
+            CoreRunState::Completed => Self::Completed,
+            CoreRunState::Failed => Self::Failed,
+            CoreRunState::Cancelled => Self::Cancelled,
+            CoreRunState::RecoveryBlocked => Self::RecoveryBlocked,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRun {
+    pub id: String,
+    pub title: Option<String>,
+    pub kind: RunKind,
+    pub state: RunState,
+    pub revision: u64,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+fn to_companion_run(run: CoreRun) -> Result<CompanionRun, CompanionError> {
+    Ok(CompanionRun {
+        id: run.id.to_hex(),
+        title: run.title,
+        kind: to_run_kind(run.kind)?,
+        state: run.state.into(),
+        revision: run.revision,
+        created_at_ms: run.created_at_ms,
+        updated_at_ms: run.updated_at_ms,
+    })
+}
+
+#[derive(uniffi::Enum)]
+pub enum RunStepKind {
+    Admission,
+    WorktreeCreate,
+    RunnerStart,
+    Execution,
+    EgressDenied,
+    GuestExit,
+    OutputArtifact,
+    Pause,
+    Stop,
+    Reconcile,
+    WorktreeCleanup,
+}
+
+impl From<CoreRunStepKind> for RunStepKind {
+    fn from(kind: CoreRunStepKind) -> Self {
+        match kind {
+            CoreRunStepKind::Admission => Self::Admission,
+            CoreRunStepKind::WorktreeCreate => Self::WorktreeCreate,
+            CoreRunStepKind::RunnerStart => Self::RunnerStart,
+            CoreRunStepKind::Execution => Self::Execution,
+            CoreRunStepKind::EgressDenied => Self::EgressDenied,
+            CoreRunStepKind::GuestExit => Self::GuestExit,
+            CoreRunStepKind::OutputArtifact => Self::OutputArtifact,
+            CoreRunStepKind::Pause => Self::Pause,
+            CoreRunStepKind::Stop => Self::Stop,
+            CoreRunStepKind::Reconcile => Self::Reconcile,
+            CoreRunStepKind::WorktreeCleanup => Self::WorktreeCleanup,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum RunStepState {
+    Started,
+    Succeeded,
+    Failed,
+}
+
+impl From<CoreRunStepState> for RunStepState {
+    fn from(state: CoreRunStepState) -> Self {
+        match state {
+            CoreRunStepState::Started => Self::Started,
+            CoreRunStepState::Succeeded => Self::Succeeded,
+            CoreRunStepState::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionRunStep {
+    pub sequence: u64,
+    pub kind: RunStepKind,
+    pub state: RunStepState,
+    pub started_at_ms: i64,
+    pub finished_at_ms: Option<i64>,
+}
+
+impl From<CoreRunStep> for CompanionRunStep {
+    fn from(step: CoreRunStep) -> Self {
+        Self {
+            sequence: step.sequence,
+            kind: step.kind.into(),
+            state: step.state.into(),
+            started_at_ms: step.started_at_ms,
+            finished_at_ms: step.finished_at_ms,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum ApprovalState {
+    WaitingReview,
+    WaitingDelivery,
+    WaitingGateRetry,
+}
+
+fn to_approval_state(state: CoreFlowExecutionState) -> Result<ApprovalState, CompanionError> {
+    match state {
+        CoreFlowExecutionState::WaitingReview => Ok(ApprovalState::WaitingReview),
+        CoreFlowExecutionState::WaitingDelivery => Ok(ApprovalState::WaitingDelivery),
+        CoreFlowExecutionState::WaitingGateRetry => Ok(ApprovalState::WaitingGateRetry),
+        _ => Err(CompanionError::MalformedReply),
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionApproval {
+    pub execution: String,
+    pub revision: u64,
+    pub state: ApprovalState,
+    pub repository: String,
+    pub flow: String,
+    pub title: String,
+    pub target_branch: String,
+    pub updated_at_ms: i64,
+}
+
+fn to_companion_approval(approval: CoreApproval) -> Result<CompanionApproval, CompanionError> {
+    Ok(CompanionApproval {
+        execution: approval.execution,
+        revision: approval.revision,
+        state: to_approval_state(approval.state)?,
+        repository: approval.repository,
+        flow: approval.flow,
+        title: approval.title,
+        target_branch: approval.target_branch,
+        updated_at_ms: approval.updated_at_ms,
+    })
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionToolCall {
+    pub call_id: String,
+    pub repository: String,
+    pub run_id: String,
+    pub run_title: Option<String>,
+    pub fence: u64,
+    pub sequence: u64,
+    pub tool: String,
+    pub argument_sha256: String,
+    pub arguments: String,
+    pub hidden_characters: u64,
+    pub asked_at_ms: i64,
+    pub deadline_ms: i64,
+}
+
+impl From<CoreToolCall> for CompanionToolCall {
+    fn from(call: CoreToolCall) -> Self {
+        Self {
+            call_id: call.call_id,
+            repository: call.repository,
+            run_id: call.run_id.to_hex(),
+            run_title: call.run_title,
+            fence: call.fence,
+            sequence: call.sequence,
+            tool: call.tool.wire_name().to_owned(),
+            argument_sha256: call.argument_sha256,
+            arguments: call.arguments,
+            hidden_characters: call.hidden_characters as u64,
+            asked_at_ms: call.asked_at_ms,
+            deadline_ms: call.deadline_ms,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum ReviewState {
+    Open,
+    Merged,
+    Closed,
+    Locked,
+}
+
+impl From<CoreReviewState> for ReviewState {
+    fn from(state: CoreReviewState) -> Self {
+        match state {
+            CoreReviewState::Open => Self::Open,
+            CoreReviewState::Merged => Self::Merged,
+            CoreReviewState::Closed => Self::Closed,
+            CoreReviewState::Locked => Self::Locked,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+}
+
+impl From<CoreReviewDecision> for ReviewDecision {
+    fn from(decision: CoreReviewDecision) -> Self {
+        match decision {
+            CoreReviewDecision::Approved => Self::Approved,
+            CoreReviewDecision::ChangesRequested => Self::ChangesRequested,
+            CoreReviewDecision::ReviewRequired => Self::ReviewRequired,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionReview {
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub state: ReviewState,
+    pub decision: Option<ReviewDecision>,
+    pub updated_at_seconds: Option<i64>,
+}
+
+impl From<CoreReview> for CompanionReview {
+    fn from(review: CoreReview) -> Self {
+        Self {
+            number: review.number,
+            title: review.title,
+            author: review.author,
+            state: review.state.into(),
+            decision: review.decision.map(ReviewDecision::from),
+            updated_at_seconds: review.updated_at,
+        }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum FileChange {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    TypeChanged,
+}
+
+impl From<CoreFileChange> for FileChange {
+    fn from(kind: CoreFileChange) -> Self {
+        match kind {
+            CoreFileChange::Added => Self::Added,
+            CoreFileChange::Modified => Self::Modified,
+            CoreFileChange::Deleted => Self::Deleted,
+            CoreFileChange::Renamed => Self::Renamed,
+            CoreFileChange::Copied => Self::Copied,
+            CoreFileChange::TypeChanged => Self::TypeChanged,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionReviewFile {
+    pub path: String,
+    pub kind: FileChange,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+}
+
+impl From<CoreReviewFile> for CompanionReviewFile {
+    fn from(file: CoreReviewFile) -> Self {
+        Self {
+            path: file.path,
+            kind: file.kind.into(),
+            additions: file.additions,
+            deletions: file.deletions,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionReviewComment {
+    pub author: String,
+    pub body: String,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub thread: Option<String>,
+    pub resolved: Option<bool>,
+    pub created_at: String,
+}
+
+impl From<CoreReviewComment> for CompanionReviewComment {
+    fn from(comment: CoreReviewComment) -> Self {
+        Self {
+            author: comment.author,
+            body: comment.body,
+            path: comment.path,
+            line: comment.line,
+            thread: comment.thread,
+            resolved: comment.resolved,
+            created_at: comment.created_at,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionReviewSummary {
+    pub review: CompanionReview,
+    pub head: String,
+    pub file_count: u64,
+    pub files: Vec<CompanionReviewFile>,
+    pub comment_count: u64,
+    pub comments: Vec<CompanionReviewComment>,
+}
+
+impl From<CoreReviewSummary> for CompanionReviewSummary {
+    fn from(summary: CoreReviewSummary) -> Self {
+        Self {
+            review: summary.review.into(),
+            head: summary.head,
+            file_count: summary.file_count as u64,
+            files: summary.files.into_iter().map(CompanionReviewFile::from).collect(),
+            comment_count: summary.comment_count as u64,
+            comments: summary.comments.into_iter().map(CompanionReviewComment::from).collect(),
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct CompanionReviewDecision {
+    pub repository: String,
+    pub number: u64,
+    pub head: String,
+    pub approve: bool,
+    pub body: String,
+}
+
+fn to_review_decision(decision: CompanionReviewDecision) -> CoreReviewDecisionInput {
+    CoreReviewDecisionInput {
+        repository: decision.repository,
+        number: decision.number,
+        head: decision.head,
+        approve: decision.approve,
+        body: decision.body,
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum CompanionAction {
+    Decide { execution: String, revision: u64, approve: bool },
+    CancelRun { run_id: String, revision: u64 },
+    TriggerAgentStep { run_id: String, revision: u64, text: String },
+    SubmitReviewDecision(CompanionReviewDecision),
+    DecideToolCall { call_id: String, argument_sha256: String, approve: bool },
+}
+
+fn to_run_id(run_id: String) -> Result<AgentRunId, CompanionError> {
+    AgentRunId::try_from(run_id).map_err(|_| CompanionError::Refused {
+        code: CoreError::Companion { reason: CompanionRejection::MalformedRequest }
+            .code()
+            .to_owned(),
+    })
+}
+
+fn to_core_action(action: CompanionAction) -> Result<CoreAction, CompanionError> {
+    Ok(match action {
+        CompanionAction::Decide { execution, revision, approve } => {
+            CoreAction::Decide { execution, revision, approve }
+        }
+        CompanionAction::CancelRun { run_id, revision } => {
+            CoreAction::CancelRun { run_id: to_run_id(run_id)?, revision }
+        }
+        CompanionAction::TriggerAgentStep { run_id, revision, text } => {
+            CoreAction::TriggerAgentStep { run_id: to_run_id(run_id)?, revision, text }
+        }
+        CompanionAction::SubmitReviewDecision(decision) => {
+            CoreAction::SubmitReviewDecision(to_review_decision(decision))
+        }
+        CompanionAction::DecideToolCall { call_id, argument_sha256, approve } => {
+            CoreAction::DecideToolCall { call_id, argument_sha256, approve }
+        }
+    })
+}
+
+#[derive(uniffi::Enum)]
+pub enum RunEvent {
+    Run(CompanionRun),
+    Step(CompanionRunStep),
+    LiveOutput { text: String },
+    Output { text: String },
+}
+
+fn to_run_event(event: CoreRunEvent) -> Result<RunEvent, CompanionError> {
+    Ok(match event {
+        CoreRunEvent::Run(run) => RunEvent::Run(to_companion_run(run)?),
+        CoreRunEvent::Step(step) => RunEvent::Step(step.into()),
+        CoreRunEvent::LiveOutput(text) => RunEvent::LiveOutput { text },
+        CoreRunEvent::Output(text) => RunEvent::Output { text },
+    })
+}
+
+#[derive(uniffi::Object)]
+pub struct CompanionClient {
+    core: CoreClient,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl CompanionClient {
+    #[uniffi::constructor]
+    pub fn new(phone_key: Vec<u8>, address: ComputerAddress) -> Result<Arc<Self>, CompanionError> {
+        let phone_key = Zeroizing::new(phone_key);
+        let key: &[u8; 32] =
+            phone_key.as_slice().try_into().map_err(|_| CompanionError::InvalidKey)?;
+        let host = to_paired_host(address)?;
+        let core = CoreClient::new(key, host).map_err(map_error)?;
+        Ok(Arc::new(Self { core }))
+    }
+
+    pub async fn pair(&self, secret: String, phone_name: String) -> Result<(), CompanionError> {
+        self.core.pair(secret, phone_name).await.map_err(map_error)
+    }
+
+    pub async fn pairing_answer(&self) -> Result<PairedComputer, CompanionError> {
+        self.core.pairing_answer().await.map(PairedComputer::from).map_err(map_error)
+    }
+
+    pub fn start(&self) {
+        self.core.start();
+    }
+
+    pub async fn next_state(&self) -> Option<ConnectionState> {
+        self.core.next_state().await.map(ConnectionState::from)
+    }
+
+    pub fn suspend(&self) {
+        self.core.suspend();
+    }
+
+    pub fn resume(&self) {
+        self.core.resume();
+    }
+
+    pub fn close(&self) {
+        self.core.close();
+    }
+
+    pub async fn next_address(&self) -> Option<CompanionDeviceInfo> {
+        self.core.next_address().await.map(CompanionDeviceInfo::from)
+    }
+
+    pub async fn repositories(&self) -> Result<Vec<CompanionRepository>, CompanionError> {
+        let repositories = self.core.repositories().await.map_err(map_error)?;
+        Ok(repositories.into_iter().map(CompanionRepository::from).collect())
+    }
+
+    pub async fn status(&self, repository: String) -> Result<CompanionStatus, CompanionError> {
+        self.core.status(repository).await.map(CompanionStatus::from).map_err(map_error)
+    }
+
+    pub async fn worktrees(
+        &self,
+        repository: String,
+    ) -> Result<Vec<CompanionWorktree>, CompanionError> {
+        let worktrees = self.core.worktrees(repository).await.map_err(map_error)?;
+        Ok(worktrees.into_iter().map(CompanionWorktree::from).collect())
+    }
+
+    pub async fn runs(&self, repository: String) -> Result<Vec<CompanionRun>, CompanionError> {
+        let runs = self.core.runs(repository).await.map_err(map_error)?;
+        runs.into_iter().map(to_companion_run).collect()
+    }
+
+    pub async fn approvals(&self) -> Result<Vec<CompanionApproval>, CompanionError> {
+        let approvals = self.core.approvals().await.map_err(map_error)?;
+        approvals.into_iter().map(to_companion_approval).collect()
+    }
+
+    pub async fn pending_tool_calls(&self) -> Result<Vec<CompanionToolCall>, CompanionError> {
+        let calls = self.core.pending_tool_calls().await.map_err(map_error)?;
+        Ok(calls.into_iter().map(CompanionToolCall::from).collect())
+    }
+
+    pub async fn reviews(
+        &self,
+        repository: String,
+    ) -> Result<Vec<CompanionReview>, CompanionError> {
+        let reviews = self.core.reviews(repository).await.map_err(map_error)?;
+        Ok(reviews.into_iter().map(CompanionReview::from).collect())
+    }
+
+    pub async fn review_summary(
+        &self,
+        repository: String,
+        number: u64,
+    ) -> Result<CompanionReviewSummary, CompanionError> {
+        self.core
+            .review_summary(repository, number)
+            .await
+            .map(CompanionReviewSummary::from)
+            .map_err(map_error)
+    }
+
+    pub async fn actions(&self) -> Result<Vec<CompanionActionRecord>, CompanionError> {
+        let actions = self.core.actions().await.map_err(map_error)?;
+        Ok(actions.into_iter().map(CompanionActionRecord::from).collect())
+    }
+
+    pub async fn act(&self, sequence: u64, action: CompanionAction) -> Result<(), CompanionError> {
+        let action = to_core_action(action)?;
+        self.core.act(sequence, action).await.map_err(map_error)
+    }
+
+    pub async fn watch_run(&self, run_id: String) -> Result<u64, CompanionError> {
+        let run_id = to_run_id(run_id)?;
+        self.core.watch_run(run_id).await.map_err(map_error)
+    }
+
+    pub async fn next_run_event(&self, watch: u64) -> Result<Option<RunEvent>, CompanionError> {
+        let event = self.core.next_run_event(watch).await.map_err(map_error)?;
+        event.map(to_run_event).transpose()
+    }
+
+    pub fn end_watch(&self, watch: u64) {
+        self.core.end_watch(watch);
+    }
+}

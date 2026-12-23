@@ -18,13 +18,9 @@ fn commit_on(
     message: &str,
     parent: Option<git2::Oid>,
 ) -> git2::Oid {
-    let signature = git2::Signature::now("fixture", "fixture@example.invalid").unwrap();
-    let tree =
-        repository.find_tree(repository.treebuilder(None).unwrap().write().unwrap()).unwrap();
-    let parents: Vec<git2::Commit> =
-        parent.map(|oid| repository.find_commit(oid).unwrap()).into_iter().collect();
-    let parents: Vec<&git2::Commit> = parents.iter().collect();
-    repository.commit(Some(reference), &signature, &signature, message, &tree, &parents).unwrap()
+    let signature = test_support::signature("fixture", "fixture@example.invalid");
+    let parents: Vec<_> = parent.into_iter().collect();
+    test_support::commit_blob_tree(repository, Some(reference), &parents, &[], message, &signature)
 }
 
 struct Fixture {
@@ -41,8 +37,7 @@ fn fixture() -> Fixture {
     let ahead = commit_on(&bare, &format!("refs/heads/{AHEAD}"), "ahead", Some(behind_old));
     commit_on(&bare, &format!("refs/heads/{DIVERGED}"), "diverged-remote", Some(ahead));
 
-    let work_directory = tempfile::tempdir().unwrap();
-    let work = git2::Repository::init(work_directory.path()).unwrap();
+    let (work_directory, work) = test_support::repository();
     let mut remote = work.remote(REMOTE, remote_directory.path().to_str().unwrap()).unwrap();
     remote.fetch(&["+refs/heads/*:refs/remotes/origin/*"], None, None).unwrap();
     for (branch, oid) in [(TRUNK, trunk), (BEHIND, trunk), (AHEAD, ahead)] {

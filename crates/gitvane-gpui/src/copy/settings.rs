@@ -108,6 +108,10 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
         SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::FeedbackIdentified => setting("Identify feedback", "Attach your email to feedback reports instead of sending them anonymously.", "Feedback", "anonymous identity report"),
+        SettingId::ShowPointer => setting("Show my pointer to other members", "On shared programmes, members of the space see your pointer, selection and typing, and you see theirs. Devices connect directly when they can, so members can see each other's IP address.", "Shared programmes", "presence cursor live team multiplayer"),
+        SettingId::TeamRelay => setting("Relay", "Connects devices that cannot reach each other directly: your GitVane account's relay (none without an account), your own, or none. The relay cannot read the content, but it sees your IP address, which devices talk, when and how much. Signing out in the app applies at once; signing out with gv while the app runs, signing in or changing this applies after a restart.", "Shared programmes", "relay network phone companion roaming self-hosted"),
+        SettingId::TeamRelayUrl => setting("Own relay address", "Used when Relay is set to Own address: https, without user name or password. Empty means no relay. A change applies after a restart.", "Shared programmes", "relay server url self-hosted"),
+        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shares weekly figures about this device's agent runs with the spaces its repositories are linked to. Per agent and repository: how many runs there were, how many finished, succeeded, reached a pull request, were merged and were edited afterwards, and how long they took. It starts with the last four finished weeks and corrects them when a figure changes. Every member of the space can see this device's totals; the relay cannot. Titles, paths, user names and prompts are never written. Turning this off or unlinking a repository removes its totals, but members can still read earlier ones in the document's history.", "Shared spaces", "agents statistics insights team privacy"),
         SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
         SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
         SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),
@@ -139,6 +143,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ConflictCli => setting("Conflict CLI", "Agent CLI for conflict runs.", "Agent CLIs", ""),
         SettingId::CodexModel => setting("Codex model", "Model used by the Codex CLI.", "Models", ""),
         SettingId::ClaudeCodeModel => setting("Claude Code model", "Model used by the Claude Code CLI.", "Models", ""),
+        SettingId::AntigravityModel => setting("Antigravity model", "Model used by the Antigravity CLI.", "Models", "google gemini"),
         SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Agent runs executing at once.", "Limits", "parallel workers"),
         SettingId::IsolationBackend => setting("Isolation backend", "Sandbox that isolates agent runs.", "Isolation", ""),
         SettingId::NetworkPolicy => setting("Network policy", "Network access of agent runs.", "Isolation", ""),
@@ -151,7 +156,6 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Prefix of new worktree branches.", "Creation", ""),
         SettingId::PruneStaleOnOpen => setting("Prune on open", "Prune stale worktrees on open.", "Maintenance", ""),
         SettingId::StructuralMerge => setting("Structural merge", "Resolve merges structurally.", "Merging", ""),
-        SettingId::OsSandboxAgents => setting("OS sandbox", "Run agents in an OS sandbox.", "Isolation", ""),
         SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Sync pull requests in the background.", "Synchronisation", ""),
         SettingId::FetchPrune => setting("Prune on fetch", "Prune deleted remote branches.", "Fetch", "delete remote branches"),
         SettingId::FetchTags => setting("Fetch tags", "Fetch tags with every fetch.", "Fetch", ""),
@@ -192,7 +196,11 @@ pub const fn choice_label(choice: SettingChoice) -> &'static str {
         SettingChoice::Codex => "Codex",
         SettingChoice::ClaudeCode => "Claude Code",
         SettingChoice::MicroVm => "Micro VM",
+        SettingChoice::Ask => "Ask me",
+        SettingChoice::On => "On",
         SettingChoice::Off => "Off",
+        SettingChoice::Account => "Account relay",
+        SettingChoice::Own => "Own address",
         SettingChoice::Allowlist => "Allowlist",
         SettingChoice::Offline => "Offline",
         SettingChoice::Online => "Online",
@@ -275,21 +283,26 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
         (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
         (ManagedPage::ModelProviders, _) => Some("Providers and accounts"),
         (ManagedPage::GuestImage, _) => Some("Image status"),
+        (ManagedPage::Companion, _) => Some("Paired phones"),
         (ManagedPage::About, _) => Some("This installation"),
-        (ManagedPage::GitAccounts, _) | (ManagedPage::UserLayers, _) => None,
+        (ManagedPage::GitAccounts | ManagedPage::TeamSpace | ManagedPage::UserLayers, _) => None,
     }
 }
 
 pub fn page_description(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => {
-            "Connect or disconnect GitHub and GitLab accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
+            "Connect or disconnect GitHub, GitLab and Forgejo accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
         }
+        ManagedPage::TeamSpace => super::SPACE_PAGE_DESCRIPTION,
         ManagedPage::ModelProviders => "Manage model providers and their connections.",
         ManagedPage::GuestImage => super::GUEST_IMAGE_EXPLANATION,
         ManagedPage::UserLayers => super::GUEST_LAYER_EXPLANATION,
         ManagedPage::EngineRemotes => {
             "Inspect remotes, fetch and push, and review deployment approvals."
+        }
+        ManagedPage::Companion => {
+            "Pair a phone to follow repositories, agent runs and approvals. A paired phone can only read until you allow more here."
         }
         ManagedPage::About => {
             "Inspect the local cache database and the application identity reported by this installation."
@@ -346,8 +359,6 @@ pub const EFFECT_SIGNING: &str = "Commit signing";
 pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
 pub const EFFECT_KEYBOARD: &str = "Shortcuts are listed on the Keyboard page.";
 pub const EFFECT_BACKEND: &str = "Isolation in use";
-pub const EFFECT_NETWORK: &str = "Network";
-pub const EFFECT_NETWORK_OFF: &str = "Off";
 pub const EFFECT_ENGINE_SCOPE: &str =
     "Fetch and push apply to this repository and its current branch.";
 pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
@@ -496,10 +507,7 @@ pub const APPEARANCE_PREVIEW_TEXT: &str =
 pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
 
 pub fn overridden_settings(count: usize) -> String {
-    match count {
-        1 => "1 overridden setting".to_owned(),
-        _ => format!("{count} overridden settings"),
-    }
+    super::plural(count, "overridden setting", "overridden settings")
 }
 
 pub fn breadcrumb(root: &str, group: &str, page: &str) -> String {

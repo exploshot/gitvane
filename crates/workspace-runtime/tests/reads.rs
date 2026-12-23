@@ -27,10 +27,12 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
     let database = Arc::new(store::open_in_memory().unwrap());
     let cache = Arc::new(GraphCacheService::new(database).unwrap());
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: Some(cache.clone()),
         graph_pages: None,
         history_index: None,
         review_store: None,
+        code_index: None,
     };
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let initial = execute_read(
@@ -88,12 +90,14 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let database = Arc::new(store::open_or_create(&root.path().join("cache.redb")).unwrap());
     let cache = Arc::new(GraphCacheService::new(database).unwrap());
     let services = ReadServices {
+        remote_credentials: None,
         graph_cache: Some(cache.clone()),
         graph_pages: Some(Arc::new(Mutex::new(
             git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
         ))),
         history_index: None,
         review_store: None,
+        code_index: None,
     };
     let target = DiffTarget::WorkdirToIndex;
     let file = execute_read(
@@ -254,11 +258,16 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::BundleVerify(_)
             | ReadResult::ListTree(_)
             | ReadResult::GrepTree(_)
+            | ReadResult::CodeSearch(_)
+            | ReadResult::CodeIndexBuild(_)
             | ReadResult::FileBlame(_)
             | ReadResult::Changelog(_)
             | ReadResult::ImageBlob(_)
+            | ReadResult::UassetSummary(_)
             | ReadResult::ReviewFileDiff(_)
             | ReadResult::ReviewFiles(_)
+            | ReadResult::UnmergedBranches(_)
+            | ReadResult::SubmoduleRefs(_)
             | ReadResult::HistorySearch(_)
             | ReadResult::LocalReviewSnapshot(_)
             | ReadResult::LocalReviewDiff(_)

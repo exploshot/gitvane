@@ -1,11 +1,13 @@
+use crate::multiplan_fixture::{local_pr, snapshot};
+use crate::record_seed::SeedStore;
+
 use shared_errors::{Error, FlowRejection, MultiplanRejection, Result};
 use shared_types::flow::{
     FlowExecution, FlowExecutionState, FlowNode, FlowPackage, MultiplanFlowApproval,
 };
 use shared_types::multiplan::{
-    Multiplan, MultiplanBuildState, MultiplanCiStatus, MultiplanDependency,
-    MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
+    Multiplan, MultiplanBuildState, MultiplanDependency, MultiplanDependencyKind,
+    MultiplanPrStatus, MultiplanSnapshot,
 };
 use std::collections::VecDeque;
 use std::future::Future;
@@ -35,7 +37,7 @@ impl Fixture {
         let git = git2::Repository::init(&path).expect("repository");
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         store
-            .upsert_repository(store::RepositoryRecord {
+            .seed_repository(store::RepositoryRecord {
                 id: store::RecordId::parse(REPOSITORY).expect("repository ID"),
                 canonical_git_dir: store::LocalDirectoryPath::parse(
                     git.path().canonicalize().expect("Git directory").to_str().expect("path"),
@@ -47,8 +49,8 @@ impl Fixture {
             })
             .await
             .expect("repository record");
-        let mut snapshot = MultiplanSnapshot {
-            multiplan: Multiplan {
+        let mut snapshot = snapshot(
+            Multiplan {
                 id: MULTIPLAN.to_owned(),
                 title: "Lifecycle".to_owned(),
                 revision: 1,
@@ -59,51 +61,20 @@ impl Fixture {
                 created_at_ms: 1,
                 updated_at_ms: 1,
             },
-            groups: vec![MultiplanGroup {
-                id: "group".to_owned(),
-                multiplan_id: MULTIPLAN.to_owned(),
-                label: "Group".to_owned(),
-                order: 0,
-            }],
-            prs: [FIRST, SECOND]
+            "group",
+            [FIRST, SECOND]
                 .into_iter()
-                .map(|id| MultiplanPr {
-                    id: id.to_owned(),
-                    multiplan_id: MULTIPLAN.to_owned(),
-                    key: id.to_owned(),
-                    source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{id}") },
-                    repository_id: REPOSITORY.to_owned(),
-                    repository: MultiplanRepository::unresolved(REPOSITORY),
-                    repository_state: MultiplanRepositoryState::Available,
-                    group_id: "group".to_owned(),
-                    title: id.to_owned(),
-                    stack_id: None,
-                    stack_position: None,
-                    status: MultiplanPrStatus::NotStarted,
-                    ci: MultiplanCiStatus::Unknown,
-                    live_state: None,
-                    content_hash: INITIAL_HASH.to_owned(),
-                    steps: Vec::new(),
-                    verify_checks: Vec::new(),
-                    size: MultiplanSize::S,
-                    estimated_minutes: None,
-                    updated_at_ms: 1,
-                })
+                .map(|id| local_pr(MULTIPLAN, id, REPOSITORY, INITIAL_HASH))
                 .collect(),
-            dependencies: vec![MultiplanDependency {
-                id: format!("{FIRST}-{SECOND}-production"),
-                multiplan_id: MULTIPLAN.to_owned(),
-                from_pr_id: FIRST.to_owned(),
-                to_pr_id: SECOND.to_owned(),
-                kind: MultiplanDependencyKind::Production,
-                evidence: None,
-            }],
-            questions: Vec::new(),
-            decisions: Vec::new(),
-            approvals: Vec::new(),
-            read_marks: Vec::new(),
-            build_window: None,
-        };
+        );
+        snapshot.dependencies = vec![MultiplanDependency {
+            id: format!("{FIRST}-{SECOND}-production"),
+            multiplan_id: MULTIPLAN.to_owned(),
+            from_pr_id: FIRST.to_owned(),
+            to_pr_id: SECOND.to_owned(),
+            kind: MultiplanDependencyKind::Production,
+            evidence: None,
+        }];
         store::refresh_multiplan_content_hashes(&mut snapshot).expect("multiplan hashes");
         let hash =
             snapshot.prs.iter().find(|pr| pr.id == FIRST).expect("first PR").content_hash.clone();
@@ -332,7 +303,12 @@ async fn interrupted_execution_cannot_resume_beside_a_replacement() {
     .expect("execution");
     let initial = fixture
         .store
-        .create_multiplan_flow_execution(initial, fixture.snapshot().multiplan.revision)
+        .admit_multiplan_flow_execution(
+            initial,
+            fixture.snapshot().multiplan.revision,
+            false,
+            |_| Ok(()),
+        )
         .await
         .expect("claim");
     let service = FlowService::new(
@@ -374,8 +350,18 @@ async fn insertion_failure_rolls_back_the_multiplan_claim() {
     .expect("execution");
     let mut unrelated = execution.clone();
     unrelated.package.multiplan_approval = None;
-    fixture.store.create_flow_execution(unrelated).await.expect("existing execution");
-    assert!(fixture.store.create_multiplan_flow_execution(execution, revision).await.is_err());
+    fixture
+        .store
+        .admit_flow_execution(unrelated, false, |_| Ok(()))
+        .await
+        .expect("existing execution");
+    assert!(
+        fixture
+            .store
+            .admit_multiplan_flow_execution(execution, revision, false, |_| Ok(()))
+            .await
+            .is_err()
+    );
     assert_eq!(fixture.status(), MultiplanPrStatus::NotStarted);
     assert_eq!(fixture.snapshot().multiplan.revision, revision);
     let all = fixture
@@ -454,7 +440,8 @@ async fn reapprove_changed(fixture: &mut Fixture) {
     fixture.gate.approved_content_hash = hash;
 }
 
-async fn stale_idle_checkpoint_can_rebuild(waiting_delivery: bool) {
+#[tokio::test]
+async fn reapproved_waiting_delivery_retires_stale_execution() {
     let mut fixture = Fixture::new().await;
     let service = FlowService::new(
         Arc::clone(&fixture.store),
@@ -464,19 +451,8 @@ async fn stale_idle_checkpoint_can_rebuild(waiting_delivery: bool) {
         .start(flows::BUILTIN_FLOW_ID.to_owned(), 1, fixture.package().await)
         .await
         .expect("start");
-    let old = if waiting_delivery {
-        service.approve(first.id, first.revision).await.expect("delivery")
-    } else {
-        first
-    };
-    assert_eq!(
-        old.state,
-        if waiting_delivery {
-            FlowExecutionState::WaitingDelivery
-        } else {
-            FlowExecutionState::WaitingReview
-        }
-    );
+    let old = service.approve(first.id, first.revision).await.expect("delivery");
+    assert_eq!(old.state, FlowExecutionState::WaitingDelivery);
     reapprove_changed(&mut fixture).await;
     let next = FlowService::new(
         Arc::clone(&fixture.store),
@@ -498,11 +474,6 @@ async fn stale_idle_checkpoint_can_rebuild(waiting_delivery: bool) {
             .len(),
         2
     );
-}
-
-#[tokio::test]
-async fn reapproved_waiting_review_retires_stale_execution() {
-    stale_idle_checkpoint_can_rebuild(false).await;
 }
 
 #[tokio::test]

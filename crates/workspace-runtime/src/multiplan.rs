@@ -14,11 +14,11 @@ use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanApproval, MultiplanApprovalReceipt,
     MultiplanApprovalState, MultiplanApprovedDecision, MultiplanBlockingCycle, MultiplanBoardGroup,
     MultiplanBucket, MultiplanBuildState, MultiplanCiStatus, MultiplanCriticalPath,
-    MultiplanDependency, MultiplanDependencyKind, MultiplanGraphSnapshot, MultiplanPr,
-    MultiplanPrApprovalState, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion,
+    MultiplanDependency, MultiplanDependencyKind, MultiplanFailure, MultiplanGraphSnapshot,
+    MultiplanPr, MultiplanPrApprovalState, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion,
     MultiplanQuestionState, MultiplanQueuedBuild, MultiplanRankReason, MultiplanRankedPr,
-    MultiplanRepositoryState, MultiplanSnapshot, MultiplanUnavailableReason,
-    MultiplanUnavailableRepository, MultiplanVerifyOutcome,
+    MultiplanRepositoryState, MultiplanSnapshot, MultiplanStanding, MultiplanStandingState,
+    MultiplanUnavailableReason, MultiplanUnavailableRepository, MultiplanVerifyOutcome,
 };
 use shared_types::{PrReviewDecision, PullRequestMergeability};
 
@@ -27,6 +27,7 @@ use crate::flow_service::FlowService;
 use crate::flows;
 use crate::multiplan_questions::closed_pr_proceeds;
 use crate::repository_scope::RepositoryScope;
+use crate::space_programmes::SharedProgramme;
 use crate::unix_millis;
 
 const LOCAL_APPROVER: &str = "local";
@@ -315,15 +316,7 @@ pub fn approve_snapshot(
     {
         return Err(rejected(MultiplanRejection::Stale));
     }
-    if pr.status == MultiplanPrStatus::Merged {
-        return Err(rejected(MultiplanRejection::AlreadyMerged));
-    }
-    if pr.status == MultiplanPrStatus::Closed {
-        return Err(rejected(MultiplanRejection::InvalidState));
-    }
-    if pr.repository_state != MultiplanRepositoryState::Available {
-        return Err(rejected(MultiplanRejection::RepositoryUnavailable));
-    }
+    require_open_and_available(pr)?;
     let pr_id = pr.id.clone();
     let invalidate_build = pr.status == MultiplanPrStatus::ReadyMerge
         && approval_state(snapshot, &pr_id)? != MultiplanApprovalState::Approved;
@@ -621,6 +614,14 @@ pub fn approval_gate<'a>(
     gate: &MultiplanFlowApproval,
 ) -> Result<&'a MultiplanPr> {
     let pr = approved_pr(snapshot, gate)?;
+    require_open_and_available(pr)?;
+    if build_state(snapshot, &pr.id)? != MultiplanBuildState::Ready {
+        return Err(rejected(MultiplanRejection::BuildBlocked));
+    }
+    Ok(pr)
+}
+
+fn require_open_and_available(pr: &MultiplanPr) -> Result<()> {
     if pr.status == MultiplanPrStatus::Merged {
         return Err(rejected(MultiplanRejection::AlreadyMerged));
     }
@@ -630,10 +631,7 @@ pub fn approval_gate<'a>(
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Err(rejected(MultiplanRejection::RepositoryUnavailable));
     }
-    if build_state(snapshot, &pr.id)? != MultiplanBuildState::Ready {
-        return Err(rejected(MultiplanRejection::BuildBlocked));
-    }
-    Ok(pr)
+    Ok(())
 }
 
 fn approved_pr<'a>(
@@ -1223,25 +1221,31 @@ impl<'a> Graph<'a> {
     }
 
     fn descendants(&self, start: usize) -> Vec<usize> {
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![start];
-        while let Some(node) = pending.pop() {
-            for edge_index in &self.outgoing[node] {
-                let next = self.to(*edge_index);
-                if next != start && seen.insert(next) {
-                    pending.push(next);
-                }
-            }
-        }
-        seen.into_iter()
-            .filter(|index| {
-                !matches!(
+        reached(start, |node| {
+            self.outgoing[node].iter().map(move |edge_index| self.to(*edge_index))
+        })
+        .into_iter()
+        .filter(|index| {
+            *index != start
+                && !matches!(
                     self.prs[*index].status,
                     MultiplanPrStatus::Merged | MultiplanPrStatus::Closed
                 )
-            })
-            .collect()
+        })
+        .collect()
     }
+}
+
+pub fn reached<T: Copy + Ord, N: IntoIterator<Item = T>>(
+    start: T,
+    next: impl Fn(T) -> N,
+) -> BTreeSet<T> {
+    let mut seen = BTreeSet::from([start]);
+    let mut pending = vec![start];
+    while let Some(node) = pending.pop() {
+        pending.extend(next(node).into_iter().filter(|other| seen.insert(*other)));
+    }
+    seen
 }
 
 fn active_question(question: &MultiplanQuestion, pr: &MultiplanPr) -> bool {
@@ -1330,14 +1334,90 @@ fn blocked_by_pr(
     Ok(false)
 }
 
-fn failed(pr: &MultiplanPr) -> bool {
-    pr.status == MultiplanPrStatus::NeedsFix
-        || pr.ci == MultiplanCiStatus::Red
-        || pr.live_state.is_some_and(|live| {
-            live.review_decision == Some(PrReviewDecision::ChangesRequested)
-                || live.mergeable == Some(PullRequestMergeability::Conflicting)
+fn failure(pr: &MultiplanPr) -> Option<MultiplanFailure> {
+    let review = pr.live_state.and_then(|live| live.review_decision);
+    let mergeable = pr.live_state.and_then(|live| live.mergeable);
+    let checks = &pr.verify_checks;
+    if pr.ci == MultiplanCiStatus::Red {
+        Some(MultiplanFailure::CiRed)
+    } else if mergeable == Some(PullRequestMergeability::Conflicting) {
+        Some(MultiplanFailure::Conflicting)
+    } else if review == Some(PrReviewDecision::ChangesRequested) {
+        Some(MultiplanFailure::ChangesRequested)
+    } else if checks.iter().any(|check| check.outcome == MultiplanVerifyOutcome::Failed) {
+        Some(MultiplanFailure::ChecksFailed)
+    } else {
+        (pr.status == MultiplanPrStatus::NeedsFix).then_some(MultiplanFailure::NeedsFix)
+    }
+}
+
+fn standing_state(
+    pr: &MultiplanPr,
+    bucket: Option<MultiplanBucket>,
+    failing: bool,
+    blocked: bool,
+    unavailable: bool,
+) -> MultiplanStandingState {
+    match (pr.status, bucket) {
+        (MultiplanPrStatus::Merged, _) => MultiplanStandingState::Merged,
+        (MultiplanPrStatus::Closed, _) => MultiplanStandingState::Closed,
+        (MultiplanPrStatus::InProgress, _) => MultiplanStandingState::Running,
+        (_, Some(MultiplanBucket::NeedsAnswer)) => MultiplanStandingState::NeedsAnswer,
+        _ if failing => MultiplanStandingState::Failing,
+        _ if blocked => MultiplanStandingState::Blocked,
+        _ if unavailable => MultiplanStandingState::Unavailable,
+        (_, Some(MultiplanBucket::NeedsApproval)) => MultiplanStandingState::NeedsApproval,
+        (MultiplanPrStatus::ReadyMerge, _) => MultiplanStandingState::ReadyToMerge,
+        (_, Some(MultiplanBucket::ReadyToBuild)) => MultiplanStandingState::ReadyToBuild,
+        _ => MultiplanStandingState::Approved,
+    }
+}
+
+pub fn standings(
+    analysis: &MultiplanAnalysis,
+    shared: Option<&SharedProgramme>,
+) -> Result<Vec<MultiplanStanding>> {
+    let snapshot = &analysis.snapshot;
+    let prs: HashMap<&str, &MultiplanPr> =
+        snapshot.prs.iter().map(|pr| (pr.id.as_str(), pr)).collect();
+    let buckets: HashMap<&str, MultiplanBucket> = analysis
+        .board
+        .iter()
+        .flat_map(|group| group.pr_ids.iter().map(move |id| (id.as_str(), group.bucket)))
+        .collect();
+    let mut waiting: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for edge in &analysis.graph.blocking_edges {
+        let predecessor = prs
+            .get(edge.from_pr_id.as_str())
+            .ok_or_else(|| rejected(MultiplanRejection::InvalidDependency))?;
+        if !dependency_satisfied(snapshot, edge.kind, predecessor)? {
+            waiting.entry(edge.to_pr_id.as_str()).or_default().insert(edge.from_pr_id.as_str());
+        }
+    }
+    Ok(analysis
+        .graph
+        .nodes
+        .iter()
+        .map(|pr| {
+            let id = pr.id.as_str();
+            let open = !matches!(pr.status, MultiplanPrStatus::Merged | MultiplanPrStatus::Closed);
+            let failure = failure(pr).filter(|_| open);
+            let waits_on: Vec<String> = waiting
+                .get(id)
+                .filter(|_| open)
+                .into_iter()
+                .flatten()
+                .map(|blocker| (*blocker).to_owned())
+                .collect();
+            let bucket = buckets.get(id).copied();
+            let reported = shared.is_some_and(|shared| shared.plans.contains_key(id));
+            let unavailable = !matches!(pr.repository_state, MultiplanRepositoryState::Available)
+                && !(reported && pr.status == MultiplanPrStatus::ReadyMerge);
+            let blocked = !waits_on.is_empty();
+            let state = standing_state(pr, bucket, failure.is_some(), blocked, unavailable);
+            MultiplanStanding { pr_id: pr.id.clone(), state, failure, waits_on }
         })
-        || pr.verify_checks.iter().any(|check| check.outcome == MultiplanVerifyOutcome::Failed)
+        .collect())
 }
 
 fn window_enabled(snapshot: &MultiplanSnapshot) -> bool {
@@ -1356,7 +1436,7 @@ fn bucket(
         MultiplanBucket::NeedsAnswer
     } else if !matches!(pr.repository_state, MultiplanRepositoryState::Available)
         || blocked_by_pr(snapshot, graph, index, None)?
-        || failed(pr)
+        || failure(pr).is_some()
     {
         MultiplanBucket::Waiting
     } else if !approved(snapshot, pr) {
@@ -1378,7 +1458,7 @@ fn eligible_after(
     Ok(pr.status != MultiplanPrStatus::InProgress
         && pr.status != MultiplanPrStatus::WaitsYou
         && matches!(pr.repository_state, MultiplanRepositoryState::Available)
-        && !failed(pr)
+        && failure(pr).is_none()
         && !blocked_by_pr(snapshot, graph, index, Some(parent))?
         && approved(snapshot, pr)
         && window_enabled(snapshot))
@@ -1592,16 +1672,7 @@ pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<
 pub async fn delete_multiplan(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
     let snapshot = snapshot(store, multiplan_id)?;
     for pr in &snapshot.prs {
-        let executions =
-            store.list_multiplan_flow_executions(multiplan_id.to_owned(), pr.id.clone()).await?;
-        if executions.iter().any(|execution| {
-            matches!(
-                execution.state,
-                FlowExecutionState::Running
-                    | FlowExecutionState::WaitingReview
-                    | FlowExecutionState::WaitingGateRetry
-            )
-        }) {
+        if store.is_multiplan_pr_building(multiplan_id.to_owned(), pr.id.clone()).await? {
             return Err(rejected(MultiplanRejection::BuildsActive));
         }
     }

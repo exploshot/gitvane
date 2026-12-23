@@ -17,16 +17,14 @@ use crate::sql::pull_request_sync::{
 };
 use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
-    WorktreeRecord,
+    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
+    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
 use crate::sql::repositories::pull_request::{self, HeadReconciliation, StagedPullRequests};
-use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
 use crate::sql::repositories::review_analysis;
@@ -50,15 +48,6 @@ const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
     "saved view account limit is unrepresentable as usize";
 const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
     "provider repository path matches multiple rows in one account";
-
-#[cfg(feature = "test-fixtures")]
-pub(crate) fn upsert_repository(engine: &DurableEngine, record: &RepositoryRecord) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        repository::stage_upsert(snapshot, &mut writes, record)?;
-        Ok((writes, ()))
-    })
-}
 
 pub fn list_repositories(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
     repository::list(snapshot)
@@ -124,18 +113,6 @@ pub fn find_provider_account_by_natural_key(
     remote_account_id: &str,
 ) -> Result<Option<ProviderAccountRecord>> {
     provider_account::find_by_natural_key(snapshot, provider_kind, host, origin, remote_account_id)
-}
-
-#[cfg(feature = "test-fixtures")]
-pub(crate) fn upsert_provider_repository(
-    engine: &DurableEngine,
-    record: &ProviderRepositoryRecord,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        provider_repository::stage_upsert(snapshot, &mut writes, record, None)?;
-        Ok((writes, ()))
-    })
 }
 
 pub(crate) fn cache_provider_repository(
@@ -677,6 +654,14 @@ pub fn list_pull_requests(
     pull_request::list_for_provider_repository(snapshot, provider_repository_id)
 }
 
+pub fn list_pull_requests_updated_since(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+    since: i64,
+) -> Result<Vec<PullRequestRecord>> {
+    pull_request::updated_since_for_provider_repository(snapshot, provider_repository_id, since)
+}
+
 pub fn list_pull_request_identities(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
@@ -689,13 +674,6 @@ pub fn list_open_pull_request_numbers(
     provider_repository_id: &RecordId,
 ) -> Result<Vec<i32>> {
     pull_request::open_numbers_for_provider_repository(snapshot, provider_repository_id)
-}
-
-pub fn list_pull_request_reviewers(
-    snapshot: &Snapshot,
-    pull_request_id: &RecordId,
-) -> Result<Vec<PullRequestReviewer>> {
-    pull_request_reviewer::list_for_pull_request(snapshot, pull_request_id)
 }
 
 pub fn list_pull_requests_matching_filter(
@@ -741,6 +719,7 @@ pub(crate) fn save_review_draft(
     engine: &DurableEngine,
     draft: &ReviewDraftRecord,
     comments: &[DraftCommentRecord],
+    expected_revision: Option<&str>,
 ) -> Result<usize> {
     draft.validated()?;
     for comment in comments {
@@ -749,6 +728,7 @@ pub(crate) fn save_review_draft(
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         review_draft::stage_save_metadata(snapshot, &mut writes, draft)?;
+        review_draft::require_revision(snapshot, draft, expected_revision)?;
         let written = draft_comment::stage_replace_for_draft(
             snapshot,
             &mut writes,
@@ -941,31 +921,6 @@ pub(crate) fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId
         let mut writes = WriteSet::new();
         let deleted = draft_comment::stage_delete_by_id(snapshot, &mut writes, comment_id)?;
         Ok((writes, deleted))
-    })
-}
-
-pub(crate) fn relocate_draft_comment(
-    engine: &DurableEngine,
-    comment_id: &RecordId,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    relocated_at: i64,
-) -> Result<bool> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let relocated = draft_comment::stage_relocate(
-            snapshot,
-            &mut writes,
-            comment_id,
-            draft_comment::CommentPlacement {
-                line_start,
-                line_end,
-                anchor_head_oid,
-                updated_at: relocated_at,
-            },
-        )?;
-        Ok((writes, relocated))
     })
 }
 

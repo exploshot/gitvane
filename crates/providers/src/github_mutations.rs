@@ -147,7 +147,7 @@ fn outgoing_text(raw: &str, field: &str) -> Result<String> {
     wire::prose_str(raw, field).map_err(|_| invalid_input(field))
 }
 
-fn comment_body(raw: &str, field: &str) -> Result<String> {
+pub(crate) fn comment_body(raw: &str, field: &str) -> Result<String> {
     if raw.trim().is_empty() {
         return Err(invalid_input(field));
     }

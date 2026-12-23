@@ -1,4 +1,3 @@
-use gitvane_gpui::copy;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
@@ -139,7 +138,7 @@ fn outcomes_that_do_not_match_the_request_are_rejected() {
     };
     let report = fetch.report(TransportResult::Fetch(updated)).unwrap();
     assert_eq!(report.tone, MessageSeverity::Info);
-    assert_eq!(report.summary, copy::fetch_done("origin", 1));
+    assert_eq!(report.summary, "Fetched origin: 1 reference update");
 }
 
 #[test]

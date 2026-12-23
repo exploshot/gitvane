@@ -1,15 +1,12 @@
-#![cfg(all(test, target_os = "macos"))]
-
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
 
-use super::force_checkout_head_with_step;
+use super::force_checkout_head;
 use crate::repository::LinkedWorktreeWriteGuard;
 
 const TRACKED_FILE: &str = "tracked.txt";
 const ORIGINAL_CONTENT: &str = "committed content\n";
 const UPDATED_CONTENT: &str = "updated content\n";
-const REPLACEMENT_CONTENT: &str = "replacement content\n";
 const LINKED_WORKTREE_NAME: &str = "linked";
 const LINKED_BRANCH_NAME: &str = "linked-branch";
 const LINKED_BRANCH_REF: &str = "refs/heads/linked-branch";
@@ -17,7 +14,6 @@ const COMMIT_MESSAGE: &str = "initial commit";
 const TEST_AUTHOR_NAME: &str = "GitVane Test";
 const TEST_AUTHOR_EMAIL: &str = "test@example.com";
 const FILE_MODE: i32 = 0o100644;
-const EXPECTED_REPLACEMENT_ENTRY_COUNT: usize = 1;
 const REPLACED_DIRECTORY: &str = "replacement";
 const OLD_DIRECTORY_FILE: &str = "replacement/old.txt";
 const IGNORED_DIRECTORY_FILE: &str = "replacement/ignored.txt";
@@ -96,8 +92,8 @@ fn ignored_directory_entry_blocks_replacement_before_tracked_file_removal() {
     );
     let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
 
-    let error = force_checkout_head_with_step(&linked, &guard, || {})
-        .expect_err("ignored directory entry blocks checkout");
+    let error =
+        force_checkout_head(&linked, &guard).expect_err("ignored directory entry blocks checkout");
 
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(
@@ -116,26 +112,25 @@ fn clean_linked_checkout_removes_tracked_path_missing_from_new_head() {
     advance_linked_branch(&root, None);
     let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
 
-    force_checkout_head_with_step(&linked, &guard, || {}).expect("checkout");
+    force_checkout_head(&linked, &guard).expect("checkout");
 
     assert!(!linked.workdir().expect("workdir").join(TRACKED_FILE).exists());
     assert!(linked.statuses(None).expect("clean status").is_empty());
 }
 
 #[test]
-fn worktree_swap_during_checkout_never_writes_replacement() {
+fn worktree_swap_before_checkout_never_writes_replacement() {
+    const REPLACEMENT_CONTENT: &str = "replacement content\n";
     let (root, linked) = linked_checkout();
+    advance_linked_branch(&root, Some(UPDATED_CONTENT));
     let guard = LinkedWorktreeWriteGuard::new(&linked).expect("guard");
     let workdir = linked.workdir().expect("workdir").to_path_buf();
     let displaced = root.path().join("displaced");
+    std::fs::rename(&workdir, &displaced).expect("move admitted worktree");
+    std::fs::create_dir(&workdir).expect("replacement worktree");
+    std::fs::write(workdir.join(TRACKED_FILE), REPLACEMENT_CONTENT).expect("replacement marker");
 
-    let error = force_checkout_head_with_step(&linked, &guard, || {
-        std::fs::rename(&workdir, &displaced).expect("move admitted worktree");
-        std::fs::create_dir(&workdir).expect("replacement worktree");
-        std::fs::write(workdir.join(TRACKED_FILE), REPLACEMENT_CONTENT)
-            .expect("replacement marker");
-    })
-    .expect_err("replaced worktree must fail");
+    let error = force_checkout_head(&linked, &guard).expect_err("replaced worktree must fail");
 
     assert!(matches!(
         &error,
@@ -146,7 +141,8 @@ fn worktree_swap_during_checkout_never_writes_replacement() {
         REPLACEMENT_CONTENT
     );
     assert_eq!(
-        std::fs::read_dir(&workdir).expect("replacement entries").count(),
-        EXPECTED_REPLACEMENT_ENTRY_COUNT
+        std::fs::read_to_string(displaced.join(TRACKED_FILE)).expect("admitted bytes"),
+        ORIGINAL_CONTENT
     );
+    assert_eq!(std::fs::read_dir(&workdir).expect("replacement entries").count(), 1);
 }

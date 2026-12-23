@@ -143,6 +143,10 @@ pub fn failure(code: ProviderSignInErrorCode) -> ProviderSignInFailure {
     ProviderSignInFailure { code, message: failure_message(code).to_owned() }
 }
 
+async fn abandon(attempt: &Attempt, state: ProviderSignInState, code: ProviderSignInErrorCode) {
+    attempt.finish(state, Some(failure(code))).await;
+}
+
 pub fn classify(error: &Error) -> ProviderSignInFailure {
     let code = match error {
         Error::ProviderAccountInUse { .. } => ProviderSignInErrorCode::AccountInUse,
@@ -200,8 +204,6 @@ struct Attempt {
     poll_gate: Mutex<()>,
     cancel: Notify,
     ready: Notify,
-    settled: AtomicBool,
-    settled_notify: Notify,
     record: Mutex<AttemptRecord>,
     pending: Mutex<Option<PendingCallback>>,
 }
@@ -218,8 +220,6 @@ impl Attempt {
             poll_gate: Mutex::new(()),
             cancel: Notify::new(),
             ready: Notify::new(),
-            settled: AtomicBool::new(false),
-            settled_notify: Notify::new(),
             record: Mutex::new(AttemptRecord {
                 state: ProviderSignInState::Opening,
                 verification_url: None,
@@ -302,11 +302,6 @@ impl Attempt {
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
-
-    fn mark_settled(&self) {
-        self.settled.store(true, Ordering::SeqCst);
-        self.settled_notify.notify_waiters();
-    }
 }
 
 pub struct SignInRegistry {
@@ -343,8 +338,7 @@ impl SignInRegistry {
                     Error::Validation { .. } => ProviderSignInErrorCode::ProviderRejected,
                     _ => ProviderSignInErrorCode::NotConfigured,
                 };
-                attempt.finish(ProviderSignInState::Failed, Some(failure(code))).await;
-                attempt.mark_settled();
+                abandon(&attempt, ProviderSignInState::Failed, code).await;
             }
             Ok(config) => {
                 let registry = Arc::clone(self);
@@ -381,19 +375,6 @@ impl SignInRegistry {
         }
     }
 
-    pub async fn wait_until_settled(&self, raw: &str) -> Result<()> {
-        let attempt = self.lookup(raw).await?;
-        loop {
-            let notified = attempt.settled_notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if attempt.settled.load(Ordering::SeqCst) {
-                return Ok(());
-            }
-            notified.await;
-        }
-    }
-
     pub async fn cancel(&self, raw: &str) -> Result<ProviderSignInStatus> {
         let attempt = self.lookup(raw).await?;
         let _publication = attempt.publication_gate.lock().await;
@@ -403,12 +384,7 @@ impl SignInRegistry {
         let _poll = attempt.poll_gate.lock().await;
         attempt.cancel();
         attempt.pending.lock().await.take();
-        attempt
-            .finish(
-                ProviderSignInState::Cancelled,
-                Some(failure(ProviderSignInErrorCode::Cancelled)),
-            )
-            .await;
+        abandon(&attempt, ProviderSignInState::Cancelled, ProviderSignInErrorCode::Cancelled).await;
         attempt.snapshot(self.clock.as_ref()).await
     }
 
@@ -521,11 +497,11 @@ impl SignInRegistry {
         let outcome = match config.kind() {
             ProviderKind::GitHub => self.drive_device(&attempt, &config, scope_profile).await,
             ProviderKind::GitLab => self.drive_code(&attempt, &config, scope_profile).await,
+            ProviderKind::Forgejo => Err(super::config::unsupported_sign_in()),
         };
         if let Err(error) = outcome {
             attempt.finish(ProviderSignInState::Failed, Some(classify(&error))).await;
         }
-        attempt.mark_settled();
     }
 
     async fn drive_device(
@@ -575,11 +551,7 @@ impl SignInRegistry {
                 return Ok(());
             }
             if self.clock.unix_seconds()? >= deadline {
-                attempt
-                    .finish(
-                        ProviderSignInState::Expired,
-                        Some(failure(ProviderSignInErrorCode::Expired)),
-                    )
+                abandon(attempt, ProviderSignInState::Expired, ProviderSignInErrorCode::Expired)
                     .await;
                 return Ok(());
             }
@@ -603,21 +575,17 @@ impl SignInRegistry {
                         Some(seconds_as_u32(seconds_as_i64(interval)));
                 }
                 DevicePoll::Denied => {
-                    attempt
-                        .finish(
-                            ProviderSignInState::Denied,
-                            Some(failure(ProviderSignInErrorCode::Denied)),
-                        )
+                    abandon(attempt, ProviderSignInState::Denied, ProviderSignInErrorCode::Denied)
                         .await;
                     return Ok(());
                 }
                 DevicePoll::Expired => {
-                    attempt
-                        .finish(
-                            ProviderSignInState::Expired,
-                            Some(failure(ProviderSignInErrorCode::Expired)),
-                        )
-                        .await;
+                    abandon(
+                        attempt,
+                        ProviderSignInState::Expired,
+                        ProviderSignInErrorCode::Expired,
+                    )
+                    .await;
                     return Ok(());
                 }
                 DevicePoll::Granted(token) => {
@@ -661,12 +629,12 @@ impl SignInRegistry {
             Ok(launched) => launched,
             Err(_) => {
                 attempt.pending.lock().await.take();
-                attempt
-                    .finish(
-                        ProviderSignInState::Failed,
-                        Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
-                    )
-                    .await;
+                abandon(
+                    attempt,
+                    ProviderSignInState::Failed,
+                    ProviderSignInErrorCode::BrowserLaunchFailed,
+                )
+                .await;
                 return Ok(());
             }
         };
@@ -679,12 +647,12 @@ impl SignInRegistry {
             outcome = &mut callback => outcome,
             result = launched => {
                 if result.is_err() && attempt.pending.lock().await.take().is_some() {
-                    attempt
-                        .finish(
-                            ProviderSignInState::Failed,
-                            Some(failure(ProviderSignInErrorCode::BrowserLaunchFailed)),
-                        )
-                        .await;
+                    abandon(
+                        attempt,
+                        ProviderSignInState::Failed,
+                        ProviderSignInErrorCode::BrowserLaunchFailed,
+                    )
+                    .await;
                     return Ok(());
                 }
                 callback.await
@@ -694,29 +662,21 @@ impl SignInRegistry {
         let callback = match outcome {
             CallbackDelivery::Cancelled => return Ok(()),
             CallbackDelivery::Expired => {
-                attempt
-                    .finish(
-                        ProviderSignInState::Expired,
-                        Some(failure(ProviderSignInErrorCode::Expired)),
-                    )
+                abandon(attempt, ProviderSignInState::Expired, ProviderSignInErrorCode::Expired)
                     .await;
                 return Ok(());
             }
             CallbackDelivery::Rejected => {
-                attempt
-                    .finish(
-                        ProviderSignInState::Failed,
-                        Some(failure(ProviderSignInErrorCode::CallbackRejected)),
-                    )
-                    .await;
+                abandon(
+                    attempt,
+                    ProviderSignInState::Failed,
+                    ProviderSignInErrorCode::CallbackRejected,
+                )
+                .await;
                 return Ok(());
             }
             CallbackDelivery::Denied => {
-                attempt
-                    .finish(
-                        ProviderSignInState::Denied,
-                        Some(failure(ProviderSignInErrorCode::Denied)),
-                    )
+                abandon(attempt, ProviderSignInState::Denied, ProviderSignInErrorCode::Denied)
                     .await;
                 return Ok(());
             }

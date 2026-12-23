@@ -1,12 +1,14 @@
 use crate::ref_transaction::transaction;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Repository, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
+use crate::git_environment::{
+    GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+};
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
     LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
@@ -60,7 +62,6 @@ struct MergeCommit<'a> {
     target_worktree: Option<&'a Path>,
 }
 
-const GIT: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
 const GIT_EDITOR: &str = "GIT_EDITOR";
 const NONINTERACTIVE_EDITOR: &str = ":";
@@ -118,42 +119,6 @@ pub enum LocalMergeRefusal {
 pub enum MergeLocalPullRequestOutcome {
     Merged { merge_oid: String, target_branch: String },
     Refused(LocalMergeRefusal),
-}
-
-pub fn merge_local_pull_request(
-    repo_path: &str,
-    request: &MergeLocalPullRequestRequest,
-    gate: &LocalMergeGate,
-    environment: GitEnvironmentPolicy,
-    policy: crate::StructuralPolicy,
-) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_with_rendezvous(
-        repo_path,
-        request,
-        gate,
-        environment,
-        || Ok(0),
-        policy,
-    )
-}
-
-pub fn merge_local_pull_request_on_target(
-    repo_path: &str,
-    request: &MergeLocalPullRequestRequest,
-    expected_target_oid: &str,
-    gate: &LocalMergeGate,
-    environment: GitEnvironmentPolicy,
-    policy: crate::StructuralPolicy,
-) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_on_target_with_rendezvous(
-        repo_path,
-        request,
-        expected_target_oid,
-        gate,
-        environment,
-        || Ok(0),
-        policy,
-    )
 }
 
 pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
@@ -221,7 +186,7 @@ where
     let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
     let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
-    let repository = open_repository(repo_path)?;
+    let repository = crate::caller_config::open(repo_path, environment)?;
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
         LocalPullRequestForMerge::Missing => {
@@ -457,8 +422,7 @@ fn commit_local_merge(
         environment,
     );
     match (result, cleanup) {
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
         (Ok(oid), Ok(())) => Ok(oid),
     }
 }
@@ -476,13 +440,13 @@ fn commit_in_worktree(
         .map_err(|error| git_err("open_local_merge_worktree", error))?;
     let head = head_oid.to_string();
     let initial = match strategy {
-        LocalMergeStrategy::Merge => git_output_with_config(
+        LocalMergeStrategy::Merge => git_output(
             &worktree,
             &["merge", "--no-commit", "--no-ff", "-m", message, "--", &head],
             config,
             environment,
         )?,
-        LocalMergeStrategy::Squash => git_output_with_config(
+        LocalMergeStrategy::Squash => git_output(
             &worktree,
             &["merge", "--squash", "--no-commit", "--", &head],
             config,
@@ -516,20 +480,12 @@ fn commit_in_worktree(
 fn git_output(
     repository: &git2::Repository,
     args: &[&str],
-    environment: GitEnvironmentPolicy,
-) -> Result<Output, Error> {
-    git_output_with_config(repository, args, &[], environment)
-}
-
-fn git_output_with_config(
-    repository: &git2::Repository,
-    args: &[&str],
     config: &[(&'static str, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<Output, Error> {
     let workdir =
         repository.workdir().ok_or_else(|| validation("local merge requires a worktree"))?;
-    let mut command = Command::new(GIT);
+    let mut command = worktree_git_command();
     command.arg(GIT_DIRECTORY_FLAG).arg(workdir);
     for (key, value) in config {
         command.arg("-c").arg(format!("{key}={value}"));
@@ -554,7 +510,7 @@ fn git_success_with_config(
     config: &[(&'static str, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let output = git_output_with_config(repository, args, config, environment)?;
+    let output = git_output(repository, args, config, environment)?;
     if output.status.success() { Ok(()) } else { Err(git_output_error(&output)) }
 }
 
@@ -679,26 +635,24 @@ fn target_worktree_commit_config(
 ) -> Result<Vec<(&'static str, String)>, Error> {
     let repository = git2::Repository::open(path)
         .map_err(|error| git_err("open_local_merge_target_worktree", error))?;
+    let overlay = crate::caller_config::load(Some(&repository), environment)?;
     let mut config = Vec::new();
     for key in [USER_NAME_CONFIG, USER_EMAIL_CONFIG, HOOKS_PATH_CONFIG] {
-        let output = if key == HOOKS_PATH_CONFIG {
-            git_output(&repository, &["config", "--null", "--path", "--get", key], environment)?
+        let value = match if key == HOOKS_PATH_CONFIG {
+            overlay.get_path(key).and_then(|path| {
+                path.into_os_string()
+                    .into_string()
+                    .map_err(|_| git2::Error::from_str("target hook path is not UTF-8"))
+            })
         } else {
-            git_output(&repository, &["config", "--null", "--get", key], environment)?
+            overlay.get_string(key)
+        } {
+            Ok(value) => value,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
+            Err(error) => return Err(git_err("read_local_merge_target_config", error)),
         };
-        if output.status.code() == Some(1) && output.stderr.is_empty() {
-            continue;
-        }
-        if !output.status.success() {
-            return Err(git_output_error(&output));
-        }
-        let value = output.stdout.strip_suffix(&[0]).ok_or_else(|| {
-            git_process_error("Git config output is missing its terminator".into())
-        })?;
-        let value =
-            std::str::from_utf8(value).map_err(|error| git_process_error(error.to_string()))?;
         let value = if key == HOOKS_PATH_CONFIG && !value.is_empty() {
-            let configured = Path::new(value);
+            let configured = Path::new(&value);
             let resolved = if configured.is_absolute() {
                 configured.to_path_buf()
             } else {

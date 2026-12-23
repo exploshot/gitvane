@@ -58,9 +58,7 @@ impl Fixture {
     }
 
     fn stage(&self, relative: &str) {
-        let mut index = self.repo.index().unwrap();
-        index.add_path(Path::new(relative)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&self.repo, relative);
     }
 }
 

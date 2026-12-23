@@ -2,14 +2,18 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use gitvane_gpui::model::{
-    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, SourceSyntax, SyntaxKind,
-    SyntaxLanguage, TokenCache, changed_word_ranges, flatten, syntax_emphases,
+    Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, FileLocation, ProviderReviewModel,
+    ReviewRevisions, SourceOrigin, SourceSyntax, SyntaxKind, SyntaxLanguage, TokenCache,
+    changed_word_ranges, flatten, sourced_emphases, syntax_emphases,
 };
 use gitvane_gpui::theme;
+use shared_types::provider::{ProviderCommentPage, ProviderReviewComment};
 use shared_types::{
     DiffBlob, DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
     DiffTarget, HunkLineSelection, HunkSelection,
 };
+
+use crate::review_verdict_before_status::{files_stage, target};
 
 fn text_line(origin: DiffLineOrigin, number: u32, text: &str) -> DiffLine {
     DiffLine {
@@ -105,6 +109,62 @@ fn csharp_and_typescript_color_types_functions_strings_and_comments() {
 }
 
 #[test]
+fn a_makefile_conditional_directive_is_a_keyword() {
+    let found = kinds("ifeq ($(TARGET),release)\nendif", "make");
+    assert!(
+        found.iter().any(|(kind, text)| *kind == SyntaxKind::Keyword && text == "ifeq"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn value_identifiers_and_embedded_code_keep_their_own_colors() {
+    let cases = [
+        (
+            "typescript",
+            "NAV_ITEMS.find(Promise, `a ${entry.id} b`);",
+            &[
+                (SyntaxKind::Constant, "NAV_ITEMS"),
+                (SyntaxKind::Function, "find"),
+                (SyntaxKind::Type, "Promise"),
+                (SyntaxKind::Property, "id"),
+            ][..],
+        ),
+        (
+            "csharp",
+            "class A : Base { Task Run(object o) { return Go<Job>(o as User, $\"a {entry.Id} b\"); } }",
+            &[
+                (SyntaxKind::Type, "Base"),
+                (SyntaxKind::Type, "Task"),
+                (SyntaxKind::Function, "Go"),
+                (SyntaxKind::Type, "Job"),
+                (SyntaxKind::Type, "User"),
+                (SyntaxKind::Property, "Id"),
+            ][..],
+        ),
+    ];
+    for (language, text, expected) in cases {
+        let found = kinds(text, language);
+        for (kind, token) in expected {
+            assert!(
+                found.contains(&(*kind, (*token).to_owned())),
+                "{language} {kind:?} {token} {found:?}"
+            );
+        }
+        assert!(
+            found.iter().any(|(kind, token)| *kind == SyntaxKind::String && token.contains('a')),
+            "{language} {found:?}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|(kind, token)| *kind == SyntaxKind::String && token.contains("entry")),
+            "{language} {found:?}"
+        );
+    }
+}
+
+#[test]
 fn changed_words_span_the_differing_middle() {
     let (before, after) = changed_word_ranges("let a = 1;", "let b = 1;");
     assert_eq!(before, Some(4..5));
@@ -147,7 +207,9 @@ fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
         text_line(DiffLineOrigin::Context, 5, "const r = `"),
     ];
     let mut changed = file("src/a.ts", vec![hunk(false, lines)]);
-    let blob = |oid: &str| Some(DiffBlob { oid: Some(oid.to_owned()), bytes: SOURCE.len() as u64 });
+    let blob = |oid: &str| {
+        Some(DiffBlob { working: None, oid: Some(oid.to_owned()), bytes: SOURCE.len() as u64 })
+    };
     changed.old_blob = blob("old");
     changed.new_blob = blob("new");
     changed.context = Some(DiffContext {
@@ -179,4 +241,124 @@ fn a_hunk_inside_a_template_literal_is_colored_from_the_full_file() {
 
     assert!(keyword_on_code(&model));
     assert!(model.source_requests().is_empty());
+}
+
+#[test]
+fn a_provider_patch_is_coloured_from_its_fork_point_and_head() {
+    let mut renamed = file("make/new.mk", vec![hunk(false, Vec::new())]);
+    renamed.old_path = Some("Makefile".to_owned());
+    let mut model = DiffModel::default();
+    let generation = model.begin("make/new.mk");
+    model.apply(generation, Ok(vec![renamed]));
+    assert!(model.source_requests().is_empty());
+
+    model.set_review(ReviewRevisions { base: Some("base".to_owned()), head: "head".to_owned() });
+
+    let origins: Vec<_> =
+        model.source_requests().into_iter().map(|request| request.origin).collect();
+    assert_eq!(
+        origins,
+        [
+            SourceOrigin::ForkPoint {
+                base: "base".to_owned(),
+                head: "head".to_owned(),
+                path: "Makefile".to_owned(),
+            },
+            SourceOrigin::Revision { revision: "head".to_owned(), path: "make/new.mk".to_owned() },
+        ]
+    );
+}
+
+#[test]
+fn a_folder_row_locates_its_first_file_in_the_diff() {
+    let mut model = DiffModel::default();
+    let generation = model.begin("Working tree");
+    let files = vec![file("nested.rs", Vec::new()), file("nested/first.rs", Vec::new())];
+    assert_eq!(model.apply(generation, Ok(files)), DiffEffect::Applied);
+    let folder = model.reveal_file("nested/");
+    assert!(matches!(folder, FileLocation::Row(_)));
+    assert_eq!(folder, model.reveal_file("nested/first.rs"));
+    assert_eq!(model.reveal_file("nested"), FileLocation::Missing);
+}
+
+fn thread_comment() -> ProviderReviewComment {
+    serde_json::from_value(serde_json::json!({
+        "id": "c1",
+        "threadId": "c1",
+        "path": "src/a.ts",
+        "line": 4,
+        "side": "new",
+        "diffHunk": "@@ -3,3 +3,3 @@\n `;\n \tconst done = true;\n const r = `",
+        "author": { "login": "reviewer", "kind": null },
+        "body": "body",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "reactions": []
+    }))
+    .expect("comment deserializes")
+}
+
+fn keyword_start_at_line_four(model: &ProviderReviewModel) -> Option<usize> {
+    let thread = model.threads().first().expect("thread");
+    thread.hunk.as_deref().into_iter().flatten().zip(&thread.hunk_emphases).find_map(
+        |(line, emphasis)| {
+            (line.new_lineno == Some(4))
+                .then(|| {
+                    emphasis
+                        .syntax()
+                        .iter()
+                        .find(|entry| entry.kind == SyntaxKind::Keyword)
+                        .map(|entry| entry.range.start)
+                })
+                .flatten()
+        },
+    )
+}
+
+#[test]
+fn a_thread_hunk_recolors_once_its_file_source_loads() {
+    let lines = vec![
+        text_line(DiffLineOrigin::Context, 3, "`;"),
+        text_line(DiffLineOrigin::Context, 4, "const done = true;"),
+        text_line(DiffLineOrigin::Context, 5, "const r = `"),
+    ];
+    let language: SyntaxLanguage = "typescript";
+    let mut lookups = 0;
+    sourced_emphases(
+        Some(language),
+        &lines,
+        |line| Cow::Borrowed(line.content.trim_end_matches(['\r', '\n'])),
+        |_, _| {
+            lookups += 1;
+            None
+        },
+    );
+    assert_eq!(lookups, 2, "one lookup per side, not per line");
+
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    model.apply(generation, files_stage()).expect("detail applies");
+    let page = ProviderCommentPage {
+        items: vec![thread_comment()],
+        pending_review: None,
+        next_cursor: None,
+    };
+    model.apply_comments(generation, Ok(page)).expect("comments apply");
+    assert_eq!(keyword_start_at_line_four(&model), None, "no whole-file source cached yet");
+
+    const SOURCE: &str = "const q = `\nfrom\n`;\n\tconst done = true;\nconst r = `\n`;\n";
+    let key = "typescript:head-0:src/a.ts".to_owned();
+    let parsed = vec![(key, Ok(SourceSyntax::parse(language, SOURCE)))];
+    assert_eq!(model.diff_mut().apply_sources(Ok(parsed)), DiffEffect::Applied);
+
+    assert!(model.recolor_threads(), "the matching thread should recolor");
+    assert_eq!(
+        keyword_start_at_line_four(&model),
+        Some(theme::DIFF_TAB_WIDTH),
+        "the leading tab must shift the keyword range, not just carry the colour over"
+    );
+
+    assert!(
+        !model.recolor_threads(),
+        "a second recolour of already-correct colours must report no change"
+    );
 }

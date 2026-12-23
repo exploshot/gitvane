@@ -169,7 +169,7 @@ where
     RowView {
         path: row.entry.path.clone(),
         title: title_of(row),
-        display_path: describe(&row.entry),
+        display_path: copy::home_relative(describe(&row.entry)),
         host: row.entry.remote.as_ref().map(|remote| remote.host.clone()),
         status,
         body,

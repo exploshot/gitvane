@@ -16,8 +16,7 @@ const CONCURRENT_MOVE_MESSAGE: &str = "concurrent move";
 const DIRTY_CONTENT: &str = "uncommitted";
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
-    let root = tempfile::tempdir().unwrap();
-    let repo = Repository::init(root.path()).unwrap();
+    let (root, repo) = test_support::repository();
     let seed = commit(&repo, None, "seed");
     repo.branch(BRANCH, &repo.find_commit(seed).unwrap(), false).unwrap();
     let advanced = commit(&repo, Some(seed), ADVANCED_MESSAGE);
@@ -26,22 +25,11 @@ fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
 }
 
 fn commit(repo: &Repository, parent: Option<Oid>, message: &str) -> Oid {
-    std::fs::write(repo.workdir().unwrap().join(FILE), message).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = parent.map(|oid| repo.find_commit(oid).unwrap());
-    repo.commit(
-        if parent.is_none() { Some("HEAD") } else { None },
-        &signature,
-        &signature,
-        message,
-        &tree,
-        &parent.iter().collect::<Vec<_>>(),
-    )
-    .unwrap()
+    test_support::write_and_stage(repo, FILE, message);
+    let signature = test_support::signature(AUTHOR, EMAIL);
+    let reference = if parent.is_none() { Some("HEAD") } else { None };
+    let parents: Vec<_> = parent.into_iter().collect();
+    test_support::commit_staged_to(repo, reference, &parents, message, &signature)
 }
 
 fn request(target: Option<&str>, expected: Option<Oid>) -> BranchFastForwardRequest {
@@ -70,6 +58,27 @@ fn fast_forward_to_configured_upstream_writes_reflog() {
     let reflog = repo.reflog("refs/heads/topic").unwrap();
     let entry = reflog.get(0).unwrap();
     assert_eq!(entry.message().unwrap(), Some(REFLOG_MESSAGE));
+}
+
+#[test]
+fn the_head_branch_of_a_bare_repository_is_fast_forwarded() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = Repository::init_bare(root.path()).unwrap();
+    let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let signature = Signature::now(AUTHOR, EMAIL).unwrap();
+    let seed = repo.commit(Some(BRANCH_REF), &signature, &signature, "seed", &tree, &[]).unwrap();
+    let parent = repo.find_commit(seed).unwrap();
+    let advanced =
+        repo.commit(None, &signature, &signature, ADVANCED_MESSAGE, &tree, &[&parent]).unwrap();
+    repo.set_head(BRANCH_REF).unwrap();
+
+    git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(&advanced.to_string()), Some(seed)),
+    )
+    .unwrap();
+
+    assert_eq!(tip(&repo), advanced);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use gpui::{App, ClickEvent, Context, Entity, Window, px};
+use gpui::{App, ClickEvent, Context, Entity, Pixels, Point, Window, px};
 use shared_errors::Result;
 use shared_types::FileHistoryEntry;
 
@@ -9,7 +9,7 @@ use crate::copy;
 use crate::messages::MessageCentre;
 use crate::model::{Before, BlameCommit, BlameModel, CommitCard, DiffMode, InspectionRequest};
 use crate::organisms::DetailIntent;
-use crate::views::{BlameCardParts, BlameHost, report_inspection};
+use crate::views::{BlameCardParts, BlameHost, drive_scoped_hover_card, report_inspection};
 
 impl RepositoryView {
     pub(super) fn toggle_history(&mut self, cx: &mut Context<Self>) {
@@ -91,6 +91,24 @@ impl BlameHost for RepositoryView {
 
     fn blame_messages(&self) -> &Entity<MessageCentre> {
         &self.messages
+    }
+
+    fn hover_blame_card(
+        &mut self,
+        sha: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        drive_scoped_hover_card(
+            self,
+            |view: &mut Self| view.blame_card_mut(),
+            sha,
+            (entered, pointer),
+            None,
+            Self::redraw_diff,
+            cx,
+        );
     }
 
     fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {

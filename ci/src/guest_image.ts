@@ -2,7 +2,7 @@ import { CacheSharingMode, Directory, type Platform, dag } from '@dagger.io/dagg
 import { GUEST_ARCHITECTURES, NATIVE_GUEST_IMAGE_PACKAGE, selectNativeGuestArchitecture } from './guest_arch.js'
 import { NIX_IMAGE } from './sidecar_bundle.js'
 
-const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'nix/**']
+const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
 const NIX_CACHE_PATH = '/nix-binary-cache'
 const NIX_CACHE_VOLUME = 'ngg-guest-image-nix-binary-cache'
 const NIX_CACHE_STORE = `file://${NIX_CACHE_PATH}?compression=zstd`
@@ -16,7 +16,7 @@ const NIX_CONFIG = [
 ].join('\n')
 const CLOSURE_TOP_COUNT = 20
 const EXPECTED_BASE_PACKAGES = 11
-const EXPECTED_LAYERS = 4
+const EXPECTED_LAYERS = 5
 
 export async function guestImage(source: Directory, requestedArch: string): Promise<Directory> {
   const enginePlatform = await dag.defaultPlatform()

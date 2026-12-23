@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, io::Read};
+use std::io::Read;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
@@ -24,11 +24,6 @@ pub const MANIFEST_DIGEST_HEX_BYTES: usize = 64;
 pub const SHARE_MOUNT_POINT: &str = "/worktree";
 pub const SHARE_FILESYSTEM: &str = "virtiofs";
 pub const SHARE_TAG: &str = "gitvane-worktree";
-pub const DEFAULT_STDIO_QUEUE_FRAMES: usize = 16;
-pub const DEFAULT_CONTROL_QUEUE_FRAMES: usize = 8;
-pub const DEFAULT_MCP_QUEUE_FRAMES: usize = 8;
-pub const DEFAULT_EGRESS_QUEUE_FRAMES: usize = 8;
-pub const MAX_QUEUE_FRAMES_PER_CHANNEL: usize = 64;
 const MOUNT_ROOT_FIELD: &str = "mount_root";
 const VERSION_FIELD: &str = "version";
 
@@ -308,31 +303,19 @@ pub struct MountIdentity {
 impl GuestHandshake {
     pub fn decode(payload: &[u8]) -> Result<Self> {
         let value: serde_json::Value =
-            serde_json::from_slice(payload).map_err(|_| Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            })?;
+            serde_json::from_slice(payload).map_err(|_| invalid_handshake())?;
         let version = value
             .get(VERSION_FIELD)
             .and_then(serde_json::Value::as_u64)
             .and_then(|version| u8::try_from(version).ok())
-            .ok_or(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            })?;
+            .ok_or_else(invalid_handshake)?;
         verify_version(version, MicroVmStage::Handshake)?;
         if let Some(root) = value.get(MOUNT_ROOT_FIELD) {
-            serde_json::from_value::<Option<MountReport>>(root.clone()).map(drop).map_err(
-                |_| Error::MicroVmRefused {
-                    stage: MicroVmStage::Mount,
-                    reason: MicroVmRefusal::ShareMountMismatch,
-                },
-            )?;
+            serde_json::from_value::<Option<MountReport>>(root.clone())
+                .map(drop)
+                .map_err(|_| mount_mismatch())?;
         }
-        serde_json::from_value(value).map_err(|_| Error::MicroVmRefused {
-            stage: MicroVmStage::Handshake,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
-        })
+        serde_json::from_value(value).map_err(|_| invalid_handshake())
     }
 
     pub fn verify_mount_root(&self, expected_challenge: &str) -> Result<()> {
@@ -344,10 +327,7 @@ impl GuestHandshake {
                 && expected_challenge.len() == SHARE_CHALLENGE_HEX_BYTES
                 && bool::from(report.challenge.as_bytes().ct_eq(expected_challenge.as_bytes())))
         {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Mount,
-                reason: MicroVmRefusal::ShareMountMismatch,
-            });
+            return Err(mount_mismatch());
         }
         Ok(())
     }
@@ -367,100 +347,9 @@ impl GuestHandshake {
             || self.nonce.as_slice() != nonce
             || self.manifest_digest != manifest
         {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::InvalidGuestProtocol,
-            });
+            return Err(invalid_handshake());
         }
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct QueueLimits {
-    pub stdio_frames: usize,
-    pub control_frames: usize,
-    pub mcp_frames: usize,
-    pub egress_frames: usize,
-}
-
-impl Default for QueueLimits {
-    fn default() -> Self {
-        Self {
-            stdio_frames: DEFAULT_STDIO_QUEUE_FRAMES,
-            control_frames: DEFAULT_CONTROL_QUEUE_FRAMES,
-            mcp_frames: DEFAULT_MCP_QUEUE_FRAMES,
-            egress_frames: DEFAULT_EGRESS_QUEUE_FRAMES,
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct ChannelQueues {
-    stdout: VecDeque<GuestFrame>,
-    stderr: VecDeque<GuestFrame>,
-    stdin: VecDeque<GuestFrame>,
-    control: VecDeque<GuestFrame>,
-    mcp: VecDeque<GuestFrame>,
-    egress: VecDeque<GuestFrame>,
-    limits: QueueLimits,
-}
-
-impl ChannelQueues {
-    pub fn new(limits: QueueLimits) -> Result<Self> {
-        if [limits.stdio_frames, limits.control_frames, limits.mcp_frames, limits.egress_frames]
-            .iter()
-            .any(|capacity| *capacity == 0 || *capacity > MAX_QUEUE_FRAMES_PER_CHANNEL)
-        {
-            return Err(invalid_frame());
-        }
-        Ok(Self { limits, ..Self::default() })
-    }
-
-    pub fn try_push(&mut self, frame: GuestFrame) -> std::result::Result<(), GuestFrame> {
-        let channel = frame.channel();
-        let capacity = self.capacity(channel);
-        let queue = self.queue_mut(channel);
-        if queue.len() >= capacity {
-            return Err(frame);
-        }
-        queue.push_back(frame);
-        Ok(())
-    }
-
-    pub fn pop(&mut self, channel: GuestChannel) -> Option<GuestFrame> {
-        self.queue_mut(channel).pop_front()
-    }
-
-    pub fn len(&self, channel: GuestChannel) -> usize {
-        match channel {
-            GuestChannel::Stdio(StdioChannel::Stdout) => self.stdout.len(),
-            GuestChannel::Stdio(StdioChannel::Stderr) => self.stderr.len(),
-            GuestChannel::Stdio(StdioChannel::Stdin) => self.stdin.len(),
-            GuestChannel::Control => self.control.len(),
-            GuestChannel::Mcp => self.mcp.len(),
-            GuestChannel::Egress => self.egress.len(),
-        }
-    }
-
-    fn capacity(&self, channel: GuestChannel) -> usize {
-        match channel {
-            GuestChannel::Stdio(_) => self.limits.stdio_frames,
-            GuestChannel::Control => self.limits.control_frames,
-            GuestChannel::Mcp => self.limits.mcp_frames,
-            GuestChannel::Egress => self.limits.egress_frames,
-        }
-    }
-
-    fn queue_mut(&mut self, channel: GuestChannel) -> &mut VecDeque<GuestFrame> {
-        match channel {
-            GuestChannel::Stdio(StdioChannel::Stdout) => &mut self.stdout,
-            GuestChannel::Stdio(StdioChannel::Stderr) => &mut self.stderr,
-            GuestChannel::Stdio(StdioChannel::Stdin) => &mut self.stdin,
-            GuestChannel::Control => &mut self.control,
-            GuestChannel::Mcp => &mut self.mcp,
-            GuestChannel::Egress => &mut self.egress,
-        }
     }
 }
 
@@ -492,4 +381,15 @@ fn invalid_frame() -> Error {
         stage: MicroVmStage::Stream,
         reason: MicroVmRefusal::InvalidGuestProtocol,
     }
+}
+
+fn invalid_handshake() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Handshake,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
+    }
+}
+
+fn mount_mismatch() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Mount, reason: MicroVmRefusal::ShareMountMismatch }
 }

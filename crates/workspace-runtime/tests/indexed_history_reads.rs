@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,7 +11,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
-use workspace_runtime::history_reveal::{open_index, reveal_window};
+use workspace_runtime::history_reveal::{RevealOutcome, open_index, reveal_window};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read, execute_read,
@@ -65,8 +64,7 @@ async fn history_index_refuses_a_repository_that_no_longer_opens() {
 }
 
 fn revision_shas(path: &Path) -> BTreeSet<String> {
-    let output =
-        Command::new("git").arg("-C").arg(path).args(["rev-list", "HEAD"]).output().unwrap();
+    let output = git_fixtures::git_command(path).args(["rev-list", "HEAD"]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let shas: BTreeSet<String> = String::from_utf8(output.stdout)
         .unwrap()
@@ -126,10 +124,12 @@ impl Fixture {
             }),
         ));
         let services = ReadServices {
+            remote_credentials: None,
             graph_cache: None,
             graph_pages: None,
             history_index: Some(history),
             review_store: None,
+            code_index: None,
         };
         Self { _root: root, path, scope, scheduler, services, events }
     }
@@ -287,9 +287,7 @@ async fn pin_change_relayouts_before_serving_any_chunk() {
         .into_commit_range()
         .expect("range");
     assert_eq!(initial.nodes.len(), COMMITS);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = git_fixtures::git_command(&fixture.path)
         .args(["rev-parse", "HEAD~5"])
         .output()
         .expect("pin query");
@@ -656,9 +654,26 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_revision_not_found(
     assert!(matches!(outcome, Err(Error::RevisionNotFound { .. })));
 }
 
+#[tokio::test]
+async fn revealing_an_indexed_commit_takes_one_read_of_one_window() {
+    let fixture = Fixture::build();
+    let reads = AtomicUsize::new(0);
+    let read = |operation| {
+        reads.fetch_add(1, Ordering::Relaxed);
+        fixture.read(operation)
+    };
+    let snapshot = open_index(&read, None).await.unwrap();
+    local_completed(&fixture, &snapshot).await;
+    reads.store(0, Ordering::Relaxed);
+    let head = revision_at(&fixture.path, "HEAD");
+    let (sha, outcome) = reveal_window(&read, Some(&snapshot), &head, None, None).await.unwrap();
+    assert_eq!(sha, head);
+    assert!(matches!(outcome, RevealOutcome::Window(range) if range.nodes.len() == COMMITS));
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
 fn revision_at(path: &Path, revision: &str) -> String {
-    let output =
-        Command::new("git").arg("-C").arg(path).args(["rev-parse", revision]).output().unwrap();
+    let output = git_fixtures::git_command(path).args(["rev-parse", revision]).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }

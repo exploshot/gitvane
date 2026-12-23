@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use shared_errors::{Error, Result};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrReviewDecision, PullRequestMergeability,
@@ -21,7 +22,6 @@ use super::pr_qualifiers::{
 };
 use super::pr_query_expr::{Expr, GroupFault, lex};
 use super::pull_requests::{PullRequestRowView, ci_tone};
-use super::stack::{CiState, ci_state};
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::messages::escape_control;
@@ -95,12 +95,12 @@ impl CiBucket {
         }
     }
 
-    fn of(state: CiState) -> Option<Self> {
-        match state {
-            CiState::Success => Some(Self::Success),
-            CiState::Failure => Some(Self::Failure),
-            CiState::Running | CiState::Pending => Some(Self::Pending),
-            CiState::Neutral | CiState::Unknown => None,
+    fn of(outcome: CheckOutcome) -> Option<Self> {
+        match outcome {
+            CheckOutcome::Passed => Some(Self::Success),
+            CheckOutcome::Failed | CheckOutcome::Cancelled => Some(Self::Failure),
+            CheckOutcome::Running | CheckOutcome::Pending => Some(Self::Pending),
+            CheckOutcome::Neutral | CheckOutcome::Unknown => None,
         }
     }
 }
@@ -306,7 +306,7 @@ impl RowFacts {
             ci: display
                 .ci_rollup
                 .as_deref()
-                .and_then(|rollup| CiBucket::of(ci_state(&rollup.to_lowercase()))),
+                .and_then(|rollup| CiBucket::of(CheckOutcome::of(rollup))),
             labels: display
                 .labels
                 .iter()

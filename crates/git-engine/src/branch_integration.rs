@@ -1,4 +1,7 @@
-use crate::checkout_filters::require_unfiltered_checkout;
+use crate::checkout::safe_checkout;
+use crate::checkout_filters::{
+    conflicts_are_unmodified, materialize_from, require_unfiltered_checkout,
+};
 use std::{
     fs,
     io::Read,
@@ -6,15 +9,15 @@ use std::{
 };
 
 use git2::{
-    ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState, StatusOptions,
-    WorktreeAddOptions, WorktreePruneOptions, build::CheckoutBuilder,
+    CheckoutNotificationType, ErrorCode, MergeOptions, Oid, Reference, Repository, RepositoryState,
+    StatusOptions, WorktreeAddOptions, WorktreePruneOptions, build::CheckoutBuilder,
 };
-use shared_errors::{BranchIntegrationRejection, Error};
+use shared_errors::{BranchIntegrationRejection, CheckoutFilterRefusal, Error};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, ConflictResolution, MergeConflict, RebasePause, RebaseRecoveryEntry,
-    RebaseRecoveryPhase,
+    BranchIntegrationSession, ConflictResolution, IntegrationLeftover, MergeConflict, RebasePause,
+    RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 
 use crate::{
@@ -25,8 +28,10 @@ use crate::{
     },
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository, with_admitted_worktree},
+    sequence_state::repository_operation_in_progress,
     structural_replay,
     validation::validated_oid,
+    worktrees::with_rollback,
 };
 
 const OPERATION: &str = "branch_integration";
@@ -286,7 +291,7 @@ pub(crate) fn blocking_dirty_paths(
     scope: DirtyScope,
 ) -> Result<Option<(Vec<String>, usize)>, Error> {
     let repo = open_repository(path)?;
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Ok(Some((Vec::new(), 0)));
     }
     let dirty = dirty_status_paths(&repo)?;
@@ -592,6 +597,12 @@ fn require_candidate(
     if request.source_ref == request.target_ref {
         return Err(refusal(BranchIntegrationRejection::InvalidPair));
     }
+    let moving_ref = if request.operation == BranchIntegrationOperation::Rebase {
+        &request.source_ref
+    } else {
+        &request.target_ref
+    };
+    require_available_branch(repo, moving_ref)?;
     let expected_source = validated_oid(&request.expected_source_oid)?;
     let expected_target = validated_oid(&request.expected_target_oid)?;
     let source_oid = tip(repo, &request.source_ref)?;
@@ -622,13 +633,7 @@ fn require_candidate(
     }
     if request.operation != BranchIntegrationOperation::Rebase && candidate.blocked_reason.is_some()
     {
-        if let Some(path) = checked_out_path(&worktrees, &request.target_ref)? {
-            if !same_path(Path::new(path), &repo_root)? {
-                return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
-                    branch_ref: request.target_ref.clone(),
-                    path: path.to_owned(),
-                }));
-            }
+        if checked_out_path(&worktrees, &request.target_ref)?.is_some() {
             return match candidate.blocked_reason {
                 Some(BranchIntegrationBlockReason::DirtyTarget { paths, omitted }) => {
                     Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }))
@@ -675,12 +680,28 @@ fn require_candidate(
     Ok((source_oid, target_oid, candidate))
 }
 
+fn require_available_branch(repo: &Repository, branch_ref: &str) -> Result<(), Error> {
+    crate::ref_transaction::refuse_branch_use(repo, branch_name(branch_ref)?, |admin| {
+        admin == repo.path()
+    })
+    .map_err(|error| match error {
+        Error::WorktreeBranchCheckedOut { worktree_path, .. } => {
+            refusal(BranchIntegrationRejection::CheckedOutElsewhere {
+                branch_ref: branch_ref.to_owned(),
+                path: worktree_path,
+            })
+        }
+        error => error,
+    })
+}
+
 fn update_ref(
     repo: &Repository,
     branch_ref: &str,
     previous: Oid,
     result: Oid,
 ) -> Result<(), Error> {
+    require_available_branch(repo, branch_ref)?;
     match repo.reference_matching(branch_ref, result, true, previous, REFLOG_MESSAGE) {
         Ok(_) => Ok(()),
         Err(error) if error.code() == ErrorCode::Locked => {
@@ -693,25 +714,47 @@ fn update_ref(
     }
 }
 
-fn checkout_result(repo: &Repository, result: Oid) -> Result<(), Error> {
-    let object = repo.find_object(result, None).map_err(|error| git_err(OPERATION, error))?;
-    let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
-    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
-        .checkout_tree(&object, Some(&mut checkout))
-        .map_err(|error| git_err(OPERATION, error))
-}
-
-fn restore_checkout(repo: &Repository, previous: Oid) -> Result<(), Error> {
+fn restore_checkout(
+    repo: &Repository,
+    result: Oid,
+    previous: Oid,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let applied = repo
+        .find_commit(result)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| git_err(OPERATION, error))?;
     let object = repo.find_object(previous, None).map_err(|error| git_err(OPERATION, error))?;
+    let tree = object.peel_to_tree().map_err(|error| git_err(OPERATION, error))?;
+    let mut paths = Vec::new();
     let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
-        .checkout_tree(&object, Some(&mut checkout))
-        .map_err(|error| git_err(OPERATION, error))
+    checkout.safe().baseline(&applied).notify_on(CheckoutNotificationType::CONFLICT);
+    checkout.notify(|_, path, _, _, _| {
+        if let Some(path) = path {
+            paths.push(path.to_path_buf());
+        }
+        true
+    });
+    let result = match require_unfiltered_checkout(repo, Some(&object), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable {
+            reason: CheckoutFilterRefusal::Libgit2Checkout,
+            ..
+        }) => return materialize_from(repo, Some(&applied), &tree, environment),
+        gated => gated?,
+    }
+    .checkout_tree(&object, Some(&mut checkout));
+    drop(checkout);
+    if result.is_err() && conflicts_are_unmodified(repo, &paths, environment)? {
+        return materialize_from(repo, Some(&applied), &tree, environment);
+    }
+    result.map_err(|error| git_err(OPERATION, error))
 }
 
-fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<(), Error> {
+fn merge_scoped_checkout(
+    repo: &Repository,
+    source: Oid,
+    target: Oid,
+) -> Result<CheckoutBuilder<'static>, Error> {
     let ancestor = repo.merge_base(source, target).map_err(|error| git_err(OPERATION, error))?;
     let ancestor_tree = repo
         .find_commit(ancestor)
@@ -738,15 +781,34 @@ fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<()
     if paths.is_empty() {
         return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() });
     }
-    let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     for path in paths {
         checkout.path(path).map_err(|error| git_err(OPERATION, error))?;
     }
-    require_unfiltered_checkout(repo, Some(&object), None, &checkout)?
-        .checkout_tree(&object, Some(&mut checkout))
-        .map_err(|error| git_err(OPERATION, error))
+    Ok(checkout)
+}
+
+fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<(), Error> {
+    let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
+    let mut checkout = merge_scoped_checkout(repo, source, target)?;
+    match require_unfiltered_checkout(repo, Some(&object), None, &checkout) {
+        Err(Error::CheckoutFilterUnavailable {
+            reason: CheckoutFilterRefusal::Libgit2Checkout,
+            ..
+        }) => return abort_filtered_merge(repo),
+        gated => gated?,
+    }
+    .checkout_tree(&object, Some(&mut checkout))
+    .map_err(|error| git_err(OPERATION, error))
+}
+
+fn abort_filtered_merge(repo: &Repository) -> Result<(), Error> {
+    let path = repo
+        .workdir()
+        .and_then(Path::to_str)
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
+    crate::merge::abort_merge(path, crate::GitEnvironmentPolicy::ScrubInherited).map(|_| ())
 }
 
 fn publish_result(
@@ -755,6 +817,7 @@ fn publish_result(
     branch_ref: &str,
     previous: Oid,
     result: Oid,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let current = checked_out_path(&list_worktrees(repo_path)?, branch_ref)?
         .map(|path| same_path(Path::new(path), current_path(repo)?))
@@ -766,13 +829,17 @@ fn publish_result(
                 branch_ref: branch_ref.to_owned(),
             }));
         }
-        checkout_result(repo, result)?;
+        let object = repo.find_object(result, None).map_err(|error| git_err(OPERATION, error))?;
+        safe_checkout(repo, &object, branch_ref, environment)?;
     }
     if let Err(error) = update_ref(repo, branch_ref, previous, result) {
-        if current {
-            restore_checkout(repo, previous)?;
+        if !current {
+            return Err(error);
         }
-        return Err(error);
+        return Err(match restore_checkout(repo, result, previous, environment) {
+            Ok(()) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        });
     }
     Ok(())
 }
@@ -793,7 +860,35 @@ fn applied(
         moved_commits,
         moved_commit_ids,
         undo_ref: format!("{branch_ref}@{{1}}"),
+        leftover: None,
     }
+}
+
+fn retire_session(
+    repo: &Repository,
+    worktree_path: &str,
+    temporary: Option<&str>,
+) -> Result<(), Error> {
+    match temporary {
+        Some(name) => prune_temporary(repo, name),
+        None => remove_session(&open_repository(worktree_path)?),
+    }
+}
+
+fn with_leftover(
+    mut outcome: BranchIntegrationOutcome,
+    worktree_path: &str,
+    retired: Result<(), Error>,
+) -> BranchIntegrationOutcome {
+    if let (BranchIntegrationOutcome::Applied { leftover, .. }, Err(error)) =
+        (&mut outcome, retired)
+    {
+        *leftover = Some(IntegrationLeftover {
+            worktree_path: worktree_path.to_owned(),
+            reason: error.to_string(),
+        });
+    }
+    outcome
 }
 
 fn fast_forward(
@@ -803,9 +898,10 @@ fn fast_forward(
     source: Oid,
     target: Oid,
     moved: u32,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<BranchIntegrationOutcome, Error> {
     let moved_ids = source_commits(repo, source, target)?;
-    publish_result(repo, repo_path, &request.target_ref, target, source)?;
+    publish_result(repo, repo_path, &request.target_ref, target, source, environment)?;
     Ok(applied(request.operation, &request.target_ref, target, source, moved, moved_ids))
 }
 
@@ -849,16 +945,17 @@ fn temporary_worktree(
     }
     let opened = match crate::repository::open_admitted_linked_worktree(&path, OPERATION) {
         Ok(opened) => opened,
-        Err(error) => {
-            prune_temporary(repo, &name)?;
-            return Err(error);
-        }
+        Err(error) => return Err(with_rollback(error, prune_temporary(repo, &name))),
     };
     Ok((opened, path, name))
 }
 
 fn prune_temporary(repo: &Repository, name: &str) -> Result<(), Error> {
     let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
+    prune_reserved(repo, name)
+}
+
+fn prune_reserved(repo: &Repository, name: &str) -> Result<(), Error> {
     let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true);
@@ -961,15 +1058,11 @@ pub fn continue_branch_integration_rebase(
                 });
             }
             Err(error) => {
-                abort_rebase(source_worktree_path, pause.clone())?;
-                cleanup_rebase_session(source_worktree_path, pause, environment)?;
-                let source_repo = open_repository(source_worktree_path)?;
-                remove_session(&source_repo)?;
-                if let Some(name) = name.as_deref() {
-                    let repo = open_repository(repo_path)?;
-                    prune_temporary(&repo, name)?;
-                }
-                return Err(error);
+                let cleanup = abort_rebase(source_worktree_path, pause.clone())
+                    .and_then(|_| cleanup_rebase_session(source_worktree_path, pause, environment))
+                    .and_then(|()| open_repository(repo_path))
+                    .and_then(|repo| retire_session(&repo, source_worktree_path, name.as_deref()));
+                return Err(with_rollback(error, cleanup));
             }
         };
     if let Some(pause) = execution.pause {
@@ -990,19 +1083,16 @@ pub fn continue_branch_integration_rebase(
         .map_err(|_| Error::Validation { reason: SOURCE_COUNT_EXCEEDS_BOUND.to_owned() })?;
     let moved_ids = source_commits(&repo, source, target)?;
     let result = validated_oid(&execution.sequencer_head_oid)?;
-    let source_repo = open_repository(source_worktree_path)?;
-    remove_session(&source_repo)?;
-    if let Some(name) = name {
-        prune_temporary(&repo, &name)?;
-    }
-    Ok(applied(
+    let outcome = applied(
         BranchIntegrationOperation::Rebase,
         &request.source_ref,
         source,
         result,
         moved,
         moved_ids,
-    ))
+    );
+    let retired = retire_session(&repo, source_worktree_path, name.as_deref());
+    Ok(with_leftover(outcome, source_worktree_path, retired))
 }
 
 pub fn abort_branch_integration_rebase(
@@ -1021,15 +1111,14 @@ pub fn abort_branch_integration_rebase(
     validated_oid(&request.expected_target_oid)?;
     let name =
         require_registered_integration_rebase(repo_path, source_worktree_path, request, &pause)?;
+    let repo = open_repository(repo_path)?;
+    let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     abort_rebase(source_worktree_path, pause.clone())?;
     cleanup_rebase_session(source_worktree_path, pause, environment)?;
-    let source_repo = open_repository(source_worktree_path)?;
-    remove_session(&source_repo)?;
-    let repo = open_repository(repo_path)?;
-    if let Some(name) = name {
-        prune_temporary(&repo, &name)?;
+    match name {
+        Some(name) => prune_reserved(&repo, &name),
+        None => remove_session(&open_repository(source_worktree_path)?),
     }
-    Ok(())
 }
 
 fn merge(
@@ -1039,7 +1128,7 @@ fn merge(
     source: Oid,
     target: Oid,
     moved: u32,
-    policy: StructuralPolicy,
+    mode: IntegrationMode,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if source == target {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -1052,7 +1141,7 @@ fn merge(
     if index.len() > MAX_MERGE_INDEX_ENTRIES {
         return Err(Error::Validation { reason: MERGE_INDEX_EXCEEDS_BOUND.to_owned() });
     }
-    if index.has_conflicts() && policy.is_enabled() {
+    if index.has_conflicts() && mode.policy.is_enabled() {
         structural_replay::resolve_merge_conflicts_in_memory(repo, &mut index)?;
     }
     if index.has_conflicts() {
@@ -1080,6 +1169,13 @@ fn merge(
             let annotated = worktree
                 .find_annotated_commit(source)
                 .map_err(|error| git_err(OPERATION, error))?;
+            if name.is_none() {
+                let incoming = worktree
+                    .find_object(source, None)
+                    .map_err(|error| git_err(OPERATION, error))?;
+                let probe = merge_scoped_checkout(&worktree, source, target)?;
+                require_unfiltered_checkout(&worktree, Some(&incoming), None, &probe)?;
+            }
             let mut checkout = CheckoutBuilder::new();
             checkout.safe();
             write_session(&worktree, request)?;
@@ -1088,7 +1184,7 @@ fn merge(
                 .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
                 .map_err(|error| git_err(OPERATION, error))?;
             let mut worktree_index = worktree.index().map_err(|error| git_err(OPERATION, error))?;
-            if worktree_index.has_conflicts() && policy.is_enabled() {
+            if worktree_index.has_conflicts() && mode.policy.is_enabled() {
                 structural_replay::resolve_merge_conflicts(&worktree, &mut worktree_index)?;
             }
             Ok((path.to_owned(), conflict_paths(&worktree_index)?))
@@ -1096,19 +1192,20 @@ fn merge(
         let (path, paths) = match merged {
             Ok(merged) => merged,
             Err(error) => {
-                if marked {
-                    remove_session(&worktree)?;
-                }
-                drop(worktree);
-                if let Some(name) = name {
-                    prune_temporary(repo, &name)?;
-                }
-                return Err(error);
+                let cleanup = match &name {
+                    Some(name) => {
+                        drop(worktree);
+                        prune_temporary(repo, name)
+                    }
+                    None if marked => remove_session(&worktree),
+                    None => Ok(()),
+                };
+                return Err(with_rollback(error, cleanup));
             }
         };
         if paths.is_empty() {
             drop(worktree);
-            return continue_branch_integration_merge(repo_path, &path, request, policy);
+            return continue_branch_integration_merge(repo_path, &path, request, mode.policy);
         }
         return Ok(BranchIntegrationOutcome::Conflicted {
             operation: request.operation,
@@ -1126,11 +1223,12 @@ fn merge(
     let result = repo
         .commit(None, &signature, &signature, &message, &tree, &[&base, &head])
         .map_err(|error| git_err(OPERATION, error))?;
-    publish_result(repo, repo_path, &request.target_ref, target, result)?;
+    publish_result(repo, repo_path, &request.target_ref, target, result, mode.environment)?;
     Ok(applied(request.operation, &request.target_ref, target, result, moved, moved_ids))
 }
 
-struct RebaseMode {
+#[derive(Clone, Copy)]
+struct IntegrationMode {
     environment: crate::GitEnvironmentPolicy,
     policy: StructuralPolicy,
 }
@@ -1142,7 +1240,7 @@ fn rebase(
     source: Oid,
     target: Oid,
     moved: u32,
-    mode: RebaseMode,
+    mode: IntegrationMode,
 ) -> Result<BranchIntegrationOutcome, Error> {
     if moved == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -1158,8 +1256,8 @@ fn rebase(
         let (worktree, path, name) = temporary_worktree(repo, &request.source_ref)?;
         drop(worktree);
         let Some(path) = path.to_str() else {
-            prune_temporary(repo, &name)?;
-            return Err(Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() });
+            let error = Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() };
+            return Err(with_rollback(error, prune_temporary(repo, &name)));
         };
         (path.to_owned(), Some(name))
     };
@@ -1200,16 +1298,18 @@ fn rebase(
                 .map_err(|error| git_err(OPERATION, error))?;
         Ok(applied(request.operation, &request.source_ref, source, result, moved, moved_ids))
     })();
-    if !matches!(&execution, Ok(BranchIntegrationOutcome::Conflicted { .. })) {
-        if marked {
-            let source_repo = open_repository(&source_path)?;
-            remove_session(&source_repo)?;
+    let retire = || {
+        if marked || temporary_name.is_some() {
+            retire_session(repo, &source_path, temporary_name.as_deref())
+        } else {
+            Ok(())
         }
-        if let Some(name) = temporary_name {
-            prune_temporary(repo, &name)?;
-        }
+    };
+    match execution {
+        Ok(outcome @ BranchIntegrationOutcome::Conflicted { .. }) => Ok(outcome),
+        Ok(outcome) => Ok(with_leftover(outcome, &source_path, retire())),
+        Err(error) => Err(with_rollback(error, retire())),
     }
-    execution
 }
 
 pub fn integrate_branches(
@@ -1227,12 +1327,24 @@ pub fn integrate_branches(
     current_path(&repo)?;
     let (source, target, candidate) = require_candidate(&repo, repo_path, request)?;
     match request.operation {
-        BranchIntegrationOperation::FastForward => {
-            fast_forward(&repo, repo_path, request, source, target, candidate.source_commit_count)
-        }
-        BranchIntegrationOperation::Merge => {
-            merge(&repo, repo_path, request, source, target, candidate.source_commit_count, policy)
-        }
+        BranchIntegrationOperation::FastForward => fast_forward(
+            &repo,
+            repo_path,
+            request,
+            source,
+            target,
+            candidate.source_commit_count,
+            environment,
+        ),
+        BranchIntegrationOperation::Merge => merge(
+            &repo,
+            repo_path,
+            request,
+            source,
+            target,
+            candidate.source_commit_count,
+            IntegrationMode { environment, policy },
+        ),
         BranchIntegrationOperation::Rebase => rebase(
             &repo,
             repo_path,
@@ -1240,7 +1352,7 @@ pub fn integrate_branches(
             source,
             target,
             candidate.source_commit_count,
-            RebaseMode { environment, policy },
+            IntegrationMode { environment, policy },
         ),
     }
 }
@@ -1451,22 +1563,21 @@ pub fn continue_branch_integration_merge(
         .map_err(|_| Error::Validation { reason: SOURCE_COUNT_EXCEEDS_BOUND.to_owned() })?;
     let moved_ids = source_commits(&worktree, source, target)?;
     update_ref(&worktree, &request.target_ref, target, result)?;
-    worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
-    remove_session(&worktree)?;
-    drop((tree, base, head));
-    drop(worktree);
-    if let Some(name) = temporary {
-        let root = open_repository(repo_path)?;
-        prune_temporary(&root, &name)?;
-    }
-    Ok(applied(
+    let outcome = applied(
         BranchIntegrationOperation::Merge,
         &request.target_ref,
         target,
         result,
         moved,
         moved_ids,
-    ))
+    );
+    let settled = worktree.cleanup_state().map_err(|error| git_err(OPERATION, error));
+    drop((tree, base, head));
+    drop(worktree);
+    let retired = open_repository(repo_path)
+        .and_then(|root| retire_session(&root, worktree_path, temporary.as_deref()));
+    let retired = if temporary.is_some() { retired } else { settled.and(retired) };
+    Ok(with_leftover(outcome, worktree_path, retired))
 }
 
 pub fn abort_branch_integration_merge(
@@ -1476,15 +1587,19 @@ pub fn abort_branch_integration_merge(
 ) -> Result<(), Error> {
     let (worktree, source, target, temporary) =
         require_merge_session(repo_path, worktree_path, request)?;
-    restore_merge_paths(&worktree, source, target)?;
-    worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
-    remove_session(&worktree)?;
-    drop(worktree);
-    if let Some(name) = temporary {
-        let root = open_repository(repo_path)?;
-        prune_temporary(&root, &name)?;
+    let root = open_repository(repo_path)?;
+    let _reservation = crate::checkout_reservations::lock_common(root.commondir())?;
+    match temporary {
+        Some(name) => {
+            drop(worktree);
+            prune_reserved(&root, &name)
+        }
+        None => {
+            restore_merge_paths(&worktree, source, target)?;
+            worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
+            remove_session(&worktree)
+        }
     }
-    Ok(())
 }
 
 fn require_undo_branch_integration(
@@ -1512,17 +1627,11 @@ fn require_undo_branch_integration(
     if !authorized || entry.id_new() != current || entry.id_old() != previous {
         return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
     }
-    let root = canonical_path(current_path(repo)?)?;
-    if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)? {
-        if !same_path(Path::new(path), &root)? {
-            return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
-                branch_ref: branch_ref.to_owned(),
-                path: path.to_owned(),
-            }));
-        }
-        if let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)? {
-            return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
-        }
+    require_available_branch(repo, branch_ref)?;
+    if let Some(path) = checked_out_path(&list_worktrees(repo_path)?, branch_ref)?
+        && let Some((paths, omitted)) = blocking_dirty_paths(path, DirtyScope::Any)?
+    {
+        return Err(refusal(BranchIntegrationRejection::DirtyTarget { paths, omitted }));
     }
     Ok((current, previous))
 }
@@ -1558,7 +1667,8 @@ pub fn undo_branch_integration(
         expected_result_oid,
         previous_oid,
     )?;
-    publish_result(&repo, repo_path, branch_ref, current, previous)?;
+    let environment = crate::GitEnvironmentPolicy::ScrubInherited;
+    publish_result(&repo, repo_path, branch_ref, current, previous, environment)?;
     Ok(BranchIntegrationOutcome::Undone {
         branch_ref: branch_ref.to_owned(),
         previous_oid: current.to_string(),
@@ -1599,19 +1709,9 @@ pub fn get_branch_integration_conflicts(
     request: &BranchIntegrationRequest,
     pause: Option<&RebasePause>,
 ) -> Result<Vec<MergeConflict>, Error> {
-    match (source_worktree_path, pause) {
-        (Some(source), Some(pause)) => {
-            require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
-            with_admitted_worktree(Path::new(source), OPERATION, || {
-                crate::get_merge_conflicts(sequencer_path)
-            })
-        }
-        (None, None) => {
-            require_merge_session(repo_path, sequencer_path, request)?;
-            crate::get_merge_conflicts(sequencer_path)
-        }
-        _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
-    }
+    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, || {
+        crate::get_merge_conflicts(sequencer_path)
+    })
 }
 
 pub fn resolve_branch_integration_conflicts(
@@ -1622,16 +1722,27 @@ pub fn resolve_branch_integration_conflicts(
     pause: Option<&RebasePause>,
     resolutions: &[ConflictResolution],
 ) -> Result<(), Error> {
+    with_conflict_session(repo_path, source_worktree_path, sequencer_path, request, pause, || {
+        crate::resolve_merge_conflicts(sequencer_path, resolutions)
+    })
+}
+
+fn with_conflict_session<T>(
+    repo_path: &str,
+    source_worktree_path: Option<&str>,
+    sequencer_path: &str,
+    request: &BranchIntegrationRequest,
+    pause: Option<&RebasePause>,
+    action: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
     match (source_worktree_path, pause) {
         (Some(source), Some(pause)) => {
             require_active_rebase_conflict(repo_path, source, sequencer_path, request, pause)?;
-            with_admitted_worktree(Path::new(source), OPERATION, || {
-                crate::resolve_merge_conflicts(sequencer_path, resolutions)
-            })
+            with_admitted_worktree(Path::new(source), OPERATION, action)
         }
         (None, None) => {
             require_merge_session(repo_path, sequencer_path, request)?;
-            crate::resolve_merge_conflicts(sequencer_path, resolutions)
+            action()
         }
         _ => Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() }),
     }

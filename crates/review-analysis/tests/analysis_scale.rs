@@ -1,7 +1,5 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use git2::Repository;
-use review_analysis::analyze_pull_request_with_rules_and_phase_durations;
 use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
     ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
@@ -86,8 +84,7 @@ fn dense_content(changed: bool) -> String {
 }
 
 fn scale_fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let (directory, repository) = test_support::repository();
     let mut paths = Vec::with_capacity(PLAIN_FILE_COUNT + 1);
     write_file(directory.path(), DENSE_PATH, dense_content(false));
     paths.push(DENSE_PATH.to_string());
@@ -111,13 +108,31 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
     let fixture = scale_fixture();
     let population = fixture.inventory.files.len();
     assert!(population >= MIN_SCALE_FILES);
-    let (_, durations) = analyze_pull_request_with_rules_and_phase_durations(
+    let local_diff_started = Instant::now();
+    let evidence = git_engine::exact_tree_to_tree_review_evidence(
+        fixture.repo_path(),
+        &fixture.inventory.scope.base_oid,
+        &fixture.inventory.scope.head_oid,
+    )
+    .expect("local review evidence");
+    let local_diff_duration = local_diff_started.elapsed();
+    let (_, mut durations) = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.repo_path(),
         &fixture.inventory,
-        &ReviewOrderRuleTable::default(),
-        &ReviewOrderRuleSource::Global,
+        review_analysis::ReviewOrderRuleInput {
+            table: &ReviewOrderRuleTable::default(),
+            source: &ReviewOrderRuleSource::Global,
+        },
+        &review_analysis::ReviewHotspotInput::Available(std::collections::BTreeMap::new()),
+        evidence,
+        review_analysis::ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok(String::new()),
+            publish: &mut |_| Ok(()),
+        },
     )
     .expect("analyze bounded review inventory");
+    durations.authoritative_diff += local_diff_duration;
     eprintln!(
         "{AUTHORITATIVE_DIFF_METRIC}={} files={population}",
         durations.authoritative_diff.as_millis()

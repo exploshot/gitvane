@@ -1,3 +1,4 @@
+use crate::common;
 use git_engine::{MergeStatus, continue_merge, get_merge_conflicts, start_merge};
 use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
@@ -32,8 +33,7 @@ fn scenario_contents(
     our_content: &str,
     their_content: &str,
 ) -> (tempfile::TempDir, Repository) {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     commit_file_at(&repo, PATH, base_content);
     let original_head = repo.head().unwrap().name().unwrap().to_owned();
     let base = repo.head().unwrap().peel_to_commit().unwrap();
@@ -50,6 +50,7 @@ fn scenario_contents(
 
 #[test]
 fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
+    common::configure_real_structural_helper();
     for (policy, expected_resolved) in [
         (git_engine::StructuralPolicy::Enabled, true),
         (git_engine::StructuralPolicy::Disabled, false),
@@ -86,6 +87,7 @@ fn continue_merge_applies_selected_structural_policy_to_remaining_conflicts() {
 
 #[test]
 fn independent_functions_resolve_only_when_enabled() {
+    common::configure_real_structural_helper();
     let (enabled_dir, enabled) = scenario("rs_adjacent_functions");
     let outcome = start_merge(
         enabled_dir.path().to_str().unwrap(),
@@ -120,9 +122,7 @@ fn independent_functions_resolve_only_when_enabled() {
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     assert!(refreshed_index(&disabled).has_conflicts());
     let (stock_dir, stock) = scenario("rs_adjacent_functions");
-    let result = std::process::Command::new("git")
-        .arg("-C")
-        .arg(stock_dir.path())
+    let result = test_support::git_command(stock_dir.path())
         .args(["merge", "--no-edit", BRANCH])
         .output()
         .unwrap();
@@ -149,6 +149,7 @@ fn independent_functions_resolve_only_when_enabled() {
 
 #[test]
 fn same_entity_edit_remains_conflicted() {
+    common::configure_real_structural_helper();
     let (directory, repo) = scenario_contents(
         "const VALUE: i32 = 1;\n",
         "const VALUE: i32 = 2;\n",
@@ -216,9 +217,7 @@ fn resolved_merge() -> ResolvedMerge {
     .unwrap();
     assert!(matches!(started.status, MergeStatus::Conflicted));
     std::fs::write(directory.path().join(PATH), RESOLVED_CONTENT).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(PATH)).unwrap();
-    index.write().unwrap();
+    test_support::stage(&repo, PATH);
     assert!(!refreshed_index(&repo).has_conflicts());
     ResolvedMerge { directory, repo }
 }

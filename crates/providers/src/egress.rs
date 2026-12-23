@@ -12,17 +12,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use sha1::{Digest, Sha1};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use reqwest::{
     Url,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
     redirect::Policy,
 };
+use rustls::server::Acceptor;
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
+    OPENAI_SERVICE_URL,
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
@@ -33,7 +35,8 @@ use crate::contract::auth::{
     OsApiCredentialStore,
 };
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
-use crate::model_lanes::{ModelKeychain, OsModelKeychain};
+use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
+use crate::model_spend::{RunSpendMeter, SpendReservation};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
 
@@ -48,16 +51,30 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
+const ANTIGRAVITY_RUN_HOSTS: [&str; 4] = [
+    "oauth2.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "aicode.googleapis.com",
+];
+const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 2] = ["accounts.google.com", "www.googleapis.com"];
+const TUNNEL_STATUS: u16 = 200;
+const TUNNEL_PATH: &str = "/";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
 const CODEX_AUTH_PATH: &str = "/oauth/token";
 const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
 const MODEL_CHATGPT_BUNDLE_PATH: &str = "/backend-api/wham/config/bundle";
-const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
+pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
+pub(crate) const MESSAGES_RESOURCE: &str = "messages";
+const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
+const FREE_RESOURCES: [&str; 2] = ["messages/count_tokens", "models"];
+const SUCCESS_STATUSES: std::ops::Range<u16> = 200..300;
+const REDACTED_SECRET: &[u8] = b"[REDACTED]";
 const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const ACCOUNT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
@@ -83,7 +100,7 @@ const MAX_GUEST_HEADERS: usize = 14;
 const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const JSON_CONTENT_TYPE: &str = "application/json";
-const BEARER_PREFIX: &[u8] = b"Bearer ";
+pub(crate) const BEARER_PREFIX: &[u8] = b"Bearer ";
 const PACKAGE_HOSTS: &[&str] = &[
     PACKAGE_NIX_CACHE_HOST,
     "index.crates.io",
@@ -152,6 +169,15 @@ pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
 pub enum EgressMethod {
     Get,
     Post,
+    Connect,
+}
+
+pub fn model_host_methods(host: &str) -> Vec<EgressMethod> {
+    if ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host) {
+        vec![EgressMethod::Connect]
+    } else {
+        vec![EgressMethod::Get, EgressMethod::Post]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +322,9 @@ impl HttpTransport for PinnedHttpsTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         Box::pin(async move {
+            if request.method == EgressMethod::Connect {
+                return open_tunnel(destination).await;
+            }
             let timeouts = egress_timeout_contract()?;
             let websocket_key = websocket_request_key(request)?;
             let client = reqwest::Client::builder()
@@ -310,6 +339,7 @@ impl HttpTransport for PinnedHttpsTransport {
             let mut builder = match request.method {
                 EgressMethod::Get => client.get(&request.url),
                 EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
+                EgressMethod::Connect => return Err(refused()),
             };
             if request.method == EgressMethod::Post {
                 builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
@@ -322,7 +352,9 @@ impl HttpTransport for PinnedHttpsTransport {
                 {
                     return Err(refused());
                 }
-                if name == HeaderName::from_static(ANTHROPIC_KEY_HEADER) {
+                if name == HeaderName::from_static(ANTHROPIC_KEY_HEADER)
+                    && !request.headers.iter().any(|(name, _)| name == ANTHROPIC_VERSION_HEADER)
+                {
                     builder = builder.header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION);
                 }
                 builder = builder.header(name, value);
@@ -340,7 +372,9 @@ impl HttpTransport for PinnedHttpsTransport {
             let response = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, builder.send())
                 .await
                 .map_err(|_| refused())?
-                .map_err(|_| refused())?;
+                .map_err(|error| {
+                    if error.is_connect() { not_sent(&destination.session) } else { refused() }
+                })?;
             if let Some(key) = websocket_key
                 && response.status().as_u16() == WEBSOCKET_STATUS
             {
@@ -426,11 +460,84 @@ pub async fn receive_upstream_websocket(
         .await
         .map_err(|_| refused())?
         .map_err(|_| refused())?;
+    let (sender, receiver) = relay_duplex(upgraded, None)?;
+    Ok(HttpResponse {
+        status: WEBSOCKET_STATUS,
+        location: None,
+        body: EgressBody::WebSocket { accept: expected_accept, sender, receiver },
+    })
+}
+
+async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
+    let connection = tokio::time::timeout(
+        EGRESS_FIRST_REPLY_TIMEOUT,
+        tokio::net::TcpStream::connect(destination.address()),
+    )
+    .await
+    .map_err(|_| refused())?
+    .map_err(|_| refused())?;
+    let (sender, receiver) = relay_tunnel(connection, destination.tls_host())?;
+    Ok(HttpResponse {
+        status: TUNNEL_STATUS,
+        location: None,
+        body: EgressBody::WebSocket { accept: String::new(), sender, receiver },
+    })
+}
+
+type DuplexChannels = (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Result<Option<Vec<u8>>>>);
+
+struct ServerNameGate {
+    host: String,
+    held: Vec<u8>,
+    acceptor: Acceptor,
+}
+
+impl ServerNameGate {
+    fn admit(&mut self, chunk: &[u8]) -> Result<bool> {
+        self.held.extend_from_slice(chunk);
+        let mut unread = chunk;
+        while !unread.is_empty() {
+            if self.acceptor.read_tls(&mut unread).map_err(|_| refused())? == 0 {
+                return Err(refused());
+            }
+            let Some(accepted) = self.acceptor.accept().map_err(|_| refused())? else {
+                continue;
+            };
+            let hello = accepted.client_hello();
+            return if hello.server_name().is_some_and(|name| name.eq_ignore_ascii_case(&self.host))
+            {
+                Ok(true)
+            } else {
+                Err(refused())
+            };
+        }
+        Ok(false)
+    }
+}
+
+pub fn relay_tunnel<S>(connection: S, host: &str) -> Result<DuplexChannels>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    relay_duplex(
+        connection,
+        Some(ServerNameGate {
+            host: host.to_owned(),
+            held: Vec::new(),
+            acceptor: Acceptor::default(),
+        }),
+    )
+}
+
+fn relay_duplex<S>(connection: S, mut gate: Option<ServerNameGate>) -> Result<DuplexChannels>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
     let (sender, mut input) = mpsc::channel::<Vec<u8>>(STREAM_CHANNEL_CAPACITY);
     let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let timeout = Duration::from_secs(egress_timeout_contract()?.inter_chunk_seconds);
     tokio::spawn(async move {
-        let (mut read, mut write) = tokio::io::split(upgraded);
+        let (mut read, mut write) = tokio::io::split(connection);
         let download = async {
             let mut buffer = vec![0; STREAM_CHUNK_BYTES];
             let mut received = 0_usize;
@@ -457,7 +564,16 @@ pub async fn receive_upstream_websocket(
                 {
                     return Err(refused());
                 }
-                tokio::time::timeout(timeout, write.write_all(&chunk))
+                let admitted = if let Some(opening) = gate.as_mut() {
+                    if !opening.admit(&chunk)? {
+                        continue;
+                    }
+                    std::mem::take(&mut opening.held)
+                } else {
+                    chunk
+                };
+                gate = None;
+                tokio::time::timeout(timeout, write.write_all(&admitted))
                     .await
                     .map_err(|_| refused())?
                     .map_err(|_| refused())?;
@@ -472,11 +588,7 @@ pub async fn receive_upstream_websocket(
         };
         let _ = output.send(result).await;
     });
-    Ok(HttpResponse {
-        status: WEBSOCKET_STATUS,
-        location: None,
-        body: EgressBody::WebSocket { accept: expected_accept, sender, receiver },
-    })
+    Ok((sender, receiver))
 }
 
 async fn receive_upstream_response(
@@ -563,6 +675,14 @@ pub trait CredentialAttachment: Send + Sync {
         account_id: &str,
         url: &Url,
     ) -> Result<Option<(HeaderName, HeaderValue)>>;
+
+    fn upstream(&self, _account_id: &str, _url: &Url) -> Result<Option<Url>> {
+        Ok(None)
+    }
+
+    fn paid(&self, _account_id: &str, _url: &Url) -> bool {
+        false
+    }
 }
 
 pub struct NoCredentials;
@@ -580,14 +700,11 @@ impl CredentialAttachment for NoCredentials {
 
 pub struct HostScopedCredentials {
     credentials: Arc<dyn CredentialAttachment>,
-    credential_hosts: Vec<&'static str>,
+    credential_hosts: Vec<String>,
 }
 
 impl HostScopedCredentials {
-    pub fn new(
-        credentials: Arc<dyn CredentialAttachment>,
-        credential_hosts: Vec<&'static str>,
-    ) -> Self {
+    pub fn new(credentials: Arc<dyn CredentialAttachment>, credential_hosts: Vec<String>) -> Self {
         Self { credentials, credential_hosts }
     }
 }
@@ -599,11 +716,19 @@ impl CredentialAttachment for HostScopedCredentials {
         account_id: &str,
         url: &Url,
     ) -> Result<Option<(HeaderName, HeaderValue)>> {
-        if self.credential_hosts.contains(&host) {
+        if self.credential_hosts.iter().any(|allowed| allowed == host) {
             self.credentials.authorization(host, account_id, url)
         } else {
             Ok(None)
         }
+    }
+
+    fn upstream(&self, account_id: &str, url: &Url) -> Result<Option<Url>> {
+        self.credentials.upstream(account_id, url)
+    }
+
+    fn paid(&self, account_id: &str, url: &Url) -> bool {
+        self.credentials.paid(account_id, url)
     }
 }
 
@@ -614,9 +739,22 @@ struct ProfileCredential {
 }
 
 struct ModelCredential {
-    host: &'static str,
+    host: String,
     account_id: String,
-    handle: Option<String>,
+    key: Option<ModelKey>,
+}
+
+#[derive(Clone)]
+struct ModelKey {
+    handle: String,
+    base: String,
+    routed: bool,
+}
+
+fn model_resource<'a>(base: &str, url: &'a Url) -> Option<&'a str> {
+    let resource = url.as_str().strip_prefix(base)?.strip_prefix('/')?;
+    let path = resource.split('?').next()?;
+    PAID_RESOURCES.iter().chain(&FREE_RESOURCES).any(|known| *known == path).then_some(resource)
 }
 
 pub struct ProfileCredentials {
@@ -626,8 +764,8 @@ pub struct ProfileCredentials {
 }
 
 impl ProfileCredentials {
-    pub fn model_hosts(&self) -> Vec<&'static str> {
-        self.model_entries.iter().map(|entry| entry.host).collect()
+    pub fn model_hosts(&self) -> Vec<String> {
+        self.model_entries.iter().map(|entry| entry.host.clone()).collect()
     }
 
     pub fn from_profiles(profiles: &[ProviderProfile]) -> Result<(EgressPolicy, Self)> {
@@ -740,6 +878,35 @@ impl ProfileCredentials {
         Ok((policy, credentials))
     }
 
+    pub fn allow_antigravity_sign_in(
+        &mut self,
+        policy: &mut EgressPolicy,
+        account: &ModelAccountId,
+    ) -> Result<()> {
+        let hosts = ANTIGRAVITY_SIGN_IN_HOSTS.map(str::to_owned).to_vec();
+        self.allow_model_hosts(policy, hosts, account, None)
+    }
+
+    fn allow_model_hosts(
+        &mut self,
+        policy: &mut EgressPolicy,
+        hosts: Vec<String>,
+        account: &ModelAccountId,
+        key: Option<ModelKey>,
+    ) -> Result<()> {
+        for host in hosts {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                policy.hosts.push(AllowedHost::new(&host, model_host_methods(&host))?);
+            }
+            self.model_entries.push(ModelCredential {
+                host,
+                account_id: account.as_str().to_owned(),
+                key: key.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn allow_model_account(
         &mut self,
         policy: &mut EgressPolicy,
@@ -748,39 +915,43 @@ impl ProfileCredentials {
         account: &ModelAccountId,
         refreshable: bool,
     ) -> Result<()> {
-        let hosts: &[&'static str] = match tool {
-            AccountToolKind::ClaudeCode => &[MODEL_ANTHROPIC_HOST],
-            AccountToolKind::Codex => match credential {
-                AccountCredentialReference::SubscriptionProfile => &MODEL_CHATGPT_WORKSPACE_HOSTS,
-                _ => &[MODEL_OPENAI_HOST],
+        if matches!(credential, AccountCredentialReference::Endpoint { .. }) {
+            return Err(refused());
+        }
+        let (hosts, key) = match credential.key_handle().zip(credential.service_url(tool)) {
+            Some((handle, base)) => {
+                let url = Url::parse(base).map_err(|_| refused())?;
+                let host = url.host_str().ok_or_else(refused)?.to_owned();
+                let key = ModelKey {
+                    handle: handle.to_owned(),
+                    base: base.to_owned(),
+                    routed: matches!(
+                        credential,
+                        AccountCredentialReference::OpenAiCompatible { .. }
+                    ),
+                };
+                (vec![host], Some(key))
+            }
+            None => match tool {
+                AccountToolKind::ClaudeCode => (vec![MODEL_ANTHROPIC_HOST.to_owned()], None),
+                AccountToolKind::Codex => {
+                    (MODEL_CHATGPT_WORKSPACE_HOSTS.map(str::to_owned).to_vec(), None)
+                }
+                AccountToolKind::Antigravity => {
+                    (ANTIGRAVITY_RUN_HOSTS.map(str::to_owned).to_vec(), None)
+                }
             },
         };
-        let handle = match credential {
-            AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
-            AccountCredentialReference::SubscriptionProfile => None,
-            AccountCredentialReference::Endpoint { .. } => return Err(refused()),
-        };
-        for host in hosts.iter().copied() {
-            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy
-                    .hosts
-                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
-            }
-            self.model_entries.push(ModelCredential {
-                host,
-                account_id: account.as_str().to_owned(),
-                handle: handle.clone(),
-            });
-        }
+        self.allow_model_hosts(policy, hosts, account, key)?;
         if refreshable
             && tool == AccountToolKind::Codex
             && matches!(credential, AccountCredentialReference::SubscriptionProfile)
         {
             policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
             self.model_entries.push(ModelCredential {
-                host: CODEX_AUTH_HOST,
+                host: CODEX_AUTH_HOST.to_owned(),
                 account_id: account.as_str().to_owned(),
-                handle: None,
+                key: None,
             });
         }
         Ok(())
@@ -802,9 +973,9 @@ impl CredentialAttachment for ProfileCredentials {
             .iter()
             .find(|entry| entry.host == host && entry.account_id == account_id)
         {
-            return match &entry.handle {
-                Some(handle) => {
-                    let secret = self.model_keychain.read(handle).map_err(|_| refused())?;
+            return match &entry.key {
+                Some(key) if model_resource(&key.base, url).is_some() => {
+                    let secret = self.model_keychain.read(&key.handle).map_err(|_| refused())?;
                     let (name, prefix) = if host == MODEL_ANTHROPIC_HOST {
                         (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
                     } else {
@@ -812,7 +983,7 @@ impl CredentialAttachment for ProfileCredentials {
                     };
                     Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
                 }
-                None => Ok(None),
+                _ => Ok(None),
             };
         }
         let entry = self
@@ -847,6 +1018,131 @@ impl CredentialAttachment for ProfileCredentials {
             token,
         )?;
         credential.authorize(url).map(Some)
+    }
+
+    fn upstream(&self, account_id: &str, url: &Url) -> Result<Option<Url>> {
+        let Some(resource) = model_resource(OPENAI_SERVICE_URL, url) else { return Ok(None) };
+        self.model_entries
+            .iter()
+            .filter(|entry| entry.account_id == account_id)
+            .find_map(|entry| entry.key.as_ref().filter(|key| key.routed))
+            .map(|key| Url::parse(&format!("{}/{resource}", key.base)).map_err(|_| refused()))
+            .transpose()
+    }
+
+    fn paid(&self, account_id: &str, url: &Url) -> bool {
+        self.model_entries
+            .iter()
+            .filter(|entry| entry.account_id == account_id)
+            .filter_map(|entry| model_resource(&entry.key.as_ref()?.base, url)?.split('?').next())
+            .any(|resource| PAID_RESOURCES.contains(&resource))
+    }
+}
+
+struct SecretScrubber {
+    secret: ModelSecret,
+    held: Vec<u8>,
+    spend: Option<SpendReservation>,
+}
+
+impl SecretScrubber {
+    fn new(authorization: &HeaderValue) -> Result<Self> {
+        let secret = authorization
+            .as_bytes()
+            .rsplit(|byte| byte.is_ascii_whitespace())
+            .next()
+            .ok_or_else(refused)?;
+        let secret = ModelSecret::new(secret.to_vec()).map_err(|_| refused())?;
+        Ok(Self { secret, held: Vec::new(), spend: None })
+    }
+
+    fn scrub(&mut self, chunk: &[u8]) -> Vec<u8> {
+        if let Some(spend) = &mut self.spend {
+            spend.observe(chunk);
+        }
+        let secret = self.secret.as_bytes();
+        let mut pending = std::mem::take(&mut self.held);
+        pending.extend_from_slice(chunk);
+        let mut clean = Vec::with_capacity(pending.len());
+        let mut rest = pending.as_slice();
+        while let Some(at) = rest.windows(secret.len()).position(|window| window == secret) {
+            clean.extend_from_slice(&rest[..at]);
+            clean.extend_from_slice(REDACTED_SECRET);
+            rest = &rest[at + secret.len()..];
+        }
+        let longest = rest.len().min(secret.len() - 1);
+        let split = (1..=longest)
+            .rev()
+            .find(|length| rest.ends_with(&secret[..*length]))
+            .map_or(rest.len(), |length| rest.len() - length);
+        let (safe, held) = rest.split_at(split);
+        clean.extend_from_slice(safe);
+        self.held = held.to_vec();
+        clean
+    }
+
+    async fn finish(&mut self) -> Result<Vec<u8>> {
+        if let Some(spend) = self.spend.take() {
+            spend.settle().await?;
+        }
+        Ok(std::mem::take(&mut self.held))
+    }
+
+    fn waive(&mut self) {
+        if let Some(spend) = &mut self.spend {
+            spend.waive();
+        }
+    }
+
+    async fn body(mut self, status: u16, body: EgressBody) -> Result<EgressBody> {
+        if !SUCCESS_STATUSES.contains(&status) {
+            self.waive();
+        }
+        Ok(match body {
+            EgressBody::Complete(bytes) => {
+                let mut clean = self.scrub(&bytes);
+                clean.append(&mut self.finish().await?);
+                EgressBody::Complete(clean)
+            }
+            EgressBody::Streaming(input) => EgressBody::Streaming(self.relay(input)),
+            EgressBody::Chunked(input) => EgressBody::Chunked(self.relay(input)),
+            socket @ EgressBody::WebSocket { .. } => socket,
+        })
+    }
+
+    fn relay(
+        mut self,
+        mut input: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+    ) -> mpsc::Receiver<Result<Option<Vec<u8>>>> {
+        let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        tokio::spawn(async move {
+            loop {
+                let item = tokio::select! {
+                    biased;
+                    () = output.closed() => return,
+                    item = input.recv() => item,
+                };
+                let Some(item) = item else { return };
+                let (clean, end) = match item {
+                    Ok(Some(chunk)) => (self.scrub(&chunk), None),
+                    Ok(None) => match self.finish().await {
+                        Ok(held) => (held, Some(Ok(None))),
+                        Err(error) => (Vec::new(), Some(Err(error))),
+                    },
+                    Err(error) => (Vec::new(), Some(Err(error))),
+                };
+                for part in clean.chunks(STREAM_CHUNK_BYTES) {
+                    if output.send(Ok(Some(part.to_vec()))).await.is_err() {
+                        return;
+                    }
+                }
+                if let Some(end) = end {
+                    let _ = output.send(end).await;
+                    return;
+                }
+            }
+        });
+        receiver
     }
 }
 
@@ -933,6 +1229,7 @@ pub struct EgressService {
 pub struct EgressExchangeContext {
     pub session: MicroVmSessionId,
     pub first_reply_deadline: tokio::time::Instant,
+    pub spend: Option<Arc<RunSpendMeter>>,
 }
 
 impl EgressService {
@@ -953,6 +1250,7 @@ impl EgressService {
             EgressExchangeContext {
                 session,
                 first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+                spend: None,
             },
             request,
             body,
@@ -972,7 +1270,7 @@ impl EgressService {
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressExchange> {
-        let EgressExchangeContext { session, first_reply_deadline } = context;
+        let EgressExchangeContext { session, first_reply_deadline, spend } = context;
         let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
         proxy.current_host = event_host(&request.url);
         let result = tokio::time::timeout_at(
@@ -980,8 +1278,7 @@ impl EgressService {
             Self::execute_checked(
                 &mut proxy,
                 &nonce,
-                request,
-                body,
+                (request, body, spend),
                 resolver,
                 transport,
                 credentials,
@@ -1005,8 +1302,7 @@ impl EgressService {
     async fn execute_checked(
         proxy: &mut EgressProxy,
         nonce: &EgressNonce,
-        mut request: EgressRequest,
-        body: &[u8],
+        (mut request, body, spend): (EgressRequest, &[u8], Option<Arc<RunSpendMeter>>),
         resolver: &(impl Resolver + ?Sized),
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
@@ -1073,13 +1369,21 @@ impl EgressService {
             return Err(refused());
         }
         if body.len() > MAX_REQUEST_BODY_BYTES
-            || (request.method == EgressMethod::Get && !body.is_empty())
+            || (request.method != EgressMethod::Post && !body.is_empty())
         {
             proxy.record(
                 &event_host(&request.url),
                 EgressDecision::Refused(EgressRefusal::InvalidRequest),
             );
             return Err(refused());
+        }
+        let guest_url = Url::parse(&request.url).map_err(|_| {
+            proxy
+                .record(INVALID_EVENT_HOST, EgressDecision::Refused(EgressRefusal::InvalidRequest));
+            refused()
+        })?;
+        if let Some(upstream) = credentials.upstream(&request.account_id, &guest_url)? {
+            request.url = upstream.to_string();
         }
         for hop in 0..=MAX_REDIRECTS {
             let hop_started = Instant::now();
@@ -1111,7 +1415,9 @@ impl EgressService {
                 proxy.authorize_redirect(session, nonce, &request, &resolved)?
             };
             let url = Url::parse(&request.url).map_err(|_| refused())?;
-            let authorization =
+            let authorization = if request.method == EgressMethod::Connect {
+                None
+            } else {
                 match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
                     Ok(value) => value,
                     Err(_) => {
@@ -1121,7 +1427,10 @@ impl EgressService {
                         );
                         return Err(refused());
                     }
-                };
+                }
+            };
+            let mut scrubber =
+                authorization.as_ref().map(|(_, value)| SecretScrubber::new(value)).transpose()?;
             let answers = match resolve_with_deadline(
                 resolver,
                 pinned.tls_host(),
@@ -1135,10 +1444,34 @@ impl EgressService {
                     return Err(resolution_error(reason));
                 }
             };
+            let mut counted_body = None;
+            if let Some(scrubber) = &mut scrubber
+                && credentials.paid(&request.account_id, &url)
+            {
+                let meter = spend
+                    .clone()
+                    .filter(|_| request.method == EgressMethod::Post)
+                    .ok_or_else(refused)?;
+                let (reservation, counted) = meter.begin(&url, body).await?;
+                scrubber.spend = Some(reservation);
+                counted_body = Some(counted);
+            }
+            let sent = match &counted_body {
+                Some(counted) => counted.as_slice(),
+                None => body,
+            };
             proxy.connect(&pinned, &ResolvedAnswers(answers), &ApprovedConnector)?;
-            let reply = match transport.exchange(&pinned, &request, body, authorization).await {
+            if let Some(spend) = scrubber.as_mut().and_then(|scrubber| scrubber.spend.as_mut()) {
+                spend.sent();
+            }
+            let reply = match transport.exchange(&pinned, &request, sent, authorization).await {
                 Ok(reply) => reply,
-                Err(_) => {
+                Err(error) => {
+                    if let Some(scrubber) = &mut scrubber
+                        && matches!(error, Error::MicroVmFailed { .. })
+                    {
+                        scrubber.waive();
+                    }
                     proxy.fail_hop(pinned.tls_host());
                     return Err(refused());
                 }
@@ -1172,7 +1505,11 @@ impl EgressService {
                 request.url = next.to_string();
                 continue;
             }
-            return Ok(EgressResponse { status: reply.status, body: reply.body });
+            let body = match scrubber {
+                Some(scrubber) => scrubber.body(reply.status, reply.body).await?,
+                None => reply.body,
+            };
+            return Ok(EgressResponse { status: reply.status, body });
         }
         Err(refused())
     }
@@ -1314,6 +1651,10 @@ impl EgressProxy {
             || url.password().is_some()
             || url.port().is_some()
             || url.fragment().is_some()
+            || (request.method == EgressMethod::Connect
+                && (url.path() != TUNNEL_PATH
+                    || url.query().is_some()
+                    || !request.headers.is_empty()))
         {
             return Err(EgressRefusal::InvalidRequest);
         }
@@ -1543,8 +1884,12 @@ impl Gateway {
     }
 }
 
-fn refused() -> Error {
+pub(crate) fn refused() -> Error {
     Error::MicroVmRefused { stage: MicroVmStage::Egress, reason: MicroVmRefusal::EgressDenied }
+}
+
+fn not_sent(session: &MicroVmSessionId) -> Error {
+    Error::MicroVmFailed { stage: MicroVmStage::Egress, session_id: session.clone(), cause: None }
 }
 
 fn event_host(raw: &str) -> String {

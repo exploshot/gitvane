@@ -1,25 +1,26 @@
 use super::*;
+use agents::RunHandle;
 
 #[tokio::test]
 async fn cli_exit_requires_clean_eof_after_cleanup() {
     for cleanup_failed in [false, true] {
         let fixture = Fixture::new(None);
-        let (session, mut events) =
-            MicroVmSession::start(fixture.spec, fixture.services).await.expect("ready session");
         let mut reply = guest_frame(GUEST_ACK);
         reply.extend_from_slice(&guest_frame(CLI_EXIT));
         if cleanup_failed {
             reply.push(0);
         }
-        *fixture.doorbell_reply.lock().expect("reply") = reply;
-        session
-            .launch_cli_for_test(subscription_command("/bin/codex", &[]))
-            .await
-            .expect("CLI acknowledged");
+        *fixture.signals.doorbell_reply.lock().expect("reply") = reply;
+        let (_lease, worktree_handle) = contained_service(&fixture);
+        let handle = launch_fixture_cli(&fixture, worktree_handle).await.expect("CLI acknowledged");
+        let mut events = handle.take_output().await.expect("run events");
         let terminal = tokio::time::timeout(CONTAINED_WAIT, async {
             loop {
-                let event = events.recv().await.expect("session event");
-                if let SessionEvent::Exited { outcome, .. } = event {
+                let event = events.recv().await.expect("session event").expect("event read");
+                if let RunnerOutputFrame::Terminal(RunnerLiveness::Exited(
+                    RunnerExitEvidence::MicroVm(outcome),
+                )) = event
+                {
                     break outcome;
                 }
             }
@@ -31,15 +32,15 @@ async fn cli_exit_requires_clean_eof_after_cleanup() {
         } else {
             assert!(matches!(terminal, GuestExit::Code { code: 0 }));
         }
-        session.stop(STOP_GRACE).await.expect("stop");
+        handle.stop_micro_vm().await.expect("stop");
     }
 }
 
 #[tokio::test]
 async fn cancelled_preflight_discards_guest_gitdir_and_host_marker() {
     let fixture = Fixture::new(Some(Failure::PendingPreflight));
-    let gate = LaunchGateRelease(Arc::clone(&fixture.launch_gate));
-    let log = Arc::clone(&fixture.log);
+    let gate = LaunchGateRelease(Arc::clone(&fixture.signals.launch_gate));
+    let log = Arc::clone(&fixture.signals.log);
     let guest_gitdir = fixture.worktree.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     let repository = Repository::open(&fixture.worktree.canonical_path).expect("worktree");
     let marker = repository.path().join("gitvane-microvm-stage-index");
@@ -67,60 +68,48 @@ async fn cancelled_preflight_discards_guest_gitdir_and_host_marker() {
 
 #[tokio::test]
 async fn cli_connection_retries_and_persistent_refusal_is_bounded() {
-    let cases = [Failure::RetryCli, Failure::RefuseCli];
-    let mut checked = 0;
-    for failure in cases {
-        if failure == Failure::RefuseCli {
-            let wait = Duration::from_millis(100);
-            let attempts = Arc::new(AtomicUsize::new(0));
-            let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
-                attempts: Arc::clone(&attempts),
-                succeed_at: usize::MAX,
-            }));
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let retry = std::thread::spawn(move || {
-                let result = agents::microvm::session::connect_worker_stream_with_wait_for_test(
-                    &backend,
-                    &session_id(),
-                    wait,
-                );
-                let _ = sender.send(result.map(|_| ()));
-            });
-            let result = receiver.recv_timeout(wait * 3).expect("retry loop deadline");
-            retry.join().expect("retry thread");
-            assert!(matches!(
-                result,
-                Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
-            ));
-            assert!(attempts.load(Ordering::SeqCst) >= 2);
-            checked += 1;
-            continue;
-        }
-        let fixture = Fixture::new(Some(failure));
-        let (session, _events) =
-            MicroVmSession::start(fixture.spec, fixture.services).await.expect("ready session");
-        {
-            let mut log = fixture.log.lock().expect("log");
-            log.retain(|entry| *entry != "cli_connect");
-            log.push("enable_cli_refusal");
-        }
-        let result = tokio::time::timeout(
-            CONTAINED_WAIT,
-            session.launch_cli_for_test(subscription_command("/bin/codex", &[])),
+    const RETRY_TIMEOUT: Duration = Duration::from_secs(35);
+    let fixture = Fixture::new(Some(Failure::RetryCli));
+    fixture.signals.log.lock().expect("log").push("enable_cli_refusal");
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let handle =
+        launch_fixture_cli(&fixture, worktree_handle).await.expect("retried CLI connection");
+    let attempts = fixture
+        .signals
+        .log
+        .lock()
+        .expect("log")
+        .iter()
+        .filter(|entry| **entry == "cli_connect")
+        .count();
+    assert!(attempts >= 2);
+    handle.stop_micro_vm().await.expect("stop");
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
+        attempts: Arc::clone(&attempts),
+        succeed_at: usize::MAX,
+    }));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let retry = std::thread::spawn(move || {
+        let result = agents::microvm::session::connect_worker_stream(&backend, &session_id());
+        sender.send(result.map(|_| ())).expect("connection result");
+    });
+    let result = receiver.recv_timeout(RETRY_TIMEOUT).expect("retry loop deadline");
+    retry.join().expect("retry thread");
+    assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })));
+    assert!(attempts.load(Ordering::SeqCst) >= 2);
+}
+
+async fn launch_fixture_cli(
+    fixture: &Fixture,
+    worktree_handle: agents::WorktreeHandle,
+) -> Result<RunHandle> {
+    fixture
+        .runner(
+            fixture.artifacts.clone().with_layers(vec![fixture.cli_layer()]),
+            fixture.services.clone(),
         )
+        .start(fixture.context(worktree_handle))
         .await
-        .expect("bounded CLI connection");
-        let attempts = fixture
-            .log
-            .lock()
-            .expect("log")
-            .iter()
-            .filter(|entry| **entry == "cli_connect")
-            .count();
-        assert!(attempts >= 2);
-        result.expect("retried CLI connection");
-        session.stop(STOP_GRACE).await.expect("stop");
-        checked += 1;
-    }
-    assert_eq!(checked, cases.len());
 }

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
@@ -15,6 +15,7 @@ pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
+const POPULATION_MISMATCH: &str = "package identity or release population mismatch";
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_RELEASE_STRING_BYTES: usize = 1024 * 1024;
@@ -26,24 +27,11 @@ const RELEASE_JSON_BUDGETS: Budgets = Budgets {
 };
 
 #[derive(Deserialize)]
-struct CratePayload {
-    #[serde(rename = "crate")]
-    package: CrateIdentity,
-    versions: Vec<CrateVersion>,
-}
-
-#[derive(Deserialize)]
-struct CrateIdentity {
+struct CrateIndexRecord {
     name: String,
-}
-
-#[derive(Deserialize)]
-struct CrateVersion {
-    num: String,
+    vers: String,
     yanked: bool,
-    created_at: Option<String>,
-    #[serde(default)]
-    license: Option<String>,
+    pubtime: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -93,45 +81,49 @@ impl<'de> Deserialize<'de> for UniqueVersions {
     }
 }
 
-pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAvailability> {
-    let ecosystem = request.ecosystem();
+fn bounded<T: DeserializeOwned>(
+    ecosystem: Ecosystem,
+    bytes: &[u8],
+    mismatch: &'static str,
+) -> Result<T> {
     check_depth(bytes, RELEASE_JSON_BUDGETS.depth)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| invalid(ecosystem, "invalid JSON"))?;
     check_value(&value, RELEASE_JSON_BUDGETS)
         .map_err(|violation| bounds_error(ecosystem, violation))?;
+    serde_json::from_slice(bytes).map_err(|_| invalid(ecosystem, mismatch))
+}
+
+pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAvailability> {
+    let ecosystem = request.ecosystem();
     let mut versions = Vec::new();
     let mut licenses = BTreeMap::new();
     match ecosystem {
         Ecosystem::CratesIo => {
-            let payload: CratePayload = serde_json::from_slice(bytes)
-                .map_err(|_| invalid(ecosystem, "invalid crates.io metadata"))?;
-            if payload.package.name != request.package().as_str()
-                || payload.versions.is_empty()
-                || payload.versions.len() > MAX_RELEASE_RECORDS
-            {
-                return Err(invalid(ecosystem, "package identity or release population mismatch"));
-            }
             let mut seen = std::collections::BTreeSet::new();
-            for record in payload.versions {
-                let version = parse_version(ecosystem, &record.num)?;
-                if !seen.insert(record.num) {
+            for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+                let record: CrateIndexRecord =
+                    bounded(ecosystem, line, "invalid crates.io metadata")?;
+                if record.name != request.package().as_str() || seen.len() >= MAX_RELEASE_RECORDS {
+                    return Err(invalid(ecosystem, POPULATION_MISMATCH));
+                }
+                let version = parse_version(ecosystem, &record.vers)?;
+                if !seen.insert(record.vers) {
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
-                if let Some(license) = record.license {
-                    licenses.insert(version.clone(), license);
-                }
                 if !record.yanked && version.pre.is_empty() {
-                    versions.push((version, record.created_at));
+                    versions.push((version, record.pubtime));
                 }
+            }
+            if seen.is_empty() {
+                return Err(invalid(ecosystem, POPULATION_MISMATCH));
             }
         }
         Ecosystem::Npm => {
-            let mut payload: NpmPayload = serde_json::from_slice(bytes)
-                .map_err(|_| invalid(ecosystem, "invalid npm metadata"))?;
+            let mut payload: NpmPayload = bounded(ecosystem, bytes, "invalid npm metadata")?;
             if payload.name != request.package().as_str() || payload.versions.0.is_empty() {
-                return Err(invalid(ecosystem, "package identity or release population mismatch"));
+                return Err(invalid(ecosystem, POPULATION_MISMATCH));
             }
             for (key, record) in payload.versions.0 {
                 if key != record.version || record.name != payload.name {

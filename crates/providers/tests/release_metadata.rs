@@ -269,6 +269,47 @@ async fn release_http_bounds_and_redirects_are_refused() {
     ));
 }
 
+const CRATE_PUBLISHED: &str = "2024-01-02T03:04:05Z";
+const CRATE_RELEASE_DAY: i64 = 19_724;
+
+fn crate_index(name: &str, releases: &[(&str, bool)]) -> Vec<u8> {
+    let records: Vec<String> = releases
+        .iter()
+        .map(|(version, yanked)| {
+            serde_json::json!({
+                "name": name, "vers": version, "yanked": yanked, "pubtime": CRATE_PUBLISHED,
+            })
+            .to_string()
+        })
+        .collect();
+    records.join("\n").into_bytes()
+}
+
+#[tokio::test]
+async fn ngg_4159_wanted_is_the_highest_stable_release_inside_the_range() {
+    let identity = identities()
+        .into_iter()
+        .find(|identity| {
+            identity.ecosystem == Ecosystem::CratesIo && identity.source.is_public_registry()
+        })
+        .expect("crate fixture");
+    let releases = [("1.2.0", false), ("1.4.0", false), ("1.3.0", false)];
+    let above = [("1.5.0-beta.1", false), ("2.0.0", false)];
+    let bytes = crate_index("public_crate", &[&releases[..], &above[..]].concat());
+    let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
+    let value = lookup_release(
+        &online_settings(),
+        &identity,
+        "^1.0.0",
+        TEST_INSTALLED,
+        &RegistryReleaseTransport::new(http),
+    )
+    .await
+    .expect("metadata");
+    assert_eq!(value.latest_within_constraint.as_deref(), Some("1.4.0"));
+    assert_eq!(value.latest_stable_overall.as_deref(), Some("2.0.0"));
+}
+
 #[tokio::test]
 async fn crates_metadata_excludes_yanked_and_prerelease_versions() {
     let identity = identities()
@@ -277,17 +318,19 @@ async fn crates_metadata_excludes_yanked_and_prerelease_versions() {
             identity.ecosystem == Ecosystem::CratesIo && identity.source.is_public_registry()
         })
         .expect("crate fixture");
-    let bytes = br#"{"crate":{"name":"public_crate"},"versions":[{"num":"2.0.0","yanked":true},{"num":"3.0.0-beta.1","yanked":false},{"num":"1.2.0","yanked":false}]}"#;
-    let http = FakeHttp::response(StatusCode::OK, bytes, HeaderMap::new(), None);
+    let bytes =
+        crate_index("public_crate", &[("2.0.0", true), ("3.0.0-beta.1", false), ("1.2.0", false)]);
+    let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
     let transport = RegistryReleaseTransport::new(http.clone());
     let value =
         lookup_release(&online_settings(), &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
             .await
             .expect("metadata");
     assert_eq!(value.latest_stable_overall.as_deref(), Some("1.2.0"));
+    assert_eq!(value.latest_release_day, Some(CRATE_RELEASE_DAY));
     let requests = http.requests.lock().expect("requests");
     assert!(!requests.is_empty());
-    assert_eq!(requests[0].0.as_str(), "https://crates.io/api/v1/crates/public_crate");
+    assert_eq!(requests[0].0.as_str(), "https://index.crates.io/pu/bl/public_crate");
 }
 
 #[tokio::test]
@@ -357,18 +400,17 @@ fn release_fixture(ecosystem: Ecosystem) -> (DependencyIdentity, Vec<u8>) {
                 })
                 .collect();
             assert!(versions.len() >= MIN_RELEASE_CANDIDATES);
-            serde_json::json!({"name": identity.name, "versions": versions})
+            serde_json::to_vec(&serde_json::json!({"name": identity.name, "versions": versions}))
+                .expect("release JSON")
         }
         Ecosystem::CratesIo => {
-            let versions: Vec<_> = RELEASE_CANDIDATES
-                .iter()
-                .map(|version| serde_json::json!({"num": version, "yanked": false}))
-                .collect();
-            assert!(versions.len() >= MIN_RELEASE_CANDIDATES);
-            serde_json::json!({"crate": {"name": identity.name}, "versions": versions})
+            let releases: Vec<_> =
+                RELEASE_CANDIDATES.iter().map(|version| (*version, false)).collect();
+            assert!(releases.len() >= MIN_RELEASE_CANDIDATES);
+            crate_index(&identity.name, &releases)
         }
     };
-    (identity, serde_json::to_vec(&payload).expect("release JSON"))
+    (identity, payload)
 }
 
 #[tokio::test]
@@ -420,14 +462,15 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
             ("0.0.4", "0.0.5", true),
             ("0.9.1", "0.2.4", false),
         ] {
-            let payload = match ecosystem {
-                Ecosystem::Npm => serde_json::json!({"name": identity.name, "versions": {
-                    (latest): {"name": identity.name, "version": latest}
-                }}),
-                Ecosystem::CratesIo => serde_json::json!({"crate": {"name": identity.name},
-                    "versions": [{"num": latest, "yanked": false}]}),
+            let bytes = match ecosystem {
+                Ecosystem::Npm => {
+                    serde_json::to_vec(&serde_json::json!({"name": identity.name, "versions": {
+                        (latest): {"name": identity.name, "version": latest}
+                    }}))
+                    .expect("payload")
+                }
+                Ecosystem::CratesIo => crate_index(&identity.name, &[(latest, false)]),
             };
-            let bytes = serde_json::to_vec(&payload).expect("payload");
             let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
             let result = lookup_release(
                 &online_settings(),

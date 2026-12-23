@@ -47,11 +47,7 @@ pub(crate) fn stage_upsert(
 }
 
 pub(crate) fn list(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
-    let mut records: Vec<RepositoryRecord> = snapshot
-        .scan_prefix(&REPOSITORIES, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut records = snapshot.scan_values(&REPOSITORIES, &RecordKey::new())?;
     within_limit(records.len(), REPOSITORY_LIST_LIMIT, LIST_OPERATION, REPOSITORY_TABLE)?;
     records.sort_by(|left, right| {
         right.last_opened_at.cmp(&left.last_opened_at).then_with(|| left.id.cmp(&right.id))

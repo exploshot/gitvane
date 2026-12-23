@@ -1,15 +1,16 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use git_engine::OpenSequence;
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
-use super::context_menu::{FolderDeletion, remote_delete_request};
+use super::context_menu::{FolderDeletion, Inspection, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
 use super::repository_pull_requests::OpenCount;
 use crate::copy::{self, BranchLink};
@@ -17,8 +18,8 @@ use crate::jobs::{is_endpoint_unsupported, is_scheduler_shutdown, is_superseded}
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
-    ManagementAction, ManagementModel, OperationsModel, RefView, SavedRow, TooltipCard,
-    ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
+    ManagementAction, ManagementModel, OperationAction, OperationsModel, RefView, SavedRow,
+    TooltipCard, ViewChipView, WorktreeReadout, describe_worktree, worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -92,33 +93,21 @@ pub struct RefGroup {
     pub rows: Vec<RefRowView>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RefSectionKind {
-    RemoteHost,
-    Branches,
-    Remotes,
-    Tags,
-    Stashes,
-    Worktrees,
-    Submodules,
-    Subtrees,
-    PullRequests,
-}
-
-impl RefSectionKind {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::RemoteHost => copy::SECTION_REMOTE_HOST,
-            Self::Branches => copy::SECTION_BRANCHES,
-            Self::Remotes => copy::SECTION_REMOTES,
-            Self::Tags => copy::SECTION_TAGS,
-            Self::Stashes => copy::SECTION_STASHES,
-            Self::Worktrees => copy::SECTION_WORKTREES,
-            Self::Submodules => copy::SECTION_SUBMODULES,
-            Self::Subtrees => copy::SECTION_SUBTREES,
-            Self::PullRequests => copy::SECTION_PULL_REQUESTS,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum RefSectionKind {
+        RemoteHost => (copy::SECTION_REMOTE_HOST, "section-remote-host"),
+        Branches => (copy::SECTION_BRANCHES, "section-branches"),
+        Remotes => (copy::SECTION_REMOTES, "section-remotes"),
+        Tags => (copy::SECTION_TAGS, "section-tags"),
+        Stashes => (copy::SECTION_STASHES, "section-stashes"),
+        Worktrees => (copy::SECTION_WORKTREES, "section-worktrees"),
+        Submodules => (copy::SECTION_SUBMODULES, "section-submodules"),
+        Subtrees => (copy::SECTION_SUBTREES, "section-subtrees"),
+        PullRequests => (copy::SECTION_PULL_REQUESTS, "section-pull-requests"),
     }
+    title: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 pub type SectionStates = HashMap<RefSectionKind, bool>;
@@ -205,12 +194,16 @@ impl HeadChip {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OperationKind {
-    Merge,
-    Rebase,
-    CherryPick,
-    Revert,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OperationKind {
+        Merge => (false, copy::OPERATION_MERGE),
+        Rebase => (true, copy::OPERATION_REBASE),
+        CherryPick => (true, copy::OPERATION_CHERRY_PICK),
+        Revert => (false, copy::OPERATION_REVERT),
+    }
+    supports_skip: bool = 0;
+    job_label: &'static str = 1;
 }
 
 impl OperationKind {
@@ -230,19 +223,6 @@ impl OperationKind {
             Some(Self::Merge)
         } else {
             None
-        }
-    }
-
-    pub fn supports_skip(self) -> bool {
-        !matches!(self, Self::Merge | Self::Revert)
-    }
-
-    pub fn job_label(self) -> &'static str {
-        match self {
-            Self::Merge => copy::OPERATION_MERGE,
-            Self::Rebase => copy::OPERATION_REBASE,
-            Self::CherryPick => copy::OPERATION_CHERRY_PICK,
-            Self::Revert => copy::OPERATION_REVERT,
         }
     }
 }
@@ -281,12 +261,6 @@ impl<T> Listing<T> {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct GraphSeeds<'a> {
-    refs: Vec<(&'a str, &'a str, bool)>,
-    heads: Vec<(&'a str, &'a str)>,
-}
-
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
     pub branches: Vec<BranchRef>,
@@ -301,6 +275,7 @@ pub struct RepositoryData {
     pub rebasing: bool,
     pub cherry_picking: bool,
     pub reverting: bool,
+    pub open_sequence: Option<OpenSequence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -344,21 +319,16 @@ fn divergence_key<'a>(
     })
 }
 
-fn worktree_heads(worktrees: &Listing<Vec<Worktree>>) -> Vec<(&str, &str)> {
-    let mut heads: Vec<_> = worktrees
-        .listed()
-        .into_iter()
-        .flatten()
-        .filter_map(|worktree| Some((worktree.path.as_str(), worktree.head_oid.as_deref()?)))
-        .collect();
-    heads.sort_unstable();
-    heads
+fn head_target(branches: &[BranchRef]) -> Option<(&str, &str)> {
+    let head = branches.iter().find(|branch| branch.is_head)?;
+    Some((head.full_name.as_str(), head.target_sha.as_str()))
 }
 
 impl Listing<Vec<Worktree>> {
-    pub fn heads_differ_from(&self, built_from: &Self) -> bool {
-        self.listed().is_some()
-            && (built_from.listed().is_none() || worktree_heads(self) != worktree_heads(built_from))
+    pub fn detached_heads(&self) -> Option<BTreeSet<&str>> {
+        let detached = |worktree: &&Worktree| worktree.branch_name.is_none() && !worktree.prunable;
+        let heads = self.listed()?.iter().filter(detached);
+        Some(heads.filter_map(|worktree| worktree.head_oid.as_deref()).collect())
     }
 }
 
@@ -395,11 +365,6 @@ impl RepositoryData {
         self.subtrees = previous.subtrees.clone();
     }
 
-    pub fn replace_worktrees(&mut self, next: Listing<Vec<Worktree>>) -> bool {
-        let previous = std::mem::replace(&mut self.worktrees, next);
-        previous.listed().is_some() && worktree_heads(&previous) != worktree_heads(&self.worktrees)
-    }
-
     pub fn adopt_divergence(&mut self, source: &[BranchRef], source_uncounted: &HashSet<String>) {
         let source_remotes = remote_targets(source);
         let known: HashMap<DivergenceKey<&str>, (u32, u32)> = source
@@ -425,22 +390,41 @@ impl RepositoryData {
         }
     }
 
-    pub fn moves_graph(&self, previous: &Self) -> bool {
-        self.graph_seeds() != previous.graph_seeds()
+    pub fn moves_head(&self, previous: &Self) -> bool {
+        let head = head_target(&self.branches);
+        head.is_none() || head != head_target(&previous.branches)
     }
 
-    fn graph_seeds(&self) -> GraphSeeds<'_> {
+    pub fn moves_graph(&self, previous: &Self) -> bool {
+        self.graph_refs() != previous.graph_refs()
+    }
+
+    fn graph_refs(&self) -> Vec<(&str, &str, bool)> {
         let mut refs: Vec<_> = self
             .branches
             .iter()
             .map(|branch| (branch.full_name.as_str(), branch.target_sha.as_str(), branch.is_head))
             .collect();
         refs.sort_unstable();
-        GraphSeeds { refs, heads: worktree_heads(&self.worktrees) }
+        refs
     }
 
     pub fn operation(&self) -> Option<OperationKind> {
         OperationKind::from_flags(self.rebasing, self.cherry_picking, self.reverting, self.merging)
+    }
+
+    pub fn offers(&self, action: OperationAction) -> bool {
+        let sequence = self.open_sequence;
+        match action {
+            OperationAction::Forget => sequence.is_some(),
+            OperationAction::Skip => self.rebasing || (self.cherry_picking && sequence.is_none()),
+            OperationAction::Abort => sequence != Some(OpenSequence::StartMissing),
+            _ => true,
+        }
+    }
+
+    pub fn abort_discards(&self) -> bool {
+        self.open_sequence == Some(OpenSequence::AbortDiscards)
     }
 
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {
@@ -574,7 +558,8 @@ impl RepositoryData {
             }
             _ => return None,
         };
-        Some(FolderDeletion { remote, skipped, branches })
+        let unmerged = if remote.is_some() { Inspection::Ready(0) } else { Inspection::Inspecting };
+        Some(FolderDeletion { remote, skipped, branches, unmerged })
     }
 
     fn linked_worktree(&self, branch: &BranchRef) -> Option<BranchWorktree> {
@@ -960,23 +945,18 @@ pub fn stash_index(id: &str) -> Option<usize> {
     id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StashRowAction {
-    Apply,
-    Pop,
-    Drop,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StashRowAction {
+        Apply => (copy::STASH_APPLY,),
+        Pop => (copy::STASH_POP,),
+        Drop => (copy::STASH_DROP,),
+    }
+    label: &'static str = 0;
 }
 
 impl StashRowAction {
     pub const ALL: [Self; 3] = [Self::Apply, Self::Pop, Self::Drop];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Apply => copy::STASH_APPLY,
-            Self::Pop => copy::STASH_POP,
-            Self::Drop => copy::STASH_DROP,
-        }
-    }
 
     pub fn management(self, index: usize) -> Option<ManagementAction> {
         match self {
@@ -994,8 +974,14 @@ pub enum StashDropStep {
     Cancel,
 }
 
-fn stash_row_label(stash: &StashEntry) -> String {
-    if stash.message.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { stash.message.clone() }
+const STASH_BRANCH_SEPARATOR: &str = ": ";
+
+pub(crate) fn stash_row_label(stash: &StashEntry) -> String {
+    let label = match stash.message.split_once(STASH_BRANCH_SEPARATOR) {
+        Some((_, message)) if stash.branch_name.is_some() => message,
+        _ => stash.message.as_str(),
+    };
+    if label.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { label.to_owned() }
 }
 
 fn stash_tooltip(stash: &StashEntry) -> TooltipCard {
@@ -1309,7 +1295,9 @@ impl LoadGate {
             Ok(data) => LoadEffect::Ready(Box::new(data)),
             Err(error) if is_scheduler_shutdown(&error) => LoadEffect::Stopped,
             Err(error) if is_superseded(&error) => LoadEffect::Superseded,
-            Err(error) if is_endpoint_unsupported(&error) => LoadEffect::EndpointUnsupported,
+            Err(error) if is_endpoint_unsupported(&error) => {
+                LoadEffect::EndpointUnsupported(error.to_string())
+            }
             Err(error @ Error::GitConfigurationUnreadable { .. }) => {
                 LoadEffect::Unreadable(error.to_string())
             }
@@ -1327,7 +1315,7 @@ pub enum LoadEffect {
     Ready(Box<RepositoryData>),
     Unavailable(RepositoryUnavailableReason),
     Unreadable(String),
-    EndpointUnsupported,
+    EndpointUnsupported(String),
     Superseded,
     Stopped,
     Failed(String),

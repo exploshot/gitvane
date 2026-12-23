@@ -94,6 +94,7 @@ pub struct ClassifiedDelta {
 #[derive(Debug)]
 pub struct CompareResult {
     pub partial: bool,
+    pub incomparable: usize,
     pub deltas: Vec<ClassifiedDelta>,
 }
 
@@ -105,6 +106,7 @@ impl CompareResult {
     ) -> Self {
         let mut result = Self {
             partial: diff.comparison.incomplete.is_some(),
+            incomparable: diff.comparison.incomparable.len(),
             deltas: diff
                 .changed
                 .into_iter()
@@ -165,6 +167,7 @@ pub struct DependencyCompareSummary {
     pub kinds: Vec<(DeltaKind, usize)>,
     pub introduced: usize,
     pub fixed: usize,
+    pub incomparable: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,6 +290,7 @@ pub fn delta_body(
             .collect(),
         introduced: result.deltas.iter().map(|entry| entry.delta.introduced.len()).sum(),
         fixed: result.deltas.iter().map(|entry| entry.delta.fixed.len()).sum(),
+        incomparable: result.incomparable,
     };
     let visible: Vec<(usize, &ClassifiedDelta)> = filter.visible(result).collect();
     if visible.is_empty() {

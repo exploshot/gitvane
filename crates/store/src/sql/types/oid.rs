@@ -1,7 +1,7 @@
 use shared_errors::{Error, Result};
 
 use crate::sql::error::bounded_value;
-use crate::sql::types::text_column;
+use crate::sql::types::text_newtype;
 
 pub const SHORT_OID_LENGTH: usize = 40;
 pub const LONG_OID_LENGTH: usize = 64;
@@ -22,10 +22,6 @@ impl CommitOid {
         }
         Ok(Self(raw.to_string()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
-text_column!(CommitOid);
+text_newtype!(CommitOid);

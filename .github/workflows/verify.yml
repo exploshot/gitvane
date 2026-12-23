@@ -109,7 +109,9 @@ jobs:
           DAGGER_LEASE_WAIT: "600"
         run: |
           set -euo pipefail
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}" --require -- python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b verify --source=. --lanes=${{ matrix.lanes }} --verify-minutes=30 --progress plain
+          # exec: a cancelled step signals only this process, which then releases
+          # the engine lease. NGG-4143
+          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}" --require -- python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b verify --source=. --lanes=${{ matrix.lanes }} --verify-minutes=30 --progress plain
 
       - name: Leave tailnet
         if: always()

@@ -163,6 +163,13 @@ fn operations_of(
     snapshot.scan_prefix(&STACK_OPERATIONS, &repository_key(repository_identity))
 }
 
+fn operation_values_of(
+    snapshot: &Snapshot,
+    repository_identity: &str,
+) -> Result<Vec<StackOperationRecord>> {
+    snapshot.scan_values(&STACK_OPERATIONS, &repository_key(repository_identity))
+}
+
 fn has_incomplete(
     operations: &[(RecordKey, Record<StackOperationRecord>)],
     stack_id: &str,
@@ -482,6 +489,7 @@ fn submission_action_matches(
                 (repository.provider, binding.provider),
                 (ProviderKind::GitHub, StoredProviderKind::GitHub)
                     | (ProviderKind::GitLab, StoredProviderKind::GitLab)
+                    | (ProviderKind::Forgejo, StoredProviderKind::Forgejo)
             )
     )
 }
@@ -517,13 +525,10 @@ impl<'engine> StackGroup<'engine> {
         &self,
         repository_identity: &str,
     ) -> Result<Vec<StackRecord>> {
-        let mut stacks: Vec<StackRecord> = self
+        let mut stacks = self
             .engine
             .snapshot()?
-            .scan_prefix(&STACK_RECORDS, &repository_key(repository_identity))?
-            .into_iter()
-            .map(|(_, record)| record.value)
-            .collect();
+            .scan_values(&STACK_RECORDS, &repository_key(repository_identity))?;
         stacks.sort_by(|left, right| {
             (right.updated_at_unix_ms, &right.id).cmp(&(left.updated_at_unix_ms, &left.id))
         });
@@ -945,9 +950,8 @@ impl<'engine> StackGroup<'engine> {
         repository_identity: &str,
     ) -> Result<Option<String>> {
         let snapshot = self.engine.snapshot()?;
-        let newest = operations_of(&snapshot, repository_identity)?
+        let newest = operation_values_of(&snapshot, repository_identity)?
             .into_iter()
-            .map(|(_, record)| record.value)
             .filter(|record| record.stack_id == stack_id && is_incomplete(record.state.tag()))
             .max_by(|left, right| {
                 (left.created_at_unix_ms, left.id.as_str())
@@ -1199,9 +1203,8 @@ impl<'engine> StackGroup<'engine> {
         repository_identity: &str,
     ) -> Result<Vec<RecordId>> {
         let mut matching: Vec<StackOperationRecord> =
-            operations_of(&self.engine.snapshot()?, repository_identity)?
+            operation_values_of(&self.engine.snapshot()?, repository_identity)?
                 .into_iter()
-                .map(|(_, record)| record.value)
                 .filter(|record| record.stack_id == stack_id)
                 .collect();
         matching.sort_by(|left, right| {

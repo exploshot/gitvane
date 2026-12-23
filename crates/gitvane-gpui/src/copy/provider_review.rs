@@ -9,7 +9,7 @@ pub const REVIEW_HOTSPOTS_LOAD_FAILED: &str = "Could not load file hotspots";
 pub const REVIEW_MARKS_LOAD_FAILED: &str = "Could not load review marks";
 
 pub fn review_hotspot_badge(commit_count: u32) -> String {
-    format!("{commit_count} commits")
+    super::plural(commit_count, "commit", "commits")
 }
 
 pub fn review_file_unresolved(count: usize) -> String {
@@ -21,7 +21,7 @@ pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
 }
 
 pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
-    match total {
+    match total.filter(|total| *total >= loaded as u64) {
         Some(total) => format!("{loaded} of {total}"),
         None => loaded.to_string(),
     }
@@ -35,18 +35,21 @@ pub const REVIEW_LIST_SYNC_FAILED: &str = "Could not check pull requests for upd
 pub fn review_list_item_name(number: u64) -> String {
     format!("#{number}")
 }
-pub const REVIEW_SYNC_NOTICE_MISSED_ONE: &str = "1 pull request sync notice was missed";
 pub fn review_sync_notices_missed(count: u64) -> String {
-    match count {
-        1 => REVIEW_SYNC_NOTICE_MISSED_ONE.to_owned(),
-        count => format!("{count} pull request sync notices were missed"),
-    }
+    format!(
+        "{} missed",
+        super::plural(count, "pull request sync notice was", "pull request sync notices were")
+    )
 }
 pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_CHECKS_LOAD_FAILED: &str = "Could not load all checks for the pull request";
 pub const REVIEW_STATUS_HEAD_MOVED: &str =
     "The pull request changed while its checks were loading. Reload the review to see them.";
+pub const REVIEW_FILES_HEAD_MOVED: &str =
+    "The pull request changed while its files were loading. Reload the review to see them.";
+pub const REVIEW_HEAD_MOVED_RELOADING: &str =
+    "The pull request changed while its files were loading. The new version is being loaded.";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
@@ -100,7 +103,8 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     match missing {
         Some(missing) => {
             format!(
-                "{missing} changed files are not shown because at most {limit} files are loaded."
+                "{} because at most {limit} files are loaded.",
+                super::plural(missing, "changed file is not shown", "changed files are not shown")
             )
         }
         None => {
@@ -139,11 +143,7 @@ pub const REVIEW_PREVIEW_REPOSITORY_CLOSED: &str =
 pub const REVIEW_PREVIEW_TARGET_MISSING: &str =
     "The repository pull request list does not include this pull request yet";
 pub const REVIEW_PREVIEW_PROBING: &str = "Checking the preview runtime";
-pub const REVIEW_PREVIEW_RUNTIME_MISSING: &str = "Preview runtime not installed";
 pub const REVIEW_PREVIEW_RUNTIME_INSTALLING: &str = "Installing the preview runtime";
-pub const REVIEW_PREVIEW_BUILD_UNAVAILABLE: &str = "Preview unavailable in this build";
-pub const REVIEW_PREVIEW_BUILD_UNAVAILABLE_DETAIL: &str =
-    "This build ships without the preview runtime resources, so previews cannot run here.";
 pub const REVIEW_PREVIEW_INSTALL: &str = "Install preview runtime";
 pub const REVIEW_PREVIEW_CARD_PURPOSE: &str =
     "Previews run this pull request in a disposable virtual machine.";
@@ -183,4 +183,5 @@ pub const REVIEW_SYNC_RATE_LIMITED: &str =
     "The provider is rate limiting requests; review sync resumes automatically";
 pub const REVIEW_SYNC_OFFLINE: &str = "The provider is unreachable; showing cached pull requests";
 pub const REVIEW_SYNC_SAAS_DOWN: &str = "The GitVane service is unreachable; team sync is paused";
-pub const REVIEW_SYNC_SAAS_DISABLED: &str = "Team sync is disabled for this workspace";
+pub const REVIEW_SYNC_SAAS_REFUSED: &str =
+    "The GitVane service refused this device; sign in again to resume team sync";

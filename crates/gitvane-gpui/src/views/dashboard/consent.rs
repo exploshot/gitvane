@@ -98,60 +98,45 @@ impl ConsentDialog {
     }
 
     pub fn approve(&mut self, cx: &mut Context<Self>) {
-        let Some(request) = self.request.clone() else {
-            return;
-        };
+        self.decide(true, cx);
+    }
+
+    pub fn decline(&mut self, cx: &mut Context<Self>) {
+        self.decide(false, cx);
+    }
+
+    fn decide(&mut self, approve: bool, cx: &mut Context<Self>) {
         if self.deciding {
             return;
         }
+        let Some(request) = self.request.clone() else {
+            if !approve {
+                cx.emit(ConsentOutcome::Closed);
+            }
+            return;
+        };
         self.deciding = true;
         cx.notify();
-        let approving = self.remote.approve(request);
+        let (deciding, success, failure) = if approve {
+            (
+                self.remote.approve(request),
+                ConsentOutcome::Approved(self.path.clone()),
+                copy::CONSENT_APPROVE_FAILED,
+            )
+        } else {
+            (self.remote.decline(request), ConsentOutcome::Closed, copy::CONSENT_DECLINE_FAILED)
+        };
         let messages = self.messages.clone();
-        let path = self.path.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = match approving.await {
-                Ok(()) => ConsentOutcome::Approved(path),
+            let outcome = match deciding.await {
+                Ok(()) => success,
                 Err(error) => {
-                    deliver_from_task(
-                        &messages,
-                        copy::CONSENT_APPROVE_FAILED,
-                        Some(error.to_string()),
-                        cx,
-                    );
+                    deliver_from_task(&messages, failure, Some(error.to_string()), cx);
                     ConsentOutcome::Closed
                 }
             };
             if let Some(dialog) = this.upgrade() {
                 dialog.update(cx, |_, cx| cx.emit(outcome));
-            }
-        })
-        .detach();
-    }
-
-    pub fn decline(&mut self, cx: &mut Context<Self>) {
-        if self.deciding {
-            return;
-        }
-        let Some(request) = self.request.clone() else {
-            cx.emit(ConsentOutcome::Closed);
-            return;
-        };
-        self.deciding = true;
-        cx.notify();
-        let declining = self.remote.decline(request);
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Err(error) = declining.await {
-                deliver_from_task(
-                    &messages,
-                    copy::CONSENT_DECLINE_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                );
-            }
-            if let Some(dialog) = this.upgrade() {
-                dialog.update(cx, |_, cx| cx.emit(ConsentOutcome::Closed));
             }
         })
         .detach();

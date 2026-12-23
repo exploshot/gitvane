@@ -263,11 +263,7 @@ fn run_child(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| Error::Repo {
-                operation: CHILD_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            })?;
+            .map_err(child_io_error)?;
         let capture = with_child_setup(&mut process, |process| {
             capture_child(
                 process,
@@ -280,11 +276,7 @@ fn run_child(
                     cancelled: None,
                 },
             )
-            .map_err(|error| Error::Repo {
-                operation: CHILD_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            })
+            .map_err(child_io_error)
         })?;
         Ok(ChildRecord {
             exit_code: child_exit_code(capture.status)?,
@@ -294,11 +286,7 @@ fn run_child(
             stderr_truncated: capture.stderr.truncated,
         })
     } else {
-        let status = child.status().map_err(|error| Error::Repo {
-            operation: CHILD_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })?;
+        let status = child.status().map_err(child_io_error)?;
         Ok(ChildRecord {
             exit_code: child_exit_code(status)?,
             stdout: String::new(),
@@ -340,27 +328,19 @@ pub fn with_child_setup<T>(
     }
 }
 
-fn child_io_error(error: std::io::Error) -> Error {
+fn child_io_error(error: impl std::fmt::Display) -> Error {
     Error::Repo { operation: CHILD_OPERATION, path: None, detail: error.to_string() }
 }
 
 fn child_exit_code(status: ExitStatus) -> Result<u8, Error> {
     if let Some(code) = status.code() {
-        return u8::try_from(code).map_err(|error| Error::Repo {
-            operation: CHILD_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        });
+        return u8::try_from(code).map_err(child_io_error);
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
         if let Some(signal) = status.signal() {
-            return u8::try_from(SIGNAL_EXIT_BASE + signal).map_err(|error| Error::Repo {
-                operation: CHILD_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            });
+            return u8::try_from(SIGNAL_EXIT_BASE + signal).map_err(child_io_error);
         }
     }
     Err(Error::Repo { operation: CHILD_OPERATION, path: None, detail: status.to_string() })

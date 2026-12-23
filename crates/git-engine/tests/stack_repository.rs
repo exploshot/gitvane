@@ -1,14 +1,11 @@
 use crate::common;
 
-use common::{
-    bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKING_REF},
-    test_signature,
-};
+use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKING_REF};
 use git_engine::{
     CommitAncestry, ProviderBaseLink, STACK_ANCESTRY_MAX_COMMITS, StackDiscovery, StackRepository,
     ValidatedStack,
 };
-use git2::{Commit, Oid, Repository};
+use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
@@ -31,7 +28,6 @@ const REMOTE_ONLY_BRANCH: &str = "stack/remote-only";
 const ORIGIN_HEAD_REF: &str = "refs/remotes/origin/HEAD";
 const REF_PREFIX: &str = "refs/heads/";
 const REF_LOG: &str = "stack fixture";
-const FILE_MODE: i32 = 0o100644;
 const REPOSITORY_IDENTITY: &str = "directory:stack-fixture";
 const ACCOUNT_ID: &str = "account-1";
 const REMOTE_REPOSITORY_ID: &str = "remote-1";
@@ -56,18 +52,7 @@ fn main_tip(repo: &Repository) -> Oid {
     repo.refname_to_id(MAIN_REF).unwrap()
 }
 
-fn commit_on(repo: &Repository, parents: &[Oid], label: &str) -> Oid {
-    let parent_commits: Vec<Commit<'_>> =
-        parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
-    let base_tree = parent_commits.first().map(|parent| parent.tree().unwrap());
-    let blob = repo.blob(label.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(base_tree.as_ref()).unwrap();
-    builder.insert(format!("{}.txt", label.replace('/', "-")), blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let parent_refs: Vec<&Commit<'_>> = parent_commits.iter().collect();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, label, &tree, &parent_refs).unwrap()
-}
+use crate::common::commit_labeled_tree as commit_on;
 
 fn set_branch(repo: &Repository, branch_name: &str, oid: Oid) {
     repo.reference(&format!("{REF_PREFIX}{branch_name}"), oid, true, REF_LOG).unwrap();

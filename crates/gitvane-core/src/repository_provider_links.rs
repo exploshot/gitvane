@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use providers::contract::identity;
 use serde::Serialize;
 use shared_errors::{Error, PullRequestStartRejection};
+use shared_types::forge_repository::CODEBERG_HOST;
 use shared_types::provider::ProviderKind;
 use shared_types::provider::ProviderRepository;
 use shared_types::{
@@ -729,19 +730,6 @@ fn repository_link_discovery_from_remotes(
     Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
 }
 
-pub fn checked_repository_link_discovery(
-    repo_path: &Path,
-    canonical_git_dir: &Path,
-    expected_git_dir: &Path,
-) -> shared_errors::Result<RepositoryLinkDiscovery> {
-    if canonical_git_dir != expected_git_dir {
-        return Err(Error::Validation {
-            reason: REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED.to_string(),
-        });
-    }
-    repository_link_discovery(repo_path, canonical_git_dir)
-}
-
 pub fn checked_admitted_repository_link_discovery(
     scope: &RepositoryScope,
     admission: &RepositoryAdmission,
@@ -1015,6 +1003,7 @@ pub async fn resolve_ownership_provider_kind(
         let mut remote_kind = match identity.host.as_str() {
             GITHUB_CLOUD_HOST => Some(ProviderKind::GitHub),
             GITLAB_CLOUD_HOST => Some(ProviderKind::GitLab),
+            CODEBERG_HOST => Some(ProviderKind::Forgejo),
             _ => None,
         };
         let host = store::ProviderHost::parse(&identity.host)?;
@@ -1329,6 +1318,31 @@ async fn find_cached_account_and_repository(
     Ok((account, repository))
 }
 
+fn review_tab_ambiguous_link(remote_id: &str) -> Error {
+    Error::RecordNotFound {
+        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
+        detail: format!(
+            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: remote_id {remote_id}"
+        ),
+    }
+}
+
+fn review_tab_stale_link_changed() -> Error {
+    Error::Store {
+        operation: REVIEW_TAB_RESOLUTION_OPERATION,
+        table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+        detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
+    }
+}
+
+fn review_tab_repository_record_missing() -> Error {
+    Error::Store {
+        operation: REVIEW_TAB_RESOLUTION_OPERATION,
+        table: store::REPOSITORY_TABLE.to_string(),
+        detail: REVIEW_TAB_DANGLING_LINK.to_string(),
+    }
+}
+
 pub async fn resolve_review_tab_repository_impl(
     store: &store::SqlStore,
     identity: &crate::review_drafts::ConnectedAccountIdentity,
@@ -1386,11 +1400,7 @@ pub async fn resolve_review_tab_repository_impl(
                 )
                 .await?;
             if current.as_ref() != Some(&link) {
-                return Err(Error::Store {
-                    operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                    table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
-                    detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
-                });
+                return Err(review_tab_stale_link_changed());
             }
             let (valid, missing_grant) = review_tab_link_validity(
                 store,
@@ -1416,11 +1426,7 @@ pub async fn resolve_review_tab_repository_impl(
                     )
                     .await?;
                 if removed == 0 {
-                    return Err(Error::Store {
-                        operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                        table: store::REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
-                        detail: REVIEW_TAB_STALE_LINK_CHANGED.to_string(),
-                    });
+                    return Err(review_tab_stale_link_changed());
                 }
                 None
             }
@@ -1483,11 +1489,7 @@ pub async fn resolve_review_tab_repository_impl(
                         let repository = store
                             .find_repository(link.local_repository_id)
                             .await?
-                            .ok_or_else(|| Error::Store {
-                                operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                                table: store::REPOSITORY_TABLE.to_string(),
-                                detail: REVIEW_TAB_DANGLING_LINK.to_string(),
-                            })?;
+                            .ok_or_else(review_tab_repository_record_missing)?;
                         return Err(Error::RepositoryNotInSession {
                             path: Some(
                                 Path::new(repository.canonical_git_dir.as_str()).to_path_buf(),
@@ -1511,13 +1513,7 @@ pub async fn resolve_review_tab_repository_impl(
                     });
                 }
                 _ => {
-                    return Err(Error::RecordNotFound {
-                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                        detail: format!(
-                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                             remote_id {remote_id}"
-                        ),
-                    });
+                    return Err(review_tab_ambiguous_link(remote_id));
                 }
             };
             let repository = local_repository_record(store, &git_dir, &provider_repository).await?;
@@ -1539,31 +1535,15 @@ pub async fn resolve_review_tab_repository_impl(
                         let linked = store
                             .find_repository(link.local_repository_id.clone())
                             .await?
-                            .ok_or_else(|| Error::Store {
-                                operation: REVIEW_TAB_RESOLUTION_OPERATION,
-                                table: store::REPOSITORY_TABLE.to_string(),
-                                detail: REVIEW_TAB_DANGLING_LINK.to_string(),
-                            })?;
+                            .ok_or_else(review_tab_repository_record_missing)?;
                         if !linked.canonical_git_dir.as_str().eq_ignore_ascii_case(&git_dir) {
-                            return Err(Error::RecordNotFound {
-                                table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                                detail: format!(
-                                    "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                                     remote_id {remote_id}"
-                                ),
-                            });
+                            return Err(review_tab_ambiguous_link(remote_id));
                         }
                     }
                     link
                 }
                 _ => {
-                    return Err(Error::RecordNotFound {
-                        table: store::REPOSITORY_PROVIDER_LINK_TABLE,
-                        detail: format!(
-                            "{REVIEW_TAB_RESOLUTION_OPERATION}: {REVIEW_TAB_AMBIGUOUS_LOCAL_LINK}: \
-                             remote_id {remote_id}"
-                        ),
-                    });
+                    return Err(review_tab_ambiguous_link(remote_id));
                 }
             };
             (link, recoveries)

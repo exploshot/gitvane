@@ -1,9 +1,12 @@
 use crate::ref_transaction::transaction;
 use std::{collections::BTreeSet, io::Write, path::Path};
 
-use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
+use git2::{Buf, ErrorCode, Oid, Remote, Repository};
 use shared_errors::{DispatchPhase, Error, StackRejection};
-use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionRemoteTip};
+use shared_types::{
+    StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
+    StackSubmissionRemoteTip,
+};
 
 use crate::{
     GitEnvironmentPolicy,
@@ -16,6 +19,7 @@ use crate::{
     },
     repository::{git_err, open_repository},
     stack_graph::{STACK_MAX_NODES, rejected},
+    stack_repository::branch_positions,
     validation::canonical_oid,
 };
 
@@ -28,8 +32,8 @@ const OP_OPEN_FILESYSTEM_REMOTE: &str = "open_filesystem_remote";
 const OP_LOCK_REMOTE_REF: &str = "lock_remote_ref";
 const OP_READ_REMOTE_REF: &str = "read_remote_ref";
 const OP_TRANSFER_OBJECTS: &str = "transfer_objects";
-const OP_CONNECT_REMOTE: &str = "connect_remote";
 const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
+const OP_CHECK_REMOTE_COMMITS: &str = "check_remote_commits";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmissionLeasePushOutcome {
@@ -70,13 +74,7 @@ pub fn observe_remote_branch_tips(
         ..SshContext::new(&repo, GitEnvironmentPolicy::ScrubInherited)
     };
     let session = RemoteSession::open(url, source, RemoteIntent::Push, context)?;
-    let connection = remote
-        .connect_auth_with_redirects(
-            Direction::Push,
-            session.callbacks(RemoteIntent::Push),
-            RemoteRedirect::None,
-        )
-        .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
+    let connection = session.connect(&mut remote, RemoteIntent::Push, || true)?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
     session.authenticated()?;
     branch_names
@@ -124,6 +122,10 @@ pub fn lease_push_submission_layer(
         })
         .with_dispatch_phase(DispatchPhase::PreSend));
     }
+    if let Some(remote_oid) = expected_oid {
+        refuse_unseen_remote_commits(&repo, &branch_name, local_oid, remote_oid)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    }
     let mut remote = find_remote(&repo, &remote_name)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     match filesystem_push_path(&remote)
@@ -142,6 +144,54 @@ pub fn lease_push_submission_layer(
             source,
         ),
     }
+}
+
+pub fn refuse_pushes_over_unseen_commits(
+    repo_path: &str,
+    actions: &[StackSubmissionAction],
+) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    for action in actions {
+        if let StackSubmissionAction::LeasePush {
+            layer,
+            lease_fence: StackSubmissionRemoteTip::AtOid { oid },
+        } = action
+        {
+            refuse_unseen_remote_commits(
+                &repo,
+                &layer.branch_name,
+                canonical_oid(&layer.tip_oid, NON_CANONICAL_OID)?,
+                canonical_oid(oid, NON_CANONICAL_OID)?,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn refuse_unseen_remote_commits(
+    repo: &Repository,
+    branch_name: &str,
+    local_oid: Oid,
+    remote_oid: Oid,
+) -> Result<(), Error> {
+    let odb = repo.odb().map_err(|error| git_err(OP_CHECK_REMOTE_COMMITS, error))?;
+    let mut seen = branch_positions(repo, branch_name, local_oid)?;
+    seen.retain(|oid| odb.exists(*oid));
+    seen.sort_unstable();
+    seen.dedup();
+    if odb.exists(remote_oid) {
+        seen.insert(0, remote_oid);
+        match repo.merge_base_many(&seen) {
+            Ok(base) if base == remote_oid => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {}
+            Err(error) => return Err(git_err(OP_CHECK_REMOTE_COMMITS, error)),
+        }
+    }
+    Err(rejected(StackRejection::StackSubmissionRemoteAhead {
+        branch_name: branch_name.to_owned(),
+        remote_oid: remote_oid.to_string(),
+    }))
 }
 
 fn remote_tip(oid: Option<Oid>) -> StackSubmissionRemoteTip {

@@ -8,7 +8,7 @@ pub use shared_types::MAX_ADVISORY_REJECTED_PACKAGES as MAX_CORPUS_REJECTED_PACK
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Arc;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
@@ -19,7 +19,7 @@ use shared_types::{
 
 use crate::engine::{
     ADVISORY_PACKAGES, ADVISORY_PROVENANCE, ADVISORY_REJECTED, DEFAULT_COMMIT_LIMITS, Engine,
-    Snapshot, WriteSet,
+    Snapshot, WriteSet, open_shared,
 };
 use crate::error::store_failure;
 use crate::secure_fs::create_private_file;
@@ -33,26 +33,24 @@ const INVALID_PATH: &str = "corpus path must be bounded UTF-8";
 const FUTURE_TIMESTAMP: &str = "corpus timestamp is in the future";
 const MARKER_OVERHEAD_BYTES: u64 = 16;
 
-static OPEN_ENGINES: Mutex<BTreeMap<PathBuf, Weak<Engine>>> = Mutex::new(BTreeMap::new());
-
 pub struct AdvisoryStore {
     engine: Arc<Engine>,
     path: PathBuf,
     budget_bytes: u64,
 }
 
+pub struct AdvisoryReader {
+    snapshot: Snapshot,
+    path: PathBuf,
+    now_millis: i64,
+    published: bool,
+}
+
 fn open_engine(path: &Path) -> Result<Arc<Engine>> {
-    let mut open = OPEN_ENGINES
-        .lock()
-        .map_err(|error| store_failure("open", OPERATION, &error.to_string()))?;
-    open.retain(|_, engine| engine.strong_count() > 0);
-    if let Some(engine) = open.get(path).and_then(Weak::upgrade) {
-        return Ok(engine);
-    }
-    create_private_file(path)?;
-    let engine = Arc::new(Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)?);
-    open.insert(path.to_path_buf(), Arc::downgrade(&engine));
-    Ok(engine)
+    open_shared(path, |path| {
+        create_private_file(path)?;
+        Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)
+    })
 }
 
 impl AdvisoryStore {
@@ -141,69 +139,64 @@ impl AdvisoryStore {
             return Err(invalid(records::EMPTY_CORPUS));
         }
         let aliases = queries::aliases_by_identifier(&grouped);
-        let mut writes = WriteSet::new();
-        writes.delete_prefix(&ADVISORY_PACKAGES, &queries::ecosystem_prefix(ecosystem))?;
-        writes.delete_prefix(&ADVISORY_REJECTED, &queries::ecosystem_prefix(ecosystem))?;
-        for ((identifier, name), package) in &mut grouped {
-            if let Some(union) = aliases.get(identifier) {
-                package.finding.identifier.aliases = union.iter().cloned().collect();
+        self.engine.commit_optimistic(|snapshot| {
+            let retained_bytes = queries::occupied_bytes_excluding(snapshot, ecosystem)?;
+            let mut writes = WriteSet::new();
+            writes.delete_prefix(&ADVISORY_PACKAGES, &queries::ecosystem_prefix(ecosystem))?;
+            writes.delete_prefix(&ADVISORY_REJECTED, &queries::ecosystem_prefix(ecosystem))?;
+            for ((identifier, name), package) in &mut grouped {
+                if let Some(union) = aliases.get(identifier) {
+                    package.finding.identifier.aliases = union.iter().cloned().collect();
+                }
+                writes.put(
+                    &ADVISORY_PACKAGES,
+                    &queries::package_key(ecosystem, name, identifier),
+                    &StoredAdvisoryPackage {
+                        name: package.name.clone(),
+                        finding_json: serde_json::to_string(&package.finding)
+                            .map_err(database_error)?,
+                    },
+                )?;
             }
+            let mut occupied = grouped_bytes;
+            let mut inserted_markers = BTreeSet::new();
+            for marker in markers {
+                let name = records::normalized_package_name(marker.ecosystem, &marker.name);
+                if !inserted_markers.insert((name.clone(), marker.identifier.as_str())) {
+                    continue;
+                }
+                occupied = occupied
+                    .saturating_add(marker.name.len() as u64)
+                    .saturating_add(marker.identifier.len() as u64)
+                    .saturating_add(MARKER_OVERHEAD_BYTES);
+                writes.put(
+                    &ADVISORY_REJECTED,
+                    &queries::rejected_key(ecosystem, &name, &marker.identifier),
+                    &(marker.identifier.clone(), marker.reason_code.name().to_string()),
+                )?;
+            }
+            check_budget(occupied.saturating_add(retained_bytes), budget)?;
             writes.put(
-                &ADVISORY_PACKAGES,
-                &queries::package_key(ecosystem, name, identifier),
-                &StoredAdvisoryPackage {
-                    name: package.name.clone(),
-                    finding_json: serde_json::to_string(&package.finding)
-                        .map_err(database_error)?,
+                &ADVISORY_PROVENANCE,
+                &queries::ecosystem_prefix(ecosystem),
+                &AdvisoryProvenanceRecord {
+                    revision: revision.to_string(),
+                    fetched_at: fetched_at_millis,
+                    advisory_count: u64::try_from(aliases.len()).map_err(database_error)?,
+                    occupied_bytes: occupied,
                 },
             )?;
-        }
-        let mut occupied = grouped_bytes;
-        let mut inserted_markers = BTreeSet::new();
-        for marker in markers {
-            let name = records::normalized_package_name(marker.ecosystem, &marker.name);
-            if !inserted_markers.insert((name.clone(), marker.identifier.as_str())) {
-                continue;
-            }
-            occupied = occupied
-                .saturating_add(marker.name.len() as u64)
-                .saturating_add(marker.identifier.len() as u64)
-                .saturating_add(MARKER_OVERHEAD_BYTES);
-            writes.put(
-                &ADVISORY_REJECTED,
-                &queries::rejected_key(ecosystem, &name, &marker.identifier),
-                &(marker.identifier.clone(), marker.reason_code.name().to_string()),
-            )?;
-        }
-        check_budget(occupied.saturating_add(retained_bytes), budget)?;
-        writes.put(
-            &ADVISORY_PROVENANCE,
-            &queries::ecosystem_prefix(ecosystem),
-            &AdvisoryProvenanceRecord {
-                revision: revision.to_string(),
-                fetched_at: fetched_at_millis,
-                advisory_count: u64::try_from(aliases.len()).map_err(database_error)?,
-                occupied_bytes: occupied,
-            },
-        )?;
-        self.engine.submit(writes)?.wait()?;
-        Ok(())
+            Ok((writes, ()))
+        })
     }
 
-    pub fn rejected_identifiers(
-        &mut self,
-        ecosystem: Ecosystem,
-        name: &str,
-        now_millis: i64,
-    ) -> Result<Vec<String>> {
-        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
-        let snapshot = self.engine.snapshot()?;
-        pointer::validate_pointer(&snapshot, &self.path)?;
-        let provenance = read_provenance(&snapshot, ecosystem, now_millis)?;
-        if provenance.freshness != AdvisoryFreshness::Fresh {
-            return Err(invalid(INVALID_STATE));
-        }
-        queries::rejected_identifiers(&snapshot, ecosystem, name)
+    pub fn reader(&self, now_millis: i64) -> Result<AdvisoryReader> {
+        Ok(AdvisoryReader {
+            snapshot: self.engine.snapshot()?,
+            path: self.path.clone(),
+            now_millis,
+            published: false,
+        })
     }
 
     pub fn revalidate_ecosystem(
@@ -229,23 +222,46 @@ impl AdvisoryStore {
     ) -> Result<AdvisoryProvenance> {
         read_provenance(&self.engine.snapshot()?, ecosystem, now_millis)
     }
+}
+
+impl AdvisoryReader {
+    pub fn provenance(&self, ecosystem: Ecosystem) -> Result<AdvisoryProvenance> {
+        read_provenance(&self.snapshot, ecosystem, self.now_millis)
+    }
+
+    fn admitted(&mut self, ecosystem: Ecosystem, name: &str) -> Result<AdvisoryProvenance> {
+        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        if !self.published {
+            pointer::validate_pointer(&self.snapshot, &self.path)?;
+            self.published = true;
+        }
+        self.provenance(ecosystem)
+    }
+
+    pub fn rejected_identifiers(
+        &mut self,
+        ecosystem: Ecosystem,
+        name: &str,
+    ) -> Result<Vec<String>> {
+        if self.admitted(ecosystem, name)?.freshness != AdvisoryFreshness::Fresh {
+            return Err(invalid(INVALID_STATE));
+        }
+        queries::rejected_identifiers(&self.snapshot, ecosystem, name)
+    }
 
     pub fn lookup(
         &mut self,
         ecosystem: Ecosystem,
         name: &str,
-        now_millis: i64,
     ) -> Result<Vec<shared_types::AdvisoryFinding>> {
-        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
-        let snapshot = self.engine.snapshot()?;
-        pointer::validate_pointer(&snapshot, &self.path)?;
-        let provenance = read_provenance(&snapshot, ecosystem, now_millis)?;
+        let provenance = self.admitted(ecosystem, name)?;
         match provenance.freshness {
-            AdvisoryFreshness::Fresh => queries::lookup(&snapshot, ecosystem, name),
+            AdvisoryFreshness::Fresh => queries::lookup(&self.snapshot, ecosystem, name),
             AdvisoryFreshness::Stale => {
                 let fetched = provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_STATE))?;
-                let age = now_millis.checked_sub(fetched).ok_or_else(|| invalid(INVALID_STATE))?
-                    / MILLIS_PER_HOUR;
+                let age =
+                    self.now_millis.checked_sub(fetched).ok_or_else(|| invalid(INVALID_STATE))?
+                        / MILLIS_PER_HOUR;
                 Err(Error::DependencyInsights {
                     reason: DependencyInsightsRejection::CorpusStaleBeyondHorizon {
                         age_hours: u64::try_from(age).map_err(database_error)?,

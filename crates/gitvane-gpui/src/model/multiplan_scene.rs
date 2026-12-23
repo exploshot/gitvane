@@ -1,22 +1,20 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_types::multiplan::{
-    MultiplanAnalysis, MultiplanCiStatus, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanPr, MultiplanPrStatus,
+    MultiplanAnalysis, MultiplanDependency, MultiplanDependencyKind, MultiplanPr, MultiplanStanding,
 };
 
+use super::constellation::FRAME_HEADER_PX;
 use super::edge_router::route_edges;
-use super::multiplan::{
-    build_steps, cell_rect, needs_you_bucket, on_critical_edge, repository_label,
-};
-use super::node_canvas::{Anchor, Point2, Rect, Scene, SceneEdge, SceneFrame, step_target};
+use super::multiplan::{build_steps, cell_rect, on_critical_edge, repository_label};
+use super::node_canvas::{Anchor, FIT_MIN_SCALE, Point2, Rect, Scene, SceneEdge, SceneFrame};
 use crate::copy;
 use crate::theme;
 
 fn edge_label(
     edge: &MultiplanDependency,
     prs: &HashMap<&str, &MultiplanPr>,
-    unmerged: &BTreeSet<&str>,
+    waiting: &BTreeSet<(&str, &str)>,
     relates: bool,
 ) -> String {
     let rationale = match (&edge.evidence, edge.kind) {
@@ -27,7 +25,9 @@ fn edge_label(
         (None, MultiplanDependencyKind::MergeFirst) => copy::MULTIPLAN_EDGE_MERGE_FIRST.to_owned(),
     };
     match (prs.get(edge.from_pr_id.as_str()), relates) {
-        (Some(blocker), false) if unmerged.contains(blocker.id.as_str()) => {
+        (Some(blocker), false)
+            if waiting.contains(&(edge.to_pr_id.as_str(), edge.from_pr_id.as_str())) =>
+        {
             copy::multiplan_edge_blocked(&rationale, &blocker.key)
         }
         (None, false) => copy::multiplan_edge_blocker_unknown(&rationale),
@@ -44,12 +44,19 @@ fn truncated(text: &str) -> String {
     }
 }
 
+fn labelled_gap_px(column: usize, widened: &BTreeSet<usize>) -> f32 {
+    let extra = theme::MULTIPLAN_LABELLED_COLUMN_GAP_PX - theme::MULTIPLAN_COLUMN_GAP_PX;
+    widened.range(..column).count() as f32 * extra
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultiplanLens {
     All,
-    NeedsMe,
+    Next,
+    Running,
     Blocked,
-    FailingCi,
+    NeedsMe,
+    Failing,
     CriticalPath,
     Repository(String),
 }
@@ -74,54 +81,27 @@ pub struct MultiplanScene {
 }
 
 impl MultiplanScene {
-    pub fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Self {
+    pub fn build(analysis: &MultiplanAnalysis, standings: &[MultiplanStanding]) -> Self {
         let graph = &analysis.graph;
         let critical = graph.critical_path.as_ref().filter(|path| path.minutes > 0);
-        let needs_me: BTreeSet<&str> = analysis
-            .board
+        let waiting: BTreeSet<(&str, &str)> = standings
             .iter()
-            .filter(|group| needs_you_bucket(group.bucket))
-            .flat_map(|group| group.pr_ids.iter().map(String::as_str))
+            .flat_map(|held| held.waits_on.iter().map(|id| (held.pr_id.as_str(), id.as_str())))
             .collect();
-        let unmerged: BTreeSet<&str> = graph
-            .nodes
-            .iter()
-            .filter(|pr| pr.status != MultiplanPrStatus::Merged)
-            .map(|pr| pr.id.as_str())
-            .collect();
-        let blocked: BTreeSet<&str> = graph
-            .blocking_edges
-            .iter()
-            .filter(|edge| unmerged.contains(edge.from_pr_id.as_str()))
-            .map(|edge| edge.to_pr_id.as_str())
-            .collect();
-        let admits = |pr: &MultiplanPr| match lens {
-            MultiplanLens::All => true,
-            MultiplanLens::NeedsMe => needs_me.contains(pr.id.as_str()),
-            MultiplanLens::Blocked => blocked.contains(pr.id.as_str()),
-            MultiplanLens::FailingCi => pr.ci == MultiplanCiStatus::Red,
-            MultiplanLens::CriticalPath => {
-                critical.is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id))
-            }
-            MultiplanLens::Repository(name) => &repository_label(pr).name == name,
-        };
         let steps = build_steps(graph);
-        let mut visible: Vec<(usize, &MultiplanPr)> = graph
-            .nodes
-            .iter()
-            .zip(steps)
-            .filter(|(pr, _)| admits(pr))
-            .map(|(pr, step)| (step, pr))
-            .collect();
+        let mut visible: Vec<(usize, &MultiplanPr)> =
+            graph.nodes.iter().zip(steps).map(|(pr, step)| (step, pr)).collect();
         visible.sort_by_cached_key(|(step, pr)| (*step, repository_label(pr).name));
         let mut column = 0;
         let mut previous_step: Option<usize> = None;
         let mut bands: BTreeMap<String, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
+        let mut slot_column = vec![0usize; visible.len()];
         for (slot, (step, pr)) in visible.iter().enumerate() {
             if previous_step.is_some_and(|previous| previous != *step) {
                 column += 1;
             }
             previous_step = Some(*step);
+            slot_column[slot] = column;
             bands
                 .entry(repository_label(pr).name)
                 .or_default()
@@ -131,20 +111,23 @@ impl MultiplanScene {
         }
         let mut placed: Vec<(usize, Rect)> = Vec::with_capacity(visible.len());
         let mut band_base = 0;
+        let header = (FRAME_HEADER_PX + theme::SPACE_8_PX) / FIT_MIN_SCALE
+            - theme::MULTIPLAN_HULL_PADDING_PX;
+        let mut band_offset = header;
         for columns in bands.values() {
             let rows = columns.values().map(Vec::len).fold(0, usize::max);
             for (column, slots) in columns {
-                placed.extend(
-                    slots
-                        .iter()
-                        .enumerate()
-                        .map(|(row, slot)| (*slot, cell_rect((*column, band_base + row)))),
-                );
+                placed.extend(slots.iter().enumerate().map(|(row, slot)| {
+                    let mut rect = cell_rect((*column, band_base + row));
+                    rect.y += band_offset;
+                    (*slot, rect)
+                }));
             }
             band_base += rows + theme::MULTIPLAN_BAND_GAP_ROWS;
+            band_offset += header;
         }
         placed.sort_by_key(|(slot, _)| *slot);
-        let rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
+        let base_rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
         let slot: HashMap<&str, usize> =
             visible.iter().enumerate().map(|(slot, (_, pr))| (pr.id.as_str(), slot)).collect();
         let prs: HashMap<&str, &MultiplanPr> =
@@ -164,7 +147,7 @@ impl MultiplanScene {
                         from,
                         to,
                         dash: relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX),
-                        label: Some(edge_label(edge, &prs, &unmerged, relates)),
+                        label: Some(edge_label(edge, &prs, &waiting, relates)),
                         pinned: None,
                         lit: !relates && on_critical_edge(critical, edge),
                         directed: !relates,
@@ -172,6 +155,21 @@ impl MultiplanScene {
                 ))
             })
             .unzip();
+        let widened: BTreeSet<usize> = ends
+            .iter()
+            .flat_map(|(from, to)| {
+                let (left, right) = (slot_column[*from], slot_column[*to]);
+                left.min(right)..left.max(right)
+            })
+            .collect();
+        let rects: Vec<Rect> = base_rects
+            .iter()
+            .enumerate()
+            .map(|(slot, rect)| Rect {
+                x: rect.x + labelled_gap_px(slot_column[slot], &widened),
+                ..*rect
+            })
+            .collect();
         let mut hulls: BTreeMap<String, Rect> = BTreeMap::new();
         for ((_, pr), rect) in visible.iter().zip(&rects) {
             hulls
@@ -179,13 +177,15 @@ impl MultiplanScene {
                 .and_modify(|hull| *hull = hull.union(rect))
                 .or_insert(*rect);
         }
-        let frames = hulls
-            .into_iter()
-            .map(|(title, hull)| SceneFrame {
-                rect: hull.inflated(theme::MULTIPLAN_HULL_PADDING_PX),
-                title,
-            })
-            .collect();
+        let span = rects.iter().copied().reduce(|left, right| left.union(&right));
+        let lane = |hull: Rect| {
+            let rect = span
+                .map_or(hull, |span| Rect::new(span.x, hull.y, span.width, hull.height))
+                .inflated(theme::MULTIPLAN_HULL_PADDING_PX);
+            Rect::new(rect.x, rect.y - header, rect.width, rect.height + header)
+        };
+        let frames =
+            hulls.into_iter().map(|(title, hull)| SceneFrame { rect: lane(hull), title }).collect();
         let routes = route_edges(&rects, &ends);
         let cards = visible
             .iter()
@@ -194,10 +194,6 @@ impl MultiplanScene {
         let scene =
             Scene::new((0..rects.len()).collect(), rects, edges, frames).with_routes(routes);
         Self { cards, scene }
-    }
-
-    pub fn walk(&self, current: Option<usize>, delta: isize) -> Option<usize> {
-        step_target(&self.scene.ids, current, delta)
     }
 
     pub fn slot_of(&self, pr_id: &str) -> Option<usize> {

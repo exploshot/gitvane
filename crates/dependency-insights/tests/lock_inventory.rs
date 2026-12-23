@@ -152,6 +152,37 @@ fn pnpm_v9_snapshot_walks_the_transitive_edge_to_its_direct_parent() {
     assert_eq!(parents[0].version.as_deref(), Some("1.0.0"));
 }
 
+const PNPM_V9_MIXED_LOCK: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  left@1.0.0:\n    resolution: {integrity: sha512-left}\n  packed@1.0.0:\n    resolution: {tarball: https://npm.corp.test/packed-1.0.0.tgz}\nsnapshots:\n  left@1.0.0:\n    dependencies:\n      width-cjs: string-width@4.2.3\n      '@corp/inner': 1.0.0\n      packed: 1.0.0\n  string-width@4.2.3: {}\n  '@corp/inner@1.0.0': {}\n  packed@1.0.0: {}\n";
+
+#[test]
+fn ngg_4159_pnpm_edges_keep_aliases_and_private_registries_and_report_a_miss() {
+    let read = |lock: &str| {
+        let documents = BTreeMap::from([
+            ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),
+            ("pnpm-lock.yaml".to_owned(), lock.as_bytes().to_vec()),
+            (".npmrc".to_owned(), b"@corp:registry=https://npm.corp.test/\n".to_vec()),
+        ]);
+        inventory(documents, &[Ecosystem::Npm], OID).expect("pnpm lockfile resolves")
+    };
+    let result = read(PNPM_V9_MIXED_LOCK);
+    let found: BTreeMap<&str, (&str, PackageSource)> = transitive(&result.nodes)
+        .into_iter()
+        .map(|node| {
+            (node.identity.name.as_str(), (node.resolved_version.as_str(), node.identity.source))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        BTreeMap::from([
+            ("@corp/inner", ("1.0.0", PackageSource::PrivateRegistry)),
+            ("packed", ("1.0.0", PackageSource::PrivateRegistry)),
+            ("string-width", ("4.2.3", PackageSource::Unsupported)),
+        ])
+    );
+    assert!(!result.truncated);
+    assert!(read(&PNPM_V9_MIXED_LOCK.replace("  string-width@4.2.3: {}\n", "")).truncated);
+}
+
 fn two_version_documents(low: &str, high: &str) -> BTreeMap<String, Vec<u8>> {
     let lock = format!(
         "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a', 'b']\n\n{}{}{}{}",

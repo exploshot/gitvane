@@ -99,7 +99,9 @@ jobs:
           DAGGER_LEASE_WAIT: "600"
         run: |
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
+          # exec: a cancelled step signals only this process, which then releases
+          # the engine lease. NGG-4143
+          exec dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.arch }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" DAGGER_RUN='python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --cache-slot=b --progress plain'
 
       - name: Verify guest image
         env:
@@ -144,6 +146,10 @@ jobs:
       COSIGN_VERSION: 2.6.2
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
+      SIGNATURE_VERIFY_ATTEMPTS: 6
+      SIGNATURE_VERIFY_PAUSE_SECONDS: 10
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+      CERTIFICATE_IDENTITY: https://github.com/exploshot/next-git-gui/.github/workflows/guest-image.yml@refs/heads/main
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -196,7 +202,7 @@ jobs:
           references=()
           : > "$pins"
           for arch in x86_64-linux aarch64-linux; do
-            for artifact in base codex claude-code rust-toolchain nix-builder; do
+            for artifact in base codex claude-code rust-toolchain nix-builder antigravity; do
               if [ "$artifact" = base ]; then
                 image="dist/guest-images/$arch/base"
                 disk="rootfs.squashfs"
@@ -232,7 +238,6 @@ jobs:
               python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
             done
           done
-          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           "$RUNNER_TEMP/oras" manifest index create --oci-layout "$layout:$short_sha" "${tags[@]}"
           "$RUNNER_TEMP/oras" manifest fetch --oci-layout "$layout:$short_sha" > "$RUNNER_TEMP/guest-image-release-index.json"
           python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"
@@ -242,11 +247,21 @@ jobs:
             *) exit 1 ;;
           esac
           "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
+          references+=("$repository@$release_digest")
           for reference in "${references[@]}"; do
             "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
             "$RUNNER_TEMP/cosign" sign --yes "$reference"
+            attempt=1
+            until "$RUNNER_TEMP/cosign" verify --certificate-identity "$CERTIFICATE_IDENTITY" \
+              --certificate-oidc-issuer "$OIDC_ISSUER" "$reference" > /dev/null; do
+              if [ "$attempt" -ge "$SIGNATURE_VERIFY_ATTEMPTS" ]; then
+                exit 1
+              fi
+              attempt=$((attempt + 1))
+              sleep "$SIGNATURE_VERIFY_PAUSE_SECONDS"
+            done
           done
-          "$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"
+          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"
 
       - name: Commit signed guest image release

@@ -73,3 +73,12 @@ pub fn parse_scopes(raw: &str) -> Result<Vec<String>> {
 pub fn provider_error_code(value: &Value) -> Option<&str> {
     value.get("error").and_then(Value::as_str)
 }
+
+pub(crate) const MAX_ERROR_CODE_BYTES: usize = 64;
+
+pub(crate) fn sanitized(code: &str) -> String {
+    code.chars()
+        .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
+        .take(MAX_ERROR_CODE_BYTES)
+        .collect()
+}

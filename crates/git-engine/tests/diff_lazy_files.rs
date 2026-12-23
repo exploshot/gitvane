@@ -13,8 +13,7 @@ const OUTSIDE_FILE: &str = "outside.txt";
 
 #[test]
 fn summary_identity_changes_when_workdir_content_changes_at_the_same_path() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     write_file(directory.path(), "same.txt", "base\n");
     let mut index = repo.index().expect("index");
     index.add_path(std::path::Path::new("same.txt")).expect("stage file");
@@ -95,8 +94,7 @@ fn file_replaced_by_outside_symlink_after_diff_creation_does_not_reject_other_ch
 
 #[test]
 fn lazy_staged_and_historical_files_preserve_binary_deletion_and_context() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     write_file(directory.path(), "deleted.txt", "original\n");
     write_file(directory.path(), "text.txt", "before\n");
     let mut initial_index = repo.index().expect("initial index");
@@ -154,8 +152,7 @@ fn lazy_staged_and_historical_files_preserve_binary_deletion_and_context() {
 
 #[test]
 fn whole_range_stats_stop_before_loading_a_blob_over_the_byte_budget() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
     let empty_tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
     let old = repo.commit(Some("HEAD"), &signature, &signature, "old", &empty_tree, &[]).unwrap();

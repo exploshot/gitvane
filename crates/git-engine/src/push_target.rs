@@ -1,13 +1,10 @@
-use git2::{ErrorCode, Repository};
+use git2::{Config, ErrorCode, Repository};
 use shared_errors::Error;
 use shared_types::PushRefspecRequest;
 
 use crate::{
-    GitEnvironmentPolicy,
-    git_environment::{configured_bool_value, configured_pull_value},
-    pull::branch_upstream_config,
-    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
-    repository::{git_err, open_repository},
+    GitEnvironmentPolicy, git_environment::optional_config, pull::branch_upstream_config,
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX, repository::git_err,
 };
 
 const PUSH: &str = "push";
@@ -35,14 +32,15 @@ pub fn publish_push_target(
     remote_name: Option<&str>,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushRefspecRequest, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(PUSH, error))?;
     let (branch_ref, branch) = current_branch(&repo)?;
-    let upstream = branch_upstream_config(&repo, &branch_ref, &branch, PUSH, environment)?;
+    let upstream = branch_upstream_config(&config, &branch)?;
     let upstream_remote = upstream.as_ref().map(|(remote, _)| remote.clone());
     let (remote_name, tracked) = match remote_name {
         Some(remote) => (remote.to_owned(), None),
         None => {
-            let resolved = match push_remote(&repo, &branch, upstream_remote, environment)? {
+            let resolved = match push_remote(&config, &branch, upstream_remote)? {
                 Some(remote) => remote,
                 None => default_remote(&repo)?,
             };
@@ -56,8 +54,8 @@ pub fn publish_push_target(
             (resolved, tracked)
         }
     };
-    reject_mapped_push(&repo, &remote_name, environment)?;
-    let push_default = configured_pull_value(&repo, PUSH_DEFAULT_CONFIG, environment)?;
+    reject_mapped_push(&config, &remote_name)?;
+    let push_default = optional_config(config.get_string(PUSH_DEFAULT_CONFIG), PUSH)?;
     let destination_branch =
         destination_branch(push_default.as_deref(), &branch, &remote_name, tracked, true)?;
     Ok(PushRefspecRequest {
@@ -142,19 +140,18 @@ pub fn configured_push_target(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<PushRefspecRequest, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let config = repo.config().map_err(|error| git_err(PUSH, error))?;
     let (branch_ref, branch) = current_branch(&repo)?;
     let (branch_ref, branch) = (branch_ref.as_str(), branch.as_str());
-    let Some((upstream_remote, merge_ref)) =
-        branch_upstream_config(&repo, branch_ref, branch, PUSH, environment)?
-    else {
+    let Some((upstream_remote, merge_ref)) = branch_upstream_config(&config, branch)? else {
         return Err(validation(format!("branch {branch} has no configured upstream")));
     };
     let upstream_branch = upstream_branch_name(branch, &upstream_remote, &merge_ref)?;
-    let remote_name = push_remote(&repo, branch, Some(upstream_remote.clone()), environment)?
+    let remote_name = push_remote(&config, branch, Some(upstream_remote.clone()))?
         .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))?;
-    reject_mapped_push(&repo, &remote_name, environment)?;
-    let push_default = configured_pull_value(&repo, PUSH_DEFAULT_CONFIG, environment)?;
+    reject_mapped_push(&config, &remote_name)?;
+    let push_default = optional_config(config.get_string(PUSH_DEFAULT_CONFIG), PUSH)?;
     let destination_branch = destination_branch(
         push_default.as_deref(),
         branch,
@@ -176,20 +173,17 @@ pub fn reject_push_mapped_remote(
     remote_name: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    reject_mapped_push(&open_repository(repo_path)?, remote_name, environment)
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    reject_mapped_push(&repo.config().map_err(|error| git_err(PUSH, error))?, remote_name)
 }
 
-fn reject_mapped_push(
-    repo: &Repository,
-    remote_name: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<(), Error> {
+fn reject_mapped_push(config: &Config, remote_name: &str) -> Result<(), Error> {
     let remote_key = |suffix: &str| format!("{REMOTE_CONFIG_PREFIX}{remote_name}{suffix}");
     let push_key = remote_key(REMOTE_PUSH_CONFIG_SUFFIX);
     let mirror_key = remote_key(REMOTE_MIRROR_CONFIG_SUFFIX);
-    let configured_key = if configured_pull_value(repo, &push_key, environment)?.is_some() {
+    let configured_key = if optional_config(config.get_string(&push_key), PUSH)?.is_some() {
         Some(push_key)
-    } else if configured_bool_value(repo, &mirror_key, environment)? == Some(true) {
+    } else if optional_config(config.get_bool(&mirror_key), PUSH)? == Some(true) {
         Some(mirror_key)
     } else {
         None
@@ -203,16 +197,15 @@ fn reject_mapped_push(
 }
 
 fn push_remote(
-    repo: &Repository,
+    config: &Config,
     branch: &str,
     upstream_remote: Option<String>,
-    environment: GitEnvironmentPolicy,
 ) -> Result<Option<String>, Error> {
     let branch_key = format!("{BRANCH_CONFIG_PREFIX}{branch}{PUSH_REMOTE_CONFIG_SUFFIX}");
-    if let Some(remote) = configured_pull_value(repo, &branch_key, environment)? {
+    if let Some(remote) = optional_config(config.get_string(&branch_key), PUSH)? {
         return Ok(Some(remote));
     }
-    match configured_pull_value(repo, PUSH_DEFAULT_REMOTE_CONFIG, environment)? {
+    match optional_config(config.get_string(PUSH_DEFAULT_REMOTE_CONFIG), PUSH)? {
         Some(remote) => Ok(Some(remote)),
         None => Ok(upstream_remote),
     }

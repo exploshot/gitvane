@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use crate::common;
 
 use common::{assert_failure, gv, json_in};
@@ -14,7 +16,6 @@ use shared_types::preview::{
 };
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::Command as ProcessCommand;
 
 const PREVIEW_TEST_REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PREVIEW_TEST_PROVIDER: &str = "provider:preview";
@@ -22,18 +23,9 @@ const PREVIEW_TEST_PULL_REQUEST: &str = "pull:preview";
 const PREVIEW_TEST_GENERATION: i64 = 1;
 
 fn preview_json(repository: &Path, data_dir: &Path) -> Value {
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(repository)
-        .arg("preview")
-        .arg("mapping")
-        .arg("--json")
-        .env("GITVANE_DATA_DIR", data_dir)
-        .output()
-        .expect("preview CLI output");
-    assert_eq!(output.status.code(), Some(0));
-    assert!(output.stderr.is_empty());
-    serde_json::from_slice(&output.stdout).expect("preview JSON")
+    let (exit, reply) = common::json_data(data_dir, repository, &["preview", "mapping"]);
+    assert_eq!(exit, 0, "{reply}");
+    reply
 }
 
 fn seed_preview_session(
@@ -63,13 +55,36 @@ fn seed_preview_session_named(
         pull_request_id: pull_request_id.to_owned(),
         revision: PREVIEW_TEST_REVISION.to_owned(),
     };
-    store
-        .seed_preview_session(
-            identity.clone(),
-            phase,
-            worktree.map(|path| path.to_str().expect("worktree path").to_owned()),
-        )
-        .expect("seed preview session");
+    {
+        use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PREVIEW_SESSIONS, RecordKey, WriteSet};
+        let active = matches!(phase, PreviewPhase::Running | PreviewPhase::Ready);
+        let stored = serde_json::from_value(json!({
+            "identity": identity,
+            "generation": PREVIEW_TEST_GENERATION,
+            "phase": phase,
+            "connection": if active { "connected" } else { "disconnected" },
+            "cleanup_error": false,
+            "logs": [],
+            "dropped_log_bytes": 0,
+            "stop_requested": false,
+            "workspace": worktree.map(|path| {
+                let path = path.to_str().expect("worktree path");
+                json!({"common_path": path, "name": path, "path": path})
+            }),
+        }))
+        .expect("stored session");
+        let key = RecordKey::new()
+            .text(&identity.repository_identity)
+            .text(&identity.provider_repository_id)
+            .text(&identity.pull_request_id)
+            .text(&identity.revision);
+        let engine =
+            Engine::open(store.database_path(), DEFAULT_COMMIT_LIMITS).expect("fixture engine");
+        let mut writes = WriteSet::new();
+        writes.put(&PREVIEW_SESSIONS, &key, &stored).expect("fixture session");
+        engine.submit(writes).expect("submit fixture").wait().expect("commit fixture");
+        engine.close().expect("close fixture engine");
+    }
     (store, identity)
 }
 
@@ -148,22 +163,18 @@ fn preview_mapping_reports_each_changed_file_state_and_instance_count() {
         result["result"]["value"][0]["result"]["value"]["files"].as_array().expect("mapped files");
     assert!(!files.is_empty());
     assert_eq!(files.len(), 4);
-    assert_eq!(
-        files[0],
-        json!({"path": "README.md", "status": "unsupported", "renderedInstances": 0})
-    );
-    assert_eq!(
-        files[1],
-        json!({"path": "src/App.tsx", "status": "mapped", "renderedInstances": 2})
-    );
-    assert_eq!(
-        files[2],
-        json!({"path": "src/Empty.jsx", "status": "unmapped", "renderedInstances": 0})
-    );
-    assert_eq!(
-        files[3],
-        json!({"path": "src/Other.vue", "status": "unsupported", "renderedInstances": 0})
-    );
+    for (file, (path, status, instances)) in files.iter().zip([
+        ("README.md", "unsupported", 0),
+        ("src/App.tsx", "mapped", 2),
+        ("src/Empty.jsx", "unmapped", 0),
+        ("src/Other.vue", "unsupported", 0),
+    ]) {
+        assert_eq!(
+            file,
+            &json!({"path": path, "status": status, "renderedInstances": instances}),
+            "{path}"
+        );
+    }
 }
 
 #[test]
@@ -309,54 +320,43 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
         }
     }
     let errors = [
-        ("remote_transport", ErrorClass::Transport),
-        ("remote_connect", ErrorClass::Transport),
-        ("remote_protocol", ErrorClass::Transport),
-        ("remote_request_capacity_busy", ErrorClass::Transport),
-        ("worktree_not_a_working_tree", ErrorClass::NotFound),
+        ("remote_transport", ErrorClass::Transport, "remote read failed"),
+        ("remote_connect", ErrorClass::Transport, "remote read failed"),
+        ("remote_protocol", ErrorClass::Transport, "remote read failed"),
+        ("remote_request_capacity_busy", ErrorClass::Transport, "remote read failed"),
+        ("worktree_not_a_working_tree", ErrorClass::NotFound, "remote read failed"),
+        ("repository_not_in_session", ErrorClass::Refused, "scope refused"),
     ];
-    assert_eq!(errors.len(), 5);
-    for (code, class) in errors {
-        let failure = || gitvane_cli::Failure::Remote {
-            code,
-            class,
-            message: "remote read failed".to_owned(),
-        };
-        assert!(insights::present_coupling(Err(failure()), common::TRACKED).is_err());
+    for (code, class, message) in errors {
+        let failure = || gitvane_cli::Failure::Remote { code, class, message: message.to_owned() };
+        assert!(
+            insights::present_coupling(Err(failure()), common::TRACKED).is_err(),
+            "{code}: coupling"
+        );
         assert!(
             insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, failure())
-                .is_err()
+                .is_err(),
+            "{code}: hotspots"
         );
-        assert!(insights::unavailable_open(failure(), &global, InsightsKind::Messages).is_err());
-        assert!(insights::unavailable_open(failure(), &global, InsightsKind::Size).is_err());
-        assert!(!gitvane_cli::commands::agent::stats_loss(&failure()));
-        for kind in [
-            gitvane_cli::commands::graph::GraphInsightKind::DateMap,
-            gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
-            gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
+        assert!(
+            insights::unavailable_open(failure(), &global, InsightsKind::Messages).is_err(),
+            "{code}: messages"
+        );
+        assert!(
+            insights::unavailable_open(failure(), &global, InsightsKind::Size).is_err(),
+            "{code}: size"
+        );
+        assert!(!gitvane_cli::commands::agent::stats_loss(&failure()), "{code}: agent stats");
+        for (name, kind) in [
+            ("date map", gitvane_cli::commands::graph::GraphInsightKind::DateMap),
+            ("date selection", gitvane_cli::commands::graph::GraphInsightKind::DateSelection),
+            ("heat range", gitvane_cli::commands::graph::GraphInsightKind::HeatRange),
         ] {
-            assert!(gitvane_cli::commands::graph::unavailable_insight(kind, failure()).is_err());
+            assert!(
+                gitvane_cli::commands::graph::unavailable_insight(kind, failure()).is_err(),
+                "{code}: {name}"
+            );
         }
-    }
-    let refused = || gitvane_cli::Failure::Remote {
-        code: "repository_not_in_session",
-        class: ErrorClass::Refused,
-        message: "scope refused".to_owned(),
-    };
-    assert!(insights::present_coupling(Err(refused()), common::TRACKED).is_err());
-    assert!(
-        insights::unavailable_for(&InsightsCommand::Hotspots { since: Some(0) }, refused())
-            .is_err()
-    );
-    assert!(insights::unavailable_open(refused(), &global, InsightsKind::Messages).is_err());
-    assert!(insights::unavailable_open(refused(), &global, InsightsKind::Size).is_err());
-    assert!(!gitvane_cli::commands::agent::stats_loss(&refused()));
-    for kind in [
-        gitvane_cli::commands::graph::GraphInsightKind::DateMap,
-        gitvane_cli::commands::graph::GraphInsightKind::DateSelection,
-        gitvane_cli::commands::graph::GraphInsightKind::HeatRange,
-    ] {
-        assert!(gitvane_cli::commands::graph::unavailable_insight(kind, refused()).is_err());
     }
 }
 
@@ -364,22 +364,20 @@ fn gv_insights_preserve_loss_and_refusal_across_commands() {
 fn human_git_output_escapes_terminal_controls_and_json_keeps_raw_values() {
     use gitvane_cli::reply::{Output, Reply};
 
-    let raw = "remote\u{001b}[31mred\u{0007}\r\nnext";
-    let output =
-        Output::new("fetch", &serde_json::json!({ "stderr": raw }), raw.to_owned()).unwrap();
-    let safe = gitvane_cli::output::terminal_safe(&output.text);
-    assert_eq!(safe, "remote\\u{1b}[31mred\\u{7}\\r\nnext");
-    let json = serde_json::to_value(Reply::from_output(&output)).unwrap();
-    assert_eq!(json["result"]["stderr"], raw);
-}
-
-#[test]
-fn terminal_output_escapes_bidirectional_formatting_characters() {
-    let raw = "before\u{202e}reversed\u{2066}isolated\u{2069}after";
-    assert_eq!(
-        gitvane_cli::output::terminal_safe(raw),
-        "before\\u{202e}reversed\\u{2066}isolated\\u{2069}after"
-    );
+    for (raw, expected) in [
+        ("remote\u{001b}[31mred\u{0007}\r\nnext", "remote\\u{1b}[31mred\\u{7}\\r\nnext"),
+        (
+            "before\u{202e}reversed\u{2066}isolated\u{2069}after",
+            "before\\u{202e}reversed\\u{2066}isolated\\u{2069}after",
+        ),
+    ] {
+        let output =
+            Output::new("fetch", &serde_json::json!({ "stderr": raw }), raw.to_owned()).unwrap();
+        let safe = gitvane_cli::output::terminal_safe(&output.text);
+        assert_eq!(safe, expected, "{raw:?}");
+        let json = serde_json::to_value(Reply::from_output(&output)).unwrap();
+        assert_eq!(json["result"]["stderr"], raw, "{raw:?}");
+    }
 }
 
 #[tokio::test]
@@ -426,7 +424,7 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
         full_path: "fixture/repository".to_owned(),
     };
     sql.upsert_provider_account(account).await.expect("account");
-    sql.upsert_provider_repository(provider.clone()).await.expect("provider");
+    sql.seed_provider_repository(provider.clone()).await.expect("provider");
     sql.persist_repository_provider_link(local, provider, 1).await.expect("link");
     sql.upsert_pull_request(store::PullRequestRecord {
         id: pull_id.clone(),
@@ -466,6 +464,7 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
         readiness: PreviewReadiness { port: 3000, route: "/".to_owned() },
         capabilities: PreviewCapabilities { browser: true, screenshots: false, interaction: false },
         requirements: Vec::new(),
+        egress_hosts: Vec::new(),
     };
     let layers = vec![PreviewProposalLayer {
         scope: ConfigurationScope::Repository,
@@ -475,21 +474,8 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
     sql.put_preview_layers(identity.clone(), layers, proposal.clone(), None).expect("settings");
     drop(sql);
 
-    let export = || {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--repo")
-            .arg(&fixture.path)
-            .arg("--json")
-            .args(["preview", "export", pull_id.as_str()])
-            .env("GITVANE_DATA_DIR", &data)
-            .output()
-            .expect("gv export");
-        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-        (
-            output.status.code().expect("exit code"),
-            serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("JSON"),
-        )
-    };
+    let export =
+        || common::json_data(&data, &fixture.path, &["preview", "export", pull_id.as_str()]);
     let (first_exit, first) = export();
     assert_eq!(first_exit, 0, "{first}");
     assert_eq!(first["command"], "preview.export");
@@ -519,17 +505,12 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
     .expect("changed proposal");
     drop(sql);
 
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .arg("--json")
-        .args(["preview", "config", "approve", pull_id.as_str(), &reviewed_digest])
-        .env("GITVANE_DATA_DIR", &data)
-        .output()
-        .expect("gv approve");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_CONFLICT)));
-    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let (exit, reply) = common::json_data(
+        &data,
+        &fixture.path,
+        &["preview", "config", "approve", pull_id.as_str(), &reviewed_digest],
+    );
+    assert_eq!(exit, i32::from(gitvane_cli::reply::EXIT_CONFLICT));
     assert_eq!(reply["code"], "preview_proposal_stale");
     let sql = store::open_peer_sql_store(&data).expect("store");
     let stored = sql.get_preview_settings(identity).expect("settings").expect("proposal");
@@ -539,16 +520,12 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
     let current_digest = stored.proposal_sha256;
     drop(sql);
 
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(&fixture.path)
-        .arg("--json")
-        .args(["preview", "config", "approve", pull_id.as_str(), &current_digest])
-        .env("GITVANE_DATA_DIR", &data)
-        .output()
-        .expect("gv approve current proposal");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_SUCCESS)));
+    let (exit, _) = common::json_data(
+        &data,
+        &fixture.path,
+        &["preview", "config", "approve", pull_id.as_str(), &current_digest],
+    );
+    assert_eq!(exit, i32::from(gitvane_cli::reply::EXIT_SUCCESS));
     let sql = store::open_peer_sql_store(&data).expect("store");
     let approved = sql.get_preview_settings(current_identity).expect("settings").expect("proposal");
     assert_eq!(

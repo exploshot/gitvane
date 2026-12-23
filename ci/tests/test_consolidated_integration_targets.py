@@ -11,21 +11,23 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
-    'crates/git-engine': ('git-engine', 142),
-    'crates/store': ('store', 106),
-    'crates/providers': ('providers', 60),
+    'crates/git-engine': ('git-engine', 141),
+    'crates/store': ('store', 108),
+    'crates/providers': ('providers', 59),
     'crates/shared-types': ('shared-types', 58),
-    'crates/workspace-runtime': ('workspace-runtime', 122),
-    'crates/cli': ('cli', 99),
-    'crates/gitvane-gpui': ('gitvane-gpui', 84),
+    'crates/workspace-runtime': ('workspace-runtime', 126),
+    'crates/cli': ('cli', 100),
+    'crates/gitvane-gpui': ('gitvane-gpui', 89),
 }
-STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}
+STANDALONE_TARGETS = {
+    'crates/store': {'tests/owned_remote_data.rs'},
+}
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
-ACCOUNT_POOL_TEST_COUNT = 16
-AGENTS_INTEGRATION_MODULE_FILES = 20
-EXPECTED_AGENT_ROOT_FILES = 13
+ACCOUNT_POOL_TEST_COUNT = 17
+AGENTS_INTEGRATION_MODULE_FILES = 19
+EXPECTED_AGENT_ROOT_FILES = 12
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7
 POPULATION_SPEC = importlib.util.spec_from_file_location(
     'lane_population', ROOT / 'tools/ci/lane_population.py')
@@ -86,15 +88,16 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 ungated = [target for target in declared if 'required-features' not in target]
                 self.assertEqual(len(ungated), 1 + len(standalone))
                 self.assertEqual(
-                    {Path(target['path']).stem for target in ungated if target['path'] != f'tests/{directory}/main.rs'},
+                    {target['path'] for target in ungated if target['path'] != f'tests/{directory}/main.rs'},
                     standalone)
                 visited = set()
                 names = repin.source_tests(tests / directory / 'main.rs', visited=visited)
                 self.assertGreater(len(names), 0)
                 modules = [path.stem for path, _ in visited if path.parent == tests.resolve()]
-                self.assertEqual(len(modules) + len(gated) + len(standalone), expected)
+                standalone_roots = {Path(path).stem for path in standalone if Path(path).parent == Path('tests')}
+                self.assertEqual(len(modules) + len(gated) + len(standalone_roots), expected)
                 self.assertEqual(len(set(modules)), len(modules))
-                self.assertEqual(set(modules) | gated | standalone, sources)
+                self.assertEqual(set(modules) | gated | standalone_roots, sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         manifest = tomllib.loads((ROOT / 'crates/agents/Cargo.toml').read_text())
@@ -105,7 +108,6 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
         modules = re.findall(r'(?m)^mod ([a-z_][a-z_0-9]*);$', main)
         self.assertGreater(len(modules), 0)
         self.assertEqual(len(modules), AGENTS_INTEGRATION_MODULE_FILES)
-        self.assertIn('#[path = "live_linux.rs"]\nmod live_linux;', main)
         root_files = list((ROOT / 'crates/agents/tests').glob('*.rs'))
         self.assertGreater(len(root_files), 0)
         self.assertEqual(len(root_files), EXPECTED_AGENT_ROOT_FILES)

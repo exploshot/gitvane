@@ -10,6 +10,7 @@
 #include "repository.h"
 #include "filebuf.h"
 #include "attrcache.h"
+#include "ignore.h"
 #include "git2/blob.h"
 #include "git2/tree.h"
 #include "blob.h"
@@ -151,11 +152,18 @@ int git_attr_file__load(
 	case GIT_ATTR_FILE_SOURCE_FILE: {
 		int fd = -1;
 
+		/* Like git, never follow a symbolic link inside a worktree. */
+		bool in_worktree = source->base &&
+			(!strcmp(source->filename, GIT_IGNORE_FILE) ||
+			 !strcmp(source->filename, GIT_ATTR_FILE));
+
 		/* For open or read errors, pretend that we got ENOTFOUND. */
 		/* TODO: issue warning when warning API is available */
 
-		if (p_stat(entry->fullpath, &st) < 0 ||
+		if ((in_worktree ? p_lstat(entry->fullpath, &st) :
+				p_stat(entry->fullpath, &st)) < 0 ||
 			S_ISDIR(st.st_mode) ||
+			S_ISLNK(st.st_mode) ||
 			(fd = git_futils_open_ro(entry->fullpath)) < 0 ||
 			(st.st_size > GIT_ATTR_MAX_FILE_SIZE) ||
 			(error = git_futils_readbuffer_fd(&content, fd, (size_t)st.st_size)) < 0)

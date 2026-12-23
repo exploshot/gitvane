@@ -314,4 +314,12 @@ pub enum StackRejection {
         "outside ancestor '{branch_name}' has no current published branch or open change request to use as a base"
     )]
     StackSubmissionBaseUnavailable { branch_name: String },
+    #[error(
+        "remote branch '{branch_name}' is at {remote_oid} and has commits that are not in the history or reflog of your local branch; fetch and add them to the branch before submitting"
+    )]
+    StackSubmissionRemoteAhead { branch_name: String, remote_oid: String },
+    #[error(
+        "branch '{branch_name}' has more than one open change request; close the extra one before submitting"
+    )]
+    StackSubmissionAmbiguousChangeRequest { branch_name: String },
 }

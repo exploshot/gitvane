@@ -50,6 +50,7 @@ pub fn endpoint(raw: &str, kind: ProviderKind) -> Result<Url> {
     let expected = match kind {
         ProviderKind::GitHub => GITHUB_OAUTH_HOST,
         ProviderKind::GitLab => GITLAB_OAUTH_HOST,
+        ProviderKind::Forgejo => return Err(super::config::unsupported_sign_in()),
     };
     let url =
         Url::parse(raw).map_err(|_| Error::Validation { reason: REJECTED_ENDPOINT.to_owned() })?;
@@ -90,14 +91,7 @@ pub async fn post_form(
             detail: OVERSIZED_RESPONSE.to_owned(),
         });
     }
-    if response.status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Error::ProviderResponse {
-            provider: provider.to_owned(),
-            status_code: response.status.as_u16(),
-            detail: UNAVAILABLE_RESPONSE.to_owned(),
-        });
-    }
-    if response.status.is_server_error() {
+    if response.status == StatusCode::TOO_MANY_REQUESTS || response.status.is_server_error() {
         return Err(Error::ProviderResponse {
             provider: provider.to_owned(),
             status_code: response.status.as_u16(),

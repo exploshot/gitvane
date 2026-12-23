@@ -1,93 +1,30 @@
-use std::future::Future;
-use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 
-use shared_errors::{AgentToolingRejection, Error, InvalidRequestSite, Result};
+use shared_errors::{AgentToolingRejection, Error, InvalidRequestSite, ModelKeyRefusal, Result};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    ACCOUNT_ENDPOINT_SCHEME_PREFIX, AccountCredentialReference, AccountId, AccountProfile,
+    AccountRegistry, AccountToolKind,
 };
-use shared_types::agent_tooling::{AgentStreamEvent, LimitSignal, ModelField, ModelLane};
-use url::Url;
+use shared_types::agent_tooling::{ModelField, ModelLane};
 
-use crate::cli_driver::{CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY};
+use crate::cli_driver::{
+    CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY,
+    GUEST_KEY_PLACEHOLDER, cli_driver_for,
+};
 use crate::microvm::session::{CLAUDE_GUEST_PROFILE, CODEX_GUEST_PROFILE};
 use crate::{
-    AccountLeaseGuard, AccountPool, AgentCliDriver, AgentLaunchRequest, ClaudeCodeDriver,
-    CodexDriver, CodexLocalProvider, GuestCommandSpec, PoolAdmission, PoolPackage,
+    AccountLeaseGuard, AccountPool, AgentLaunchRequest, GuestCommandSpec, PoolAdmission,
+    PoolPackage,
 };
 
-const API_VERSION: &str = "v1";
-const LOCAL_VERSION: &str = "v1";
-const OPENAI_API_ENDPOINT: &str = "https://api.openai.com/";
-const ANTHROPIC_API_ENDPOINT: &str = "https://api.anthropic.com/";
+const ANTHROPIC_VENDOR: &str = "anthropic";
+const OPENAI_VENDOR: &str = "openai";
+const GOOGLE_VENDOR: &str = "google";
+const OTHER_VENDOR: &str = "other";
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelVendor {
-    OpenAi,
-    Anthropic,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalModelEndpoint {
-    origin: Url,
-}
-
-impl LocalModelEndpoint {
-    pub fn parse(raw: &str) -> Result<Self> {
-        let rest = raw
-            .strip_prefix("http://")
-            .ok_or_else(|| rejected(AgentToolingRejection::ModelRejected))?;
-        let authority = match rest.strip_suffix('/') {
-            Some(authority) => authority,
-            None => rest,
-        };
-        let socket = authority
-            .parse::<SocketAddr>()
-            .map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
-        if !socket.ip().is_loopback() || socket.port() == 0 || authority != socket.to_string() {
-            return Err(rejected(AgentToolingRejection::ModelRejected));
-        }
-        let origin = Url::parse(raw).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
-        Ok(Self { origin })
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.origin.as_str()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ModelRunOutcome {
-    Completed { model: String, text: String, latency_ms: u64 },
-    Limited(LimitSignal),
-}
-
-pub type ModelRunFuture<'a> = Pin<Box<dyn Future<Output = Result<ModelRunOutcome>> + Send + 'a>>;
-
-pub trait ModelLaneRunner: Send + Sync {
-    fn run<'a>(&'a self, launch: &'a LaneLaunch, observed_at_ms: i64) -> ModelRunFuture<'a>;
-}
-
-pub fn validate_api_model_endpoint(raw: &str) -> Result<()> {
-    let url = Url::parse(raw).map_err(|_| rejected(AgentToolingRejection::ModelRejected))?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
-        return Err(rejected(AgentToolingRejection::ModelRejected));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,54 +35,41 @@ pub enum LaneHealth {
 
 pub enum LaneLaunch {
     Subscription(GuestCommandSpec),
-    ApiKey {
-        endpoint: String,
-        handle: String,
-        model: ModelField,
-        input: String,
-        vendor: ModelVendor,
-    },
-    Local {
-        endpoint: LocalModelEndpoint,
-        model: ModelField,
-        input: String,
-    },
+    ApiKey { command: GuestCommandSpec, model_host: String },
 }
 
 impl LaneLaunch {
-    pub async fn run_provider(
-        &self,
-        observed_at_ms: i64,
-        runner: Option<&dyn ModelLaneRunner>,
-    ) -> Result<ModelRunOutcome> {
+    pub fn command(&self) -> &GuestCommandSpec {
         match self {
-            Self::Subscription(_) => Err(rejected(AgentToolingRejection::ProtocolRejected)),
-            Self::ApiKey { .. } | Self::Local { .. } => {
-                runner
-                    .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?
-                    .run(self, observed_at_ms)
-                    .await
-            }
+            Self::Subscription(command) | Self::ApiKey { command, .. } => command,
         }
     }
-}
 
-pub enum LaneObservation<'a> {
-    Cli(&'a AgentStreamEvent),
-    Provider(&'a ModelRunOutcome),
+    pub fn with_command(self, command: GuestCommandSpec) -> Self {
+        match self {
+            Self::Subscription(_) => Self::Subscription(command),
+            Self::ApiKey { model_host, .. } => Self::ApiKey { command, model_host },
+        }
+    }
+
+    pub fn model_host(&self) -> Option<&str> {
+        match self {
+            Self::Subscription(_) => None,
+            Self::ApiKey { model_host, .. } => Some(model_host),
+        }
+    }
 }
 
 pub trait ModelLaneAdapter: Send + Sync {
     fn lane(&self) -> ModelLane;
     fn vendor(&self, profile: &AccountProfile) -> &'static str;
-    fn version(&self, profile: &AccountProfile) -> &'static str;
     fn supports(&self, credential: &AccountCredentialReference) -> bool;
-    fn health(&self, profile: &AccountProfile) -> Result<LaneHealth> {
-        Ok(if profile.enabled && self.supports(&profile.credential) {
+    fn health(&self, profile: &AccountProfile) -> LaneHealth {
+        if profile.enabled && self.supports(&profile.credential) {
             LaneHealth::Ready
         } else {
             LaneHealth::Unavailable
-        })
+        }
     }
     fn prepare(
         &self,
@@ -154,12 +78,21 @@ pub trait ModelLaneAdapter: Send + Sync {
         request: &AgentLaunchRequest,
         profile_root: &Path,
     ) -> Result<LaneLaunch>;
-    fn limit(&self, observation: LaneObservation<'_>) -> Option<LimitSignal> {
-        match observation {
-            LaneObservation::Cli(AgentStreamEvent::Limit(signal)) => Some(signal.clone()),
-            LaneObservation::Provider(ModelRunOutcome::Limited(signal)) => Some(signal.clone()),
-            _ => None,
-        }
+}
+
+fn tool_vendor(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::ClaudeCode => ANTHROPIC_VENDOR,
+        AccountToolKind::Codex => OPENAI_VENDOR,
+        AccountToolKind::Antigravity => GOOGLE_VENDOR,
+    }
+}
+
+fn tool_version(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::ClaudeCode => crate::CLAUDE_CODE_CLI_VERSION,
+        AccountToolKind::Codex => crate::CODEX_CLI_VERSION,
+        AccountToolKind::Antigravity => crate::ANTIGRAVITY_CLI_VERSION,
     }
 }
 
@@ -171,17 +104,7 @@ impl ModelLaneAdapter for SubscriptionLane {
     }
 
     fn vendor(&self, profile: &AccountProfile) -> &'static str {
-        match profile.tool {
-            AccountToolKind::ClaudeCode => "anthropic",
-            AccountToolKind::Codex => "openai",
-        }
-    }
-
-    fn version(&self, profile: &AccountProfile) -> &'static str {
-        match profile.tool {
-            AccountToolKind::ClaudeCode => crate::CLAUDE_CODE_CLI_VERSION,
-            AccountToolKind::Codex => crate::CODEX_CLI_VERSION,
-        }
+        tool_vendor(profile.tool)
     }
 
     fn supports(&self, credential: &AccountCredentialReference) -> bool {
@@ -197,6 +120,9 @@ impl ModelLaneAdapter for SubscriptionLane {
     ) -> Result<LaneLaunch> {
         if !self.supports(&profile.credential) || !profile.enabled {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
+        }
+        if profile.tool == AccountToolKind::Antigravity {
+            return injected_subscription_launch(profile.tool, model, request, &profile.id);
         }
         let directory = checked_profile_directory(profile_root, profile)?;
         let directory =
@@ -214,6 +140,7 @@ pub fn injected_subscription_launch(
     let directory = match tool {
         AccountToolKind::ClaudeCode => CLAUDE_GUEST_PROFILE,
         AccountToolKind::Codex => CODEX_GUEST_PROFILE,
+        AccountToolKind::Antigravity => "",
     };
     subscription_launch(tool, model, request, directory, account)
 }
@@ -225,17 +152,18 @@ fn subscription_launch(
     directory: &str,
     account: &AccountId,
 ) -> Result<LaneLaunch> {
-    let (key, driver): (&str, Box<dyn AgentCliDriver>) = match tool {
-        AccountToolKind::ClaudeCode => {
-            (CLAUDE_CONFIG_DIR_KEY, Box::new(ClaudeCodeDriver::new(model.clone())))
-        }
-        AccountToolKind::Codex => (CODEX_HOME_KEY, Box::new(CodexDriver::new(model.clone(), None))),
+    let key = match tool {
+        AccountToolKind::ClaudeCode => Some(CLAUDE_CONFIG_DIR_KEY),
+        AccountToolKind::Codex => Some(CODEX_HOME_KEY),
+        AccountToolKind::Antigravity => None,
     };
-    let request = request.with_environment(vec![
-        (key.to_owned(), directory.to_owned()),
-        (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned()),
-    ])?;
-    Ok(LaneLaunch::Subscription(driver.guest_launch(&request)?))
+    let environment = key
+        .map(|key| (key.to_owned(), directory.to_owned()))
+        .into_iter()
+        .chain([(GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned())])
+        .collect();
+    let request = request.with_environment(environment)?;
+    Ok(LaneLaunch::Subscription(cli_driver_for(tool, model).guest_launch(&request)?))
 }
 
 pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
@@ -256,36 +184,12 @@ pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Resul
 }
 
 pub struct ApiKeyLane {
-    endpoint: String,
-    vendor: ModelVendor,
-    account_endpoints: bool,
+    openai_keys: bool,
 }
 
 impl ApiKeyLane {
-    pub fn new(endpoint: String, vendor: ModelVendor) -> Result<Self> {
-        validate_api_model_endpoint(&endpoint)?;
-        Ok(Self { endpoint, vendor, account_endpoints: false })
-    }
-
-    pub fn for_account_tools() -> Result<Self> {
-        validate_api_model_endpoint(OPENAI_API_ENDPOINT)?;
-        validate_api_model_endpoint(ANTHROPIC_API_ENDPOINT)?;
-        Ok(Self {
-            endpoint: OPENAI_API_ENDPOINT.to_owned(),
-            vendor: ModelVendor::OpenAi,
-            account_endpoints: true,
-        })
-    }
-
-    fn selected_vendor(&self, profile: &AccountProfile) -> ModelVendor {
-        if self.account_endpoints {
-            match profile.tool {
-                AccountToolKind::ClaudeCode => ModelVendor::Anthropic,
-                AccountToolKind::Codex => ModelVendor::OpenAi,
-            }
-        } else {
-            self.vendor
-        }
+    pub fn new(openai_keys: bool) -> Self {
+        Self { openai_keys }
     }
 }
 
@@ -295,19 +199,25 @@ impl ModelLaneAdapter for ApiKeyLane {
     }
 
     fn vendor(&self, profile: &AccountProfile) -> &'static str {
-        match self.selected_vendor(profile) {
-            ModelVendor::OpenAi => "openai",
-            ModelVendor::Anthropic => "anthropic",
-            ModelVendor::Other => "other",
+        match &profile.credential {
+            AccountCredentialReference::OpenAiCompatible { .. } => OTHER_VENDOR,
+            _ => tool_vendor(profile.tool),
         }
     }
 
-    fn version(&self, _profile: &AccountProfile) -> &'static str {
-        API_VERSION
+    fn supports(&self, credential: &AccountCredentialReference) -> bool {
+        credential.key_handle().is_some()
     }
 
-    fn supports(&self, credential: &AccountCredentialReference) -> bool {
-        matches!(credential, AccountCredentialReference::ApiKey { .. })
+    fn health(&self, profile: &AccountProfile) -> LaneHealth {
+        if profile.enabled
+            && self.supports(&profile.credential)
+            && (self.openai_keys || !profile.uses_openai_key())
+        {
+            LaneHealth::Ready
+        } else {
+            LaneHealth::Unavailable
+        }
     }
 
     fn prepare(
@@ -317,95 +227,37 @@ impl ModelLaneAdapter for ApiKeyLane {
         request: &AgentLaunchRequest,
         _profile_root: &Path,
     ) -> Result<LaneLaunch> {
-        let AccountCredentialReference::ApiKey { handle } = &profile.credential else {
+        if self.health(profile) != LaneHealth::Ready {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
+        }
+        let key = match profile.tool {
+            AccountToolKind::ClaudeCode => CLAUDE_ENV_KEY,
+            AccountToolKind::Codex => CODEX_ENV_KEY,
+            AccountToolKind::Antigravity => {
+                return Err(rejected(AgentToolingRejection::ModelUnavailable));
+            }
         };
-        if !profile.enabled {
-            return Err(rejected(AgentToolingRejection::ModelUnavailable));
-        }
-        profile.credential.validate().map_err(|reason| Error::AccountRegistry { reason })?;
-        request.input().validate()?;
-        if !request.supports_model(model) {
-            return Err(rejected(AgentToolingRejection::ModelUnavailable));
-        }
-        Ok(LaneLaunch::ApiKey {
-            endpoint: if self.account_endpoints && profile.tool == AccountToolKind::ClaudeCode {
-                ANTHROPIC_API_ENDPOINT.to_owned()
-            } else {
-                self.endpoint.clone()
-            },
-            handle: handle.clone(),
-            model: model.clone(),
-            input: request.input().instructions().as_str().to_owned(),
-            vendor: self.selected_vendor(profile),
-        })
-    }
-}
-
-pub struct LocalInferenceLane {
-    provider: CodexLocalProvider,
-}
-
-impl LocalInferenceLane {
-    pub fn new(provider: CodexLocalProvider) -> Self {
-        Self { provider }
-    }
-}
-
-impl ModelLaneAdapter for LocalInferenceLane {
-    fn lane(&self) -> ModelLane {
-        ModelLane::LocalInference
-    }
-
-    fn vendor(&self, _profile: &AccountProfile) -> &'static str {
-        match self.provider {
-            CodexLocalProvider::Ollama => "ollama",
-            CodexLocalProvider::LmStudio => "lmstudio",
-        }
-    }
-
-    fn version(&self, _profile: &AccountProfile) -> &'static str {
-        LOCAL_VERSION
-    }
-
-    fn supports(&self, credential: &AccountCredentialReference) -> bool {
-        matches!(credential, AccountCredentialReference::Endpoint { url } if url.starts_with("http://"))
-    }
-
-    fn health(&self, profile: &AccountProfile) -> Result<LaneHealth> {
-        let AccountCredentialReference::Endpoint { url } = &profile.credential else {
-            return Ok(LaneHealth::Unavailable);
+        let environment = vec![
+            (key.to_owned(), GUEST_KEY_PLACEHOLDER.to_owned()),
+            (GUEST_EGRESS_ACCOUNT_KEY.to_owned(), profile.id.as_str().to_owned()),
+        ];
+        let command = match &profile.credential {
+            AccountCredentialReference::OpenAiCompatible { model, .. } => {
+                let model = ModelField::new(model.clone())?;
+                let input = request.input().clone().with_provider_model(model.clone());
+                let request = AgentLaunchRequest::new(input, vec![model.clone()], environment)?;
+                cli_driver_for(profile.tool, &model).guest_launch(&request)?
+            }
+            _ => cli_driver_for(profile.tool, model)
+                .guest_launch(&request.with_environment(environment)?)?,
         };
-        LocalModelEndpoint::parse(url)?;
-        Ok(if profile.enabled { LaneHealth::Ready } else { LaneHealth::Unavailable })
-    }
-
-    fn prepare(
-        &self,
-        profile: &AccountProfile,
-        model: &ModelField,
-        request: &AgentLaunchRequest,
-        _profile_root: &Path,
-    ) -> Result<LaneLaunch> {
-        let AccountCredentialReference::Endpoint { url } = &profile.credential else {
-            return Err(rejected(AgentToolingRejection::ModelUnavailable));
-        };
-        if !profile.enabled {
-            return Err(rejected(AgentToolingRejection::ModelUnavailable));
-        }
-        request.input().validate()?;
-        if !request.supports_model(model) {
-            return Err(rejected(AgentToolingRejection::ModelUnavailable));
-        }
-        Ok(LaneLaunch::Local {
-            endpoint: LocalModelEndpoint::parse(url)?,
-            model: model.clone(),
-            input: request.input().instructions().as_str().to_owned(),
-        })
-    }
-
-    fn limit(&self, _observation: LaneObservation<'_>) -> Option<LimitSignal> {
-        None
+        let model_host = profile
+            .credential
+            .service_url(profile.tool)
+            .and_then(|url| url.strip_prefix(ACCOUNT_ENDPOINT_SCHEME_PREFIX)?.split('/').next())
+            .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?
+            .to_owned();
+        Ok(LaneLaunch::ApiKey { command, model_host })
     }
 }
 
@@ -485,23 +337,30 @@ impl LaneDispatcher {
             .iter()
             .find(|profile| profile.id == account.credential_id)
             .ok_or(Error::invalid_agent_run(InvalidRequestSite::LeasedAccountProfileMissing))?;
+        if profile.needs_choice() && package.pin.as_ref() != Some(&account.id) {
+            return Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen });
+        }
         let adapter = self
             .adapters
             .iter()
             .find(|adapter| adapter.supports(&profile.credential))
             .ok_or_else(|| rejected(AgentToolingRejection::ModelUnavailable))?;
-        if adapter.health(profile)? != LaneHealth::Ready {
+        if adapter.health(profile) != LaneHealth::Ready {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
         if !request.supports_model(model) {
             return Err(rejected(AgentToolingRejection::ModelRejected));
         }
         let launch = adapter.prepare(profile, model, request, &self.profile_root)?;
+        let launched_model = match launch.command().input.provider_model() {
+            Some(launched) => launched,
+            None => model,
+        };
         let provenance = LaneProvenance {
             account_id: lease.lease()?.account_id.clone(),
             vendor: adapter.vendor(profile),
-            model: model.as_str().to_owned(),
-            version: adapter.version(profile),
+            model: launched_model.as_str().to_owned(),
+            version: tool_version(profile.tool),
         };
         self.pool.record_lane(
             lease.lease()?,

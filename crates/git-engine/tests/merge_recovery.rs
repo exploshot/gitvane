@@ -58,25 +58,13 @@ impl Fixture {
 
     fn stage(&self, path: &str) {
         std::fs::write(self.path.join(path), USER_EDIT).unwrap();
-        let mut index = self.repo.index().unwrap();
-        index.add_path(Path::new(path)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&self.repo, path);
     }
 }
 
 fn commit_file(repo: &Repository, path: &str, content: &str) -> Oid {
-    std::fs::write(repo.workdir().unwrap().join(path), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now("Recovery Fixture", "recovery@example.invalid").unwrap();
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parents: Vec<_> = parents.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).unwrap()
+    test_support::commit_path(repo, path, content, "fixture", &signature)
 }
 
 fn fixture() -> Fixture {
@@ -451,9 +439,7 @@ fn lane_merge_discard_ends_an_unreconcilable_merge_and_keeps_a_restoring_backup(
         fixture.theirs.to_string()
     );
     let patch = backup.join(git_engine::MERGE_DISCARD_WORKING_PATCH);
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let status = test_support::git_command(&fixture.path)
         .args(["apply", "--whitespace=nowarn"])
         .arg(&patch)
         .status()

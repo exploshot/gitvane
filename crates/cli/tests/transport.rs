@@ -140,22 +140,15 @@ fn add_remote(repo: &git2::Repository, name: &str, bare_path: &Path) {
 }
 
 fn commit_in_bare(bare: &git2::Repository, branch: &str, parent: git2::Oid) -> git2::Oid {
-    let parent_commit = bare.find_commit(parent).unwrap();
-    let parent_tree = parent_commit.tree().unwrap();
-    let mut builder = bare.treebuilder(Some(&parent_tree)).unwrap();
-    let blob = bare.blob(b"advanced\n").unwrap();
-    builder.insert("advance.txt", blob, 0o100644).unwrap();
-    let tree = bare.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now("Remote fixture", "remote@example.invalid").unwrap();
-    bare.commit(
+    let signature = test_support::signature("Remote fixture", "remote@example.invalid");
+    test_support::commit_child_tree(
+        bare,
         Some(&format!("refs/heads/{branch}")),
-        &signature,
-        &signature,
+        parent,
+        &[("advance.txt", "advanced\n")],
         "advance",
-        &tree,
-        &[&parent_commit],
+        &signature,
     )
-    .unwrap()
 }
 
 #[test]
@@ -457,8 +450,7 @@ fn pull_fast_forward_refusal_matches_git_exit_and_preserves_head() {
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     let remote_tip = commit_in_bare(&bare, &branch, fixture.head);
     fixture.repo.config().unwrap().set_str("pull.ff", "only").unwrap();
-    let stock =
-        ProcessCommand::new("git").arg("-C").arg(&fixture.path).args(["pull"]).output().unwrap();
+    let stock = test_support::git_command(&fixture.path).args(["pull"]).output().unwrap();
     assert_eq!(stock.status.code(), Some(GIT_PULL_DIVERGED_EXIT));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
 
@@ -489,10 +481,7 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     add_remote(&fixture.repo, "origin", &bare_path);
     let seed = json_in(&fixture.path, ["push", "origin", &branch, "--set-upstream"]);
     assert_eq!(seed.0, 0, "{}", seed.1);
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    drop(config);
+    test_support::configure_identity(&fixture.repo, common::AUTHOR, common::EMAIL);
 
     std::fs::write(fixture.path.join(common::TRACKED), "local change\n").unwrap();
     let mut index = fixture.repo.index().unwrap();
@@ -526,20 +515,12 @@ fn pull_rebase_conflict_uses_native_pause_and_cli_continuation() {
     )
     .unwrap();
 
-    let stock = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
-        .args(["pull", "--rebase"])
-        .output()
-        .unwrap();
+    let stock =
+        test_support::git_command(&fixture.path).args(["pull", "--rebase"]).output().unwrap();
     assert_eq!(stock.status.code(), Some(GIT_PULL_REBASE_CONFLICT_EXIT));
     assert!(fixture.repo.state() != git2::RepositoryState::Clean);
-    let abort = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
-        .args(["rebase", "--abort"])
-        .output()
-        .unwrap();
+    let abort =
+        test_support::git_command(&fixture.path).args(["rebase", "--abort"]).output().unwrap();
     assert!(abort.status.success(), "{}", String::from_utf8_lossy(&abort.stderr));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(local_tip));
 

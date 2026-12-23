@@ -6,13 +6,13 @@ use gpui_component::scroll::Scrollable;
 use crate::atoms::{ScrollRegion, meta_text, muted_text, progress_bar};
 use crate::copy;
 use crate::element_ids::{
-    AGENT_METRICS_COST_SELECTOR, AGENT_METRICS_ISOLATION_SELECTOR, AGENT_METRICS_KIND_SELECTOR,
-    AGENT_METRICS_RUN_SELECTOR, AGENT_METRICS_RUNS_SELECTOR, AGENT_METRICS_SELECTOR,
-    AGENT_METRICS_SUCCESS_SELECTOR, AGENT_METRICS_THROUGHPUT_SELECTOR,
+    AGENT_METRICS_AGENT_SELECTOR, AGENT_METRICS_COST_SELECTOR, AGENT_METRICS_ISOLATION_SELECTOR,
+    AGENT_METRICS_KIND_SELECTOR, AGENT_METRICS_RUN_SELECTOR, AGENT_METRICS_RUNS_SELECTOR,
+    AGENT_METRICS_SELECTOR, AGENT_METRICS_SUCCESS_SELECTOR, AGENT_METRICS_THROUGHPUT_SELECTOR,
     AGENT_METRICS_TOKENS_SELECTOR, AGENT_METRICS_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
-    KindRow, MetricsReady, MetricsView, RunInspection, Share, ShareRow, TILE_LABELS,
+    MetricsReady, MetricsView, RunInspection, Share, ShareRow, StatsRow, TILE_LABELS,
 };
 use crate::molecules::{
     PanelHeader, PanelState, agent_no_repository, dashboard_panel, empty_state,
@@ -34,6 +34,14 @@ const KIND_HEADERS: [&str; 6] = [
     copy::AGENT_METRICS_TOKENS,
     copy::AGENT_METRICS_COST,
 ];
+const AGENT_HEADERS: [&str; 6] = [
+    copy::AGENT_METRICS_COLUMN_AGENT,
+    copy::AGENT_METRICS_RUNS,
+    copy::AGENT_METRICS_SUCCESS,
+    copy::AGENT_METRICS_COLUMN_DURATION,
+    copy::AGENT_METRICS_COLUMN_MERGED,
+    copy::AGENT_METRICS_COLUMN_EDITED,
+];
 
 fn column_width(index: usize) -> f32 {
     if index == 0 {
@@ -47,17 +55,17 @@ fn cell(width: f32, text: impl IntoElement) -> Div {
     div().w(px(width)).flex_none().child(text)
 }
 
-fn kind_table(kinds: &[KindRow]) -> PanelState {
-    if kinds.is_empty() {
+fn stats_table(headers: [&'static str; 6], rows: &[StatsRow]) -> PanelState {
+    if rows.is_empty() {
         return PanelState::Empty(copy::AGENT_METRICS_NO_KINDS);
     }
     let header = div().flex().children(
-        KIND_HEADERS
+        headers
             .into_iter()
             .enumerate()
             .map(|(index, label)| cell(column_width(index), meta_text(label))),
     );
-    let rows = kinds.iter().map(|row| {
+    let rows = rows.iter().map(|row| {
         div().flex().children(
             row.iter()
                 .enumerate()
@@ -117,12 +125,15 @@ fn run_inspection(run: &RunInspection) -> Div {
 }
 
 fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
-    let kinds = view.map_or(PanelState::Loading, |ready| kind_table(&ready.kinds));
+    let kinds = view.map_or(PanelState::Loading, |ready| stats_table(KIND_HEADERS, &ready.kinds));
+    let agents =
+        view.map_or(PanelState::Loading, |ready| stats_table(AGENT_HEADERS, &ready.agents));
     let days = view.map_or(PanelState::Loading, |ready| share_list(&ready.days));
     let isolation = view.map_or(PanelState::Loading, |ready| share_list(&ready.isolation));
     let mut sections = vec![
         tiles(view),
         panel_of(AGENT_METRICS_KIND_SELECTOR, copy::AGENT_METRICS_KINDS, None, kinds),
+        panel_of(AGENT_METRICS_AGENT_SELECTOR, copy::AGENT_METRICS_AGENTS, None, agents),
         panel_of(
             AGENT_METRICS_THROUGHPUT_SELECTOR,
             copy::AGENT_METRICS_THROUGHPUT,

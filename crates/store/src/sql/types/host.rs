@@ -2,7 +2,7 @@ use std::net::Ipv6Addr;
 
 use shared_errors::{Error, Result};
 
-use crate::sql::types::text_column;
+use crate::sql::types::text_newtype;
 
 pub const MAX_PROVIDER_HOST_BYTES: usize = 253;
 
@@ -40,10 +40,6 @@ impl ProviderHost {
         }
         Ok(Self(normalized))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 // see NGG-344: url::Url::host_str yields the bracketed form for an address
@@ -73,4 +69,4 @@ fn refused() -> Error {
     Error::Validation { reason: MALFORMED_PROVIDER_HOST.to_string() }
 }
 
-text_column!(ProviderHost);
+text_newtype!(ProviderHost);

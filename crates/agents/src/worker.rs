@@ -257,19 +257,7 @@ where
         }
         let completion = retained.as_mut().ok_or(WorkerError::JoinFailed)?.join();
         retained = None;
-        match (stopping, completion) {
-            (Some(cause), Err(completion))
-                if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
-            {
-                Err(cause)
-            }
-            (Some(cause), Err(completion)) => Err(WorkerError::StoppingFailed {
-                cause: Box::new(cause),
-                completion: Box::new(completion),
-            }),
-            (Some(cause), Ok(())) => Err(cause),
-            (None, completion) => completion,
-        }
+        stopping_result(stopping.map_or(Ok(()), Err), completion)
     })) {
         Ok(result) => result,
         Err(_) => Err(WorkerError::JoinFailed),
@@ -314,6 +302,10 @@ fn cleanup_retained(
             }
         })
         .transpose();
+    stopping_result(result, completion.map(|_| ()))
+}
+
+fn stopping_result(result: WorkerResult<()>, completion: WorkerResult<()>) -> WorkerResult<()> {
     match (result, completion) {
         (Err(cause), Err(completion))
             if cancellation_refusal(&cause) && cancellation_refusal(&completion) =>
@@ -324,9 +316,8 @@ fn cleanup_retained(
             cause: Box::new(cause),
             completion: Box::new(completion),
         }),
-        (Err(cause), Ok(_)) => Err(cause),
-        (Ok(()), Err(completion)) => Err(completion),
-        (Ok(()), Ok(_)) => Ok(()),
+        (Err(cause), Ok(())) => Err(cause),
+        (Ok(()), completion) => completion,
     }
 }
 

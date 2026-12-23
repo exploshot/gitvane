@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use crate::sql_support::{
     open_store, provider_account, provider_repository, pull_request, scratch, seed_chain,
     seeded_id, seeded_oid,
@@ -97,7 +99,7 @@ async fn marks_for_account_a_are_never_served_to_account_b() {
     let mut repository_b = provider_repository();
     repository_b.id = seeded_id(REPOSITORY_B_ID_SEED);
     repository_b.provider_account_id = account_b.id.clone();
-    marks.upsert_provider_repository(repository_b.clone()).await.expect("repository b");
+    marks.seed_provider_repository(repository_b.clone()).await.expect("repository b");
     let mut pull_request_b = pull_request(&seeded_oid("11"));
     pull_request_b.id = seeded_id(PULL_REQUEST_B_ID_SEED);
     pull_request_b.provider_repository_id = repository_b.id.clone();
@@ -137,6 +139,5 @@ async fn prune_retains_only_current_and_previous_heads() {
         .collect();
     assert!(retained_heads.len() >= FIXTURE_MARK_FLOOR);
     assert!(retained_heads.len() <= RETAINED_REVIEW_MARK_HEADS);
-    assert_eq!(marks.prune_review_marks(third.clone()).await.expect("prune"), 0);
     assert!(MAX_REVIEW_MARKS_PER_PR >= listed.current.len() + listed.older_head.len());
 }

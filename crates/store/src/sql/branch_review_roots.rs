@@ -1,8 +1,23 @@
 // see NGG-3884
+use std::collections::BTreeSet;
+
 use shared_errors::Result;
 
 use crate::engine::{BRANCH_REVIEW_ROOTS, RecordKey, WriteSet};
 use crate::sql::worker::SqlStore;
+
+pub fn reviewed_branches(store: &SqlStore) -> Result<Vec<String>> {
+    let mut branches = Vec::new();
+    for (key, _) in store.durable().scan(&BRANCH_REVIEW_ROOTS)? {
+        branches.extend(key.texts()?.pop());
+    }
+    Ok(branches)
+}
+
+pub fn review_roots(store: &SqlStore) -> Result<BTreeSet<String>> {
+    let roots = store.durable().scan(&BRANCH_REVIEW_ROOTS)?;
+    Ok(roots.into_iter().map(|(_, record)| record.value).collect())
+}
 
 pub fn branch_review_root(
     store: &SqlStore,

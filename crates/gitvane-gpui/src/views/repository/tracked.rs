@@ -4,7 +4,9 @@ use shared_errors::Result;
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::jobs::{JobOutcome, discard, is_cancelled, run_started, settle, tracked_view};
+use crate::jobs::{
+    JobOutcome, discard, is_cancelled, run_started, settle, settle_work, tracked_view,
+};
 use crate::model::ExploreKind;
 use crate::runtime::ReadStart;
 
@@ -23,12 +25,14 @@ pub(super) enum LoadKind {
     Working,
     Stats,
     BranchContains,
+    FileSearch,
     WorktreeStatus,
     CommandOptions,
     MessageInsights,
     Stacks,
     Leases,
     SelectionCheck,
+    HistoryCheck,
     DependencyDetail,
     DependencyOrigin,
     DependencyExplore(ExploreKind),
@@ -37,6 +41,61 @@ pub(super) enum LoadKind {
 tracked_view!(RepositoryView);
 
 impl RepositoryView {
+    pub(super) fn spawn_loading<T: 'static>(
+        &mut self,
+        label: &'static str,
+        work: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
+        let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                settle_work(&jobs, &messages, id, work, |_| JobOutcome::Finished, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.background_loads.remove(&id);
+                    apply(view, outcome, cx);
+                    cx.notify();
+                });
+            }
+        });
+        self.background_loads.insert(id, task);
+    }
+
+    pub(super) fn spawn_restore<T: 'static>(
+        &mut self,
+        loading: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| apply(view, outcome, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn spawn_tracked_if<T: 'static>(
+        &self,
+        label: impl Into<Option<&'static str>>,
+        work: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        admits: impl Fn(&mut Self) -> bool + 'static,
+        apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_tracked(label, work, cx, move |view, outcome, cx| {
+            if !admits(view) {
+                return;
+            }
+            apply(view, outcome, cx);
+        });
+    }
+
     pub(super) fn spawn_single_flight<T: 'static>(
         &mut self,
         kind: LoadKind,
@@ -107,9 +166,11 @@ impl RepositoryView {
             | LoadKind::CommandOptions
             | LoadKind::MessageInsights
             | LoadKind::BranchContains
+            | LoadKind::FileSearch
             | LoadKind::Stacks
             | LoadKind::Leases
             | LoadKind::SelectionCheck
+            | LoadKind::HistoryCheck
             | LoadKind::DependencyDetail
             | LoadKind::DependencyOrigin
             | LoadKind::DependencyExplore(_) => {}
@@ -134,6 +195,9 @@ impl RepositoryView {
     pub(super) fn cancel_all_flights(&mut self, cx: &mut Context<Self>) {
         self.cancel_flights(cx);
         self.cancel_flight(LoadKind::Repository, cx);
+        for (id, _task) in std::mem::take(&mut self.background_loads) {
+            self.finish_cancelled(id, cx);
+        }
         self.pending.clear();
     }
 

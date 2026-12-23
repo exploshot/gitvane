@@ -5,18 +5,13 @@ use git_engine::{
 use git2::{Oid, Repository, Signature, Time};
 use shared_errors::Error;
 use shared_types::GraphSeedFilter;
+use test_support::commit_blob_tree;
 
 const PIN: &str = "refs/heads/pinned";
 
 fn commit(repo: &Repository, reference: &str, message: &str, parents: &[Oid]) -> Oid {
-    let blob = repo.blob(message.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert("tracked", blob, 0o100644).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = Signature::new("Fixture", "fixture@example.test", &Time::new(100, 0)).unwrap();
-    let owned: Vec<_> = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect();
-    let refs: Vec<_> = owned.iter().collect();
-    repo.commit(Some(reference), &signature, &signature, message, &tree, &refs).unwrap()
+    commit_blob_tree(repo, Some(reference), parents, &[("tracked", message)], message, &signature)
 }
 
 struct Fixture {
@@ -30,8 +25,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         let root = commit(&repo, "refs/heads/base", "root", &[]);
         let left = commit(&repo, PIN, "left", &[root]);
         let right = commit(&repo, "refs/heads/visible", "right", &[root]);

@@ -42,11 +42,7 @@ fn require_account_scope(account_scope: &str) -> Result<()> {
 }
 
 fn scope_rows(snapshot: &Snapshot, account_scope: &str) -> Result<Vec<StoredConditionalValidator>> {
-    Ok(snapshot
-        .scan_prefix(&CONDITIONAL_REQUEST_VALIDATORS, &scope_prefix(account_scope))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+    snapshot.scan_values(&CONDITIONAL_REQUEST_VALIDATORS, &scope_prefix(account_scope))
 }
 
 pub fn upsert_conditional_validator(

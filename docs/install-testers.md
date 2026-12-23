@@ -10,7 +10,7 @@ The Dagger functions `gpuiMacosReleaseBinary` and `gpuiLinuxReleaseBinary` (`ci/
 
 | Command | Target | Output directory | Contents |
 | --- | --- | --- | --- |
-| `make gpui-macos-binary` | `aarch64-apple-darwin` (needs `MACOS_SDK` or `xcrun`) | `dist/gpui-macos/` | `gitvane-gpui`, `GitVane.app/`, `gitvane-gpui.sha256`, `build-metadata.json`, `source-revision.txt` |
+| `make gpui-macos-binary` | `aarch64-apple-darwin` (needs `MACOS_SDK` or `xcrun`) | `dist/gpui-macos/` | `gitvane-gpui`, `GitVane.app/`, `cli/` (`gv` for `make install-cli-from-app`), `gitvane-gpui.sha256`, `build-metadata.json`, `source-revision.txt` |
 | `make gpui-linux-binary` | `x86_64-unknown-linux-gnu` (x86_64 Linux engine host) | `dist/gpui-linux/` | `gitvane-gpui`, `share/applications/gitvane.desktop`, `share/icons/hicolor/<size>/apps/dev.gitvane.app.png`, `gitvane-gpui.sha256`, `build-metadata.json`, `source-revision.txt` |
 
 Verify the binary: `sha256sum -c gitvane-gpui.sha256` on Linux, `shasum -a 256 -c gitvane-gpui.sha256` on macOS. `source-revision.txt` holds the commit the output was built from. Icons come from `packaging/icons`.

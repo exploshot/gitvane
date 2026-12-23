@@ -140,14 +140,14 @@ where
 
 impl PreparedPullRequest {
     pub async fn prepare(
-        sql: &SqlStore,
+        sql: &Arc<SqlStore>,
         linked: LinkedAccount,
         token: Option<ApiToken>,
         canonical_git_dir: PathBuf,
         discovery: Option<RepositoryLinkDiscovery>,
         proposal: PullRequestProposal,
     ) -> Result<Self> {
-        let connection = linked.connect(token, SpendCaller::Cli)?;
+        let connection = linked.connect(sql, token, SpendCaller::Cli)?;
         let base_branch = match proposal.base_branch.or(proposal.stack_parent) {
             Some(base) => base,
             None => linked.default_branch(sql, &connection).await?,
@@ -157,7 +157,17 @@ impl PreparedPullRequest {
         }
         let discovery = match discovery {
             Some(discovery) => discovery,
-            None => discover_remotes(&canonical_git_dir, &canonical_git_dir).await?,
+            None => {
+                let git_dir = canonical_git_dir.clone();
+                run_blocking(DISCOVERY_OPERATION, move || {
+                    let git_dir_text = git_dir.to_str().ok_or_else(|| {
+                        Error::RepositoryPathUnavailable { path: git_dir.clone() }
+                    })?;
+                    let checkout = git_engine::checkout_of_git_directory(git_dir_text)?;
+                    repository_link_discovery(&checkout, &git_dir)
+                })
+                .await?
+            }
         };
         let remote_name = linked_remote_name(&discovery, &linked, proposal.remote_name)?;
         let remote_ref = format!("{REMOTE_REF_PREFIX}/{remote_name}/{}", proposal.head_branch);

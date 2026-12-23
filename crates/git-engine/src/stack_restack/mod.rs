@@ -22,6 +22,7 @@ use shared_types::{
 };
 
 use crate::StructuralPolicy;
+use crate::checkout_reservations::lock_common;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{ValidatedStack, rejected};
 use crate::structural_replay::DroppedEntity;
@@ -35,8 +36,8 @@ use refs::{
     delete_provisional, delete_ref, delete_repause_intent, delete_restore_scope, move_branches,
     pick_ref, provisional_targets, ref_tip, refresh_checkouts, refresh_stale_checkouts,
     require_clean_checkouts, require_no_stale_checkouts, require_present_checkouts, require_tip,
-    restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stage_provisional,
-    stale_checkouts, tip_mismatch, write_backups, write_cancelled_pause, write_restore_point,
+    restore_point, restore_ref, secondary_ref, stage_provisional, stale_checkouts, tip_mismatch,
+    write_backups, write_cancelled_pause, write_restore_point,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 pub(crate) use replay::advanced_fork;
@@ -131,6 +132,11 @@ fn captured_dropped_entities() -> Result<Vec<RestackDroppedEntity>, Error> {
     })
 }
 
+fn with_dropped_entities(action: impl FnOnce() -> Result<StackOperation, Error>) -> RestackResult {
+    let (operation, dropped_entities) = capture_dropped_entities(action);
+    RestackResult { operation, dropped_entities }
+}
+
 pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
     context: StackRestackContext<'_>,
     operation_id: &StackOperationId,
@@ -139,10 +145,9 @@ pub fn apply_restack_with_drops<J: StackOperationJournal + ?Sized>(
     cancellation: &dyn StackRestackCancellation,
     journal: &mut J,
 ) -> RestackResult {
-    let (operation, dropped_entities) = capture_dropped_entities(|| {
+    with_dropped_entities(|| {
         apply_restack_inner(context, operation_id, validated, preview, cancellation, journal)
-    });
-    RestackResult { operation, dropped_entities }
+    })
 }
 
 pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
@@ -152,10 +157,9 @@ pub fn continue_restack_with_drops<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> RestackResult {
-    let (operation, dropped_entities) = capture_dropped_entities(|| {
+    with_dropped_entities(|| {
         continue_restack_inner(context, validated, operation, branch_name, journal)
-    });
-    RestackResult { operation, dropped_entities }
+    })
 }
 
 pub fn skip_restack_node_with_drops<J: StackOperationJournal + ?Sized>(
@@ -165,10 +169,9 @@ pub fn skip_restack_node_with_drops<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> RestackResult {
-    let (operation, dropped_entities) = capture_dropped_entities(|| {
+    with_dropped_entities(|| {
         skip_restack_node_inner(context, validated, operation, branch_name, journal)
-    });
-    RestackResult { operation, dropped_entities }
+    })
 }
 
 pub trait StackRestackCancellation {
@@ -279,6 +282,7 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
     operation: StackOperation,
     journal: &'a mut J,
     pauses: Vec<StackPause>,
+    _reservation: std::fs::File,
 }
 
 struct CommitMoves {
@@ -401,6 +405,7 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         }));
     }
     let moves = rewritten_moves(&outcomes, |line| Ok(line.original_tip))?;
+    let reservation = lock_common(repository.commondir())?;
     let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
     require_clean_checkouts(&checkouts)?;
     let backups: Vec<(String, Oid)> = outcomes
@@ -458,8 +463,16 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         updated_at_unix_ms: context.now_unix_ms,
     };
     journal.begin(&operation)?;
-    let mut session =
-        Session { context, repository, validated, lines, operation, journal, pauses: Vec::new() };
+    let mut session = Session {
+        context,
+        repository,
+        validated,
+        lines,
+        operation,
+        journal,
+        pauses: Vec::new(),
+        _reservation: reservation,
+    };
     session.transition(StackOperationState::Running)?;
     if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
         return session.fail(error);
@@ -656,6 +669,7 @@ fn clear_abort_residue(
         return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
     }
     let repository = RestackRepository::open(context.repo_path, context.environment)?;
+    let _reservation = lock_common(repository.commondir())?;
     let branch_names: BTreeSet<String> = validated
         .ordered_nodes()
         .iter()
@@ -783,13 +797,6 @@ pub fn refresh_stack_restore_checkouts(
     })
 }
 
-// see NGG-417: enumerates operation ids that currently hold a restore point,
-// for retention pruning and stack-deletion cleanup decisions.
-pub fn list_restore_point_operations(repo_path: &str) -> Result<BTreeSet<String>, Error> {
-    let repository = open_repository(repo_path)?;
-    restore_point_operation_ids(&repository)
-}
-
 // see NGG-417: refuses rather than silently skipping a restore point that
 // fails to delete; callers decide which operation ids are prune-eligible.
 pub fn delete_restore_points(
@@ -905,6 +912,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }));
         }
         let repository = RestackRepository::open(context.repo_path, context.environment)?;
+        let reservation = lock_common(repository.commondir())?;
         require_backups(&repository, operation, resumption)?;
         let mut originals = recorded_tips(validated)?;
         for (branch_name, tip) in originals.iter_mut() {
@@ -921,6 +929,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             operation: operation.clone(),
             journal,
             pauses: Vec::new(),
+            _reservation: reservation,
         };
         session.pauses = match (&operation.state, resumption) {
             (StackOperationState::Paused { pauses }, _) => pauses.clone(),

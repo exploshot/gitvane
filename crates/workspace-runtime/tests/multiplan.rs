@@ -1,20 +1,27 @@
+use crate::multiplan_fixture::{local_pr, snapshot as plan_snapshot};
+use crate::record_seed::SeedStore;
+
 use std::sync::Arc;
 
 use shared_errors::{Error, MultiplanRejection};
-use shared_types::flow::{FlowExecution, FlowPackage, MultiplanFlowApproval};
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage, MultiplanFlowApproval};
 use shared_types::multiplan::{
     Multiplan, MultiplanApproval, MultiplanApprovalState, MultiplanApprovedDecision,
-    MultiplanBucket, MultiplanBuildState, MultiplanBuildWindow, MultiplanCiStatus,
-    MultiplanDecision, MultiplanDependency, MultiplanDependencyKind, MultiplanGroup, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion, MultiplanQuestionOption,
-    MultiplanQuestionSource, MultiplanQuestionState, MultiplanRepository, MultiplanRepositoryState,
-    MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanAskRequest, MultiplanBucket, MultiplanBuildState, MultiplanBuildWindow,
+    MultiplanCiStatus, MultiplanDecision, MultiplanDependency, MultiplanDependencyKind,
+    MultiplanEdit, MultiplanPatchOp, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
+    MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot, MultiplanStandingState,
+    ProviderPrIdentity,
 };
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
     mint_build_local_pr_id, multiplan_build_local_pr_id, multiplan_local_pr_id, queued_builds,
-    ready_build_package, require_flow_merge_identity,
+    ready_build_package, require_flow_merge_identity, standings,
 };
+use workspace_runtime::multiplan_edit::edit;
+use workspace_runtime::multiplan_questions::ask_question;
+use workspace_runtime::space_programmes::{PlanReport, ProgrammeAuthor, SharedProgramme};
 
 const MULTIPLAN_ID: &str = "multiplan-1";
 const FIRST_ID: &str = "pr-1";
@@ -26,32 +33,17 @@ const SECOND_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 fn approval_pr(id: &str, key: &str, repository_id: &str, content_hash: &str) -> MultiplanPr {
     MultiplanPr {
-        id: id.to_owned(),
-        multiplan_id: MULTIPLAN_ID.to_owned(),
         key: key.to_owned(),
         source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{key}") },
-        repository_id: repository_id.to_owned(),
-        repository: MultiplanRepository::unresolved(repository_id),
-        repository_state: MultiplanRepositoryState::Available,
         group_id: "group-1".to_owned(),
         title: key.to_owned(),
-        stack_id: None,
-        stack_position: None,
-        status: MultiplanPrStatus::NotStarted,
-        ci: MultiplanCiStatus::Unknown,
-        live_state: None,
-        content_hash: content_hash.to_owned(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
-        size: MultiplanSize::S,
-        estimated_minutes: None,
-        updated_at_ms: 1,
+        ..local_pr(MULTIPLAN_ID, id, repository_id, content_hash)
     }
 }
 
 fn fixture() -> MultiplanSnapshot {
-    let mut snapshot = MultiplanSnapshot {
-        multiplan: Multiplan {
+    let mut snapshot = plan_snapshot(
+        Multiplan {
             id: MULTIPLAN_ID.to_owned(),
             title: "Release".to_owned(),
             revision: 1,
@@ -62,23 +54,12 @@ fn fixture() -> MultiplanSnapshot {
             created_at_ms: 1,
             updated_at_ms: 1,
         },
-        groups: vec![MultiplanGroup {
-            id: "group-1".to_owned(),
-            multiplan_id: MULTIPLAN_ID.to_owned(),
-            label: "Group".to_owned(),
-            order: 0,
-        }],
-        prs: vec![
+        "group-1",
+        vec![
             approval_pr(FIRST_ID, FIRST_KEY, "repo-1", FIRST_HASH),
             approval_pr(SECOND_ID, SECOND_KEY, "repo-1", SECOND_HASH),
         ],
-        dependencies: Vec::new(),
-        questions: Vec::new(),
-        decisions: Vec::new(),
-        approvals: Vec::new(),
-        read_marks: Vec::new(),
-        build_window: None,
-    };
+    );
     refresh_hashes(&mut snapshot);
     snapshot
 }
@@ -390,7 +371,7 @@ async fn build_fixture() -> BuildFixture {
         last_opened_at: 1,
         pinned_rank: None,
     };
-    store.upsert_repository(repository).await.expect("repository record");
+    store.seed_repository(repository).await.expect("repository record");
     let mut snapshot = fixture();
     snapshot.prs.remove(0);
     snapshot.multiplan.repository_ids = vec![REPOSITORY_ID.to_owned()];
@@ -438,9 +419,20 @@ async fn recorded_build(fixture: &BuildFixture) -> FlowExecution {
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     fixture
         .store
-        .create_multiplan_flow_execution(execution, snapshot.multiplan.revision)
+        .admit_multiplan_flow_execution(execution, snapshot.multiplan.revision, false, |_| Ok(()))
         .await
         .expect("claim")
+}
+
+async fn stop_build(fixture: &BuildFixture, execution: &FlowExecution) {
+    let mut stopped = execution.clone();
+    stopped.revision += 1;
+    stopped.state = FlowExecutionState::Stopped;
+    fixture
+        .store
+        .update_multiplan_flow_execution(stopped, execution.revision, MultiplanPrStatus::NotStarted)
+        .await
+        .expect("stop");
 }
 
 #[tokio::test]
@@ -455,6 +447,7 @@ async fn alternate_author_publication_cannot_bypass_current_or_stale_multiplan_a
             .await,
         Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
+    stop_build(&fixture, &execution).await;
     let mut snapshot =
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("load").expect("multiplan");
     assert_eq!(snapshot.prs.len(), 1);
@@ -471,6 +464,61 @@ async fn alternate_author_publication_cannot_bypass_current_or_stale_multiplan_a
 }
 
 #[tokio::test]
+async fn a_building_pull_request_and_its_order_change_only_after_the_build() {
+    let fixture = build_fixture().await;
+    let execution = recorded_build(&fixture).await;
+    let store = &fixture.store;
+    let snapshot = store::load_multiplan(store, MULTIPLAN_ID).expect("load").expect("multiplan");
+    let mut revision = snapshot.multiplan.revision;
+    let plan = MultiplanEdit::PlanPr {
+        title: "Docs".to_owned(),
+        repository_id: snapshot.prs[0].repository_id.clone(),
+        branch: None,
+    };
+    let order = MultiplanEdit::Patch(MultiplanPatchOp::AddDependency {
+        from_pr_key: SECOND_KEY.to_owned(),
+        to_pr_key: "docs".to_owned(),
+        kind: MultiplanDependencyKind::MergeFirst,
+    });
+    let rename = |pr: &str| MultiplanEdit::RenamePr { pr: pr.to_owned(), title: "New".to_owned() };
+    for other in [plan, rename("docs")] {
+        let edited = edit(store, MULTIPLAN_ID, vec![other], revision, 5).await.expect("edit");
+        revision = edited.snapshot.multiplan.revision;
+    }
+    let question = MultiplanAskRequest {
+        multiplan_id: MULTIPLAN_ID.to_owned(),
+        pr_id: Some(SECOND_ID.to_owned()),
+        prompt: "Which path?".to_owned(),
+        options: vec!["Ship".to_owned(), "Wait".to_owned()],
+        recommended_option_index: None,
+        recommendation_note: None,
+        required: false,
+        expected_revision: revision,
+    };
+    let refusals = [
+        edit(store, MULTIPLAN_ID, vec![order.clone()], revision, 6).await.map(drop),
+        edit(store, MULTIPLAN_ID, vec![rename(SECOND_KEY)], revision, 6).await.map(drop),
+        ask_question(store, question, 6).map(drop),
+    ];
+    for refusal in refusals {
+        let Err(Error::Multiplan { reason: MultiplanRejection::PullRequestBuilding { pr_key } }) =
+            refusal
+        else {
+            panic!("a building pull request was changed");
+        };
+        assert_eq!(pr_key, SECOND_KEY);
+    }
+
+    stop_build(&fixture, &execution).await;
+    let stopped = store::load_multiplan(store, MULTIPLAN_ID).expect("load").expect("multiplan");
+    let ordered = edit(store, MULTIPLAN_ID, vec![order], stopped.multiplan.revision, 7)
+        .await
+        .expect("order after the build");
+    let approval = approval_state(&ordered.snapshot, SECOND_ID).expect("approval");
+    assert_eq!(approval, MultiplanApprovalState::Changed);
+}
+
+#[tokio::test]
 async fn manual_merge_requires_the_artifacts_original_hash_and_target() {
     let fixture = build_fixture().await;
     let execution = recorded_build(&fixture).await;
@@ -484,6 +532,7 @@ async fn manual_merge_requires_the_artifacts_original_hash_and_target() {
         merge_guard(&fixture.store, &fixture.path, &id, "refs/heads/other").await,
         Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
     ));
+    stop_build(&fixture, &execution).await;
     let mut snapshot =
         store::load_multiplan(&fixture.store, MULTIPLAN_ID).expect("snapshot").expect("multiplan");
     assert_eq!(snapshot.prs.len(), 1);
@@ -698,9 +747,6 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
 
 fn pr(id: &str, status: MultiplanPrStatus) -> MultiplanPr {
     MultiplanPr {
-        id: id.to_owned(),
-        multiplan_id: "multiplan".to_owned(),
-        key: id.to_owned(),
         source: MultiplanPrSource::Provider {
             identity: ProviderPrIdentity {
                 provider_account_id: "provider".to_owned(),
@@ -708,28 +754,18 @@ fn pr(id: &str, status: MultiplanPrStatus) -> MultiplanPr {
                 remote_pull_request_id: id.to_owned(),
             },
         },
-        repository_id: "repository".to_owned(),
-        repository: MultiplanRepository::unresolved("repository"),
-        repository_state: MultiplanRepositoryState::Available,
-        group_id: "group".to_owned(),
-        title: id.to_owned(),
-        stack_id: None,
-        stack_position: None,
         status,
         ci: MultiplanCiStatus::Green,
-        live_state: None,
-        content_hash: "hash".to_owned(),
-        steps: Vec::new(),
-        verify_checks: Vec::new(),
         size: MultiplanSize::M,
         estimated_minutes: Some(30),
         updated_at_ms: 0,
+        ..local_pr("multiplan", id, "repository", "hash")
     }
 }
 
 fn snapshot(prs: Vec<MultiplanPr>) -> MultiplanSnapshot {
-    MultiplanSnapshot {
-        multiplan: Multiplan {
+    let mut data = plan_snapshot(
+        Multiplan {
             id: "multiplan".to_owned(),
             title: "Multiplan".to_owned(),
             revision: 1,
@@ -740,27 +776,18 @@ fn snapshot(prs: Vec<MultiplanPr>) -> MultiplanSnapshot {
             created_at_ms: 0,
             updated_at_ms: 0,
         },
-        groups: vec![MultiplanGroup {
-            id: "group".to_owned(),
-            multiplan_id: "multiplan".to_owned(),
-            label: "Group".to_owned(),
-            order: 0,
-        }],
+        "group",
         prs,
-        dependencies: Vec::new(),
-        questions: Vec::new(),
-        decisions: Vec::new(),
-        approvals: Vec::new(),
-        read_marks: Vec::new(),
-        build_window: Some(MultiplanBuildWindow {
-            multiplan_id: "multiplan".to_owned(),
-            zone: "Europe/Berlin".to_owned(),
-            local_start: "23:00".to_owned(),
-            local_end: None,
-            days: vec![0],
-            enabled: true,
-        }),
-    }
+    );
+    data.build_window = Some(MultiplanBuildWindow {
+        multiplan_id: "multiplan".to_owned(),
+        zone: "Europe/Berlin".to_owned(),
+        local_start: "23:00".to_owned(),
+        local_end: None,
+        days: vec![0],
+        enabled: true,
+    });
+    data
 }
 
 fn edge(from: &str, to: &str, kind: MultiplanDependencyKind) -> MultiplanDependency {
@@ -1010,4 +1037,63 @@ fn invalidated_approval_receipt_cannot_become_current() {
     assert_eq!(bucket_ids(&data, MultiplanBucket::ReadyToBuild), ["a"]);
     data.approvals[0].approved_content_hash = format!("invalidated:{}", data.prs[0].content_hash);
     assert_eq!(bucket_ids(&data, MultiplanBucket::NeedsApproval), ["a"]);
+}
+
+#[test]
+fn standings_name_the_blockers_even_inside_a_cycle() {
+    let mut plan = snapshot(vec![
+        pr("a", MultiplanPrStatus::NotStarted),
+        pr("b", MultiplanPrStatus::NotStarted),
+        pr("c", MultiplanPrStatus::Merged),
+        pr("d", MultiplanPrStatus::InProgress),
+    ]);
+    plan.prs[0].ci = MultiplanCiStatus::Red;
+    plan.dependencies = vec![
+        edge("a", "b", MultiplanDependencyKind::MergeFirst),
+        edge("b", "a", MultiplanDependencyKind::MergeFirst),
+        edge("c", "b", MultiplanDependencyKind::MergeFirst),
+    ];
+    let found =
+        standings(&analyse_multiplan(&plan, None).expect("analysis"), None).expect("standings");
+    let of = |id: &str| found.iter().find(|held| held.pr_id == id).expect("standing");
+    assert_eq!(found.len(), 4);
+    assert_eq!(
+        (of("a").state, of("b").state),
+        (MultiplanStandingState::Failing, MultiplanStandingState::Blocked)
+    );
+    assert_eq!(
+        (of("a").waits_on.as_slice(), of("b").waits_on.as_slice()),
+        (["b".to_owned()].as_slice(), ["a".to_owned()].as_slice())
+    );
+    assert_eq!(
+        (of("c").state, of("d").state),
+        (MultiplanStandingState::Merged, MultiplanStandingState::Running)
+    );
+}
+
+#[test]
+fn a_reported_ready_pull_request_stands_ready_without_a_local_repository() {
+    let mut plan = snapshot(vec![
+        pr("theirs", MultiplanPrStatus::ReadyMerge),
+        pr("ours", MultiplanPrStatus::ReadyMerge),
+    ]);
+    for pr in &mut plan.prs {
+        pr.repository_state = MultiplanRepositoryState::NotOpenedLocally;
+    }
+    let author = ProgrammeAuthor { device_id: "device".to_owned(), label: None };
+    let shared = SharedProgramme {
+        snapshot: plan.clone(),
+        authors: Vec::new(),
+        plans: [("theirs".to_owned(), PlanReport { author, facts: None })].into(),
+        cut: false,
+    };
+    let analysis = analyse_multiplan(&plan, None).expect("analysis");
+    let states: Vec<_> = standings(&analysis, Some(&shared))
+        .expect("standings")
+        .into_iter()
+        .map(|held| (held.pr_id, held.state))
+        .collect();
+    assert_eq!(states.len(), 2);
+    assert!(states.contains(&("theirs".to_owned(), MultiplanStandingState::ReadyToMerge)));
+    assert!(states.contains(&("ours".to_owned(), MultiplanStandingState::Unavailable)));
 }

@@ -37,8 +37,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = Repository::init(directory.path()).unwrap();
+        let (directory, repo) = test_support::repository();
         let fixture = Self { directory, repo };
         fixture.write(".gitignore", b"/target/\n/node_modules/\n*.cache\n");
         fixture.write(SELECTED, OLD);
@@ -85,9 +84,9 @@ impl Fixture {
     fn selection(&self, operation: Operation) -> HunkSelection {
         let files = if matches!(operation, Operation::Unstage) {
             self.stage(SELECTED);
-            git_engine::diff_index_to_head(self.path()).unwrap()
+            git_engine::get_diff(self.path(), &shared_types::DiffTarget::IndexToHead).unwrap()
         } else {
-            git_engine::diff_workdir_to_index(self.path()).unwrap()
+            git_engine::get_diff(self.path(), &shared_types::DiffTarget::WorkdirToIndex).unwrap()
         };
         assert!(!files.is_empty(), "diff population");
         let file = files.iter().find(|file| file.new_path.as_deref() == Some(SELECTED)).unwrap();

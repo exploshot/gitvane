@@ -30,6 +30,7 @@ use crate::{
     git_environment::{GitEnvironmentPolicy, select_repository_location},
     native_rebase::native_rebase_state,
     repository::open_repository,
+    sequence_state::repository_operation_in_progress,
     structural_replay,
     validation::validated_oid,
 };
@@ -597,7 +598,7 @@ fn execute_plan(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let source = open_repository(repo_path)?;
+    let source = crate::caller_config::open(repo_path, environment)?;
     let registration_lock = lock_session(&source)?;
     let result = execute_plan_registered(
         &source,
@@ -684,7 +685,7 @@ fn execute_plan_registered(
         let error = result
             .err()
             .ok_or_else(|| rebase_error(REBASE_EXECUTE_STEP, SESSION_MISMATCH_DETAIL))?;
-        return Err(discard_retained_sequencer(source, &path, error));
+        return Err(discard_sequencer(source, &path, error));
     }
     finish_session(result, &path, source, environment)
 }
@@ -700,7 +701,7 @@ pub(crate) fn execute_rebase_with_reflog(
     match execute_plan(repo_path, plan, Some(branch), false, reflog_message, environment, policy) {
         Ok(execution) => Ok(execution),
         Err(Error::RebaseConflict { sequencer_path, .. }) => {
-            let source = open_repository(repo_path)?;
+            let source = crate::caller_config::open(repo_path, environment)?;
             read_recovery_registration(
                 &source,
                 &recovery_directory(&source)?.join(registration_name(&sequencer_path)?),
@@ -719,7 +720,7 @@ pub fn continue_rebase_plan(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
-    let source = open_repository(repo_path)?;
+    let source = crate::caller_config::open(repo_path, environment)?;
     let registration_lock = lock_session(&source)?;
     let result = continue_registered(&source, pause, environment, policy);
     release_session(result, registration_lock)
@@ -922,7 +923,7 @@ pub fn cleanup_rebase_session(
     pause: RebasePause,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let source = open_repository(repo_path)?;
+    let source = crate::caller_config::open(repo_path, environment)?;
     let registration_lock = lock_session(&source)?;
     let result = cleanup_registered(&source, &pause, environment);
     release_session(result, registration_lock)
@@ -1410,20 +1411,6 @@ fn finish_completed_session(
     remove_journal_entry(&directory, &directory.join(completed_registration_name(path)?))
 }
 
-fn discard_retained_sequencer(source: &Repository, path: &Path, error: Error) -> Error {
-    let discarded = remove_sequencer_directory(path).and_then(|()| {
-        let journal = recovery_directory(source)?;
-        remove_journal_entry(&journal, &journal.join(registration_name(path)?))
-    });
-    match discarded {
-        Ok(()) => error,
-        Err(discard_error) => rebase_error(
-            REBASE_EXECUTE_STEP,
-            format!("{error}; {discard_error}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
-        ),
-    }
-}
-
 fn remove_sequencer_directory(path: &Path) -> Result<(), Error> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1850,14 +1837,6 @@ fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> 
     Ok(SessionOperationLock { file, released: false })
 }
 
-#[cfg(test)]
-#[path = "../tests/unit/rebase_session_lock.rs"]
-mod session_lock_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/rebase_publication.rs"]
-mod publication_tests;
-
 impl SequencerRepository {
     fn new(
         source_repository: &Repository,
@@ -1882,16 +1861,16 @@ impl SequencerRepository {
             .keep();
         #[cfg(unix)]
         if let Err(error) = register_sequencer_identity(&directory, descriptor, token) {
-            return Err(discard_sequencer(source_repository, directory, error));
+            return Err(discard_sequencer(source_repository, &directory, error));
         }
         if let Err(error) = register_recovery(source_repository, &directory) {
-            return Err(discard_sequencer(source_repository, directory, error));
+            return Err(discard_sequencer(source_repository, &directory, error));
         }
         #[cfg(not(unix))]
         let repository = match populate_sequencer(source_repository, &directory, upstream, session)
         {
             Ok(repository) => repository,
-            Err(error) => return Err(discard_sequencer(source_repository, directory, error)),
+            Err(error) => return Err(discard_sequencer(source_repository, &directory, error)),
         };
         Ok(Self { repository, directory })
     }
@@ -1961,10 +1940,10 @@ fn populate_sequencer(
     Ok(repository)
 }
 
-fn discard_sequencer(source: &Repository, path: PathBuf, error: Error) -> Error {
-    let discarded = remove_sequencer_directory(&path).and_then(|()| {
+fn discard_sequencer(source: &Repository, path: &Path, error: Error) -> Error {
+    let discarded = remove_sequencer_directory(path).and_then(|()| {
         let journal = recovery_directory(source)?;
-        remove_journal_entry(&journal, &journal.join(registration_name(&path)?))
+        remove_journal_entry(&journal, &journal.join(registration_name(path)?))
     });
     match discarded {
         Ok(()) => error,
@@ -2550,12 +2529,13 @@ fn source_branch(repository: &Repository) -> Result<String, Error> {
     head.name().map(str::to_string).map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))
 }
 
-fn configured_rebase_hook(
-    repository: &Repository,
-    name: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<Option<PathBuf>, Error> {
-    let directory = match crate::git_environment::configured_hooks_path(repository, environment)? {
+fn configured_rebase_hook(repository: &Repository, name: &str) -> Result<Option<PathBuf>, Error> {
+    let config =
+        repository.config().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?;
+    let directory = match crate::git_environment::optional_config(
+        config.get_path(crate::git_environment::HOOKS_PATH_CONFIG),
+        REBASE_EXECUTE_STEP,
+    )? {
         Some(path) if path.is_absolute() => path,
         Some(path) => repository
             .workdir()
@@ -2600,7 +2580,7 @@ fn run_pre_rebase_hook(
     upstream: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK, environment)? else {
+    let Some(hook) = configured_rebase_hook(repository, PRE_REBASE_HOOK)? else {
         return Ok(());
     };
     let status = rebase_hook_command(repository, hook, environment)?
@@ -2619,7 +2599,7 @@ fn run_post_rewrite_hook(
     rewritten: &[(String, String)],
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK, environment)? else {
+    let Some(hook) = configured_rebase_hook(repository, POST_REWRITE_HOOK)? else {
         return Ok(());
     };
     let mut command = rebase_hook_command(repository, hook, environment)?;
@@ -2667,12 +2647,13 @@ pub(crate) fn source_has_pending_changes(repository: &Repository) -> Result<bool
     let mut options = git2::StatusOptions::new();
     options.include_untracked(false).include_ignored(false).update_index(false);
     let statuses = repository.statuses(Some(&mut options))?;
-    Ok(!statuses.is_empty() || repository.state() != git2::RepositoryState::Clean)
+    Ok(!statuses.is_empty())
 }
 
 fn require_clean_source(repository: &Repository) -> Result<(), Error> {
     if source_has_pending_changes(repository)
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?
+        || repository_operation_in_progress(repository)?
     {
         return Err(rebase_error(REBASE_CHECKOUT_STEP, DIRTY_SOURCE_DETAIL));
     }
@@ -3175,3 +3156,11 @@ fn checkout_collision_error(operation: &'static str, detail: impl Into<String>) 
         cause: RebaseCause::CheckoutCollision,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/rebase_session_lock.rs"]
+mod session_lock_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/rebase_publication.rs"]
+mod publication_tests;

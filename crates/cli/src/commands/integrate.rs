@@ -2,7 +2,7 @@ use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::{BranchIntegrationRejection, Error, ErrorClass};
 use shared_types::{
@@ -38,20 +38,11 @@ const SESSION_READY: &str = " (ready to continue)";
 const SESSION_UNAVAILABLE: &str = " (unavailable)";
 const NO_RESOLVED_PATHS: &str = "none";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum IntegrationKind {
-    FastForward,
-    Merge,
-    Rebase,
-}
-
-impl From<IntegrationKind> for BranchIntegrationOperation {
-    fn from(value: IntegrationKind) -> Self {
-        match value {
-            IntegrationKind::FastForward => Self::FastForward,
-            IntegrationKind::Merge => Self::Merge,
-            IntegrationKind::Rebase => Self::Rebase,
-        }
+crate::value_enum! {
+    pub enum IntegrationKind => BranchIntegrationOperation {
+        FastForward,
+        Merge,
+        Rebase,
     }
 }
 
@@ -587,7 +578,7 @@ fn outcome_output(
     command: &'static str,
     outcome: BranchIntegrationOutcome,
 ) -> Result<Output, Failure> {
-    let text = match &outcome {
+    let mut text = match &outcome {
         BranchIntegrationOutcome::Applied {
             branch_ref,
             previous_oid,
@@ -614,6 +605,13 @@ fn outcome_output(
             views::sanitize(result_oid)
         ),
     };
+    if let Some(leftover) = outcome.leftover() {
+        text.push_str(&format!(
+            "The working files at {} were not cleaned up: {}\n",
+            views::sanitize(&leftover.worktree_path),
+            views::sanitize(&leftover.reason)
+        ));
+    }
     let output = Output::new(command, &outcome, text)?;
     if matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }) {
         Ok(output.with_exit_class(ErrorClass::Conflict))

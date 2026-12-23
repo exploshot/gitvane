@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use shared_types::agent_runtime::AgentRun;
 use shared_types::preview::PreviewMappingOutcome;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{RemoteSessionId, RpcMethod, RpcOperation};
+use shared_types::remote_protocol::{MIN_FRAME_BYTES, RemoteSessionId, RpcMethod, RpcOperation};
 use shared_types::remote_workers::{WorkerControlOperation, WorkerControlResult};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{JobCancelRequest, JobId, JobProgress, RepositorySettings};
@@ -37,6 +37,9 @@ pub enum RepositoryOperation {
     Settings(RepositorySettingsOperation),
     PreviewMapping,
     RestartWatch,
+    IndexProgress {
+        seen: Option<u64>,
+    },
     JobProgress(JobId),
     JobCancel(JobCancelRequest),
     ReadInLane {
@@ -69,6 +72,9 @@ pub enum RepositoryResult {
     Settings(RepositorySettings),
     PreviewMapping(PreviewMappingOutcome),
     WatchRestarted,
+    IndexProgress {
+        generation: Option<u64>,
+    },
     JobProgress(JobProgress),
     JobCancel(JobProgress),
     Mutation(MutationResult),
@@ -90,7 +96,7 @@ impl RpcOperation for RepositoryOperation {
             Self::Read(operation) => operation.method(),
             Self::Settings(RepositorySettingsOperation::Show) => RpcMethod::RepositoryRead,
             Self::Settings(_) => RpcMethod::RepositoryMutation,
-            Self::PreviewMapping => RpcMethod::RepositoryRead,
+            Self::PreviewMapping | Self::IndexProgress { .. } => RpcMethod::RepositoryRead,
             Self::RestartWatch => RpcMethod::RepositoryMutation,
             Self::JobProgress(_) => RpcMethod::RepositoryJobProgress,
             Self::JobCancel(_) => RpcMethod::RepositoryJobCancel,
@@ -108,6 +114,9 @@ impl RpcOperation for RepositoryOperation {
             Self::LiveControl(operation) => operation.method(),
             Self::ConflictDispatch { .. } => RpcMethod::RepositoryConflictDispatch,
         }
+    }
+    fn expected_response_bytes(&self) -> Option<usize> {
+        matches!(self, Self::IndexProgress { .. }).then_some(MIN_FRAME_BYTES)
     }
     fn interrupted_outcome_unknown(&self) -> bool {
         match self {
@@ -183,6 +192,7 @@ impl RepositoryResult {
             (Self::Settings(_), RepositoryOperation::Settings(_)) => true,
             (Self::PreviewMapping(_), RepositoryOperation::PreviewMapping) => true,
             (Self::WatchRestarted, RepositoryOperation::RestartWatch) => true,
+            (Self::IndexProgress { .. }, RepositoryOperation::IndexProgress { .. }) => true,
             (Self::JobProgress(result), RepositoryOperation::JobProgress(job)) => {
                 &result.job == job
             }

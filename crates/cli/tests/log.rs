@@ -1,4 +1,5 @@
 use crate::common;
+use crate::common::commit_path as append_commit;
 
 use common::{AUTHOR, EMAIL, TRACKED, assert_failure, assert_success, gv_in, json_in};
 use gitvane_cli::commands::log;
@@ -111,8 +112,8 @@ fn path_log_filters_history_and_pages_with_json_request_echo() {
 #[test]
 fn path_log_cursor_rejects_foreign_repository_and_changed_history() {
     let fixture = common::repository();
-    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
-    append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    append_commit(&fixture.repo, TRACKED, "two\n", "second");
+    append_commit(&fixture.repo, TRACKED, "three\n", "third");
     let population = git_log_shas(&fixture.path, &[]).len();
     assert!(population >= PATH_LOG_CURSOR_HISTORY_FLOOR);
 
@@ -135,7 +136,7 @@ fn path_log_cursor_rejects_foreign_repository_and_changed_history() {
     assert_eq!(exit, PATH_LOG_CURSOR_REJECTED_EXIT, "{foreign}");
     assert_failure(&foreign, "graph_cursor_rejected", "invalid_input");
 
-    append_commit(&fixture.repo, &fixture.path, "four\n", "fourth");
+    append_commit(&fixture.repo, TRACKED, "four\n", "fourth");
     let (exit, stale) = json_in(
         &fixture.path,
         ["log", "--limit", PATH_LOG_LIMIT, "--cursor", &cursor, "--", TRACKED],
@@ -349,22 +350,6 @@ fn broken_stdout_pipe_exits_with_sigpipe_status_without_stderr() {
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
-fn append_commit(
-    repo: &git2::Repository,
-    directory: &Path,
-    contents: &str,
-    message: &str,
-) -> git2::Oid {
-    std::fs::write(directory.join(TRACKED), contents).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
-}
-
 fn append_dated_commit(
     repo: &git2::Repository,
     directory: &Path,
@@ -386,19 +371,13 @@ fn append_dated_path_commit(
     timestamp: i64,
 ) -> git2::Oid {
     std::fs::write(directory.join(path), contents).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    test_support::stage(repo, path);
     let signature = git2::Signature::new(author, EMAIL, &git2::Time::new(timestamp, 0)).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+    test_support::commit_index(repo, message, &signature)
 }
 
 fn git_log_shas(directory: &Path, flags: &[&str]) -> Vec<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
+    let output = test_support::git_command(directory)
         .arg("log")
         .arg("--format=%H")
         .args(flags)
@@ -457,11 +436,9 @@ fn log_author_and_date_flags_match_git_across_cursor_pages() {
 #[test]
 fn log_graph_and_oneline_escape_commit_subject_controls() {
     let fixture = common::repository();
-    append_commit(&fixture.repo, &fixture.path, "two\n", "subject \x1b[31mred\x1b[0m end");
+    append_commit(&fixture.repo, TRACKED, "two\n", "subject \x1b[31mred\x1b[0m end");
     for flags in [vec!["--graph"], vec!["--oneline"], vec!["--graph", "--oneline"]] {
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
+        let stock = test_support::git_command(&fixture.path)
             .args(["log", "--no-decorate"])
             .args(&flags)
             .output()
@@ -539,9 +516,7 @@ fn commit_file(directory: &Path, name: &str, contents: &str, message: &str) {
 fn commit_file_at(directory: &Path, name: &str, contents: &str, message: &str, date: &str) {
     std::fs::write(directory.join(name), contents).unwrap();
     git_in(directory, &["add", name]);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
+    let output = test_support::git_command(directory)
         .args(["commit", "-m", message])
         .env("GIT_AUTHOR_DATE", date)
         .env("GIT_COMMITTER_DATE", date)
@@ -555,9 +530,7 @@ fn assert_git_log_text(directory: &Path, flags: &[&str]) {
     args.extend_from_slice(flags);
     let actual = gv_in(directory, args);
     assert!(actual.status.success(), "{}", String::from_utf8_lossy(&actual.stderr));
-    let expected = Command::new("git")
-        .arg("-C")
-        .arg(directory)
+    let expected = test_support::git_command(directory)
         .args(["log", "--no-decorate"])
         .args(flags)
         .output()
@@ -571,9 +544,9 @@ fn implicit_head_log_excludes_other_branch_from_json_and_stock_text() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     git_in(&fixture.path, &["switch", "-c", "side"]);
-    let side = append_commit(&fixture.repo, &fixture.path, "side\n", "side only");
+    let side = append_commit(&fixture.repo, TRACKED, "side\n", "side only");
     git_in(&fixture.path, &["switch", &branch]);
-    let head = append_commit(&fixture.repo, &fixture.path, "head\n", "head only");
+    let head = append_commit(&fixture.repo, TRACKED, "head\n", "head only");
     let expected = git_log_shas(&fixture.path, &[]);
     assert_eq!(expected.len(), 2);
     assert!(expected.contains(&head.to_string()));
@@ -671,21 +644,16 @@ fn log_decorates_a_tag_pointing_at_a_commit() {
 #[test]
 fn hidden_ref_log_matches_stock_git_for_positive_revisions() {
     let fixture = common::repository();
-    let old = append_commit(&fixture.repo, &fixture.path, "two\n", "old");
+    let old = append_commit(&fixture.repo, TRACKED, "two\n", "old");
     fixture.repo.reference("refs/heads/old", old, true, "old tip").unwrap();
-    let main = append_commit(&fixture.repo, &fixture.path, "three\n", "main");
+    let main = append_commit(&fixture.repo, TRACKED, "three\n", "main");
     let head = fixture.repo.head().unwrap().name().unwrap().to_owned();
     for refs in [
         vec![head.as_str(), "^refs/heads/old"],
         vec![head.as_str(), "refs/heads/old", "^refs/heads/old"],
     ] {
-        let stock = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
-            .arg("rev-list")
-            .args(&refs)
-            .output()
-            .unwrap();
+        let stock =
+            test_support::git_command(&fixture.path).arg("rev-list").args(&refs).output().unwrap();
         assert!(stock.status.success());
         let expected: BTreeSet<String> =
             String::from_utf8(stock.stdout).unwrap().lines().map(str::to_owned).collect();
@@ -707,7 +675,7 @@ fn hidden_ref_log_matches_stock_git_for_positive_revisions() {
 #[test]
 fn log_resolves_short_ids_and_parent_expressions() {
     let fixture = common::repository();
-    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let second = append_commit(&fixture.repo, TRACKED, "two\n", "second");
     let short = &fixture.head.to_string()[..8];
     for revision in [short, "HEAD~1"] {
         let (exit, reply) = json_in(&fixture.path, ["log", revision]);
@@ -724,8 +692,8 @@ fn log_resolves_short_ids_and_parent_expressions() {
 #[test]
 fn printed_cursor_resumes_across_cli_processes() {
     let fixture = common::repository();
-    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
-    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let second = append_commit(&fixture.repo, TRACKED, "two\n", "second");
+    let third = append_commit(&fixture.repo, TRACKED, "three\n", "third");
     let expected_shas: BTreeSet<String> =
         [fixture.head.to_string(), second.to_string(), third.to_string()].into_iter().collect();
     assert_eq!(expected_shas.len(), 3);
@@ -766,7 +734,7 @@ fn printed_cursor_resumes_across_cli_processes() {
 #[test]
 fn portable_cursor_rejects_tampering_and_resumes_captured_history() {
     let fixture = common::repository();
-    append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    append_commit(&fixture.repo, TRACKED, "two\n", "second");
     let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "1"]);
     assert_eq!(exit, 0);
     let value = &reply["result"]["data"]["nextCursor"];
@@ -788,12 +756,12 @@ fn portable_cursor_rejects_tampering_and_resumes_captured_history() {
     assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 
     let other = common::repository();
-    append_commit(&other.repo, &other.path, "two\n", "second");
+    append_commit(&other.repo, TRACKED, "two\n", "second");
     let (exit, reply) = json_in(&other.path, ["log", "--cursor", &cursor]);
     assert_eq!(exit, 2);
     assert_failure(&reply, "graph_cursor_rejected", "invalid_input");
 
-    append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    append_commit(&fixture.repo, TRACKED, "three\n", "third");
     let (exit, reply) = json_in(&fixture.path, ["log", "--cursor", &cursor]);
     assert_eq!(exit, 0);
     assert_success(&reply, "log", "graphPage");
@@ -842,9 +810,7 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
             let commits = git_log_shas(&fixture.path, &shas_flags).len();
             let population = if filter.is_empty() { UNFILTERED_COMMITS } else { ALICE_COMMITS };
             assert_eq!(commits, population, "{selection:?}");
-            let expected = Command::new("git")
-                .arg("-C")
-                .arg(&fixture.path)
+            let expected = test_support::git_command(&fixture.path)
                 .args(["log", "--no-decorate"])
                 .args(&selection)
                 .output()
@@ -895,9 +861,7 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
 }
 
 fn git_as(directory: &Path, author: &str, date: &str, args: &[&str]) {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
+    let output = test_support::git_command(directory)
         .args(args)
         .env("GIT_AUTHOR_NAME", author)
         .env("GIT_AUTHOR_EMAIL", EMAIL)
@@ -937,9 +901,7 @@ fn oneline_page_text(rendered: &str, diagnostics: &str, cursor: Option<&str>) ->
 }
 
 fn stock_log_text(directory: &Path, args: &[&str]) -> String {
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(directory)
+    let stock = test_support::git_command(directory)
         .args(["log", "--no-decorate"])
         .args(args)
         .output()

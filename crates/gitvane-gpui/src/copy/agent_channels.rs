@@ -1,6 +1,8 @@
 use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
 use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
-use shared_types::agent_tooling::{AgentRole, GitVaneTool, ToolApprovalScope, ToolDecision};
+use shared_types::agent_tooling::{
+    AgentRole, GitVaneTool, ToolApprovalScope, ToolCallAnswerer, ToolDecision,
+};
 
 pub const AGENT_CHANNEL_TAB_BUS: &str = "Bus";
 pub const AGENT_CHANNEL_TAB_TOOLING: &str = "Tooling";
@@ -17,6 +19,14 @@ pub const AGENT_BUS_STEER_PLACEHOLDER: &str = "Steer this run";
 pub const AGENT_BUS_STEER_SEND: &str = "Send";
 pub const AGENT_BUS_RELEASE: &str = "Release";
 pub const AGENT_BUS_FROM_YOU: &str = "You";
+pub const AGENT_BUS_THREAD: &str = "Thread";
+pub const AGENT_BUS_THREAD_REVIEW: &str = "Review thread";
+pub const AGENT_BUS_THREAD_STEERING: &str = "Your messages to this run";
+pub const AGENT_BUS_LOAD_OLDER: &str = "Load older messages";
+
+pub fn agent_bus_from_phone(fingerprint: &str) -> String {
+    format!("Phone {fingerprint}")
+}
 
 pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
 pub const AGENT_TOOLING_GRANT: &str = "Tool grant";
@@ -133,6 +143,7 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
         GitVaneTool::CodeGrep => "Code grep",
         GitVaneTool::CodeTree => "Code tree",
         GitVaneTool::BlobRead => "Blob read",
+        GitVaneTool::CodeSearch => "Code search",
     }
 }
 
@@ -140,6 +151,22 @@ pub fn tooling_decision(decision: ToolDecision) -> &'static str {
     match decision {
         ToolDecision::Allowed => "Allowed",
         ToolDecision::Denied { .. } => "Denied",
+        ToolDecision::Answered { by: ToolCallAnswerer::App, approved: true } => {
+            "Allowed once in the app"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::Cli, approved: true } => {
+            "Allowed once in gv"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::Phone, approved: true } => {
+            "Allowed once on a phone"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::App, approved: false } => {
+            "Denied in the app"
+        }
+        ToolDecision::Answered { by: ToolCallAnswerer::Cli, approved: false } => "Denied in gv",
+        ToolDecision::Answered { by: ToolCallAnswerer::Phone, approved: false } => {
+            "Denied on a phone"
+        }
         ToolDecision::Attempted => "Attempted",
         ToolDecision::AuthorizationFailed => "Authorization failed",
     }

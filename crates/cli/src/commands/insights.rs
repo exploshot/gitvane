@@ -1,5 +1,5 @@
 use crate::commands::pr::linked_account;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_insights::OwnershipGapUnavailability::{Limited, SyntaxUnknown};
@@ -12,7 +12,6 @@ use shared_types::{
     CiInsights, CiInsightsUnavailableReason, MessageAvailability, MessageInsights,
     MessageUnavailableReason, PrInsightsUnavailableReason, RepositoryPrInsightsState,
 };
-use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,37 +40,13 @@ const ACTIVITY_ABOUT: &str =
 const SECONDS_PER_DAY: u64 = 86400;
 const DEFAULT_DAYS: i64 = 365;
 const DEFAULT_GROUPING: GroupBy = GroupBy::Week;
-const ACTIVITY_PROGRESS_POLL: Duration = Duration::from_millis(100);
 const UNAVAILABLE: &str = "Repository activity is unavailable.\n";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum GroupBy {
-    Day,
-    Week,
-    Month,
-}
-
-impl From<GroupBy> for ActivityGrouping {
-    fn from(value: GroupBy) -> Self {
-        match value {
-            GroupBy::Day => Self::Day,
-            GroupBy::Week => Self::Week,
-            GroupBy::Month => Self::Month,
-        }
-    }
-}
-
-pub async fn wait_for_activity<F, FutureRead>(mut read: F) -> Result<RepositoryActivity, Failure>
-where
-    F: FnMut() -> FutureRead,
-    FutureRead: Future<Output = Result<RepositoryActivity, Failure>>,
-{
-    loop {
-        let activity = read().await?;
-        if !matches!(activity, RepositoryActivity::Building) {
-            return Ok(activity);
-        }
-        tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
+crate::value_enum! {
+    pub enum GroupBy => ActivityGrouping {
+        Day,
+        Week,
+        Month,
     }
 }
 
@@ -85,45 +60,23 @@ pub async fn activity(
     activity_for_query(query, target).await
 }
 
+async fn read_activity(
+    query: ActivityQuery,
+    target: &Target,
+) -> Result<RepositoryActivity, Failure> {
+    let started = target
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await?;
+    expect_read!(started, CommitIndexStatus(started), ACTIVITY_COMMAND);
+    let snapshot = target.wait_history(&started.snapshot).await?.snapshot;
+    let read =
+        target.indexed_read(ReadOperation::RepositoryActivity { snapshot, query }, None).await?;
+    expect_read!(read, RepositoryActivity(activity), ACTIVITY_COMMAND);
+    Ok(activity)
+}
+
 async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Output, Failure> {
-    let indexed = match target
-        .indexed_read(
-            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
-            None,
-        )
-        .await
-    {
-        Ok(indexed) => indexed,
-        Err(error) => return activity_read_failure(error),
-    };
-    expect_read!(indexed, CommitIndexStatus(mut status), ACTIVITY_COMMAND);
-    while !status.is_complete {
-        let progress = match target
-            .read(ReadOperation::CommitIndexProgress { snapshot: status.snapshot.clone() })
-            .await
-        {
-            Ok(progress) => progress,
-            Err(error) => {
-                return activity_read_failure(error);
-            }
-        };
-        expect_read!(progress, CommitIndexProgress(next), ACTIVITY_COMMAND);
-        status = next;
-        if !status.is_complete {
-            tokio::time::sleep(ACTIVITY_PROGRESS_POLL).await;
-        }
-    }
-    let activity = match wait_for_activity(|| {
-        let snapshot = status.snapshot.clone();
-        let query = query.clone();
-        async move {
-            let read = target.read(ReadOperation::RepositoryActivity { snapshot, query }).await?;
-            expect_read!(read, RepositoryActivity(activity), ACTIVITY_COMMAND);
-            Ok(activity)
-        }
-    })
-    .await
-    {
+    let activity = match read_activity(query, target).await {
         Ok(activity) => activity,
         Err(error) => return activity_read_failure(error),
     };
@@ -184,10 +137,7 @@ pub fn settle_activity(
     output: Result<Output, Failure>,
     closed: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    match Failure::settle(output, closed) {
-        Err(error) => activity_read_failure(error),
-        other => other,
-    }
+    Failure::settle(output, closed).or_else(activity_read_failure)
 }
 
 pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
@@ -448,7 +398,6 @@ const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
 const COMMAND: &str = "insights.messages";
 const INDEX_WAIT: Duration = Duration::from_secs(3);
-const INDEX_POLL: Duration = Duration::from_millis(50);
 const UNAVAILABLE_TEXT: &str = "Commit-message guidance unavailable.\n";
 const INDEXING_TEXT: &str = "Indexing: commit-message guidance unavailable.\n";
 const NO_HISTORY_TEXT: &str = "No history: commit-message guidance unavailable.\n";
@@ -529,13 +478,10 @@ impl InsightsCommand {
 pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         InsightsCommand::Messages => render(read(target, None).await?),
-        InsightsCommand::Hotspots { since } => {
-            run_history(InsightsCommand::Hotspots { since }, target).await
+        command @ (InsightsCommand::Hotspots { .. } | InsightsCommand::Owners { .. }) => {
+            run_history(command, target).await
         }
         InsightsCommand::Coupling { path } => coupling(path, target).await,
-        InsightsCommand::Owners { since } => {
-            run_history(InsightsCommand::Owners { since }, target).await
-        }
         InsightsCommand::Activity { from_day, through_day, group_by } => {
             activity(from_day, through_day, group_by, target).await
         }
@@ -546,7 +492,7 @@ pub async fn run(command: InsightsCommand, target: &Target) -> Result<Output, Fa
             let result =
                 match target.read(ReadOperation::HistorySize { scope: refs.into_scope() }).await {
                     Ok(result) => result,
-                    Err(error) if unavailable_size_read(&error) => {
+                    Err(error) if unavailable_read(&error) => {
                         return unavailable(size_unavailable_reason(&error));
                     }
                     Err(error) => return Err(error),
@@ -562,11 +508,7 @@ pub fn unavailable_open(
     _global: &GlobalArgs,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
-    if !(if matches!(kind, InsightsKind::Size) {
-        unavailable_size_read(&error)
-    } else {
-        unavailable_read(&error)
-    }) {
+    if !unavailable_read(&error) {
         return Err(error);
     }
     if matches!(kind, InsightsKind::Size) {
@@ -580,22 +522,16 @@ pub fn settle_messages_size(
     closed: Result<(), shared_errors::Error>,
     kind: InsightsKind,
 ) -> Result<Output, Failure> {
-    match outcome {
-        Ok(output) => match closed {
-            Ok(()) => Ok(output),
-            Err(error) => unavailable_close(error, kind),
-        },
-        Err(error) => Failure::settle(Err(error), closed),
+    match (outcome, closed) {
+        (Ok(output), Ok(())) => Ok(output),
+        (Ok(_), Err(error)) => unavailable_close(error, kind),
+        (Err(error), closed) => Failure::settle(Err(error), closed),
     }
 }
 
 fn unavailable_close(error: shared_errors::Error, kind: InsightsKind) -> Result<Output, Failure> {
     let failure = Failure::Local(error);
-    if !(if matches!(kind, InsightsKind::Size | InsightsKind::Coupling) {
-        unavailable_size_read(&failure)
-    } else {
-        unavailable_read(&failure)
-    }) {
+    if !unavailable_read(&failure) {
         return Err(failure);
     }
     match kind {
@@ -633,24 +569,30 @@ fn render(report: MessageInsights) -> Result<Output, Failure> {
 }
 
 pub async fn read(target: &Target, message: Option<String>) -> Result<MessageInsights, Failure> {
+    match settled_messages(target, message).await {
+        Err(error) if unavailable_read(&error) => Ok(unavailable_message_insights(&error)),
+        settled => settled,
+    }
+}
+
+async fn settled_messages(
+    target: &Target,
+    message: Option<String>,
+) -> Result<MessageInsights, Failure> {
     let deadline = Instant::now() + INDEX_WAIT;
+    let mut changes = target.index_changes()?;
     loop {
         let result =
-            match target.read(ReadOperation::MessageInsights { message: message.clone() }).await {
-                Ok(result) => result,
-                Err(error) if unavailable_read(&error) => {
-                    return Ok(unavailable_message_insights(&error));
-                }
-                Err(error) => return Err(error),
-            };
+            target.read(ReadOperation::MessageInsights { message: message.clone() }).await?;
         expect_read!(result, MessageInsights(report), COMMAND);
+        let left = deadline.saturating_duration_since(Instant::now());
         if report.history_complete
             || report.sampled_commits >= SAMPLE_LIMIT as usize
-            || Instant::now() >= deadline
+            || left.is_zero()
         {
             return Ok(report);
         }
-        tokio::time::sleep(INDEX_POLL).await;
+        changes.changed_within(left).await?;
     }
 }
 
@@ -691,10 +633,6 @@ fn coupling_loss(error: &Failure) -> Option<CouplingUnavailableReason> {
     } else {
         None
     }
-}
-
-fn unavailable_size_read(error: &Failure) -> bool {
-    repository_gone(error) || remote_session_gone(error)
 }
 
 pub fn unavailable(reason: HistorySizeUnavailable) -> Result<Output, Failure> {
@@ -773,7 +711,7 @@ pub(crate) fn insight_failure(error: &Failure) -> Option<InsightUnavailability> 
         Failure::PushUpstream { source }
         | Failure::PartialActions { source, .. }
         | Failure::MicroVmRefused { source, .. } => insight_failure(source),
-        Failure::Clone { .. } | Failure::CloneCancelled => None,
+        Failure::Clone { .. } | Failure::CloneCheckout { .. } | Failure::CloneCancelled => None,
     }
 }
 
@@ -835,10 +773,7 @@ pub fn settle(
     outcome: Result<Output, Failure>,
     released: Result<(), Error>,
 ) -> Result<Output, Failure> {
-    match Failure::settle(outcome, released) {
-        Err(error) => unavailable_for(command, error),
-        other => other,
-    }
+    Failure::settle(outcome, released).or_else(|error| unavailable_for(command, error))
 }
 
 fn window_start(since: Option<i64>) -> Result<i64, Error> {

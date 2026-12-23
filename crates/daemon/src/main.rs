@@ -5,12 +5,6 @@ mod host_transport;
 mod owned_runtime;
 mod owner_channel;
 mod prepare_bootstrap;
-#[cfg(feature = "test-support")]
-#[path = "../tests/support/daemon_guest_probe.rs"]
-mod test_guest_probe;
-#[cfg(feature = "test-support")]
-#[path = "../tests/support/daemon_worker_backend.rs"]
-mod test_worker_backend;
 mod worker_backend;
 mod worker_catalog;
 
@@ -32,12 +26,15 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixListener;
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::task::JoinSet;
 use workspace_runtime::agent_bus::{BusReconcileReport, BusService};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::agent_tooling::{
     AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
 };
+use workspace_runtime::code_index::CodeIndexService;
+use workspace_runtime::daemon_runtime::{FINISH_SIGNAL, HostLifetime, SERVE_LOCAL_ARGUMENT};
 use workspace_runtime::graph_cache::GraphCacheService;
 use workspace_runtime::history_index::{HistoryIndexService, IndexProgress};
 use workspace_runtime::jobs::GitScheduler;
@@ -52,6 +49,7 @@ const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
 const MAX_CONNECTIONS: usize = 32;
+const IDLE_CHECK_FAILED: &str = "local run host could not check for running work";
 const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
 const APP_DATA_MODE_BITS: u32 = 0o7777;
@@ -63,15 +61,25 @@ const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
 const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
-#[cfg(feature = "test-support")]
-const TEST_LOCAL_TASK_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
-#[cfg(feature = "test-support")]
-const TEST_LOCAL_TASK_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
-#[cfg(feature = "test-support")]
-const TEST_LOCAL_TASK_GUEST_MARKER_FILE: &str = "test-local-task-guest-profile";
-
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ServeMode {
+    Configured,
+    Local,
+    Owned,
+}
+
+impl ServeMode {
+    fn owned(self) -> bool {
+        self == Self::Owned
+    }
+
+    fn removes_runtime(self) -> bool {
+        self != Self::Configured
+    }
+}
 
 fn worker_backend(config_directory: &Path, owned: bool) -> Arc<dyn agents::ContainedWorkerBackend> {
     Arc::new(worker_backend::LazyWorkerBackend::new(config_directory.to_owned(), owned))
@@ -213,12 +221,17 @@ fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapEr
 fn run() -> owned_runtime::Result<()> {
     let mut arguments = std::env::args_os().skip(1);
     let argument = arguments.next().ok_or(shared_errors::DaemonBootstrapError::InvalidMessage)?;
-    if argument == OWNED_ARGUMENT {
+    if argument == OWNED_ARGUMENT || argument == SERVE_LOCAL_ARGUMENT {
         let path = arguments.next().ok_or(shared_errors::DaemonBootstrapError::InvalidMessage)?;
         if arguments.next().is_some() {
             return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
         }
-        return serve(PathBuf::from(path), true);
+        if argument == OWNED_ARGUMENT {
+            return serve(PathBuf::from(path), ServeMode::Owned);
+        }
+        rustix::process::setsid()
+            .map_err(|error| owned_runtime::io("detach_terminal", error.into()))?;
+        return serve(PathBuf::from(path), ServeMode::Local);
     }
     if arguments.next().is_some() {
         return Err(shared_errors::DaemonBootstrapError::InvalidMessage);
@@ -229,10 +242,15 @@ fn run() -> owned_runtime::Result<()> {
     if argument == VERSION_ARGUMENT {
         return write_version().map_err(owned_runtime::lifecycle);
     }
-    serve(PathBuf::from(argument), false)
+    serve(PathBuf::from(argument), ServeMode::Configured)
 }
 fn write_version() -> Result<()> {
-    writeln!(std::io::stdout().lock(), "{}", env!("CARGO_PKG_VERSION")).map_err(|_| invalid())
+    writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        gitvane_core::build_identity::version_label(option_env!("GITVANE_BUILD_COMMIT"))
+    )
+    .map_err(|_| invalid())
 }
 fn write_probe() -> Result<()> {
     let identity = DaemonProbeIdentity {
@@ -253,12 +271,15 @@ fn write_probe() -> Result<()> {
     }
     std::io::stdout().lock().write_all(&encoded).map_err(|_| invalid())
 }
-fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
+fn serve(path: PathBuf, mode: ServeMode) -> owned_runtime::Result<()> {
+    let owned = mode.owned();
     let input =
         if owned { Some(owner_channel::OwnerChannel::retain(std::io::stdin())?) } else { None };
-    let mut runtime = owned_runtime::Runtime::claim(&path, owned)?;
+    let mut runtime = owned_runtime::Runtime::claim(&path, mode.removes_runtime())?;
     let startup = (|| -> owned_runtime::Result<_> {
-        runtime.claim_data()?;
+        if owned {
+            runtime.claim_data()?;
+        }
         runtime.inherit_data_lock_into_runtime_children()?;
         let credentials = Arc::new(host_transport::prepare()?);
         let workers = worker_catalog::host()?
@@ -278,7 +299,7 @@ fn serve(path: PathBuf, owned: bool) -> owned_runtime::Result<()> {
         Err(error) => return runtime.finish(Err(error)),
     };
     let outcome =
-        executor.block_on(serve_claimed(&mut runtime, &mut stop, owned, workers, credentials));
+        executor.block_on(serve_claimed(&mut runtime, &mut stop, mode, workers, credentials));
     drop(stop);
     finish_serving(runtime, executor, outcome)
 }
@@ -293,10 +314,11 @@ fn finish_serving(
 async fn serve_claimed(
     runtime: &mut owned_runtime::Runtime,
     stop: &mut owner_channel::Stop,
-    owned: bool,
+    mode: ServeMode,
     workers: WorkerHost,
     credentials: Arc<dyn git_engine::CredentialSource>,
 ) -> owned_runtime::Result<()> {
+    let owned = mode.owned();
     if stop.checkpoint().await? {
         return Ok(());
     }
@@ -322,7 +344,7 @@ async fn serve_claimed(
             repositories.push((label, Arc::new(scope.admit(&repository.path)?)));
         }
         let scheduler = GitScheduler::new(Default::default())?;
-        let cache_database = if owned {
+        let cache_database = if mode.removes_runtime() {
             Arc::new(store::open_in_memory()?)
         } else {
             let instance = store::CacheInstance::daemon()?;
@@ -330,7 +352,7 @@ async fn serve_claimed(
             Arc::new(database)
         };
         let graph_cache = GraphCacheService::new(Arc::clone(&cache_database))?;
-        let graph_cache = Arc::new(if owned {
+        let graph_cache = Arc::new(if mode.removes_runtime() {
             graph_cache
         } else {
             graph_cache.with_cache_engine(Arc::new(store::open_cache_engine(&config.path)?))
@@ -343,6 +365,7 @@ async fn serve_claimed(
             Arc::new(discard_index_progress),
         ));
         let services = ReadServices {
+            remote_credentials: Some(Arc::clone(&credentials)),
             graph_cache: Some(Arc::clone(&graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
                 git_engine::GraphPageLimits::default(),
@@ -355,6 +378,10 @@ async fn serve_claimed(
                     store::open_peer_sql_store(&data_dir).map(Arc::new)
                 }
             })),
+            code_index: Some(Arc::new(CodeIndexService::new(daemon_data_directory(
+                &config.path,
+                owned,
+            )))),
         };
         let leases = Arc::new(
             agents::LeaseService::new(MAX_AGENT_WORKERS, Arc::new(agents::SystemLeaseClock))
@@ -411,7 +438,7 @@ async fn serve_claimed(
     runtime.work_started();
     let mut connections = JoinSet::new();
     let build_window_task = tokio::spawn(build_window_tick::run(binding.clone()));
-    let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    let outcome = serve_listener(runtime, &binding, &mut connections, stop, mode).await;
     build_window_task.abort();
     run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
@@ -498,6 +525,7 @@ async fn initialize_agent_runs(
         scheduler.clone(),
         Arc::clone(&store),
         Some(bus.clone()),
+        Arc::new(CodeIndexService::new(app_data_dir.clone())),
     ));
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
         Arc::clone(&store),
@@ -506,41 +534,9 @@ async fn initialize_agent_runs(
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host: host,
-            bus: Some(bus),
-            isolation_probe: {
-                #[cfg(feature = "test-support")]
-                {
-                    test_guest_probe::from_environment()?
-                }
-                #[cfg(not(feature = "test-support"))]
-                {
-                    None
-                }
-            },
-        },
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: host, bus: Some(bus) },
     )?;
     let services = Arc::new(services.as_ref().clone().with_granted_scope());
-    #[cfg(feature = "test-support")]
-    if std::env::var_os(TEST_LOCAL_TASK_PROFILE_MARKER_ENV).is_some() {
-        let resolution = match services
-            .isolation_status_for(shared_types::agent_runtime::RunKind::LocalTask, None)?
-        {
-            (None, Some(refusal)) => refusal.to_string(),
-            _ => services.resolved_guest_run_launch(shared_types::AgentCli::Codex)?.profile.program,
-        };
-        std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_PROFILE_MARKER_FILE), resolution)
-            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-        let guest_profile = match services.resolved_guest_run_launch(shared_types::AgentCli::Codex)
-        {
-            Ok(launch) => launch.profile.program,
-            Err(Error::MicroVmRefused { reason, .. }) => reason.to_string(),
-            Err(error) => return Err(error),
-        };
-        std::fs::write(app_data_dir.join(TEST_LOCAL_TASK_GUEST_MARKER_FILE), guest_profile)
-            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-    }
     services.reconcile().await?;
     report_micro_vm_refusal(&services);
     Ok((services, store))
@@ -569,6 +565,7 @@ async fn serve_listener(
     binding: &DaemonReadBinding,
     connections: &mut JoinSet<Result<()>>,
     stop: &mut owner_channel::Stop,
+    mode: ServeMode,
 ) -> owned_runtime::Result<()> {
     if stop.checkpoint().await? {
         return Ok(());
@@ -585,6 +582,8 @@ async fn serve_listener(
         .map_err(owned_runtime::lifecycle)?,
     );
     config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
+    let finish = signal(SignalKind::from_raw(FINISH_SIGNAL))
+        .map_err(|error| owned_runtime::io("signal", error))?;
     let socket = runtime.config.path.join(config::SOCKET_NAME);
     let listener =
         UnixListener::bind(&socket).map_err(|error| owned_runtime::io("bind_socket", error))?;
@@ -612,15 +611,24 @@ async fn serve_listener(
     runtime.published()?;
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;
+    let clients = Arc::new(());
+    let unused = until_unused(binding, mode, finish, &clients);
+    tokio::pin!(unused);
     let outcome = loop {
         tokio::select! {
             result = stop.ended() => break result,
+            () = &mut unused => break Ok(()),
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _)) => {
                         if connections.len() < MAX_CONNECTIONS {
                             let server = Arc::clone(&server);
-                            connections.spawn(async move { server.serve_private_stream(stream).await });
+                            let client = Arc::clone(&clients);
+                            connections.spawn(async move {
+                                let served = server.serve_private_stream(stream).await;
+                                drop(client);
+                                served
+                            });
                         }
                     },
                     Err(error) => break Err(owned_runtime::io("accept", error)),
@@ -638,6 +646,38 @@ async fn serve_listener(
     };
     drop(listener);
     outcome
+}
+async fn until_unused(
+    binding: &DaemonReadBinding,
+    mode: ServeMode,
+    mut finish: Signal,
+    clients: &Arc<()>,
+) {
+    if mode != ServeMode::Local {
+        return std::future::pending().await;
+    }
+    let mut lifetime = HostLifetime::default();
+    loop {
+        tokio::select! {
+            Some(()) = finish.recv() => lifetime.finish(),
+            () = tokio::time::sleep(lifetime.check_interval()) => {
+                let busy = working(binding).await;
+                let connected = Arc::strong_count(clients) > 1;
+                if lifetime.ends(connected, busy) {
+                    return;
+                }
+            },
+        }
+    }
+}
+async fn working(binding: &DaemonReadBinding) -> bool {
+    match binding.has_running_work().await {
+        Ok(working) => working,
+        Err(error) => {
+            eprintln!("{IDLE_CHECK_FAILED}: {error}");
+            true
+        }
+    }
 }
 fn incarnation() -> Result<RemoteIncarnationId> {
     let mut bytes = [0; ID_BYTES];

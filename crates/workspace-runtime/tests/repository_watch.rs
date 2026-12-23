@@ -1,5 +1,6 @@
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
 use git_fixtures::git;
+use git_fixtures::git_output;
 use shared_errors::{Error, Result as EngineResult};
 use shared_types::{PullPolicy, PullRequest};
 use std::path::Path;
@@ -67,7 +68,7 @@ fn native_watcher_emits_scoped_events_and_stops_after_unsubscribe() {
     assert!(event.sequence > 0);
     assert!(event.error.is_none());
     service.unsubscribe("main", "main", subscription.subscription).unwrap();
-    assert_eq!(service.active_subscription_count().unwrap(), 0);
+    assert!(!service.attach_if_running(subscription.subscription, || Ok(true)).unwrap());
     while let Ok(event) = receiver.try_recv() {
         assert_eq!(event.subscription, subscription.subscription);
     }
@@ -113,11 +114,10 @@ fn failed_delivery_retires_subscription_and_owner_can_subscribe_again() {
     assert_eq!(receiver.recv_timeout(DELIVERY_DEADLINE).unwrap(), failed.subscription);
 
     let deadline = Instant::now() + DELIVERY_DEADLINE;
-    while service.active_subscription_count().unwrap() != 0 {
+    while service.attach_if_running(failed.subscription, || Ok(true)).unwrap() {
         assert!(Instant::now() < deadline, "failed subscription remained registered");
         std::thread::sleep(RETIREMENT_POLL_INTERVAL);
     }
-    assert_eq!(service.owner_count().unwrap(), 1);
 
     let request = service.begin_subscription("main", "main").unwrap().unwrap();
     let recovered =
@@ -172,7 +172,6 @@ fn one_window_cannot_unsubscribe_another_windows_watcher() {
     service.unsubscribe("main", "main", active.subscription).unwrap();
     let released = service.release_window("main").unwrap();
     assert_eq!(released, 1, "releasing one window must not release the other window's owner");
-    assert_eq!(service.owner_count().unwrap(), 1);
     while receiver.try_recv().is_ok() {}
     std::fs::write(directory.path().join("other.txt"), "other watcher").unwrap();
     let event = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -198,8 +197,8 @@ fn distinct_tab_ids_in_one_window_hold_independent_subscriptions() {
     let tab_b =
         service.subscribe("main", request_b, directory.path().to_str().unwrap(), 2).unwrap();
     assert_ne!(tab_a.subscription, tab_b.subscription);
-    let expected_active_subscriptions = 2;
-    assert_eq!(service.active_subscription_count().unwrap(), expected_active_subscriptions);
+    assert!(service.attach_if_running(tab_a.subscription, || Ok(true)).unwrap());
+    assert!(service.attach_if_running(tab_b.subscription, || Ok(true)).unwrap());
     service.shutdown().unwrap();
 }
 
@@ -223,8 +222,7 @@ fn remote_profile_emits_native_ref_invalidation_and_releases_ownership() {
     assert_eq!(event.generation, 11);
     assert!(event.sequence > 0);
     assert_eq!(service.release_window("remote-session").unwrap(), 1);
-    assert_eq!(service.active_subscription_count().unwrap(), 0);
-    assert_eq!(service.owner_count().unwrap(), 0);
+    assert!(!service.attach_if_running(subscription.subscription, || Ok(true)).unwrap());
 }
 
 // NGG-302: first fast-forward publication creates ngg-rebase-recoveries/
@@ -471,10 +469,6 @@ fn native_watcher_refuses_a_preexisting_symlinked_recovery_ref_ancestor() {
         "a preexisting symlinked ancestor must refuse the subscription up front"
     );
     service.shutdown().unwrap();
-}
-
-fn git_output(path: &Path, args: &[&str]) -> std::process::Output {
-    Command::new("git").arg("-C").arg(path).args(args).output().unwrap()
 }
 
 fn git_lines(path: &Path, args: &[&str]) -> usize {

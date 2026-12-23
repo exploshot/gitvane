@@ -82,9 +82,8 @@ impl DashboardView {
             SourceState::Ready(choices) => self.programme_rows(&choices, cx),
         };
         let run_body = match &self.agent_runs {
-            SourceState::Idle | SourceState::Loading => {
-                vec![Self::activity_note(copy::ACTIVITY_RUNS_UNLOADED)]
-            }
+            SourceState::Idle => vec![Self::activity_note(copy::ACTIVITY_RUNS_UNLOADED)],
+            SourceState::Loading => vec![Self::activity_note(copy::ACTIVITY_RUNS_LOADING)],
             SourceState::Failed => vec![Self::activity_note(copy::ACTIVITY_RUNS_FAILED)],
             SourceState::Ready(runs) if runs.is_empty() => {
                 vec![Self::activity_note(copy::ACTIVITY_RUNS_EMPTY)]

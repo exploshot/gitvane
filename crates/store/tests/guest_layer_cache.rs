@@ -6,13 +6,37 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
+use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::guest_layer_cache::{
     BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
 };
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
 const STAGED_NAME: &str = "layer.squashfs";
+const ACCOUNT_DISK_BYTES: u64 = 4096;
 const CONCURRENT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[test]
+fn an_account_disk_belongs_to_one_account_and_one_session() {
+    let root = tempfile::tempdir().expect("root");
+    let [first, second] = ["first", "second"].map(|account| root.path().join(account));
+    fs::create_dir(&first).expect("first profile");
+    fs::create_dir(&second).expect("second profile");
+    let disk = AntigravityAccountDisk::lease(&first, ACCOUNT_DISK_BYTES).expect("first disk");
+    disk.record_sign_in().expect("signed in");
+    assert!(matches!(
+        AntigravityAccountDisk::lease(&first, ACCOUNT_DISK_BYTES),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::AccountDiskInUse, .. })
+    ));
+    let other = AntigravityAccountDisk::lease(&second, ACCOUNT_DISK_BYTES).expect("second disk");
+    assert_ne!(disk.path(), other.path());
+    assert!(antigravity_signed_in(&first).expect("first state"));
+    assert!(!antigravity_signed_in(&second).expect("second state"));
+    let removed = disk.path().to_path_buf();
+    disk.delete().expect("sign out");
+    assert!(!removed.exists() && other.path().exists());
+    assert!(!antigravity_signed_in(&first).expect("signed out"));
+}
 
 #[test]
 fn user_layer_removal_respects_run_lease_and_guest_remove_all_preserves_user_layers() {
@@ -40,11 +64,14 @@ fn user_layer_removal_respects_run_lease_and_guest_remove_all_preserves_user_lay
     ));
     assert_eq!(cache.remove_all().expect("remove guest layers"), 0);
     assert_eq!(cache.installed_user().expect("installed user").len(), 1);
-    assert_eq!(cache.active_user_name().expect("active user").as_deref(), Some("tools"));
+    assert_eq!(
+        cache.active_user_layer().expect("active user").map(|layer| layer.name).as_deref(),
+        Some("user:tools")
+    );
     drop(lease);
     cache.remove_user("tools").expect("remove after run");
     assert!(cache.installed_user().expect("remaining user").is_empty());
-    assert!(cache.active_user_name().expect("selection").is_none());
+    assert!(cache.active_user_layer().expect("selection").is_none());
     assert!(!cache.object_exists(&digest).expect("removed object"));
 }
 
@@ -133,17 +160,14 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
     fs::write(&source, LAYER_BYTES).expect("source");
     let (attempted_tx, attempted_rx) = mpsc::channel();
     let (removed_tx, removed_rx) = mpsc::channel();
-    let worker_cache = GuestLayerCache::with_operation_lock_probe(
-        root.path(),
-        std::sync::Arc::new(move || attempted_tx.send(()).expect("lock attempt")),
-    )
-    .expect("worker cache");
+    let worker_cache = GuestLayerCache::new(root.path()).expect("worker cache");
     let operation = cache.fetch_operation().expect("fetch operation");
-    let _worker = std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
+        attempted_tx.send(()).expect("worker started");
         removed_tx.send(worker_cache.remove("codex")).expect("removed");
     });
     attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("operation lock attempt");
-    let removed_while_fetching = removed_rx.try_recv();
+    let removed_while_fetching = removed_rx.recv_timeout(Duration::from_millis(100));
     let object = cache
         .install(
             InstalledGuestLayer {
@@ -156,7 +180,7 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
         )
         .expect("fetch install");
     drop(operation);
-    assert!(matches!(removed_while_fetching, Err(mpsc::TryRecvError::Empty)));
+    assert!(matches!(removed_while_fetching, Err(mpsc::RecvTimeoutError::Timeout)));
     assert_eq!(
         removed_rx
             .recv_timeout(CONCURRENT_OPERATION_TIMEOUT)
@@ -164,6 +188,7 @@ fn remove_one_waits_for_active_fetch_and_unindexes_the_fetched_object() {
             .expect("remove"),
         1
     );
+    worker.join().expect("removal worker");
     assert_eq!(cache.prune().expect("prune"), 1);
     assert!(!object.exists());
     assert!(cache.installed().expect("remaining").is_empty());

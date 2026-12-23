@@ -1,4 +1,5 @@
 use crate::common::commit_path;
+use crate::common::configure_committer;
 use crate::common::{self, gv_in, json_in};
 use serde_json::{Value, json};
 use shared_types::{RebaseAction, RebasePlan};
@@ -25,13 +26,6 @@ fn json_from_directory(directory: &Path, arguments: &[&str]) -> (i32, Value) {
 
 fn commit(fixture: &common::Fixture, content: &str, message: &str) -> git2::Oid {
     commit_path(&fixture.repo, TRACKED, content, message)
-}
-
-fn configure_committer(fixture: &common::Fixture) {
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    config.set_bool("commit.gpgsign", false).unwrap();
 }
 
 #[test]
@@ -119,6 +113,30 @@ fn hunk_discard_uses_digest_and_refuses_stale_selection() {
 }
 
 #[test]
+fn hunk_revert_undoes_one_committed_hunk_and_refuses_unknown_ids() {
+    let (fixture, changed_count) = common::two_hunk_repository();
+    let committed = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
+    commit(&fixture, &committed, "two hunks");
+    let range = "HEAD~1..HEAD";
+    let (exit, listing) = json_in(&fixture.path, ["diff", "--range", range, "--hunks"]);
+    assert_eq!(exit, 0, "{listing}");
+    let hunks = listing["result"]["data"].as_array().unwrap();
+    assert_eq!(hunks.len(), changed_count);
+    let id = hunks[0]["id"].as_str().unwrap();
+    let (unconfirmed, _) = json_in(&fixture.path, ["git", "hunk", "revert", id, "--range", range]);
+    assert_eq!(unconfirmed, 2);
+    let (other_range, refused) =
+        json_in(&fixture.path, ["git", "hunk", "revert", id, "--range", "HEAD..HEAD", "--yes"]);
+    assert_ne!(other_range, 0, "{refused}");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), committed);
+    let (reverted, reply) =
+        json_in(&fixture.path, ["git", "hunk", "revert", id, "--range", range, "--yes"]);
+    assert_eq!(reverted, 0, "{reply}");
+    let expected = committed.replace("changed 2\n", "line 2\n");
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), expected);
+}
+
+#[test]
 fn diff_history_preview_and_merge_base_return_ipc_shapes() {
     let fixture = common::repository();
     let second = commit(&fixture, CHANGED, "change");
@@ -185,7 +203,7 @@ fn diff_file_refuses_outside_path_and_reports_unavailable_change() {
 #[test]
 fn history_edit_apply_requires_confirmation_and_returns_rebase_execution() {
     let fixture = common::repository();
-    configure_committer(&fixture);
+    configure_committer(&fixture.repo);
     let commit_oid = commit(&fixture, CHANGED, "old message");
     let edit = json!({
         "kind": "reword",
@@ -205,7 +223,7 @@ fn history_edit_apply_requires_confirmation_and_returns_rebase_execution() {
 #[test]
 fn stale_rebase_plan_is_refused_without_changing_head() {
     let fixture = common::repository();
-    configure_committer(&fixture);
+    configure_committer(&fixture.repo);
     let second = commit(&fixture, CHANGED, "second");
     let plan = git_engine::build_rebase_plan(
         fixture.path.to_str().unwrap(),
@@ -228,7 +246,7 @@ fn stale_rebase_plan_is_refused_without_changing_head() {
 #[test]
 fn rebase_conflict_resolves_merged_hunk_and_continues_plan() {
     let fixture = common::repository();
-    configure_committer(&fixture);
+    configure_committer(&fixture.repo);
     commit(&fixture, "first\n", "first");
     let head = commit(&fixture, "second\n", "second");
     let mut plan: RebasePlan = git_engine::build_rebase_plan(

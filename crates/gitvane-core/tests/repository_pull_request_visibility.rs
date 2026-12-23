@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +27,6 @@ use store::{
     StoredProviderKind,
 };
 
-const NULL_DEVICE: &str = "/dev/null";
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
 const API_ORIGIN: &str = "https://api.github.com";
 const WEB_ORIGIN: &str = "https://github.com";
@@ -134,15 +132,7 @@ impl OAuthCredentialStore for NoOAuthCredentials {
 }
 
 fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
+    let output = test_support::isolated_git_command(directory).args(args).output().expect("git");
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
@@ -186,7 +176,7 @@ async fn sign_in(fixture: &Fixture) -> RecordId {
                 deployment: ProviderDeployment::Cloud,
                 api_origin: API_ORIGIN.to_owned(),
                 web_origin: WEB_ORIGIN.to_owned(),
-                token: TOKEN.to_owned(),
+                token: TOKEN.to_owned().into(),
                 token_kind: ProviderTokenKind::PersonalAccess,
                 proxy: None,
                 trusted_root_pem: None,

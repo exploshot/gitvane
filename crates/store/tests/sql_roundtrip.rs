@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use store::{OutboxState, StoredProviderKind};
 
 use crate::sql_support::{
@@ -18,7 +20,7 @@ async fn a_repository_round_trips_by_identifier_and_by_git_dir() {
     let store = open_store(directory.path());
     let record = repository();
 
-    store.upsert_repository(record.clone()).await.expect("repository written");
+    store.seed_repository(record.clone()).await.expect("repository written");
 
     let listed = store.list_repositories().await.expect("repository listing");
     assert_eq!(listed.len(), SINGLE_ROW);
@@ -39,7 +41,7 @@ async fn a_repository_round_trips_by_identifier_and_by_git_dir() {
 async fn a_worktree_round_trips_under_its_repository() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.upsert_repository(repository()).await.expect("repository written");
+    store.seed_repository(repository()).await.expect("repository written");
     let record = worktree();
 
     store.upsert_worktree(record.clone()).await.expect("worktree written");
@@ -95,8 +97,10 @@ async fn a_review_draft_round_trips_with_its_comments() {
     let comments =
         [draft_comment(DRAFT_COMMENT_ID_SEED, &head), draft_comment(SECOND_COMMENT_SEED, &head)];
 
-    let written =
-        store.save_review_draft(draft.clone(), comments.to_vec()).await.expect("draft written");
+    let written = store
+        .save_review_draft(draft.clone(), comments.to_vec(), None)
+        .await
+        .expect("draft written");
     assert_eq!(written, TWO_ROWS);
 
     assert_eq!(

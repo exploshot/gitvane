@@ -1,5 +1,6 @@
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::ref_transaction::transaction;
+use std::collections::HashSet;
 use std::path::Path;
 
 use git2::{
@@ -13,10 +14,11 @@ use shared_types::{
 };
 
 use crate::{
+    merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
-    status::worktree_has_tracked_changes,
-    validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
+    sequence_state::repository_operation_in_progress,
+    validation::{local_branch_name_is_valid, validated_oid},
     worktrees::list_worktrees,
 };
 
@@ -25,12 +27,15 @@ pub(crate) const CHECKOUT_REFUSED: &str = "checkout_refused";
 const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INSPECT_CONTEXT_TARGET: &str = "inspect_context_target";
+const UNMERGED_BRANCHES: &str = "unmerged_branches";
+const MIN_UNMERGED_WALK_BRANCHES: usize = 64;
+const MAX_UNMERGED_WALKS: usize = 8;
+const UNMERGED_CHECKPOINT_INTERVAL: usize = 4096;
 const STALE_BRANCH: &str = "branch tip changed since the menu opened";
 const INVALID_BRANCH: &str = "invalid local branch name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
 const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
-const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 pub(crate) const BRANCH_EXISTS: &str = "branch already exists";
 const UNMERGED_BRANCH: &str = "is not merged into HEAD, its upstream or any remote branch";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
@@ -39,7 +44,6 @@ const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 const HEAD_REVISION: &str = "HEAD";
 const HEAD_REVISION_ALIAS: &str = "@";
-const WHOLE_WORKTREE: &str = ".";
 const DIRTY_WORKTREE: &str = "checkout requires a clean worktree";
 
 pub(crate) fn reason_text(reason: WorktreeUnavailableReason) -> &'static str {
@@ -60,13 +64,7 @@ pub fn checkout_commit(
     if repo.workdir().is_none() {
         return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
     }
-    if worktree_has_tracked_changes(repo_path)?
-        && crate::checkout_filters::tracked_changes(
-            &repo,
-            &[Path::new(WHOLE_WORKTREE).to_path_buf()],
-            environment,
-        )?
-    {
+    if linked_worktree_has_changes(&repo, environment, false, SubmoduleStatus::Include)? {
         return Err(Error::Git { operation: CHECKOUT_REFUSED, detail: DIRTY_WORKTREE.into() });
     }
     let oid = validated_oid(commit_oid)?;
@@ -300,16 +298,7 @@ fn delete_branch_internal(
     #[cfg(unix)] removal: Option<WorktreeRemovalContext<'_>>,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<(), Error> {
-    let branch = repo.find_branch(&request.branch_name, BranchType::Local).map_err(|err| {
-        if err.code() == ErrorCode::NotFound {
-            Error::GitRefNotFound {
-                operation: DELETE,
-                git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name),
-            }
-        } else {
-            git_err(DELETE, err)
-        }
-    })?;
+    let branch = local_branch(repo, &request.branch_name, DELETE)?;
     if let Some(expected_tip_oid) = &request.expected_tip_oid {
         let expected_tip = validated_oid(expected_tip_oid)?;
         if branch.get().target() != Some(expected_tip) {
@@ -318,12 +307,6 @@ fn delete_branch_internal(
                 detail: STALE_BRANCH.into(),
             });
         }
-    }
-    if branch.is_head() {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: CURRENT_BRANCH.into(),
-        });
     }
     if !request.force {
         let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
@@ -394,15 +377,17 @@ fn delete_branch_internal(
             });
         }
     }
-    if let Some(worktree) = worktrees
-        .into_iter()
-        .find(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
-    {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: format!("{OCCUPIED_BRANCH}: {}", worktree.path),
-        });
-    }
+    crate::ref_transaction::refuse_branch_deletion(repo, &request.branch_name, |_| false).map_err(
+        |error| match error {
+            Error::WorktreeBranchCheckedOut { branch_name, worktree_path } => {
+                let detail = format!(
+                    "cannot delete branch '{branch_name}' used by worktree at '{worktree_path}'"
+                );
+                Error::BranchMutationRefused { branch_name, detail }
+            }
+            error => error,
+        },
+    )?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name);
     let mut transaction = transaction(repo, environment, DELETE)?;
     transaction.lock_ref(&branch_ref)?;
@@ -456,16 +441,7 @@ pub fn inspect_context_target(
     let commit = repo.find_commit(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
     let (branch_merged, branch_merge_target, branch_checked_out) = if let Some(name) = branch_name {
         validate_branch_name(name)?;
-        let branch = repo.find_branch(name, BranchType::Local).map_err(|err| {
-            if err.code() == ErrorCode::NotFound {
-                Error::GitRefNotFound {
-                    operation: INSPECT_CONTEXT_TARGET,
-                    git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{name}"),
-                }
-            } else {
-                git_err(INSPECT_CONTEXT_TARGET, err)
-            }
-        })?;
+        let branch = local_branch(&repo, name, INSPECT_CONTEXT_TARGET)?;
         if branch.get().target() != Some(oid) {
             return Err(Error::BranchMutationRefused {
                 branch_name: name.to_owned(),
@@ -541,29 +517,43 @@ pub fn inspect_context_target(
     })
 }
 
-pub(crate) fn branch_merge_status(
-    repo: &Repository,
+fn local_branch<'repo>(
+    repo: &'repo Repository,
+    name: &str,
+    operation: &'static str,
+) -> Result<Branch<'repo>, Error> {
+    repo.find_branch(name, BranchType::Local).map_err(|err| {
+        if err.code() == ErrorCode::NotFound {
+            Error::GitRefNotFound { operation, git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{name}") }
+        } else {
+            git_err(operation, err)
+        }
+    })
+}
+
+fn upstream_target(
     branch: &Branch<'_>,
     operation: &'static str,
-) -> Result<(bool, String), Error> {
+) -> Result<Option<(Oid, String)>, Error> {
     let upstream = match branch.upstream() {
-        Ok(upstream) => Some(upstream),
-        Err(err) if err.code() == ErrorCode::NotFound => None,
+        Ok(upstream) => upstream,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
         Err(err) => return Err(git_err(operation, err)),
     };
-    let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
-    let mut candidates: Vec<(Oid, String)> = Vec::new();
-    let mut fallback_name = HEAD_REVISION.to_owned();
-    if let Some(upstream) = &upstream {
-        let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
-        let target = upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
-        fallback_name.clone_from(&name);
-        candidates.push((target.id(), name));
-    }
+    let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
+    let target = upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+    Ok(Some((target.id(), name)))
+}
+
+fn shared_merge_targets(
+    repo: &Repository,
+    operation: &'static str,
+) -> Result<Vec<(Oid, String)>, Error> {
+    let mut targets = Vec::new();
     match repo.head() {
         Ok(head) => {
             let target = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
-            candidates.push((target.id(), HEAD_REVISION.to_owned()));
+            targets.push((target.id(), HEAD_REVISION.to_owned()));
         }
         Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
         Err(err) => return Err(git_err(operation, err)),
@@ -575,8 +565,82 @@ pub(crate) fn branch_merge_status(
         }
         let target = remote.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
         let name = remote.get().name().map_err(|err| git_err(operation, err))?.to_owned();
-        candidates.push((target.id(), name));
+        targets.push((target.id(), name));
     }
+    Ok(targets)
+}
+
+pub fn unmerged_branches(
+    repo_path: &str,
+    names: &[String],
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let failed = |err| git_err(UNMERGED_BRANCHES, err);
+    let repo = open_repository(repo_path)?;
+    let targets = shared_merge_targets(&repo, UNMERGED_BRANCHES)?;
+    let mut tips = Vec::with_capacity(names.len());
+    for name in names {
+        validate_branch_name(name)?;
+        let branch = local_branch(&repo, name, UNMERGED_BRANCHES)?;
+        let tip = branch.get().peel_to_commit().map_err(failed)?.id();
+        tips.push((name, branch, tip));
+    }
+    let mut walk = repo.revwalk().map_err(failed)?;
+    let mut unreached = HashSet::new();
+    let walked = tips.len().div_ceil(MAX_UNMERGED_WALKS).max(MIN_UNMERGED_WALK_BRANCHES);
+    for group in tips.chunks(walked) {
+        checkpoint()?;
+        walk.reset().map_err(failed)?;
+        for (target, _) in &targets {
+            walk.hide(*target).map_err(failed)?;
+        }
+        let mut wanted = HashSet::new();
+        for (_, _, tip) in group {
+            walk.push(*tip).map_err(failed)?;
+            wanted.insert(*tip);
+        }
+        for (visited, id) in walk.by_ref().enumerate() {
+            if visited.is_multiple_of(UNMERGED_CHECKPOINT_INTERVAL) {
+                checkpoint()?;
+            }
+            let id = id.map_err(failed)?;
+            if wanted.remove(&id) {
+                unreached.insert(id);
+                if wanted.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    let mut unmerged = Vec::new();
+    for (name, branch, tip) in tips {
+        if !unreached.contains(&tip) {
+            continue;
+        }
+        let in_upstream = match upstream_target(&branch, UNMERGED_BRANCHES)? {
+            Some((target, _)) => {
+                target == tip || repo.graph_descendant_of(target, tip).map_err(failed)?
+            }
+            None => false,
+        };
+        if !in_upstream {
+            unmerged.push(name.clone());
+        }
+    }
+    Ok(unmerged)
+}
+
+pub(crate) fn branch_merge_status(
+    repo: &Repository,
+    branch: &Branch<'_>,
+    operation: &'static str,
+) -> Result<(bool, String), Error> {
+    let upstream = upstream_target(branch, operation)?;
+    let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+    let fallback_name =
+        upstream.as_ref().map_or_else(|| HEAD_REVISION.to_owned(), |(_, name)| name.clone());
+    let mut candidates: Vec<(Oid, String)> = upstream.into_iter().collect();
+    candidates.extend(shared_merge_targets(repo, operation)?);
     if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip.id()) {
         return Ok((true, name.clone()));
     }
@@ -603,7 +667,7 @@ fn validate_branch_name(name: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
-    if repository_operation_in_progress(repo) {
+    if repository_operation_in_progress(repo)? {
         return Err(Error::Validation { reason: INVALID_STATE.into() });
     }
     Ok(())

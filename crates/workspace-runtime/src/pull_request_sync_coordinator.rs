@@ -46,7 +46,8 @@ pub enum ProviderState {
 pub enum SaasState {
     Ok,
     Down,
-    Disabled,
+    SignedOut,
+    Refused,
 }
 
 #[derive(Debug, Clone)]

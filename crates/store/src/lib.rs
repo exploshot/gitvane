@@ -1,6 +1,7 @@
 pub mod advisory;
 #[cfg(unix)]
 mod agent_environment_cache;
+pub mod antigravity;
 pub mod guest_layer_cache;
 #[cfg(unix)]
 mod owned_remote_data;
@@ -48,11 +49,11 @@ mod cache_compaction;
 mod cache_engine;
 mod cache_retention;
 mod cache_roles;
-mod code_index_cache;
-pub use code_index_cache::{
-    CODE_INDEX_AGGREGATE_BUDGET_BYTES, CODE_INDEX_NAMESPACE_BUDGET_BYTES,
-    CODE_INDEX_SHARD_MAX_BYTES, CODE_INDEX_TOKEN_MAX_BYTES, get_code_postings, get_code_symbols,
-    put_code_postings, put_code_symbols,
+mod code_index;
+pub use code_index::{
+    CODE_INDEX_BUDGET_BYTES, CODE_INDEX_FILE_NAME, CODE_INDEX_REPOSITORY_BUDGET_BYTES, CodeChunk,
+    CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodePosting, CodePostings, CodeSegment,
+    CodeSegmentEntry, CodeTreeFiles, unreadable_code_index,
 };
 mod ci_insights;
 mod commit_graph;
@@ -62,11 +63,6 @@ mod db;
 mod durable;
 mod durable_blob;
 pub use durable_blob::DurableBlob;
-#[cfg(feature = "test-fixtures")]
-pub use durable_blob::{
-    count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
-    list_raw_durable_blobs_for_test, put_raw_durable_blob_for_test, put_raw_durable_blobs_for_test,
-};
 mod durable_engine;
 pub mod engine;
 mod error;
@@ -75,14 +71,8 @@ pub use graph_insights::{
     CachedCommitHeat, GraphDateBins, get_commit_heat, graph_date_map, graph_date_selection,
     put_commit_heat,
 };
-#[cfg(test)]
-#[path = "../tests/unit/bounded_record_codec.rs"]
-mod bounded_record_codec_tests;
 mod dependency_inventory_cache;
 mod dependency_policy;
-#[cfg(test)]
-#[path = "../tests/unit/error.rs"]
-mod error_tests;
 mod gitlab_review_lock;
 mod history_size_cache;
 pub mod issue_cache;
@@ -151,7 +141,6 @@ mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
 mod provider_refresh_lock;
 mod pull_request_inbox_lock;
-mod recovery;
 mod repository_insights;
 pub use repository_insights::{
     COUPLING_CACHE_MAX_BYTES, CouplingSnapshotCacheWrite, get_coupling_snapshot,
@@ -172,16 +161,13 @@ mod schema;
 mod secure_fs;
 mod store_busy;
 mod window_bounds;
-pub use window_bounds::{SavedWindowBounds, WindowMode, WindowRect};
+pub use window_bounds::{SavedPaneWidths, SavedWindowBounds, WindowMode, WindowRect};
 mod tracker_preview_version;
-pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
+pub use store_busy::{STORE_BUSY_RETRIES, store_busy_backoff};
 pub use tracker_preview_version::{
     TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
     begin_tracker_removal_update, renew_jira_credentials, tracker_preview_version,
 };
-#[cfg(test)]
-#[path = "../tests/unit/secure_fs.rs"]
-mod secure_fs_tests;
 mod sql;
 pub use conflict_agent_drafts::{
     StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
@@ -196,6 +182,7 @@ pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
+pub use sql::ProfileChangeFeed;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
@@ -205,30 +192,42 @@ pub use sql::agent_history::{
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
-pub use sql::branch_review_roots::branch_review_root;
+pub use sql::branch_review_roots::{branch_review_root, review_roots, reviewed_branches};
+pub use sql::companion::{
+    begin_companion_action, companion_device, finish_companion_action, list_companion_actions,
+    list_companion_devices, pair_companion_device, record_companion_activity,
+    revoke_companion_device, set_companion_capability,
+};
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
-#[cfg(feature = "test-fixtures")]
-pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
-    DocumentHolding, ForeignOwner, TeamLogHead, TeamLogRead, append_team_change_after,
-    claim_team_document, create_team_document, list_all_trusted_devices, list_team_changes,
+    DocumentHolding, ForeignOwner, ReboundTeamDocuments, TeamLogHead, TeamLogRead,
+    append_team_change_after, claim_team_document, create_team_document, has_team_changes,
+    keep_team_document_copy, list_all_trusted_devices, list_team_changes, list_team_documents_of,
     list_trusted_devices, merge_team_snapshot, migrate_team_document, read_team_log,
-    remember_team_peer_address, team_document_holding, team_document_repository,
-    team_peer_addresses, trust_device, untrust_device,
+    rebind_team_documents, recognise_team_repository, remember_team_peer_address,
+    replace_team_changes, team_document_holding, team_document_repository, team_peer_addresses,
+    trust_device, untrust_device,
+};
+pub use sql::team_document_generations::{
+    GenerationStep, StoredGeneration, advance_generation, forget_generation_copy,
+    team_document_generations, withdraw_generation,
 };
 pub use sql::team_document_peers::{
     LinkedPullRequests, fresh_team_document_peer, linked_pull_requests, repository_document_peer,
 };
 pub use sql::team_spaces::{
-    SpaceHash, SpaceKey, SpaceLogPage, SpacePendingReason, SpaceRejection, StoredSpace,
-    StoredSpaceAdminWork, StoredSpaceChange, StoredSpaceEntry, StoredSpaceEntryKind,
-    StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat,
-    begin_space_entry_attempt, commit_space_page, get_space, link_space_repository,
-    list_space_entries, list_space_links, list_spaces, put_space, remove_space, remove_space_entry,
-    rewind_space_cursor, space_document_version, unlink_space_repository, update_space,
+    MAX_ENTRY_SPANS, MAX_EPOCH_RECORD_BYTES, MAX_UNANSWERED_CUTS, SpaceHash, SpaceKey,
+    SpaceLogPage, SpacePendingReason, SpaceRejection, StoredSpace, StoredSpaceAdminWork,
+    StoredSpaceChange, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceEntryKind,
+    StoredSpaceEntryState, StoredSpaceLink, StoredSpaceRecord, StoredSpaceSeat, adopt_space,
+    allow_git_publishing, answer_programme_question, commit_space_page, get_space, get_space_link,
+    git_publishing_refusal, link_space_repository, list_programme_links, list_space_documents,
+    list_space_entries, list_space_links, list_spaces, programmes_undecided,
+    register_linked_document, remove_space, rewind_space_cursor, share_repository_programmes,
+    unlink_space_repository, update_space,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
@@ -238,7 +237,6 @@ pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate_pool_history_retention,
 };
-pub use sql::{GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX};
 pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 mod view_state;
 
@@ -253,26 +251,26 @@ pub use cache_compaction::{
     CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT, CacheCompaction,
 };
 pub use cache_engine::{
-    CACHE_ENGINE_FILE_NAME, cache_engine_metrics, cache_engine_path, cache_engine_peer_metrics,
-    compact_cache_engine, inspect_cache_engine, open_cache_engine, verify_cache_engine,
+    CACHE_ENGINE_FILE_NAME, RebuildableEngine, cache_engine_metrics, cache_engine_path,
+    cache_engine_peer_metrics, compact_cache_engine, inspect_cache_engine, open_cache_engine,
+    verify_cache_engine,
 };
 pub use cache_roles::{
-    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, open_cache_store,
-    open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
+    CacheCleanup, CacheCleanupResidue, CacheInstance, CacheRole, compact_cache_store,
+    open_cache_store, open_gui_cache_store, seal_cache_store,
 };
 pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{
     GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES, get_commit_graph, put_commit_graph,
 };
-pub use commit_nodes::{
-    get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
-};
+pub use commit_nodes::{get_repository_cached_commit_nodes, put_cached_commit_nodes};
 pub use db::{StoreHandle, open_in_memory, open_or_create};
 pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
-    get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
-    put_app_settings, put_window_bounds, put_workspace_session, store_identity,
+    get_pull_request_panes, get_review_panes, get_scheduled_advisory_corpus_snapshot,
+    get_window_bounds, get_workspace_session, put_app_settings, put_pull_request_panes,
+    put_review_panes, put_window_bounds, put_workspace_session, store_identity,
     update_app_settings,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
@@ -284,9 +282,6 @@ pub use local_task_launch_profile::{
 pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
-pub use recovery::{
-    CommitGraphRead, get_or_compute_commit_graph, get_or_compute_commit_graph_report,
-};
 pub use schema::{
     APP_SETTINGS_CURRENT_KEY, CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE,
     CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE,
@@ -297,7 +292,7 @@ pub use schema::{
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
     WorktreeViewStateRead, get_worktree_view_state, load_worktree_view_states,
-    patch_worktree_view_state, put_worktree_view_state,
+    patch_worktree_view_state,
 };
 
 pub use provider_profiles::{
@@ -319,11 +314,14 @@ pub use schema::repository_configuration_identity;
 
 pub use sql::AccountRegistryMutation;
 
+pub use agent_records::{
+    StoredAgentRunDelivery, StoredDeliveredCommits, StoredDeliveredPullRequest, StoredDeliveryMerge,
+};
 pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
-pub use sql::agent_runs::{
-    AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
-};
+pub use sql::AgentRunTool;
+pub use sql::agent_run_spending::{RunSpending, SpendingAdmission};
+pub use sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRecordPage};
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
 };
@@ -335,24 +333,20 @@ pub use sql::multiplan::{
     multiplan_prs_for_repository, pr_content_hash, question_content_hash,
     record_multiplan_pr_heads, refresh_multiplan_content_hashes, save_multiplan_at_revision,
     save_multiplan_observing_heads, validate_multiplan_build_window, with_multiplan_merge_guard,
-    with_multiplan_revision_guard,
 };
-pub use sql::network_mount::{
-    is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
-    require_local_macos_filesystem,
-};
+pub use sql::network_mount::{is_local_linux_filesystem, is_local_macos_filesystem};
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
-    CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, CredentialReference,
-    DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed,
-    DiffSide, DraftCommentRecord, FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
-    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
-    LIST_INBOX_OPERATION, LONG_OID_LENGTH, LocalDirectoryPath, LocalPullRequestProjectionRecord,
-    MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
-    MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES, MAX_LOCAL_CHECK_RUNS_PER_HEAD,
-    MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
-    MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, ConflictRetrySchedule,
+    CredentialReference, DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT,
+    DefaultPresetSeed, DiffSide, DraftCommentRecord, FINISH_INBOX_SWEEP_OPERATION,
+    FIRST_INBOX_SWEEP_GENERATION, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
+    HeadReconciliation, LIST_INBOX_OPERATION, LONG_OID_LENGTH, LocalDirectoryPath,
+    LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
+    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
+    MAX_LOCAL_CHECK_RUNS_PER_HEAD, MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES,
+    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER, OutboxConflictReason,
     OutboxState, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
@@ -361,8 +355,8 @@ pub use sql::{
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PROVIDER_ACCOUNT_LIST_LIMIT,
     PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_LIST_LIMIT,
     PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, PresetSeedOutcome, ProviderAccountRecord,
-    ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, PresetSeedOutcome, ProfileChanges,
+    ProviderAccountRecord, ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
     ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
     PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
     PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
@@ -403,7 +397,7 @@ pub use sql::{
     find_worktree, latest_local_check_run, latest_local_check_verdict, list_draft_comments,
     list_local_check_definitions, list_open_pull_request_numbers, list_provider_accounts,
     list_provider_repositories, list_pull_request_cache_targets, list_pull_request_inbox,
-    list_pull_request_reviewers, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests, list_pull_requests_matching_filter,
     list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_conditional_validators, load_saved_pr_views,
@@ -411,8 +405,9 @@ pub use sql::{
     next_conflict_retry_after, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
     parse_persisted_filter, preset_id, put_local_check_definition, read_pull_request_cache,
     read_pull_request_cache_filtered, record_local_check_run, remove_local_check_definition,
-    sidecar_path, unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
-    validate_body_field, validate_local_check_definition, validate_supported, validate_text_field,
+    review_draft_revision, sidecar_path, unsupported_predicate, unsupported_predicate_error,
+    upsert_conditional_validator, validate_body_field, validate_local_check_definition,
+    validate_supported, validate_text_field,
 };
 pub use sql::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
@@ -422,12 +417,6 @@ pub use sql::{
     StoredBusRefusalKind, StoredBusRefusalReceipt, StoredBusRetentionOutcome,
     StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext, StoredBusSendDecision,
     StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
-};
-#[cfg(feature = "test-support")]
-pub use sql::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusThread, StoredModelPoolBinding,
-    StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,
@@ -447,8 +436,8 @@ pub use sql::{
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
-    list_pinned_repositories, list_recent_repositories, replace_recent_repositories,
-    set_pinned_repository,
+    list_pinned_repositories, list_recent_repositories, record_recent_repository,
+    remove_recent_repository, replace_recent_repositories, set_pinned_repository,
 };
 pub use sql::{
     StackPlanDraft, StackPlanLayer, StackPlanLayerSource, discard_stack_plan_draft,
@@ -461,6 +450,17 @@ mod issue_tracker;
 pub use issue_tracker::{
     TRACKER_BINDING_LIMIT, TRACKER_CONNECTION_LIMIT, TRACKER_ENCODING_VERSION,
     TRACKER_RECORD_BUDGET_BYTES, get_repository_tracker_bindings, get_tracker_connection,
-    list_tracker_connections, put_repository_tracker_binding, put_tracker_connection,
-    remove_repository_tracker_binding, remove_tracker_connection, validate_tracker_connection,
+    list_bound_repository_keys, list_tracker_connections, put_repository_tracker_binding,
+    put_tracker_connection, remove_repository_tracker_binding, remove_tracker_connection,
+    validate_tracker_connection,
 };
+
+#[cfg(test)]
+#[path = "../tests/unit/bounded_record_codec.rs"]
+mod bounded_record_codec_tests;
+#[cfg(test)]
+#[path = "../tests/unit/error.rs"]
+mod error_tests;
+#[cfg(test)]
+#[path = "../tests/unit/secure_fs.rs"]
+mod secure_fs_tests;

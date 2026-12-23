@@ -1,10 +1,12 @@
 pub const DEPENDENCIES_OPEN: &str = "Dependencies";
 pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
+pub const JOB_MATCHING_DEPENDENCY_ADVISORIES: &str = "Checking dependencies for advisories";
 pub const JOB_FETCHING_DEPENDENCY_RELEASES: &str = "Fetching dependency releases";
 pub const JOB_LOADING_CACHED_DEPENDENCY_RELEASES: &str = "Loading cached dependency releases";
 pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
 pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
 pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
+pub const DEPENDENCY_MATCHING_FAILED: &str = "Dependencies could not be checked for advisories";
 pub const DEPENDENCY_LOCKFILE_NOTICE: &str = "Some dependencies were read without their lockfile";
 pub const DEPENDENCY_MANIFEST_NOTICE: &str = "Some manifests could not be read";
 pub const DEPENDENCY_OMISSION_NOTICE: &str = "Some dependencies were not read";
@@ -110,7 +112,6 @@ pub const DEPENDENCY_UNAVAILABLE_REVISION: &str =
     "This revision is not available in the local repository.";
 pub const DEPENDENCY_UNAVAILABLE_DETAIL: &str = "Check the repository path and the ref names.";
 pub const DEPENDENCY_ORIGIN_TITLE: &str = "Introduced in";
-pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history window";
 pub const DEPENDENCY_ORIGIN_ABSENT: &str = "No origin commit found";
 pub const DEPENDENCY_ORIGIN_UNKNOWN: &str =
     "Origin unknown: the history could not be searched completely";
@@ -146,21 +147,18 @@ pub fn dependency_release_batch_failed(batch: (usize, usize)) -> String {
 
 pub fn dependency_releases_failed(batch: (usize, usize), failed: usize, unstable: usize) -> String {
     format!(
-        "{}: {failed} lookups failed, {unstable} without a stable release",
-        dependency_release_batch_failed(batch)
+        "{}: {}, {unstable} without a stable release",
+        dependency_release_batch_failed(batch),
+        super::plural(failed, "lookup failed", "lookups failed")
     )
 }
 
 pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {
-    if truncated {
-        format!("{DEPENDENCY_ORIGIN_TRUNCATED}: {oid} {summary}")
-    } else {
-        format!("{oid} {summary}")
-    }
+    if truncated { format!("or before {oid} {summary}") } else { format!("{oid} {summary}") }
 }
 
 pub fn dependency_data_manifests(count: usize) -> String {
-    format!("{count} manifests")
+    super::plural(count, "manifest", "manifests")
 }
 
 pub fn dependency_footer_count(shown: usize, total: usize) -> String {
@@ -171,6 +169,8 @@ pub const JOB_WRITING_DEPENDENCY_CONFIG: &str = "Writing project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_FAILED: &str = "Project config preview could not be built";
 pub const DEPENDENCY_CONFIG_WRITE_FAILED: &str = "Project config could not be written";
 pub const DEPENDENCY_CONFIG_OPEN: &str = "Write to project config…";
+pub const DEPENDENCY_CONFIG_UNCHECKED: &str =
+    "Available once the dependencies are checked for advisories";
 pub const DEPENDENCY_CONFIG_TITLE: &str = "Write to project config";
 pub const DEPENDENCY_CONFIG_PREVIEW_PILL: &str = "preview - nothing is written until you confirm";
 pub const DEPENDENCY_CONFIG_REPLACES: &str = "merges into existing file";
@@ -209,10 +209,7 @@ pub const DEPENDENCY_CONFIG_TOOL_DEPENDABOT: &str = "Dependabot";
 pub const DEPENDENCY_CONFIG_TOOL_WAIVERS: &str = "Advisory waivers";
 
 pub fn dependency_config_written(count: usize) -> String {
-    match count {
-        1 => "Wrote 1 project config file".to_owned(),
-        count => format!("Wrote {count} project config files"),
-    }
+    format!("Wrote {}", super::plural(count, "project config file", "project config files"))
 }
 
 pub const DEPENDENCY_COLUMN_PACKAGE: &str = "Package";
@@ -221,7 +218,7 @@ pub const DEPENDENCY_COLUMN_MANIFEST: &str = "Manifest";
 pub const DEPENDENCY_COLUMN_CURRENT: &str = "Current";
 pub const DEPENDENCY_COLUMN_WANTED: &str = "Wanted";
 pub const DEPENDENCY_COLUMN_LATEST: &str = "Latest";
-pub const DEPENDENCY_COLUMN_AGE: &str = "Age";
+pub const DEPENDENCY_COLUMN_AGE: &str = "Age of latest";
 pub const DEPENDENCY_COLUMN_UPDATE: &str = "Update";
 pub const DEPENDENCY_COLUMN_ADVISORIES: &str = "Advisories";
 pub const DEPENDENCY_COLUMN_STATUS: &str = "Status";
@@ -262,7 +259,8 @@ pub fn dependency_age(days: i64) -> String {
     }
 }
 
-pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Unknown";
+pub const DEPENDENCY_LABEL_CLEAR: &str = "No advisories";
+pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Not checked";
 pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
 pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
 pub const DEPENDENCY_LABEL_OFFLINE: &str = "Offline";
@@ -314,6 +312,7 @@ pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String
 }
 pub const DEPENDENCY_SUMMARY_INTRODUCED: &str = "advisories introduced";
 pub const DEPENDENCY_SUMMARY_FIXED: &str = "advisories fixed";
+pub const DEPENDENCY_SUMMARY_INCOMPARABLE: &str = "not checked for advisories";
 pub const DEPENDENCY_DATA_SYNCING: &str = "Syncing";
 pub const DEPENDENCY_FACET_SYNCING: &str = "Syncing";
 pub const DEPENDENCY_DATA_LOOKUPS_OFF: &str = "Lookups off";
@@ -342,11 +341,13 @@ pub const DEPENDENCY_DECLARED_TITLE: &str = "Declared in";
 pub const DEPENDENCY_TREE_TITLE: &str = "Dependency tree";
 pub const DEPENDENCY_TREE_TRUNCATED: &str = "The tree was cut at its size limit";
 pub const DEPENDENCY_USAGES_TITLE: &str = "Used in";
+pub const DEPENDENCY_USAGES_NONE: &str = "No import or path reference found";
 pub const DEPENDENCY_USAGES_TRUNCATED: &str = "The scan was cut at its limit";
 pub const DEPENDENCY_USAGE_IMPORTS: &str = "Imports and re-exports";
 pub const DEPENDENCY_USAGE_PATHS: &str = "Path references";
 pub const DEPENDENCY_FIX_TITLE: &str = "Fix";
 pub const DEPENDENCY_FIX_PLAN: &str = "Plan update to latest";
+pub const DEPENDENCY_FIX_PLAN_WANTED: &str = "Plan update to wanted";
 pub const DEPENDENCY_FIX_APPLY: &str = "Apply update";
 pub const DEPENDENCY_PATH_SEPARATOR: &str = " \u{2192} ";
 pub const DEPENDENCY_LOCKFILE_ABSENT: &str =
@@ -358,6 +359,10 @@ pub const DEPENDENCY_LOCKFILE_RESOLUTION: &str =
 
 pub fn dependency_declared_line(path: &str, line: u32) -> String {
     format!("{path}:{line}")
+}
+
+pub fn dependency_usages_heading(count: usize) -> String {
+    format!("{DEPENDENCY_USAGES_TITLE} {count}")
 }
 
 pub fn dependency_usage_more(count: usize) -> String {
@@ -373,5 +378,5 @@ pub fn dependency_bump_applied(name: &str, from: &str, to: &str) -> String {
 }
 
 pub fn dependency_tree_advisories(count: u32) -> String {
-    format!("{count} advisories")
+    super::plural(count, "advisory", "advisories")
 }

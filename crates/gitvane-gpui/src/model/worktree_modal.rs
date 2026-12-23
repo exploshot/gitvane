@@ -7,8 +7,8 @@ use super::management::{
     live_lease_for, registration_only, single_word, valid_name, worktree_remove_refusal,
 };
 use super::{
-    ContextTarget, Listing, ManagementAction, ManagementPlan, ManagementRefusal, WorktreeReadout,
-    WorktreeRowView, describe_worktree,
+    ContextTarget, Listing, ManagementAction, ManagementPlan, ManagementRefusal, PaletteStep,
+    WorktreeReadout, WorktreeRowView, describe_worktree,
 };
 use crate::copy;
 use crate::element_ids;
@@ -18,38 +18,22 @@ const WORKTREE_START_DEFAULT: &str = "HEAD";
 const BRANCH_PATH_SEPARATOR: char = '/';
 const BRANCH_PATH_REPLACEMENT: &str = "-";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum WorktreeGroup {
-    Current,
-    Changes,
-    Clean,
-    Locked,
-    Stale,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum WorktreeGroup {
+        Current => (copy::WORKTREE_GROUP_CURRENT, element_ids::SLUG_WORKTREE_CURRENT),
+        Changes => (copy::WORKTREE_GROUP_CHANGES, element_ids::SLUG_WORKTREE_CHANGES),
+        Clean => (copy::WORKTREE_GROUP_CLEAN, element_ids::SLUG_WORKTREE_CLEAN),
+        Locked => (copy::WORKTREE_GROUP_LOCKED, element_ids::SLUG_WORKTREE_LOCKED),
+        Stale => (copy::WORKTREE_GROUP_STALE, element_ids::SLUG_WORKTREE_STALE),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
 }
 
 impl WorktreeGroup {
     pub const ALL: [Self; 5] =
         [Self::Current, Self::Changes, Self::Clean, Self::Locked, Self::Stale];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Current => copy::WORKTREE_GROUP_CURRENT,
-            Self::Changes => copy::WORKTREE_GROUP_CHANGES,
-            Self::Clean => copy::WORKTREE_GROUP_CLEAN,
-            Self::Locked => copy::WORKTREE_GROUP_LOCKED,
-            Self::Stale => copy::WORKTREE_GROUP_STALE,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Current => element_ids::SLUG_WORKTREE_CURRENT,
-            Self::Changes => element_ids::SLUG_WORKTREE_CHANGES,
-            Self::Clean => element_ids::SLUG_WORKTREE_CLEAN,
-            Self::Locked => element_ids::SLUG_WORKTREE_LOCKED,
-            Self::Stale => element_ids::SLUG_WORKTREE_STALE,
-        }
-    }
 
     pub fn color(self) -> u32 {
         let palette = theme::palette();
@@ -176,6 +160,7 @@ pub enum WorktreeModalAction {
     CreateBranch(String),
     CreateFrom(String),
     SubmitCreate,
+    OpenSelected,
     Reveal(usize),
     Manage(ManagementAction),
 }
@@ -185,6 +170,7 @@ pub struct WorktreeModalModel {
     query: String,
     filter: Option<WorktreeGroup>,
     create: Option<WorktreeCreateDraft>,
+    selected: Option<String>,
 }
 
 impl WorktreeModalModel {
@@ -198,6 +184,41 @@ impl WorktreeModalModel {
 
     pub fn set_query(&mut self, query: String) {
         self.query = query;
+        self.selected = None;
+    }
+
+    pub fn is_selected(&self, entry: &WorktreeEntry) -> bool {
+        self.selected.as_ref() == Some(&entry.path)
+    }
+
+    pub fn step(
+        &mut self,
+        step: PaletteStep,
+        rows: &[WorktreeListRow],
+        entries: &[WorktreeEntry],
+    ) -> Option<usize> {
+        let listed: Vec<(usize, &WorktreeEntry)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(position, row)| match row {
+                WorktreeListRow::Entry(index) => entries
+                    .iter()
+                    .find(|entry| entry.index == *index)
+                    .map(|entry| (position, entry)),
+                WorktreeListRow::Header(..) => None,
+            })
+            .collect();
+        let last = listed.len().checked_sub(1)?;
+        let current = listed.iter().position(|(_, entry)| self.is_selected(entry));
+        let next = match (step, current) {
+            (PaletteStep::Next, None) => 0,
+            (PaletteStep::Next, Some(at)) => last.min(at + 1),
+            (PaletteStep::Previous, None) => last,
+            (PaletteStep::Previous, Some(at)) => at.saturating_sub(1),
+        };
+        let (position, entry) = *listed.get(next)?;
+        self.selected = Some(entry.path.clone());
+        Some(position)
     }
 
     pub fn filter(&self) -> Option<WorktreeGroup> {
@@ -206,6 +227,7 @@ impl WorktreeModalModel {
 
     pub fn set_filter(&mut self, filter: Option<WorktreeGroup>) {
         self.filter = filter;
+        self.selected = None;
     }
 
     pub fn create(&self) -> Option<&WorktreeCreateDraft> {

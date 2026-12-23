@@ -1,9 +1,13 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{ProviderReviewModel, ReviewTarget, ReviewVerdict, StatusEffect};
+use gitvane_gpui::model::{
+    ProviderReviewModel, ReviewTarget, ReviewThreadsStatus, ReviewVerdict, StatusEffect,
+};
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
+use shared_errors::Error;
 use shared_types::provider::{
     ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
-    ProviderRequestState, ProviderReviewAction, ProviderReviewDetail, ProviderReviewStatus,
+    ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
+    ProviderReviewStatus,
 };
 
 const HEAD: &str = "head-0";
@@ -44,7 +48,7 @@ pub(super) fn files_stage() -> ProviderReviewDetail {
             state: ProviderRequestState::Open,
             draft: false,
             author: "author".to_owned(),
-            source_branch: "feature".to_owned(),
+            source_branch: Some("feature".to_owned()),
             target_branch: "main".to_owned(),
             head_oid: HEAD.to_owned(),
             base_oid: None,
@@ -102,4 +106,119 @@ fn a_status_for_a_moved_head_is_reported_not_dropped() {
     );
     let stale = generation + 1;
     assert_eq!(model.apply_status(stale, status(HEAD, Vec::new())), StatusEffect::Superseded);
+}
+
+fn comment(id: &str) -> ProviderReviewComment {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "threadId": id,
+        "path": "src/lib.rs",
+        "line": 3,
+        "author": { "login": "reviewer", "kind": null },
+        "body": "body",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "reactions": []
+    }))
+    .unwrap()
+}
+
+#[test]
+fn stored_threads_show_until_the_live_threads_replace_them() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, files_stage()).unwrap());
+    let shown = |model: &ProviderReviewModel| -> Vec<Option<String>> {
+        model.threads().iter().map(|thread| thread.id.clone()).collect()
+    };
+
+    model.apply_stored_comments(generation, &[comment("stored")]).unwrap();
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Loading);
+    assert_eq!(shown(&model), [Some("stored".to_owned())]);
+
+    let page = ProviderCommentPage {
+        items: vec![comment("live")],
+        pending_review: None,
+        next_cursor: None,
+    };
+    model.apply_comments(generation, Ok(page)).unwrap();
+    model.apply_stored_comments(generation, &[comment("stored")]).unwrap();
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Loaded);
+    assert_eq!(shown(&model), [Some("live".to_owned())]);
+
+    let refused = || Err(Error::Validation { reason: "provider is down".to_owned() });
+    assert!(model.apply_comments(generation, refused()).is_err());
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Failed);
+    assert_eq!(shown(&model), [Some("live".to_owned())]);
+
+    let generation = model.begin();
+    assert!(model.apply_comments(generation, refused()).is_err());
+    model.apply_stored_comments(generation, &[comment("stored")]).unwrap();
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Failed);
+    assert_eq!(shown(&model), [Some("stored".to_owned())]);
+}
+
+#[test]
+fn a_later_thread_page_adds_to_the_first_and_its_failure_keeps_it() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, files_stage()).unwrap());
+    let shown = |model: &ProviderReviewModel| -> Vec<Option<String>> {
+        model.threads().iter().map(|thread| thread.id.clone()).collect()
+    };
+    let mut resolved = comment("first");
+    resolved.resolved = Some(true);
+    model.apply_comment_page(generation, &[resolved]).unwrap();
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Loading);
+    model.apply_comment_page(generation, &[comment("second")]).unwrap();
+    assert_eq!(shown(&model), [Some("second".to_owned()), Some("first".to_owned())]);
+    let refused = Err(Error::Validation { reason: "provider is down".to_owned() });
+    assert!(model.apply_comments(generation, refused).is_err());
+    assert_eq!(model.threads_status(), ReviewThreadsStatus::Failed);
+    assert_eq!(shown(&model), [Some("second".to_owned()), Some("first".to_owned())]);
+}
+
+#[test]
+fn pending_review_submission_refuses_a_moved_head() {
+    use gitvane_gpui::model::ThreadWrite;
+    use shared_types::provider::{ProviderPendingReview, ProviderRepository};
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    let mut detail = files_stage();
+    detail.comments.pending_review = Some(ProviderPendingReview {
+        review_id: "pending".into(),
+        commit_oid: MOVED_HEAD.into(),
+        body: "review".into(),
+    });
+    let comments = detail.comments.clone();
+    model.apply(generation, detail).unwrap();
+    model.apply_comments(generation, Ok(comments)).unwrap();
+    assert!(model.pending_review().is_some());
+    let repository = ProviderRepository {
+        connection_id: "connection".into(),
+        remote_id: "remote".into(),
+        full_path: "owner/repo".into(),
+        web_url: "https://example.test/owner/repo".into(),
+        can_write: true,
+    };
+    let write = ThreadWrite::SubmitPending(ProviderReviewAction::Approve);
+    assert!(matches!(
+        model.comment_write(&write, repository.clone(), Some(HEAD.into())),
+        Err(shared_errors::Error::ReviewHeadChanged { .. })
+    ));
+    assert!(model.comment_write(&write, repository.clone(), Some(MOVED_HEAD.into())).is_err());
+    model
+        .apply_comments(
+            generation,
+            Ok(ProviderCommentPage {
+                items: Vec::new(),
+                pending_review: Some(ProviderPendingReview {
+                    review_id: "pending".into(),
+                    commit_oid: HEAD.into(),
+                    body: "review".into(),
+                }),
+                next_cursor: None,
+            }),
+        )
+        .unwrap();
+    assert!(model.comment_write(&write, repository, Some(HEAD.into())).is_ok());
 }

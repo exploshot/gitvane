@@ -1,17 +1,20 @@
 use crate::broker::{ReadCheckpoint, ToolReadSource};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_tooling::{
-    BlobOid, BlobReadRequest, CodeGrepRequest, CodeTreeEntry, CodeTreeRequest, LineRange,
-    MAX_RETRIEVAL_TEXT_BYTES, RetrievalExcerpt, RetrievalPath, RetrievalRepository,
+    BlobOid, BlobReadRequest, CodeGrepRequest, CodeSearchRequest, CodeTreeEntry, CodeTreeRequest,
+    LineRange, MAX_RETRIEVAL_TEXT_BYTES, RetrievalExcerpt, RetrievalPath, RetrievalRepository,
     RetrievalSource, RetrievalTrust, RetrievedText, RunToolGrant, ToolResult,
 };
 use std::collections::HashMap;
+use std::time::Duration;
+use workspace_runtime::code_index::{CodeSearchReport, DEFAULT_CODE_SEARCH_LIMIT};
 use workspace_runtime::reads::ReadOperation;
 
 pub const RETRIEVAL_REVISION: &str = "HEAD";
 pub const MAX_RETRIEVAL_RESULT_BYTES: usize = 32 * 1024;
 pub const MAX_RETRIEVAL_ENTRIES: usize = 256;
 const ENTRY_OVERHEAD_BYTES: usize = 512;
+const INDEX_WAIT: Duration = Duration::from_secs(12);
 const BLOB_KIND: &str = "blob";
 const LINE_TERMINATOR: char = '\n';
 
@@ -117,6 +120,64 @@ pub(crate) async fn code_grep<S: ToolReadSource>(
         });
     }
     Ok(ToolResult::CodeGrep { excerpts, truncated })
+}
+
+async fn search<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+    request: &CodeSearchRequest,
+    checkpoint: ReadCheckpoint,
+) -> Result<CodeSearchReport> {
+    source
+        .read(
+            grant,
+            ReadOperation::CodeSearch {
+                query: request.query.as_str().to_owned(),
+                limit: DEFAULT_CODE_SEARCH_LIMIT,
+            },
+            checkpoint,
+        )
+        .await?
+        .into_code_search()
+}
+
+pub(crate) async fn code_search<S: ToolReadSource>(
+    source: &S,
+    grant: &RunToolGrant,
+    request: &CodeSearchRequest,
+    checkpoint: ReadCheckpoint,
+) -> Result<ToolResult> {
+    let mut report = search(source, grant, request, checkpoint.clone()).await?;
+    if !report.complete {
+        let build = source.read(grant, ReadOperation::CodeIndexBuild {}, checkpoint.clone());
+        let built = tokio::time::timeout(INDEX_WAIT, build).await.ok().transpose()?;
+        if built.is_some() {
+            report = search(source, grant, request, checkpoint).await?;
+        }
+    }
+    let repository = RetrievalRepository::new(source.repository_identity(grant).await?)?;
+    let mut budget = Budget::new();
+    let mut excerpts = Vec::new();
+    let mut truncated = report.truncated;
+    for hit in report.hits {
+        let encoded = serde_json::to_vec(&hit.text)
+            .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
+        if !budget.admits(hit.path.len() + encoded.len()) {
+            truncated = true;
+            break;
+        }
+        excerpts.push(RetrievalExcerpt {
+            repository: repository.clone(),
+            blob_oid: BlobOid::new(hit.blob_oid)?,
+            path: RetrievalPath::new(hit.path)?,
+            line_range: LineRange::new(hit.first_line, hit.last_line)?,
+            source: RetrievalSource::LocalObject,
+            trust: RetrievalTrust::Untrusted,
+            text: RetrievedText::new(hit.text)?,
+            truncated: hit.text_truncated,
+        });
+    }
+    Ok(ToolResult::CodeSearch { excerpts, truncated, complete: report.complete })
 }
 
 pub(crate) async fn code_tree<S: ToolReadSource>(

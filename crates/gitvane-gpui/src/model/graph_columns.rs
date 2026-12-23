@@ -1,14 +1,17 @@
 use crate::copy;
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphColumn {
-    Refs,
-    Graph,
-    Message,
-    Author,
-    When,
-    Sha,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum GraphColumn {
+        Refs => (copy::GRAPH_COLUMN_REFS,),
+        Graph => (copy::GRAPH_COLUMN_GRAPH,),
+        Message => (copy::GRAPH_COLUMN_MESSAGE,),
+        Author => (copy::GRAPH_COLUMN_AUTHOR,),
+        When => (copy::GRAPH_COLUMN_WHEN,),
+        Sha => (copy::GRAPH_COLUMN_SHA,),
+    }
+    label: &'static str = 0;
 }
 
 const COLLAPSE_ORDER: [GraphColumn; 3] = [GraphColumn::Sha, GraphColumn::When, GraphColumn::Author];
@@ -26,17 +29,6 @@ type Widths = [f32; theme::GRAPH_COLUMN_COUNT];
 impl GraphColumn {
     pub const ALL: [Self; theme::GRAPH_COLUMN_COUNT] =
         [Self::Refs, Self::Graph, Self::Message, Self::Author, Self::When, Self::Sha];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Refs => copy::GRAPH_COLUMN_REFS,
-            Self::Graph => copy::GRAPH_COLUMN_GRAPH,
-            Self::Message => copy::GRAPH_COLUMN_MESSAGE,
-            Self::Author => copy::GRAPH_COLUMN_AUTHOR,
-            Self::When => copy::GRAPH_COLUMN_WHEN,
-            Self::Sha => copy::GRAPH_COLUMN_SHA,
-        }
-    }
 
     pub fn minimum(self) -> f32 {
         theme::GRAPH_COLUMN_MIN_PX[self as usize]

@@ -21,6 +21,7 @@ LIB_SOURCE = "src/lib.rs"
 COVERED_DIRECTORIES = ("src/", "tests/")
 CONSOLIDATED_MAIN = re.compile(r'\Atests/([^/]+)/main\.rs\Z')
 FLAT_TEST = re.compile(r'\Atests/([^/]+)\.rs\Z')
+SUPPORT_DIRECTORY = "support"
 MODULE_DECLARATION = re.compile(r'^mod (\w+);$')
 PATH_ATTRIBUTE = re.compile(r'^#\[path = "([^"]+)"\]$')
 TEST_ATTRIBUTE = re.compile(r'#\[(?:\w+::)*test\b')
@@ -97,6 +98,9 @@ def consolidated_modules(name, main, files):
                 source = f"{base}/{module}.rs"
             else:
                 source = f"{base}/{module}/mod.rs"
+            if SUPPORT_DIRECTORY in posixpath.dirname(source).split("/"):
+                attributes = []
+                continue
             text = git("show", f"{name}:{source}")
             if TEST_ATTRIBUTE.search(text) or CHILD_MODULE.search(text):
                 modules.append(module)

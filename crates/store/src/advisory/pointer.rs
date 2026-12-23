@@ -15,17 +15,15 @@ const POINTER_IDENTITY_DOMAIN: &[u8] = b"gitvane-advisory-pointer-v1";
 impl AdvisoryStore {
     pub fn update_pointer(&mut self, now_millis: i64) -> Result<()> {
         let corpus_path = self.path.to_str().ok_or_else(|| invalid(INVALID_STATE))?.to_string();
-        let snapshot = self.engine.snapshot()?;
-        super::status::read_status(&snapshot, self.budget_bytes, now_millis)?;
-        let (revision, fetched_at) = corpus_identity(&snapshot)?;
-        let mut writes = WriteSet::new();
-        writes.put(
-            &ADVISORY_POINTER,
-            &RecordKey::new(),
-            &AdvisoryPointerRecord { corpus_path, revision, fetched_at },
-        )?;
-        self.engine.submit(writes)?.wait()?;
-        Ok(())
+        self.engine.commit_optimistic(|snapshot| {
+            super::status::read_status(snapshot, self.budget_bytes, now_millis)?;
+            let (revision, fetched_at) = corpus_identity(snapshot)?;
+            let pointer =
+                AdvisoryPointerRecord { corpus_path: corpus_path.clone(), revision, fetched_at };
+            let mut writes = WriteSet::new();
+            writes.put(&ADVISORY_POINTER, &RecordKey::new(), &pointer)?;
+            Ok((writes, ()))
+        })
     }
 }
 

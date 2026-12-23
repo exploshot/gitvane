@@ -1,8 +1,8 @@
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::Once;
 
-use git2::{ConfigLevel, IndexAddOption, Oid, Repository, Signature, Time};
+use git2::{ConfigLevel, Index, IndexAddOption, Oid, Repository, Signature, Time, Tree};
 
 const NO_CONFIG_SEARCH_PATH: &str = "";
 const USER_NAME_KEY: &str = "user.name";
@@ -16,6 +16,17 @@ const TREE_FIXTURE_NAME: &str = "Fixture";
 const TREE_FIXTURE_EMAIL: &str = "fixture@example.test";
 const TREE_FIXTURE_SECONDS: i64 = 1;
 const TREE_FIXTURE_OFFSET_MINUTES: i32 = 0;
+const NULL_DEVICE: &str = "/dev/null";
+const ISOLATED_GIT_CONFIG: [&str; 8] = [
+    "-c",
+    "user.name=Ada",
+    "-c",
+    "user.email=ada@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+];
 pub const TEST_AUTHOR_NAME: &str = "Test Author";
 pub const TEST_AUTHOR_EMAIL: &str = "author@example.test";
 
@@ -31,6 +42,12 @@ pub fn isolate_ambient_git_config() {
     });
 }
 
+pub fn repository() -> (tempfile::TempDir, Repository) {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = Repository::init(directory.path()).unwrap();
+    (directory, repository)
+}
+
 pub fn write_file(root: &Path, relative: &str, body: impl AsRef<[u8]>) {
     let target = root.join(relative);
     if let Some(parent) = target.parent() {
@@ -43,6 +60,18 @@ pub fn stage(repo: &Repository, path: &str) {
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(path)).unwrap();
     index.write().unwrap();
+}
+
+pub fn stage_all(repo: &Repository) -> Index {
+    let mut index = repo.index().unwrap();
+    index.add_all(["*"], IndexAddOption::DEFAULT, None).unwrap();
+    index.write().unwrap();
+    index
+}
+
+pub fn write_and_stage(repo: &Repository, path: &str, content: impl AsRef<[u8]>) {
+    write_file(repo.workdir().unwrap(), path, content);
+    stage(repo, path);
 }
 
 pub fn signature(name: &str, email: &str) -> Signature<'static> {
@@ -77,12 +106,23 @@ pub fn test_signature() -> Signature<'static> {
 }
 
 pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {
+    let signature = test_signature();
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_staged_to(repo, Some(HEAD_REF), &parents, message, &signature)
+}
+
+pub fn commit_staged_to(
+    repo: &Repository,
+    reference: Option<&str>,
+    parents: &[Oid],
+    message: &str,
+    signature: &Signature<'_>,
+) -> Oid {
     let mut index = repo.index().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = test_signature();
-    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parent_refs: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
-    repo.commit(Some(HEAD_REF), &signature, &signature, message, &tree, &parent_refs).unwrap()
+    let parents: Vec<_> = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect();
+    let parents: Vec<_> = parents.iter().collect();
+    repo.commit(reference, signature, signature, message, &tree, &parents).unwrap()
 }
 
 pub fn commit_blobs(
@@ -92,17 +132,50 @@ pub fn commit_blobs(
     files: &[(&str, &str)],
     message: &str,
 ) -> Oid {
-    let mut builder = repo.treebuilder(None).unwrap();
+    let time = Time::new(TREE_FIXTURE_SECONDS, TREE_FIXTURE_OFFSET_MINUTES);
+    let signature = Signature::new(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL, &time).unwrap();
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_blob_tree(repo, reference, &parents, files, message, &signature)
+}
+
+pub fn commit_blob_tree(
+    repo: &Repository,
+    reference: Option<&str>,
+    parents: &[Oid],
+    files: &[(&str, &str)],
+    message: &str,
+    signature: &Signature<'_>,
+) -> Oid {
+    let tree = blob_tree(repo, None, files);
+    let parents: Vec<_> = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect();
+    let parents: Vec<_> = parents.iter().collect();
+    repo.commit(reference, signature, signature, message, &tree, &parents).unwrap()
+}
+
+pub fn commit_child_tree(
+    repo: &Repository,
+    reference: Option<&str>,
+    parent: Oid,
+    files: &[(&str, &str)],
+    message: &str,
+    signature: &Signature<'_>,
+) -> Oid {
+    let parent = repo.find_commit(parent).unwrap();
+    let tree = blob_tree(repo, Some(&parent.tree().unwrap()), files);
+    repo.commit(reference, signature, signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn blob_tree<'repo>(
+    repo: &'repo Repository,
+    base: Option<&Tree<'_>>,
+    files: &[(&str, &str)],
+) -> Tree<'repo> {
+    let mut builder = repo.treebuilder(base).unwrap();
     for (name, content) in files {
         let blob = repo.blob(content.as_bytes()).unwrap();
         builder.insert(name, blob, BLOB_FILE_MODE).unwrap();
     }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
-    let time = Time::new(TREE_FIXTURE_SECONDS, TREE_FIXTURE_OFFSET_MINUTES);
-    let signature = Signature::new(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL, &time).unwrap();
-    repo.commit(reference, &signature, &signature, message, &tree, &parents).unwrap()
+    repo.find_tree(builder.write().unwrap()).unwrap()
 }
 
 pub fn write_files(root: &Path, files: &[(impl AsRef<str>, impl AsRef<[u8]>)]) {
@@ -129,8 +202,7 @@ pub fn commit_path(
     message: &str,
     signature: &Signature<'_>,
 ) -> Oid {
-    write_file(repo.workdir().unwrap(), path, content);
-    stage(repo, path);
+    write_and_stage(repo, path, content);
     commit_index(repo, message, signature)
 }
 
@@ -147,15 +219,33 @@ pub fn commit_files(
 }
 
 pub fn commit_worktree(repo: &Repository, message: &str) -> String {
-    let mut index = repo.index().unwrap();
-    index.add_all(["*"], IndexAddOption::DEFAULT, None).unwrap();
-    index.write().unwrap();
+    stage_all(repo);
     let signature = signature(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL);
     commit_index(repo, message, &signature).to_string()
 }
 
+pub fn git_command(path: impl AsRef<Path>) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(path.as_ref());
+    command
+}
+
+pub fn git_output(path: &Path, args: &[&str]) -> Output {
+    git_command(path).args(args).output().unwrap()
+}
+
+pub fn isolated_git_command(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(ISOLATED_GIT_CONFIG)
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory);
+    command
+}
+
 pub fn git(path: &Path, args: &[&str]) -> String {
-    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    let output = git_output(path, args);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }

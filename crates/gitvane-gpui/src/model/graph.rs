@@ -121,22 +121,16 @@ fn lane_segment(lane: usize, anchor: usize, from: RailLevel, to: RailLevel) -> R
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphStatus {
-    Loading,
-    Empty,
-    Complete,
-    Limited,
-    Failed,
-}
-
-impl GraphStatus {
-    pub fn line(self) -> Option<&'static str> {
-        match self {
-            Self::Empty => Some(copy::HISTORY_EMPTY),
-            Self::Loading | Self::Complete | Self::Limited | Self::Failed => None,
-        }
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum GraphStatus {
+        Loading => (None,),
+        Empty => (Some(copy::HISTORY_EMPTY),),
+        Complete => (None,),
+        Limited => (None,),
+        Failed => (None,),
     }
+    line: Option<&'static str> = 0;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

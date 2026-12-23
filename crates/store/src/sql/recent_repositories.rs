@@ -8,7 +8,7 @@ use shared_types::remote_path::MAX_SSH_ABSOLUTE_PATH_BYTES;
 use shared_types::remote_protocol::MAX_DETAIL_CHARACTERS;
 
 use crate::engine::{
-    Engine, PINNED_REPOSITORIES, RECENT_REPOSITORIES, RecordKey, Snapshot, WriteSet,
+    Engine, PINNED_REPOSITORIES, RECENT_REPOSITORIES, Record, RecordKey, Snapshot, WriteSet,
 };
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
@@ -39,10 +39,9 @@ const FRONT_ENTRY_COUNT: usize = 1;
 const MAX_OPENED_AT_MILLIS: i64 = 8_640_000_000_000_000;
 const INVALID_ENTRY: &str = "recent repository entry is invalid";
 const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
-#[cfg(feature = "test-support")]
-const WRITES_REFUSED: &str = "recent repository writes refused";
+const ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
 const RELOCATE_SOURCE_NOT_LISTED: &str = "relocated repository is not in the recent list";
-const PIN_NOT_LISTED: &str = "repository is not in the recent list";
+const NOT_LISTED: &str = "repository is not in the recent list";
 const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
 const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
 
@@ -86,44 +85,45 @@ fn entry_key(profile: RecentRepositoryProfile, path: &str) -> RecordKey {
     profile_prefix(profile).text(path)
 }
 
-fn list(
-    snapshot: &Snapshot,
-    profile: RecentRepositoryProfile,
-) -> Result<Vec<RecentRepositoryEntry>> {
-    let mut rows: Vec<StoredRecentRepository> = snapshot
-        .scan_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
-    if rows.len() > RECENT_REPOSITORY_LIMIT {
-        return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
-    }
-    rows.sort_by(|left, right| {
-        right.opened_at.cmp(&left.opened_at).then_with(|| left.path.cmp(&right.path))
-    });
-    let entries = rows
-        .into_iter()
-        .map(|row| RecentRepositoryEntry {
-            path: row.path,
-            opened_at: row.opened_at,
+type StoredRow = (RecordKey, Record<StoredRecentRepository>);
+
+fn stored_rows(snapshot: &Snapshot, profile: RecentRepositoryProfile) -> Result<Vec<StoredRow>> {
+    snapshot.scan_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))
+}
+
+fn listed(stored: &[StoredRow]) -> Result<Vec<RecentRepositoryEntry>> {
+    let mut entries: Vec<RecentRepositoryEntry> = stored
+        .iter()
+        .map(|(_, record)| RecentRepositoryEntry {
+            path: record.value.path.clone(),
+            opened_at: record.value.opened_at,
             availability: None,
             remote: None,
         })
-        .collect::<Vec<_>>();
+        .collect();
+    entries.sort_by(|left, right| {
+        right.opened_at.cmp(&left.opened_at).then_with(|| left.path.cmp(&right.path))
+    });
     validate(&entries, RECENT_REPOSITORY_LIMIT)?;
     Ok(entries)
 }
 
-fn stage_entries(
+fn stage_list(
     writes: &mut WriteSet,
     profile: RecentRepositoryProfile,
+    stored: &[StoredRow],
     entries: &[RecentRepositoryEntry],
 ) -> Result<()> {
+    for (key, record) in stored {
+        if !entries.iter().any(|entry| entry.path == record.value.path) {
+            writes.delete(&RECENT_REPOSITORIES, key)?;
+        }
+    }
     for entry in entries {
         writes.put(
             &RECENT_REPOSITORIES,
             &entry_key(profile, &entry.path),
-            &StoredRecentRepository { path: entry.path.clone(), opened_at: entry.opened_at },
+            &StoredRecentRepository::new(entry.path.clone(), entry.opened_at),
         )?;
     }
     Ok(())
@@ -133,7 +133,23 @@ pub fn list_recent_repositories(
     engine: &Engine,
     profile: RecentRepositoryProfile,
 ) -> Result<Vec<RecentRepositoryEntry>> {
-    list(&engine.snapshot()?, profile)
+    listed(&stored_rows(&engine.snapshot()?, profile)?)
+}
+
+fn stage_replacement(
+    snapshot: &Snapshot,
+    profile: RecentRepositoryProfile,
+    stored: &[StoredRow],
+    entries: &[RecentRepositoryEntry],
+) -> Result<WriteSet> {
+    let mut writes = WriteSet::new();
+    stage_list(&mut writes, profile, stored, entries)?;
+    for (key, pin) in snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))? {
+        if !entries.iter().any(|entry| entry.path == pin.value) {
+            writes.delete(&PINNED_REPOSITORIES, &key)?;
+        }
+    }
+    Ok(writes)
 }
 
 pub fn replace_recent_repositories(
@@ -141,21 +157,39 @@ pub fn replace_recent_repositories(
     profile: RecentRepositoryProfile,
     entries: &[RecentRepositoryEntry],
 ) -> Result<()> {
-    write_recent_repositories(engine, profile, entries, RECENT_REPOSITORY_LIMIT).map(drop)
+    validate(entries, RECENT_REPOSITORY_LIMIT)?;
+    engine.commit_optimistic(|snapshot| {
+        let stored = stored_rows(snapshot, profile)?;
+        Ok((stage_replacement(snapshot, profile, &stored, entries)?, ()))
+    })
 }
 
-fn write_recent_repositories(
+pub fn record_recent_repository(
     engine: &Engine,
     profile: RecentRepositoryProfile,
-    entries: &[RecentRepositoryEntry],
-    limit: usize,
+    entry: &RecentRepositoryEntry,
+    supersedes: impl Fn(&str) -> Result<bool>,
 ) -> Result<Option<String>> {
     engine.commit_optimistic(|snapshot| {
-        let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
-        validate(entries, limit)?;
-        let mut kept = entries.to_vec();
+        let stored = stored_rows(snapshot, profile)?;
+        let mut front = entry.clone();
+        let mut kept = Vec::new();
+        for existing in listed(&stored)? {
+            if existing.path == entry.path || supersedes(&existing.path)? {
+                continue;
+            }
+            let after = existing
+                .opened_at
+                .checked_add(1)
+                .ok_or_else(|| Error::Validation { reason: ORDER_EXHAUSTED.to_string() })?;
+            front.opened_at = front.opened_at.max(after);
+            kept.push(existing);
+        }
+        kept.insert(0, front);
+        validate(&kept, RECENT_REPOSITORY_LIMIT + FRONT_ENTRY_COUNT)?;
         let mut dropped_pin = None;
         if kept.len() > RECENT_REPOSITORY_LIMIT {
+            let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
             let (evicted, _) = kept
                 .iter()
                 .enumerate()
@@ -167,15 +201,25 @@ fn write_recent_repositories(
             dropped_pin =
                 pins.iter().any(|(_, pin)| pin.value == evicted.path).then_some(evicted.path);
         }
+        Ok((stage_replacement(snapshot, profile, &stored, &kept)?, dropped_pin))
+    })
+}
+
+pub fn remove_recent_repository(
+    engine: &Engine,
+    profile: RecentRepositoryProfile,
+    path: &str,
+) -> Result<RecentRepositoryEntry> {
+    let key = entry_key(profile, path);
+    engine.commit_optimistic(|snapshot| {
+        let removed = listed(&stored_rows(snapshot, profile)?)?
+            .into_iter()
+            .find(|entry| entry.path == path)
+            .ok_or_else(|| Error::Validation { reason: NOT_LISTED.to_string() })?;
         let mut writes = WriteSet::new();
-        writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
-        stage_entries(&mut writes, profile, &kept)?;
-        for (key, pin) in pins {
-            if !kept.iter().any(|entry| entry.path == pin.value) {
-                writes.delete(&PINNED_REPOSITORIES, &key)?;
-            }
-        }
-        Ok((writes, dropped_pin))
+        writes.delete(&RECENT_REPOSITORIES, &key)?;
+        writes.delete(&PINNED_REPOSITORIES, &key)?;
+        Ok((writes, removed))
     })
 }
 
@@ -186,14 +230,15 @@ pub fn relocate_recent_repository(
     to: &RecentRepositoryEntry,
 ) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
-        let listed = list(snapshot, profile)?;
-        let source = listed
+        let stored = stored_rows(snapshot, profile)?;
+        let current = listed(&stored)?;
+        let source = current
             .iter()
             .find(|entry| entry.path == from)
             .ok_or_else(|| Error::Validation { reason: RELOCATE_SOURCE_NOT_LISTED.to_string() })?;
         let relocated = RecentRepositoryEntry { opened_at: source.opened_at, ..to.clone() };
-        let mut entries = Vec::with_capacity(listed.len());
-        for entry in &listed {
+        let mut entries = Vec::with_capacity(current.len());
+        for entry in &current {
             if entry.path == from {
                 entries.push(relocated.clone());
             } else if entry.path != to.path {
@@ -204,8 +249,7 @@ pub fn relocate_recent_repository(
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
         let was_pinned = pins.iter().any(|(_, pin)| pin.value == from);
         let mut writes = WriteSet::new();
-        writes.delete_prefix(&RECENT_REPOSITORIES, &profile_prefix(profile))?;
-        stage_entries(&mut writes, profile, &entries)?;
+        stage_list(&mut writes, profile, &stored, &entries)?;
         for (key, pin) in pins {
             if pin.value == from {
                 writes.delete(&PINNED_REPOSITORIES, &key)?;
@@ -222,8 +266,7 @@ pub fn list_pinned_repositories(
     engine: &Engine,
     profile: RecentRepositoryProfile,
 ) -> Result<Vec<String>> {
-    let pins = engine.snapshot()?.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
-    Ok(pins.into_iter().map(|(_, pin)| pin.value).collect())
+    engine.snapshot()?.scan_values(&PINNED_REPOSITORIES, &profile_prefix(profile))
 }
 
 pub fn set_pinned_repository(
@@ -240,7 +283,7 @@ pub fn set_pinned_repository(
             return Ok((writes, ()));
         }
         if snapshot.get(&RECENT_REPOSITORIES, &key)?.is_none() {
-            return Err(Error::Validation { reason: PIN_NOT_LISTED.to_string() });
+            return Err(Error::Validation { reason: NOT_LISTED.to_string() });
         }
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
         if pins.iter().filter(|(_, pin)| pin.value != path).count() + 1 >= RECENT_REPOSITORY_LIMIT {
@@ -257,7 +300,8 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<String>> {
         let durable = self.durable_handle();
-        self.read(move || list_pinned_repositories(durable.handle()?.as_ref(), profile)).await
+        self.read(move || durable.with_engine(|engine| list_pinned_repositories(engine, profile)))
+            .await
     }
 
     pub async fn set_pinned_repository(
@@ -268,7 +312,7 @@ impl SqlStore {
     ) -> Result<()> {
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&path, &pinned, &profile))?, move || {
-            set_pinned_repository(durable.handle()?.as_ref(), profile, &path, pinned)
+            durable.with_engine(|engine| set_pinned_repository(engine, profile, &path, pinned))
         })
         .await
     }
@@ -278,7 +322,8 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<RecentRepositoryEntry>> {
         let durable = self.durable_handle();
-        self.read(move || list_recent_repositories(durable.handle()?.as_ref(), profile)).await
+        self.read(move || durable.with_engine(|engine| list_recent_repositories(engine, profile)))
+            .await
     }
 
     pub async fn replace_recent_repositories(
@@ -286,7 +331,23 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
         entries: Vec<RecentRepositoryEntry>,
     ) -> Result<()> {
-        self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT).await.map(drop)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&entries, &profile))?, move || {
+            durable.with_engine(|engine| replace_recent_repositories(engine, profile, &entries))
+        })
+        .await
+    }
+
+    pub async fn remove_recent_repository(
+        &self,
+        profile: RecentRepositoryProfile,
+        path: String,
+    ) -> Result<RecentRepositoryEntry> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&path, &profile))?, move || {
+            durable.with_engine(|engine| remove_recent_repository(engine, profile, &path))
+        })
+        .await
     }
 
     pub async fn relocate_recent_repository(
@@ -295,38 +356,23 @@ impl SqlStore {
         from: String,
         to: RecentRepositoryEntry,
     ) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        if self.recent_repository_writes_are_refused() {
-            return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
-        }
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&from, &to, &profile))?, move || {
-            relocate_recent_repository(durable.handle()?.as_ref(), profile, &from, &to)
+            durable.with_engine(|engine| relocate_recent_repository(engine, profile, &from, &to))
         })
         .await
     }
 
-    pub async fn record_recent_repositories(
+    pub async fn record_recent_repository(
         &self,
         profile: RecentRepositoryProfile,
-        entries: Vec<RecentRepositoryEntry>,
+        entry: RecentRepositoryEntry,
+        supersedes: impl Fn(&str) -> Result<bool> + Send + 'static,
     ) -> Result<Option<String>> {
-        self.write_recent_repositories(profile, entries, RECENT_REPOSITORY_LIMIT + 1).await
-    }
-
-    async fn write_recent_repositories(
-        &self,
-        profile: RecentRepositoryProfile,
-        entries: Vec<RecentRepositoryEntry>,
-        limit: usize,
-    ) -> Result<Option<String>> {
-        #[cfg(feature = "test-support")]
-        if self.recent_repository_writes_are_refused() {
-            return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
-        }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&entries, &profile))?, move || {
-            write_recent_repositories(durable.handle()?.as_ref(), profile, &entries, limit)
+        self.write(payload_bytes_of(&(&entry, &profile))?, move || {
+            durable
+                .with_engine(|engine| record_recent_repository(engine, profile, &entry, supersedes))
         })
         .await
     }

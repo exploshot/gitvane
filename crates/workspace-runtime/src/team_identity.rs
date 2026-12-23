@@ -1,15 +1,20 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
 use crate::repository_scope::{RepositoryAdmission, repository_identity_from_directory};
 
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use store::{SqlStore, TeamLogHead};
-use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, SignedChange, rejected};
+use store::{DurableGrantee, ReboundTeamDocuments, SqlStore, TeamLogHead};
+use team_docs::{
+    AttributedGraph, ChangeId, DeviceId, DeviceKey, KeyVault, SignedChange, TeamDocumentKind,
+    rejected,
+};
 
 pub const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const LOCAL_PEER: u64 = 1;
 const MAX_CHANGE_BYTES: usize = 1 << 20;
+const CHECKOUT_UNREACHABLE: &str = "a granted checkout could not be opened";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeviceIdentity {
@@ -45,13 +50,32 @@ impl ChangeSummary {
     }
 }
 
-pub fn trust_scope(admission: &RepositoryAdmission) -> Result<String> {
-    Ok(repository_identity_from_directory(admission.common())?.as_str().to_owned())
+pub fn trust_scope(store: &SqlStore, common: &Path) -> Result<String> {
+    recognise(store, RepositoryMark::of(common)?)
 }
 
-pub fn trust_scope_at(path: &str) -> Result<String> {
-    let metadata = git_engine::repository_metadata(path)?;
-    Ok(repository_identity_from_directory(metadata.common())?.as_str().to_owned())
+pub(crate) struct RepositoryMark {
+    repository: String,
+    id: Option<String>,
+}
+
+impl RepositoryMark {
+    pub(crate) fn of(common: &Path) -> Result<Self> {
+        let repository = repository_identity_from_directory(common)?.as_str().to_owned();
+        Ok(Self { repository, id: git_engine::repository_instance_id(common)? })
+    }
+}
+
+pub(crate) fn recognise(store: &SqlStore, mark: RepositoryMark) -> Result<String> {
+    let RepositoryMark { repository, id } = mark;
+    if let Some(id) = id {
+        store::recognise_team_repository(store, &repository, &id)?;
+    }
+    Ok(repository)
+}
+
+pub fn trust_scope_at(store: &SqlStore, path: &str) -> Result<String> {
+    trust_scope(store, git_engine::repository_metadata(path)?.common())
 }
 
 fn document_trust_scope(store: &SqlStore, document: &str) -> Result<String> {
@@ -85,12 +109,16 @@ pub fn trusted_devices(
     let local = device_identity(vault)?.device_id;
     Ok(TrustedDevices {
         local,
-        trusted: store::list_trusted_devices(store, &trust_scope(admission)?)?,
+        trusted: store::list_trusted_devices(store, &trust_scope(store, admission.common())?)?,
     })
 }
 
 pub fn trust(store: &SqlStore, admission: &RepositoryAdmission, device_hex: &str) -> Result<()> {
-    store::trust_device(store, &trust_scope(admission)?, &DeviceId::from_hex(device_hex)?.to_hex())
+    store::trust_device(
+        store,
+        &trust_scope(store, admission.common())?,
+        &DeviceId::from_hex(device_hex)?.to_hex(),
+    )
 }
 
 pub fn untrust(
@@ -108,7 +136,7 @@ pub fn untrust(
             reason: TeamDocumentRejection::LocalDeviceUntrust,
         });
     }
-    store::untrust_device(store, &trust_scope(admission)?, &device)
+    store::untrust_device(store, &trust_scope(store, admission.common())?, &device)
 }
 
 pub fn trusted_device_set(store: &SqlStore, repository: &str) -> Result<HashSet<DeviceId>> {
@@ -149,19 +177,80 @@ pub fn create_graph_document(
     document: &str,
 ) -> Result<ChangeSummary> {
     git_engine::validated_team_document_identifier(document)?;
-    let repository = repository_identity_from_directory(admission.common())?;
-    let key = local_device_key(store, vault, repository.as_str())?;
+    if TeamDocumentKind::for_document(document).is_some() {
+        return Err(rejected(TeamDocumentRejection::ReservedIdentifier));
+    }
+    let repository = trust_scope(store, admission.common())?;
+    let key = local_device_key(store, vault, &repository)?;
     let change = SignedChange::sign(&key, document, None, Vec::new(), None)?;
-    AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store, repository.as_str())?)?
+    AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store, &repository)?)?
         .apply(change.clone())?;
     store::create_team_document(
         store,
         document,
-        repository.as_str(),
+        &repository,
         &change.id().to_hex(),
         &encode_change(&change)?,
     )?;
     Ok(ChangeSummary::of(&change, false))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebindPlan {
+    holder: String,
+    pub repository: String,
+    pub unreachable: Vec<String>,
+    pub documents: usize,
+    pub trusted_devices: usize,
+}
+
+pub fn rebind_plan(
+    store: &SqlStore,
+    admission: &RepositoryAdmission,
+    document: &str,
+) -> Result<Option<RebindPlan>> {
+    let scope = trust_scope(store, admission.common())?;
+    let holder = document_trust_scope(store, document)?;
+    if holder == scope {
+        return Ok(None);
+    }
+    Ok(Some(RebindPlan {
+        repository: admission.canonical().display().to_string(),
+        unreachable: unreachable_checkouts(store, &holder)?,
+        documents: store::list_team_documents_of(store, &holder)?.len(),
+        trusted_devices: store::list_trusted_devices(store, &holder)?.len(),
+        holder,
+    }))
+}
+
+pub fn rebind_documents(
+    store: &SqlStore,
+    admission: &RepositoryAdmission,
+    confirmed: &RebindPlan,
+) -> Result<ReboundTeamDocuments> {
+    unreachable_checkouts(store, &confirmed.holder)?;
+    store::rebind_team_documents(store, &confirmed.holder, &trust_scope(store, admission.common())?)
+}
+
+fn unreachable_checkouts(store: &SqlStore, holder: &str) -> Result<Vec<String>> {
+    let mut unreachable = BTreeSet::new();
+    for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {
+        let load = store::load_authorized_repositories(store, grantee)?;
+        unreachable.extend(load.recoveries.iter().map(ToString::to_string));
+        for grant in load.grants {
+            match trust_scope_at(store, &grant.canonical_path) {
+                Ok(scope) if scope == holder => {
+                    return Err(rejected(TeamDocumentRejection::OwnedElsewhere));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::debug!(%error, path = grant.canonical_path, "{CHECKOUT_UNREACHABLE}");
+                    unreachable.insert(grant.canonical_path);
+                }
+            }
+        }
+    }
+    Ok(unreachable.into_iter().collect())
 }
 
 fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) -> Result<()> {
@@ -185,8 +274,8 @@ pub fn revert_change(
     agent: Option<String>,
 ) -> Result<ChangeSummary> {
     let target = ChangeId::from_hex(change_hex)?;
-    let (mut graph, head) = load_log(store, document)?;
     let key = local_device_key(store, vault, &document_trust_scope(store, document)?)?;
+    let (mut graph, head) = load_log(store, document)?;
     let change = graph.revert(&key, agent, target)?;
     persist_change(store, &change, head)?;
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))

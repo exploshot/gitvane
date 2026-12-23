@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredAgentRun, StoredBusPrincipal, StoredBusThread};
+
 use agent_mcp::broker::{ReadCheckpoint, ToolBroker, ToolReadSource};
 use agent_mcp::inbox::{BusInbox, DOORBELL_METHOD, doorbell_message};
 use serde_json::json;
@@ -7,10 +11,7 @@ use shared_types::agent_bus::{BusMcpTool, BusPageRequest, BusPrincipalId};
 use shared_types::agent_tooling::{GitVaneTool, RunToolGrant, ToolDecision};
 use std::sync::Arc;
 use std::time::Duration;
-use store::{
-    BusFixture, StoredAgentRun, StoredBusPrincipal, StoredBusRunPrincipal, StoredBusThread,
-    open_app_sql_store,
-};
+use store::{StoredBusRunPrincipal, open_app_sql_store};
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -64,7 +65,7 @@ fn grant(value: &str) -> RunToolGrant {
 
 fn fixture() -> Fixture {
     let directory = TempDir::new().expect("temporary directory");
-    let seed = BusFixture::open(directory.path()).expect("bus fixture");
+    let seed = BusSeed::open(directory.path()).expect("bus fixture");
     for run_hex in [RUN_HEX, OTHER_RUN_HEX] {
         seed.put_run(&StoredAgentRun::running(run_hex, OWNER, FENCE as i64, None)).expect("run");
         seed.put_principal(&StoredBusPrincipal::agent_run(
@@ -211,7 +212,7 @@ async fn inbox_send_read_ack_and_page_use_own_principal() {
 async fn session_inbox_is_listed_signaled_read_and_acked_by_its_run() {
     const SESSION_PRINCIPAL: &str = "session-principal";
     let fixture = fixture();
-    let seed = BusFixture::open(fixture._directory.path()).expect("bus fixture");
+    let seed = BusSeed::open(fixture._directory.path()).expect("bus fixture");
     seed.put_run(&StoredAgentRun::running(RUN_HEX, OWNER, FENCE as i64, Some("session-one")))
         .expect("session run");
     seed.put_principal(&StoredBusPrincipal::agent_session(

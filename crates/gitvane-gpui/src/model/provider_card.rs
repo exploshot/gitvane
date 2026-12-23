@@ -1,12 +1,11 @@
-use gitvane_core::ci_finished::{
-    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
-};
+use shared_types::check_outcome::CheckOutcome;
 use shared_types::provider::{
     ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
 };
 use shared_types::{
     PrReviewDecision, TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview,
+    TrackerLinkedIssue,
 };
 
 use super::provider_review::{state_label, state_tone};
@@ -33,6 +32,19 @@ pub struct CardValue {
 impl From<String> for CardValue {
     fn from(text: String) -> Self {
         Self { text, color: None, avatar: None, chip: false, tag: None }
+    }
+}
+
+impl From<&TrackerLinkedIssue> for CardValue {
+    fn from(linked: &TrackerLinkedIssue) -> Self {
+        Self {
+            tag: linked.state.as_ref().map(|state| state.name.clone()),
+            ..Self::from(copy::issue_linked_line(
+                &linked.link_type,
+                &linked.issue_id,
+                &linked.summary,
+            ))
+        }
     }
 }
 
@@ -138,18 +150,7 @@ impl CardView {
                 (copy::ISSUE_BRANCHES, plain(view.branches.clone())),
                 (
                     copy::ISSUE_LINKED_ISSUES,
-                    issue
-                        .linked_issues
-                        .iter()
-                        .map(|linked| CardValue {
-                            tag: linked.state.as_ref().map(|state| state.name.clone()),
-                            ..CardValue::from(copy::issue_linked_line(
-                                &linked.link_type,
-                                &linked.issue_id,
-                                &linked.summary,
-                            ))
-                        })
-                        .collect(),
+                    issue.linked_issues.iter().map(CardValue::from).collect(),
                 ),
                 (copy::ISSUE_LINKED_PULL_REQUESTS, plain(pull_requests)),
                 (copy::ISSUE_COMMENTS, plain(comments)),
@@ -195,7 +196,7 @@ impl CardView {
                             (
                                 copy::PROVIDER_CARD_BRANCHES,
                                 plain([copy::repo_pr_branches(
-                                    &request.source_branch,
+                                    request.source_branch.as_deref(),
                                     &request.target_branch,
                                 )]),
                             ),
@@ -225,6 +226,7 @@ impl CardView {
         let source = match issue.source {
             ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB,
             ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB,
+            ProviderKind::Forgejo => copy::ISSUES_SOURCE_FORGEJO,
         };
         Self {
             target: CardTarget::Issue,
@@ -269,12 +271,15 @@ fn checks_line(
     if !complete(checks) || !complete(statuses) {
         return None;
     }
-    let states: Vec<&str> = checks.items.iter().chain(&statuses.items).map(check_state).collect();
-    let counted =
-        |set: &[&str]| -> i64 { states.iter().map(|state| i64::from(set.contains(state))).sum() };
-    let total: i64 = states.iter().map(|_| 1).sum();
-    let success = counted(&CHECK_SUCCESS_STATES);
-    let failure = counted(&CHECK_FAILURE_STATES);
-    let neutral = counted(&CHECK_NEUTRAL_STATES);
-    Some(copy::provider_card_checks(success, failure, neutral, total - success - failure - neutral))
+    let (mut passed, mut failed, mut cancelled, mut neutral, mut pending) = (0, 0, 0, 0, 0);
+    for check in checks.items.iter().chain(&statuses.items) {
+        match CheckOutcome::of_check(check) {
+            CheckOutcome::Passed => passed += 1,
+            CheckOutcome::Failed => failed += 1,
+            CheckOutcome::Cancelled => cancelled += 1,
+            CheckOutcome::Neutral => neutral += 1,
+            CheckOutcome::Running | CheckOutcome::Pending | CheckOutcome::Unknown => pending += 1,
+        }
+    }
+    Some(copy::provider_card_checks(passed, failed, cancelled, neutral, pending))
 }

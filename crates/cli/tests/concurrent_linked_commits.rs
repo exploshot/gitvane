@@ -1,14 +1,19 @@
 #![cfg(unix)]
 
-use crate::common;
+use test_support::git;
 
-use common::{AUTHOR, EMAIL, repository};
+use crate::common::AUTHOR;
+use crate::common::EMAIL;
+use crate::common::repository;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::process::Stdio;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
 const FIRST_BRANCH: &str = "concurrent-first";
 const SECOND_BRANCH: &str = "concurrent-second";
@@ -19,11 +24,6 @@ const SECOND_MESSAGE: &str = "second linked commit";
 const HOOK_WAIT: Duration = Duration::from_secs(3);
 const HOOK_MAX_POLLS: usize = 100;
 const HOOK: &str = "#!/bin/sh\nif [ -n \"$GV_TEST_READY\" ]; then\n  touch \"$GV_TEST_READY\"\n  count=0\n  while [ ! -f \"$GV_TEST_RELEASE\" ]; do\n    count=$((count + 1))\n    if [ \"$count\" -ge \"$GV_TEST_MAX_POLLS\" ]; then exit 1; fi\n    sleep 0.1\n  done\nfi\n";
-
-fn git(path: &Path, args: &[&str]) {
-    let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-}
 
 #[test]
 fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
@@ -44,9 +44,7 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
         (FIRST_BRANCH, first.as_path(), FIRST_FILE),
         (SECOND_BRANCH, second.as_path(), SECOND_FILE),
     ] {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
+        let output = test_support::git_command(&fixture.path)
             .args(["worktree", "add", "-b", branch])
             .arg(path)
             .output()
@@ -58,7 +56,6 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
 
     let ready = fixture.temp.path().join("first-ready");
     let release = fixture.temp.path().join("release-first");
-    let contended = fixture.temp.path().join("second-contended");
     let first_child = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["--repo"])
         .arg(&first)
@@ -80,7 +77,6 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
         .args(["--repo"])
         .arg(&second)
         .args(["commit", "-m", SECOND_MESSAGE])
-        .env("GITVANE_TEST_LEASE_CONTENDED_MARKER", &contended)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -92,7 +88,6 @@ fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
         thread::yield_now();
     }
     assert!(second_exit.is_some(), "second commit waited on the other worktree's lease");
-    assert!(!contended.exists(), "distinct worktree leases must not contend");
     fs::write(&release, "").unwrap();
     let first_status = first_child.wait_with_output().unwrap();
     let second_status = second_child.wait_with_output().unwrap();

@@ -56,6 +56,50 @@ pub(super) fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
     payload
 }
 
+fn checked_lane_environment(command: &GuestCommandSpec, allowed: &[&str]) -> Result<()> {
+    let reference = launch_descriptor(&command.input, &command.stdin)?;
+    let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
+    let mut expected = allowed.iter().copied().collect::<BTreeSet<_>>();
+    if let Some(reference) = &reference {
+        expected.insert(STAGED_CONFLICT_BUNDLE_PATH_ENV);
+        if !command.environment.iter().any(|(name, value)| {
+            name == STAGED_CONFLICT_BUNDLE_PATH_ENV && value == &reference.path
+        }) {
+            return Err(invalid_launch_environment());
+        }
+    }
+    if command.environment.len() != expected.len() || actual != expected {
+        return Err(invalid_launch_environment());
+    }
+    Ok(())
+}
+
+pub(super) fn guest_key_command(command: &GuestCommandSpec) -> Result<GuestCommandSpec> {
+    let (key, allowed): (&str, &[&str]) = match command.program {
+        CODEX_PROGRAM => (CODEX_ENV_KEY, &[CODEX_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY]),
+        CLAUDE_PROGRAM => {
+            (CLAUDE_ENV_KEY, &[CLAUDE_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY])
+        }
+        _ => return Err(invalid_launch_environment()),
+    };
+    checked_lane_environment(command, allowed)?;
+    if !command
+        .environment
+        .iter()
+        .any(|(name, value)| name == key && value == GUEST_KEY_PLACEHOLDER)
+    {
+        return Err(invalid_launch_environment());
+    }
+    let mut guest = command.clone();
+    guest.environment.retain(|(name, _)| name != GUEST_EGRESS_ACCOUNT_KEY);
+    if command.program == CODEX_PROGRAM {
+        guest
+            .environment
+            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), GUEST_CA_CERTIFICATE.to_owned()));
+    }
+    Ok(guest)
+}
+
 pub fn guest_subscription_command(
     command: &GuestCommandSpec,
     cli: &str,
@@ -69,45 +113,18 @@ pub fn guest_subscription_command(
             CLAUDE_GUEST_PROFILE,
             &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
         ),
-        _ => {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
-        }
+        ANTIGRAVITY_CLI => ("", "", &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY]),
+        _ => return Err(invalid_launch_environment()),
     };
-    let reference = launch_descriptor(&command.input, &command.stdin)?;
-    let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
-    let mut expected = allowed.iter().copied().collect::<BTreeSet<_>>();
-    if let Some(reference) = &reference {
-        expected.insert(STAGED_CONFLICT_BUNDLE_PATH_ENV);
-        if !command.environment.iter().any(|(name, value)| {
-            name == STAGED_CONFLICT_BUNDLE_PATH_ENV && value == &reference.path
-        }) {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
-        }
-    }
-    if command.environment.len() != expected.len() || actual != expected {
-        return Err(refused(
-            MicroVmStage::Preflight,
-            MicroVmRefusal::InvalidGuestLaunchEnvironment,
-        ));
-    }
+    checked_lane_environment(command, allowed)?;
     let refresh_account = if cli == CODEX_CLI {
         let account = command
             .environment
             .iter()
             .find(|(name, _)| name == GUEST_EGRESS_ACCOUNT_KEY)
             .map(|(_, value)| value)
-            .ok_or_else(|| {
-                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-            })?;
-        Some(AccountId::try_from(account.to_owned()).map_err(|_| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?)
+            .ok_or_else(invalid_launch_environment)?;
+        Some(AccountId::try_from(account.to_owned()).map_err(|_| invalid_launch_environment())?)
     } else {
         None
     };
@@ -127,7 +144,7 @@ pub fn guest_subscription_command(
     if cli == CODEX_CLI {
         guest
             .environment
-            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), CODEX_GUEST_CA_CERTIFICATE.to_owned()));
+            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), GUEST_CA_CERTIFICATE.to_owned()));
     }
     Ok(guest)
 }
@@ -153,19 +170,16 @@ pub(super) fn append_guest_environment(
     environment: &[(std::ffi::OsString, std::ffi::OsString)],
 ) -> Result<()> {
     for (name, value) in environment {
-        let name = name.to_str().ok_or_else(|| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?;
-        let value = value.to_str().ok_or_else(|| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?;
+        let name = name.to_str().ok_or_else(invalid_launch_environment)?;
+        let value = value.to_str().ok_or_else(invalid_launch_environment)?;
         if command.environment.iter().any(|(key, _)| key == name) {
-            return Err(refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InvalidGuestLaunchEnvironment,
-            ));
+            return Err(invalid_launch_environment());
         }
         command.environment.push((name.to_owned(), value.to_owned()));
     }
     Ok(())
+}
+
+fn invalid_launch_environment() -> Error {
+    refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
 }

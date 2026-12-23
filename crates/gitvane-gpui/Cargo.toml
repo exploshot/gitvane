@@ -8,14 +8,16 @@ license.workspace = true
 [lib]
 name = "gitvane_gpui"
 path = "src/lib.rs"
+test = false
 
 [features]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
-qa-bridge = ["gpui/test-support", "dep:serde"]
+qa-bridge = ["gpui/test-support"]
 
 [[bin]]
 name = "gitvane-gpui"
 path = "src/main.rs"
+test = false
 
 [[test]]
 name = "gitvane_gpui_integration"
@@ -27,6 +29,7 @@ path = "tests/qa_bridge_protocol.rs"
 required-features = ["qa-bridge"]
 
 [dependencies]
+base64 = { workspace = true }
 image = { workspace = true }
 chrono = { workspace = true }
 git-engine = { workspace = true }
@@ -36,23 +39,25 @@ gpui-base = { workspace = true }
 gpui-component = { workspace = true }
 gpui-kit-assets = { workspace = true }
 gpui_platform = { workspace = true }
+jiff = { workspace = true }
 providers = { workspace = true }
 review-analysis = { workspace = true }
-serde = { workspace = true, optional = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+team-docs = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+test-support = { workspace = true }
 providers-remote = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
-store = { workspace = true, features = ["test-fixtures"] }
 team-docs = { workspace = true }
 

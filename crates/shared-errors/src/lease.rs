@@ -2,6 +2,10 @@
 pub enum LeaseError {
     #[error("lease state is unavailable")]
     StateUnavailable,
+    #[error("lease storage failed: {detail}")]
+    Storage { detail: String },
+    #[error("lease ledger is busy")]
+    LedgerBusy,
     #[error("worktree authority refused the operation")]
     AuthorityRefused,
     #[error("lease owner belongs to a different runtime")]

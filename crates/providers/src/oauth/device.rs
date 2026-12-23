@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use reqwest::{StatusCode, Url};
+use reqwest::StatusCode;
 use shared_errors::{Error, Result};
 use shared_types::gitvane_account::{MIN_POLL_INTERVAL_SECONDS, SLOW_DOWN_INCREMENT_SECONDS};
 
@@ -8,7 +8,7 @@ use super::config::{
     GITHUB_DEVICE_CODE_URL, GITHUB_DEVICE_GRANT, GITHUB_TOKEN_URL, GITHUB_VERIFICATION_URL,
 };
 use super::form::{endpoint, post_form};
-use super::grant::{GrantedToken, provider_error_code};
+use super::grant::{GrantedToken, provider_error_code, sanitized};
 use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;
@@ -26,35 +26,6 @@ const BAD_REFRESH_TOKEN: &str = "bad_refresh_token";
 const INVALID_GRANT: &str = "invalid_grant";
 const REJECTED_REFRESH: &str = "GitHub refused the refresh request";
 const REJECTED_POLL: &str = "GitHub rejected the device authorization request";
-pub const DEVICE_ENDPOINT_ENV: &str = "GITVANE_OAUTH_DEVICE_ENDPOINT";
-const LOOPBACK_HOST: &str = "127.0.0.1";
-const LOOPBACK_SCHEME: &str = "http";
-const INVALID_DEVICE_ENDPOINT: &str = "provider OAuth device endpoint is invalid";
-
-fn device_endpoint() -> Result<Url> {
-    let raw = match std::env::var(DEVICE_ENDPOINT_ENV) {
-        Ok(raw) => raw,
-        Err(std::env::VarError::NotPresent) => {
-            return endpoint(GITHUB_DEVICE_CODE_URL, ProviderKind::GitHub);
-        }
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: INVALID_DEVICE_ENDPOINT.to_owned() });
-        }
-    };
-    let url = Url::parse(&raw)
-        .map_err(|_| Error::Validation { reason: INVALID_DEVICE_ENDPOINT.to_owned() })?;
-    if url.scheme() != LOOPBACK_SCHEME
-        || url.host_str() != Some(LOOPBACK_HOST)
-        || url.username() != ""
-        || url.password().is_some()
-        || url.fragment().is_some()
-        || url.query().is_some()
-    {
-        return Err(Error::Validation { reason: INVALID_DEVICE_ENDPOINT.to_owned() });
-    }
-    Ok(url)
-}
-
 #[derive(Debug)]
 pub struct DeviceAuthorization {
     pub device_code: OAuthSecret,
@@ -82,7 +53,7 @@ pub async fn request_device_code(
     let scope = scopes.join(" ");
     let value = post_form(
         transport,
-        device_endpoint()?,
+        endpoint(GITHUB_DEVICE_CODE_URL, ProviderKind::GitHub)?,
         &[("client_id", client_id), ("scope", &scope)],
         ProviderKind::GitHub.label(),
     )
@@ -174,15 +145,6 @@ pub(crate) fn valid_user_code(user_code: &str) -> bool {
 
 pub fn next_interval(current: u64) -> u64 {
     current.saturating_add(SLOW_DOWN_INCREMENT_SECONDS)
-}
-
-pub const MAX_ERROR_CODE_BYTES: usize = 64;
-
-pub(crate) fn sanitized(code: &str) -> String {
-    code.chars()
-        .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
-        .take(MAX_ERROR_CODE_BYTES)
-        .collect()
 }
 
 pub async fn refresh_grant(

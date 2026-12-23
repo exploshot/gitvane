@@ -2,12 +2,13 @@ use crate::GlobalArgs;
 use crate::commands::revision::resolve_revision;
 use crate::commands::{agent_bus, agent_conflict, agent_tool};
 use crate::data_dir;
-use crate::reply::{Failure, Output};
+use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::{Local, Remote, Target};
 use crate::views;
 use clap::Subcommand;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
+use gitvane_core::run_host;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -15,19 +16,20 @@ use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentArtifactChunk;
 use shared_types::agent_history::{
-    AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
-    PoolHistoryRetentionSweepStatus,
+    AgentRunDetail, AgentRunLog, AgentRunLogCursor, PoolHistoryRetentionOutcome,
+    PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentRunStep,
+    AgentWorktreeOwnershipSnapshot, RunState,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::repository_insights::{AgentToolRunStats, RepositoryAgentRunStatsOutcome};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::publish_author_run;
 use workspace_runtime::agent_environment::{
@@ -53,15 +55,14 @@ use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 
 const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
+const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on this computer";
 const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
-const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
@@ -80,6 +81,17 @@ const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const RUN_CURSOR_SEPARATOR: char = ':';
 const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
 const JSON_VALUE: &str = "JSON";
+const STOP_HOST_ABOUT: &str =
+    "End this repository's background agent run host and stop the runs it still has";
+const ATTACH_LONGEST_PAUSE: Duration = Duration::from_secs(1);
+const STOP_HOST_COMMAND: &str = "agent.stop-host";
+const HOST_STOPPED: &str = "Agent run host ended";
+const HOST_NOT_RUNNING: &str = "No agent run host is running for this repository";
+const OWNER_LOST_UNSETTLED: &str =
+    "the process of a run is gone and no agent run host could settle it";
+const LOG_ELSEWHERE: &str =
+    "The live output of this run is only available from the process that runs it.";
+const LOG_SKIPPED: &str = "bytes of older output are no longer available";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
 const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
@@ -111,11 +123,13 @@ const START_ABOUT: &str = "Start an agent run from a JSON request";
 const SHOW_ABOUT: &str = "Show one agent run";
 const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
 const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
+const ATTACH_ABOUT: &str = "Follow the steps and live output of a run until it ends or waits; interrupting detaches and leaves the run going";
 const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const ACCOUNT_HELP: &str = "Run with this model account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
 const UNBORN_HEAD: &str = "the repository has no commits to author against";
@@ -150,11 +164,12 @@ const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
 const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
+const ATTACH_COMMAND: &str = "agent.run.attach";
 const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
 const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
 const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
-const STATS_TOKENS_NOT_REPORTED: &str = "not reported";
+const STATS_NOT_REPORTED: &str = "not reported";
 const STATS_USD_MICROS: u64 = 1_000_000;
 const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -204,6 +219,8 @@ pub enum AgentCommand {
     },
     #[command(about = STATS_ABOUT)]
     Stats,
+    #[command(about = STOP_HOST_ABOUT)]
+    StopHost,
     #[command(about = LEASE_ABOUT)]
     Lease {
         #[command(subcommand)]
@@ -378,6 +395,13 @@ pub enum RunCommand {
         #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
     },
+    #[command(about = ATTACH_ABOUT)]
+    Attach {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to follow")]
+        run_id: String,
+        #[arg(long, help = "Report steps after this sequence number")]
+        after_step_sequence: Option<u64>,
+    },
     #[command(about = LIST_ABOUT)]
     List {
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
@@ -409,6 +433,8 @@ pub enum RunCommand {
         title: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ACCOUNT_HELP)]
+        account: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -530,6 +556,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         AgentCommand::Env { command } => return run_env(command, target).await,
         AgentCommand::Run { command } => command,
         AgentCommand::Stats => RunCommand::Stats,
+        AgentCommand::StopHost => return stop_host(target.local()?).await,
         AgentCommand::Lease { command } => return run_lease(command, target).await,
         AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
         AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
@@ -540,70 +567,109 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         }
     };
     let Target::Local(local) = target else {
-        return run_remote(command, target, json).await;
+        return run_remote(command, target, target, json).await;
     };
     if matches!(&command, RunCommand::Start { inject_credential: true, .. }) {
         return Err(Error::Validation { reason: INJECT_REMOTE_ONLY.to_owned() }.into());
     }
-    Box::pin(run_local(command, local, json)).await
+    Box::pin(run_local(command, target, local, json)).await
 }
 
-async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Output, Failure> {
-    if matches!(
+async fn run_on_host(
+    command: RunCommand,
+    source: &Target,
+    local: &Local,
+    json: bool,
+) -> Result<Output, Failure> {
+    let host =
+        Remote::launch_run_host(local.common_directory()).await?.ok_or_else(host_unavailable)?;
+    run_remote(command, &Target::Remote(Box::new(host)), source, json).await
+}
+
+async fn stop_host(local: &Local) -> Result<Output, Failure> {
+    let process = run_host::stop(local.common_directory()).await?;
+    let text = match process {
+        Some(process) => format!("{HOST_STOPPED}\t{process}"),
+        None => HOST_NOT_RUNNING.to_owned(),
+    };
+    bounded_output(STOP_HOST_COMMAND, &serde_json::json!({ "process": process }), text)
+}
+
+async fn reads_lost_run(
+    command: &RunCommand,
+    local: &Local,
+    store: &SqlStore,
+    services: &RunServices,
+) -> Result<bool, Failure> {
+    match command {
+        RunCommand::Show { run_id }
+        | RunCommand::Detail { run_id, .. }
+        | RunCommand::Attach { run_id, .. } => {
+            let (run_id, _) = admit_run(local, store, run_id.clone()).await?;
+            Ok(services.owner_lost(run_id).await?)
+        }
+        RunCommand::List { cursor, limit } => {
+            let repository = local.repository_path()?.to_owned();
+            for run in services.list(repository, cursor.clone(), *limit).await?.rows() {
+                if services.owner_lost(run.run_id).await? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+async fn run_local(
+    command: RunCommand,
+    source: &Target,
+    local: &Local,
+    json: bool,
+) -> Result<Output, Failure> {
+    let wait = !matches!(
         &command,
-        RunCommand::Start { .. }
+        RunCommand::List { .. }
             | RunCommand::Show { .. }
             | RunCommand::Detail { .. }
+            | RunCommand::Attach { .. }
             | RunCommand::Output { .. }
-            | RunCommand::List { .. }
-            | RunCommand::Stats
             | RunCommand::Replay { .. }
             | RunCommand::Artifact { .. }
-            | RunCommand::Author { .. }
-            | RunCommand::Publish { .. }
-            | RunCommand::Session { .. }
-            | RunCommand::Owners { .. }
-            | RunCommand::OwnerField { .. }
-            | RunCommand::Pause { .. }
-            | RunCommand::Resume { .. }
-            | RunCommand::Cancel { .. }
-    ) {
-        let discovered = Remote::discover_for_repository(local.path()).await;
-        let discovered = match discovered {
-            Ok(discovered) => discovered,
-            Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
-                return stats_unavailable();
-            }
-            Err(error) => return Err(error),
-        };
-        match discovered {
-            Some(remote) => {
-                return run_remote(command, &Target::Remote(Box::new(remote)), json).await;
-            }
-            None if matches!(&command, RunCommand::Stats) => {
-                return stats_unavailable();
-            }
-            None if matches!(
-                &command,
-                RunCommand::Start { .. }
-                    | RunCommand::Author { run_id: None, .. }
-                    | RunCommand::Show { .. }
-                    | RunCommand::Output { .. }
-                    | RunCommand::List { .. }
-                    | RunCommand::Replay { .. }
-            ) =>
-            {
-                return Err(host_unavailable());
-            }
-            None => {}
+            | RunCommand::Stats
+    );
+    let discovered = match Remote::discover_for_repository(local.path(), wait).await {
+        Ok(Some(remote)) => Ok(Some(remote)),
+        Ok(None) => Remote::run_host(local.common_directory()).await,
+        Err(error) => Err(error),
+    };
+    match discovered {
+        Ok(Some(remote)) => {
+            return run_remote(command, &Target::Remote(Box::new(remote)), source, json).await;
         }
+        Ok(None) if matches!(&command, RunCommand::Stats) => return stats_unavailable(),
+        Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
+            return stats_unavailable();
+        }
+        Ok(None) => {}
+        Err(error) if matches!(&error, Failure::Local(Error::AgentRunHostOutdated { .. })) => {
+            match &command {
+                RunCommand::Stats => return stats_unavailable(),
+                RunCommand::Pause { .. } | RunCommand::Cancel { .. } => return Err(error),
+                _ => {}
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    if matches!(&command, RunCommand::Start { .. } | RunCommand::Author { run_id: None, .. }) {
+        return run_on_host(command, source, local, json).await;
     }
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let queued_cancel = match &command {
         RunCommand::Resume { run_id, .. } => {
             admit_run(local, store.as_ref(), run_id.clone()).await?;
-            return Err(host_unavailable());
+            return run_on_host(command, source, local, json).await;
         }
         RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
             let (_, record) = admit_run(local, store.as_ref(), run_id.clone()).await?;
@@ -626,7 +692,7 @@ async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Out
                     && record.run.state == RunState::Queued
                     && record.owner_instance_id.is_some()
             {
-                return Err(host_unavailable());
+                return run_on_host(command, source, local, json).await;
             }
             if matches!(&command, RunCommand::Cancel { .. }) && record.run.state == RunState::Queued
             {
@@ -642,34 +708,43 @@ async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Out
         agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
             .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
     let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts(
-            local.scope(),
-            Arc::clone(&store),
-            GitScheduler::new(Default::default())?,
-            Arc::new(leases),
-            DEFAULT_RUN_CAPACITY,
-            launch,
-        )?
+    let initialize_services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts
     } else {
-        RunServices::new_isolated(
-            local.scope(),
-            Arc::clone(&store),
-            GitScheduler::new(Default::default())?,
-            Arc::new(leases),
-            DEFAULT_RUN_CAPACITY,
-            launch,
-        )?
-    }
+        RunServices::new_isolated
+    };
+    let services = initialize_services(
+        local.scope(),
+        Arc::clone(&store),
+        GitScheduler::new(Default::default())?,
+        Arc::new(leases),
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )?
     .with_history_root(root);
     if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
     }
-    run_with_services_mode(command, local, store, &services, json).await
+    if reads_lost_run(&command, local, store.as_ref(), &services).await? {
+        match Remote::recovered_run_host(local.common_directory()).await {
+            Ok(Some(host)) => {
+                return run_remote(command, &Target::Remote(Box::new(host)), source, json).await;
+            }
+            Ok(None) => eprintln!("{OWNER_LOST_UNSETTLED}"),
+            Err(error) => eprintln!(
+                "{OWNER_LOST_UNSETTLED}: {}",
+                crate::output::terminal_safe_field(&error.message())
+            ),
+        }
+    }
+    run_with_services(command, local, store, &services, json).await
 }
 
-fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+pub(crate) fn parse_run_request(
+    request: &str,
+    model: Option<String>,
+) -> Result<AgentRunRequest, Failure> {
     let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
     if let Some(model) = model {
         request.input = request.input.with_provider_model(ModelField::new(model)?);
@@ -692,10 +767,18 @@ async fn local_injected_credential(
         &store, &data_dir, account_id, &transport,
     )
     .await?;
+    if profile.payload().is_empty() {
+        return Err(Error::Validation { reason: INJECT_ACCOUNT_LOCAL_ONLY.to_owned() }.into());
+    }
     Ok(InjectedCredential::from_profile(&profile))
 }
 
-async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
+async fn run_remote(
+    command: RunCommand,
+    target: &Target,
+    source: &Target,
+    json: bool,
+) -> Result<Output, Failure> {
     let (name, operation) = match command {
         RunCommand::Start { request, model, inject_credential } => {
             let request = Box::new(parse_run_request(&request, model)?);
@@ -727,6 +810,14 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 limit,
             },
         ),
+        RunCommand::Attach { run_id, after_step_sequence } => {
+            return attach(
+                RunSource::Host { target, source, log_owner: None },
+                run_id,
+                after_step_sequence,
+            )
+            .await;
+        }
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
         }
@@ -749,8 +840,9 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
-            let head = target
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task), account } => {
+            let account = account.map(account_id_value).transpose()?;
+            let head = source
                 .read(ReadOperation::Status {})
                 .await?
                 .into_status()?
@@ -758,7 +850,7 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
                 .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
-                AgentRunOperation::StartAuthor { head, title, instructions: task },
+                AgentRunOperation::StartAuthor { head, title, instructions: task, account },
             )
         }
         RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
@@ -801,7 +893,7 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
         _ => None,
     };
-    let result = match target.agent_run(operation).await {
+    let result = match agent_run_at_owner(target, source, operation, &mut None).await {
         Ok(result) => result,
         Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
         Err(error) => return Err(error),
@@ -842,9 +934,150 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
         AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
         AgentRunResult::Session(session) => session_output(&session),
+        AgentRunResult::Log(_)
+        | AgentRunResult::WaitingToolCalls(_)
+        | AgentRunResult::ToolCallAnswered => Err(result_mismatch(name)),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),
     }
+}
+
+async fn agent_run_at_owner(
+    target: &Target,
+    source: &Target,
+    operation: AgentRunOperation,
+    owner: &mut Option<Box<run_host::RunHost>>,
+) -> Result<AgentRunResult, Failure> {
+    if owner.as_ref().is_some_and(|host| host.client.ended()) {
+        *owner = None;
+    }
+    if let Some(host) = owner.as_ref() {
+        match host.agent_run(operation.clone()).await {
+            Ok(AgentRunResult::Log(None)) => {}
+            Ok(answered) => return Ok(answered),
+            Err(error) if host.client.ended() => {
+                eprintln!("{}", crate::output::terminal_safe_field(&error.to_string()));
+            }
+            Err(error) => return Err(error.into()),
+        }
+        *owner = None;
+    }
+    let answered = target.agent_run(operation.clone()).await;
+    let Target::Local(local) = source else { return answered };
+    let elsewhere = run_host::owner_elsewhere(
+        local.common_directory(),
+        &operation,
+        answered.as_ref().map_err(Failure::code),
+    )
+    .await?;
+    match elsewhere {
+        Some(host) => {
+            let answered = host.agent_run(operation).await;
+            *owner = Some(Box::new(host));
+            Ok(answered?)
+        }
+        None => answered,
+    }
+}
+
+enum RunSource<'source> {
+    Host {
+        target: &'source Target,
+        source: &'source Target,
+        log_owner: Option<Box<run_host::RunHost>>,
+    },
+    Store(&'source RunServices),
+}
+
+impl RunSource<'_> {
+    async fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+    ) -> Result<AgentRunDetail, Failure> {
+        match self {
+            Self::Store(services) => {
+                Ok(services.detail(run_id, after_step_sequence, None, PAGE_LIMIT).await?)
+            }
+            Self::Host { target, .. } => {
+                let operation = AgentRunOperation::Detail {
+                    run_id,
+                    after_step_sequence,
+                    after_artifact_id: None,
+                    limit: PAGE_LIMIT,
+                };
+                match target.agent_run(operation).await? {
+                    AgentRunResult::Detail(detail) => Ok(*detail),
+                    _ => Err(result_mismatch(ATTACH_COMMAND)),
+                }
+            }
+        }
+    }
+
+    async fn log(
+        &mut self,
+        run_id: AgentRunId,
+        after: Option<AgentRunLogCursor>,
+    ) -> Result<Option<AgentRunLog>, Failure> {
+        match self {
+            Self::Store(services) => Ok(services.live_log(run_id, after)?),
+            Self::Host { target, source, log_owner } => {
+                let operation = AgentRunOperation::Log { run_id, after };
+                match agent_run_at_owner(target, source, operation, log_owner).await? {
+                    AgentRunResult::Log(log) => Ok(log),
+                    _ => Err(result_mismatch(ATTACH_COMMAND)),
+                }
+            }
+        }
+    }
+}
+
+async fn attach(
+    mut source: RunSource<'_>,
+    run_id: String,
+    mut after_step_sequence: Option<u64>,
+) -> Result<Output, Failure> {
+    let run_id = run_id_value(run_id)?;
+    let mut log_cursor = None;
+    let mut log_elsewhere = false;
+    let mut pause = agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL;
+    loop {
+        let detail = source.detail(run_id, after_step_sequence).await?;
+        for step in &detail.steps {
+            eprintln!("{}", step_line(step));
+            after_step_sequence = Some(step.sequence);
+        }
+        if detail.next_step_sequence.is_some() {
+            continue;
+        }
+        while let Some(log) = source.log(run_id, log_cursor).await? {
+            log_cursor = Some(log.next);
+            if log.skipped_bytes > 0 {
+                eprintln!("{} {LOG_SKIPPED}", log.skipped_bytes);
+            }
+            if log.text.is_empty() {
+                break;
+            }
+            eprint!("{}", crate::output::terminal_safe(&log.text));
+        }
+        if agent_conflict::settled(&detail.run) || detail.run.state == RunState::Idle {
+            return bounded_output(ATTACH_COMMAND, &detail.run, run_detail_line(&detail));
+        }
+        if log_cursor.is_none() && !log_elsewhere && matches!(source, RunSource::Store(_)) {
+            eprintln!("{LOG_ELSEWHERE}");
+            log_elsewhere = true;
+        }
+        tokio::time::sleep(pause).await;
+        pause = if log_cursor.is_none() {
+            (pause * 2).min(ATTACH_LONGEST_PAUSE)
+        } else {
+            agent_conflict::RUN_SETTLEMENT_POLL_INTERVAL
+        };
+    }
+}
+
+fn step_line(step: &AgentRunStep) -> String {
+    format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
 }
 
 fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
@@ -886,6 +1119,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
                     }
                 )
             })
+            .chain(ready.by_agent.iter().map(agent_tool_line))
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
@@ -895,10 +1129,32 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
     bounded_output(STATS_COMMAND, stats, text)
 }
 
+fn agent_tool_line(row: &AgentToolRunStats) -> String {
+    let agent = row.agent.map(|agent| format!("{agent:?}"));
+    let named = |name: Option<String>| match name {
+        Some(name) => name.escape_debug().to_string(),
+        None => STATS_NOT_REPORTED.to_owned(),
+    };
+    format!(
+        "{}\t{}\t{} runs\t{} finished\t{} completed\t{} ms\t{} in a pull request\t{} merged\t{} edited after the run ({} / {} merged runs known)",
+        named(agent),
+        named(row.provider.clone()),
+        row.run_count,
+        row.finished_count,
+        row.completed_count,
+        row.total_duration_ms,
+        row.delivered_count,
+        row.merged_count,
+        row.edited_count,
+        row.edit_known_count,
+        row.merged_count,
+    )
+}
+
 fn reported_tokens(tokens: Option<u64>) -> String {
     match tokens {
         Some(tokens) => tokens.to_string(),
-        None => STATS_TOKENS_NOT_REPORTED.to_owned(),
+        None => STATS_NOT_REPORTED.to_owned(),
     }
 }
 
@@ -962,15 +1218,6 @@ pub async fn run_with_services(
     local: &Local,
     store: Arc<SqlStore>,
     services: &RunServices,
-) -> Result<Output, Failure> {
-    run_with_services_mode(command, local, store, services, false).await
-}
-
-async fn run_with_services_mode(
-    command: RunCommand,
-    local: &Local,
-    store: Arc<SqlStore>,
-    services: &RunServices,
     json: bool,
 ) -> Result<Output, Failure> {
     let repository = local.repository_path()?.to_owned();
@@ -998,6 +1245,10 @@ async fn run_with_services_mode(
             let detail =
                 services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
+        RunCommand::Attach { run_id, after_step_sequence } => {
+            admit_run(local, store.as_ref(), run_id.clone()).await?;
+            attach(RunSource::Store(services), run_id, after_step_sequence).await
         }
         RunCommand::List { cursor, limit } => {
             let page = services.list(repository, cursor, limit).await?;
@@ -1053,8 +1304,8 @@ async fn run_with_services_mode(
                     workspace_runtime::jobs::MutationInterruption::Unsupported,
                     move |path, context| {
                         context.checkpoint()?;
-                        let repository_path = path.to_str().ok_or_else(|| Error::Validation {
-                            reason: REPOSITORY_PATH_INVALID.to_owned(),
+                        let repository_path = path.to_str().ok_or_else(|| {
+                            Error::RepositoryPathUnavailable { path: path.to_path_buf() }
                         })?;
                         gitvane_core::stack_journal::block_on(publish_author_run(
                             repository_path,
@@ -1163,6 +1414,13 @@ fn remote_unavailable() -> Failure {
     .into()
 }
 
+pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
+    let profile_root = model_providers::model_provider_profile_root(root);
+    let mut snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+    snapshot.accounts.retain(|account| !account.paid_by_key());
+    bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot))
+}
+
 pub async fn model_with_store(
     command: ModelCommand,
     store: Arc<SqlStore>,
@@ -1170,9 +1428,10 @@ pub async fn model_with_store(
     local: Option<&Local>,
 ) -> Result<Output, Failure> {
     let profile_root = model_providers::model_provider_profile_root(root);
-    let (name, snapshot) = match command {
+    let (name, revision, mutation) = match command {
         ModelCommand::Snapshot => {
-            (SNAPSHOT_COMMAND, model_providers::snapshot_with_probe(store, &profile_root).await?)
+            let snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
+            return bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot));
         }
         ModelCommand::Pool { run_id } => {
             let run_id = run_id_value(run_id)?;
@@ -1201,68 +1460,34 @@ pub async fn model_with_store(
         }
         ModelCommand::Add { profile, revision } => {
             let profile: AccountProfile = parse_payload(&profile, PROFILE_INVALID)?;
-            (
-                ADD_COMMAND,
-                model_providers::mutate_with_probe(
-                    store,
-                    &profile_root,
-                    revision,
-                    AccountRegistryMutation::Add(profile),
-                )
-                .await?,
-            )
+            (ADD_COMMAND, revision, AccountRegistryMutation::Add(profile))
         }
         ModelCommand::Remove { account_id, revision } => (
             REMOVE_COMMAND,
-            model_providers::mutate_with_probe(
-                store,
-                &profile_root,
-                revision,
-                AccountRegistryMutation::Remove(account_id_value(account_id)?),
-            )
-            .await?,
+            revision,
+            AccountRegistryMutation::Remove(account_id_value(account_id)?),
         ),
         ModelCommand::Reorder { account_ids, revision } => {
             let ids: Vec<String> = parse_payload(&account_ids, ORDER_INVALID)?;
             let ids = ids.into_iter().map(account_id_value).collect::<Result<Vec<_>, _>>()?;
-            (
-                REORDER_COMMAND,
-                model_providers::mutate_with_probe(
-                    store,
-                    &profile_root,
-                    revision,
-                    AccountRegistryMutation::Reorder(ids),
-                )
-                .await?,
-            )
+            (REORDER_COMMAND, revision, AccountRegistryMutation::Reorder(ids))
         }
         ModelCommand::Enable { account_id, enabled, revision } => (
             ENABLE_COMMAND,
-            model_providers::mutate_with_probe(
-                store,
-                &profile_root,
-                revision,
-                AccountRegistryMutation::SetEnabled {
-                    account: account_id_value(account_id)?,
-                    enabled,
-                },
-            )
-            .await?,
+            revision,
+            AccountRegistryMutation::SetEnabled { account: account_id_value(account_id)?, enabled },
         ),
         ModelCommand::Concurrency { account_id, cap, revision } => (
             CONCURRENCY_COMMAND,
-            model_providers::mutate_with_probe(
-                store,
-                &profile_root,
-                revision,
-                AccountRegistryMutation::SetConcurrency {
-                    account: account_id_value(account_id)?,
-                    concurrency_cap: cap,
-                },
-            )
-            .await?,
+            revision,
+            AccountRegistryMutation::SetConcurrency {
+                account: account_id_value(account_id)?,
+                concurrency_cap: cap,
+            },
         ),
     };
+    let snapshot =
+        model_providers::mutate_with_probe(store, &profile_root, revision, mutation).await?;
     bounded_output(name, &snapshot, model_text(&snapshot))
 }
 
@@ -1288,25 +1513,23 @@ fn field(value: &str) -> String {
 }
 
 fn run_line(run: &AgentRun) -> String {
-    let isolation = if run.required_isolation == IsolationClass::OsSandbox
-        || run.actual_isolation == Some(IsolationClass::OsSandbox)
-    {
-        OS_SANDBOX_WEAKER_LABEL
-    } else {
-        ""
-    };
     let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
-        format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
+        let reason = match failure {
+            shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
+                AgentRunError::SubscriptionRefreshFailed.to_string()
+            }
+            other => format!("{other:?}"),
+        };
+        format!("{FAILURE_LABEL}{}", views::sanitize(&reason))
     });
     format!(
-        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}",
         run.run_id,
         run.kind,
         run.state,
         run.revision,
         run.worktree_path.as_deref().map_or_else(String::new, field),
         run.disposition,
-        isolation,
         failure,
     )
 }
@@ -1554,6 +1777,12 @@ fn detail_text(detail: &AgentRunDetail) -> String {
                 lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
             }
         }
+        Some(shared_types::agent_runtime::RunFailure::ModelAccountRefused { refusal }) => {
+            lines.push(refusal.to_string());
+        }
+        Some(shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed) => {
+            lines.push(AgentRunError::SubscriptionRefreshFailed.to_string());
+        }
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
             lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
             if let Some(reason) = reason {
@@ -1604,9 +1833,7 @@ fn detail_text(detail: &AgentRunDetail) -> String {
     }
     lines.extend(denial_lines);
     lines.extend(allowed_lines);
-    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
-        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
-    }));
+    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(step_line));
     lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
         format!(
             "artifact\t{}\t{}\t{}",

@@ -23,6 +23,7 @@ pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}"
 
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";
 pub const MENU_APPLY_PATCH: &str = "Apply patch";
+pub const MENU_PASTE_PATCH: &str = "Paste patch";
 pub const MENU_START_PULL_REQUEST: &str = "Start a pull request";
 pub const MENU_VIEW_PULL_REQUEST: &str = "View pull request";
 pub const MENU_VIEW_PULL_REQUEST_CHANGES: &str = "View pull request changes";
@@ -56,6 +57,7 @@ pub const MENU_CREATE_ANNOTATED_TAG: &str = "Create annotated tag here";
 pub const MENU_EDIT_MESSAGE: &str = "Edit commit message";
 pub const MENU_DROP_COMMIT: &str = "Drop commit";
 pub const MENU_MOVE_DOWN: &str = "Move commit down";
+pub const MENU_MOVE_UP: &str = "Move commit up";
 pub const MENU_APPLY_STASH: &str = "Apply stash";
 pub const MENU_POP_STASH: &str = "Pop stash";
 pub const MENU_DROP_STASH: &str = "Drop stash";
@@ -89,6 +91,7 @@ pub const MENU_REASON_OUTSIDE_HEAD: &str =
     "This commit is not reachable from the current checked-out branch.";
 pub const MENU_REASON_INSPECTING: &str = "Checking availability";
 pub const MENU_REASON_INSPECT_FAILED: &str = "Availability could not be checked";
+pub const MENU_REASON_NO_NEWER_NEIGHBOR: &str = "There is no newer commit to move above";
 pub const MENU_REASON_NO_OLDER_NEIGHBOR: &str = "There is no older commit to move below";
 pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
 pub const CONTEXT_REBASE_CHECK_FAILED: &str = "Could not check whether the rebase can run";
@@ -117,6 +120,7 @@ pub const PROMPT_WORKTREE_NAME: &str = "Worktree name";
 pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
 pub const PROMPT_COMPARE_TARGET: &str = "Target branch, tag, or SHA";
 pub const PROMPT_EDIT_MESSAGE: &str = "Commit message";
+pub const PROMPT_PASTE_PATCH: &str = "Patch text";
 pub const PROMPT_SUBMIT: &str = "Apply";
 
 pub const JOB_CONTEXT_CHECKOUT: &str = "Checking out";
@@ -143,9 +147,7 @@ pub fn workdir_compare_subject(sha: &str) -> String {
     format!("{sha}..{WORKDIR_COMPARE_LABEL}")
 }
 
-pub fn worktree_wip_subject(target: &str) -> String {
-    format!("{target}..{WORKDIR_COMPARE_LABEL}")
-}
+pub use workdir_compare_subject as worktree_wip_subject;
 
 const WORKDIR_COMPARE_LABEL: &str = "working directory";
 
@@ -220,7 +222,13 @@ pub fn menu_delete_folder_remote_branches(count: usize) -> String {
     format!("Delete {} on remote in folder", plural(count, "branch", "branches"))
 }
 
-pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped: usize) -> String {
+pub fn folder_subject(
+    prefix: &str,
+    count: usize,
+    remote: Option<&str>,
+    skipped: usize,
+    unmerged: usize,
+) -> String {
     let location = remote.map_or_else(String::new, |remote| format!(" on remote {remote}"));
     let skipped = match (skipped, remote) {
         (0, _) => String::new(),
@@ -229,7 +237,11 @@ pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped:
             format!(", {skipped} skipped (remote HEAD, unresolved row or no commit)")
         }
     };
-    format!("{} in {prefix}{location}{skipped}", plural(count, "branch", "branches"))
+    let unmerged = match unmerged {
+        0 => String::new(),
+        count => format!(", {count} skipped (not fully merged)"),
+    };
+    format!("{} in {prefix}{location}{skipped}{unmerged}", plural(count, "branch", "branches"))
 }
 pub const SIDEBAR_LAYOUT_LOAD_FAILED: &str = "Could not restore the sidebar section layout";
 pub const SIDEBAR_LAYOUT_SAVE_FAILED: &str = "Could not save the sidebar section layout";

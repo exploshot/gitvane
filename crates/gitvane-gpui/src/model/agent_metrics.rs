@@ -2,8 +2,13 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Days, Local, NaiveDate};
 use shared_errors::{AgentHistoryRejection, Error, Result};
-use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
-use shared_types::{AgentRun, RunStepState};
+use shared_types::model_pool_history::{
+    ModelAccountWindow, ModelPoolBinding, ModelPoolObservability,
+};
+use shared_types::repository_insights::{
+    AgentToolRunStats, AgentTypeRunStats, RepositoryAgentRunStatsOutcome,
+};
+use shared_types::{AgentCli, AgentRun, RunStepState};
 
 use super::agent_runs::{
     AgentRunsModel, run_kind_label, run_state_label, run_title, sum_reported, usage_totals,
@@ -11,9 +16,11 @@ use super::agent_runs::{
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use super::insights::{StatTile, StatTone, group_thousands};
 use crate::copy;
+use crate::messages::escape_control;
 use crate::theme;
 
 const PERCENT_FULL: u64 = 100;
+const LIST_SEPARATOR: &str = ", ";
 const MIDNIGHT_GAP_HOURS: u32 = 1;
 
 pub const TILE_LABELS: [&str; 4] = [
@@ -23,7 +30,7 @@ pub const TILE_LABELS: [&str; 4] = [
     copy::AGENT_METRICS_COST,
 ];
 
-pub type KindRow = [String; 6];
+pub type StatsRow = [String; 6];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Share {
@@ -49,7 +56,8 @@ pub struct RunInspection {
 pub struct MetricsReady {
     pub selected: Option<RunInspection>,
     pub tiles: Vec<StatTile>,
-    pub kinds: Vec<KindRow>,
+    pub kinds: Vec<StatsRow>,
+    pub agents: Vec<StatsRow>,
     pub days: Vec<ShareRow>,
     pub isolation: Vec<ShareRow>,
 }
@@ -76,8 +84,8 @@ fn success_text(completed: u64, finished: u64) -> String {
     }
 }
 
-fn duration_text(stats: &AgentTypeRunStats) -> String {
-    match stats.total_duration_ms.checked_div(stats.measured_duration_count) {
+fn duration_text(total_ms: u64, measured: u64) -> String {
+    match total_ms.checked_div(measured) {
         None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
         Some(millis) => match i64::try_from(millis) {
             Ok(millis) => elapsed_label(millis / MILLIS_PER_SECOND),
@@ -98,14 +106,34 @@ fn cost_text(micros: Option<u64>) -> String {
     copy::or_not_reported(micros, copy::agent_runs_cost_usd)
 }
 
-fn kind_row(stats: &AgentTypeRunStats) -> KindRow {
+fn kind_row(stats: &AgentTypeRunStats) -> StatsRow {
     [
         run_kind_label(stats.kind).to_owned(),
         stats.run_count.to_string(),
         success_text(stats.completed_count, finished(stats)),
-        duration_text(stats),
+        duration_text(stats.total_duration_ms, stats.measured_duration_count),
         tokens_text(sum_reported([stats.input_tokens, stats.output_tokens].into_iter())),
         cost_text(stats.cost_micros_usd),
+    ]
+}
+
+fn agent_row(stats: &AgentToolRunStats) -> StatsRow {
+    let agent = copy::or_not_reported(stats.agent, |agent| {
+        match agent {
+            AgentCli::Codex => copy::MODEL_CODEX_NAME,
+            AgentCli::ClaudeCode => copy::MODEL_CLAUDE_NAME,
+            AgentCli::Antigravity => copy::MODEL_ANTIGRAVITY_NAME,
+        }
+        .to_owned()
+    });
+    let provider = copy::or_not_reported(stats.provider.as_deref(), escape_control);
+    [
+        copy::agent_metrics_agent(&agent, &provider),
+        stats.run_count.to_string(),
+        success_text(stats.completed_count, stats.finished_count),
+        duration_text(stats.total_duration_ms, stats.finished_count),
+        copy::agent_metrics_part(stats.merged_count, stats.delivered_count),
+        copy::agent_metrics_part(stats.edited_count, stats.edit_known_count),
     ]
 }
 
@@ -178,13 +206,58 @@ fn isolation(runs: &[AgentRun]) -> Vec<ShareRow> {
         .collect()
 }
 
+fn binding_text(binding: &ModelPoolBinding) -> String {
+    let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED);
+    [Some(binding.account_id.as_str()), binding.model.as_deref(), limited]
+        .into_iter()
+        .flatten()
+        .map(escape_control)
+        .collect::<Vec<_>>()
+        .join(LIST_SEPARATOR)
+}
+
+fn account_text(account: &ModelAccountWindow) -> String {
+    let limits = [
+        account.rate_failures,
+        account.spend_cap_failures,
+        account.quota_failures,
+        account.unknown_failures,
+    ]
+    .into_iter()
+    .fold(0, u32::saturating_add);
+    copy::agent_model_pool_window(
+        &escape_control(account.account_id.as_str()),
+        account.lease_count,
+        limits,
+    )
+}
+
+fn pool_facts(pool: &ModelPoolObservability) -> Vec<(&'static str, String)> {
+    let ModelPoolObservability::Available { bindings, accounts, capacity } = pool else {
+        return Vec::new();
+    };
+    let used = |account: &&ModelAccountWindow| {
+        bindings.iter().any(|binding| binding.account_id == account.account_id)
+    };
+    let latest = capacity
+        .iter()
+        .max_by_key(|sample| sample.observed_at_ms)
+        .map(|sample| copy::agent_model_pool_capacity(sample.eligible_slots, sample.cooling_slots));
+    let bound = bindings.iter().map(|row| (copy::AGENT_MODEL_POOL_USED, binding_text(row)));
+    let windows = accounts
+        .iter()
+        .filter(used)
+        .map(|account| (copy::AGENT_MODEL_POOL_WINDOW, account_text(account)));
+    bound.chain(windows).chain(latest.map(|text| (copy::AGENT_MODEL_POOL_CAPACITY, text))).collect()
+}
+
 fn inspection(model: &AgentRunsModel) -> Option<RunInspection> {
     let detail = model.selected_detail()?;
     let run = &detail.run;
     let succeeded = detail.steps.iter().filter(|step| step.state == RunStepState::Succeeded);
     let bytes: u64 = detail.artifacts.iter().map(|artifact| artifact.size_bytes).sum();
     let span = run.updated_at_ms.saturating_sub(run.created_at_ms).max(0);
-    let facts = vec![
+    let mut facts = vec![
         (copy::AGENT_METRICS_LIFECYCLE, run_state_label(run.state).to_owned()),
         (copy::AGENT_RUNS_STEPS_TITLE, detail.steps.len().to_string()),
         (copy::AGENT_METRICS_STEPS_SUCCEEDED, succeeded.count().to_string()),
@@ -192,6 +265,7 @@ fn inspection(model: &AgentRunsModel) -> Option<RunInspection> {
         (copy::AGENT_METRICS_ARTIFACT_BYTES, group_thousands(bytes)),
         (copy::AGENT_METRICS_SPAN, elapsed_label(span / MILLIS_PER_SECOND)),
     ];
+    facts.extend(model.selected_model_pool().into_iter().flat_map(pool_facts));
     Some(RunInspection { title: run_title(run), facts, partial: model.history_notices() })
 }
 
@@ -222,6 +296,7 @@ pub fn metrics_view(model: &AgentRunsModel) -> MetricsView {
                     .map(|(label, value)| tile(label, value))
                     .collect(),
                 kinds: rows.iter().map(kind_row).collect(),
+                agents: stats.by_agent.iter().map(agent_row).collect(),
                 days: days(model.runs(), Local::now().date_naive()),
                 isolation: isolation(model.runs()),
             })

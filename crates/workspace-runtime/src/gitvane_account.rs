@@ -5,12 +5,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::live_spaces::{LiveSpaces, SpaceSchedule};
 use crate::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SaasState};
+use crate::space_admin::SpaceAccount;
+use crate::space_log::SpaceLog;
 use shared_errors::{Error, RelayWatchError, Result};
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollment, GitVaneEnrollmentPoll,
     RelayWatchEvent, RepositoryHint, SLOW_DOWN_INCREMENT_SECONDS,
 };
+use team_docs::SpaceId;
 use tokio::sync::{Mutex, Notify, broadcast, watch};
 use tokio::time::Instant;
 
@@ -65,7 +69,7 @@ pub trait AccountRelay: Send + Sync + 'static {
     fn status(&self) -> RelayFuture<'_, GitVaneAccountStatus>;
     fn disconnect(&self) -> RelayFuture<'_, ()>;
     fn local_status(&self) -> Result<GitVaneAccountStatus>;
-    fn watch(&self) -> RelayFuture<'_, Box<dyn AccountWatch>>;
+    fn watch(&self, hints: broadcast::Sender<WatchHint>) -> RelayFuture<'_, Box<dyn AccountWatch>>;
     fn watch_jitter(&self) -> u64 {
         use std::hash::BuildHasher;
         std::collections::hash_map::RandomState::new().hash_one(())
@@ -237,6 +241,7 @@ impl GitVaneAccountService {
     pub async fn start_watch(
         &self,
         coordinator: Arc<PullRequestSyncCoordinator>,
+        spaces: Arc<LiveSpaces>,
     ) -> Result<WatchHints> {
         let mut session = self.watch_session.lock().await;
         if session.as_ref().is_some_and(|session| session.task.is_finished())
@@ -263,6 +268,7 @@ impl GitVaneAccountService {
             self.account.subscribe(),
             cancelled,
             coordinator,
+            spaces,
             events.clone(),
             permit,
         ));
@@ -383,8 +389,15 @@ const WATCH_DOWN_FAILURES: u32 = 3;
 const WATCH_JITTER_DIVISOR: u64 = 4;
 static WATCH_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountEvent {
+    Watch(RelayWatchEvent),
+    SpaceLog(SpaceId),
+}
+
 pub trait AccountWatch: Send {
-    fn next_event(&mut self) -> RelayFuture<'_, Option<RelayWatchEvent>>;
+    fn next_event(&mut self) -> RelayFuture<'_, Option<AccountEvent>>;
+    fn spaces(&mut self) -> (&mut dyn SpaceAccount, &mut dyn SpaceLog);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +449,7 @@ async fn run_watch(
     mut account: watch::Receiver<GitVaneAccountStatus>,
     mut cancel: watch::Receiver<bool>,
     coordinator: Arc<PullRequestSyncCoordinator>,
+    spaces: Arc<LiveSpaces>,
     events: broadcast::Sender<WatchHint>,
     _permit: EnrollingGuard<'static>,
 ) -> Result<()> {
@@ -444,7 +458,7 @@ async fn run_watch(
     loop {
         let connected = account.borrow().state == GitVaneConnectionState::Connected;
         if !connected {
-            coordinator.report_saas(SaasState::Disabled)?;
+            coordinator.report_saas(SaasState::SignedOut)?;
         }
         tokio::select! {
             biased;
@@ -453,7 +467,7 @@ async fn run_watch(
                 if changed.is_err() { return Ok(()); }
                 authorized = true;
             }
-            outcome = watch_connected(relay, &coordinator, &events), if connected && authorized => {
+            outcome = watch_connected(relay, &coordinator, &spaces, &events), if connected && authorized => {
                 outcome?;
                 authorized = false;
             }
@@ -464,30 +478,44 @@ async fn run_watch(
 async fn watch_connected(
     relay: &dyn AccountRelay,
     coordinator: &PullRequestSyncCoordinator,
+    spaces: &LiveSpaces,
     events: &broadcast::Sender<WatchHint>,
 ) -> Result<()> {
+    let mut spaces = SpaceSchedule::new(spaces);
     let mut failures: u32 = 0;
     let mut errors: u32 = 0;
     loop {
         let mut watching_since = None;
         let result: Result<()> = async {
-            let mut session = relay.watch().await?;
-            while let Some(event) = session.next_event().await? {
+            let mut session = relay.watch(events.clone()).await?;
+            spaces.refresh();
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    event = session.next_event() => event?,
+                    () = spaces.ready() => {
+                        let (account, log) = session.spaces();
+                        spaces.work(account, log).await?;
+                        continue;
+                    }
+                };
                 match event {
-                    RelayWatchEvent::Watching => {
+                    None => return Ok(()),
+                    Some(AccountEvent::Watch(RelayWatchEvent::Watching)) => {
                         watching_since.get_or_insert_with(Instant::now);
                         coordinator.report_saas(SaasState::Ok)?;
                         drop(events.send(WatchHint::RefreshEverything));
                     }
-                    RelayWatchEvent::Hint(hint) => {
+                    Some(AccountEvent::Watch(RelayWatchEvent::Hint(hint))) => {
                         drop(events.send(WatchHint::Repository(hint)));
                     }
-                    RelayWatchEvent::Lagged => {
+                    Some(AccountEvent::Watch(RelayWatchEvent::Lagged)) => {
+                        spaces.refresh();
                         drop(events.send(WatchHint::RefreshEverything));
                     }
+                    Some(AccountEvent::SpaceLog(space)) => spaces.log_moved(space),
                 }
             }
-            Ok(())
         }
         .await;
         if watching_since.is_some_and(|since| since.elapsed() >= WATCH_STABLE_UPTIME) {
@@ -498,7 +526,7 @@ async fn watch_connected(
             _ => None,
         };
         if reason == Some(RelayWatchError::Unauthorized) {
-            coordinator.report_saas(SaasState::Disabled)?;
+            coordinator.report_saas(SaasState::Refused)?;
             return Ok(());
         }
         let unsupported = reason == Some(RelayWatchError::WatchNotSupported);

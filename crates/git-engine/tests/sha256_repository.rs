@@ -118,9 +118,7 @@ fn sha256_repository_creates_local_pull_request_ref() {
 fn sha256_repository_streams_history_with_a_commit_graph() {
     let fixture = Sha256Fixture::new();
     let expected = fixture.commit_chain(HISTORY_COMMITS);
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(fixture.directory.path())
+    let status = test_support::git_command(fixture.directory.path())
         .args(["commit-graph", "write", "--reachable"])
         .status()
         .expect("git commit-graph");

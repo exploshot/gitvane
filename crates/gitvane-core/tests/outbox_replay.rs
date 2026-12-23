@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::Mutex;
 
 use gitvane_core::outbox_replay::{
@@ -91,7 +95,7 @@ async fn seeded(
     head: &str,
 ) -> (store::SqlStore, String) {
     let sql = store::open_app_sql_store(directory).expect("fixture store");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: RecordId::generate().expect("repository id"),
         canonical_git_dir: LocalDirectoryPath::parse(directory.to_str().expect("path"))
             .expect("git dir"),
@@ -118,7 +122,7 @@ async fn seeded(
     .await
     .expect("account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account_id,
         remote_repository_id: "repository-1".to_owned(),
@@ -282,6 +286,7 @@ async fn queued_review_draft_is_never_sent() {
             updated_at: NOW,
         },
         vec![],
+        None,
     )
     .await
     .expect("draft queued");

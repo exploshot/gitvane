@@ -44,6 +44,7 @@ const MAX_LOCKFILE_VERSION_COMPONENTS: usize = 2;
 const PNPM_SETTINGS_KEY: &str = "settings";
 const PNPM_IMPORTERS_KEY: &str = "importers";
 const PNPM_ENV_IMPORTER_KEYS: [&str; 2] = ["configDependencies", "packageManagerDependencies"];
+const PNPM_LINK_PREFIX: &str = "link:";
 const NO_LOCKFILE_DOCUMENT: &str = "YAML stream holds no document";
 const UNSELECTABLE_DOCUMENTS: &str =
     "multi-document lockfile needs exactly one environment and one project document";
@@ -169,7 +170,7 @@ impl<'a> ParsedLockfile<'a> {
                 }
                 self.npm_graph(entries, &NPM_EDGE_SECTIONS, registry, truncated)
             }
-            Kind::Pnpm(major) => self.pnpm_graph(object, major, registry),
+            Kind::Pnpm(major) => self.pnpm_graph(object, major, registry, truncated),
         }
     }
 
@@ -290,29 +291,46 @@ impl<'a> ParsedLockfile<'a> {
         object: &serde_json::Map<String, Value>,
         major: u64,
         registry: &RegistryContext,
+        truncated: &mut bool,
     ) -> Result<LockGraph> {
         let document = self.document;
         let section = if major == PNPM_SNAPSHOT_MAJOR { SNAPSHOTS_KEY } else { PACKAGES_KEY };
         let mut graph = LockGraph::new();
-        let Some(packages) = object.get(section) else { return Ok(graph) };
-        for (key, entry) in document.object(packages)? {
-            let Some((name, version)) = pnpm_package(key, major) else { continue };
+        let Some(snapshots) = object.get(section) else { return Ok(graph) };
+        let snapshots = document.object(snapshots)?;
+        let packages = object.get(PACKAGES_KEY).map(|value| document.object(value)).transpose()?;
+        for (key, entry) in snapshots {
+            let Some((name, version)) = pnpm_package(key, major) else {
+                *truncated = true;
+                continue;
+            };
             let entry = document.object(entry)?;
-            let mut dependencies = Vec::new();
+            let mut dependencies: Vec<Arc<str>> = Vec::new();
             for section in NPM_EDGE_SECTIONS {
-                if let Some(declared) = entry.get(section) {
-                    for (alias, reference) in document.object(declared)? {
-                        let reference = document.string(reference)?;
-                        dependencies.push(match major {
-                            PNPM_SNAPSHOT_MAJOR => format!("{alias}@{reference}"),
-                            PNPM_LEGACY_MAJOR => format!("/{alias}/{reference}"),
-                            _ => format!("/{alias}@{reference}"),
-                        });
+                let Some(declared) = entry.get(section) else { continue };
+                for (alias, reference) in document.object(declared)? {
+                    let reference = document.string(reference)?;
+                    if reference.starts_with(PNPM_LINK_PREFIX) {
+                        continue;
                     }
+                    let named = match major {
+                        PNPM_SNAPSHOT_MAJOR => format!("{alias}@{reference}"),
+                        PNPM_LEGACY_MAJOR => format!("/{alias}/{reference}"),
+                        _ => format!("/{alias}@{reference}"),
+                    };
+                    let target = [named.as_str(), reference]
+                        .into_iter()
+                        .find(|target| snapshots.contains_key(*target));
+                    *truncated |= target.is_none();
+                    dependencies.extend(target.map(Arc::from));
                 }
             }
-            let source = registry.source(&name);
-            let dependencies = dependencies.into_iter().map(Arc::from).collect();
+            let package = packages.and_then(|packages| packages.get(without_peers(key)));
+            let package = match package {
+                Some(package) => document.object(package)?,
+                None => entry,
+            };
+            let source = pnpm_source(document, package, registry.source(&name))?;
             graph.insert(key.as_str().into(), LockNode { name, version, source, dependencies });
         }
         Ok(graph)
@@ -460,39 +478,9 @@ impl<'a> ParsedLockfile<'a> {
             ];
             for key in candidates {
                 if let Some(package) = packages.get(&key) {
-                    let package = document.object(package)?;
-                    if let Some(resolution) = package.get("resolution") {
-                        let resolution = document.object(resolution)?;
-                        if resolution.contains_key("repo") || resolution.contains_key("commit") {
-                            return Ok(Some(Locked {
-                                name: name.to_owned(),
-                                version: None,
-                                source: PackageSource::Git,
-                            }));
-                        }
-                        if resolution.contains_key("directory") {
-                            return Ok(Some(Locked {
-                                name: name.to_owned(),
-                                version: None,
-                                source: PackageSource::Path,
-                            }));
-                        }
-                        if let Some(tarball) = document.optional_string(resolution, "tarball")? {
-                            let observed = location_source(document, tarball)?;
-                            if source != PackageSource::PrivateRegistry
-                                || observed != PackageSource::Registry
-                            {
-                                source = observed;
-                            }
-                        }
-                        if let Some(registry_url) =
-                            document.optional_string(resolution, "registry")?
-                        {
-                            let observed = location_source(document, registry_url)?;
-                            if observed != PackageSource::Registry {
-                                source = observed;
-                            }
-                        }
+                    source = pnpm_source(document, document.object(package)?, source)?;
+                    if matches!(source, PackageSource::Git | PackageSource::Path) {
+                        break;
                     }
                 }
             }
@@ -573,14 +561,54 @@ fn pnpm_package(key: &str, major: u64) -> Option<(String, String)> {
     let (name, version) = if major == PNPM_LEGACY_MAJOR {
         trimmed.rsplit_once('/')?
     } else {
-        trimmed.split(PNPM_PEER_SEPARATOR).next()?.rsplit_once('@')?
+        let named = without_peers(trimmed);
+        let separator = named.get(1..)?.find('@')? + 1;
+        (&named[..separator], &named[separator + 1..])
     };
     let version = if major == PNPM_LEGACY_MAJOR {
-        version.split(PNPM_LEGACY_PEER_SEPARATOR).next()?
+        exact_version(version.split(PNPM_LEGACY_PEER_SEPARATOR).next()?)?
     } else {
-        version
+        exact_version(version).or_else(|| {
+            (1..=MAX_DEPENDENCY_VERSION_BYTES).contains(&version.len()).then(|| version.to_owned())
+        })?
     };
-    exact_version(version).map(|version| (name.to_owned(), version))
+    Some((name.to_owned(), version))
+}
+
+fn without_peers(key: &str) -> &str {
+    match key.split_once(PNPM_PEER_SEPARATOR) {
+        Some((named, _)) => named,
+        None => key,
+    }
+}
+
+fn pnpm_source(
+    document: Document<'_>,
+    package: &serde_json::Map<String, Value>,
+    declared: PackageSource,
+) -> Result<PackageSource> {
+    let Some(resolution) = package.get("resolution") else { return Ok(declared) };
+    let resolution = document.object(resolution)?;
+    if resolution.contains_key("repo") || resolution.contains_key("commit") {
+        return Ok(PackageSource::Git);
+    }
+    if resolution.contains_key("directory") {
+        return Ok(PackageSource::Path);
+    }
+    let mut source = declared;
+    if let Some(tarball) = document.optional_string(resolution, "tarball")? {
+        let observed = location_source(document, tarball)?;
+        if source != PackageSource::PrivateRegistry || observed != PackageSource::Registry {
+            source = observed;
+        }
+    }
+    if let Some(registry) = document.optional_string(resolution, "registry")? {
+        let observed = location_source(document, registry)?;
+        if observed != PackageSource::Registry {
+            source = observed;
+        }
+    }
+    Ok(source)
 }
 
 fn select_pnpm_document(document: Document<'_>, mut documents: Vec<Value>) -> Result<Value> {
@@ -624,7 +652,10 @@ fn location_source(document: Document<'_>, raw: &str) -> Result<PackageSource> {
         && !raw.starts_with("https://")
         && !raw.starts_with("http://")
     {
-        return Ok(source);
+        return Ok(match source {
+            PackageSource::Unsupported => PackageSource::PrivateRegistry,
+            source => source,
+        });
     }
     let url = url::Url::parse(raw).map_err(|error| document.error(error))?;
     if url.scheme() == HTTPS_SCHEME

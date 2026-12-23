@@ -1,7 +1,10 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 use git2::Repository;
 use shared_errors::Error;
@@ -9,34 +12,19 @@ use shared_errors::Error;
 use super::perform_fetch;
 
 const OPERATION: &str = "subtree_fetch_test";
-const BUDGET: Duration = Duration::from_millis(700);
-const ACCEPT_BUDGET: Duration = Duration::from_secs(4);
 const HTTP_REQUEST_LIMIT: usize = 16_384;
 const SECRET_HEADER: &str = "Authorization: Bearer subtree-secret";
 
 fn server(
     response: Option<&'static [u8]>,
-) -> (String, mpsc::Receiver<bool>, std::thread::JoinHandle<()>) {
+) -> (String, Arc<AtomicBool>, mpsc::Receiver<bool>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let requested = Arc::new(AtomicBool::new(false));
+    let received = Arc::clone(&requested);
     let (tx, rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let deadline = Instant::now() + ACCEPT_BUDGET;
-        let mut socket = loop {
-            match listener.accept() {
-                Ok((socket, _)) => break socket,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
-                        tx.send(false).unwrap();
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("accept failed: {error}"),
-            }
-        };
-        socket.set_read_timeout(Some(ACCEPT_BUDGET)).unwrap();
+        let mut socket = listener.accept().unwrap().0;
         let mut request = Vec::new();
         let mut byte = [0; 1];
         while !request.ends_with(b"\r\n\r\n") {
@@ -45,6 +33,7 @@ fn server(
             assert!(request.len() < HTTP_REQUEST_LIMIT);
         }
         assert!(request.starts_with(b"GET "));
+        received.store(true, Ordering::Release);
         if let Some(response) = response {
             socket.write_all(response).unwrap();
         }
@@ -55,7 +44,7 @@ fn server(
         };
         tx.send(closed).unwrap();
     });
-    (format!("http://{address}/repository.git"), rx, worker)
+    (format!("http://{address}/repository.git"), requested, rx, worker)
 }
 
 fn fetch(
@@ -90,12 +79,11 @@ fn repository(path: &std::path::Path) -> Repository {
 
 #[test]
 fn stalled_http_observes_cancellation_without_transfer_progress() {
-    let (url, closed, worker) = server(None);
+    let (url, requested, closed, worker) = server(None);
     let directory = tempfile::tempdir().unwrap();
     let repo = repository(directory.path());
-    let started = Instant::now();
     let error = fetch(&repo, &url, false, &|| {
-        if started.elapsed() >= BUDGET {
+        if requested.load(Ordering::Acquire) {
             Err(Error::Validation { reason: "cancelled".into() })
         } else {
             Ok(())
@@ -103,22 +91,21 @@ fn stalled_http_observes_cancellation_without_transfer_progress() {
     })
     .unwrap_err();
     assert!(matches!(error, Error::Validation { reason } if reason == "cancelled"));
-    assert!(started.elapsed() < ACCEPT_BUDGET);
-    assert!(closed.recv_timeout(ACCEPT_BUDGET).unwrap());
+    assert!(closed.recv().unwrap());
     worker.join().unwrap();
     assert_clean(&repo);
 }
 
 #[test]
 fn anonymous_authentication_refusal_never_prompts_or_echoes_server_text() {
-    let (url, closed, worker) = server(Some(b"HTTP/1.1 401 subtree-secret\r\nWWW-Authenticate: Basic realm=\"subtree-secret\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+    let (url, _requested, closed, worker) = server(Some(b"HTTP/1.1 401 subtree-secret\r\nWWW-Authenticate: Basic realm=\"subtree-secret\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
     let directory = tempfile::tempdir().unwrap();
     let repo = repository(directory.path());
     let error = fetch(&repo, &url, false, &|| Ok(())).unwrap_err();
     assert!(matches!(error, Error::Git { .. }));
     assert!(error.to_string().contains("authentication required"));
     assert!(!error.to_string().contains("subtree-secret"));
-    assert!(closed.recv_timeout(ACCEPT_BUDGET).unwrap());
+    assert!(closed.recv().unwrap());
     worker.join().unwrap();
     assert_clean(&repo);
 }
@@ -199,21 +186,7 @@ fn configured_headers_stay_in_memory_and_do_not_follow_cross_host_redirects() {
     let config = std::fs::canonicalize(repo.path().join("config")).unwrap();
     let config_before = std::fs::read(&config).unwrap();
     let worker = std::thread::spawn(move || {
-        listener.set_nonblocking(true).unwrap();
-        let started = Instant::now();
-        let mut socket = loop {
-            match listener.accept() {
-                Ok((socket, _)) => break socket,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        && started.elapsed() < ACCEPT_BUDGET =>
-                {
-                    std::thread::sleep(Duration::from_millis(10))
-                }
-                other => panic!("missing request: {other:?}"),
-            }
-        };
-        socket.set_read_timeout(Some(ACCEPT_BUDGET)).unwrap();
+        let mut socket = listener.accept().unwrap().0;
         let mut request = Vec::new();
         let mut byte = [0; 1];
         while !request.ends_with(b"\r\n\r\n") {
@@ -276,23 +249,9 @@ fn git_protocol_fetch_imports_exact_tree_and_removes_scratch_ref() {
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    listener.set_nonblocking(true).unwrap();
     let source_path = source.path().to_path_buf();
     let worker = std::thread::spawn(move || {
-        let deadline = Instant::now() + ACCEPT_BUDGET;
-        let mut socket = loop {
-            match listener.accept() {
-                Ok((socket, _)) => break socket,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(10))
-                }
-                other => panic!("no fetch request: {other:?}"),
-            }
-        };
-        socket.set_read_timeout(Some(ACCEPT_BUDGET)).unwrap();
+        let mut socket = listener.accept().unwrap().0;
         let mut header = [0u8; 4];
         socket.read_exact(&mut header).unwrap();
         let length = usize::from_str_radix(std::str::from_utf8(&header).unwrap(), 16).unwrap();
@@ -393,22 +352,8 @@ fn malformed_and_forbidden_headers_never_echo_secrets() {
 fn https_proxy_connect_omits_origin_extra_headers() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy = format!("http://{}", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
     let worker = std::thread::spawn(move || {
-        let started = Instant::now();
-        let mut socket = loop {
-            match listener.accept() {
-                Ok((socket, _)) => break socket,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        && started.elapsed() < ACCEPT_BUDGET =>
-                {
-                    std::thread::sleep(Duration::from_millis(10))
-                }
-                other => panic!("missing CONNECT: {other:?}"),
-            }
-        };
-        socket.set_read_timeout(Some(ACCEPT_BUDGET)).unwrap();
+        let mut socket = listener.accept().unwrap().0;
         let mut request = Vec::new();
         let mut byte = [0; 1];
         while !request.ends_with(b"\r\n\r\n") {

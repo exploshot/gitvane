@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui::SharedString;
 use shared_types::agent_bus::{
     BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusMessageKind,
-    BusPrincipalId, BusPrincipalKind, BusProvenance, MailboxMode,
+    BusPrincipalId, BusPrincipalKind, BusProvenance, BusThreadId, MailboxMode,
 };
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::agent_tooling::{
@@ -11,6 +11,7 @@ use shared_types::agent_tooling::{
     ToolDecision, ToolingConfigurationStatus,
 };
 use shared_types::{AgentRunId, RunState};
+use workspace_runtime::agent_bus::steer_thread;
 
 use crate::copy;
 use crate::messages::escape_control;
@@ -24,8 +25,27 @@ pub const DETAIL_TAB_TOOLING: &str = "tooling";
 pub struct RunBusSnapshot {
     pub mailboxes: Vec<BusMailbox>,
     pub conversation: Vec<BusConversationEntry>,
+    pub more_conversation: bool,
     pub held: Vec<(BusPrincipalId, Vec<BusDeliverySummary>)>,
     pub more_held: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum BusList {
+    Conversation,
+    Held,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ExtraBusPages {
+    pub conversation: usize,
+    pub held: usize,
+}
+
+pub struct ConversationThread<'a> {
+    id: &'a BusThreadId,
+    pub title: String,
+    pub entries: Vec<&'a BusConversationEntry>,
 }
 
 pub struct RunToolingSnapshot {
@@ -39,7 +59,7 @@ pub enum ChannelAction {
     SendSteer,
     SetMode(BusPrincipalId, MailboxMode),
     Release(BusPrincipalId, BusDeliveryId),
-    LoadMoreHeld,
+    LoadMore(BusList),
     PreviewGrant,
     ToggleTool(GitVaneTool),
     ApproveGrant,
@@ -62,7 +82,7 @@ pub struct AgentChannelsModel {
     draft: String,
     draft_key: String,
     sending: Option<AgentRunId>,
-    extra_held_pages: usize,
+    extra_pages: ExtraBusPages,
 }
 
 pub const MAILBOX_MODES: [MailboxMode; 3] =
@@ -89,18 +109,21 @@ impl AgentChannelsModel {
         self.preview = None;
         self.selected_tools.clear();
         self.sending = None;
-        self.extra_held_pages = 0;
+        self.extra_pages = ExtraBusPages::default();
         if previous.is_some() {
             self.draft.clear();
         }
     }
 
-    pub fn extra_held_pages(&self) -> usize {
-        self.extra_held_pages
+    pub fn extra_pages(&self) -> ExtraBusPages {
+        self.extra_pages
     }
 
-    pub fn load_more_held(&mut self) {
-        self.extra_held_pages += 1;
+    pub fn load_more(&mut self, list: BusList) {
+        match list {
+            BusList::Conversation => self.extra_pages.conversation += 1,
+            BusList::Held => self.extra_pages.held += 1,
+        }
     }
 
     pub fn live(&self) -> bool {
@@ -169,6 +192,27 @@ impl AgentChannelsModel {
 
     pub fn bus_snapshot(&self) -> Option<&RunBusSnapshot> {
         self.bus.ready().and_then(Option::as_ref)
+    }
+
+    pub fn threads(&self) -> Vec<ConversationThread<'_>> {
+        let steering = self.run.map(steer_thread);
+        let mut threads: Vec<ConversationThread<'_>> = Vec::new();
+        for entry in self.bus_snapshot().into_iter().flat_map(|snapshot| &snapshot.conversation) {
+            let id = &entry.message.thread_id;
+            if let Some(thread) = threads.iter_mut().find(|thread| thread.id == id) {
+                thread.entries.push(entry);
+                continue;
+            }
+            let title = if let Some(review) = &entry.review_ref {
+                format!("{} {}", copy::AGENT_BUS_THREAD_REVIEW, escape_control(review))
+            } else if steering.as_ref() == Some(id) {
+                copy::AGENT_BUS_THREAD_STEERING.to_owned()
+            } else {
+                format!("{} {}", copy::AGENT_BUS_THREAD, escape_control(&id.0))
+            };
+            threads.push(ConversationThread { id, title, entries: vec![entry] });
+        }
+        threads
     }
 
     pub fn question(&self) -> Option<&BusConversationEntry> {

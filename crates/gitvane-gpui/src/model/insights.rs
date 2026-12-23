@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
@@ -42,13 +43,17 @@ const LARGEST_EXPANDED_LIMIT: usize = usize::MAX;
 const THOUSANDS_GROUP: usize = 3;
 const THOUSANDS_SEPARATOR: char = ',';
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InsightsPreset {
-    Week,
-    Month,
-    Quarter,
-    Year,
-    All,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum InsightsPreset {
+        Week => (copy::INSIGHTS_RANGE_7, PRESET_WEEK_DAYS),
+        Month => (copy::INSIGHTS_RANGE_30, PRESET_MONTH_DAYS),
+        Quarter => (copy::INSIGHTS_RANGE_90, PRESET_QUARTER_DAYS),
+        Year => (copy::INSIGHTS_RANGE_YEAR, PRESET_YEAR_DAYS),
+        All => (copy::INSIGHTS_RANGE_ALL, MAX_RANGE_DAYS),
+    }
+    label: &'static str = 0;
+    days: i64 = 1;
 }
 
 impl InsightsPreset {
@@ -58,26 +63,6 @@ impl InsightsPreset {
         match self {
             Self::All => INSIGHTS_PRESET_ALL_SLUG.to_owned(),
             _ => self.days().to_string(),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Week => copy::INSIGHTS_RANGE_7,
-            Self::Month => copy::INSIGHTS_RANGE_30,
-            Self::Quarter => copy::INSIGHTS_RANGE_90,
-            Self::Year => copy::INSIGHTS_RANGE_YEAR,
-            Self::All => copy::INSIGHTS_RANGE_ALL,
-        }
-    }
-
-    pub fn days(self) -> i64 {
-        match self {
-            Self::Week => PRESET_WEEK_DAYS,
-            Self::Month => PRESET_MONTH_DAYS,
-            Self::Quarter => PRESET_QUARTER_DAYS,
-            Self::Year => PRESET_YEAR_DAYS,
-            Self::All => MAX_RANGE_DAYS,
         }
     }
 
@@ -146,6 +131,7 @@ struct LoadedWindow {
 struct Loaded {
     window: LoadedWindow,
     activity: RepositoryActivity,
+    volume: Arc<[BarCell]>,
 }
 
 #[derive(Debug)]
@@ -309,7 +295,7 @@ pub struct InsightsReady {
     pub volume_axis: Axis,
     pub churn_axis: Axis,
     pub punch: Vec<PunchCell>,
-    pub volume: Vec<BarCell>,
+    pub volume: Arc<[BarCell]>,
     pub largest: Vec<CommitLine>,
     pub largest_more: bool,
     pub selection: Option<String>,
@@ -443,11 +429,21 @@ impl InsightsModel {
     pub fn pick(&mut self, pick: InsightsPick) {
         self.pick = Some(pick);
         self.match_pages = 1;
+        self.select_bars();
     }
 
     pub fn clear_pick(&mut self) {
         self.pick = None;
         self.match_pages = 1;
+        self.select_bars();
+    }
+
+    fn select_bars(&mut self) {
+        if let Some(loaded) = &mut self.loaded {
+            for bar in Arc::make_mut(&mut loaded.volume) {
+                bar.selected = self.pick == Some(InsightsPick::Period(bar.start_day));
+            }
+        }
     }
 
     fn reset_selection(&mut self) {
@@ -535,7 +531,23 @@ impl InsightsModel {
         if !self.is_current(generation) {
             return false;
         }
-        self.loaded = self.pending.map(|window| Loaded { window, activity });
+        self.loaded = self.pending.map(|window| {
+            let volume = match &activity {
+                RepositoryActivity::Ready { volume, .. } => self.volume_bars(
+                    volume,
+                    &window,
+                    &nice_axis(volume.iter().map(|period| period.commits).fold(0, u64::max)),
+                    &nice_axis(
+                        volume
+                            .iter()
+                            .map(|period| period.additions + period.deletions)
+                            .fold(0, u64::max),
+                    ),
+                ),
+                RepositoryActivity::Building | RepositoryActivity::Unavailable { .. } => Vec::new(),
+            };
+            Loaded { window, activity, volume: volume.into() }
+        });
         self.updated_millis = Some(DateTime::<Utc>::from(SystemTime::now()).timestamp_millis());
         true
     }
@@ -585,6 +597,7 @@ impl InsightsModel {
             }
             Some(Loaded {
                 window,
+                volume: bars,
                 activity:
                     RepositoryActivity::Ready {
                         is_complete,
@@ -624,7 +637,7 @@ impl InsightsModel {
                     calendar_months: month_labels(&calendar_cells),
                     calendar: calendar_cells,
                     punch: self.punch_cells(punch_card),
-                    volume: self.volume_bars(volume, window, &volume_axis, &churn_axis),
+                    volume: Arc::clone(bars),
                     volume_axis,
                     churn_axis,
                     largest: largest.iter().take(self.largest_limit).map(commit_line).collect(),

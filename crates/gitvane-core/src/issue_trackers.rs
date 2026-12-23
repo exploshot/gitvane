@@ -32,7 +32,7 @@ const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this rep
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
 const INVALID_ISSUE_KEY: &str = "invalid issue key";
-const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+pub const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const TRACKER_CONNECTIONS_TABLE: &str = "issue tracker connections";
 const JIRA_TRACKER_NAME: &str = "Jira";
 const COMMENT_VERB: &str = "comments";
@@ -2034,57 +2034,7 @@ where
     result
 }
 
-pub async fn list_assigned_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    project_key: String,
-    offset: u32,
-    admitted: F,
-) -> Result<TrackerIssueListOutcome, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error>,
-{
-    list_issues_admitted(
-        service,
-        repo_path,
-        connection_id,
-        project_key,
-        offset,
-        TrackerIssueQuery::Assigned,
-        admitted,
-    )
-    .await
-}
-
-pub async fn list_open_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    project_key: String,
-    offset: u32,
-    admitted: F,
-) -> Result<TrackerIssueListOutcome, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error>,
-{
-    list_issues_admitted(
-        service,
-        repo_path,
-        connection_id,
-        project_key,
-        offset,
-        TrackerIssueQuery::Open,
-        admitted,
-    )
-    .await
-}
-
-async fn list_issues_admitted<F, Fut, E>(
+pub async fn list_issues_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
     connection_id: String,

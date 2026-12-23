@@ -119,9 +119,7 @@ impl Fixture {
         std::fs::create_dir_all(directory.path().join(OUTSIDE_DIRECTORY)).unwrap();
         let parent = Repository::init(directory.path().join(PARENT_DIRECTORY)).unwrap();
         write_file(&directory.path().join(PARENT_DIRECTORY), README_FILE, README_BODY);
-        let mut index = parent.index().unwrap();
-        index.add_path(Path::new(README_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&parent, README_FILE);
         Self { directory, parent }
     }
 
@@ -146,9 +144,7 @@ impl Fixture {
     }
 
     fn stage_gitmodules(&self) {
-        let mut index = self.parent.index().unwrap();
-        index.add_path(Path::new(GITMODULES_FILE)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&self.parent, GITMODULES_FILE);
     }
 
     fn stage_gitlink(&self, path: &str, oid: Oid) {
@@ -159,6 +155,18 @@ impl Fixture {
 
     fn declare(&self, declarations: &[Declaration<'_>]) {
         write_gitmodules(&self.parent_path(), declarations);
+    }
+
+    fn init_alpha(&self, url: &str) {
+        let alpha = init_child(&self.parent_path(), ALPHA_PATH, CHILD_BODY);
+        self.commit_declaration(ALPHA_NAME, ALPHA_PATH, url, alpha);
+    }
+
+    fn commit_declaration(&self, name: &str, path: &str, url: &str, oid: Oid) {
+        self.declare(&[declaration(name, path, url)]);
+        self.stage_gitmodules();
+        self.stage_gitlink(path, oid);
+        self.commit_parent();
     }
 
     fn list(&self) -> SubmoduleListing {
@@ -217,9 +225,7 @@ fn init_child(root: &Path, relative: &str, body: &str) -> Oid {
     let child = Repository::init(&path).unwrap();
     child.config().unwrap().set_str(AUTOCRLF_KEY, AUTOCRLF_DISABLED).unwrap();
     std::fs::write(path.join(CHILD_FILE), body).unwrap();
-    let mut index = child.index().unwrap();
-    index.add_path(Path::new(CHILD_FILE)).unwrap();
-    index.write().unwrap();
+    test_support::stage(&child, CHILD_FILE);
     commit(&child, CHILD_COMMIT)
 }
 
@@ -316,10 +322,7 @@ fn lists_initialized_and_missing_children_with_declared_metadata() {
 fn conflicted_gitlink_reports_every_stage() {
     let fixture = Fixture::new();
     let merged = synthetic_oid(10);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, merged);
-    fixture.commit_parent();
+    fixture.commit_declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL, merged);
 
     let base = synthetic_oid(11);
     let ours = synthetic_oid(12);
@@ -349,11 +352,7 @@ fn conflicted_gitlink_reports_every_stage() {
 fn dirty_child_reports_modified_and_untracked_counts() {
     let fixture = Fixture::new();
     let child_root = fixture.parent_path().join(ALPHA_PATH);
-    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, alpha);
-    fixture.commit_parent();
+    fixture.init_alpha(HTTPS_URL);
 
     std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY_LONGER).unwrap();
     std::fs::write(child_root.join(UNTRACKED_FILE), UNTRACKED_BODY).unwrap();
@@ -387,10 +386,7 @@ fn child_gitdir_outside_the_repository_is_refused() {
     )
     .unwrap();
 
-    fixture.declare(&[declaration(GAMMA_NAME, GAMMA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(GAMMA_PATH, synthetic_oid(40));
-    fixture.commit_parent();
+    fixture.commit_declaration(GAMMA_NAME, GAMMA_PATH, HTTPS_URL, synthetic_oid(40));
 
     let listing = fixture.list();
     assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
@@ -415,10 +411,7 @@ fn symlinked_child_directory_is_refused() {
     )
     .unwrap();
 
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, real);
-    fixture.commit_parent();
+    fixture.commit_declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL, real);
 
     let listing = fixture.list();
     assert!(listing.entries.len() >= MINIMUM_LISTED_ENTRIES);
@@ -540,44 +533,23 @@ fn malformed_gitmodules_is_reported_and_stops_declaration_parsing() {
 
 #[test]
 fn init_submodule_configures_declared_submodule_locally() {
-    let fixture = Fixture::new();
-    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, alpha);
-    fixture.commit_parent();
-
-    git_engine::init_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
-
-    let key = format!("submodule.{ALPHA_NAME}.url");
-    let configured_url = fixture.parent.config().unwrap().get_string(&key).unwrap();
-    assert_eq!(configured_url, HTTPS_URL);
-}
-
-#[test]
-fn sync_submodule_url_writes_local_config() {
-    let fixture = Fixture::new();
-    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, alpha);
-    fixture.commit_parent();
-
-    git_engine::sync_submodule_url(&fixture.parent_argument(), ALPHA_PATH).unwrap();
-
-    let key = format!("submodule.{ALPHA_NAME}.url");
-    let configured = fixture.parent.config().unwrap().get_string(&key).unwrap();
-    assert_eq!(configured, HTTPS_URL);
+    type ConfigureSubmodule = fn(&str, &str) -> Result<(), Error>;
+    let operations: [(&str, ConfigureSubmodule); 2] =
+        [("init", git_engine::init_submodule), ("sync", git_engine::sync_submodule_url)];
+    for (name, operation) in operations {
+        let fixture = Fixture::new();
+        fixture.init_alpha(HTTPS_URL);
+        operation(&fixture.parent_argument(), ALPHA_PATH).unwrap();
+        let key = format!("submodule.{ALPHA_NAME}.url");
+        let configured_url = fixture.parent.config().unwrap().get_string(&key).unwrap();
+        assert_eq!(configured_url, HTTPS_URL, "{name}");
+    }
 }
 
 #[test]
 fn update_submodule_attempts_anonymous_https_before_requesting_credentials() {
     let fixture = Fixture::new();
-    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, UNREACHABLE_HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, alpha);
-    fixture.commit_parent();
+    fixture.init_alpha(UNREACHABLE_HTTPS_URL);
     std::fs::remove_dir_all(fixture.parent_path().join(ALPHA_PATH)).unwrap();
     git_engine::init_submodule(&fixture.parent_argument(), ALPHA_PATH).unwrap();
 
@@ -612,13 +584,7 @@ fn update_submodule_to_recorded_commit_checks_out_local_target() {
     init_child(fixture.root(), ORIGIN_PATH, CHILD_BODY);
     let origin_argument = fixture.root().join(ORIGIN_PATH).to_string_lossy().to_string();
 
-    let mut submodule =
-        fixture.parent.submodule(&origin_argument, Path::new(UPDATED_PATH), true).unwrap();
-    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
-    Repository::clone(&origin_argument, fixture.parent_path().join(UPDATED_PATH)).unwrap();
-    submodule.add_to_index(false).unwrap();
-    submodule.add_finalize().unwrap();
-    fixture.commit_parent();
+    setup_bound_submodule(&fixture, &origin_argument);
 
     git_engine::update_submodule_to_recorded_commit(
         &fixture.parent_argument(),
@@ -640,12 +606,7 @@ fn bound_submodule_update_clones_from_authorized_source_after_alias_changes() {
     let alias = fixture.root().join(SOURCE_ALIAS_PATH);
     std::os::unix::fs::symlink(&source, &alias).unwrap();
     let alias_url = alias.to_str().unwrap();
-    let mut submodule = fixture.parent.submodule(alias_url, Path::new(UPDATED_PATH), true).unwrap();
-    std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
-    Repository::clone(alias_url, fixture.parent_path().join(UPDATED_PATH)).unwrap();
-    submodule.add_to_index(false).unwrap();
-    submodule.add_finalize().unwrap();
-    fixture.commit_parent();
+    setup_bound_submodule(&fixture, alias_url);
     std::fs::remove_dir_all(fixture.parent_path().join(UPDATED_PATH)).unwrap();
     std::fs::remove_file(&alias).unwrap();
     std::os::unix::fs::symlink(fixture.root().join(ALTERNATE_ORIGIN_PATH), &alias).unwrap();
@@ -835,11 +796,7 @@ fn bound_submodule_update_refuses_child_rewrite_before_fetch() {
 fn remove_submodule_refuses_when_child_worktree_is_dirty() {
     let fixture = Fixture::new();
     let child_root = fixture.parent_path().join(ALPHA_PATH);
-    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, alpha);
-    fixture.commit_parent();
+    fixture.init_alpha(HTTPS_URL);
 
     std::fs::write(child_root.join(CHILD_FILE), CHILD_BODY_LONGER).unwrap();
 
@@ -890,11 +847,7 @@ fn remove_submodule_refuses_and_leaves_tree_untouched_when_gitmodules_header_is_
 #[test]
 fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
     let fixture = Fixture::new();
-    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, alpha);
-    fixture.commit_parent();
+    fixture.init_alpha(HTTPS_URL);
     fixture
         .parent
         .config()
@@ -918,10 +871,7 @@ fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
 fn remove_submodule_refuses_a_foreign_directory_holding_files() {
     let fixture = Fixture::new();
     write_file(&fixture.parent_path().join(BETA_PATH), CHILD_FILE, CHILD_BODY);
-    fixture.declare(&[declaration(BETA_NAME, BETA_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(BETA_PATH, synthetic_oid(230));
-    fixture.commit_parent();
+    fixture.commit_declaration(BETA_NAME, BETA_PATH, HTTPS_URL, synthetic_oid(230));
 
     let result = git_engine::remove_submodule(&fixture.parent_argument(), BETA_PATH);
     assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
@@ -933,10 +883,7 @@ fn remove_submodule_rejects_parent_traversal_section_name() {
     let fixture = Fixture::new();
     write_file(&fixture.outside_path(), SENTINEL_FILE, SENTINEL_BODY);
     let sentinel = fixture.outside_path().join(SENTINEL_FILE);
-    fixture.declare(&[declaration(NAME_ESCAPING_PARENT, HOSTILE_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(HOSTILE_PATH, synthetic_oid(221));
-    fixture.commit_parent();
+    fixture.commit_declaration(NAME_ESCAPING_PARENT, HOSTILE_PATH, HTTPS_URL, synthetic_oid(221));
 
     let result = git_engine::remove_submodule(&fixture.parent_argument(), HOSTILE_PATH);
     assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
@@ -951,10 +898,7 @@ fn assert_url_key_absent(fixture: &Fixture, name: &str) {
 #[test]
 fn update_submodule_to_recorded_commit_refuses_rejected_configured_url() {
     let fixture = Fixture::new();
-    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(ALPHA_PATH, synthetic_oid(202));
-    fixture.commit_parent();
+    fixture.commit_declaration(ALPHA_NAME, ALPHA_PATH, REJECTED_URL, synthetic_oid(202));
 
     let result = git_engine::update_submodule_to_recorded_commit(
         &fixture.parent_argument(),
@@ -1024,10 +968,7 @@ fn remove_submodule_refuses_when_worktree_path_escapes_through_symlink_outside_w
     std::os::unix::fs::symlink(&real_parent, fixture.parent_path().join(LINK_DIRECTORY)).unwrap();
 
     let linked_path = format!("{LINK_DIRECTORY}/{DEEP_NAME}");
-    fixture.declare(&[declaration(DEEP_NAME, &linked_path, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(&linked_path, real);
-    fixture.commit_parent();
+    fixture.commit_declaration(DEEP_NAME, &linked_path, HTTPS_URL, real);
 
     let result = git_engine::remove_submodule(&fixture.parent_argument(), &linked_path);
     assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
@@ -1056,10 +997,7 @@ fn remove_submodule_deletes_nested_modules_directory_leaves_sibling_intact() {
     std::fs::create_dir_all(&sibling).unwrap();
     std::fs::write(sibling.join(SENTINEL_FILE), SENTINEL_BODY).unwrap();
 
-    fixture.declare(&[declaration(NESTED_CHILD_NAME, NESTED_CHILD_PATH, HTTPS_URL)]);
-    fixture.stage_gitmodules();
-    fixture.stage_gitlink(NESTED_CHILD_PATH, nested);
-    fixture.commit_parent();
+    fixture.commit_declaration(NESTED_CHILD_NAME, NESTED_CHILD_PATH, HTTPS_URL, nested);
 
     git_engine::remove_submodule(&fixture.parent_argument(), NESTED_CHILD_PATH).unwrap();
 

@@ -2,9 +2,11 @@ pub const FORGE_TITLE: &str = "Clone from forge";
 pub const FORGE_SEARCH_PLACEHOLDER: &str = "Search repositories";
 pub const FORGE_OWNER_ALL: &str = "All owners";
 pub const FORGE_NOT_CONNECTED: &str =
-    "Connect a GitHub or GitLab account to browse its repositories.";
+    "Connect a GitHub, GitLab or Forgejo account to browse its repositories.";
 pub const FORGE_CONNECT: &str = "Connect account";
 pub const FORGE_EMPTY: &str = "No repositories found.";
+pub const FORGE_NOT_LOADED: &str = "The repositories are not loaded.";
+pub const FORGE_LIST_FAILED: &str = "Could not list the repositories.";
 pub const FORGE_LOAD_MORE: &str = "Load more";
 pub const FORGE_CLONE: &str = "Clone";
 pub const FORGE_CLONED: &str = "Cloned";
@@ -24,7 +26,8 @@ pub const WIZARD_WELCOME_TITLE: &str = "Welcome to GitVane";
 pub const WIZARD_WELCOME_BODY: &str =
     "Bring your repositories over: connect an account, pick what to clone, and start working.";
 pub const WIZARD_CONNECT_TITLE: &str = "Connect an account";
-pub const WIZARD_CONNECT_BODY: &str = "Sign in to GitHub or GitLab in Settings, then come back.";
+pub const WIZARD_CONNECT_BODY: &str =
+    "Connect a GitHub, GitLab or Forgejo account in Settings, then come back.";
 pub const WIZARD_CHOOSE_TITLE: &str = "Choose repositories";
 pub const WIZARD_DESTINATION_TITLE: &str = "Choose a destination";
 pub const WIZARD_REOPEN: &str = "Set up repositories";

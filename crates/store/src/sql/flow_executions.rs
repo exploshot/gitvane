@@ -109,11 +109,7 @@ fn index_entries(
     keyspace: &crate::engine::Keyspace<(i64, String)>,
     prefix: &RecordKey,
 ) -> Result<Vec<(i64, String)>> {
-    let mut entries: Vec<(i64, String)> = snapshot
-        .scan_prefix(keyspace, prefix)?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut entries = snapshot.scan_values(keyspace, prefix)?;
     newest_first(&mut entries);
     Ok(entries)
 }
@@ -290,18 +286,6 @@ impl SqlStore {
                 } else {
                     stage_create_execution(snapshot, &mut writes, &execution)?;
                 }
-                Ok((writes, execution.clone()))
-            })
-        })
-        .await
-    }
-
-    pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&execution)?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
-                stage_create_execution(snapshot, &mut writes, &execution)?;
                 Ok((writes, execution.clone()))
             })
         })

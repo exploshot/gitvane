@@ -5,7 +5,7 @@ pub use merge_recovery::{MergeRecoveryState, MergeRecoveryToken};
 pub use account_registry::{
     ACCOUNT_REGISTRY_DIR_PREFIX, ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference,
     AccountId, AccountProfile, AccountRegistry, AccountSelection, AccountToolKind,
-    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection, canonical_forge_host,
 };
 
 pub mod agent_bus;
@@ -13,6 +13,7 @@ pub mod agent_history;
 pub mod agent_lease;
 pub mod agent_run_metrics;
 pub mod agent_runtime;
+pub mod companion;
 pub mod conflict_agent;
 pub mod relay_space;
 pub mod review_target;
@@ -20,7 +21,7 @@ pub use conflict_agent::{
     ConflictAgentBundle, ConflictAgentDraft, ConflictAgentLane, ConflictAgentNodeIdentity,
     ConflictAgentPath, ConflictAgentProposal, ConflictAgentStages,
 };
-pub use relay_space::{SpaceDevice, SpaceRole, SpaceStatus};
+pub use relay_space::{OperationSpan, QuotaClaim, SpaceDevice, SpaceRole, SpaceStatus};
 pub mod agent_tooling;
 pub mod flow;
 pub mod gitvane_account;
@@ -52,6 +53,7 @@ pub use microvm::{
 };
 mod agent_worktree_lease;
 pub use agent_worktree_lease::{AgentLeaseStatus, AgentWorktreeLease};
+pub mod check_outcome;
 pub mod cli_artifact;
 pub mod daemon_artifact;
 pub mod daemon_bootstrap;
@@ -95,9 +97,6 @@ pub mod remote_workers;
 #[cfg(unix)]
 pub mod resource_trust;
 mod validated_string;
-#[cfg(test)]
-#[path = "../tests/unit/validation_helpers.rs"]
-mod validation_helpers_tests;
 
 pub mod endpoint;
 pub mod history_purge;
@@ -179,11 +178,11 @@ pub use pull_request_inbox::{
     SavedPrInboxFilterRejectionDto,
 };
 pub use pull_request_ipc::{
-    MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
-    PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestMergeability, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
-    PullRequestReviewerDisplayState,
+    MAX_AVATAR_URL_BYTES, MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE,
+    NormalizedPullRequest, PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse,
+    PrReviewDecision, PrStaleReason, PrSyncStatus, PrSyncSummary, PullRequestDisplay,
+    PullRequestLabelDisplay, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
@@ -376,7 +375,7 @@ pub mod signing;
 pub use branch_integration::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession,
+    BranchIntegrationSession, IntegrationLeftover,
 };
 
 pub use durable::{
@@ -384,8 +383,9 @@ pub use durable::{
     AppSettings, AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
     BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, DiffScope,
     FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
-    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
-    SyntaxScheme, WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
+    KeyboardSettings, PerformanceSettings, PointerSharing, PresenceSettings, SandboxingSettings,
+    StoreIdentity, SurfaceDensity, SyntaxScheme, TeamRelay, WorkspaceReview, WorkspaceSession,
+    WorkspaceTab, WorktreeSettings, ascii_relay_url, team_relay_url_valid,
 };
 
 pub use signing::{
@@ -688,7 +688,16 @@ pub enum DiffEncoding {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkingBlob {
+    pub path: String,
+    pub modified: (i64, i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DiffBlob {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working: Option<WorkingBlob>,
     pub oid: Option<String>,
     pub bytes: u64,
 }
@@ -709,6 +718,36 @@ pub enum ImageBlobRead {
         size: u64,
     },
     Unavailable,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum UassetSummaryRead {
+    Ready { summary: UassetPackageSummary },
+    TooLarge { size: u64 },
+    NotAPackage,
+    UnsupportedVersion,
+    Unversioned,
+    Cooked,
+    Malformed,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UassetPackageSummary {
+    pub asset_class: Option<String>,
+    pub engine_version: String,
+    pub imported_packages: Vec<String>,
+    pub thumbnail: Option<UassetThumbnail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UassetThumbnail {
+    #[serde(rename = "mimeType")]
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1430,6 +1469,15 @@ pub struct WorktreeViewState {
     #[serde(default, deserialize_with = "deserialize_explorer_sections")]
     pub explorer_sections: std::collections::BTreeMap<String, bool>,
     pub layout: RepositoryPaneLayout,
+    #[serde(default)]
+    pub open_summary: Option<RepositoryOpenSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryOpenSummary {
+    pub branch: Option<String>,
+    pub changed_files: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1442,6 +1490,7 @@ pub struct WorktreeViewPatch {
 const LAYOUT_PATCH_FIELD: &str = "layout";
 const PINNED_REF_PATCH_FIELD: &str = "pinnedRef";
 const GRAPH_SEED_FILTER_PATCH_FIELD: &str = "graphSeedFilter";
+const OPEN_SUMMARY_PATCH_FIELD: &str = "openSummary";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1493,6 +1542,21 @@ impl WorktreeViewPatch {
             worktree_path,
             changes: std::collections::BTreeMap::from([(
                 GRAPH_SEED_FILTER_PATCH_FIELD.to_owned(),
+                value,
+            )]),
+        })
+    }
+
+    pub fn open_summary(
+        worktree_path: String,
+        summary: &RepositoryOpenSummary,
+    ) -> Result<Self, shared_errors::Error> {
+        let value = serde_json::to_value(summary)
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(
+                OPEN_SUMMARY_PATCH_FIELD.to_owned(),
                 value,
             )]),
         })

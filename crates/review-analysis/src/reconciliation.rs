@@ -14,6 +14,7 @@ use shared_types::{
     validate_text,
 };
 
+use crate::invalid;
 use crate::patch_header::parse_hunk_header;
 use crate::phase::PhaseTimer;
 
@@ -42,6 +43,7 @@ pub enum ProviderReviewFileStatus {
 pub enum ProviderReviewCandidateSource {
     GithubPinnedCompare,
     GitlabDiffRefs,
+    ForgejoMergeBase,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,10 +158,6 @@ struct ParsedLine<'patch> {
     new_lineno: Option<u32>,
     raw_content: &'patch [u8],
     no_newline_marker: Option<&'patch [u8]>,
-}
-
-fn invalid(reason: impl Into<String>) -> Error {
-    Error::Validation { reason: reason.into() }
 }
 
 fn capture_validation(result: Result<()>, reason: &'static str) -> Result<()> {
@@ -758,6 +756,7 @@ fn candidate_source_tag(value: ProviderReviewCandidateSource) -> &'static str {
     match value {
         ProviderReviewCandidateSource::GithubPinnedCompare => "github-pinned-compare",
         ProviderReviewCandidateSource::GitlabDiffRefs => "gitlab-diff-refs",
+        ProviderReviewCandidateSource::ForgejoMergeBase => "forgejo-merge-base",
     }
 }
 
@@ -765,6 +764,7 @@ fn provider_kind_tag(value: shared_types::provider::ProviderKind) -> &'static st
     match value {
         shared_types::provider::ProviderKind::GitHub => "github",
         shared_types::provider::ProviderKind::GitLab => "gitlab",
+        shared_types::provider::ProviderKind::Forgejo => "forgejo",
     }
 }
 

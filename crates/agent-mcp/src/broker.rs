@@ -2,7 +2,7 @@ use agents::RepositoryLeaseFence;
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_tooling::{
-    GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolDecision,
+    GitVaneTool, RunToolGrant, ToolCallInput, ToolCallOutput, ToolDecision, ToolDecisionSource,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -10,12 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::history_index::HistoryOwner;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
 pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -74,6 +76,7 @@ pub struct WorkspaceToolReadSource<S> {
     tooling: Arc<RunTooling<S>>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
+    services: ReadServices,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -81,8 +84,10 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         tooling: Arc<RunTooling<S>>,
         scope: Arc<RepositoryScope>,
         scheduler: Arc<GitScheduler>,
+        code_index: Arc<CodeIndexService>,
     ) -> Self {
-        Self { tooling, scope, scheduler }
+        let services = ReadServices { code_index: Some(code_index), ..Default::default() };
+        Self { tooling, scope, scheduler, services }
     }
 }
 
@@ -125,7 +130,7 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         execute_admitted_read(
             authority,
             &self.scheduler,
-            ReadServices::default(),
+            self.services.clone(),
             operation,
             None,
             GitEnvironmentPolicy::ScrubInherited,
@@ -173,16 +178,34 @@ impl<S: ToolReadSource> ToolBroker<S> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Approval {
+    Granted,
+    OnceByPermit,
+}
+
+impl Approval {
+    fn accepts(self, decision: ToolDecision) -> bool {
+        match self {
+            Self::Granted => decision == ToolDecision::Allowed,
+            Self::OnceByPermit => {
+                decision == ToolDecision::Denied { source: ToolDecisionSource::UserApproval }
+            }
+        }
+    }
+}
+
 async fn confirm_still_authorized<S: ToolReadSource>(
     broker: &ToolBroker<S>,
     grant: &RunToolGrant,
     tool: GitVaneTool,
+    approval: Approval,
     checkpoint: &ReadCheckpoint,
 ) -> Result<()> {
     if now_ms()? >= grant.expires_at_ms() {
         return Err(rejected(AgentToolingRejection::StaleGrant));
     }
-    if broker.source.authorize(grant, tool).await? != ToolDecision::Allowed {
+    if !approval.accepts(broker.source.authorize(grant, tool).await?) {
         return Err(rejected(AgentToolingRejection::Denied));
     }
     checkpoint.check()
@@ -192,6 +215,30 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
     broker: &ToolBroker<S>,
     grant: &RunToolGrant,
     input: ToolCallInput,
+) -> Result<ToolCallOutput> {
+    if !grant.approved_tools().contains(&input.tool()) {
+        return Err(rejected(AgentToolingRejection::Denied));
+    }
+    dispatch_approved_call(broker, grant, input, Approval::Granted).await
+}
+
+pub async fn dispatch_permitted_call<S: ToolReadSource>(
+    broker: &ToolBroker<S>,
+    grant: &RunToolGrant,
+    input: ToolCallInput,
+    permit: ToolCallPermit,
+) -> Result<ToolCallOutput> {
+    if !permit.covers(grant, &input)? {
+        return Err(rejected(AgentToolingRejection::Denied));
+    }
+    dispatch_approved_call(broker, grant, input, Approval::OnceByPermit).await
+}
+
+async fn dispatch_approved_call<S: ToolReadSource>(
+    broker: &ToolBroker<S>,
+    grant: &RunToolGrant,
+    input: ToolCallInput,
+    approval: Approval,
 ) -> Result<ToolCallOutput> {
     let deadline = Instant::now()
         .checked_add(broker.deadline)
@@ -203,18 +250,15 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
         return Err(rejected(AgentToolingRejection::StaleGrant));
     }
     let tool = input.tool();
-    if !grant.approved_tools().contains(&tool) {
-        return Err(rejected(AgentToolingRejection::Denied));
-    }
     let operation = async {
         let decision = broker.source.authorize(grant, tool).await?;
         checkpoint.check()?;
-        if decision != ToolDecision::Allowed {
+        if !approval.accepts(decision) {
             return Err(rejected(AgentToolingRejection::Denied));
         }
         let output =
             crate::tools::execute_tool(&broker.source, grant, input, checkpoint.clone()).await?;
-        confirm_still_authorized(broker, grant, tool, &checkpoint).await?;
+        confirm_still_authorized(broker, grant, tool, approval, &checkpoint).await?;
         Ok(output)
     };
     tokio::select! {

@@ -1,7 +1,8 @@
+use crate::raw_records::{count_blobs, read_blob, write_blob};
+
 use store::engine::{AUTHORIZED_REPOSITORIES, RecordKey};
 use store::{
-    DurableGrantee, SqlStore, count_raw_durable_blobs_for_test, get_raw_durable_blob_for_test,
-    load_authorized_repositories, open_app_sql_store, put_raw_durable_blob_for_test,
+    DurableGrantee, SqlStore, load_authorized_repositories, open_app_sql_store,
     record_authorized_repository, rekey_authorized_repository, remove_authorized_repository,
 };
 
@@ -12,7 +13,7 @@ fn grant_key(identity: &str) -> RecordKey {
 }
 
 fn stored_count(store: &SqlStore) -> usize {
-    count_raw_durable_blobs_for_test(store, &AUTHORIZED_REPOSITORIES).unwrap()
+    count_blobs(store, &AUTHORIZED_REPOSITORIES).unwrap()
 }
 
 #[tokio::test]
@@ -58,15 +59,11 @@ async fn corrupt_gui_rows_recover_without_authorizing_or_deleting_valid_rows() {
         .unwrap();
     first.close().await.expect("close first owner");
     let store = open_app_sql_store(root.path()).unwrap();
-    let valid_payload = get_raw_durable_blob_for_test(
-        &store,
-        &AUTHORIZED_REPOSITORIES,
-        &grant_key("directory:1:2"),
-    )
-    .unwrap()
-    .unwrap()
-    .payload;
-    put_raw_durable_blob_for_test(
+    let valid_payload = read_blob(&store, &AUTHORIZED_REPOSITORIES, &grant_key("directory:1:2"))
+        .unwrap()
+        .unwrap()
+        .payload;
+    write_blob(
         &store,
         &AUTHORIZED_REPOSITORIES,
         &grant_key("directory:3:4"),
@@ -74,7 +71,7 @@ async fn corrupt_gui_rows_recover_without_authorizing_or_deleting_valid_rows() {
         &[255u8, 1, 2],
     )
     .unwrap();
-    put_raw_durable_blob_for_test(
+    write_blob(
         &store,
         &AUTHORIZED_REPOSITORIES,
         &grant_key("directory:5:6"),

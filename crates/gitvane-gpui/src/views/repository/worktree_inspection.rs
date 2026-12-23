@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gpui::{AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
+use gpui::{AsyncApp, Context, SharedString, Task, WeakEntity};
 
 use shared_types::RepositoryUnavailableReason;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
@@ -8,13 +8,11 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use super::RepositoryView;
 use super::operations::push_note;
 use crate::copy;
-use crate::messages::{MessageCentre, deliver_from_task};
-use crate::model::{WorkingTreeModel, watch_start_effect};
-use crate::runtime::RuntimeFuture;
-use workspace_runtime::repository_watch_hub::HubSubscription;
+use crate::model::WorkingTreeModel;
 
 pub(super) struct InspectedWorktree {
     path: PathBuf,
+    select_first: bool,
     _following: Task<()>,
 }
 
@@ -24,7 +22,7 @@ pub(super) enum WorkingTarget {
     Inspected,
 }
 
-enum WatchSignal {
+pub(super) enum WatchSignal {
     Unavailable(RepositoryUnavailableReason),
     Failed(String),
     Changed,
@@ -32,7 +30,7 @@ enum WatchSignal {
 }
 
 impl WatchSignal {
-    fn of(event: RepositoryWatchEvent) -> Self {
+    pub(super) fn of(event: RepositoryWatchEvent) -> Self {
         match (event.unavailable_reason, event.error) {
             (Some(reason), _) => Self::Unavailable(reason),
             (None, Some(detail)) => Self::Failed(detail),
@@ -80,7 +78,7 @@ impl RepositoryView {
             Some(inspected) => {
                 let shown = match inspected.path.file_name() {
                     Some(name) => name.to_string_lossy().into_owned(),
-                    None => inspected.path.display().to_string(),
+                    None => copy::home_relative(&inspected.path),
                 };
                 SharedString::from(copy::worktree_title(&shown))
             }
@@ -91,7 +89,7 @@ impl RepositoryView {
     pub(super) fn working_path_line(&self) -> Option<SharedString> {
         self.inspected
             .as_ref()
-            .map(|inspected| SharedString::from(inspected.path.display().to_string()))
+            .map(|inspected| SharedString::from(copy::home_relative(&inspected.path)))
     }
 
     pub(super) fn selected_worktree(&self) -> Option<&str> {
@@ -126,16 +124,19 @@ impl RepositoryView {
         if target == self.path {
             self.close_inspection();
             self.refresh_amend_notices(cx);
-            self.select_working(0, cx);
+            self.select_first_shown(cx);
             return true;
         }
         let watching = self.runtime.watch(target.clone());
-        let messages = self.messages.clone();
         let followed = target.clone();
         let following = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            follow_inspection(&this, &messages, watching, followed, cx).await;
+            super::follow_inspection(&this, watching, &followed, cx).await;
         });
-        self.show_worktree(Some(InspectedWorktree { path: target, _following: following }));
+        self.show_worktree(Some(InspectedWorktree {
+            path: target,
+            select_first: true,
+            _following: following,
+        }));
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail_mut().reset();
@@ -144,11 +145,28 @@ impl RepositoryView {
         true
     }
 
+    fn select_first_shown(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.shown().first_shown() {
+            self.select_working(index, cx);
+        }
+    }
+
+    pub(super) fn select_first_inspected(&mut self, cx: &mut Context<Self>) {
+        if self.inspected.as_mut().is_some_and(|held| std::mem::take(&mut held.select_first)) {
+            self.select_first_shown(cx);
+        }
+    }
+
     pub(super) fn inspects(&self, path: &Path) -> bool {
         self.inspected.as_ref().is_some_and(|inspected| inspected.path == path)
     }
 
-    fn apply_inspection_watch(&mut self, path: &Path, signal: WatchSignal, cx: &mut Context<Self>) {
+    pub(super) fn apply_inspection_watch(
+        &mut self,
+        path: &Path,
+        signal: WatchSignal,
+        cx: &mut Context<Self>,
+    ) {
         if !self.inspects(path) {
             return;
         }
@@ -163,43 +181,5 @@ impl RepositoryView {
             WatchSignal::Changed => self.refresh_working(cx),
             WatchSignal::Elsewhere => {}
         }
-    }
-}
-
-async fn follow_inspection(
-    view: &WeakEntity<RepositoryView>,
-    messages: &Entity<MessageCentre>,
-    watching: RuntimeFuture<HubSubscription>,
-    path: PathBuf,
-    cx: &mut AsyncApp,
-) {
-    let mut watch = match watching.await {
-        Ok(watch) => watch,
-        Err(error) => {
-            let effect = watch_start_effect(&error);
-            match effect.unavailable {
-                Some(reason) => {
-                    if let Some(entity) = view.upgrade() {
-                        entity.update(cx, |view, cx| {
-                            view.apply_inspection_watch(&path, WatchSignal::Unavailable(reason), cx)
-                        });
-                    }
-                }
-                None => deliver_from_task(
-                    messages,
-                    copy::REPOSITORY_WATCH_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                ),
-            }
-            return;
-        }
-    };
-    while let Some(event) = watch.events.recv().await {
-        let Some(entity) = view.upgrade() else {
-            break;
-        };
-        let signal = WatchSignal::of(event);
-        entity.update(cx, |view, cx| view.apply_inspection_watch(&path, signal, cx));
     }
 }

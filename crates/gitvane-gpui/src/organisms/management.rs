@@ -308,11 +308,11 @@ pub fn management_form(
                 .flex()
                 .justify_end()
                 .gap_2()
-                .children(spec.secondary.map(|(label, action)| {
+                .children(spec.secondary.iter().enumerate().map(|(index, (label, action))| {
                     secondary_button(
-                        MANAGEMENT_SECONDARY_ID,
-                        label,
-                        action_click(on_action, action),
+                        (MANAGEMENT_SECONDARY_ID, index),
+                        *label,
+                        action_click(on_action, *action),
                     )
                     .flex_shrink_0()
                 }))

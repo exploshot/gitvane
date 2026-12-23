@@ -1,55 +1,27 @@
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use providers::credential_store::Keychain;
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
-use providers::transport::ReqwestTransport;
 use shared_errors::Error;
 use shared_types::gitvane_account::{
     GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollmentPoll,
 };
 use workspace_runtime::gitvane_account::AccountRelay;
 
+#[path = "common/local_transport.rs"]
+mod local_transport;
+#[path = "common/memory_keychain.rs"]
+mod memory_keychain;
+
+use local_transport::LocalTransport;
+use memory_keychain::MemoryKeychain;
+
 const MAX_REQUEST_BYTES: usize = 16_384;
 const DEVICE_TOKEN: &str = "fixture-device-token-never-live";
 const DEVICE_ID: &str = "00112233-4455-6677-8899-aabbccddeeff";
-
-#[derive(Default)]
-struct MemoryKeychain {
-    records: Mutex<HashMap<(String, String), Vec<u8>>>,
-}
-
-impl Keychain for MemoryKeychain {
-    fn read(
-        &self,
-        service: &str,
-        account: &str,
-    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
-        Ok(self.records.lock().unwrap().get(&(service.to_owned(), account.to_owned())).cloned())
-    }
-
-    fn write(
-        &self,
-        service: &str,
-        account: &str,
-        bytes: &[u8],
-    ) -> std::result::Result<(), keyring::Error> {
-        self.records
-            .lock()
-            .unwrap()
-            .insert((service.to_owned(), account.to_owned()), bytes.to_vec());
-        Ok(())
-    }
-
-    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
-        self.records.lock().unwrap().remove(&(service.to_owned(), account.to_owned()));
-        Ok(())
-    }
-}
 
 fn read_request(stream: &mut std::net::TcpStream) -> String {
     let mut request = Vec::new();
@@ -115,7 +87,7 @@ async fn approved_device_is_stored_reported_and_a_second_connect_is_refused() {
     let origin = RelayOrigin::parse(&origin_text).unwrap();
     let keychain = Arc::new(MemoryKeychain::default());
     let store = OsGitVaneAccountStore::with_keychain(&origin, keychain.clone());
-    let transport = Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap());
+    let transport = Arc::new(LocalTransport::new().unwrap());
     let relay = GitVaneAccountRelay::with_key_vault(
         RelayClient::new(transport, origin),
         store,
@@ -200,7 +172,7 @@ async fn failed_binding_is_not_cached_and_unauthorized_devices_are_revoked() {
             })
             .unwrap();
         let relay = GitVaneAccountRelay::with_key_vault(
-            RelayClient::new(Arc::new(ReqwestTransport::oauth_loopback_fixture().unwrap()), origin),
+            RelayClient::new(Arc::new(LocalTransport::new().unwrap()), origin),
             store,
             Arc::new(Identity),
         );

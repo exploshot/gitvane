@@ -3,7 +3,7 @@ use gpui::{Context, Div, Entity, SharedString, Window, div};
 use gpui_component::input::InputState;
 
 use super::{RepositoryView, switcher_spec};
-use crate::atoms::{SearchInput, counted_input_field, input_field};
+use crate::atoms::{SearchInput, input_field};
 use crate::copy;
 use crate::element_ids::{
     COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, CONTEXT_PROMPT_ID,
@@ -12,7 +12,7 @@ use crate::element_ids::{
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
     SIDEBAR_FILTER_ID, STACK_INPUT_ID, SWITCHER_SEARCH_ID, WORKING_FILTER_ID,
 };
-use crate::model::CompareField;
+use crate::model::{CompareField, FindScope};
 
 type Read = for<'a> fn(&'a RepositoryView) -> &'a str;
 type Write = fn(&mut RepositoryView, String, &mut Window, &mut Context<RepositoryView>);
@@ -68,11 +68,13 @@ pub(super) const SEARCHES: [SearchSpec; 21] = [
         read: |view| view.find.query(),
         write: |view, text, _, cx| {
             view.find.set_query(text);
-            if view.code_search.is_scoped() {
-                view.code_search.clear();
-                cx.notify();
-            } else {
-                view.step_find(true, cx);
+            match view.code_search.scope() {
+                FindScope::Commits => view.step_find(true, cx),
+                FindScope::Files => view.edit_file_search(cx),
+                FindScope::History => {
+                    view.code_search.clear();
+                    cx.notify();
+                }
             }
         },
     },
@@ -191,6 +193,7 @@ pub(super) const SEARCHES: [SearchSpec; 21] = [
         write: |view, text, _, cx| {
             let cursor = view.searches.get(REPO_PR_SEARCH_ID).map(|search| search.cursor(cx));
             view.repository_pull_requests.edit_query(text, cursor);
+            view.pr_suggestions_scroll.scroll_to_item(0);
             view.debounce_repository_pull_request_search(cx);
             cx.notify();
         },
@@ -246,10 +249,10 @@ impl RepositoryView {
         let switcher_placeholder = self.switcher_menu.map(|menu| switcher_spec(menu).placeholder);
         self.retitle_search(SWITCHER_SEARCH_ID, switcher_placeholder, window, cx);
         self.retitle_search(CONTEXT_PROMPT_ID, self.context.prompt_label(), window, cx);
-        let find_placeholder = if self.code_search.is_scoped() {
-            copy::CODE_SEARCH_PLACEHOLDER
-        } else {
-            copy::HISTORY_FIND_PLACEHOLDER
+        let find_placeholder = match self.code_search.scope() {
+            FindScope::Commits => copy::HISTORY_FIND_PLACEHOLDER,
+            FindScope::Files => copy::CODE_SEARCH_FILES_PLACEHOLDER,
+            FindScope::History => copy::CODE_SEARCH_PLACEHOLDER,
         };
         self.retitle_search(GRAPH_FIND_ID, Some(find_placeholder), window, cx);
         if let Some(search) = self.search_focus_pending.take().and_then(|id| self.searches.get(id))
@@ -284,10 +287,6 @@ impl RepositoryView {
             Some(search) => build(search.state()).debug_selector(move || id.to_owned()),
             None => div(),
         }
-    }
-
-    pub(super) fn counted_search_field(&self, id: &'static str, count: SharedString) -> Div {
-        self.search_field_with(id, |state| counted_input_field(state, count))
     }
 
     pub(super) fn search_field(&self, id: &'static str) -> Div {

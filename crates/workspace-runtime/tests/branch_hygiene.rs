@@ -452,7 +452,6 @@ async fn hygiene_reports_pending_journals_and_snapshots_once_when_every_candidat
         checkout.to_str().expect("path"),
         "feature",
         "refs/heads/feature",
-        |_, _| Ok(()),
     )
     .expect("pending journal");
     for prefix in ["gitvane-merge-cleanup-journal-", "gitvane-merge-cleanup-intent-"] {
@@ -662,8 +661,7 @@ struct CachedTopics {
 
 impl CachedTopics {
     fn build() -> Self {
-        let root = tempfile::tempdir().expect("tempdir");
-        let repo = git2::Repository::init(root.path()).expect("repo");
+        let (root, repo) = git_fixtures::repository();
         let cache = store::open_in_memory().expect("cache");
         let mut topics = Self { root, repo, cache, middles: Vec::new() };
         let first = topics.commit("root", None);
@@ -680,12 +678,9 @@ impl CachedTopics {
     }
 
     fn commit(&self, message: &str, parent: Option<git2::Oid>) -> git2::Oid {
-        let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
-        let tree_id = self.repo.treebuilder(None).expect("builder").write().expect("tree");
-        let tree = self.repo.find_tree(tree_id).expect("tree object");
-        let parent = parent.map(|oid| self.repo.find_commit(oid).expect("parent"));
-        let parents: Vec<_> = parent.iter().collect();
-        self.repo.commit(None, &signature, &signature, message, &tree, &parents).expect("commit")
+        let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+        let parents: Vec<_> = parent.into_iter().collect();
+        git_fixtures::commit_blob_tree(&self.repo, None, &parents, &[], message, &signature)
     }
 
     fn set_branch(&self, name: &str, tip: git2::Oid) {

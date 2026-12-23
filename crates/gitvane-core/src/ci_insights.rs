@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
+use std::future::Future;
 
+use futures_util::future::join_all;
 use providers::contract::{dto as domain, identity};
-use providers::transport::pagination::PageCursor;
+use providers::transport::pagination::{Page, PageCursor};
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS};
 use shared_types::provider::ProviderRepository;
 use shared_types::repository_insights::{CI_INSIGHT_MAX_ATTEMPTS, CI_STATUS_ATTEMPT_PREFIX};
@@ -118,6 +120,9 @@ async fn status_attempts(
         let page = match adapter {
             Adapter::GitHub(adapter) => adapter.commit_statuses(repository, head_oid, cursor).await,
             Adapter::GitLab(adapter) => adapter.commit_statuses(repository, head_oid, cursor).await,
+            Adapter::Forgejo(adapter) => {
+                adapter.rest().commit_statuses(repository, head_oid, cursor).await
+            }
         }?;
         if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Err(CiInsightReadFailure::Unavailable(
@@ -145,13 +150,16 @@ pub async fn head_attempts(
             attempts: gitlab_attempts(adapter, repository, request).await?,
             diagnostics: Vec::new(),
         },
+        Adapter::Forgejo(_) => HeadAttempts { attempts: Vec::new(), diagnostics: Vec::new() },
     };
     let statuses = match adapter {
         Adapter::GitHub(github) => {
             let source = source_repository(github.scope(), repository, request)?;
             status_attempts(adapter, &source, &request.head_oid).await?
         }
-        Adapter::GitLab(_) => status_attempts(adapter, repository, &request.head_oid).await?,
+        Adapter::GitLab(_) | Adapter::Forgejo(_) => {
+            status_attempts(adapter, repository, &request.head_oid).await?
+        }
     };
     if attempts.len() + statuses.len() > CI_INSIGHT_MAX_ATTEMPTS {
         return Err(CiInsightReadFailure::Unavailable(
@@ -197,19 +205,41 @@ pub async fn collect(
         })) => return classify_missing_read(service, &repository, None).await,
         Err(CiInsightReadFailure::Error(error)) => return Err(error),
     };
-    let mut attempts = Vec::new();
-    let mut diagnostics = Vec::new();
+    let repository_id = format!(
+        "{}:{}{}",
+        repository.connection_id.len(),
+        repository.connection_id,
+        repository.remote_id
+    );
+    let mut attempts = store::get_ci_check_attempts(cache, &repository_id, &branch, number)?;
+    let settled_key = |head_oid: &str| format!("{repository_id}#{number}@{head_oid}");
+    let mut unread = Vec::new();
     for head_oid in &heads {
+        let stored = attempts.iter().filter(|known| known.head_oid == *head_oid).count();
+        let settled = service.settled_checks(&settled_key(head_oid)).await;
+        if *head_oid == request.head_oid || settled.is_none_or(|checks| stored < checks) {
+            unread.push(head_oid.clone());
+        }
+    }
+    attempts.retain(|known| heads.contains(&known.head_oid) && !unread.contains(&known.head_oid));
+    let mut diagnostics = Vec::new();
+    let mut clean = Vec::new();
+    let reads = join_all(unread.iter().map(|head_oid| {
         let mut selected = request.clone();
         selected.head_oid = head_oid.clone();
-        let mut collected = match head_attempts(&concrete.adapter, &identity, &selected).await {
+        let (adapter, identity) = (&concrete.adapter, &identity);
+        async move { head_attempts(adapter, identity, &selected).await }
+    }))
+    .await;
+    for (head_oid, read) in unread.iter().zip(reads) {
+        let mut collected = match read {
             Ok(collected) => collected,
             Err(CiInsightReadFailure::Unavailable(reason)) => return Ok(unavailable(reason)),
             Err(CiInsightReadFailure::Error(Error::ProviderResponse {
                 status_code: PROVIDER_NOT_FOUND_STATUS,
                 ..
             })) => {
-                let target = source_target(&concrete.adapter, &identity, &selected, &repository)?;
+                let target = source_target(&concrete.adapter, &identity, &request, &repository)?;
                 return classify_missing_read(service, &repository, Some(&target)).await;
             }
             Err(CiInsightReadFailure::Error(error)) => return Err(error),
@@ -217,15 +247,15 @@ pub async fn collect(
         if attempts.len() + collected.attempts.len() > CI_INSIGHT_MAX_ATTEMPTS {
             return Ok(unavailable(CiInsightsUnavailableReason::HistoryIncomplete));
         }
+        if *head_oid != request.head_oid
+            && collected.diagnostics.is_empty()
+            && collected.attempts.iter().all(|attempt| attempt.conclusion.is_some())
+        {
+            clean.push((settled_key(head_oid), collected.attempts.len()));
+        }
         attempts.append(&mut collected.attempts);
         diagnostics.append(&mut collected.diagnostics);
     }
-    let repository_id = format!(
-        "{}:{}{}",
-        repository.connection_id.len(),
-        repository.connection_id,
-        repository.remote_id
-    );
     let insights = workspace_runtime::ci_insights::observe(
         cache,
         &repository_id,
@@ -234,10 +264,39 @@ pub async fn collect(
         &heads,
         &attempts,
     )?;
+    for (head, checks) in clean {
+        service.note_settled_checks(&head, checks).await;
+    }
     Ok(match insights {
         CiInsights::Ready(report) => CiInsights::Ready(CiInsightsReport { diagnostics, ..report }),
         unavailable => unavailable,
     })
+}
+
+async fn read_pages<T, R, Fut>(
+    limit: usize,
+    capacity: Option<usize>,
+    mut fetch: impl FnMut(PageCursor) -> Fut,
+    mut unpack: impl FnMut(R) -> Page<T>,
+) -> Result<Vec<T>, CiInsightReadFailure>
+where
+    Fut: Future<Output = Result<R, Error>>,
+{
+    let mut items = Vec::new();
+    let mut cursor = PageCursor::First;
+    for _ in 0..limit {
+        let page = unpack(fetch(cursor).await?);
+        let next = page.cursor();
+        if capacity.is_some_and(|capacity| items.len() + page.items.len() > capacity) {
+            break;
+        }
+        items.extend(page.items);
+        match next {
+            Some(next) => cursor = next,
+            None => return Ok(items),
+        }
+    }
+    Err(CiInsightReadFailure::Unavailable(CiInsightsUnavailableReason::HistoryIncomplete))
 }
 
 async fn commit_heads(
@@ -246,26 +305,13 @@ async fn commit_heads(
     number: u64,
     current_head: &str,
 ) -> Result<Vec<String>, CiInsightReadFailure> {
-    let mut heads = Vec::new();
-    let mut cursor = PageCursor::First;
-    let mut complete = false;
-    for _ in 0..MAX_HISTORY_PAGES {
-        let page = adapter.change_request_commit_oids(repository, number, cursor).await?;
-        let next = page.cursor();
-        heads.extend(page.items);
-        match next {
-            Some(next) => cursor = next,
-            None => {
-                complete = true;
-                break;
-            }
-        }
-    }
-    if !complete {
-        return Err(CiInsightReadFailure::Unavailable(
-            CiInsightsUnavailableReason::HistoryIncomplete,
-        ));
-    }
+    let mut heads = read_pages(
+        MAX_HISTORY_PAGES,
+        None,
+        |cursor| adapter.change_request_commit_oids(repository, number, cursor),
+        |page| page,
+    )
+    .await?;
     let mut seen = BTreeSet::new();
     heads.retain(|head| seen.insert(head.clone()));
     let Some(current) = heads.iter().position(|head| head == current_head) else {
@@ -287,39 +333,21 @@ async fn github_attempts(
     request: &domain::ChangeRequest,
 ) -> Result<HeadAttempts, CiInsightReadFailure> {
     let source = source_repository(adapter.scope(), repository, request)?;
-    let mut attempts = Vec::new();
     let mut diagnostics = Vec::new();
-    let mut cursor = PageCursor::First;
-    let mut complete = false;
-    for _ in 0..MAX_CHECK_PAGES {
-        let response = adapter.check_run_attempts(&source, &request.head_oid, cursor).await?;
-        diagnostics.extend(
-            response
-                .errors
-                .into_iter()
-                .map(|(run_id, error)| CiInsightDiagnostic { run_id, message: error.to_string() }),
-        );
-        let page = response.page;
-        let next = page.cursor();
-        if attempts.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
-            return Err(CiInsightReadFailure::Unavailable(
-                CiInsightsUnavailableReason::HistoryIncomplete,
-            ));
-        }
-        attempts.extend(page.items.into_iter().map(attempt));
-        match next {
-            Some(next) => cursor = next,
-            None => {
-                complete = true;
-                break;
-            }
-        }
-    }
-    if !complete {
-        return Err(CiInsightReadFailure::Unavailable(
-            CiInsightsUnavailableReason::HistoryIncomplete,
-        ));
-    }
+    let checks =
+        read_pages(
+            MAX_CHECK_PAGES,
+            Some(CI_INSIGHT_MAX_ATTEMPTS),
+            |cursor| adapter.check_run_attempts(&source, &request.head_oid, cursor),
+            |response| {
+                diagnostics.extend(response.errors.into_iter().map(|(run_id, error)| {
+                    CiInsightDiagnostic { run_id, message: error.to_string() }
+                }));
+                response.page
+            },
+        )
+        .await?;
+    let attempts = checks.into_iter().map(attempt).collect();
     Ok(HeadAttempts { attempts, diagnostics })
 }
 
@@ -328,70 +356,34 @@ async fn gitlab_attempts(
     repository: &identity::RepositoryIdentity,
     request: &domain::ChangeRequest,
 ) -> Result<Vec<CiCheckAttempt>, CiInsightReadFailure> {
-    let mut pipelines = Vec::new();
-    let mut cursor = PageCursor::First;
-    let mut complete = false;
-    for _ in 0..MAX_CHECK_PAGES {
-        let response = if request.from_fork {
-            adapter
-                .merge_request_pipelines(repository, request.number, &request.head_oid, cursor)
-                .await
-        } else {
-            adapter.pipelines(repository, &request.head_oid, cursor).await
-        };
-        let page = response?;
-        let next = page.cursor();
-        pipelines.extend(page.items);
-        if pipelines.len() > MAX_PIPELINES {
-            return Err(CiInsightReadFailure::Unavailable(
-                CiInsightsUnavailableReason::HistoryIncomplete,
-            ));
-        }
-        match next {
-            Some(next) => cursor = next,
-            None => {
-                complete = true;
-                break;
+    let pipelines = read_pages(
+        MAX_CHECK_PAGES,
+        Some(MAX_PIPELINES),
+        |cursor| async move {
+            if request.from_fork {
+                adapter
+                    .merge_request_pipelines(repository, request.number, &request.head_oid, cursor)
+                    .await
+            } else {
+                adapter.pipelines(repository, &request.head_oid, cursor).await
             }
-        }
-    }
-    if !complete {
-        return Err(CiInsightReadFailure::Unavailable(
-            CiInsightsUnavailableReason::HistoryIncomplete,
-        ));
-    }
+        },
+        |page| page,
+    )
+    .await?;
     let mut attempts = Vec::new();
     for pipeline in pipelines {
         let pipeline_id = pipeline
             .id
             .parse::<u64>()
             .map_err(|_| Error::Validation { reason: INVALID_PIPELINE_ID.to_owned() })?;
-        let mut jobs = Vec::new();
-        let mut cursor = PageCursor::First;
-        let mut complete = false;
-        for _ in 0..MAX_CHECK_PAGES {
-            let page =
-                adapter.job_attempts(repository, pipeline_id, &request.head_oid, cursor).await?;
-            let next = page.cursor();
-            if attempts.len() + jobs.len() + page.items.len() > CI_INSIGHT_MAX_ATTEMPTS {
-                return Err(CiInsightReadFailure::Unavailable(
-                    CiInsightsUnavailableReason::HistoryIncomplete,
-                ));
-            }
-            jobs.extend(page.items);
-            match next {
-                Some(next) => cursor = next,
-                None => {
-                    complete = true;
-                    break;
-                }
-            }
-        }
-        if !complete {
-            return Err(CiInsightReadFailure::Unavailable(
-                CiInsightsUnavailableReason::HistoryIncomplete,
-            ));
-        }
+        let mut jobs = read_pages(
+            MAX_CHECK_PAGES,
+            Some(CI_INSIGHT_MAX_ATTEMPTS - attempts.len()),
+            |cursor| adapter.job_attempts(repository, pipeline_id, &request.head_oid, cursor),
+            |page| page,
+        )
+        .await?;
         providers::gitlab::number_job_attempts(&mut jobs)?;
         attempts.extend(jobs.into_iter().map(attempt));
     }

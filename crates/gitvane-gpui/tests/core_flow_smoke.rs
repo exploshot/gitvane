@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
@@ -27,9 +31,9 @@ use gitvane_gpui::organisms::{
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::{
-    OPEN_SHORTCUTS_ID, OpenShortcuts, Platform, ShortcutRegistry, capture_component_bindings,
+    OPEN_SHORTCUTS_ID, OpenShortcuts, Platform, ShortcutRegistry, ZoomIn,
+    capture_component_bindings,
 };
-use gitvane_gpui::views::AppShell;
 use gpui::{
     Context, IntoElement, KeyContext, Keystroke, Render, ScrollDelta, ScrollEvent, ScrollHandle,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
@@ -44,7 +48,6 @@ use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxPage, PrInboxRow,
 };
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
-use shared_types::settings_schema::SettingScope;
 use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, MAX_PULL_REQUEST_PAGE_SIZE,
     PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
@@ -53,17 +56,16 @@ use store::{
     ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::runtime::Runtime;
-use workspace_runtime::settings_watch::SettingsEvent;
 
 use crate::idle_support;
 use crate::shell_support;
 use crate::support;
 
 const EMPTY_TEXT: &str = "";
+
 const BACKSPACE_KEYSTROKE: &str = "backspace";
 const BACKSPACE_ACTION_SUFFIX: &str = "Backspace";
 const INPUT_KEY_CONTEXT: &str = "Input";
-
 const SHORT_WINDOW_WIDTH_PX: f32 = 900.0;
 const SHORT_WINDOW_HEIGHT_PX: f32 = 300.0;
 const WHEEL_STEP_PX: f32 = 400.0;
@@ -142,16 +144,14 @@ fn repository_parts(
     shell_support::RepositoryParts { runtime, store, backend }
 }
 
-fn assert_text_field_bindings_survive(
-    trigger: impl FnOnce(&gpui::Entity<AppShell>, &mut VisualTestContext, &SqlStore),
-) {
+fn assert_text_field_bindings_survive(trigger: impl FnOnce(&mut VisualTestContext)) {
     let tokio = Runtime::new().expect("tokio runtime");
     let data = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
     let parts = repository_parts(&tokio, Arc::clone(&store), data.path());
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
-    let shell_support::ShellParts { shell, dashboard: _dashboard, messages, cx: window } =
+    let shell_support::ShellParts { shell: _shell, dashboard: _dashboard, messages, cx: window } =
         shell_support::mount_shell(
             &mut cx,
             idle_support::idle_runtime(&tokio),
@@ -185,7 +185,8 @@ fn assert_text_field_bindings_survive(
         })
     };
     let before = errors(window);
-    trigger(&shell, window, &store);
+    trigger(window);
+    window.run_until_parked();
     support::redraw(window);
     assert_eq!(errors(window), before);
     assert_eq!(chord(window), expected);
@@ -194,14 +195,7 @@ fn assert_text_field_bindings_survive(
 
 #[test]
 fn applied_settings_through_the_app_shell_keep_the_text_field_key_bindings() {
-    assert_text_field_bindings_survive(|shell, window, _| {
-        let settings = shell
-            .read_with(&*window, |shell, _| shell.settings_view().cloned())
-            .expect("settings view");
-        settings.update(window, |view, cx| {
-            view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
-        });
-    });
+    assert_text_field_bindings_survive(|window| window.dispatch_action(ZoomIn));
 }
 
 fn is_inside(
@@ -287,7 +281,7 @@ impl Render for ListHost {
             now_seconds: NOW,
             offline: &self.offline,
             branches: Vec::new(),
-            collapsed_stacks: self.model.collapsed_stacks(),
+            stacks: self.model.stacks(),
         };
         let handler: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
         let panel = repository_pull_requests_panel(&view, div(), &handler);
@@ -309,6 +303,7 @@ fn long_pull_request_list() -> RepositoryPullRequestsModel {
             items,
             page: 0,
             limit: LIST_PAGE_SIZE,
+            has_more: false,
             truncated: false,
             freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
             provider_account_id: LIST_PROVIDER_ACCOUNT_ID.to_owned(),
@@ -411,7 +406,7 @@ async fn seed_repository_with_cached_pull_requests(
         .await
         .expect("account written");
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: seeded_id(REPOSITORY_ID_SEED),
             provider_account_id: seeded_id(ACCOUNT_ID_SEED),
             remote_repository_id: REMOTE_REPOSITORY_ID.to_owned(),
@@ -486,6 +481,7 @@ async fn save_long_review_thread(store: &SqlStore, pull_request: &PullRequestRec
                 updated_at: FIXTURE_TIMESTAMP,
             },
             comments,
+            None,
         )
         .await
         .expect("long review thread saved");

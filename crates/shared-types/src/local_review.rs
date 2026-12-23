@@ -144,6 +144,19 @@ pub enum LocalReviewUnreadableCause {
     ComparisonCommit,
 }
 
+impl From<LocalReviewUnreadableCause> for shared_errors::LocalReviewRefusal {
+    fn from(cause: LocalReviewUnreadableCause) -> Self {
+        match cause {
+            LocalReviewUnreadableCause::NamespaceLimit => Self::NamespaceLimit,
+            LocalReviewUnreadableCause::Reference
+            | LocalReviewUnreadableCause::Object
+            | LocalReviewUnreadableCause::Manifest
+            | LocalReviewUnreadableCause::Revision
+            | LocalReviewUnreadableCause::ComparisonCommit => Self::Corrupt,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalPullRequestDiff {

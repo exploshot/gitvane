@@ -47,8 +47,7 @@ fn create_test_sequencer_directory(root: &Path) -> (PathBuf, File, String) {
 #[cfg(unix)]
 #[test]
 fn created_sequencer_descriptor_remains_bound_after_path_replacement() {
-    let scratch = tempfile::tempdir().unwrap();
-    let repository = Repository::init(scratch.path()).unwrap();
+    let (scratch, repository) = test_support::repository();
     let root = sequencer_root(&repository).unwrap();
     std::fs::create_dir(&root).unwrap();
     let (path, descriptor, token) = create_test_sequencer_directory(&root);
@@ -95,8 +94,7 @@ fn sequencer_publication_refuses_an_existing_destination() {
 #[cfg(unix)]
 #[test]
 fn closing_one_descriptor_keeps_a_duplicated_file_lock_owned() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (_directory, repository) = test_support::repository();
     let first = open(&repository);
     first.try_lock().unwrap();
     let duplicate = first.try_clone().unwrap();
@@ -157,8 +155,7 @@ fn make_removable(path: &Path) {
 
 #[test]
 fn failed_completed_session_removal_stays_retryable_and_does_not_block_start() {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
+    let (directory, repository) = test_support::repository();
     let path = blocked_completion(&repository, "unit");
     assert_single_completed(&repository, &path);
     assert!(ensure_no_active_rebase_in(&repository).is_ok());

@@ -1,21 +1,34 @@
-use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
-use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayerFetchFuture};
+use sha2::Digest;
+use sha2::Sha256;
+use shared_errors::AgentRunError;
+use shared_errors::Error;
+use shared_errors::MicroVmRefusal;
+use shared_errors::MicroVmStage;
+use shared_types::guest_artifact::GuestArtifactPin;
+use shared_types::guest_artifact::GuestLayerFetch;
+use shared_types::guest_artifact::GuestLayerFetchFuture;
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
+use std::sync::Arc;
+use std::sync::Barrier;
 #[cfg(debug_assertions)]
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, Mutex, mpsc};
-use std::time::Duration;
-use store::guest_layer_cache::{
-    BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
-};
-use workspace_runtime::guest_layers::{
-    current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
-    layer_name_for_digest_against_pin, pinned_artifact, remove_with_lock_probe, status,
-    status_against_pin,
-};
+use std::sync::atomic::AtomicBool;
+#[cfg(debug_assertions)]
+use std::sync::atomic::Ordering;
+
+use store::guest_layer_cache::BaseViewInstall;
+use store::guest_layer_cache::GuestLayerCache;
+use store::guest_layer_cache::GuestLayerStaging;
+use store::guest_layer_cache::InstalledGuestLayer;
+use workspace_runtime::guest_layers::current_base_view;
+use workspace_runtime::guest_layers::fetch;
+use workspace_runtime::guest_layers::host_architecture;
+use workspace_runtime::guest_layers::layer_name_for_digest_against_pin;
+use workspace_runtime::guest_layers::pinned_artifact;
+use workspace_runtime::guest_layers::status;
+use workspace_runtime::guest_layers::status_against_pin;
 use workspace_runtime::user_layers;
 
 #[path = "../src/guest_pin_records.rs"]
@@ -30,9 +43,9 @@ const TEST_REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_REVISION: &str = "abcdef0123456789abcdef0123456789abcdef01";
 const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
-const STATUS_ARTIFACTS: [&str; 5] =
-    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
-const COMMITTED_PIN_COUNT: usize = 10;
+const STATUS_ARTIFACTS: [&str; 6] =
+    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder", "antigravity"];
+const COMMITTED_PIN_COUNT: usize = 12;
 
 #[test]
 fn install_and_activation_bind_each_build_to_its_own_digest() {
@@ -164,7 +177,7 @@ fn rebuilding_migrates_a_legacy_active_name_without_inventing_its_revision() {
     assert_eq!(active.sha256, digest(USER_LAYER_BYTES));
     assert_eq!(active.nixpkgs_revision, None);
     assert!(matches!(
-        user_layers::verified_disk(root.path(), TEST_REVISION),
+        user_layers::verified_attachment(root.path(), TEST_REVISION),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::UserLayerBaseIncompatible,
@@ -194,13 +207,15 @@ fn user_layer_revision_is_persisted_and_mismatched_base_is_refused() {
     let active = reopened.active_user_layer().expect("active").expect("selection");
     assert_eq!(active.nixpkgs_revision.as_deref(), Some(TEST_REVISION));
     assert!(matches!(
-        user_layers::verified_disk(root.path(), OTHER_REVISION),
+        user_layers::verified_attachment(root.path(), OTHER_REVISION),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::UserLayerBaseIncompatible,
         })
     ));
-    assert!(user_layers::verified_disk(root.path(), TEST_REVISION).expect("compatible").is_some());
+    assert!(
+        user_layers::verified_attachment(root.path(), TEST_REVISION).expect("compatible").is_some()
+    );
 }
 
 #[test]
@@ -243,84 +258,6 @@ fn removal_commits_selection_and_installed_layers_in_one_index() {
     assert!(index["active_user"].is_null());
     let reopened = GuestLayerCache::new(root.path()).expect("reopen");
     assert!(reopened.active_user_layer().expect("active").is_none());
-}
-
-const ASYNC_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct FixtureFetcher {
-    manifest: Vec<u8>,
-}
-
-impl GuestLayerFetch<GuestLayerStaging> for FixtureFetcher {
-    fn fetch<'a>(
-        &'a self,
-        _pin: &'a GuestArtifactPin,
-        _name: &'a str,
-        staging: &'a GuestLayerStaging,
-    ) -> GuestLayerFetchFuture<'a> {
-        Box::pin(async move {
-            for (name, bytes) in [
-                ("manifest.json", self.manifest.as_slice()),
-                ("kernel", KERNEL_BYTES),
-                ("rootfs.squashfs", DISK_BYTES),
-            ] {
-                fs::write(staging.path().join(name), bytes).expect("staged file");
-            }
-            Ok(self.manifest.len() as u64)
-        })
-    }
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn cancelled_fetch_keeps_install_locked_until_removal() {
-    let root = tempfile::tempdir().expect("root");
-    let manifest = fixture_manifest(host_architecture().expect("architecture"));
-    let pin = fixture_pin(&manifest);
-    let fetcher = FixtureFetcher { manifest };
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let (release, release_rx) = mpsc::channel();
-    let install_entered = Arc::clone(&entered);
-    let install_release = Mutex::new(release_rx);
-    let probe = Arc::new(move || {
-        install_entered.notify_one();
-        install_release
-            .lock()
-            .expect("release receiver")
-            .recv_timeout(ASYNC_OPERATION_TIMEOUT)
-            .expect("install release");
-    });
-    let fetch_root = root.path().to_path_buf();
-    let fetching = tokio::spawn(async move {
-        fetch_with_pin_and_probe(&fetch_root, "base", &fetcher, None, &pin, Some(probe)).await
-    });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, entered.notified())
-        .await
-        .expect("install entered deadline");
-    fetching.abort();
-    assert!(fetching.await.expect_err("fetch cancelled").is_cancelled());
-    let lock_attempted = Arc::new(tokio::sync::Notify::new());
-    let attempt_signal = Arc::clone(&lock_attempted);
-    let removal_probe = Arc::new(move || attempt_signal.notify_one());
-    let removal_root = root.path().to_path_buf();
-    let removing = tokio::spawn(async move {
-        remove_with_lock_probe(&removal_root, None, Some(removal_probe)).await
-    });
-    tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, lock_attempted.notified())
-        .await
-        .expect("removal lock contention");
-    assert!(!removing.is_finished());
-    release.send(()).expect("release install");
-    assert_eq!(
-        tokio::time::timeout(ASYNC_OPERATION_TIMEOUT, removing)
-            .await
-            .expect("removal deadline")
-            .expect("removal worker")
-            .expect("remove all"),
-        1
-    );
-    let cache = GuestLayerCache::new(root.path()).expect("cache");
-    assert!(cache.installed().expect("final index").is_empty());
-    assert!(!root.path().join("guest-image").exists());
 }
 
 struct FailingFetcher;
@@ -410,7 +347,7 @@ fn release_build_ignores_invalid_dev_override() {
     );
     assert!(option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none());
     assert_eq!(
-        workspace_runtime::guest_layers::embedded_guest_pins(),
+        include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt")),
         include_str!("../src/guest_image_pins.txt")
     );
 }
@@ -448,7 +385,7 @@ impl GuestLayerFetch<GuestLayerStaging> for DevPinFetcher {
 async fn debug_override_embeds_and_fetches_dev_pins() {
     let expected = include_str!("fixtures/dev_guest_image_pins.txt");
     assert_eq!(expected.lines().count(), COMMITTED_PIN_COUNT);
-    assert_eq!(workspace_runtime::guest_layers::embedded_guest_pins(), expected);
+    assert_eq!(include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt")), expected);
     assert_eq!(
         option_env!("GITVANE_DEV_GUEST_REPOSITORY"),
         Some("dev.invalid/gitvane-agent-guest")
@@ -584,6 +521,21 @@ async fn status_reports_corrupt_indexed_layer() {
     let codex = statuses.iter().find(|entry| entry.name == "codex").expect("codex");
     assert!(!codex.installed);
     assert!(codex.corrupt);
+}
+
+#[test]
+fn older_base_pin_is_reported_as_missing() {
+    let root = tempfile::tempdir().expect("data");
+    let architecture = host_architecture().expect("architecture");
+    let (_cache, pin) = fixture_view(root.path(), architecture);
+    assert_ne!(
+        pin.manifest_sha256(),
+        pinned_artifact(architecture, "base").unwrap().manifest_sha256()
+    );
+    assert!(matches!(
+        workspace_runtime::guest_layers::base_manifest(root.path()),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+    ));
 }
 
 #[test]

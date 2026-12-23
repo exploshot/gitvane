@@ -13,6 +13,7 @@ use shared_types::{
 use workspace_runtime::multiplan_actions::QuestionCommand;
 
 use super::multiplan::{find_pr, is_read, missing_pr, read_pill};
+use super::multiplan_edit::building;
 use super::{MultiplanTab, PillView, invalid};
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -133,6 +134,8 @@ pub struct MultiplanPanelView {
     pub suggested: Vec<MultiplanQuestionView>,
     pub ask: Option<AskDraft>,
     pub can_ask: bool,
+    pub agent_questions_enabled: bool,
+    pub can_toggle_agent_questions: bool,
     pub hash_copied: bool,
     pub depends_on: Vec<(String, String)>,
     pub unblocks: Vec<(String, String)>,
@@ -156,7 +159,7 @@ fn links(snapshot: &MultiplanSnapshot, pr: &MultiplanPr, upstream: bool) -> Vec<
         .collect()
 }
 
-fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
+pub(super) fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryNotice> {
     let open = || RepositoryAction::Open(pr.repository.local_path.clone());
     let (label, action) = match &pr.repository_state {
         MultiplanRepositoryState::Available => return None,
@@ -291,7 +294,7 @@ impl MultiplanTab {
         let snapshot = self.snapshot.as_ref()?;
         let pr = snapshot.prs.iter().find(|pr| Some(&pr.id) == self.approval_pr.as_ref())?;
         let repository = repository_notice(pr);
-        let locked = self.busy || repository.is_some();
+        let locked = self.busy || repository.is_some() || building(pr);
         let group = |wanted: MultiplanQuestionState| {
             pr_questions(snapshot, pr)
                 .filter(|question| question.state == wanted)
@@ -345,6 +348,8 @@ impl MultiplanTab {
             suggested: group(MultiplanQuestionState::Suggested),
             ask: self.panel.ask.open.then(|| self.panel.ask.clone()),
             can_ask: !locked,
+            agent_questions_enabled: snapshot.multiplan.agent_questions_enabled,
+            can_toggle_agent_questions: !locked,
             hash_copied: self.panel.copied,
             depends_on: links(snapshot, pr, true),
             unblocks: links(snapshot, pr, false),
@@ -398,6 +403,15 @@ impl MultiplanTab {
             required: true,
             expected_revision: snapshot.multiplan.revision,
         })
+    }
+
+    pub fn toggle_agent_questions_request(&self) -> Result<(String, bool, i64)> {
+        let snapshot = self.loaded_snapshot()?;
+        Ok((
+            snapshot.multiplan.id.clone(),
+            !snapshot.multiplan.agent_questions_enabled,
+            snapshot.multiplan.revision,
+        ))
     }
 
     pub fn set_note(&mut self, question: &str, note: String) {

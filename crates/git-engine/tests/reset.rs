@@ -35,9 +35,7 @@ fn reopen(fixture: &BareRemoteFixture) -> Repository {
 
 fn advance(repo: &Repository, path: &str, content: &str, message: &str) -> Oid {
     write_file(repo.workdir().unwrap(), path, content);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, path);
     let parent = repo.head().unwrap().target().unwrap();
     commit_all(repo, message, Some(parent))
 }
@@ -106,6 +104,29 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
     assert_eq!(index_tree(&repo), tip_tree);
     assert_eq!(std::fs::read_to_string(workdir.join(FILE_A)).unwrap(), CONTENT_A);
     assert_eq!(std::fs::read_to_string(workdir.join(FILE_B)).unwrap(), CONTENT_B);
+}
+
+#[test]
+fn reset_never_runs_the_fsmonitor_command() {
+    let fixture = BareRemoteFixture::new("reset-fsmonitor");
+    let (base, _, _) = three_commit_history(&fixture);
+    let marker = fixture.local.path().join("fsmonitor-ran");
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("core.fsmonitor", &format!("touch {}", marker.display()))
+        .unwrap();
+
+    reset_branch(
+        &repo_path(&fixture),
+        &request(base, ResetMode::Hard),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(reopen(&fixture).head().unwrap().target(), Some(base));
+    assert!(!marker.exists());
 }
 
 #[test]

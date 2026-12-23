@@ -56,10 +56,7 @@ pub(crate) fn confirm_description(
             ),
         });
     }
-    Ok(match fault {
-        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
-        None => WriteOutcome::Confirmed(verified),
-    })
+    Ok(WriteOutcome::confirmed(verified, fault))
 }
 
 pub(crate) fn prepare_description(expected_head: &str, body: &str) -> Result<(String, String)> {

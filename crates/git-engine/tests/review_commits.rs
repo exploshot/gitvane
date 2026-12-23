@@ -15,7 +15,6 @@ const FETCH_FIXTURE: &str = "review-commits-fetch";
 const CHANGE_REQUEST_HEAD_REF: &str = "refs/pull/7/head";
 const CHANGE_REQUEST_CONTENT: &str = "change request content\n";
 const CHANGE_REQUEST_MESSAGE: &str = "change request commit";
-const FILE_MODE: i32 = 0o100644;
 const ABSENT_OID: &str = "0123456789012345678901234567890123456789";
 const SHORT_OID: &str = "0123456";
 const NON_HEX_OID: &str = "012345678901234567890123456789012345678z";
@@ -39,24 +38,14 @@ impl CredentialSource for NeverCredentialSource {
 
 fn publish_change_request_head(fixture: &BareRemoteFixture) -> Oid {
     let parent = fixture.remote.find_reference(MAIN_REF).unwrap().peel_to_commit().unwrap();
-    let parent_tree = parent.tree().unwrap();
-    let blob = fixture.remote.blob(CHANGE_REQUEST_CONTENT.as_bytes()).unwrap();
-    let mut builder = fixture.remote.treebuilder(Some(&parent_tree)).unwrap();
-    builder.insert(TRACKED_FILE, blob, FILE_MODE).unwrap();
-    let tree_oid = builder.write().unwrap();
-    let tree = fixture.remote.find_tree(tree_oid).unwrap();
-    let signature = test_signature();
-    fixture
-        .remote
-        .commit(
-            Some(CHANGE_REQUEST_HEAD_REF),
-            &signature,
-            &signature,
-            CHANGE_REQUEST_MESSAGE,
-            &tree,
-            &[&parent],
-        )
-        .unwrap()
+    test_support::commit_child_tree(
+        &fixture.remote,
+        Some(CHANGE_REQUEST_HEAD_REF),
+        parent.id(),
+        &[(TRACKED_FILE, CHANGE_REQUEST_CONTENT)],
+        CHANGE_REQUEST_MESSAGE,
+        &test_signature(),
+    )
 }
 
 fn local_path(fixture: &BareRemoteFixture) -> String {

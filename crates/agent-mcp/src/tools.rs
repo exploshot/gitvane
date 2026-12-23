@@ -1,4 +1,6 @@
-use crate::broker::{ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_tool_call};
+use crate::broker::{
+    ReadCheckpoint, ToolBroker, ToolReadSource, dispatch_permitted_call, dispatch_tool_call,
+};
 use crate::inbox::{BusDoorbell, BusInbox};
 use crate::server::ToolExecutor;
 use serde_json::Value;
@@ -14,6 +16,7 @@ use std::sync::Arc;
 use store::StoredBusRunPrincipal;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::waiting_tool_calls::ToolCallPermit;
 
 const NO_HEAD: &str = "repository has no HEAD commit";
 const STALE_BASE: &str = "proposal base differs from HEAD";
@@ -176,6 +179,9 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
         ToolCallInput::BlobRead(request) => {
             crate::retrieval::blob_read(source, grant, request, checkpoint.clone()).await?
         }
+        ToolCallInput::CodeSearch(request) => {
+            crate::retrieval::code_search(source, grant, request, checkpoint.clone()).await?
+        }
         ToolCallInput::TeamDocumentEdge(request) => {
             // apply: NGG-46
             ToolResult::TeamDocumentEdge {
@@ -211,6 +217,15 @@ impl<S: ToolReadSource> GrantedToolExecutor<S> {
 impl<S: ToolReadSource> ToolExecutor for GrantedToolExecutor<S> {
     async fn execute(&self, grant: &RunToolGrant, input: ToolCallInput) -> Result<ToolCallOutput> {
         dispatch_tool_call(&self.broker, grant, input).await
+    }
+
+    async fn execute_once(
+        &self,
+        grant: &RunToolGrant,
+        input: ToolCallInput,
+        permit: ToolCallPermit,
+    ) -> Result<ToolCallOutput> {
+        dispatch_permitted_call(&self.broker, grant, input, permit).await
     }
 
     async fn authorize_bus(&self, grant: &RunToolGrant, _tool: BusMcpTool) -> Result<bool> {

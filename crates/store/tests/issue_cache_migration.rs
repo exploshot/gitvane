@@ -1,9 +1,8 @@
-use redb::{Database, ReadableDatabase, TableDefinition};
-use store::engine::{
-    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, MigrationBackup, stored_engine_format,
-};
+use crate::engine_format;
+use crate::legacy_records::{RAW_RECORDS, records_with_prefix};
+use redb::Database;
+use store::engine::{DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, Engine, stored_engine_format};
 
-const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const PREVIOUS_ENGINE_FORMAT: u32 = 18;
 const RETIRED_JIRA_ISSUES_PREFIX: [u8; 2] = [0x31, 0x04];
 const RETIRED_ISSUE_PAGES_PREFIX: [u8; 2] = [0x31, 0x07];
@@ -23,30 +22,14 @@ fn stored(prefix: &[u8]) -> Vec<u8> {
 }
 
 fn keys_under(path: &std::path::Path, prefix: &[u8]) -> Vec<Vec<u8>> {
-    let database = Database::open(path).expect("raw open");
-    let table = database.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
-    table
-        .range(prefix..)
-        .expect("range")
-        .map(|entry| entry.expect("entry").0.value().to_vec())
-        .take_while(|key| key.starts_with(prefix))
-        .collect()
+    records_with_prefix(path, prefix).into_iter().map(|(key, _)| key).collect()
 }
 
 #[test]
 fn retired_jira_cache_prefixes_are_dropped_and_durable_jira_records_survive_on_open() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("engine.redb");
-    Engine::open_at(
-        &path,
-        DEFAULT_COMMIT_LIMITS,
-        PREVIOUS_ENGINE_FORMAT,
-        &[],
-        MigrationBackup::Skip,
-    )
-    .expect("create previous engine")
-    .close()
-    .expect("close");
+    engine_format::set_format(&path, PREVIOUS_ENGINE_FORMAT);
     let retired = [RETIRED_JIRA_ISSUES_PREFIX.as_slice(), RETIRED_ISSUE_PAGES_PREFIX.as_slice()];
     let surviving = [
         JIRA_PROGRESS_PREFIX.as_slice(),

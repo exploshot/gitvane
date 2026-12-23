@@ -14,15 +14,9 @@ use workspace_runtime::repository_scope::{
 
 #[tokio::test]
 async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_drain() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(root.path()).unwrap();
-    std::fs::write(root.path().join("file.txt"), "fixture\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let (root, repo) = test_support::repository();
+    let signature = test_support::signature("Fixture", "fixture@example.test");
+    test_support::commit_path(&repo, "file.txt", "fixture\n", "fixture", &signature);
     let path = root.path().canonicalize().unwrap();
     let target = path.join("agent-worktree");
     git_engine::add_worktree(

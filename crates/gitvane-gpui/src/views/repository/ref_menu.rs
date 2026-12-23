@@ -30,7 +30,7 @@ impl RepositoryView {
         }
     }
 
-    fn settle_hover(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn settle_hover(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         self.graph_hover_epoch += 1;
         let epoch = self.graph_hover_epoch;
         self.graph_hover_target = target.clone();
@@ -47,7 +47,7 @@ impl RepositoryView {
                         let mode = theme::palette().hover_lineage;
                         view.graph_hover =
                             target.as_deref().and_then(|sha| view.graph.hover_for(sha, mode));
-                        cx.notify();
+                        view.redraw_rows(cx);
                     }
                 });
             }

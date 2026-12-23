@@ -329,13 +329,3 @@ impl HunkWalk {
         extend_page(self, page, stack);
     }
 }
-
-pub fn derive_hunk_walk(pages: &[ReviewAnalysisPage]) -> HunkWalk {
-    let mut ordered: Vec<&ReviewAnalysisPage> = pages.iter().collect();
-    ordered.sort_by_key(|page| page.ordinal);
-    let mut result = HunkWalk::default();
-    for page in ordered {
-        result.extend(page);
-    }
-    result
-}

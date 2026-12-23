@@ -2,21 +2,19 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use git_engine::ForeignStackImportRequest;
-use git2::{Commit, ObjectType, Oid, Repository};
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNode, StackProvenance,
 };
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
-use crate::common::test_signature;
 
 pub const REPOSITORY_IDENTITY: &str = "directory:stack-interop-fixture";
 pub const PREVIEWED_AT_UNIX_MS: i64 = 1_760_000_000_000;
 pub const IMPORTED_AT_UNIX_MS: i64 = 1_760_000_100_000;
 const REF_PREFIX: &str = "refs/heads/";
 const REF_LOG: &str = "stack interop fixture";
-const FILE_MODE: i32 = 0o100644;
 const GRAPHITE_REF_PREFIX: &str = "refs/branch-metadata/";
 const GRAPHITE_CONFIG: &[u8] =
     include_bytes!("../fixtures/stack_interop/graphite/repo_config.json");
@@ -116,18 +114,7 @@ pub fn main_tip(repo: &Repository) -> Oid {
     repo.refname_to_id(MAIN_REF).unwrap()
 }
 
-pub fn commit_on(repo: &Repository, parents: &[Oid], label: &str) -> Oid {
-    let parent_commits: Vec<Commit<'_>> =
-        parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
-    let base_tree = parent_commits.first().map(|parent| parent.tree().unwrap());
-    let blob = repo.blob(label.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(base_tree.as_ref()).unwrap();
-    builder.insert(format!("{}.txt", label.replace('/', "-")), blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let parent_refs: Vec<&Commit<'_>> = parent_commits.iter().collect();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, label, &tree, &parent_refs).unwrap()
-}
+pub use crate::common::commit_labeled_tree as commit_on;
 
 pub fn set_branch(repo: &Repository, branch_name: &str, oid: Oid) {
     repo.reference(&format!("{REF_PREFIX}{branch_name}"), oid, true, REF_LOG).unwrap();

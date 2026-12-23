@@ -26,9 +26,7 @@ impl Fixture {
         std::fs::create_dir_all(&repo_dir).unwrap();
         let repo = Repository::init(&repo_dir).unwrap();
         write_file(&repo_dir, TRACKED, content);
-        let mut index = repo.index().unwrap();
-        index.add_path(std::path::Path::new(TRACKED)).unwrap();
-        index.write().unwrap();
+        test_support::stage(&repo, TRACKED);
         let head = commit_all(&repo, "initial", None).to_string();
         Fixture { root, repo_dir, head }
     }
@@ -114,4 +112,19 @@ fn apply_suggestion_deletes_lines_for_an_empty_replacement() {
     request.replacement.clear();
     git_engine::apply_suggestion(fixture.path(), &request).unwrap();
     assert_eq!(std::fs::read_to_string(fixture.repo_dir.join(TRACKED)).unwrap(), "one\nthree\n");
+}
+
+#[test]
+fn expanded_suggestions_use_the_replaced_lines_endings() {
+    for (name, original, expected) in [
+        ("suggestion-mixed-lf", "one\r\ntwo\nthree\r\n", "one\r\nTWO\nEXTRA\nTHIRD\nthree\r\n"),
+        ("suggestion-mixed-crlf", "one\ntwo\r\nthree\n", "one\nTWO\r\nEXTRA\r\nTHIRD\r\nthree\n"),
+        ("suggestion-no-eof", "one\r\ntwo", "one\r\nTWO\nEXTRA\nTHIRD"),
+    ] {
+        let fixture = Fixture::with_content(name, original);
+        let mut request = fixture.request(&["two"]);
+        request.replacement.push("THIRD".into());
+        git_engine::apply_suggestion(fixture.path(), &request).unwrap();
+        assert_eq!(std::fs::read_to_string(fixture.repo_dir.join(TRACKED)).unwrap(), expected);
+    }
 }

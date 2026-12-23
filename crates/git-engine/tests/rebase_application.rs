@@ -23,8 +23,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
         let base = commit(&repository, "base", "base\n");
         for contents in ["one\n", "two\n", "three\n", "four\n"] {
@@ -73,13 +72,6 @@ impl Fixture {
     }
 }
 
-fn stage(repository: &Repository, path: &str, contents: &str) {
-    fs::write(repository.workdir().unwrap().join(path), contents).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-}
-
 fn commit(repository: &Repository, message: &str, contents: &str) -> Oid {
     let author = signature("Rebase fixture", "rebase@example.test");
     commit_path(repository, "file.txt", contents, message, &author)
@@ -114,7 +106,7 @@ fn resolve(error: Error, contents: &str) -> RebasePause {
     assert_eq!(paths, vec!["file.txt"]);
     let pause = session_pause(&sequencer_path);
     assert_eq!(pause.edit_commit_oid, commit_oid);
-    stage(&repository, "file.txt", contents);
+    test_support::write_and_stage(&repository, "file.txt", contents);
     assert!(!repository.index().unwrap().has_conflicts());
     pause
 }
@@ -207,7 +199,7 @@ fn moved_source_tip_refusal_preserves_branch_index_and_worktree() {
 fn dirty_worktree_refusal_preserves_unstaged_and_staged_edits() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
-    stage(&fixture.repository, "file.txt", "staged\n");
+    test_support::write_and_stage(&fixture.repository, "file.txt", "staged\n");
     fs::write(fixture.directory.path().join("file.txt"), "unstaged\n").unwrap();
     let snapshot = fixture.snapshot();
     let error = git_engine::continue_rebase_plan(
@@ -281,7 +273,7 @@ fn checkout_failure_rolls_back_publication_and_retries() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     let repository = Repository::open(&pause.sequencer_path).unwrap();
-    stage(&repository, "edited.txt", "durable\n");
+    test_support::write_and_stage(&repository, "edited.txt", "durable\n");
     drop(repository);
     let snapshot = fixture.snapshot();
     let lock = fixture.repository.path().join("index.lock");
@@ -323,7 +315,7 @@ fn paused_rebase_checkout_collision_remains_abortable() {
     let fixture = Fixture::new();
     let pause = fixture.pause();
     let sequencer = Repository::open(&pause.sequencer_path).unwrap();
-    stage(&sequencer, "edited.txt", "replayed\n");
+    test_support::write_and_stage(&sequencer, "edited.txt", "replayed\n");
     drop(sequencer);
     let collider = fixture.directory.path().join("edited.txt");
     fs::write(&collider, "untracked\n").unwrap();
@@ -358,7 +350,7 @@ fn paused_rebase_checkout_collision_remains_abortable() {
 fn fail_ref_publication(fixture: &Fixture) -> (RebasePause, PathBuf, Vec<u8>) {
     let pause = fixture.pause();
     let sequencer = Repository::open(&pause.sequencer_path).unwrap();
-    stage(&sequencer, "edited.txt", "survives publication failure\n");
+    test_support::write_and_stage(&sequencer, "edited.txt", "survives publication failure\n");
     drop(sequencer);
     let branch = fixture.repository.head().unwrap().name().unwrap().to_string();
     let log_path = fixture.repository.path().join("logs").join(branch);
@@ -384,7 +376,7 @@ fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
     let edited = fixture.directory.path().join("edited.txt");
     let rebased = fs::read_to_string(&edited).unwrap();
     let source = Repository::open(fixture.path()).unwrap();
-    stage(&source, "edited.txt", "staged only\n");
+    test_support::write_and_stage(&source, "edited.txt", "staged only\n");
     let staged = source.index().unwrap().write_tree().unwrap();
     fs::write(&edited, &rebased).unwrap();
 
@@ -393,7 +385,7 @@ fn abort_after_a_failed_ref_publication_restores_the_original_checkout() {
     assert!(matches!(refused, Error::Rebase { detail, .. } if detail.contains("local changes")));
     let source = Repository::open(fixture.path()).unwrap();
     assert_eq!(source.index().unwrap().write_tree().unwrap(), staged);
-    stage(&source, "edited.txt", &rebased);
+    test_support::write_and_stage(&source, "edited.txt", &rebased);
 
     let recovery = git_engine::abort_rebase(fixture.path(), pause).unwrap();
 

@@ -12,7 +12,6 @@ const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
 const INVALID_INPUT: &str = "invalid or oversized dependency matching input";
 const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
-const REVISION_CHANGED: &str = "advisory corpus changed during comparison";
 const MATCH_OPERATION: &str = "dependency matcher";
 const LICENCE_CONJUNCTION: &str = " AND ";
 const LICENCE_GROUP_OPEN: char = '(';
@@ -32,7 +31,7 @@ pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundl
 }
 
 pub fn match_pair(
-    store: &mut AdvisoryStore,
+    store: &AdvisoryStore,
     base: &[DependencyInsight],
     head: &[DependencyInsight],
     now_millis: i64,
@@ -41,9 +40,10 @@ pub fn match_pair(
     validate_population(head)?;
     let ecosystems: BTreeSet<_> =
         base.iter().chain(head).map(|row| row.identity.ecosystem).collect();
+    let mut reader = store.reader(now_millis)?;
     let mut provenance = BTreeMap::new();
     for ecosystem in ecosystems {
-        provenance.insert(ecosystem, store.provenance(ecosystem, now_millis)?);
+        provenance.insert(ecosystem, reader.provenance(ecosystem)?);
     }
     let mut matched = Vec::new();
     for side in [base, head] {
@@ -51,23 +51,18 @@ pub fn match_pair(
         for row in side {
             let evidence =
                 provenance.get(&row.identity.ecosystem).ok_or_else(|| invalid(INVALID_INPUT))?;
-            let findings = if row.identity.source == PackageSource::Registry
-                && row.resolution_state == ResolutionState::Resolved
+            let findings = if names_public_package(row)
+                && version_known(row)
                 && evidence.freshness == AdvisoryFreshness::Fresh
             {
-                store.lookup(row.identity.ecosystem, &row.identity.name, now_millis)?
+                reader.lookup(row.identity.ecosystem, &row.identity.name)?
             } else {
                 Vec::new()
             };
             let mut matched_row = match_insight(row, &findings, evidence)?;
-            if row.identity.source == PackageSource::Registry
-                && evidence.freshness == AdvisoryFreshness::Fresh
-            {
-                let identifiers = store.rejected_identifiers(
-                    row.identity.ecosystem,
-                    &row.identity.name,
-                    now_millis,
-                )?;
+            if names_public_package(row) && evidence.freshness == AdvisoryFreshness::Fresh {
+                let identifiers =
+                    reader.rejected_identifiers(row.identity.ecosystem, &row.identity.name)?;
                 if !identifiers.is_empty() {
                     let mut merged: BTreeSet<String> = identifiers.into_iter().collect();
                     if let Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
@@ -87,15 +82,23 @@ pub fn match_pair(
         }
         matched.push(rows);
     }
-    for (ecosystem, expected) in provenance {
-        if store.provenance(ecosystem, now_millis)? != expected {
-            return Err(invalid(REVISION_CHANGED));
-        }
-    }
     let mut sides = matched.into_iter();
     let base = sides.next().ok_or_else(|| invalid(INVALID_INPUT))?;
     let head = sides.next().ok_or_else(|| invalid(INVALID_INPUT))?;
     Ok((base, head))
+}
+
+fn registry_assumed(row: &DependencyInsight) -> bool {
+    row.unsupported_reason == Some(DependencyUnsupportedReason::RegistryNotDeclared)
+}
+
+pub(crate) fn names_public_package(row: &DependencyInsight) -> bool {
+    row.identity.source == PackageSource::Registry || registry_assumed(row)
+}
+
+pub(crate) fn version_known(row: &DependencyInsight) -> bool {
+    row.resolution_state == ResolutionState::Resolved
+        || registry_assumed(row) && row.resolved.is_some()
 }
 
 pub fn match_insight(
@@ -112,17 +115,19 @@ pub fn match_insight(
     output.findings.clear();
     output.failure_reason = None;
     output.provenance = provenance.clone();
-    if input.identity.source != PackageSource::Registry {
+    if !names_public_package(input) {
         output.status = DependencyInsightStatus::Unsupported;
         return Ok(output);
     }
-    if matches!(
-        input.status,
-        DependencyInsightStatus::Failed
-            | DependencyInsightStatus::Offline
-            | DependencyInsightStatus::Stale
-            | DependencyInsightStatus::Unsupported
-    ) {
+    if !registry_assumed(input)
+        && matches!(
+            input.status,
+            DependencyInsightStatus::Failed
+                | DependencyInsightStatus::Offline
+                | DependencyInsightStatus::Stale
+                | DependencyInsightStatus::Unsupported
+        )
+    {
         return Ok(output);
     }
     output.status = match provenance.freshness {
@@ -131,9 +136,7 @@ pub fn match_insight(
         AdvisoryFreshness::Invalid => DependencyInsightStatus::Failed,
         AdvisoryFreshness::Fresh => DependencyInsightStatus::Unknown,
     };
-    if provenance.freshness != AdvisoryFreshness::Fresh
-        || input.resolution_state != ResolutionState::Resolved
-    {
+    if provenance.freshness != AdvisoryFreshness::Fresh || !version_known(input) {
         return Ok(output);
     }
     validate_provenance(provenance)?;

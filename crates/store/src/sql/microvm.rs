@@ -476,9 +476,8 @@ impl SqlStore {
             let snapshot = durable.snapshot()?;
             let stopped = encode(&MicroVmState::Stopped)?;
             let mut sessions: Vec<StoredMicroVmSession> = snapshot
-                .scan_prefix(&MICROVM_SESSIONS, &RecordKey::new())?
+                .scan_values(&MICROVM_SESSIONS, &RecordKey::new())?
                 .into_iter()
-                .map(|(_, record)| record.value)
                 .filter(|session| session.state != stopped)
                 .collect();
             sessions.sort_by(|a, b| {

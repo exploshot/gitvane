@@ -111,6 +111,7 @@ async fn save_request(store: &store::SqlStore, save: DraftSave) -> Result<SaveRe
                 verdict: draft.verdict,
                 body: draft.body,
                 updated_at: now_seconds()?,
+                revision: Some(draft.revision),
                 comments: draft.comments,
             }
         }
@@ -124,6 +125,7 @@ async fn save_request(store: &store::SqlStore, save: DraftSave) -> Result<SaveRe
             verdict: ReviewDraftVerdictDto::Pending,
             body: String::new(),
             updated_at: now_seconds()?,
+            revision: None,
             comments: Vec::new(),
         },
     };
@@ -162,6 +164,7 @@ fn verdict_request(
         verdict,
         body,
         updated_at: now_seconds()?,
+        revision: Some(draft.revision),
         comments: draft.comments,
     })
 }
@@ -169,8 +172,7 @@ fn verdict_request(
 impl RepositoryRuntime {
     pub fn load_review_drafts(&self, review: WorkspaceReview) -> RuntimeFuture<DraftSnapshot> {
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let environment = providers?.environment;
             let store = environment.store();
             let provider = environment.provider();
@@ -199,8 +201,7 @@ impl RepositoryRuntime {
         save: DraftSave,
     ) -> RuntimeFuture<ReviewDraftDto> {
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let environment = providers?.environment;
             ensure_pull_request_head(
                 session,
@@ -228,8 +229,7 @@ impl RepositoryRuntime {
 
     pub fn submit_review_draft(&self, submit: DraftSubmit) -> RuntimeFuture<bool> {
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let environment = providers?.environment;
             let DraftSubmit { binding, draft, repository, number, verdict, body, head_oid } =
                 submit;
@@ -263,8 +263,7 @@ impl RepositoryRuntime {
         request: DraftRecoveryRequest,
     ) -> RuntimeFuture<Option<String>> {
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let environment = providers?.environment;
             let DraftRecoveryRequest { binding, review_draft_id, action, repository, number } =
                 request;

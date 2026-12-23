@@ -1,10 +1,11 @@
 use bincode::Options;
 use redb::ReadableDatabase;
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
+use redb::{ReadableTable, ReadableTableMetadata, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, GraphDateBin, GraphDateMap, GraphDateSelection};
 
+use crate::StoreHandle;
 use crate::error::store_err;
 use crate::schema::{
     COMMIT_INDEX_META, COMMIT_INDEX_NODES, COMMIT_INDEX_ROW_ORIGIN, COMMIT_INDEX_ROWS,
@@ -108,7 +109,11 @@ fn encode<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, Error> {
         .map_err(failure)
 }
 
-fn load_date_index(db: &Database, repository_id: &str, snapshot: &str) -> Result<DateIndex, Error> {
+fn load_date_index(
+    db: &StoreHandle,
+    repository_id: &str,
+    snapshot: &str,
+) -> Result<DateIndex, Error> {
     let key = repository_key(repository_id)?;
     let read = db.begin_read().map_err(failure)?;
     let metadata = read.open_table(COMMIT_INDEX_META).map_err(failure)?;
@@ -194,7 +199,7 @@ fn load_date_index(db: &Database, repository_id: &str, snapshot: &str) -> Result
 }
 
 pub fn graph_date_map(
-    db: &Database,
+    db: &StoreHandle,
     repository_id: &str,
     snapshot: &str,
 ) -> Result<GraphDateMap, Error> {
@@ -238,7 +243,7 @@ pub fn graph_date_map(
 }
 
 pub fn graph_date_selection(
-    db: &Database,
+    db: &StoreHandle,
     repository_id: &str,
     snapshot: &str,
     from_timestamp: i64,
@@ -270,7 +275,7 @@ pub fn graph_date_selection(
 }
 
 pub fn get_commit_heat(
-    db: &Database,
+    db: &StoreHandle,
     repository_id: &str,
     sha: &str,
 ) -> Result<Option<CachedCommitHeat>, Error> {
@@ -295,7 +300,7 @@ pub fn get_commit_heat(
 }
 
 pub fn put_commit_heat(
-    db: &Database,
+    db: &StoreHandle,
     repository_id: &str,
     entries: &[(String, CachedCommitHeat)],
 ) -> Result<(), Error> {

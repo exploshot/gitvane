@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
+import { DEFAULT_VERIFY_MINUTES, MAX_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, limitConcurrency, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes, guardLanes, touchesHookSources } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -200,4 +200,21 @@ test('a guard lane leaves the gate only when its guard leaves the list', () => {
   const guards = ['.claude/hooks/git/pre-push', 'tools/youtrack/yt']
   assert.deepEqual(guardLanes(['rust', 'youtrackTests', 'hookTests'], guards), ['rust', 'youtrackTests', 'hookTests'])
   assert.deepEqual(guardLanes(['rust', 'youtrackTests', 'hookTests'], ['tools/shims/git']), ['rust'])
+})
+
+test('limitConcurrency never exceeds its limit and releases the slot of a failed run', async () => {
+  const limited = limitConcurrency(2)
+  let active = 0
+  let peak = 0
+  const runs = Array.from({ length: 6 }, (_, index) => limited(async () => {
+    active += 1
+    peak = Math.max(peak, active)
+    await new Promise(resolve => setImmediate(resolve))
+    active -= 1
+    if (index === 0) throw new Error('failed run')
+    return index
+  }))
+  const settled = await Promise.allSettled(runs)
+  assert.equal(peak, 2)
+  assert.deepEqual(settled.map(({ status }) => status), ['rejected', ...Array(5).fill('fulfilled')])
 })

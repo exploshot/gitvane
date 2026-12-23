@@ -58,6 +58,7 @@ pub struct ReviewDraftDto {
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,
+    pub revision: String,
     pub comments: Vec<DraftCommentDto>,
 }
 
@@ -73,6 +74,8 @@ pub struct SaveReviewDraftRequest {
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,
+    #[serde(default)]
+    pub revision: Option<String>,
     pub comments: Vec<DraftCommentDto>,
 }
 

@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 // see NGG-226
 use std::future::Future;
 use std::task::Poll;
@@ -34,7 +36,7 @@ fn scope() -> PullRequestSyncScope {
 async fn seed_provider_repository(store: &SqlStore) {
     store.upsert_provider_account(provider_account()).await.expect("account written");
     store
-        .upsert_provider_repository(provider_repository())
+        .seed_provider_repository(provider_repository())
         .await
         .expect("provider repository written");
 }
@@ -93,11 +95,13 @@ async fn provider_display_survives_cache_reopen() {
     let mut record = pull_request(&head);
     record.display = PullRequestDisplay {
         draft: Some(false),
+        author_avatar_url: Some("https://example.com/author.png".to_owned()),
         head_branch: Some("feature/cache".to_owned()),
         base_branch: Some("main".to_owned()),
         ci_rollup: Some("success".to_owned()),
         ci_success_count: Some(2),
         ci_failure_count: Some(0),
+        ci_cancelled_count: Some(1),
         ci_pending_count: Some(1),
         reviewers: Some(vec![PullRequestReviewerDisplay {
             kind: Some(PullRequestReviewerDisplayKind::User),
@@ -248,7 +252,7 @@ async fn test_rebind_explicit_cas_and_retained_chain() {
     let original_repo = provider_repository();
     let original_pr = pull_request(&head);
     let draft = review_draft(&head, OutboxState::Queued);
-    store.save_review_draft(draft.clone(), Vec::new()).await.unwrap();
+    store.save_review_draft(draft.clone(), Vec::new(), None).await.unwrap();
     let comment = draft_comment(DRAFT_COMMENT_ID_SEED, &head);
     store.append_draft_comment(comment.clone()).await.unwrap();
 

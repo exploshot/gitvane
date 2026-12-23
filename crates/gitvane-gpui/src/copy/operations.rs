@@ -4,6 +4,7 @@ pub const OPS_MERGE_FAST_FORWARD_ONLY: &str = "Fast-forward only";
 pub const OPS_CHERRY_PICK: &str = "Cherry-pick";
 pub const OPS_CONTINUE: &str = "Continue";
 pub const OPS_SKIP: &str = "Skip";
+pub const OPS_FORGET: &str = "Forget the sequence";
 pub const OPS_ABORT: &str = "Abort";
 pub const OPS_CONFLICTS: &str = "Conflicts";
 pub const OPS_CLOSE: &str = "Close";
@@ -41,6 +42,7 @@ pub const JOB_REBASING: &str = "Rebasing";
 pub const JOB_CONTINUING: &str = "Continuing operation";
 pub const JOB_SKIPPING: &str = "Skipping step";
 pub const JOB_ABORTING: &str = "Aborting operation";
+pub const JOB_FORGETTING: &str = "Forgetting the sequence";
 pub const JOB_LOADING_RECOVERIES: &str = "Loading paused rebases";
 pub const JOB_UNDOING_INTEGRATION: &str = "Undoing integration";
 pub const JOB_LOADING_CONFLICTS: &str = "Loading conflicts";
@@ -57,14 +59,16 @@ pub const REBASE_FAILED: &str = "Could not rebase";
 pub const CONTINUE_FAILED: &str = "Could not continue the operation";
 pub const SKIP_FAILED: &str = "Could not skip the step";
 pub const ABORT_FAILED: &str = "Could not abort the operation";
+pub const FORGET_FAILED: &str = "Could not forget the sequence";
+pub const ABORT_KEPT_HEAD: &str =
+    "The sequence is ended, but the branch was not reset: it had moved since the last step";
 pub const RECOVERIES_LOAD_FAILED: &str = "Could not load paused rebases";
 pub const INTEGRATION_UNDO_FAILED: &str = "Could not undo the integration";
 pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
 pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
 pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
-pub const INTEGRATION_CONFLICTED: &str = "Integration stopped on conflicts";
+pub const INTEGRATION_CONFLICTED: &str = "Stopped on conflicts";
 pub const INTEGRATION_APPLIED: &str = "Branches integrated";
-pub const OPERATION_DONE: &str = "Operation finished";
 
 pub const INTEGRATION_TITLE: &str = "Integrate branches";
 pub const INTEGRATION_FAST_FORWARD: &str = "Fast-forward";
@@ -106,7 +110,6 @@ pub const CONFLICT_STATE_THEIRS: &str = "theirs";
 pub const CONFLICT_STATE_EDITED: &str = "edited";
 
 pub const MARK_DONE: &str = "\u{2713}";
-pub const MARK_CURRENT: &str = ">";
 pub const REBASE_DROPPED_NOTE: &str = "removed";
 pub const REBASE_FOLDS_NOTE: &str = "folds into previous";
 pub const REBASE_TITLE: &str = "Rebase plan";
@@ -135,6 +138,8 @@ pub const REBASE_BUILD: &str = "Build plan";
 pub const REBASE_ABORT_TITLE: &str = "Abort rebase and retain edits";
 pub const REBASE_ABORT_WARNING: &str = "This stops the retained rebase. Source files, branches and sequencer edits are preserved. It does not roll back published changes or delete the sequencer directory.";
 pub const REBASE_ABORT_CONFIRM: &str = "Confirm abort";
+pub const SEQUENCE_ABORT_TITLE: &str = "Abort and take back the applied commits?";
+pub const SEQUENCE_ABORT_WARNING: &str = "The branch goes back to where the sequence started, and staged changes are lost. Forget the sequence instead to keep the branch and your files as they are.";
 pub const RECOVERY_PHASE_REPLAY: &str = "Ready to resume";
 pub const RECOVERY_PHASE_APPLYING: &str = "Interrupted application: inspect first";
 pub const RECOVERY_PHASE_COMMITTING: &str = "Commit checkpoint";
@@ -152,7 +157,7 @@ pub fn session_label(source: &str, target: &str, operation: &str) -> String {
 }
 
 pub fn conflict_truncated(omitted: usize) -> String {
-    format!("{omitted} more lines not shown")
+    super::plural(omitted, "more line not shown", "more lines not shown")
 }
 
 pub fn marked(mark: &str, label: &str) -> String {
@@ -182,16 +187,12 @@ pub fn conflict_progress(resolved: usize, total: usize) -> String {
     format!("{resolved} of {total} resolved")
 }
 
-pub const REBASE_STEP_SINGULAR: &str = "step";
-pub const REBASE_STEP_PLURAL: &str = "steps";
-
 pub fn rebase_summary(steps: usize, onto: &str) -> String {
-    let noun = if steps == 1 { REBASE_STEP_SINGULAR } else { REBASE_STEP_PLURAL };
-    format!("{steps} {noun} onto {onto}")
+    format!("{} onto {onto}", super::plural(steps, "step", "steps"))
 }
 
 pub fn integration_commits(source: u32, target: u32) -> String {
-    format!("{source} commits from source, {target} on target")
+    format!("{} from source, {target} on target", super::plural(source, "commit", "commits"))
 }
 
 pub fn dirty_paths(label: &str, paths: &[String], omitted: usize) -> String {
@@ -211,6 +212,10 @@ pub const UNDO_MOVED_SINGULAR: &str = "commit";
 pub const UNDO_MOVED_PLURAL: &str = "commits";
 pub const UNDO_MOVES_SINGULAR: &str = "moves";
 pub const UNDO_MOVES_PLURAL: &str = "move";
+
+pub fn integration_leftover(path: &str) -> String {
+    format!("Integration done, but its working files at {path} were not cleaned up")
+}
 
 pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> String {
     let (noun, verb) = if moved == 1 {

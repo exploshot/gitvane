@@ -189,7 +189,7 @@ pub fn outline_chip(label: impl Into<SharedString>, tone: BadgeTone, size: ChipS
     .rounded(px(theme::RADIUS_SM_PX))
     .text_size(px(theme::TEXT_META_PX))
     .font_family(theme::MONO_FONT_FAMILY)
-    .child(label.into())
+    .child(div().min_w_0().truncate().child(label.into()))
 }
 
 pub fn icon_badge(name: IconName, label: impl Into<SharedString>, tone: BadgeTone) -> Div {

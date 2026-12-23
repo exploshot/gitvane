@@ -87,7 +87,6 @@ const NPM_LOCK_FILE: &str = "package-lock.json";
 const NPM_SHRINKWRAP_FILE: &str = "npm-shrinkwrap.json";
 const NPM_LOCAL_SOURCE_PREFIX: &str = "file:";
 const NPM_REGISTRY_SOURCE_PREFIX: &str = "https://registry.npmjs.org/";
-const NPM_CACHE_ENVIRONMENT: &str = "NPM_CONFIG_CACHE";
 const NPM_CACHE_DIRECTORY: &str = "npm-cache";
 const NPM_CONTENT_DIRECTORY: &str = "_cacache/content-v2";
 const NPM_INDEX_DIRECTORY: &str = "_cacache/index-v5";
@@ -104,8 +103,6 @@ const NPM_CACHE_COPY_CHUNK_BYTES: usize = 8192;
 const NPM_LOCK_VERSION_MIN: u64 = 2;
 const NPM_LOCK_VERSION_MAX: u64 = 3;
 const GUEST_WORKTREE_DIRECTORY: &str = "/worktree";
-const CARGO_HOME_ENVIRONMENT: &str = "CARGO_HOME";
-const HOME_ENVIRONMENT: &str = "HOME";
 const MAX_DEPENDENCY_COPY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_DEPENDENCY_COPY_ENTRIES: usize = 200_000;
 const MAX_DEPENDENCY_COPY_DEPTH: usize = 64;
@@ -179,17 +176,6 @@ impl ReviewDependencySources {
     pub fn with_npm_cache(mut self, npm_cache: PathBuf) -> Self {
         self.npm_cache = Some(npm_cache);
         self
-    }
-
-    fn from_environment() -> Self {
-        let cargo_home =
-            std::env::var_os(CARGO_HOME_ENVIRONMENT).map(PathBuf::from).or_else(|| {
-                std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".cargo"))
-            });
-        let npm_cache = std::env::var_os(NPM_CACHE_ENVIRONMENT).map(PathBuf::from).or_else(|| {
-            std::env::var_os(HOME_ENVIRONMENT).map(|home| PathBuf::from(home).join(".npm"))
-        });
-        Self { cargo_home, npm_cache }
     }
 }
 
@@ -381,28 +367,6 @@ impl WorktreeAuthority for CheckAuthority {
     }
 }
 
-pub async fn run_local_check_suite(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_check_suite_with_backend(repo_path, pr_id, head_oid, definitions, None).await
-}
-
-pub async fn run_local_check_suite_with_backend(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    backend: Option<Arc<dyn ContainedWorkerBackend>>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    let guest = backend.map(|backend| BackendGuest { backend });
-    let guest = guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest);
-    let checks = resolve_local_check_programs(definitions, guest);
-    run_local_check_suite_contained(repo_path, pr_id, head_oid, checks, guest).await
-}
-
 pub async fn run_local_check_suite_contained(
     repo_path: &str,
     pr_id: &str,
@@ -421,6 +385,7 @@ pub async fn run_flow_check_suite_contained(
     checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
     guest: Option<&dyn LocalCheckGuest>,
     progress: &dyn FlowProgress,
+    gate: Option<&dyn LocalCheckMutationGate>,
 ) -> Result<RunLocalChecksOutcome, Error> {
     run_local_check_suite_contained_inner(
         repo_path,
@@ -429,28 +394,7 @@ pub async fn run_flow_check_suite_contained(
         checks,
         guest,
         Some(progress),
-        None,
-    )
-    .await
-}
-
-pub async fn run_flow_check_suite_contained_with_gate(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    checks: Result<Vec<ResolvedLocalCheck>, LocalCheckRunRefusal>,
-    guest: Option<&dyn LocalCheckGuest>,
-    progress: &dyn FlowProgress,
-    gate: &dyn LocalCheckMutationGate,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_local_check_suite_contained_inner(
-        repo_path,
-        pr_id,
-        head_oid,
-        checks,
-        guest,
-        Some(progress),
-        Some(gate),
+        gate,
     )
     .await
 }
@@ -503,65 +447,6 @@ async fn run_local_check_suite_contained_inner(
         );
     }
     Ok(RunLocalChecksOutcome::Started { run: local_check_run(head_oid, started_at, results)? })
-}
-
-pub async fn run_review_check_suite_contained(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    run_review_check_suite_contained_with_checkpoint(
-        repo_path,
-        pr_id,
-        head_oid,
-        definitions,
-        guest,
-        &|| Ok(()),
-    )
-    .await
-}
-
-pub async fn run_review_check_suite_contained_with_checkpoint(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<RunLocalChecksOutcome, Error> {
-    let sources = ReviewDependencySources::from_environment();
-    run_review_check_suite_with_sources_and_gate(
-        ReviewCheckTarget { repo_path, pr_id, head_oid },
-        definitions,
-        guest,
-        &sources,
-        checkpoint,
-        None,
-    )
-    .await
-}
-
-pub async fn run_review_check_suite_contained_with_gate(
-    repo_path: &str,
-    pr_id: &str,
-    head_oid: &str,
-    definitions: Vec<LocalCheckDefinition>,
-    guest: Option<&dyn LocalCheckGuest>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-    gate: &dyn LocalCheckMutationGate,
-) -> Result<RunLocalChecksOutcome, Error> {
-    let sources = ReviewDependencySources::from_environment();
-    run_review_check_suite_with_sources_and_gate(
-        ReviewCheckTarget { repo_path, pr_id, head_oid },
-        definitions,
-        guest,
-        &sources,
-        checkpoint,
-        Some(gate),
-    )
-    .await
 }
 
 pub async fn run_review_check_suite_with_sources(
@@ -1486,12 +1371,20 @@ fn relative_dependency_link(root: &Path, source: &Path, destination: &Path) -> R
 }
 
 fn validate_dependency_directory(source: &Path, budget: &mut CopyBudget) -> Result<(), ()> {
+    walk_dependency_directory(source, None, budget)
+}
+
+fn walk_dependency_directory(
+    source: &Path,
+    destination: Option<&Path>,
+    budget: &mut CopyBudget,
+) -> Result<(), ()> {
     let metadata = fs::symlink_metadata(source).map_err(|_| ())?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() || !source.is_absolute() {
         return Err(());
     }
     let root = source.canonicalize().map_err(|_| ())?;
-    validate_dependency_entry(&root, Path::new(""), budget, &mut BTreeSet::new(), 0)
+    walk_dependency_entry(&root, Path::new(""), destination, budget, &mut BTreeSet::new(), 0)
 }
 
 fn admit_dependency_entry(
@@ -1510,40 +1403,6 @@ fn admit_dependency_entry(
     }
     let metadata = fs::metadata(&source).map_err(|_| ())?;
     Ok((source, metadata))
-}
-
-fn validate_dependency_entry(
-    root: &Path,
-    relative: &Path,
-    budget: &mut CopyBudget,
-    ancestors: &mut BTreeSet<PathBuf>,
-    depth: usize,
-) -> Result<(), ()> {
-    let (source, metadata) = admit_dependency_entry(root, relative, budget, depth)?;
-    if metadata.is_dir() {
-        if !ancestors.insert(source.clone()) {
-            return Err(());
-        }
-        for entry in fs::read_dir(&source).map_err(|_| ())? {
-            let entry = entry.map_err(|_| ())?;
-            validate_dependency_entry(
-                root,
-                &relative.join(entry.file_name()),
-                budget,
-                ancestors,
-                depth + 1,
-            )?;
-        }
-        ancestors.remove(&source);
-    } else if metadata.is_file() {
-        budget.bytes = budget.bytes.checked_add(metadata.len()).ok_or(())?;
-        if budget.bytes > MAX_DEPENDENCY_COPY_BYTES {
-            return Err(());
-        }
-    } else {
-        return Err(());
-    }
-    Ok(())
 }
 
 fn prepare_npm_destination(root: &Path, target: &Path) -> Result<PathBuf, ()> {
@@ -1691,7 +1550,7 @@ fn copy_dependency_file(
 ) -> Result<(), ()> {
     let root = source.parent().ok_or(())?.canonicalize().map_err(|_| ())?;
     let relative = Path::new(source.file_name().ok_or(())?);
-    copy_dependency_entry(&root, relative, destination, budget, &mut BTreeSet::new(), 0)
+    walk_dependency_entry(&root, relative, Some(destination), budget, &mut BTreeSet::new(), 0)
 }
 
 fn copy_dependency_directory(
@@ -1699,19 +1558,13 @@ fn copy_dependency_directory(
     destination: &Path,
     budget: &mut CopyBudget,
 ) -> Result<(), ()> {
-    let metadata = fs::symlink_metadata(source).map_err(|_| ())?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() || !source.is_absolute() {
-        return Err(());
-    }
-    let root = source.canonicalize().map_err(|_| ())?;
-    let mut ancestors = BTreeSet::new();
-    copy_dependency_entry(&root, Path::new(""), destination, budget, &mut ancestors, 0)
+    walk_dependency_directory(source, Some(destination), budget)
 }
 
-fn copy_dependency_entry(
+fn walk_dependency_entry(
     root: &Path,
     relative: &Path,
-    destination: &Path,
+    destination: Option<&Path>,
     budget: &mut CopyBudget,
     ancestors: &mut BTreeSet<PathBuf>,
     depth: usize,
@@ -1721,13 +1574,16 @@ fn copy_dependency_entry(
         if !ancestors.insert(source.clone()) {
             return Err(());
         }
-        fs::create_dir(destination).map_err(|_| ())?;
+        if let Some(destination) = destination {
+            fs::create_dir(destination).map_err(|_| ())?;
+        }
         for entry in fs::read_dir(&source).map_err(|_| ())? {
             let entry = entry.map_err(|_| ())?;
-            copy_dependency_entry(
+            let target = destination.map(|destination| destination.join(entry.file_name()));
+            walk_dependency_entry(
                 root,
                 &relative.join(entry.file_name()),
-                &destination.join(entry.file_name()),
+                target.as_deref(),
                 budget,
                 ancestors,
                 depth + 1,
@@ -1735,6 +1591,13 @@ fn copy_dependency_entry(
         }
         ancestors.remove(&source);
     } else if metadata.is_file() {
+        let Some(destination) = destination else {
+            budget.bytes = budget.bytes.checked_add(metadata.len()).ok_or(())?;
+            if budget.bytes > MAX_DEPENDENCY_COPY_BYTES {
+                return Err(());
+            }
+            return Ok(());
+        };
         let remaining = MAX_DEPENDENCY_COPY_BYTES.checked_sub(budget.bytes).ok_or(())?;
         if metadata.len() > remaining {
             return Err(());
@@ -1759,14 +1622,17 @@ fn copy_dependency_entry(
     Ok(())
 }
 
-pub fn finish_check(
+fn finish_check(
     result: Result<LocalCheckResult, Error>,
     cleanup: Result<(), Error>,
 ) -> Result<LocalCheckResult, Error> {
     match (result, cleanup) {
         (Ok(result), Ok(())) => Ok(result),
         (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
+        (Ok(result), Err(error)) => {
+            tracing::warn!(%error, check = result.name, "check worktree left for the next check to remove");
+            Ok(result)
+        }
         (Err(check), Err(cleanup)) => Err(Error::LocalCheckCleanupFailed {
             check: Box::new(check),
             cleanup: Box::new(cleanup),
@@ -1807,8 +1673,7 @@ async fn execute_in_worktree(
             definition.args.iter().map(OsString::from).collect(),
             Vec::new(),
         )
-        .map_err(worker_error)?
-        .with_working_directory(identity.directory());
+        .map_err(worker_error)?;
         let task = GuestTask::new(WorkerProcessLaunch {
             profile: Arc::new(profile),
             input: None,

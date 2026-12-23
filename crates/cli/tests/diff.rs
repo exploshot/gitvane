@@ -7,9 +7,7 @@ const ABBREV_LEN: usize = 8;
 const HUNK_DIGEST_HEX_LEN: usize = 16;
 
 fn stage_tracked(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, TRACKED);
 }
 
 #[test]

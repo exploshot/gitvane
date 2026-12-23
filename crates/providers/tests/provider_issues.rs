@@ -3,8 +3,8 @@ use providers::contract::identity::{
 };
 use providers::issue_sources;
 use providers::provider_issues::{
-    github_comment, github_issue, github_reference, github_reference_is_pull, gitlab_comment,
-    gitlab_issue, gitlab_relation, issue_browser_url,
+    attach_details, github_comment, github_issue, github_reference, github_reference_is_pull,
+    gitlab_comment, gitlab_issue, gitlab_relation, issue_browser_url,
 };
 use providers::transport::origin::InstanceOrigin;
 use serde_json::json;
@@ -13,6 +13,7 @@ fn instance(kind: ProviderKind) -> ProviderInstance {
     let (api, web) = match kind {
         ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
         ProviderKind::GitLab => ("https://gitlab.com/api/v4", "https://gitlab.com"),
+        ProviderKind::Forgejo => ("https://codeberg.org/api/v1", "https://codeberg.org"),
     };
     ProviderInstance::new(
         kind,
@@ -108,6 +109,7 @@ fn issue_detail_comments_and_links_preserve_provider_identity() {
     let github_comment = github_comment(
         &json!({"body":"**review**","user":{"login":"alice"},"created_at":"2026-10-07T09:30:00Z"}),
     )
+    .unwrap()
     .unwrap();
     assert_eq!(github_comment.body, "**review**");
     assert_eq!(github_comment.author.as_deref(), Some("alice"));
@@ -125,4 +127,24 @@ fn issue_detail_comments_and_links_preserve_provider_identity() {
     assert_eq!(relation.relationship, "blocks");
     assert_eq!(relation.id, "https://gitlab.com/acme/repo/-/issues/20");
     assert!(github_reference(&json!({"event":"cross-referenced","source":{"type":"issue","issue":{"number":19,"title":"Bad","html_url":"https://evil.example/19"}}}), &github).is_err());
+}
+
+#[test]
+fn comments_stay_shown_when_the_reported_count_is_out_of_date() {
+    let row = json!({"number": 7, "state": "open", "title": "Fix bug", "comments": 2,
+        "user": {"login": "alice"}, "html_url": "https://github.com/acme/repo/issues/7"});
+    let locator = RepositoryLocator::parse("acme/repo").unwrap();
+    let mut issue = github_issue(&row, &instance(ProviderKind::GitHub), &locator).unwrap().unwrap();
+    assert_eq!(issue.comment_count, Some(2));
+    let comment = github_comment(
+        &json!({"body":"kept","user":{"login":"alice"},"created_at":"2026-10-07T09:30:00Z"}),
+    )
+    .unwrap()
+    .unwrap();
+
+    attach_details(&mut issue, vec![comment.clone()], Vec::new(), Vec::new(), true);
+
+    let details = issue.details.unwrap();
+    assert_eq!(details.comments, Some(vec![comment]));
+    assert!(details.partial);
 }

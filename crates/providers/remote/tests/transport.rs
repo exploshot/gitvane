@@ -6,6 +6,7 @@ use providers_remote::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
 use shared_types::remote_codec::{decode_hello, decode_welcome, encode_hello};
 use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
@@ -17,6 +18,7 @@ use std::time::Duration;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -24,6 +26,8 @@ type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(2);
 const COUNT_POLL: Duration = Duration::from_millis(1);
 const REQUEST_BUFFER_COPIES: usize = 2;
+const POLL_RESPONSE_BYTES: usize = 256;
+const POLLS: u32 = 3;
 const CLIENT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const CLIENT_HEARTBEAT_EXPIRY: Duration = Duration::from_secs(11);
 const AUTH_SECRET_BYTES: usize = 32;
@@ -62,6 +66,7 @@ enum Operation {
     Immediate { value: u32 },
     Held { value: u32 },
     Stuck { value: u32 },
+    Poll { value: u32 },
     Mutation { value: u32 },
     HeldMutation { value: u32 },
     DatabaseNewer { value: u32 },
@@ -79,10 +84,13 @@ impl RpcOperation for Operation {
             | Self::GitExitMutation { .. }
             | Self::OccupiedMutation { .. } => RpcMethod::RepositoryMutation,
             Self::PaddedMutation { .. } => RpcMethod::RepositoryMutation,
-            Self::Immediate { .. } | Self::Held { .. } | Self::Stuck { .. } => {
+            Self::Immediate { .. } | Self::Held { .. } | Self::Stuck { .. } | Self::Poll { .. } => {
                 RpcMethod::RepositoryRead
             }
         }
+    }
+    fn expected_response_bytes(&self) -> Option<usize> {
+        matches!(self, Self::Poll { .. }).then_some(POLL_RESPONSE_BYTES)
     }
 }
 
@@ -96,6 +104,7 @@ struct State {
     release: Notify,
     symlinked_grant: Mutex<Option<(String, String)>>,
     late_root: AtomicBool,
+    external_stderr: Option<String>,
 }
 
 impl State {
@@ -106,6 +115,9 @@ impl State {
         }
     }
     fn git_exit_stderr(&self) -> String {
+        if let Some(stderr) = &self.external_stderr {
+            return stderr.clone();
+        }
         let root = self.granted_root();
         let canonical = self.symlinked_grant.lock().expect("symlinked grant lock").clone();
         if self.late_root.load(Ordering::SeqCst) {
@@ -144,6 +156,7 @@ impl ReadHandler for Handler {
             Operation::Immediate { value }
             | Operation::Held { value }
             | Operation::Stuck { value }
+            | Operation::Poll { value }
             | Operation::Mutation { value }
             | Operation::HeldMutation { value }
             | Operation::DatabaseNewer { value }
@@ -189,7 +202,9 @@ impl ReadHandler for Handler {
                     reason: "fixture payload exceeds u32".to_owned(),
                 })?
             }
-            Operation::Held { value } | Operation::HeldMutation { value } => {
+            Operation::Held { value }
+            | Operation::HeldMutation { value }
+            | Operation::Poll { value } => {
                 let release = self.0.release.notified();
                 tokio::pin!(release);
                 release.as_mut().enable();
@@ -979,6 +994,30 @@ async fn mutation_timeout_reports_unknown_without_replaying_or_freeing_worker() 
 }
 
 #[tokio::test]
+async fn waiting_polls_leave_the_byte_budget_to_ordinary_reads() -> TestResult {
+    let state = Arc::new(State::default());
+    let mut bounded = limits();
+    bounded.buffered_bytes = reservation(&bounded) * 2;
+    let (client, task) =
+        connect_with(server(Arc::clone(&state), bounded.clone())?, bounded).await?;
+    let client = Arc::new(client);
+    let mut polls = Vec::new();
+    for poll in 0..POLLS {
+        polls.push(spawn_request(&client, Operation::Poll { value: poll }).await);
+        count(&state.started, polls.len()).await?;
+    }
+    let read = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 9 })).await??;
+    assert_eq!(value(read)?, 9);
+    state.release.notify_waiters();
+    for (poll, expected) in polls.into_iter().zip(0..POLLS) {
+        assert_eq!(value(timeout(WAIT, poll).await???)?, expected);
+    }
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mutation_rejected_before_send_is_known_not_submitted() -> TestResult {
     let state = Arc::new(State::default());
     let server = server(Arc::clone(&state), limits())?;
@@ -1145,4 +1184,124 @@ async fn remote_git_exit_redacts_a_root_granted_after_session_start() -> TestRes
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())
+}
+
+#[tokio::test]
+async fn git_failure_redacts_absolute_paths_outside_registered_roots() -> TestResult {
+    let state = Arc::new(State {
+        external_stderr: Some("fatal:/opt/private-hook failed; '/opt/private hooks/pre-commit' failed; /var/private-tmp/index.lock; \"/srv/secret\\303\\251/file\"; https://example.test/repo; file:///opt/private-repo; relative/file".to_owned()),
+        ..State::default()
+    });
+    let (client, task) = connect(server(state, limits())?).await?;
+    let RpcResponse::Failure(failure) =
+        client.request(grant()?, Operation::GitExitMutation { value: 1 }).await?
+    else {
+        panic!("expected git failure");
+    };
+    let stderr = &failure.error.git_exit.as_ref().expect("git exit").stderr;
+    assert!(stderr.contains("<host-path>"), "{stderr}");
+    assert!(!stderr.contains("private"), "{stderr}");
+    assert!(!stderr.contains("secret"), "{stderr}");
+    assert!(stderr.contains("https://example.test/repo"), "{stderr}");
+    assert!(stderr.contains("relative/file"), "{stderr}");
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn parked_admission_after_overflow_resyncs_and_keeps_sequence_contiguous() -> TestResult {
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let (continue_tx, continue_rx) = oneshot::channel();
+    let (finish_tx, finish_rx) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        let (mut socket, welcome) = scripted_handshake(server_stream).await?;
+        let pending = RemoteGrantId::try_from(LATE_GRANT.to_owned())?;
+        for sequence in 1..=66 {
+            let mut event = notification(&welcome, sequence)?;
+            event.grant_id = pending.clone();
+            event.dirty_worktrees = vec![pending.clone()];
+            socket.send(Message::Text(serde_json::to_string(&event)?.into())).await?;
+        }
+        socket
+            .send(Message::Text(serde_json::to_string(&notification(&welcome, 1)?)?.into()))
+            .await?;
+        continue_rx.await?;
+        let mut next = notification(&welcome, 67)?;
+        next.grant_id = pending.clone();
+        next.dirty_worktrees = vec![pending];
+        socket.send(Message::Text(serde_json::to_string(&next)?.into())).await?;
+        finish_rx.await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let mut client = RemoteClient::<Operation, u32>::connect_private_stream(
+        client_stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let mut received = client.take_invalidations().expect("receiver");
+    let marker = timeout(WAIT, received.next()).await??;
+    assert_eq!(marker.grant_id, grant()?);
+    client.admit_grant(RemoteGrantId::try_from(LATE_GRANT.to_owned())?)?;
+    let resync = timeout(WAIT, received.next()).await??;
+    assert_eq!(resync.kind, InvalidationKind::ResyncRequired);
+    assert_eq!(resync.sequence.value(), 65);
+    let changed = timeout(WAIT, received.next()).await??;
+    assert_eq!(changed.sequence.value(), 66);
+    continue_tx.send(()).expect("continue");
+    let next = timeout(WAIT, received.next()).await??;
+    assert_eq!(next.sequence.value(), 67);
+    assert_eq!(next.kind, InvalidationKind::Changed);
+    client.close().await?;
+    finish_tx.send(()).expect("finish");
+    timeout(WAIT, task).await?.expect("server task").expect("script");
+    Ok(())
+}
+
+type Fixture<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const SCRIPTED_SESSION: &str = "scripted-session";
+
+const SCRIPTED_INCARNATION: &str = "scripted-incarnation";
+
+const SCRIPTED_VERSION: &str = "scripted-version";
+
+async fn scripted_handshake(
+    stream: UnixStream,
+) -> Fixture<(WebSocketStream<UnixStream>, ServerWelcome)> {
+    use shared_types::remote_codec::{decode_hello, encode_welcome};
+    let mut socket = tokio_tungstenite::accept_async(stream).await?;
+    let hello_frame = socket.next().await.ok_or("missing client hello")??;
+    let hello_text = hello_frame.into_text()?;
+    let client_hello = decode_hello(hello_text.as_bytes())?;
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: client_hello.client_nonce.clone(),
+        session_id: RemoteSessionId::try_from(SCRIPTED_SESSION.to_owned())?,
+        incarnation: RemoteIncarnationId::try_from(SCRIPTED_INCARNATION.to_owned())?,
+        daemon_version: ProtocolText::try_from(SCRIPTED_VERSION.to_owned())?,
+        request_bytes: limits().request_bytes,
+        response_bytes: limits().response_bytes,
+    };
+    let catalog = RepositoryGrants {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: CatalogMethod::RepositoryGrants,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        host_grant_id: host_grant()?,
+        repositories: vec![GrantedRepository {
+            grant_id: grant()?,
+            label: ProtocolText::try_from("Scripted repository".to_owned())?,
+            repository_path: HOST_REPOSITORY_ROOT.to_owned(),
+        }],
+    };
+    catalog.validate()?;
+    socket
+        .send(Message::Text(String::from_utf8(encode_welcome(&welcome, &client_hello)?)?.into()))
+        .await?;
+    socket.send(Message::Text(serde_json::to_string(&catalog)?.into())).await?;
+    Ok((socket, welcome))
 }

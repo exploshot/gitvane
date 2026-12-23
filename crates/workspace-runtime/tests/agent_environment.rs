@@ -1,3 +1,4 @@
+use git_fixtures::repository as fixture;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -6,7 +7,6 @@ use git_fixtures::{commit_files, signature};
 use git2::Repository;
 use shared_errors::{AgentRunError, Error};
 use std::sync::Arc;
-use tempfile::TempDir;
 use workspace_runtime::agent_environment::{
     AGENT_CONFIG_PATH, AgentEnvironmentConfig, AgentNetworkPolicy, AgentSetupCommand,
     AgentSetupConfig, agent_environment_at_revision, parse_agent_environment, snapshot_key,
@@ -92,12 +92,6 @@ fn setup_only_hosts_can_be_approved_and_changed_setup_requires_new_approval() {
         ),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch })
     ));
-}
-
-fn fixture() -> (TempDir, Repository) {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    (directory, repository)
 }
 
 fn commit(repository: &Repository, files: &[(&str, &str)]) -> String {

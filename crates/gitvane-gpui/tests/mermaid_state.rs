@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
-    DiagramLayout, MermaidError, SequenceDiagram, class_layout, gantt_layout, parse_state_diagram,
-    pie_layout,
+    DiagramLayout, DiagramShape, Flowchart, MermaidError, SequenceDiagram, gantt_layout,
+    parse_class_diagram, parse_state_diagram, pie_layout,
 };
 
 #[test]
@@ -52,11 +52,55 @@ fn sequence_rejects_unbalanced_blocks_and_stray_branches() {
 fn class_diagram_draws_members_and_relations() {
     let source =
         "classDiagram\n class Animal {\n +int age\n }\n Animal <|-- Duck : is a\n Animal : +eat()";
-    let layout = class_layout(source);
-    assert_eq!(layout.as_ref().map(|layout| layout.nodes.len()), Ok(3));
-    assert_eq!(layout.as_ref().map(|layout| layout.labels.len()), Ok(3));
-    assert_eq!(layout.map(|layout| layout.arrows.len()), Ok(1));
-    assert_eq!(class_layout("classDiagram\n A ~~ B").err(), Some(MermaidError::Unsupported));
+    let layout = parse_class_diagram(source).map(|chart| DiagramLayout::from(chart.layout()));
+    let layout = layout.expect("class diagram");
+    let labels: Vec<&str> = layout.nodes.iter().map(|node| node.label.as_str()).collect();
+    assert_eq!(labels, ["Animal\n+int age\n+eat()", "Duck"]);
+    assert_eq!(layout.labels.len(), 1);
+    assert_eq!(layout.arrows.len(), 1);
+    assert!(layout.arrows[0].0.1 > layout.arrows[0].1.1);
+    let rejected = parse_class_diagram("classDiagram\n A ~~ B").err();
+    assert_eq!(rejected, Some(MermaidError::Unsupported));
+}
+
+#[test]
+fn flowchart_accepts_the_syntax_github_diagrams_use() {
+    let source = "---\ntitle: Release\n---\n%%{init: {\n 'theme': 'dark'\n}}%%\nflowchart TD\n \
+        api-gateway[\"Gateway (v2) [edge]\"]:::hot -.-> check{Ready?}\n \
+        check == yes ==> done((Done)) <--> api-gateway\n \
+        check -. no .-> done\n \
+        classDef hot fill:#ffeeaa,stroke:#333\n style done color:#fff";
+    let layout = Flowchart::parse(source).expect("supported flowchart").layout();
+    let nodes: Vec<(&str, DiagramShape)> =
+        layout.nodes.iter().map(|node| (node.label.as_str(), node.shape)).collect();
+    assert_eq!(
+        nodes,
+        [
+            ("Gateway (v2) [edge]", DiagramShape::Box),
+            ("Ready?", DiagramShape::Decision),
+            ("Done", DiagramShape::Circle),
+        ]
+    );
+    assert_eq!(layout.nodes[0].style.fill, Some(0xffeeaa));
+    assert_eq!(layout.nodes[0].style.stroke, Some(0x333333));
+    assert_eq!(layout.nodes[2].style.ink(), Some(0xffffff));
+    assert_eq!(layout.edges.iter().filter(|edge| edge.arrow).count(), 4);
+    assert_eq!(layout.edges.iter().filter(|edge| edge.back).count(), 1);
+    assert!(layout.edges.iter().any(|edge| edge.dashed));
+}
+
+#[test]
+fn sequence_accepts_spaced_names_boxes_and_line_breaks() {
+    let source = "sequenceDiagram\n box Aqua Edge\n participant web-app as Web<br/>App\n end\n \
+        web-app->>Auth Server: first<br/>second\n note right of Auth Server: checks\n \
+        Auth Server--xweb-app: denied";
+    let layout = sequence(source).expect("supported sequence");
+    assert_eq!(layout.groups.len(), 1);
+    assert_eq!(layout.groups[0].label, "Edge");
+    assert_eq!(layout.nodes[0].label, "Web\nApp");
+    assert_eq!(layout.nodes[2].label, "Auth Server");
+    assert_eq!(layout.arrows.len(), 1);
+    assert!(layout.labels.iter().any(|(_, text)| text == "first\nsecond"));
 }
 
 #[test]

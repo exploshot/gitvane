@@ -1,4 +1,4 @@
-use gpui::{AsyncApp, Context, WeakEntity, Window};
+use gpui::{Context, Window};
 use shared_types::RepositoryPaneLayout;
 
 use super::operations::push_note;
@@ -9,37 +9,32 @@ use crate::theme;
 impl RepositoryView {
     pub(super) fn restore_pane_layout(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.pane_layout(self.path.clone());
-        let messages = self.messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = loading.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| match outcome {
-                Ok(Some(layout)) if !view.diff_pane_touched => {
-                    view.diff_pane.set_closed(layout.diff_closed);
-                    view.sidebar.set_width(
-                        (layout.explorer_width as f32)
-                            .clamp(theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
-                    );
-                    view.inspector.set_width(
-                        (layout.inspector_width as f32)
-                            .clamp(theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
-                    );
-                    view.diff_height = (layout.diff_height as f32)
-                        .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);
-                    view.diff_height_saved = view.diff_height;
-                    view.sidebar_width_saved = view.sidebar.width();
-                    view.inspector_width_saved = view.inspector.width();
-                    cx.notify();
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    push_note(&messages, copy::PANE_LAYOUT_LOAD_FAILED, Some(error.to_string()), cx)
-                }
-            });
-        })
-        .detach();
+        self.spawn_restore(loading, cx, |view, outcome, cx| match outcome {
+            Ok(Some(layout)) if !view.diff_pane_touched => {
+                view.diff_pane.set_closed(layout.diff_closed);
+                view.sidebar.set_width(
+                    (layout.explorer_width as f32)
+                        .clamp(theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
+                );
+                view.inspector.set_width(
+                    (layout.inspector_width as f32)
+                        .clamp(theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
+                );
+                view.diff_height = (layout.diff_height as f32)
+                    .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);
+                view.diff_height_saved = view.diff_height;
+                view.sidebar_width_saved = view.sidebar.width();
+                view.inspector_width_saved = view.inspector.width();
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(error) => push_note(
+                &view.messages,
+                copy::PANE_LAYOUT_LOAD_FAILED,
+                Some(error.to_string()),
+                cx,
+            ),
+        });
     }
 
     pub(super) fn pane_layout_changed(&self) -> bool {
@@ -72,7 +67,17 @@ impl RepositoryView {
     }
 
     pub(super) fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.rows_focus, cx);
+        if self.diff_focus.contains_focused(window, cx) {
+            let focus = if self.subview == super::RepositorySubview::History
+                && self.shown_stash.is_none()
+                && (self.shows_working_column() || self.history_scopes.detail.is_some())
+            {
+                &self.files_focus
+            } else {
+                &self.root_focus
+            };
+            window.focus(focus, cx);
+        }
         self.drag = None;
         self.set_diff_closed(true, cx);
     }

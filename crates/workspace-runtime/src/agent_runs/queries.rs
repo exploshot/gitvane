@@ -1,6 +1,34 @@
 use super::*;
+use crate::agent_run_remote::RunInstruction;
+use shared_errors::CompanionRejection;
+
+const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 
 impl RunServices {
+    pub async fn has_running_work(&self) -> Result<bool> {
+        let Ok(_dispatch) = self.dispatch_lock.try_lock() else {
+            return Ok(true);
+        };
+        if !self.live.lock().await.is_empty() {
+            return Ok(true);
+        }
+        let mut cursor = None;
+        loop {
+            let page =
+                self.store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
+            if page.rows.iter().any(|record| {
+                matches!(record.run.state, RunState::Queued | RunState::WaitingForAccount)
+                    && self.in_reconciliation_scope(record)
+            }) {
+                return Ok(true);
+            }
+            if page.next_cursor.is_none() {
+                return Ok(false);
+            }
+            cursor = page.next_cursor;
+        }
+    }
+
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
@@ -120,8 +148,6 @@ impl RunServices {
     }
 
     pub(crate) async fn wait_for_author_settlement(&self, run_id: AgentRunId) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        self.author_settlement_waits.send_modify(|waits| waits.push(run_id));
         loop {
             let notified = self.settlement_notify.notified();
             tokio::pin!(notified);
@@ -203,52 +229,6 @@ impl RunServices {
             now_ms()?.max(record.run.updated_at_ms),
         )?;
         self.store.transition_agent_run(run_id, record.run.revision, next, step).await
-    }
-
-    pub async fn cleanup_terminal_run(
-        &self,
-        run_id: AgentRunId,
-        expected_revision: u64,
-    ) -> Result<AgentRunCleanup> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        let record = self.store.get_agent_run(run_id).await?;
-        self.admit_record(&record)?;
-        if record.run.revision != expected_revision {
-            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
-        }
-        if self.live.lock().await.contains_key(&run_id)
-            || !matches!(
-                record.run.state,
-                RunState::Completed | RunState::Failed | RunState::Cancelled
-            )
-        {
-            return Err(Error::invalid_agent_run(InvalidRequestSite::TerminalRunCleanupRefused));
-        }
-        if record.run.kind == RunKind::Author && record.run.state == RunState::Completed {
-            return Err(Error::invalid_agent_run(InvalidRequestSite::TerminalRunPendingPublish));
-        }
-        if record.run.disposition == WorktreeDisposition::Removed
-            || record.run.worktree_id.is_none()
-        {
-            return Ok(AgentRunCleanup::AlreadyAbsent(record.run));
-        }
-        let admission = self.admit_source(&record)?;
-        let identity = recorded_worktree_identity(&record)?;
-        let source = admission
-            .canonical()
-            .to_str()
-            .ok_or_else(|| Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))?;
-        let removal = git_engine::remove_terminal_agent_worktree(source, &identity)?;
-        let (next, step) = apply_run_transition(
-            &record,
-            &RunTransition::Cleanup(WorktreeDisposition::Removed),
-            now_ms()?.max(record.run.updated_at_ms),
-        )?;
-        let run = self.store.transition_agent_run(run_id, expected_revision, next, step).await?;
-        Ok(match removal {
-            git_engine::AgentWorktreeRemoval::Removed => AgentRunCleanup::Removed(run),
-            git_engine::AgentWorktreeRemoval::AlreadyAbsent => AgentRunCleanup::AlreadyAbsent(run),
-        })
     }
 
     pub async fn abandon_author_worktrees(&self, run_ids: &[AgentRunId]) -> Result<()> {
@@ -387,6 +367,33 @@ impl RunServices {
         .map_err(|_| persistence())?
     }
 
+    pub async fn instruct(
+        &self,
+        bus: BusService,
+        instruction: RunInstruction,
+        admitted: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let RunInstruction { run_id, phone, body, idempotency_key } = instruction;
+        if phone.is_empty()
+            || phone.len() > MAX_PHONE_FINGERPRINT_BYTES
+            || !phone.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::Companion { reason: CompanionRejection::MalformedRequest });
+        }
+        bus.register_gui_human().await?;
+        let recipients = self
+            .get_run_bus_mailboxes(bus.clone(), run_id)
+            .await?
+            .into_iter()
+            .map(|mailbox| mailbox.principal_id)
+            .collect::<Vec<_>>();
+        if recipients.is_empty() {
+            return Err(Error::Companion { reason: CompanionRejection::RunNotListening });
+        }
+        admitted()?;
+        bus.steer_run(run_id, Some(&phone), recipients, body, idempotency_key).await
+    }
+
     pub async fn set_run_bus_mailbox_mode(
         &self,
         bus: BusService,
@@ -394,20 +401,7 @@ impl RunServices {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> Result<()> {
-        self.set_run_bus_mailbox_mode_after(bus, run_id, principal, mode, std::future::ready(()))
-            .await
-    }
-
-    pub(super) async fn set_run_bus_mailbox_mode_after(
-        &self,
-        bus: BusService,
-        run_id: AgentRunId,
-        principal: BusPrincipalId,
-        mode: MailboxMode,
-        after_admission: impl Future<Output = ()>,
-    ) -> Result<()> {
         let (admission, record) = self.bus_admission(run_id).await?;
-        after_admission.await;
         let scope = Arc::clone(&self.scope);
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
@@ -418,18 +412,6 @@ impl RunServices {
         })
         .await
         .map_err(|_| persistence())?
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn set_run_bus_mailbox_mode_after_for_test(
-        &self,
-        bus: BusService,
-        run_id: AgentRunId,
-        principal: BusPrincipalId,
-        mode: MailboxMode,
-        after_admission: impl Future<Output = ()>,
-    ) -> Result<()> {
-        self.set_run_bus_mailbox_mode_after(bus, run_id, principal, mode, after_admission).await
     }
 
     pub async fn held_run_bus_page(
@@ -491,7 +473,7 @@ impl RunServices {
                 });
             }
         };
-        tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record, &GitAuthor))
+        tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record))
             .await
             .map_err(|_| persistence())?
     }
@@ -837,15 +819,7 @@ impl RunServices {
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
-        let run = self.get(run_id).await?;
-        if run.required_isolation != IsolationClass::MicroVm
-            || matches!(
-                run.actual_isolation,
-                Some(IsolationClass::DirectProcess | IsolationClass::OsSandbox)
-            )
-        {
-            return Err(isolation_unavailable());
-        }
+        self.get(run_id).await?;
         let record = self.store.get_microvm_record_for_run(run_id).await?.ok_or_else(|| {
             run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
         })?;
@@ -1110,16 +1084,6 @@ impl RunServices {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }
         self.select_runner(record.run.required_isolation)?;
-        if record.run.required_isolation == IsolationClass::OsSandbox {
-            self.require_os_sandbox_opt_in(Path::new(&record.run.repository_id))?;
-        }
-        #[cfg(feature = "test-support")]
-        if record.run.required_isolation == IsolationClass::DirectProcess
-            && (record.run.kind != RunKind::LocalTask
-                || !self.current_launch()?.proves_local_task_ref(&record.task_ref))
-        {
-            return Err(isolation_unavailable());
-        }
         self.admit_record(&record)?;
         if record.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -1128,7 +1092,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-        self.resolve_run_launch(record.run.required_isolation, cli)?;
+        self.resolve_run_launch(cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
         let retain_unread = record.run.state == RunState::Idle && unread;

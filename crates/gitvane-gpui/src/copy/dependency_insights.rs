@@ -120,7 +120,10 @@ pub fn dependency_identity(name: &str, manifest_path: &str, source: &str) -> Str
 }
 
 pub fn dependency_corpus_records(records: u64, bytes: u64, budget: u64) -> String {
-    format!("{records} records{DEPENDENCY_SEPARATOR}{bytes} of {budget} bytes")
+    format!(
+        "{}{DEPENDENCY_SEPARATOR}{bytes} of {budget} bytes",
+        plural(records, "record", "records")
+    )
 }
 
 pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> String {
@@ -167,7 +170,7 @@ pub fn dependency_advisories_heading(count: usize) -> String {
 }
 
 pub fn dependency_used_by(count: usize) -> String {
-    format!("Used by {count} package(s) in this workspace")
+    format!("Used by {} in this workspace", plural(count, "package", "packages"))
 }
 pub const DEPENDENCY_CHANGELOG_TITLE: &str = "Changelog";
 pub const DEPENDENCY_CHANGELOG_UNAVAILABLE: &str = "No changelog is available for this package";
@@ -261,14 +264,12 @@ pub fn dependency_changelog_security(version: &str, id: &str, severity: Option<&
     }
 }
 
-pub fn dependency_advisory_meta(summary: &str, fixed: &[String]) -> String {
-    let fixed = (!fixed.is_empty()).then(|| format!("fixed in {}", fixed.join(", ")));
-    [Some(summary.to_owned()).filter(|summary| !summary.is_empty()), fixed]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ")
+pub fn dependency_manifests_more(count: usize) -> String {
+    format!("and {count} more")
 }
+
+pub const DEPENDENCY_ADVISORY_FIXED_IN: &str = "fixed in";
+pub const DEPENDENCY_ADVISORY_OPEN_FAILED: &str = "Could not open the advisory in the browser";
 
 pub fn dependency_changelog_update(current: &str, latest: &str, kind: &str) -> String {
     format!("{current} \u{2192} {latest} \u{b7} {kind} update")

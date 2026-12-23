@@ -4,10 +4,7 @@ use shared_errors::{Error, Result};
 use shared_types::{PrInboxFilter, PrQuery};
 
 use crate::SqlStore;
-use crate::engine::{
-    PR_INBOX_LAST_USED_FILTER, RecordKey, SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS,
-    WriteSet,
-};
+use crate::engine::{PR_INBOX_LAST_USED_FILTER, RecordKey, SAVED_PR_INBOX_FILTERS, WriteSet};
 use crate::sql::error::bounded_value;
 use crate::sql::{
     MAX_TEXT_FIELD_BYTES, RecordId, SAVED_PR_INBOX_FILTER_LIST_LIMIT, SavedPrViewDefect,
@@ -147,9 +144,7 @@ pub fn upsert_saved_pr_inbox_filter(
                 reason: format!("{NAME_OWNED_ELSEWHERE}: {}", bounded_value(&stored.name)),
             });
         }
-        let generation = snapshot.version(&SAVED_PR_INBOX_FILTER_GENERATION, &RecordKey::new())?;
         let mut writes = WriteSet::new();
-        writes.put_if(&SAVED_PR_INBOX_FILTER_GENERATION, &RecordKey::new(), generation, &())?;
         writes.put(&SAVED_PR_INBOX_FILTERS, &key, &stored)?;
         Ok((writes, ()))
     })
@@ -158,12 +153,7 @@ pub fn upsert_saved_pr_inbox_filter(
 pub fn load_saved_pr_inbox_filters(store: &SqlStore) -> Result<SavedPrInboxFilterLoad> {
     let page = usize::try_from(SAVED_PR_INBOX_FILTER_LIST_LIMIT)
         .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_owned() })?;
-    let mut rows: Vec<StoredSavedPrInboxFilter> = store
-        .durable()
-        .scan(&SAVED_PR_INBOX_FILTERS)?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut rows = store.durable().scan_values(&SAVED_PR_INBOX_FILTERS)?;
     rows.sort_by(|left, right| {
         left.sort_order.cmp(&right.sort_order).then_with(|| left.id.cmp(&right.id))
     });
@@ -201,20 +191,20 @@ pub fn load_saved_pr_inbox_filters(store: &SqlStore) -> Result<SavedPrInboxFilte
 }
 
 pub fn delete_saved_pr_inbox_filter(store: &SqlStore, id: &RecordId) -> Result<()> {
-    let durable = store.durable();
-    let snapshot = durable.snapshot()?;
     let key = saved_key(id.as_str());
-    let Some(saved) = snapshot.get(&SAVED_PR_INBOX_FILTERS, &key)? else {
-        return Err(not_found(id.as_str()));
-    };
-    let mut writes = WriteSet::new();
-    writes.delete_if(&SAVED_PR_INBOX_FILTERS, &key, saved.version)?;
     let last_used_key = RecordKey::new();
-    if let Some(last_used) = snapshot.get(&PR_INBOX_LAST_USED_FILTER, &last_used_key)?
-        && last_used.value.saved_filter_id.as_deref() == Some(id.as_str())
-    {
-        let unlinked = StoredPrInboxLastUsedFilter { saved_filter_id: None, ..last_used.value };
-        writes.put_if(&PR_INBOX_LAST_USED_FILTER, &last_used_key, last_used.version, &unlinked)?;
-    }
-    durable.commit(writes)
+    store.durable().commit_optimistic(|snapshot| {
+        if snapshot.get(&SAVED_PR_INBOX_FILTERS, &key)?.is_none() {
+            return Err(not_found(id.as_str()));
+        }
+        let mut writes = WriteSet::new();
+        writes.delete(&SAVED_PR_INBOX_FILTERS, &key)?;
+        if let Some(last_used) = snapshot.get(&PR_INBOX_LAST_USED_FILTER, &last_used_key)?
+            && last_used.value.saved_filter_id.as_deref() == Some(id.as_str())
+        {
+            let unlinked = StoredPrInboxLastUsedFilter { saved_filter_id: None, ..last_used.value };
+            writes.put(&PR_INBOX_LAST_USED_FILTER, &last_used_key, &unlinked)?;
+        }
+        Ok((writes, ()))
+    })
 }

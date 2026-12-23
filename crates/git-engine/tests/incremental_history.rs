@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::collections::HashSet;
+use test_support::commit_blob_tree;
 
 use git_engine::{
     CommitHistorySnapshot, capture_commit_history_snapshot, preserved_tip_history,
@@ -15,15 +16,9 @@ fn commit(
     timestamp: i64,
     parents: &[Oid],
 ) -> Oid {
-    let tree = repo
-        .find_tree(repo.treebuilder(None).expect("tree builder").write().expect("tree"))
-        .expect("tree object");
     let signature = Signature::new("Author", "author@example.test", &Time::new(timestamp, 0))
         .expect("signature");
-    let parents =
-        parents.iter().map(|oid| repo.find_commit(*oid).expect("parent")).collect::<Vec<_>>();
-    let borrowed = parents.iter().collect::<Vec<_>>();
-    repo.commit(Some(reference), &signature, &signature, message, &tree, &borrowed).expect("commit")
+    commit_blob_tree(repo, Some(reference), parents, &[], message, &signature)
 }
 
 fn snapshot(directory: &tempfile::TempDir) -> CommitHistorySnapshot {
@@ -89,8 +84,7 @@ fn incremental(
 }
 
 fn fixture() -> (tempfile::TempDir, Repository, Oid, Oid) {
-    let directory = tempfile::tempdir().expect("directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let root = commit(&repo, "refs/heads/main", "root", 100, &[]);
     let main = commit(&repo, "refs/heads/main", "main", 200, &[root]);
     repo.set_head("refs/heads/main").expect("head");

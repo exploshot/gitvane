@@ -30,9 +30,9 @@ use super::backend::{
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
 use super::session::{
-    BaseViewLeaseLoader, DevicePlanRequest, SessionArtifacts, await_guest_task_close_bounded,
-    connect_worker_stream, release_base_view_lease, retain_base_view_lease,
-    validate_preview_snapshot_mount,
+    BaseViewLeaseLoader, DevicePlanRequest, InstallEgress, InstallGatewayFactory, SessionArtifacts,
+    await_guest_task_close_bounded, connect_worker_stream, registry_environment,
+    release_base_view_lease, retain_base_view_lease, validate_preview_snapshot_mount,
 };
 use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
@@ -48,6 +48,7 @@ const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
 const COPY_DIRECTORY_MODE: u32 = 0o700;
 const COPY_FILE_MODE_BITS: u32 = 0o777;
 const MANAGED_PREVIEW_TOOLCHAINS: [&str; 3] = ["node", "python", "rust"];
+const START_ENVIRONMENT: [(&str, &str); 1] = [("npm_config_prefer_offline", "true")];
 
 pub trait PreviewGuest: Send + Sync {
     fn stop(&self) -> PreviewGuestStop;
@@ -65,6 +66,10 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
+    fn preflight(&self) -> Result<Vec<shared_types::preview::PreviewUnavailable>> {
+        Ok(Vec::new())
+    }
+
     fn managed_image(&self, _toolchain: &str) -> Result<Option<String>> {
         Ok(None)
     }
@@ -98,6 +103,7 @@ pub struct PreviewLaunchRequest<'a> {
     pub install: &'a PreviewCommand,
     pub start: &'a PreviewCommand,
     pub readiness: &'a PreviewReadiness,
+    pub egress_hosts: &'a [String],
     pub limits: PreviewGuestLimits,
 }
 
@@ -151,11 +157,6 @@ fn discard_failed_preview_launch(scratch: ScratchLayer) -> Result<()> {
         return Err(Error::MicroVmTeardown { session_id, residue });
     }
     Ok(())
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn discard_failed_preview_launch_for_test(scratch: ScratchLayer) -> Result<()> {
-    discard_failed_preview_launch(scratch)
 }
 
 pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
@@ -269,6 +270,7 @@ struct PreviewConfig {
 pub struct MicroVmPreviewLauncher {
     config: std::result::Result<PreviewConfig, (MicroVmStage, MicroVmRefusal)>,
     base_view_lease_loader: Option<Arc<BaseViewLeaseLoader>>,
+    install_gateways: Option<Arc<InstallGatewayFactory>>,
 }
 
 impl MicroVmPreviewLauncher {
@@ -286,16 +288,43 @@ impl MicroVmPreviewLauncher {
                 scratch_root,
             }
         });
-        Self { config, base_view_lease_loader: None }
+        Self { config, base_view_lease_loader: None, install_gateways: None }
     }
 
     pub fn unavailable(error: Error) -> Self {
-        Self { config: Err(classify(error)), base_view_lease_loader: None }
+        Self { config: Err(classify(error)), base_view_lease_loader: None, install_gateways: None }
     }
 
     pub fn with_base_view_lease_loader(mut self, loader: Arc<BaseViewLeaseLoader>) -> Self {
         self.base_view_lease_loader = Some(loader);
         self
+    }
+
+    pub fn with_install_gateways(mut self, gateways: Arc<InstallGatewayFactory>) -> Self {
+        self.install_gateways = Some(gateways);
+        self
+    }
+
+    fn open_install_egress(
+        &self,
+        backend: &BackendHandle,
+        id: &MicroVmSessionId,
+        hosts: &[String],
+        state: &Arc<Mutex<PreviewTaskState>>,
+    ) -> Result<Option<InstallEgress>> {
+        if hosts.is_empty() {
+            return Ok(None);
+        }
+        let gateways = self
+            .install_gateways
+            .as_ref()
+            .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::EgressDenied))?;
+        let state = Arc::clone(state);
+        let log = Box::new(move |line: &str| match state.lock() {
+            Ok(mut state) => state.push(line.as_bytes()),
+            Err(poisoned) => poisoned.into_inner().push(line.as_bytes()),
+        });
+        InstallEgress::start(backend, id, gateways(hosts)?, log).map(Some)
     }
 }
 
@@ -326,6 +355,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             install,
             start,
             readiness,
+            egress_hosts,
             limits,
             ..
         } = request;
@@ -362,7 +392,6 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             .create(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
         copy_snapshot(&snapshot, &share, limits.disk_bytes)?;
-        let adapter_setup_error = super::preview_svelte::prepare_svelte_preview(&share).err();
         validate_preview_snapshot_mount(&snapshot, snapshot_path)?;
         let copied = File::open(&share)
             .map_err(|_| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
@@ -437,10 +466,11 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
-        if let Some(error) = adapter_setup_error {
-            state.lock().map_err(|_| invalid())?.push(error.to_string().as_bytes());
-        }
-        let reader = match launch_tasks(&backend, &id, install, start, max_processes, &state) {
+        let launched =
+            self.open_install_egress(&backend, &id, egress_hosts, &state).and_then(|egress| {
+                launch_tasks(&backend, &id, install, start, max_processes, &state, egress)
+            });
+        let reader = match launched {
             Ok(reader) => reader,
             Err(error) => {
                 if backend.stop(DEFAULT_STOP_GRACE).is_err() {
@@ -648,8 +678,13 @@ fn launch_tasks(
     start: &PreviewCommand,
     max_processes: u16,
     state: &Arc<Mutex<PreviewTaskState>>,
+    egress: Option<InstallEgress>,
 ) -> Result<JoinHandle<()>> {
-    let install_task = task(install, max_processes)?;
+    let install_environment: Vec<_> = match &egress {
+        Some(_) => registry_environment().collect(),
+        None => Vec::new(),
+    };
+    let install_task = task(install, max_processes, install_environment)?;
     let mut install_stream = connect_worker_stream(backend, id)?;
     write_request(&mut install_stream, &install_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
@@ -673,7 +708,14 @@ fn launch_tasks(
         }
     }
     await_guest_task_close_bounded(&mut *install_stream, id, Instant::now() + DEFAULT_STOP_GRACE)?;
-    let start_task = task(start, max_processes)?;
+    if let Some(egress) = egress {
+        egress.finish()?;
+    }
+    let start_environment = START_ENVIRONMENT
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect();
+    let start_task = task(start, max_processes, start_environment)?;
     let mut start_stream = connect_worker_stream(backend, id)?;
     write_request(&mut start_stream, &start_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
@@ -723,12 +765,16 @@ fn launch_tasks(
     Ok(reader)
 }
 
-fn task(command: &PreviewCommand, max_processes: u16) -> Result<GuestTask> {
+fn task(
+    command: &PreviewCommand,
+    max_processes: u16,
+    environment: Vec<(OsString, OsString)>,
+) -> Result<GuestTask> {
     let executable = supported_preview_command(command)?;
     let profile = WorkerProcessProfile::new(
         PathBuf::from(executable),
         command.args.iter().map(|argument| OsString::from(argument.as_str())).collect(),
-        Vec::new(),
+        environment,
     )
     .map_err(|_| invalid())?;
     GuestTask::new(WorkerProcessLaunch {

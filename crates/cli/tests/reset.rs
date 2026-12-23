@@ -1,9 +1,10 @@
 use crate::common;
+use crate::common::commit_path;
+use crate::common::configure_noninteractive as configure_identity;
 
 use common::{TRACKED, gv_in, json_in, repository};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const SECOND_MESSAGE: &str = "second";
 const OTHER_BRANCH: &str = "other";
@@ -23,31 +24,7 @@ fn on_disk_conflicts(repo: &git2::Repository) -> Vec<git2::IndexConflict> {
 }
 
 fn commit_second(fixture: &common::Fixture) -> git2::Oid {
-    commit_tracked(fixture, SECOND_CONTENT, SECOND_MESSAGE, fixture.head)
-}
-
-fn commit_tracked(
-    fixture: &common::Fixture,
-    content: &str,
-    message: &str,
-    parent_oid: git2::Oid,
-) -> git2::Oid {
-    fs::write(fixture.path.join(TRACKED), content).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(parent_oid).unwrap();
-    fixture.repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
-}
-
-fn configure_identity(repo: &git2::Repository) {
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", common::AUTHOR).unwrap();
-    config.set_str("user.email", common::EMAIL).unwrap();
-    config.set_bool("commit.gpgsign", false).unwrap();
-    config.set_str("core.editor", "true").unwrap();
+    commit_path(&fixture.repo, TRACKED, SECOND_CONTENT, SECOND_MESSAGE)
 }
 
 fn current_branch(fixture: &common::Fixture) -> String {
@@ -80,9 +57,7 @@ fn reset_soft_and_mixed_match_stock_git_index_and_worktree() {
         let stock_path = fixture.temp.path().join(format!("stock-{mode}"));
         git2::Repository::clone(fixture.path.to_str().unwrap(), &stock_path).unwrap();
         let target = fixture.head.to_string();
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&stock_path)
+        let stock = test_support::git_command(&stock_path)
             .args(["reset", &format!("--{mode}"), &target])
             .output()
             .unwrap();
@@ -93,9 +68,8 @@ fn reset_soft_and_mixed_match_stock_git_index_and_worktree() {
         assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 
         for args in [["ls-files", "-s"], ["status", "--porcelain"]] {
-            let stock = Command::new("git").arg("-C").arg(&stock_path).args(args).output().unwrap();
-            let actual =
-                Command::new("git").arg("-C").arg(&fixture.path).args(args).output().unwrap();
+            let stock = test_support::git_command(&stock_path).args(args).output().unwrap();
+            let actual = test_support::git_command(&fixture.path).args(args).output().unwrap();
             assert!(stock.status.success());
             assert!(actual.status.success());
             assert_eq!(actual.stdout, stock.stdout, "mode={mode}");
@@ -141,7 +115,7 @@ fn revert_abort_on_conflict_reports_conflict_and_restores_repository() {
     let fixture = repository();
     configure_identity(&fixture.repo);
     let second = commit_second(&fixture);
-    let third = commit_tracked(&fixture, THIRD_CONTENT, THIRD_MESSAGE, second);
+    let third = commit_path(&fixture.repo, TRACKED, THIRD_CONTENT, THIRD_MESSAGE);
 
     let (exit, reply) =
         json_in(&fixture.path, ["revert", "--abort-on-conflict", &second.to_string()]);
@@ -190,9 +164,7 @@ fn revert_no_commit_preserves_preexisting_staged_changes_like_git() {
         index.write().unwrap();
     }
     let gv_head = gv.repo.head().unwrap().target().unwrap();
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
+    let stock_output = test_support::git_command(&stock.path)
         .args(["revert", "--no-commit", "HEAD"])
         .output()
         .unwrap();
@@ -201,18 +173,10 @@ fn revert_no_commit_preserves_preexisting_staged_changes_like_git() {
     assert!(stock_output.status.success(), "{stock_output:?}");
     assert_eq!(exit, 0, "{reply}");
     assert_eq!(gv.repo.head().unwrap().target(), Some(gv_head));
-    let gv_status = Command::new("git")
-        .arg("-C")
-        .arg(&gv.path)
-        .args(["status", "--porcelain=v1"])
-        .output()
-        .unwrap();
-    let stock_status = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
-        .args(["status", "--porcelain=v1"])
-        .output()
-        .unwrap();
+    let gv_status =
+        test_support::git_command(&gv.path).args(["status", "--porcelain=v1"]).output().unwrap();
+    let stock_status =
+        test_support::git_command(&stock.path).args(["status", "--porcelain=v1"]).output().unwrap();
     assert_eq!(gv_status.stdout, stock_status.stdout);
     assert!(!stock_status.stdout.is_empty());
 }
@@ -247,9 +211,7 @@ fn revert_merge_without_mainline_matches_git_refusal_and_preserves_state() {
     let before = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
     let other_before = fs::read_to_string(fixture.path.join(OTHER_FILE)).unwrap();
 
-    let git = Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let git = test_support::git_command(&fixture.path)
         .args(["revert", "--no-edit", &merge.to_string()])
         .output()
         .unwrap();
@@ -272,14 +234,12 @@ fn conflicted_revert_matches_git_and_can_abort_or_continue() {
     let stock = repository();
     for candidate in [&fixture, &stock] {
         configure_identity(&candidate.repo);
-        let second = commit_second(candidate);
-        commit_tracked(candidate, THIRD_CONTENT, THIRD_MESSAGE, second);
+        commit_second(candidate);
+        commit_path(&candidate.repo, TRACKED, THIRD_CONTENT, THIRD_MESSAGE);
     }
     let second = fixture.repo.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap();
     let third = fixture.repo.head().unwrap().target().unwrap();
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
+    let stock_output = test_support::git_command(&stock.path)
         .args(["revert", "--no-edit", "HEAD~1"])
         .output()
         .unwrap();

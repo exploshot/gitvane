@@ -12,12 +12,15 @@ use crate::element_ids::{
     flow_action_id,
 };
 use crate::model::{
-    FlowAction, FlowField, FlowLibraryModel, FlowStepper, edge_target, stepper_state,
+    FlowAction, FlowField, FlowLibraryModel, FlowStepper, agent_name, edge_target, stepper_state,
 };
-use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
+use crate::molecules::{
+    SelectState, flow_stepper_row, inspector_field_row, labeled_input, select_row,
+};
 use crate::theme::ThemeStyle;
 use gpui_base::{h_flex, v_flex};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowVersion};
+use workspace_runtime::flows::{FLOW_AGENT_CHOICES, FlowAgent};
 
 const DISCONNECT_ACTION: &str = "disconnect";
 
@@ -109,19 +112,26 @@ pub fn flow_step_inspector(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let runs_agents = node.kind == FlowNodeType::AgentsRun;
-    let provider = match node.settings.provider.clone() {
-        Some(provider) => SharedString::from(provider),
-        None => SharedString::from(copy::FLOW_INSPECTOR_PROVIDER_NONE),
+    let provider = match node.settings.provider.as_deref() {
+        Some(provider) => agent_name(provider, model.accounts()),
+        None => copy::FLOW_INSPECTOR_PROVIDER_NONE,
     };
     let provider_row = runs_agents.then(|| {
-        inspector_field_row(
+        let agents = FLOW_AGENT_CHOICES.iter().map(|agent| {
+            (copy::flow_agent_label(agent).to_owned(), FlowAction::PickAgent((*agent).to_owned()))
+        });
+        let accounts = model.accounts().iter().map(|account| {
+            let value = FlowAgent::account_value(&account.id);
+            (account.name.clone(), FlowAction::PickAgent(value))
+        });
+        select_row(
+            FLOW_PROVIDER_ID,
             copy::FLOW_INSPECTOR_PROVIDER,
-            provider,
-            Some(text_action(
-                FLOW_PROVIDER_ID,
-                copy::FLOW_INSPECTOR_PROVIDER_CHANGE,
-                press(action_click(on_action, FlowAction::CycleProvider)),
-            )),
+            provider.to_owned(),
+            SelectState { open: model.agent_menu(), enabled: true },
+            FlowAction::SetAgentMenu,
+            agents.chain(accounts).collect(),
+            on_action,
         )
     });
     let role_field = runs_agents.then(|| {

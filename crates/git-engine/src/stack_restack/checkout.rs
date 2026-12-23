@@ -25,7 +25,6 @@ const GITLINK_MODE: u32 = 0o160000;
 pub(super) fn checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
-    before_checkout: impl FnOnce(),
 ) -> Result<(), Error> {
     repository
         .workdir()
@@ -52,7 +51,6 @@ pub(super) fn checkout_head(
     let mut builder = CheckoutBuilder::new();
     builder.force().target_dir(staging.path());
     guard.verify()?;
-    before_checkout();
     let checked_out = require_unfiltered_checkout(repository, None, None, &builder)?
         .checkout_head(Some(&mut builder));
     guard.verify()?;

@@ -8,16 +8,13 @@ license.workspace = true
 name = "agents"
 path = "src/lib.rs"
 
-[features]
-test-support = []
-
 [dependencies]
 base64 = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
-rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "time"] }
+rustix = { workspace = true, features = ["event", "fs", "process", "time"] }
 libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -39,12 +36,10 @@ dispatch2 = { workspace = true }
 objc2-virtualization = { workspace = true }
 
 [dev-dependencies]
-agents = { path = ".", features = ["test-support"] }
 git2 = { workspace = true }
 gitvane-core = { workspace = true }
 providers = { workspace = true }
 reqwest = { workspace = true }
-store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["time", "macros", "test-util"] }
 tempfile = { workspace = true }
 git-fixtures = { package = "test-support", path = "../test-support" }

@@ -1,10 +1,12 @@
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
 use crate::engine::{REVIEW_DRAFTS, REVIEW_DRAFTS_BY_PULL_REQUEST, RecordKey, Snapshot, WriteSet};
+use crate::error::store_err;
 use crate::sql::db_models::StoredReviewDraft;
 use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
-use crate::sql::records::ReviewDraftRecord;
+use crate::sql::records::{ReviewDraftRecord, StoredDraftComment};
 use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pull_request as pull_request_store;
 use crate::sql::types::{AnchorState, CommitOid, OutboxState, RecordId};
@@ -18,6 +20,11 @@ const CONTENT_SAVE_STATE_CONFLICT: &str =
 const REPOSITORY_CONFLICT: &str =
     "review draft repository changed; refresh the linked repository before saving";
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
+const REVISION_CONFLICT: &str =
+    "the review draft or its comments changed since they were read; reload it before saving";
+const LIVE_DRAFT_CONFLICT: &str =
+    "the pull request already has an open review draft; reload it before saving";
+const REVISION_OPERATION: &str = "revision";
 const LIST_LIMIT_UNREPRESENTABLE: &str = "review draft list limit is unrepresentable as usize";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,6 +43,52 @@ fn pull_request_prefix(pull_request_id: &RecordId) -> RecordKey {
 
 fn by_pull_request_key(pull_request_id: &RecordId, id: &RecordId) -> RecordKey {
     pull_request_prefix(pull_request_id).text(id.as_str())
+}
+
+pub fn review_draft_revision(
+    draft: &ReviewDraftRecord,
+    comments: &[StoredDraftComment],
+) -> Result<String> {
+    let mut ordered: Vec<_> = comments.iter().collect();
+    ordered.sort_by(|left, right| left.comment.id.cmp(&right.comment.id));
+    let content = postcard::to_allocvec(&(draft, ordered))
+        .map_err(store_err(REVISION_OPERATION, REVIEW_DRAFTS.name()))?;
+    Ok(format!("{:x}", Sha256::digest(content)))
+}
+
+pub(crate) fn require_revision(
+    snapshot: &Snapshot,
+    draft: &ReviewDraftRecord,
+    expected: Option<&str>,
+) -> Result<()> {
+    let id = &draft.id;
+    let current = match find(snapshot, id)? {
+        Some(stored) => {
+            Some(review_draft_revision(&stored, &draft_comment::stored_for_draft(snapshot, id)?)?)
+        }
+        None => {
+            require_no_live_draft(snapshot, &draft.pull_request_id)?;
+            None
+        }
+    };
+    if current.as_deref() != expected {
+        return Err(Error::Validation { reason: format!("{REVISION_CONFLICT}: {id}") });
+    }
+    Ok(())
+}
+
+fn require_no_live_draft(snapshot: &Snapshot, pull_request_id: &RecordId) -> Result<()> {
+    match stored_for_pull_request(snapshot, pull_request_id)?.iter().find(|stored| {
+        matches!(
+            stored.record.state,
+            OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+        )
+    }) {
+        Some(live) => {
+            Err(Error::Validation { reason: format!("{LIVE_DRAFT_CONFLICT}: {}", live.record.id) })
+        }
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn find_stored(snapshot: &Snapshot, id: &RecordId) -> Result<Option<StoredReviewDraft>> {
@@ -180,11 +233,7 @@ pub(crate) fn ensure_content_mutable(snapshot: &Snapshot, id: &RecordId) -> Resu
 }
 
 fn all_stored(snapshot: &Snapshot) -> Result<Vec<StoredReviewDraft>> {
-    Ok(snapshot
-        .scan_prefix(&REVIEW_DRAFTS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, entry)| entry.value)
-        .collect())
+    snapshot.scan_values(&REVIEW_DRAFTS, &RecordKey::new())
 }
 
 pub(crate) fn has_interrupted_submissions(snapshot: &Snapshot) -> Result<bool> {
@@ -240,9 +289,9 @@ fn stored_for_pull_request(
     pull_request_id: &RecordId,
 ) -> Result<Vec<StoredReviewDraft>> {
     snapshot
-        .scan_prefix(&REVIEW_DRAFTS_BY_PULL_REQUEST, &pull_request_prefix(pull_request_id))?
-        .into_iter()
-        .map(|(_, entry)| require_stored(snapshot, &entry.value))
+        .scan_values(&REVIEW_DRAFTS_BY_PULL_REQUEST, &pull_request_prefix(pull_request_id))?
+        .iter()
+        .map(|id| require_stored(snapshot, id))
         .collect()
 }
 

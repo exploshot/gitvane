@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use shared_errors::{Error, Result};
 
@@ -228,7 +229,11 @@ impl CredentialSource for MissingCredentialSource {
 }
 
 pub trait RepositoryCredentials: Send + Sync {
-    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource>;
+    fn for_repository(
+        &self,
+        repository: &Path,
+        cancelled: Arc<AtomicBool>,
+    ) -> Arc<dyn CredentialSource>;
 }
 
 fn scheme_from_name(name: &str) -> Result<RemoteScheme> {
@@ -260,7 +265,7 @@ pub(crate) fn up_to(value: &str, separator: char) -> &str {
     }
 }
 
-fn after_userinfo(authority: &str) -> &str {
+pub(crate) fn after_userinfo(authority: &str) -> &str {
     match authority.rsplit_once(USERINFO_SEPARATOR) {
         Some((_, remainder)) => remainder,
         None => authority,

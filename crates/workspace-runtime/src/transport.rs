@@ -129,6 +129,7 @@ pub async fn execute_guarded_transport(
 pub struct TransportAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
+    publication_admission: Arc<RepositoryAdmission>,
     credentials: Arc<dyn git_engine::CredentialSource>,
     vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     data_dir: PathBuf,
@@ -141,7 +142,18 @@ impl TransportAuthority {
         vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         data_dir: PathBuf,
     ) -> Self {
-        Self { scope, admission, credentials, vault, data_dir }
+        Self {
+            publication_admission: Arc::clone(&admission),
+            scope,
+            admission,
+            credentials,
+            vault,
+            data_dir,
+        }
+    }
+    pub fn with_publication_admission(mut self, admission: Arc<RepositoryAdmission>) -> Self {
+        self.publication_admission = admission;
+        self
     }
 }
 
@@ -166,7 +178,14 @@ where
             &operation,
         )?)?,
     });
-    let TransportAuthority { scope, admission, credentials, vault, data_dir } = authority;
+    let TransportAuthority {
+        scope,
+        admission,
+        publication_admission,
+        credentials,
+        vault,
+        data_dir,
+    } = authority;
     let team_peer = match &operation {
         TransportOperation::TeamDocumentSync { request } => Some(TeamPeer {
             peer: crate::team_document_sync::team_document_peer(
@@ -175,7 +194,7 @@ where
                 &data_dir,
             )
             .await?,
-            trust_scope: crate::team_identity::trust_scope(&admission)?,
+            common: crate::team_document_sync::repository_key(&admission)?,
         }),
         _ => None,
     };
@@ -189,7 +208,7 @@ where
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-            let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission))
+            let publication = LazyPublication::new(gate.as_ref(), publication_admission)
                 .for_transport(&operation);
             let checkpoint = |phase| {
                 scope.validate_repository_admission(&admission)?;
@@ -288,7 +307,7 @@ impl<'a> LazyPublication<'a> {
 
 struct TeamPeer {
     peer: u64,
-    trust_scope: String,
+    common: String,
 }
 
 struct DispatchScope<'a> {
@@ -347,14 +366,14 @@ fn dispatch_transport(
                 .map(TransportResult::RemoteTip)
         }
         TransportOperation::TeamDocumentSync { request } => {
-            let TeamPeer { peer, trust_scope } = team_peer
+            let TeamPeer { peer, common } = team_peer
                 .ok_or_else(|| Error::Validation { reason: PEER_UNRESOLVED.to_owned() })?;
             crate::team_document_sync::synchronise(
                 path,
                 &request,
                 crate::team_document_sync::LocalPeer {
                     peer_id: peer,
-                    trust_scope: &trust_scope,
+                    common: &common,
                     data_dir,
                     vault,
                 },

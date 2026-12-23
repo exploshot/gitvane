@@ -1,4 +1,3 @@
-#[cfg(not(feature = "test-support"))]
 use agents::microvm::session::MicroVmWorkerBackend;
 use agents::{
     ContainedWorkerBackend, GuestTask, LeaseError, LeaseService, OwnedContainedWorker,
@@ -6,11 +5,9 @@ use agents::{
     WorkerProcessProfile, WorkerStartChecks, WorkerTiming,
     start_owned_contained_worker_with_start_check,
 };
-#[cfg(feature = "test-support")]
-use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
-use shared_types::flow::{FlowExecution, FlowNode};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -68,6 +65,7 @@ use gitvane_core::cli_provider::resolve_linked_account;
 use gitvane_core::guarded_pull_request::discover_remotes;
 use gitvane_core::live_jobs::LiveJobController;
 use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
+use providers::git_config_credentials::GitConfigCredentials;
 use providers::transport::SpendCaller;
 use providers_remote::{
     Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,
@@ -131,6 +129,7 @@ const CONTROL_JOIN_FAILED: &str = "remote control operation did not finish";
 const WATCH_FAILED: &str = "remote watcher failed";
 const WATCH_NOT_STOPPED: &str = "remote watcher is not stopped";
 const WATCH_RESTARTED: &str = "watcher repeatedly requested a restart";
+const INDEX_PROGRESS_WAIT: Duration = Duration::from_secs(20);
 const WATCH_RETRY_MAX_ATTEMPTS: u32 = 8;
 const WATCH_RETRY_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const WATCH_RETRY_MAX_BACKOFF: Duration = Duration::from_secs(2);
@@ -337,6 +336,7 @@ struct DaemonFlowRunner {
     inner: Arc<dyn FlowNodeRunner>,
     lifecycle: Arc<Lifecycle>,
     operation: GrantOperation,
+    _running: Arc<()>,
 }
 
 impl FlowNodeRunner for DaemonFlowRunner {
@@ -345,6 +345,10 @@ impl FlowNodeRunner for DaemonFlowRunner {
             return Err(grant_unavailable());
         }
         self.inner.admit_repository(repository_path)
+    }
+
+    fn admit_agents(&self, definition: &FlowDefinition) -> Result<()> {
+        self.inner.admit_agents(definition)
     }
 
     fn cancel_requested(&self) -> bool {
@@ -513,12 +517,6 @@ pub struct WorkerHost {
     ttl: Duration,
     heartbeat: Duration,
     backend: Option<Arc<dyn ContainedWorkerBackend>>,
-    #[cfg(feature = "test-support")]
-    before_start: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(feature = "test-support")]
-    before_registration: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(feature = "test-support")]
-    after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl WorkerHost {
     pub fn new(
@@ -534,42 +532,13 @@ impl WorkerHost {
             listed.push(profile);
         }
         let profiles = WorkerProfileList::try_from(listed)?;
-        #[cfg(feature = "test-support")]
-        let backend = None;
-        #[cfg(not(feature = "test-support"))]
         let backend = Some(Arc::new(MicroVmWorkerBackend::unavailable(missing_worker_vm()))
             as Arc<dyn ContainedWorkerBackend>);
-        Ok(Self {
-            profiles,
-            processes,
-            limits,
-            ttl,
-            heartbeat,
-            backend,
-            #[cfg(feature = "test-support")]
-            before_start: None,
-            #[cfg(feature = "test-support")]
-            before_registration: None,
-            #[cfg(feature = "test-support")]
-            after_launch: None,
-        })
+        Ok(Self { profiles, processes, limits, ttl, heartbeat, backend })
     }
 
     pub fn with_contained_backend(mut self, backend: Arc<dyn ContainedWorkerBackend>) -> Self {
         self.backend = Some(backend);
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_launch_observers(
-        mut self,
-        before_start: Option<Arc<dyn Fn() + Send + Sync>>,
-        before_registration: Option<Arc<dyn Fn() + Send + Sync>>,
-        after_launch: Option<Arc<dyn Fn() + Send + Sync>>,
-    ) -> Self {
-        self.before_start = before_start;
-        self.before_registration = before_registration;
-        self.after_launch = after_launch;
         self
     }
 
@@ -601,8 +570,8 @@ struct LaunchAbortState {
 
 enum LaunchPhase {
     Pending,
-    Started(Arc<WorkerExecution>),
-    Cancelled(Option<Arc<WorkerExecution>>),
+    Started(Arc<OwnedContainedWorker>),
+    Cancelled(Option<Arc<OwnedContainedWorker>>),
 }
 
 impl Default for LaunchAbortState {
@@ -642,8 +611,8 @@ impl LaunchAbort {
         start: impl FnOnce(
             &dyn Fn() -> WorkerResult<()>,
             Arc<dyn Fn() -> WorkerResult<()> + Send + Sync>,
-        ) -> WorkerResult<(WorkerExecution, WorkerOutputReceiver)>,
-    ) -> Result<(Arc<WorkerExecution>, WorkerOutputReceiver)> {
+        ) -> WorkerResult<(OwnedContainedWorker, WorkerOutputReceiver)>,
+    ) -> Result<(Arc<OwnedContainedWorker>, WorkerOutputReceiver)> {
         launch_checkpoint(bound, self, stop)?;
         let before_spawn = || {
             launch_checkpoint(bound, self, stop).map_err(|error| match error {
@@ -783,7 +752,7 @@ struct Forwarder {
     grant_id: RemoteGrantId,
     key: RequestId,
     stream: Option<FrameStream>,
-    process: Arc<WorkerExecution>,
+    process: Arc<OwnedContainedWorker>,
     leases: Arc<LeaseService>,
     scope: Arc<RepositoryScope>,
     repository_lease: Arc<RepositoryLeaseHold>,
@@ -793,51 +762,6 @@ struct Forwarder {
     _registration: WorkerRegistration,
     repository_leases: Arc<WorkerRepositoryLeases>,
     teardown: Arc<WorkerTeardown>,
-}
-
-enum WorkerExecution {
-    Contained(OwnedContainedWorker),
-    #[cfg(feature = "test-support")]
-    Direct(OwnedProcess),
-}
-
-impl WorkerExecution {
-    fn wait_started(&self, deadline: Duration) -> std::result::Result<(), WorkerError> {
-        match self {
-            Self::Contained(worker) => worker.wait_started(deadline),
-            #[cfg(feature = "test-support")]
-            Self::Direct(_) => Ok(()),
-        }
-    }
-
-    fn id(&self) -> agents::LeaseId {
-        match self {
-            Self::Contained(worker) => worker.id(),
-            #[cfg(feature = "test-support")]
-            Self::Direct(worker) => worker.id(),
-        }
-    }
-
-    fn cancel(&self) {
-        match self {
-            Self::Contained(worker) => worker.cancel(),
-            #[cfg(feature = "test-support")]
-            Self::Direct(worker) => worker.cancel(),
-        }
-    }
-
-    async fn wait(
-        &self,
-    ) -> std::result::Result<
-        shared_types::remote_workers::WorkerOutcome,
-        shared_errors::WorkerProcessWaitError<shared_types::remote_workers::WorkerOutcome>,
-    > {
-        match self {
-            Self::Contained(worker) => worker.wait().await.outcome,
-            #[cfg(feature = "test-support")]
-            Self::Direct(worker) => worker.wait().await,
-        }
-    }
 }
 
 struct FrameStream {
@@ -937,7 +861,6 @@ pub struct DaemonReadBinding {
     repositories: Arc<RepositoryRegistry>,
     workers: Option<Arc<WorkerHost>>,
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
-    agent_runs: Option<Arc<RunServices>>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
@@ -982,6 +905,7 @@ struct Lifecycle {
     worker_failed: AtomicBool,
     worker_failure_reason: Mutex<Option<Error>>,
     cleanup_failed: Arc<AtomicBool>,
+    flow_runners: Arc<()>,
 }
 
 enum WatchOutcome {
@@ -1120,7 +1044,6 @@ impl DaemonReadBinding {
             repositories: Arc::new(RepositoryRegistry::empty()),
             workers: None,
             transport_credentials: None,
-            agent_runs: None,
             agent_run_host: None,
             preview_mapping_store: None,
             data_dir,
@@ -1141,11 +1064,6 @@ impl DaemonReadBinding {
         self
     }
 
-    pub fn with_agent_runs(mut self, services: Arc<RunServices>) -> Self {
-        self.agent_runs = Some(services);
-        self
-    }
-
     pub fn with_engine_commits(mut self, published: watch::Receiver<RecordVersion>) -> Self {
         self.engine_commits = Some(published);
         self
@@ -1154,10 +1072,6 @@ impl DaemonReadBinding {
     pub fn with_agent_run_host(mut self, host: Arc<AgentRunHost>) -> Self {
         self.agent_run_host = Some(host);
         self
-    }
-
-    pub fn with_preview_mapping_storage(self, store: Result<Arc<SqlStore>>) -> Self {
-        self.with_preview_mapping_opener(move || store.clone())
     }
 
     async fn settings_store(&self) -> Result<Arc<SqlStore>> {
@@ -1237,6 +1151,35 @@ impl DaemonReadBinding {
             &request.grant_id,
         )?;
         Ok(RepositoryResult::WatchRestarted)
+    }
+
+    async fn index_progress(
+        &self,
+        request: &RpcRequest<RepositoryOperation>,
+        seen: Option<u64>,
+        cancellation: &Cancellation,
+    ) -> Result<RepositoryResult> {
+        let (session, grant) = self.grant(request)?;
+        let _operation = GrantOperation::begin(Arc::clone(&grant))?;
+        let index =
+            self.services.history_index.as_ref().ok_or(Error::HistoryIndexServiceStopped)?;
+        let mut progress = index.subscribe_progress();
+        let changed = async {
+            progress
+                .wait_for(|generations| index_generation(generations) != seen)
+                .await
+                .map(|generations| index_generation(&generations))
+        };
+        let generation = tokio::select! {
+            generation = changed => generation.map_err(|_| Error::HistoryIndexServiceStopped)?,
+            _ = tokio::time::sleep(INDEX_PROGRESS_WAIT) => seen,
+            _ = cancellation.cancelled() => {
+                return Err(job_cancelled(&job_id(&session, &request.id.value().to_string())));
+            }
+            _ = session.closed.cancelled() => return Err(session_unavailable()),
+            _ = grant.revoked.cancelled() => return Err(grant_unavailable()),
+        };
+        Ok(RepositoryResult::IndexProgress { generation })
     }
 
     fn start_watches(&self, session_id: &RemoteSessionId, session: &Arc<Session>) -> Result<()> {
@@ -1360,72 +1303,29 @@ impl DaemonReadBinding {
                 index_stopped = outcome;
             }
         }
-        loop {
-            let notified = self.lifecycle.watches_drained.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.lifecycle.watches.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            notified.await;
-        }
-        loop {
-            let notified = self.lifecycle.workers_drained.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.lifecycle.workers.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            notified.await;
-        }
+        drain_counter(&self.lifecycle.watches_drained, &self.lifecycle.watches).await;
+        drain_counter(&self.lifecycle.workers_drained, &self.lifecycle.workers).await;
         self.scheduler.shutdown()?;
-        loop {
-            let notified = self.lifecycle.drained.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.lifecycle.jobs.load(Ordering::Acquire) == 0 {
-                if self.lifecycle.cleanup_failed.load(Ordering::Acquire) {
-                    return Err(Error::RemoteCleanupLockPoisoned);
-                }
-                if let Some(reason) = exhausted_watch {
-                    return Err(Error::RemoteWatchRetriesExhausted {
-                        attempts: WATCH_RETRY_MAX_ATTEMPTS,
-                        reason,
-                    });
-                }
-                if self.lifecycle.watch_failed.load(Ordering::Acquire) {
-                    return Err(refusal(WATCH_FAILED));
-                }
-                if self.lifecycle.worker_failed.load(Ordering::Acquire) {
-                    if let Some(error) = cleanup_lock(&self.lifecycle.worker_failure_reason)?.take()
-                    {
-                        return Err(error);
-                    }
-                    return Err(refusal(WORKER_FAILED));
-                }
-                return index_stopped;
-            }
-            notified.await;
+        drain_counter(&self.lifecycle.drained, &self.lifecycle.jobs).await;
+        if self.lifecycle.cleanup_failed.load(Ordering::Acquire) {
+            return Err(Error::RemoteCleanupLockPoisoned);
         }
-    }
-
-    pub fn active_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
-        let session = lock(&self.sessions)?
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| refusal(SESSION_REFUSED))?;
-        let workers = lock(&session.workers)?;
-        Ok(workers.active.len())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn pending_workers(&self, session_id: &RemoteSessionId) -> Result<usize> {
-        let session = lock(&self.sessions)?
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| refusal(SESSION_REFUSED))?;
-        let workers = lock(&session.workers)?;
-        Ok(workers.pending.len())
+        if let Some(reason) = exhausted_watch {
+            return Err(Error::RemoteWatchRetriesExhausted {
+                attempts: WATCH_RETRY_MAX_ATTEMPTS,
+                reason,
+            });
+        }
+        if self.lifecycle.watch_failed.load(Ordering::Acquire) {
+            return Err(refusal(WATCH_FAILED));
+        }
+        if self.lifecycle.worker_failed.load(Ordering::Acquire) {
+            if let Some(error) = cleanup_lock(&self.lifecycle.worker_failure_reason)?.take() {
+                return Err(error);
+            }
+            return Err(refusal(WORKER_FAILED));
+        }
+        index_stopped
     }
 
     pub async fn grant_repository(
@@ -1565,11 +1465,31 @@ impl DaemonReadBinding {
             ),
             lifecycle: Arc::clone(&self.lifecycle),
             operation: GrantOperation::begin(grant)?,
+            _running: Arc::clone(&self.lifecycle.flow_runners),
         });
         Ok((runner, store))
     }
 
-    pub async fn run_due_builds(&self, now: jiff::Timestamp) -> Result<DueBuildReport> {
+    pub async fn has_running_work(&self) -> Result<bool> {
+        if self.lifecycle.jobs.load(Ordering::Acquire) > 0
+            || Arc::strong_count(&self.lifecycle.flow_runners) > 1
+        {
+            return Ok(true);
+        }
+        match self.run_host()?.current() {
+            Ok((runs, _)) => runs.has_running_work().await,
+            Err(Error::AgentRunHostUnavailable { reason }) => {
+                Ok(reason == RunHostUnavailableReason::Starting)
+            }
+            Err(Error::PeerDatabaseNewer { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub async fn run_due_builds(
+        &self,
+        clock: &(dyn Fn() -> jiff::Timestamp + Sync),
+    ) -> Result<DueBuildReport> {
         let _registration = WorkerRegistration::new(Arc::clone(&self.lifecycle));
         if self.lifecycle.closed.load(Ordering::Acquire) {
             return Err(session_unavailable());
@@ -1595,7 +1515,7 @@ impl DaemonReadBinding {
             let (runner, _) = self.flow_runner(grant)?;
             Ok(runner)
         };
-        run_all_due_builds(store, &runner_for, &self.scope, now).await
+        run_all_due_builds(store, &runner_for, &self.scope, clock).await
     }
 
     pub fn host_grant(&self, session_id: &RemoteSessionId) -> Result<RemoteGrantId> {
@@ -1842,7 +1762,8 @@ impl DaemonReadBinding {
                 method,
                 params: RepositoryOperation::Flow(operation),
             };
-            let result = Box::pin(self.execute_flow(repository_request, cancellation)).await?;
+            let result =
+                Box::pin(self.execute_repository_service(repository_request, cancellation)).await?;
             let RepositoryResult::Flow(result) = result else {
                 return Err(refusal(SESSION_REFUSED));
             };
@@ -1885,7 +1806,7 @@ impl DaemonReadBinding {
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }
 
-    async fn execute_local_check(
+    async fn execute_repository_service(
         &self,
         request: RpcRequest<RepositoryOperation>,
         cancellation: Cancellation,
@@ -1895,172 +1816,159 @@ impl DaemonReadBinding {
         self.scope.validate_repository_admission(&grant.admission)?;
         let stop =
             RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
-        let RepositoryOperation::LocalCheck(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
-        };
-        stop.checkpoint()?;
-        let store = self.flow_store().await?;
-        stop.checkpoint()?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        operation_guard.checkpoint()?;
-        let repository_path = grant.repository_path.clone();
-        let result = match operation {
-            LocalCheckOperation::Set { definition } => {
-                local_checks::put_local_check_definition(
-                    &store,
-                    shared_types::PutLocalCheckDefinitionRequest { repository_path, definition },
-                )
-                .await?;
-                LocalCheckResult::Set
-            }
-            LocalCheckOperation::List => LocalCheckResult::List(
-                local_checks::list_local_check_definitions(
-                    &store,
-                    shared_types::ListLocalCheckDefinitionsRequest { repository_path },
-                )
-                .await?,
-            ),
-            LocalCheckOperation::Remove { name } => LocalCheckResult::Remove(
-                local_checks::remove_local_check_definition(
-                    &store,
-                    shared_types::RemoveLocalCheckDefinitionRequest { repository_path, name },
-                )
-                .await?,
-            ),
-        };
-        Ok(RepositoryResult::LocalCheck(result))
-    }
-
-    async fn execute_pull_request_snapshot(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        cancellation: Cancellation,
-    ) -> Result<RepositoryResult> {
-        let (session, grant) = self.grant(&request)?;
-        let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        let stop =
-            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
-        let RepositoryOperation::PullRequestSnapshot(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
-        };
-        stop.checkpoint()?;
-        let store = self.flow_store().await?;
-        stop.checkpoint()?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        operation_guard.checkpoint()?;
-        let discovery =
-            discover_remotes(grant.admission.canonical(), grant.admission.common()).await?;
-        let linked = resolve_linked_account(&store, discovery).await?;
-        let target = SnapshotServiceTarget {
-            scheduler: self.scheduler.clone(),
-            app_data_dir: self.data_dir.path()?.to_path_buf(),
-            store,
-            open_reviews: Arc::clone(&self.open_reviews),
-        };
-        execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
-            .await
-            .map(RepositoryResult::PullRequestSnapshot)
-    }
-
-    async fn execute_flow(
-        &self,
-        request: RpcRequest<RepositoryOperation>,
-        cancellation: Cancellation,
-    ) -> Result<RepositoryResult> {
-        let (session, grant) = self.grant(&request)?;
-        let _operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
-        self.scope.validate_repository_admission(&grant.admission)?;
-        let stop =
-            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
-        let RepositoryOperation::Flow(operation) = request.params else {
-            return Err(refusal(SESSION_REFUSED));
-        };
-        stop.checkpoint()?;
-        let result = match operation {
-            FlowOperation::Get { id } => {
+        match request.params {
+            RepositoryOperation::LocalCheck(operation) => {
+                stop.checkpoint()?;
                 let store = self.flow_store().await?;
-                require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                FlowResult::Execution(reconcile_execution(&store, id).await?)
-            }
-            FlowOperation::List { flow_id, offset } => {
-                let store = self.flow_store().await?;
-                let listed = store.list_flow_executions_page(flow_id, offset).await?;
-                let listed_len = listed.len();
-                let mut executions = Vec::new();
-                for execution in listed {
-                    if execution.package.repository_path == grant.repository_path {
-                        executions.push(reconcile_execution(&store, execution.id).await?);
-                    }
-                }
-                let next_offset = if listed_len == store::FLOW_EXECUTION_PAGE_SIZE {
-                    let listed_len = u64::try_from(listed_len)
-                        .map_err(|_| Error::Flow { reason: shared_errors::FlowRejection::Size })?;
-                    Some(
-                        offset
-                            .checked_add(listed_len)
-                            .ok_or(Error::Flow { reason: shared_errors::FlowRejection::Size })?,
-                    )
-                } else {
-                    None
-                };
-                FlowResult::List { executions, next_offset }
-            }
-            FlowOperation::ForRun { run_id } => {
-                shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-                let store = self.flow_store().await?;
-                let execution = store.get_flow_execution_for_run(run_id).await?;
-                let execution = match execution {
-                    Some(execution) => {
-                        require_flow_grant(&execution, &grant)?;
-                        Some(reconcile_execution(&store, execution.id).await?)
-                    }
-                    None => None,
-                };
-                FlowResult::ForRun(execution)
-            }
-            operation => {
-                let (runner, store) = self.flow_runner(Arc::clone(&grant))?;
-                let service = FlowService::new(Arc::clone(&store), runner);
-                match operation {
-                    FlowOperation::Start { flow_id, version, mut package, definition } => {
-                        package.repository_path.clone_from(&grant.repository_path);
-                        let definition = definition.ok_or(Error::Flow {
-                            reason: shared_errors::FlowRejection::Identity,
-                        })?;
-                        FlowResult::Execution(
-                            service
-                                .start_remote(flow_id, version, package, Some(definition))
-                                .await?,
+                stop.checkpoint()?;
+                self.scope.validate_repository_admission(&grant.admission)?;
+                operation_guard.checkpoint()?;
+                let repository_path = grant.repository_path.clone();
+                let result = match operation {
+                    LocalCheckOperation::Set { definition } => {
+                        local_checks::put_local_check_definition(
+                            &store,
+                            shared_types::PutLocalCheckDefinitionRequest {
+                                repository_path,
+                                definition,
+                            },
                         )
+                        .await?;
+                        LocalCheckResult::Set
                     }
-                    FlowOperation::Approve { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.approve_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Reject { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.reject_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Resume { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.resume_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Stop { id, expected_revision } => {
-                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.stop_remote(id, expected_revision).await?)
-                    }
-                    FlowOperation::Get { .. }
-                    | FlowOperation::List { .. }
-                    | FlowOperation::ForRun { .. } => {
-                        return Err(Error::Flow {
-                            reason: shared_errors::FlowRejection::Checkpoint,
-                        });
-                    }
-                }
+                    LocalCheckOperation::List => LocalCheckResult::List(
+                        local_checks::list_local_check_definitions(
+                            &store,
+                            shared_types::ListLocalCheckDefinitionsRequest { repository_path },
+                        )
+                        .await?,
+                    ),
+                    LocalCheckOperation::Remove { name } => LocalCheckResult::Remove(
+                        local_checks::remove_local_check_definition(
+                            &store,
+                            shared_types::RemoveLocalCheckDefinitionRequest {
+                                repository_path,
+                                name,
+                            },
+                        )
+                        .await?,
+                    ),
+                };
+                Ok(RepositoryResult::LocalCheck(result))
             }
-        };
-        Ok(RepositoryResult::Flow(result))
+            RepositoryOperation::PullRequestSnapshot(operation) => {
+                stop.checkpoint()?;
+                let store = self.flow_store().await?;
+                stop.checkpoint()?;
+                self.scope.validate_repository_admission(&grant.admission)?;
+                operation_guard.checkpoint()?;
+                let discovery =
+                    discover_remotes(grant.admission.canonical(), grant.admission.common()).await?;
+                let linked = resolve_linked_account(&store, discovery).await?;
+                let target = SnapshotServiceTarget {
+                    scheduler: self.scheduler.clone(),
+                    app_data_dir: self.data_dir.path()?.to_path_buf(),
+                    store,
+                    open_reviews: Arc::clone(&self.open_reviews),
+                };
+                execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
+                    .await
+                    .map(RepositoryResult::PullRequestSnapshot)
+            }
+            RepositoryOperation::Flow(operation) => {
+                stop.checkpoint()?;
+                let result = match operation {
+                    FlowOperation::Get { id } => {
+                        let store = self.flow_store().await?;
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(reconcile_execution(&store, id).await?)
+                    }
+                    FlowOperation::List { flow_id, offset } => {
+                        let store = self.flow_store().await?;
+                        let listed = store.list_flow_executions_page(flow_id, offset).await?;
+                        let listed_len = listed.len();
+                        let mut executions = Vec::new();
+                        for execution in listed {
+                            if execution.package.repository_path == grant.repository_path {
+                                executions.push(reconcile_execution(&store, execution.id).await?);
+                            }
+                        }
+                        let next_offset = if listed_len == store::FLOW_EXECUTION_PAGE_SIZE {
+                            let listed_len = u64::try_from(listed_len).map_err(|_| {
+                                Error::Flow { reason: shared_errors::FlowRejection::Size }
+                            })?;
+                            Some(offset.checked_add(listed_len).ok_or(Error::Flow {
+                                reason: shared_errors::FlowRejection::Size,
+                            })?)
+                        } else {
+                            None
+                        };
+                        FlowResult::List { executions, next_offset }
+                    }
+                    FlowOperation::ForRun { run_id } => {
+                        shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                        let store = self.flow_store().await?;
+                        let execution = store.get_flow_execution_for_run(run_id).await?;
+                        let execution = match execution {
+                            Some(execution) => {
+                                require_flow_grant(&execution, &grant)?;
+                                Some(reconcile_execution(&store, execution.id).await?)
+                            }
+                            None => None,
+                        };
+                        FlowResult::ForRun(execution)
+                    }
+                    operation => {
+                        let (runner, store) = self.flow_runner(Arc::clone(&grant))?;
+                        let service = FlowService::new(Arc::clone(&store), runner);
+                        match &operation {
+                            FlowOperation::Approve { id, .. }
+                            | FlowOperation::Reject { id, .. }
+                            | FlowOperation::Resume { id, .. }
+                            | FlowOperation::Stop { id, .. } => {
+                                require_flow_grant(
+                                    &store.get_flow_execution(id.clone()).await?,
+                                    &grant,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        FlowResult::Execution(match operation {
+                            FlowOperation::Start { flow_id, version, mut package, definition } => {
+                                package.repository_path.clone_from(&grant.repository_path);
+                                let definition = definition.ok_or(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Identity,
+                                })?;
+                                service
+                                    .start_remote(flow_id, version, package, Some(definition))
+                                    .await?
+                            }
+                            FlowOperation::Approve { id, expected_revision } => {
+                                service.approve_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Reject { id, expected_revision } => {
+                                service.reject_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Resume { id, expected_revision } => {
+                                service.resume_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Stop { id, expected_revision } => {
+                                service.stop_remote(id, expected_revision).await?
+                            }
+                            FlowOperation::Get { .. }
+                            | FlowOperation::List { .. }
+                            | FlowOperation::ForRun { .. } => {
+                                return Err(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Checkpoint,
+                                });
+                            }
+                        })
+                    }
+                };
+                Ok(RepositoryResult::Flow(result))
+            }
+            _ => Err(refusal(SESSION_REFUSED)),
+        }
     }
 
     fn lease_control(
@@ -2185,7 +2093,7 @@ impl DaemonReadBinding {
         let profile =
             host.processes.get(profile_id).cloned().ok_or_else(guest_profile_unavailable)?;
         let backend = host.backend.as_ref().cloned();
-        if backend.is_none() && !cfg!(feature = "test-support") {
+        if backend.is_none() {
             return Err(missing_worker_vm());
         }
         let task = if let Some(backend) = &backend {
@@ -2238,10 +2146,6 @@ impl DaemonReadBinding {
             )?;
             return Err(error);
         }
-        #[cfg(feature = "test-support")]
-        if let Some(observer) = &host.before_start {
-            observer();
-        }
         let started =
             abort.start(&stop, &bound, |before_spawn, worker_start| match (backend, task) {
                 (Some(backend), Some(task)) => start_owned_contained_worker_with_start_check(
@@ -2255,21 +2159,7 @@ impl DaemonReadBinding {
                     task,
                     backend,
                     WorkerStartChecks { before_spawn, worker_start },
-                )
-                .map(|(worker, output)| (WorkerExecution::Contained(worker), output)),
-                #[cfg(feature = "test-support")]
-                (None, None) => start_owned_process_with_start_check(
-                    WorkerAdmission {
-                        service: Arc::clone(&self.leases),
-                        worktree,
-                        owner: owner.to_owned(),
-                        task: task_id.as_str().to_owned(),
-                        timing,
-                    },
-                    WorkerProcessLaunch { profile, input: Some(input), limits: host.limits },
-                    WorkerStartChecks { before_spawn, worker_start },
-                )
-                .map(|(worker, output)| (WorkerExecution::Direct(worker), output)),
+                ),
                 _ => Err(WorkerError::Operation(missing_worker_vm())),
             });
         let (process, output) = match started {
@@ -2283,10 +2173,6 @@ impl DaemonReadBinding {
                 return Err(error);
             }
         };
-        #[cfg(feature = "test-support")]
-        if let Some(observer) = &host.before_registration {
-            observer();
-        }
         let lease = RemoteLeaseId::try_from(process.id().to_hex());
         let teardown =
             Arc::new(WorkerTeardown { result: Mutex::new(None), notified: Notify::new() });
@@ -2350,8 +2236,9 @@ impl DaemonReadBinding {
             return Err(error);
         }
         if let Err(error) = readiness.wait_started(CONTAINED_LAUNCH_ACK_WAIT) {
+            let checkpoint = launch_checkpoint(&bound, &abort, &stop);
             abort.cancel()?;
-            launch_checkpoint(&bound, &abort, &stop)?;
+            checkpoint?;
             return Err(worker_start_error(error, &bound));
         }
         if let Err(error) = launch_checkpoint(&bound, &abort, &stop) {
@@ -2449,7 +2336,7 @@ fn fence_worker_if_lease_revoked(
     bound: &BoundRepository,
     repository_lease: &RepositoryLeaseHold,
     leases: &LeaseService,
-    process: &WorkerExecution,
+    process: &OwnedContainedWorker,
 ) -> Result<bool> {
     let inspection: Result<bool> = (|| {
         let current = inspect_repository_lease(Arc::clone(scope), bound.admission())?;
@@ -2572,7 +2459,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
             }
         }
     }
-    let waited = process.wait().await;
+    let waited = process.wait().await.outcome;
     let missing_terminal = terminal.is_none();
     if missing_terminal {
         let outcome = match &waited {
@@ -2841,13 +2728,11 @@ fn worker_error(error: WorkerError) -> Error {
 fn worker_start_error(error: WorkerError, bound: &BoundRepository) -> Error {
     let admission = bound.admission();
     let path = admission.local();
-    if matches!(&error, WorkerError::Lease(LeaseError::AuthorityRefused | LeaseError::Fenced))
-        && path.to_str().is_some_and(|text| {
-            git_engine::repository_metadata(text)
-                .err()
-                .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
-        })
-    {
+    if path.to_str().is_some_and(|text| {
+        git_engine::repository_metadata(text)
+            .err()
+            .is_some_and(|cause| shared_errors::is_repository_unavailable_code(cause.code()))
+    }) {
         Error::RepositoryPathUnavailable { path: path.to_path_buf() }
     } else {
         worker_error(error)
@@ -2956,6 +2841,22 @@ impl DaemonReadBinding {
         }
         Ok(())
     }
+
+    fn take_receiver<T>(
+        &self,
+        welcome: &ServerWelcome,
+        field: impl FnOnce(&Session) -> &Mutex<Option<T>>,
+    ) -> Result<Option<T>> {
+        let session = self.session(&welcome.session_id)?;
+        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
+            || session.incarnation != welcome.incarnation
+        {
+            return Err(refusal(SESSION_REFUSED));
+        }
+        let mut receiver = lock(field(session.as_ref()))?;
+        ensure_active(&session)?;
+        Ok(receiver.take())
+    }
 }
 
 impl ReadHandler for DaemonReadBinding {
@@ -3021,7 +2922,7 @@ impl ReadHandler for DaemonReadBinding {
             invalidation_receiver: Mutex::new(Some(invalidation_receiver)),
             grants: Mutex::new(grants),
             jobs: Mutex::new(BTreeMap::new()),
-            clone_jobs: Arc::new(CloneJobRegistry::new()),
+            clone_jobs: Arc::new(CloneJobRegistry::new(Arc::new(GitConfigCredentials))),
             clone_progress,
             clone_progress_receiver: Mutex::new(Some(clone_progress_receiver)),
             worker_output,
@@ -3077,42 +2978,18 @@ impl ReadHandler for DaemonReadBinding {
     }
 
     fn take_invalidations(&self, welcome: &ServerWelcome) -> Result<Option<InvalidationReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.invalidation_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.invalidation_receiver)
     }
 
     fn take_clone_progress(
         &self,
         welcome: &ServerWelcome,
     ) -> Result<Option<CloneProgressReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.clone_progress_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.clone_progress_receiver)
     }
 
     fn take_worker_output(&self, welcome: &ServerWelcome) -> Result<Option<WorkerFrameReceiver>> {
-        let session = self.session(&welcome.session_id)?;
-        if welcome.protocol_version != REMOTE_PROTOCOL_VERSION
-            || session.incarnation != welcome.incarnation
-        {
-            return Err(refusal(SESSION_REFUSED));
-        }
-        let mut receiver = lock(&session.worker_output_receiver)?;
-        ensure_active(&session)?;
-        Ok(receiver.take())
+        self.take_receiver(welcome, |session| &session.worker_output_receiver)
     }
 
     fn response_delivered(
@@ -3163,14 +3040,16 @@ impl ReadHandler for DaemonReadBinding {
         if matches!(request.params, RepositoryOperation::RestartWatch) {
             return self.restart_watch(&request);
         }
-        if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
-            return Box::pin(self.execute_local_check(request, cancellation)).await;
+        if let RepositoryOperation::IndexProgress { seen } = request.params {
+            return self.index_progress(&request, seen, &cancellation).await;
         }
-        if matches!(request.params, RepositoryOperation::PullRequestSnapshot(_)) {
-            return Box::pin(self.execute_pull_request_snapshot(request, cancellation)).await;
-        }
-        if matches!(request.params, RepositoryOperation::Flow(_)) {
-            return Box::pin(self.execute_flow(request, cancellation)).await;
+        if matches!(
+            request.params,
+            RepositoryOperation::LocalCheck(_)
+                | RepositoryOperation::PullRequestSnapshot(_)
+                | RepositoryOperation::Flow(_)
+        ) {
+            return Box::pin(self.execute_repository_service(request, cancellation)).await;
         }
         let (session, grant) = self.grant(&request)?;
         let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
@@ -3296,15 +3175,7 @@ impl ReadHandler for DaemonReadBinding {
                 let binding = self.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     let _operation_guard = operation_guard;
-                    let result = binding.worker_control(authority, operation);
-                    #[cfg(feature = "test-support")]
-                    if result.is_ok()
-                        && let Some(observer) =
-                            binding.workers.as_ref().and_then(|host| host.after_launch.as_ref())
-                    {
-                        observer();
-                    }
-                    result
+                    binding.worker_control(authority, operation)
                 })
                 .await
                 .map_err(|_| refusal(CONTROL_JOIN_FAILED))?
@@ -3317,12 +3188,12 @@ impl ReadHandler for DaemonReadBinding {
                 let services = match &self.agent_run_host {
                     Some(host) => host.current()?.0,
                     None => {
-                        Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
+                        return Err(Error::AgentRun {
                             reason: shared_errors::AgentRunError::IsolationUnavailable {
                                 required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
                                 micro_vm_refusal: None,
                             },
-                        })?)
+                        });
                     }
                 };
                 let result: AgentRunResult =
@@ -3381,6 +3252,13 @@ impl ReadHandler for DaemonReadBinding {
         let scope = Arc::clone(&self.scope);
         let admission = Arc::clone(&grant.admission);
         let owner = history_owner(&request.session_id, &request.incarnation, &request.grant_id)?;
+        let publication_admission = match (&request.params, &source_guard) {
+            (
+                RepositoryOperation::Transport(TransportOperation::PushSubtree { .. }),
+                Some((destination, _)),
+            ) => Arc::clone(&destination.grant.admission),
+            _ => Arc::clone(&admission),
+        };
         let source_scope = Arc::clone(&scope);
         let checkpoint = move || {
             ensure_active(&session)?;
@@ -3476,7 +3354,8 @@ impl ReadHandler for DaemonReadBinding {
                             Arc::clone(credentials),
                             Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                             self.data_dir.path()?.to_path_buf(),
-                        ),
+                        )
+                        .with_publication_admission(publication_admission),
                         &self.scheduler,
                         operation,
                         Some(job.clone()),
@@ -3491,6 +3370,7 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LiveControl(_)
                 | RepositoryOperation::PreviewMapping
                 | RepositoryOperation::RestartWatch
+                | RepositoryOperation::IndexProgress { .. }
                 | RepositoryOperation::JobProgress(_)
                 | RepositoryOperation::JobCancel(_)
                 | RepositoryOperation::LeaseControl(_)
@@ -3506,6 +3386,18 @@ impl ReadHandler for DaemonReadBinding {
     }
 }
 
+async fn drain_counter(drained: &Notify, counter: &AtomicUsize) {
+    loop {
+        let notified = drained.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if counter.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        notified.await;
+    }
+}
+
 fn job_cancelled(job: &JobId) -> Error {
     Error::JobCancelled {
         query_key: job.query_key.clone(),
@@ -3513,6 +3405,10 @@ fn job_cancelled(job: &JobId) -> Error {
         reason: CANCELLED.to_owned(),
         cause: shared_errors::JobCancellationCause::RequestedByUser,
     }
+}
+
+fn index_generation(generations: &HashMap<String, u64>) -> Option<u64> {
+    Some(generations.values().sum())
 }
 
 fn job_id(session: &Session, key: &str) -> JobId {
@@ -3592,7 +3488,11 @@ fn subtree_source_url(
         .canonical()
         .to_str()
         .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-    let source = git_engine::subtree_source(repository, remote_url)?;
+    let source = git_engine::subtree_source(
+        repository,
+        remote_url,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )?;
     remote_url.clone_from(&source.url);
     *configured_remote = source.configured_remote;
     Ok(source.url)

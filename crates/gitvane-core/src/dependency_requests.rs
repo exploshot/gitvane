@@ -29,7 +29,7 @@ pub struct RequestGeneration {
     _online_scan: Option<Arc<()>>,
 }
 
-fn invalid(detail: &str) -> Error {
+pub(crate) fn invalid(detail: &str) -> Error {
     Error::DependencyInsights {
         reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
             identifier: OPERATION.to_owned(),

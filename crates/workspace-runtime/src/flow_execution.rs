@@ -9,6 +9,18 @@ use std::pin::Pin;
 
 use crate::flows::{self, rejected};
 
+macro_rules! active_result {
+    ($progress:expr, $result:ident) => {
+        if $progress.cancel_requested() {
+            return match $result {
+                Err(error) => Err(error),
+                Ok(_) => $progress.ensure_active(),
+            };
+        }
+        $progress.ensure_active()?;
+    };
+}
+
 pub(crate) const OUTCOME_COMPLETED: &str = "completed";
 pub(crate) const OUTCOME_ACCEPTED: &str = "accepted";
 pub(crate) const OUTCOME_CHANGES_NEEDED: &str = "changes_needed";
@@ -55,6 +67,10 @@ impl FlowNodeResult {
 }
 
 pub trait FlowNodeRunner: Send + Sync {
+    fn admit_agents(&self, _definition: &FlowDefinition) -> Result<()> {
+        Ok(())
+    }
+
     fn admit_repository(&self, _repository_path: &str) -> Result<()> {
         Ok(())
     }
@@ -548,13 +564,7 @@ pub async fn drive_with_progress(
             }
             FlowNodeType::DeliveryCleanup => {
                 let result = runner.execute(&node, execution, progress).await;
-                if progress.cancel_requested() {
-                    return match result {
-                        Err(error) => Err(error),
-                        Ok(_) => progress.ensure_active(),
-                    };
-                }
-                progress.ensure_active()?;
+                active_result!(progress, result);
                 match result {
                     Ok(_) => {
                         execution.state = FlowExecutionState::Completed;
@@ -567,13 +577,7 @@ pub async fn drive_with_progress(
             }
             _ => {
                 let attempted = runner.execute(&node, execution, progress).await;
-                if progress.cancel_requested() {
-                    return match attempted {
-                        Err(error) => Err(error),
-                        Ok(_) => progress.ensure_active(),
-                    };
-                }
-                progress.ensure_active()?;
+                active_result!(progress, attempted);
                 let result = match attempted {
                     Ok(result) => result,
                     Err(error) => {
@@ -665,13 +669,7 @@ pub async fn approve_with_progress(
                 return Err(rejected(FlowRejection::Checkpoint));
             }
             let integrated = runner.integrate(execution, progress).await;
-            if progress.cancel_requested() {
-                return match integrated {
-                    Err(error) => Err(error),
-                    Ok(()) => progress.ensure_active(),
-                };
-            }
-            progress.ensure_active()?;
+            active_result!(progress, integrated);
             if let Err(error) = integrated {
                 fail_node(execution, &error, now_ms)?;
                 progress.persist(execution).await?;
@@ -819,13 +817,7 @@ pub async fn resume_with_progress(
     if approved_delivery {
         progress.ensure_active()?;
         let integrated = runner.integrate(execution, progress).await;
-        if progress.cancel_requested() {
-            return match integrated {
-                Err(error) => Err(error),
-                Ok(()) => progress.ensure_active(),
-            };
-        }
-        progress.ensure_active()?;
+        active_result!(progress, integrated);
         if let Err(error) = integrated {
             fail_node(execution, &error, now_ms)?;
             progress.persist(execution).await?;

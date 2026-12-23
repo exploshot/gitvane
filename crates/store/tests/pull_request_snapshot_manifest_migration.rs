@@ -1,4 +1,4 @@
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use serde::Serialize;
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::{
@@ -7,13 +7,12 @@ use shared_types::pull_request_snapshot::{
 };
 use store::DURABLE_ENGINE_FILE_NAME;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup, PULL_REQUEST_SNAPSHOT_BODY_BYTES,
-    PULL_REQUEST_SNAPSHOT_COMMENTS, PULL_REQUEST_SNAPSHOT_MANIFESTS,
+    PULL_REQUEST_SNAPSHOT_BODY_BYTES, PULL_REQUEST_SNAPSHOT_COMMENTS,
+    PULL_REQUEST_SNAPSHOT_MANIFESTS,
 };
 
 use crate::sql_support::{open_store, scratch};
 
-const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const BEFORE_MANIFEST_FLAGS_FORMAT: u32 = 16;
 const BEFORE_BODY_TOTALS_FORMAT: u32 = 17;
 const LEGACY_VALUE_FORMAT: u8 = 1;
@@ -23,8 +22,6 @@ const PINNED_AT: i64 = 5;
 const FETCHED_AT: i64 = 6;
 const VALIDATOR: &str = "etag-1";
 const NUMBERS: [u64; 2] = [7, 8];
-
-type RawRecord = (Vec<u8>, Vec<u8>);
 
 #[derive(Serialize)]
 struct LegacyResourceState {
@@ -97,19 +94,6 @@ fn legacy_value(manifest: &PullRequestSnapshotManifest, version: &[u8]) -> Vec<u
     [version, &[LEGACY_VALUE_FORMAT], payload.as_slice()].concat()
 }
 
-fn records_with_prefix(path: &std::path::Path, prefix: &[u8]) -> Vec<RawRecord> {
-    let database = Database::create(path).expect("raw open");
-    let transaction = database.begin_read().expect("raw read");
-    let table = transaction.open_table(RAW_RECORDS).expect("raw table");
-    table
-        .iter()
-        .expect("iterate")
-        .map(|entry| entry.expect("entry"))
-        .map(|(key, value)| (key.value().to_vec(), value.value().to_vec()))
-        .filter(|(key, _)| key.starts_with(prefix))
-        .collect()
-}
-
 fn manifest_records(path: &std::path::Path) -> Vec<RawRecord> {
     records_with_prefix(path, PULL_REQUEST_SNAPSHOT_MANIFESTS.prefix().bytes)
 }
@@ -125,22 +109,6 @@ async fn current_manifest_records() -> Vec<RawRecord> {
         directory.path().join(DURABLE_ENGINE_FILE_NAME)
     };
     manifest_records(&current)
-}
-
-fn legacy_engine(path: &std::path::Path, format: u32, records: &[RawRecord]) {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, &[], MigrationBackup::Retain)
-        .expect("create legacy engine")
-        .close()
-        .expect("close");
-    let database = Database::create(path).expect("raw open");
-    let transaction = database.begin_write().expect("raw write");
-    {
-        let mut table = transaction.open_table(RAW_RECORDS).expect("raw table");
-        for (key, value) in records {
-            table.insert(key.as_slice(), value.as_slice()).expect("raw insert");
-        }
-    }
-    transaction.commit().expect("raw commit");
 }
 
 #[tokio::test]

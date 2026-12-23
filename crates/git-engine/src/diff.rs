@@ -13,11 +13,12 @@ use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
-    DiffTarget,
+    DiffTarget, WorkingBlob,
 };
 
 use crate::{
     repository::{git_err, open_repository, with_read_repository},
+    staging::head_commit,
     validation::{existing_repo_file_metadata_raw, validated_diff_path, validated_oid},
 };
 
@@ -267,14 +268,6 @@ pub(crate) fn detect_tree_renames(diff: &mut Diff<'_>) -> Result<(), Error> {
     let mut options = DiffFindOptions::new();
     options.renames(true);
     diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
-}
-
-pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, false, &|| Ok(()), &|_, _| Ok(()))
-}
-
-pub fn diff_index_to_head(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
-    selectable_diff(repo_path, true, &|| Ok(()), &|_, _| Ok(()))
 }
 
 fn selectable_diff(
@@ -961,15 +954,6 @@ pub fn select_diff_file(files: Vec<DiffFile>, path: &str) -> Result<DiffFile, Er
         .ok_or_else(missing_diff_file)
 }
 
-pub fn get_diff_path_with_checkpoint(
-    repo_path: &str,
-    target: &DiffTarget,
-    path: &str,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Vec<DiffFile>, Error> {
-    get_diff_path_whitespace_with_checkpoint(repo_path, target, path, false, checkpoint)
-}
-
 pub fn get_diff_path_whitespace_with_checkpoint(
     repo_path: &str,
     target: &DiffTarget,
@@ -1430,11 +1414,16 @@ fn attach_working_blobs(
             continue;
         };
         let mut size = metadata.len();
-        let image_path = crate::image_blob::is_image_path(path);
-        let oid = if image_path {
-            if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
+        let snapshot_limit = if crate::image_blob::is_image_path(path) {
+            Some(crate::image_blob::MAX_IMAGE_BLOB_BYTES)
+        } else {
+            None
+        };
+        let oid = match snapshot_limit {
+            Some(limit) if size <= limit as u64 => {
                 let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
-                match crate::working_file::snapshot_working_image(repo, name, snapshot_batch)? {
+                match crate::working_file::snapshot_working_blob(repo, name, snapshot_batch, limit)?
+                {
                     crate::working_file::WorkingImageHash::Ready { oid, size: actual } => {
                         size = actual;
                         Some(oid)
@@ -1444,33 +1433,25 @@ fn attach_working_blobs(
                         None
                     }
                 }
-            } else {
-                None
             }
-        } else {
-            file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
+            Some(_) => None,
+            None => file.new_blob.as_ref().and_then(|blob| blob.oid.clone()),
         };
-        file.new_blob = Some(DiffBlob { oid, bytes: size });
+        file.new_blob = Some(DiffBlob {
+            working: file.new_path.clone().filter(|_| crate::uasset::is_uasset_path(path)).map(
+                |path| WorkingBlob { path, modified: (metadata.mtime(), metadata.mtime_nsec()) },
+            ),
+            oid,
+            bytes: size,
+        });
     }
     Ok(())
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {
-    match repo.head() {
-        Ok(reference) => {
-            let commit =
-                reference.peel_to_commit().map_err(|err| git_err("head_peel_to_commit", err))?;
-            let tree = commit.tree().map_err(|err| git_err("head_commit_tree", err))?;
-            Ok(Some(tree))
-        }
-        Err(err)
-            if err.code() == git2::ErrorCode::UnbornBranch
-                || err.code() == git2::ErrorCode::NotFound =>
-        {
-            Ok(None)
-        }
-        Err(err) => Err(git_err("head", err)),
-    }
+    head_commit(repo)?
+        .map(|commit| commit.tree().map_err(|err| git_err("head_commit_tree", err)))
+        .transpose()
 }
 
 pub(crate) fn resolve_tree<'repo>(
@@ -1500,10 +1481,12 @@ impl DiffAccumulator {
             status,
             binary: false,
             old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
+                working: None,
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
                 bytes: delta.old_file().size(),
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
+                working: None,
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
             }),

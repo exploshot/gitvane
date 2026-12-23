@@ -3,8 +3,8 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
-use regex::Regex;
-use reqwest::{Client, Response, Url, multipart, redirect::Policy};
+use regex::{Captures, Regex};
+use reqwest::{Client, Response, multipart, redirect::Policy};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -12,6 +12,8 @@ use shared_types::{
     FeedbackReporter,
 };
 use tokio::sync::Semaphore;
+
+use crate::transport::bounded::read_capped;
 
 pub const FEEDBACK_ORIGIN: &str = "https://aethercrystal.youtrack.cloud";
 pub const FEEDBACK_FORM_UUID: &str = "fdd71457-992d-4f27-9644-85d2f2dd0766";
@@ -33,12 +35,16 @@ const REDACTED: &str = "[REDACTED]";
 const LOG_REGEX: &str = "log redaction pattern is invalid";
 const AUTH_HEADER_PATTERN: &str = r"(?im)\b((?:proxy-)?authorization\s*:\s*)[^\r\n]+";
 const AUTH_PATTERN: &str = r"(?i)\b(?:bearer|basic)\s+[^\s,;]+";
-const URL_PATTERN: &str = r"(?i)\b(https?://)[^\s/@:]+:[^\s/@]+@";
+const URL_PATTERN: &str = r#"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:"]*:[^\s/@"]+@"#;
+const KEY_BLOCK_PATTERN: &str = r"(?s)-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\z)";
+const OPAQUE_TOKEN_PATTERN: &str = "[A-Za-z0-9_+=-]{32,}";
+const ABSOLUTE_PATH_PATTERN: &str = r#"(?m)(^|\\[nrt]|file://|[\s"'`(\[=:<>,|])/(?:Users|Volumes|etc|home|media|mnt|nix|opt|private|root|run|srv|tmp|var)(?:/[^\s"'`\\/:;,)\]<>|]+(?:\\{0,2} +[^\s"'`\\/:;,)\]<>|]+){0,4})*/([^\s"'`\\/:;,)\]<>|]+)"#;
+const ABSOLUTE_PATH_REPLACEMENT: &str = "${1}<path>/${2}";
 const EMAIL_PATTERN: &str = r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b";
 const TOKEN_VALUE_PATTERN: &str =
-    r"(?i)\b(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[a-z]-)[A-Za-z0-9_./+=-]{8,}";
+    r"(?i)\b(?:gh[oprsu]_|github_pat_|glpat-|sk-|xapp-|xox[a-z]-)[A-Za-z0-9_./+=-]{8,}";
 const JWT_PATTERN: &str = r"\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b";
-const AWS_KEY_PATTERN: &str = r"\bAKIA[0-9A-Z]{16}\b";
+const CLOUD_KEY_PATTERN: &str = r"\b(?:A[KS]IA[0-9A-Z]{16}\b|AIza[0-9A-Za-z_-]{35})";
 const KEY_PATTERN: &str = r#"(?i)"?\b[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|access[_-]?key)[A-Za-z0-9_-]*"?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}\]]+)"#;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_SIGNATURE: &[u8] = b"\xff\xd8\xff";
@@ -65,11 +71,6 @@ const CONNECTION_FAILED: &str =
     "Could not reach the feedback service. Check your connection and try again.";
 const SUBMISSION_UNCERTAIN: &str = "Submission could not be confirmed. It may have reached YouTrack. Check your email before submitting again.";
 const CONFIG_FIELDS: &str = "form(uuid,useCaptcha,disabled,allowedOrigins,blocks(id,$type,maxSize,maxFileSize,projectField(id,$type,canBeEmpty,field(name,fieldType(isMultiValue,isBundleType,valueType)))))";
-const FIXTURE_ORIGIN_ENV: &str = "GITVANE_FEEDBACK_TEST_ORIGIN";
-const LOOPBACK_HOST: &str = "127.0.0.1";
-const LOOPBACK_SCHEME: &str = "http";
-const ORIGIN_ROOT_PATH: &str = "/";
-const INVALID_FIXTURE_ORIGIN: &str = "feedback test origin is invalid";
 static SUBMISSION: Semaphore = Semaphore::const_new(1);
 
 fn failure(detail: &str) -> Error {
@@ -80,53 +81,33 @@ fn submission_uncertain() -> Error {
     Error::FeedbackDeliveryUncertain { detail: SUBMISSION_UNCERTAIN.into() }
 }
 
-fn endpoint() -> Result<String> {
-    let origin = match std::env::var(FIXTURE_ORIGIN_ENV) {
-        Ok(raw) => {
-            let url = Url::parse(&raw)
-                .map_err(|_| Error::Validation { reason: INVALID_FIXTURE_ORIGIN.to_owned() })?;
-            if url.scheme() != LOOPBACK_SCHEME
-                || url.host_str() != Some(LOOPBACK_HOST)
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.query().is_some()
-                || url.fragment().is_some()
-                || url.path() != ORIGIN_ROOT_PATH
-            {
-                return Err(Error::Validation { reason: INVALID_FIXTURE_ORIGIN.to_owned() });
-            }
-            raw
-        }
-        Err(std::env::VarError::NotPresent) => FEEDBACK_ORIGIN.to_owned(),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: INVALID_FIXTURE_ORIGIN.to_owned() });
-        }
-    };
-    Ok(format!("{}/api/feedbackForms/{FEEDBACK_FORM_UUID}", origin.trim_end_matches('/')))
+fn endpoint() -> String {
+    format!("{FEEDBACK_ORIGIN}/api/feedbackForms/{FEEDBACK_FORM_UUID}")
 }
 
 fn client() -> Result<Client> {
-    let mut builder =
-        Client::builder().redirect(Policy::none()).timeout(Duration::from_secs(TIMEOUT_SECONDS));
-    if std::env::var_os(FIXTURE_ORIGIN_ENV).is_some() {
-        builder = builder.no_proxy();
-    }
-    builder.build().map_err(|_| failure(CONNECTION_FAILED))
+    Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(TIMEOUT_SECONDS))
+        .build()
+        .map_err(|_| failure(CONNECTION_FAILED))
 }
 
-async fn read_json(mut response: Response, uncertain: bool) -> Result<Value> {
+async fn read_json(response: Response, uncertain: bool) -> Result<Value> {
     let error = || if uncertain { submission_uncertain() } else { failure(CONNECTION_FAILED) };
     if !response.status().is_success() {
         return Err(error());
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| error())? {
-        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err(error());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| error())
+    read_json_capped(response, MAX_RESPONSE_BYTES, error).await
+}
+
+pub(crate) async fn read_json_capped(
+    mut response: Response,
+    max_bytes: usize,
+    on_error: impl Fn() -> Error,
+) -> Result<Value> {
+    let bytes = read_capped(&mut response, max_bytes, |_| on_error(), &on_error).await?;
+    serde_json::from_slice(&bytes).map_err(|_| on_error())
 }
 
 pub fn valid_reporter_email(email: &str) -> bool {
@@ -142,13 +123,14 @@ pub fn valid_reporter_email(email: &str) -> bool {
 pub fn redact_log(input: &str) -> Result<String> {
     let mut text = input.to_owned();
     for pattern in [
+        KEY_BLOCK_PATTERN,
         AUTH_HEADER_PATTERN,
         AUTH_PATTERN,
         URL_PATTERN,
         KEY_PATTERN,
         TOKEN_VALUE_PATTERN,
         JWT_PATTERN,
-        AWS_KEY_PATTERN,
+        CLOUD_KEY_PATTERN,
     ] {
         let regex =
             Regex::new(pattern).map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX })?;
@@ -163,6 +145,22 @@ pub fn redact_log(input: &str) -> Result<String> {
     let email = Regex::new(EMAIL_PATTERN)
         .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX })?;
     Ok(email.replace_all(&text, REDACTED).into_owned())
+}
+
+fn is_mixed_token(value: &str) -> bool {
+    value.contains(|character: char| character.is_ascii_uppercase())
+        && value.contains(|character: char| character.is_ascii_lowercase())
+        && value.contains(|character: char| character.is_ascii_digit())
+}
+
+pub fn redact_for_remote(input: &str) -> Result<String> {
+    let [opaque, paths] = [Regex::new(OPAQUE_TOKEN_PATTERN), Regex::new(ABSOLUTE_PATH_PATTERN)]
+        .map(|regex| regex.map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_REGEX }));
+    let text = redact_log(input)?;
+    let text = opaque?.replace_all(&text, |found: &Captures<'_>| {
+        if is_mixed_token(&found[0]) { REDACTED.to_owned() } else { found[0].to_owned() }
+    });
+    Ok(paths?.replace_all(&text, ABSOLUTE_PATH_REPLACEMENT).into_owned())
 }
 
 fn detected_image_type(bytes: &[u8]) -> Option<&'static str> {
@@ -451,7 +449,7 @@ fn validate_kinds(kinds: &[FeedbackKind]) -> Result<()> {
 
 async fn configuration(client: &Client) -> Result<(String, Vec<FeedbackKind>)> {
     let response = client
-        .get(endpoint()?)
+        .get(endpoint())
         .query(&[("fields", CONFIG_FIELDS)])
         .send()
         .await
@@ -459,7 +457,7 @@ async fn configuration(client: &Client) -> Result<(String, Vec<FeedbackKind>)> {
     let config = read_json(response, false).await?;
     let (block_id, field_id) = form_field(&config)?;
     let response = client
-        .get(format!("{}/form/blocks/{block_id}/possibleValues", endpoint()?))
+        .get(format!("{}/form/blocks/{block_id}/possibleValues", endpoint()))
         .query(&[("fields", "id,name"), ("$top", "65")])
         .send()
         .await
@@ -503,7 +501,7 @@ pub async fn submit_feedback(draft: FeedbackDraft) -> Result<FeedbackReceipt> {
     let (field_id, kinds) = configuration(&client).await?;
     let payload = submission_payload(&draft, &field_id, &kinds)?;
     let response = client
-        .post(format!("{}/submit", endpoint()?))
+        .post(format!("{}/submit", endpoint()))
         .query(&[("fields", "idReadable")])
         .multipart(submission_form(&draft, payload)?)
         .send()

@@ -1,6 +1,6 @@
 use crate::common;
 
-use std::{fs, path::Path};
+use std::fs;
 
 #[cfg(unix)]
 use common::script_fixture::body_path;
@@ -56,10 +56,8 @@ fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
         fixture.remote.reference(TOPIC_REF, base, true, COMMIT_MESSAGE).unwrap();
     }
     write_file(fixture.local.workdir().unwrap(), file, CONTENT);
-    let mut index = fixture.local.index().unwrap();
-    index.add_path(Path::new(file)).unwrap();
-    index.write().unwrap();
-    drop(index);
+    test_support::stage(&fixture.local, file);
+
     commit_all(&fixture.local, COMMIT_MESSAGE, Some(base));
     fixture
 }

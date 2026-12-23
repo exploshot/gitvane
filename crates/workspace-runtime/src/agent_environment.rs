@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -7,16 +6,15 @@ use std::sync::Arc;
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Serialize};
-use serde_saphyr::options::{DuplicateKeyPolicy, MergeKeyPolicy};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
+use shared_types::microvm::valid_egress_host_pattern;
+
+use crate::bounded_yaml::bounded_options;
 
 pub const AGENT_CONFIG_PATH: &str = ".gitvane/agent.yaml";
 pub const AGENT_CONFIG_BYTES: usize = 64 * 1024;
 pub const AGENT_SCHEMA_VERSION: u16 = 2;
-const MAX_YAML_DEPTH: usize = 16;
-const MAX_YAML_EVENTS: usize = 2048;
-const MAX_YAML_NODES: usize = 1024;
 const MAX_SETUP_COMMANDS: usize = 32;
 const MAX_DECLARED_INPUTS: usize = 64;
 const MAX_MATCHED_INPUTS: usize = 4096;
@@ -31,7 +29,6 @@ const FORBIDDEN_SETUP_EXECUTABLES: &[&str] = &["sh", "bash", "zsh", "dash", "ash
 const SHA256_PREFIX: &str = "sha256:";
 const SHA256_HEX_BYTES: usize = 64;
 const MAX_SETUP_INPUT_PATH_BYTES: usize = 4096;
-const MAX_DNS_LABEL_BYTES: usize = 63;
 const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-v6\0";
 const AGENT_HOST_APPROVAL_DOMAIN: &[u8] = b"gitvane-agent-host-approval-v2\0";
 const STAGED_DIRECTORY_MODE: u32 = 0o755;
@@ -147,26 +144,9 @@ pub fn parse_agent_environment(yaml: &str) -> Result<AgentEnvironmentConfig> {
     if yaml.len() > AGENT_CONFIG_BYTES || yaml.contains(char::REPLACEMENT_CHARACTER) {
         return Err(invalid());
     }
-    let options = serde_saphyr::options! {
-        budget: serde_saphyr::budget! {
-            max_anchors: 0,
-            max_aliases: 0,
-            max_depth: MAX_YAML_DEPTH,
-            max_events: MAX_YAML_EVENTS,
-            max_nodes: MAX_YAML_NODES,
-            max_total_scalar_bytes: AGENT_CONFIG_BYTES,
-            max_total_comment_bytes: AGENT_CONFIG_BYTES,
-            max_reader_input_bytes: Some(AGENT_CONFIG_BYTES),
-            max_documents: 1,
-        },
-        duplicate_keys: DuplicateKeyPolicy::Error,
-        merge_keys: MergeKeyPolicy::Error,
-        strict_booleans: true,
-        no_schema: true,
-        reject_unsupported_tags: true,
-    };
     let config: AgentEnvironmentConfig =
-        serde_saphyr::from_str_with_options(yaml, options).map_err(|_| invalid())?;
+        serde_saphyr::from_str_with_options(yaml, bounded_options(AGENT_CONFIG_BYTES))
+            .map_err(|_| invalid())?;
     config.validate()?;
     Ok(config)
 }
@@ -220,13 +200,13 @@ impl AgentEnvironmentConfig {
         }
         let mut hosts = BTreeSet::new();
         for host in &self.network.agent {
-            if !valid_host(host) || !hosts.insert(host) {
+            if !valid_egress_host_pattern(host) || !hosts.insert(host) {
                 return Err(invalid());
             }
         }
         let mut setup_hosts = BTreeSet::new();
         for host in &self.setup.network.allow {
-            if !valid_host(host) || !setup_hosts.insert(host) {
+            if !valid_egress_host_pattern(host) || !setup_hosts.insert(host) {
                 return Err(invalid());
             }
         }
@@ -307,36 +287,6 @@ fn valid_executable(executable: &str) -> bool {
         && executable != ".."
 }
 
-fn valid_host(host: &str) -> bool {
-    let original = host;
-    let host = match host.strip_prefix("*.") {
-        Some(suffix) => suffix,
-        None => host,
-    };
-    if host.is_empty()
-        || original.len() > shared_types::microvm::MAX_EGRESS_HOST_BYTES
-        || host.parse::<IpAddr>().is_ok()
-        || !host.contains('.')
-    {
-        return false;
-    }
-    host.split('.').all(|label| {
-        !label.is_empty()
-            && label.len() <= MAX_DNS_LABEL_BYTES
-            && label
-                .bytes()
-                .next()
-                .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            && label
-                .bytes()
-                .last()
-                .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    })
-}
-
 pub fn agent_host_set_digest(setup_hosts: &[String], agent_hosts: &[String]) -> Result<String> {
     if setup_hosts.len() > MAX_SETUP_HOSTS || agent_hosts.len() > MAX_AGENT_HOSTS {
         return Err(invalid());
@@ -346,7 +296,7 @@ pub fn agent_host_set_digest(setup_hosts: &[String], agent_hosts: &[String]) -> 
     for hosts in [setup_hosts, agent_hosts] {
         let mut sorted = BTreeSet::new();
         for host in hosts {
-            if !valid_host(host) || !sorted.insert(host.as_str()) {
+            if !valid_egress_host_pattern(host) || !sorted.insert(host.as_str()) {
                 return Err(invalid());
             }
         }

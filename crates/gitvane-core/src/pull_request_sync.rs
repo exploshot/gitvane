@@ -56,6 +56,14 @@ pub fn map_review_decision(decision: ProviderReviewDecision) -> StoreReviewDecis
     }
 }
 
+pub(crate) fn provider_review_decision(decision: StoreReviewDecision) -> ProviderReviewDecision {
+    match decision {
+        StoreReviewDecision::Approved => ProviderReviewDecision::Approved,
+        StoreReviewDecision::ChangesRequested => ProviderReviewDecision::ChangesRequested,
+        StoreReviewDecision::ReviewRequired => ProviderReviewDecision::ReviewRequired,
+    }
+}
+
 pub fn map_reviewer_kind(kind: ProviderReviewerKind) -> StoreReviewerKind {
     match kind {
         ProviderReviewerKind::User => StoreReviewerKind::User,
@@ -161,6 +169,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         Error::Transport { .. } => PullRequestSyncFailure::Offline,
         Error::Validation { .. }
         | Error::ProviderPageRepeated
+        | Error::ProviderResponseOversized { .. }
         | Error::ProviderAccountNotConnected => PullRequestSyncFailure::InvalidPage,
         Error::RateLimited { reset_at, .. } => {
             PullRequestSyncFailure::RateLimited { reset_at: *reset_at }

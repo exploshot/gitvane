@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
@@ -50,10 +51,10 @@ impl RepositoryView {
 
     fn dependency_path_in(&self, slot: DiffSlot) -> Option<&str> {
         match slot {
-            DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
+            DiffSlot::Review => self.review_diff.listed_path(self.local_review.selected_file()?),
             DiffSlot::History if self.comparing() => match self.range_files() {
-                Some(range) => range.path(self.compare_file?),
-                None => self.diff.new_path(self.compare_file?),
+                Some(range) => range.path(self.compared_file()?),
+                None => self.diff.listed_path(self.compared_file()?),
             },
             DiffSlot::History if self.showing_working_diff() => self.shown().selected_path(),
             DiffSlot::History => self.detail.selected_path(),
@@ -96,7 +97,7 @@ impl RepositoryView {
         self.start_dependency_refresh(cx);
         let reading = self.runtime.dependency_summary(self.path.clone(), load.head, load.paths);
         let generation = load.generation;
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCIES,
             reading,
             cx,
@@ -112,7 +113,7 @@ impl RepositoryView {
         };
         self.start_dependency_refresh(cx);
         let reading = self.runtime.working_dependency_summary(self.shown_path(), paths);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_LOADING_DEPENDENCIES,
             reading,
             cx,
@@ -204,13 +205,14 @@ impl RepositoryView {
         dependency_token_hover(
             |view: &mut Self, token| view.dependencies_mut(view.shown_slot()).pointer(token),
             |view: &mut Self| &mut view.dependency_card,
+            Self::redraw_diff,
             cx,
         )
     }
 
     pub(super) fn dismiss_dependency_card(&mut self) {
         self.dependency_card.dismiss();
-        self.dependencies.iter_mut().for_each(DependencyInsightsModel::clear_token_hover);
+        self.dependencies.iter_mut().for_each(|model| model.clear_token_hover());
     }
 
     pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
@@ -227,11 +229,11 @@ impl RepositoryView {
         });
         Some(dependency_card_host(
             &self.dependency_card,
-            key,
-            card,
+            (key, card),
             |view: &mut Self| &mut view.dependency_card,
             Self::dismiss_dependency_card,
             on_details,
+            Self::redraw_diff,
             cx,
         ))
     }
@@ -298,7 +300,10 @@ impl RepositoryView {
             | DependencyAction::ToggleTreeNode(_)
             | DependencyAction::OpenLocation(_)
             | DependencyAction::OpenUsage(_)
+            | DependencyAction::OpenAdvisory(_)
+            | DependencyAction::ShowManifests
             | DependencyAction::PlanBump
+            | DependencyAction::PlanWantedBump
             | DependencyAction::ConfirmBump
             | DependencyAction::DismissBump
             | DependencyAction::OpenOrigin => {}
@@ -480,8 +485,14 @@ impl RepositoryView {
         }
         self.dependency_refresh_subscribed = true;
         let beacon = self.corpus_beacon(cx);
-        cx.subscribe(&beacon, |view, _, _: &CorpusSynced, cx| {
-            view.reload_after_corpus_sync(cx);
+        let syncing = beacon.read(cx).syncing;
+        self.history_deps_mut().set_syncing(syncing);
+        cx.subscribe(&beacon, |view, beacon, event: &CorpusChanged, cx| {
+            let syncing = beacon.read(cx).syncing;
+            view.history_deps_mut().set_syncing(syncing);
+            if event.installed {
+                view.reload_after_corpus_sync(cx);
+            }
             cx.notify();
         })
         .detach();
@@ -491,7 +502,7 @@ impl RepositoryView {
         if cx.has_global::<CorpusScheduler>() {
             return cx.global::<CorpusScheduler>().beacon.clone();
         }
-        let beacon = cx.new(|_| CorpusBeacon);
+        let beacon = cx.new(|_| CorpusBeacon::default());
         let (stop, stopped) = tokio::sync::watch::channel(false);
         let (events, received) = tokio::sync::mpsc::unbounded_channel();
         let running = self.runtime.dependency_corpus_refresh(stopped, events);
@@ -562,11 +573,25 @@ impl RepositoryView {
     }
 }
 
-struct CorpusBeacon;
+#[derive(Default)]
+struct CorpusBeacon {
+    syncing: bool,
+}
 
-struct CorpusSynced;
+struct CorpusChanged {
+    installed: bool,
+}
 
-impl EventEmitter<CorpusSynced> for CorpusBeacon {}
+impl EventEmitter<CorpusChanged> for CorpusBeacon {}
+
+impl CorpusBeacon {
+    fn change(&mut self, syncing: bool, installed: bool, cx: &mut Context<Self>) {
+        if installed || self.syncing != syncing {
+            self.syncing = syncing;
+            cx.emit(CorpusChanged { installed });
+        }
+    }
+}
 
 struct CorpusScheduler {
     _stop: tokio::sync::watch::Sender<bool>,
@@ -584,7 +609,7 @@ async fn relay_corpus_events(
     cx: &mut AsyncApp,
 ) {
     let mut job = None;
-    let mut failing = false;
+    let mut failing = BTreeSet::new();
     while let Some(event) = received.recv().await {
         match event {
             CorpusRefreshEvent::Syncing => {
@@ -592,15 +617,18 @@ async fn relay_corpus_events(
                     Some(jobs.update(cx, |jobs, cx| {
                         jobs.start(copy::JOB_REFRESHING_ADVISORY_CORPUS, cx)
                     }));
+                beacon.update(cx, |beacon, cx| beacon.change(true, false, cx));
             }
-            CorpusRefreshEvent::Settled(result) => {
+            CorpusRefreshEvent::Settled { ecosystem, result } => {
                 let errors = corpus_errors(&result);
                 if let Some(id) = job.take() {
                     let outcome =
                         if errors.is_empty() { JobOutcome::Finished } else { JobOutcome::Failed };
                     settle(&jobs, &messages, id, outcome, cx);
                 }
-                if !errors.is_empty() && !failing {
+                if errors.is_empty() {
+                    failing.retain(|failed: &Option<_>| failed.is_some() && *failed != ecosystem);
+                } else if failing.insert(ecosystem) {
                     for error in &errors {
                         messages.update(cx, |messages, cx| {
                             messages.push_error_with_action(
@@ -612,10 +640,8 @@ async fn relay_corpus_events(
                         });
                     }
                 }
-                failing = !errors.is_empty();
-                if matches!(result, Ok(Some(_))) {
-                    beacon.update(cx, |_, cx| cx.emit(CorpusSynced));
-                }
+                let installed = matches!(result, Ok(Some(_)));
+                beacon.update(cx, |beacon, cx| beacon.change(false, installed, cx));
             }
         }
     }

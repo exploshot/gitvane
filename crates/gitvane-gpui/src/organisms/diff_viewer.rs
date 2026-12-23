@@ -22,20 +22,22 @@ use crate::element_ids::{
     DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR,
     DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID,
     DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR,
-    DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID,
-    INSPECTION_LIST_SELECTOR, KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id,
-    diff_context_id, diff_line_id, diff_line_selector, diff_ticket_id, hunk_revert_id,
+    DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
+    FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
+    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
+    diff_ticket_id, hunk_revert_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, ContextIntent, DependencyInsightsModel, DiffLayout,
     DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths,
-    FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
-    RangeGesture, RowHeights, ThreadColumn,
+    FileState, FileStats, ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken,
+    RangeGesture, RowHeights, ThreadColumn, UassetPreview, syntax_language,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, TicketLinks,
     blame_cell, context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
-    image_compare, inline_thread, inspection_row, review_mark_toggle, segmented_control,
+    image_compare, image_sheet, inline_thread, inspection_row, review_mark_toggle,
+    segmented_control, uasset_compare,
 };
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
@@ -90,21 +92,10 @@ pub struct DependencyLens<'a> {
     pub on_token: &'a TokenHover,
 }
 
-pub enum FileContent {
-    Text(String),
-    Unavailable,
-}
-
-impl Default for FileContent {
-    fn default() -> Self {
-        Self::Text(String::new())
-    }
-}
-
 #[derive(Clone, Copy)]
 pub struct FileText<'a> {
     pub path: &'a str,
-    pub content: &'a FileContent,
+    pub content: &'a FileState,
 }
 
 #[derive(Clone, Copy)]
@@ -226,7 +217,17 @@ fn image_slice(
     before: Option<&ImagePreview>,
     after: Option<&ImagePreview>,
 ) -> Div {
-    row_slice(slice, image_compare(before, after, layout, key))
+    row_slice(slice, image_compare(before, after, layout, key, slice))
+}
+
+fn uasset_slice(
+    slice: usize,
+    layout: DiffLayout,
+    key: String,
+    before: Option<&UassetPreview>,
+    after: Option<&UassetPreview>,
+) -> Div {
+    row_slice(slice, uasset_compare(before, after, layout, key, slice))
 }
 
 fn row_slice(slice: usize, content: impl IntoElement) -> Div {
@@ -484,15 +485,31 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             let key = [before, after]
                 .into_iter()
                 .flatten()
-                .map(String::as_str)
+                .map(|picture| picture.oid.as_str())
                 .collect::<Vec<_>>()
                 .join(copy::IMAGE_KEY_SEPARATOR);
             image_slice(
                 *slice,
                 model.layout(),
                 key,
-                model.preview(before.as_deref()),
-                model.preview(after.as_deref()),
+                model.preview(before.as_ref()),
+                model.preview(after.as_ref()),
+            )
+            .into_any_element()
+        }
+        DiffRow::UassetSlice { slice, before, after } => {
+            let key = [before, after]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(copy::IMAGE_KEY_SEPARATOR);
+            uasset_slice(
+                *slice,
+                model.layout(),
+                key,
+                model.uasset_preview(before.as_deref()),
+                model.uasset_preview(after.as_deref()),
             )
             .into_any_element()
         }
@@ -782,14 +799,24 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
 }
 
 fn file_body(file: FileText<'_>) -> AnyElement {
-    let FileContent::Text(content) = file.content else {
-        return notice_body(copy::FILE_VIEW_UNAVAILABLE, None);
+    let content = match file.content {
+        FileState::Ready(content) => content,
+        FileState::Drawing(preview) => return image_sheet(preview).into_any_element(),
+        FileState::Loading => return pending_body(),
+        FileState::Unavailable(reason) => {
+            return empty_state(copy::FILE_VIEW_UNAVAILABLE, None, DIFF_EMPTY_SELECTOR)
+                .children(reason.clone().map(muted_text))
+                .p_3()
+                .into_any_element();
+        }
     };
     source_editor(SourceEditor {
         path: file.path,
         input: text_input(FILE_VIEW_ID, content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
-            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .language(syntax_language(file.path))
+            .fill_height()
             .readonly(true)
+            .selector(FILE_VIEW_INPUT_SELECTOR)
             .into_any_element(),
         dirty: false,
         saving: false,

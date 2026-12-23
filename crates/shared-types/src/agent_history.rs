@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent_run_metrics::AgentRunMetrics;
-use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep};
+use crate::agent_runtime::{AgentRun, AgentRunId, AgentRunStep, RunAttempt};
 use crate::microvm::EgressDenyReason;
 use crate::user_guest_layer::UserLayerAttachment;
 
@@ -25,6 +25,21 @@ pub struct AgentArtifactChunk {
     pub offset: u64,
     pub bytes: Vec<u8>,
     pub eof: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunLogCursor {
+    pub attempt: RunAttempt,
+    pub offset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunLog {
+    pub text: String,
+    pub next: AgentRunLogCursor,
+    pub skipped_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

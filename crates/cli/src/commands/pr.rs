@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
@@ -45,8 +45,9 @@ use crate::GlobalArgs;
 use crate::commands::pr_action::{
     self, CLOSE_NAMES, DEQUEUE_NAMES, DISABLE_AUTO_MERGE_NAMES, DRAFT_NAMES,
     ENABLE_AUTO_MERGE_NAMES, ENQUEUE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs,
-    PullRequestMergeOptionsArgs, PullRequestWriteArgs, READY_NAMES, REMOVE_REVIEWERS_NAMES,
-    REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
+    PullRequestMergeOptionsArgs, PullRequestReviewersArgs, PullRequestWriteArgs, READY_NAMES,
+    REMOVE_REVIEWERS_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
+    RERUN_JOB_NAMES,
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
@@ -65,7 +66,6 @@ const SYNC_COMPLETE: &str = "pull request sync completed";
 const INVALID_PAYLOAD: &str = "pull request payload is invalid";
 const ACCOUNT_REQUIRED: &str = "provider account id is required";
 const LINK_LOCAL_INPUT_REQUIRED: &str = "remote URL or local repository ID is required";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
 const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
 const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";
@@ -218,6 +218,11 @@ pub enum PrCommand {
     MergeOptions {
         #[command(flatten)]
         read: PullRequestMergeOptionsArgs,
+    },
+    #[command(about = "List the people who can review in the linked repository")]
+    Reviewers {
+        #[command(flatten)]
+        read: PullRequestReviewersArgs,
     },
     #[command(about = "Enable auto-merge after a preview and confirmation")]
     EnableAutoMerge {
@@ -372,39 +377,9 @@ pub enum PrCacheCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum OutboxResolutionArg {
-    ReAnchor,
-    SendAsGeneral,
-}
+crate::value_enum! { pub enum OutboxResolutionArg => OutboxAnchorResolution { ReAnchor, SendAsGeneral, } }
 
-impl From<OutboxResolutionArg> for OutboxAnchorResolution {
-    fn from(value: OutboxResolutionArg) -> Self {
-        match value {
-            OutboxResolutionArg::ReAnchor => Self::ReAnchor,
-            OutboxResolutionArg::SendAsGeneral => Self::SendAsGeneral,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum PrStateArg {
-    Open,
-    Merged,
-    Closed,
-    Locked,
-}
-
-impl From<PrStateArg> for PrQueryState {
-    fn from(value: PrStateArg) -> Self {
-        match value {
-            PrStateArg::Open => Self::Open,
-            PrStateArg::Merged => Self::Merged,
-            PrStateArg::Closed => Self::Closed,
-            PrStateArg::Locked => Self::Locked,
-        }
-    }
-}
+crate::value_enum! { pub enum PrStateArg => PrQueryState { Open, Merged, Closed, Locked, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InboxCommand {
@@ -440,20 +415,7 @@ pub enum InboxCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
-pub enum InboxBucketArg {
-    Authored,
-    ReviewRequested,
-}
-
-impl From<InboxBucketArg> for PrInboxBucket {
-    fn from(value: InboxBucketArg) -> Self {
-        match value {
-            InboxBucketArg::Authored => Self::Authored,
-            InboxBucketArg::ReviewRequested => Self::ReviewRequested,
-        }
-    }
-}
+crate::value_enum! { pub enum InboxBucketArg => PrInboxBucket { Authored, ReviewRequested, } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum InboxFilterCommand {
@@ -551,22 +513,7 @@ pub enum LinkCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum MergeMethodArg {
-    Merge,
-    Squash,
-    Rebase,
-}
-
-impl From<MergeMethodArg> for ProviderMergeMethod {
-    fn from(method: MergeMethodArg) -> Self {
-        match method {
-            MergeMethodArg::Merge => Self::Merge,
-            MergeMethodArg::Squash => Self::Squash,
-            MergeMethodArg::Rebase => Self::Rebase,
-        }
-    }
-}
+crate::value_enum! { pub enum MergeMethodArg => ProviderMergeMethod { Merge, Squash, Rebase, } }
 
 impl PrCommand {
     pub fn detached(&self) -> bool {
@@ -764,7 +711,7 @@ pub async fn run_global(
         if let Some(selected) = &selected {
             let requested =
                 git_engine::repository_identity(repo_path.to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                    Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() }
                 })?)?;
             if requested != selected.common {
                 return Err(Error::RepositoryNotInSession { path: Some(repo_path.clone()) }.into());
@@ -1153,6 +1100,8 @@ pub async fn run(
     }
     let local = target.local()?;
     let sql = sql_store()?;
+    let run_action =
+        |write, action, names| pr_action::run_action(local, &sql, write, action, names);
     match command {
         PrCommand::List { state, page, limit } => {
             let linked = linked_account(&sql, local).await?;
@@ -1184,7 +1133,7 @@ pub async fn run(
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;
             let connection =
-                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+                linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let sql = Arc::clone(&sql);
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
@@ -1208,104 +1157,57 @@ pub async fn run(
         PrCommand::Link { command } => run_link(command, local, &sql).await,
         PrCommand::Merge { method, write } => {
             let action = ProviderPullRequestAction::Merge { method: method.into() };
-            pr_action::run_action(local, &sql, write, action, MERGE_NAMES).await
+            run_action(write, action, MERGE_NAMES).await
         }
         PrCommand::MergeOptions { read } => pr_action::run_merge_options(local, &sql, read).await,
+        PrCommand::Reviewers { read } => pr_action::run_reviewers(local, &sql, read).await,
         PrCommand::EnableAutoMerge { method, write } => {
             let action = ProviderPullRequestAction::EnableAutoMerge {
                 method: method.map(ProviderMergeMethod::from),
             };
-            pr_action::run_action(local, &sql, write, action, ENABLE_AUTO_MERGE_NAMES).await
+            run_action(write, action, ENABLE_AUTO_MERGE_NAMES).await
         }
         PrCommand::DisableAutoMerge { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::DisableAutoMerge,
-                DISABLE_AUTO_MERGE_NAMES,
-            )
-            .await
-        }
-        PrCommand::Enqueue { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::Enqueue,
-                ENQUEUE_NAMES,
-            )
-            .await
-        }
-        PrCommand::Dequeue { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::Dequeue,
-                DEQUEUE_NAMES,
-            )
-            .await
-        }
-        PrCommand::Close { write } => {
-            pr_action::run_action(local, &sql, write, ProviderPullRequestAction::Close, CLOSE_NAMES)
+            run_action(write, ProviderPullRequestAction::DisableAutoMerge, DISABLE_AUTO_MERGE_NAMES)
                 .await
         }
+        PrCommand::Enqueue { write } => {
+            run_action(write, ProviderPullRequestAction::Enqueue, ENQUEUE_NAMES).await
+        }
+        PrCommand::Dequeue { write } => {
+            run_action(write, ProviderPullRequestAction::Dequeue, DEQUEUE_NAMES).await
+        }
+        PrCommand::Close { write } => {
+            run_action(write, ProviderPullRequestAction::Close, CLOSE_NAMES).await
+        }
         PrCommand::Reopen { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::Reopen,
-                REOPEN_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::Reopen, REOPEN_NAMES).await
         }
         PrCommand::Ready { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::MarkReady,
-                READY_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::MarkReady, READY_NAMES).await
         }
         PrCommand::Draft { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::ConvertToDraft,
-                DRAFT_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::ConvertToDraft, DRAFT_NAMES).await
         }
         PrCommand::RerunChecks { write } => {
-            pr_action::run_action(
-                local,
-                &sql,
-                write,
-                ProviderPullRequestAction::RerunFailedChecks,
-                RERUN_CHECKS_NAMES,
-            )
-            .await
+            run_action(write, ProviderPullRequestAction::RerunFailedChecks, RERUN_CHECKS_NAMES)
+                .await
         }
         PrCommand::RerunJob { job_id, write } => {
             let action = ProviderPullRequestAction::RerunJob { job_id };
-            pr_action::run_action(local, &sql, write, action, RERUN_JOB_NAMES).await
+            run_action(write, action, RERUN_JOB_NAMES).await
         }
         PrCommand::RequestReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RequestReviewers { reviewers };
-            pr_action::run_action(local, &sql, write, action, REQUEST_REVIEWERS_NAMES).await
+            run_action(write, action, REQUEST_REVIEWERS_NAMES).await
         }
         PrCommand::RemoveReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RemoveReviewers { reviewers };
-            pr_action::run_action(local, &sql, write, action, REMOVE_REVIEWERS_NAMES).await
+            run_action(write, action, REMOVE_REVIEWERS_NAMES).await
         }
         PrCommand::Labels { labels, write } => {
             let action = ProviderPullRequestAction::SetLabels { labels };
-            pr_action::run_action(local, &sql, write, action, LABELS_NAMES).await
+            run_action(write, action, LABELS_NAMES).await
         }
         PrCommand::Checkout { args } => pr_action::run_checkout(target, local, &sql, args).await,
         PrCommand::Create { args } => pr_create::run(target, local, &sql, args).await,
@@ -1459,7 +1361,7 @@ fn branch_request_path(
 ) -> Result<shared_types::ResolveRemoteBranchReviewRequest, Failure> {
     let repo_path = repo_path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
     Ok(shared_types::ResolveRemoteBranchReviewRequest {
         repo_path: repo_path.to_owned(),
         remote_ref_name,
@@ -1531,7 +1433,7 @@ pub async fn bind_review_tab_repository(
             context.checkpoint()?;
             let repository_identity =
                 git_engine::repository_identity(canonical.to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                    Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
                 })?)?;
             if repository_identity != common {
                 return Err(Error::Validation {
@@ -1580,9 +1482,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         match self.selected_common.as_deref() {
             Some(path) => Ok(Some(vec![
                 path.to_str()
-                    .ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_INVALID.to_owned(),
-                    })?
+                    .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
                     .to_owned(),
             ])),
             None => Ok(None),
@@ -1593,9 +1493,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
         match self.scope.admitted_worktree_for_common_directory(git_dir) {
             Ok(path) => Ok(Some(
                 path.to_str()
-                    .ok_or_else(|| Error::Validation {
-                        reason: REPOSITORY_PATH_INVALID.to_owned(),
-                    })?
+                    .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?
                     .to_owned(),
             )),
             Err(error) => Err(error),
@@ -1673,7 +1571,7 @@ impl gitvane_core::repository_provider_links::ReviewTabRepositoryAdmission for R
                     context.checkpoint()?;
                     let identity =
                         git_engine::repository_identity(canonical.to_str().ok_or_else(|| {
-                            Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
+                            Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
                         })?)?;
                     if identity.to_str() != Some(repository.canonical_git_dir.as_str()) {
                         return Err(Error::Validation {
@@ -1710,27 +1608,6 @@ fn failure_to_error(failure: Failure) -> Error {
         Failure::Local(error) => error,
         other => Error::Ipc { detail: other.message() },
     }
-}
-
-pub async fn resolve_review_tab_repository(
-    sql: &Arc<store::SqlStore>,
-    identity: &gitvane_core::review_drafts::ConnectedAccountIdentity,
-    connection_id: &str,
-    remote_id: &str,
-    selected: Option<&Path>,
-) -> Result<Output, Failure> {
-    let selected = selected
-        .map(|path| -> Result<SelectedRepository, Failure> {
-            Ok(SelectedRepository {
-                path: path.to_path_buf(),
-                common: git_engine::repository_identity(path.to_str().ok_or_else(|| {
-                    Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() }
-                })?)?,
-            })
-        })
-        .transpose()?;
-    resolve_review_tab_repository_scoped(sql, identity, connection_id, remote_id, selected.as_ref())
-        .await
 }
 
 async fn resolve_review_tab_repository_scoped(
@@ -1819,7 +1696,7 @@ async fn resolve_review_tab_repository_scoped(
     let path = scope.admitted_worktree_for_common_directory(Path::new(&canonical_git_dir))?;
     let repo_path = path
         .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })?;
     let result = shared_types::ReviewTabRepositoryResolution {
         local_repository_id: local_repository_id.as_str().to_owned(),
         repo_path: repo_path.to_owned(),

@@ -2,11 +2,12 @@ use crate::common;
 
 use std::path::Path;
 
-use common::{ScratchRepo, commit_with_files, enum_variant_count, init_repo, test_signature};
+use common::{
+    ScratchRepo, commit_with_files, enum_variant_count, init_repo, set_branch, test_signature,
+};
 use git_engine::{
     BRANCH_REMOVAL_BACKUP_REF_PREFIX, BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
-    delete_branch_if_tip, remove_branch_and_worktree, remove_branch_and_worktree_with,
-    undo_branch_removal,
+    delete_branch_if_tip, remove_branch_and_worktree, undo_branch_removal,
 };
 use git2::{Oid, Repository};
 use shared_errors::{BranchRemovalRejection, Error};
@@ -15,8 +16,8 @@ use shared_types::{
     BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchLandedEvidence,
     BranchRemovalRequest, BranchUnclassifiedReason, WorktreeLockRequest,
 };
+use test_support::commit_blob_tree;
 
-const FILE_MODE: i32 = 0o100_644;
 const BASE_BRANCH: &str = "main";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
 const BASE_FILE: &str = "base.txt";
@@ -36,7 +37,6 @@ const MISSING_BASE_REF: &str = "no-such-base";
 const EMPTY_BASE_REF: &str = "";
 const STALE_TIP_OID: &str = "0000000000000000000000000000000000000000";
 const WORKTREE_NAME: &str = "removal-worktree";
-const WORKTREE_PATH: &str = "removal-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
 const DIRTY_CONTENT: &str = "uncommitted\n";
 const LOCK_REASON: &str = "held for a branch removal fixture";
@@ -65,13 +65,12 @@ const GONE_REACHABLE_BRANCH: &str = "wip/gone-reachable";
 const GONE_REACHABLE_MIRROR_BRANCH: &str = "wip/gone-reachable-mirror";
 const ADVANCED_BRANCH: &str = "wip/advanced-after-backup";
 
+fn root_repo(name: &str) -> (ScratchRepo, Oid) {
+    common::init_checked_out_repo(name, BASE_BRANCH, &[(BASE_FILE, BASE_CONTENT)])
+}
+
 fn root_commit(repo: &Repository) -> Oid {
-    let blob = repo.blob(BASE_CONTENT.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert(BASE_FILE, blob, FILE_MODE).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
+    commit_blob_tree(repo, None, &[], &[(BASE_FILE, BASE_CONTENT)], "root", &test_signature())
 }
 
 struct History {
@@ -88,11 +87,6 @@ fn diverged_history(scratch: &ScratchRepo, branch_name: &str) -> History {
     checkout_main(scratch, base_tip);
     set_branch(repo, branch_name, branch_tip);
     History { base_tip, branch_tip }
-}
-
-fn set_branch(repo: &Repository, name: &str, tip: Oid) {
-    let commit = repo.find_commit(tip).unwrap();
-    repo.branch(name, &commit, true).unwrap();
 }
 
 fn checkout_main(scratch: &ScratchRepo, tip: Oid) {
@@ -171,6 +165,20 @@ fn removal_request(
         observed_tip_oid: tip.to_string(),
         observed_verdict: verdict,
     }
+}
+
+fn remove(
+    scratch: &ScratchRepo,
+    branch: &str,
+    tip: Oid,
+    verdict: BranchHygieneVerdict,
+) -> Result<shared_types::BranchRemovalOutcome, Error> {
+    remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(branch, tip, verdict),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
 }
 
 fn lock_request(worktree_path: &str) -> WorktreeLockRequest {
@@ -255,19 +263,11 @@ fn seed_malformed_backup_ref(repo: &Repository, branch_name: &str, tip: Oid) -> 
 
 #[test]
 fn removal_refuses_a_malformed_backup_ref_before_deleting_the_branch() {
-    let scratch = init_repo("removal-malformed-backup-removal");
-    let tip = root_commit(&scratch.repo);
-    checkout_main(&scratch, tip);
+    let (scratch, tip) = root_repo("removal-malformed-backup-removal");
     set_branch(&scratch.repo, MALFORMED_BACKUP_BRANCH, tip);
     let ref_name = seed_malformed_backup_ref(&scratch.repo, MALFORMED_BACKUP_BRANCH, tip);
 
-    let error = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(MALFORMED_BACKUP_BRANCH, tip, landed_verdict(tip)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
+    let error = remove(&scratch, MALFORMED_BACKUP_BRANCH, tip, landed_verdict(tip)).unwrap_err();
     assert_eq!(error.code(), "branch_removal_backup_ref_malformed");
     assert!(error.to_string().contains(&ref_name));
     assert!(scratch.repo.find_branch(MALFORMED_BACKUP_BRANCH, git2::BranchType::Local).is_ok());
@@ -283,15 +283,8 @@ fn exhausted_sequence_backup_collision() -> (BranchRemovalRejection, String) {
     let seeded = seed_backup_ref(&scratch.repo, BACKUP_COLLISION_BRANCH, MAX_BACKUP_SEQUENCE, root);
     assert_eq!(backup_ref_count(&scratch.repo, BACKUP_COLLISION_BRANCH), SEEDED_BACKUP_REFS);
 
-    let reason = rejection(
-        remove_branch_and_worktree(
-            scratch.path(),
-            BASE_BRANCH,
-            &removal_request(BACKUP_COLLISION_BRANCH, tip, landed_verdict(tip)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
-    );
+    let reason =
+        rejection(remove(&scratch, BACKUP_COLLISION_BRANCH, tip, landed_verdict(tip)).unwrap_err());
 
     let survivor =
         scratch.repo.find_branch(BACKUP_COLLISION_BRANCH, git2::BranchType::Local).unwrap();
@@ -306,45 +299,20 @@ fn exhausted_sequence_backup_collision() -> (BranchRemovalRejection, String) {
 fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     let mut reasons = Vec::new();
 
-    let malformed = init_repo("removal-malformed-base");
-    let malformed_root = root_commit(&malformed.repo);
-    checkout_main(&malformed, malformed_root);
-    reasons.push(refusal(
-        malformed.path(),
-        EMPTY_BASE_REF,
-        &removal_request(LANDED_BRANCH, malformed_root, landed_verdict(malformed_root)),
-    ));
+    for (name, base, branch, expected) in [
+        ("removal-malformed-base", EMPTY_BASE_REF, LANDED_BRANCH, 0),
+        ("removal-unresolved-base", MISSING_BASE_REF, LANDED_BRANCH, 1),
+        ("removal-branch-not-found", BASE_BRANCH, MISSING_BRANCH, 2),
+        ("removal-branch-is-base", BASE_BRANCH, BASE_BRANCH, 3),
+    ] {
+        let (scratch, root) = root_repo(name);
+        let reason =
+            refusal(scratch.path(), base, &removal_request(branch, root, landed_verdict(root)));
+        assert_eq!(rejection_ordinal(&reason), expected, "{name}");
+        reasons.push(reason);
+    }
 
-    let unresolved = init_repo("removal-unresolved-base");
-    let unresolved_root = root_commit(&unresolved.repo);
-    checkout_main(&unresolved, unresolved_root);
-    reasons.push(refusal(
-        unresolved.path(),
-        MISSING_BASE_REF,
-        &removal_request(LANDED_BRANCH, unresolved_root, landed_verdict(unresolved_root)),
-    ));
-
-    let not_found = init_repo("removal-branch-not-found");
-    let not_found_root = root_commit(&not_found.repo);
-    checkout_main(&not_found, not_found_root);
-    reasons.push(refusal(
-        not_found.path(),
-        BASE_BRANCH,
-        &removal_request(MISSING_BRANCH, not_found_root, landed_verdict(not_found_root)),
-    ));
-
-    let is_base = init_repo("removal-branch-is-base");
-    let is_base_root = root_commit(&is_base.repo);
-    checkout_main(&is_base, is_base_root);
-    reasons.push(refusal(
-        is_base.path(),
-        BASE_BRANCH,
-        &removal_request(BASE_BRANCH, is_base_root, landed_verdict(is_base_root)),
-    ));
-
-    let stale = init_repo("removal-stale-classification");
-    let stale_root = root_commit(&stale.repo);
-    checkout_main(&stale, stale_root);
+    let (stale, stale_root) = root_repo("removal-stale-classification");
     set_branch(&stale.repo, LANDED_BRANCH, stale_root);
     reasons.push(refusal(
         stale.path(),
@@ -356,17 +324,8 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         },
     ));
 
-    let checked_out = init_repo("removal-branch-checked-out");
-    let checked_out_root = root_commit(&checked_out.repo);
-    checkout_main(&checked_out, checked_out_root);
-    let checked_out_state = git_engine::add_worktree(
-        checked_out.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        CURRENT_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let (checked_out, checked_out_root) = root_repo("removal-branch-checked-out");
+    let checked_out_state = common::add_worktree(checked_out.path(), WORKTREE_NAME, CURRENT_BRANCH);
     let checked_out_worktree_path = checked_out_state.worktree.path;
     let checked_out_tip = checked_out_root;
     reasons.push(refusal(
@@ -375,17 +334,8 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         &removal_request(CURRENT_BRANCH, checked_out_tip, landed_verdict(checked_out_tip)),
     ));
 
-    let dirty = init_repo("removal-worktree-dirty");
-    let dirty_root = root_commit(&dirty.repo);
-    checkout_main(&dirty, dirty_root);
-    let dirty_state = git_engine::add_worktree(
-        dirty.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        DIRTY_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let (dirty, dirty_root) = root_repo("removal-worktree-dirty");
+    let dirty_state = common::add_worktree(dirty.path(), WORKTREE_NAME, DIRTY_BRANCH);
     std::fs::write(Path::new(&dirty_state.worktree.path).join(DIRTY_FILE), DIRTY_CONTENT).unwrap();
     reasons.push(refusal(
         dirty.path(),
@@ -393,17 +343,8 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         &removal_request(DIRTY_BRANCH, dirty_root, landed_verdict(dirty_root)),
     ));
 
-    let locked = init_repo("removal-worktree-locked");
-    let locked_root = root_commit(&locked.repo);
-    checkout_main(&locked, locked_root);
-    let locked_state = git_engine::add_worktree(
-        locked.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        LOCKED_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let (locked, locked_root) = root_repo("removal-worktree-locked");
+    let locked_state = common::add_worktree(locked.path(), WORKTREE_NAME, LOCKED_BRANCH);
     git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
         .unwrap();
     reasons.push(refusal(
@@ -412,9 +353,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
     ));
 
-    let diverged = init_repo("removal-verdict-diverged");
-    let diverged_root = root_commit(&diverged.repo);
-    checkout_main(&diverged, diverged_root);
+    let (diverged, diverged_root) = root_repo("removal-verdict-diverged");
     set_branch(&diverged.repo, DIVERGED_BRANCH, diverged_root);
     reasons.push(refusal(
         diverged.path(),
@@ -422,9 +361,7 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         &removal_request(DIVERGED_BRANCH, diverged_root, diverged_verdict()),
     ));
 
-    let unclassified = init_repo("removal-verdict-unclassified");
-    let unclassified_root = root_commit(&unclassified.repo);
-    checkout_main(&unclassified, unclassified_root);
+    let (unclassified, unclassified_root) = root_repo("removal-verdict-unclassified");
     set_branch(&unclassified.repo, UNCLASSIFIED_BRANCH, unclassified_root);
     reasons.push(refusal(
         unclassified.path(),
@@ -457,20 +394,16 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         ),
     ));
 
-    let no_backup = init_repo("removal-undo-no-backup");
-    let no_backup_root = root_commit(&no_backup.repo);
-    checkout_main(&no_backup, no_backup_root);
+    let (no_backup, _) = root_repo("removal-undo-no-backup");
     reasons.push(rejection(undo_branch_removal(no_backup.path(), MISSING_BRANCH).unwrap_err()));
 
-    let already_exists = init_repo("removal-undo-already-exists");
-    let already_exists_root = root_commit(&already_exists.repo);
-    checkout_main(&already_exists, already_exists_root);
+    let (already_exists, already_exists_root) = root_repo("removal-undo-already-exists");
     set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
-    remove_branch_and_worktree(
-        already_exists.path(),
-        BASE_BRANCH,
-        &removal_request(LANDED_BRANCH, already_exists_root, landed_verdict(already_exists_root)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    remove(
+        &already_exists,
+        LANDED_BRANCH,
+        already_exists_root,
+        landed_verdict(already_exists_root),
     )
     .unwrap();
     set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
@@ -495,18 +428,10 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
 
 #[test]
 fn a_landed_branch_with_no_worktree_is_removed_and_can_be_undone() {
-    let scratch = init_repo("removal-landed-no-worktree");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
+    let (scratch, root) = root_repo("removal-landed-no-worktree");
     set_branch(&scratch.repo, LANDED_BRANCH, root);
 
-    let outcome = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(LANDED_BRANCH, root, landed_verdict(root)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let outcome = remove(&scratch, LANDED_BRANCH, root, landed_verdict(root)).unwrap();
     assert_eq!(outcome.branch_name, LANDED_BRANCH);
     assert_eq!(outcome.removed_worktree_path, None);
     assert!(scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).is_err());
@@ -521,9 +446,7 @@ fn a_landed_branch_with_no_worktree_is_removed_and_can_be_undone() {
 
 #[test]
 fn branch_advanced_after_backup_survives_conditional_delete() {
-    let scratch = init_repo("removal-advanced-after-backup");
-    let backed_up_tip = root_commit(&scratch.repo);
-    checkout_main(&scratch, backed_up_tip);
+    let (scratch, backed_up_tip) = root_repo("removal-advanced-after-backup");
     set_branch(&scratch.repo, ADVANCED_BRANCH, backed_up_tip);
     let backup_ref =
         seed_backup_ref(&scratch.repo, ADVANCED_BRANCH, FIRST_BACKUP_SEQUENCE, backed_up_tip);
@@ -561,98 +484,26 @@ fn branch_advanced_after_backup_survives_conditional_delete() {
 
 #[test]
 fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
-    let scratch = init_repo("removal-landed-with-worktree");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        CLEAN_WORKTREE_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let (scratch, root) = root_repo("removal-landed-with-worktree");
+    let state = common::add_worktree(scratch.path(), WORKTREE_NAME, CLEAN_WORKTREE_BRANCH);
     let base_tip =
         commit_with_files(&scratch.repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
     checkout_main(&scratch, base_tip);
 
-    let outcome = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let outcome = remove(&scratch, CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)).unwrap();
     assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
     assert!(!Path::new(&state.worktree.path).exists());
     assert!(scratch.repo.find_branch(CLEAN_WORKTREE_BRANCH, git2::BranchType::Local).is_err());
 }
 
 #[test]
-fn a_fresh_branch_cannot_advance_during_its_worktree_removal() {
-    let scratch = init_repo("removal-fresh-concurrent-tip");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        FRESH_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-    let advanced_tip =
-        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
-    let branch_ref = format!("refs/heads/{FRESH_BRANCH}");
-    let mut advance_result = None;
-
-    let outcome = remove_branch_and_worktree_with(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
-        || {
-            let mut reference = scratch.repo.find_reference(&branch_ref).unwrap();
-            advance_result = Some(
-                reference
-                    .set_target(advanced_tip, BASE_BRANCH_MESSAGE)
-                    .map(|_| ())
-                    .map_err(|error| error.code()),
-            );
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
-
-    assert_eq!(advance_result, Some(Err(git2::ErrorCode::Locked)));
-    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
-    assert!(!Path::new(&state.worktree.path).exists());
-    assert!(scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).is_err());
-    assert_eq!(scratch.repo.find_reference(&outcome.backup_ref).unwrap().target(), Some(root));
-}
-
-#[test]
 fn a_repository_operation_refuses_fresh_removal_before_worktree_or_backup_changes() {
-    let scratch = init_repo("removal-fresh-repository-operation");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
-    let state = git_engine::add_worktree(
-        scratch.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        FRESH_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let (scratch, root) = root_repo("removal-fresh-repository-operation");
+    let state = common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
     std::fs::write(scratch.repo.path().join(MERGE_HEAD_FILE), root.to_string()).unwrap();
     assert_eq!(scratch.repo.state(), git2::RepositoryState::Merge);
 
-    let error = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
+    let error = remove(&scratch, FRESH_BRANCH, root, BranchHygieneVerdict::Fresh).unwrap_err();
 
     assert!(matches!(error, Error::Validation { .. }));
     assert!(Path::new(&state.worktree.path).exists());
@@ -691,19 +542,11 @@ fn a_gone_branch_whose_commit_is_reachable_from_another_ref_is_removed() {
 
 #[test]
 fn backup_retention_prunes_to_the_configured_count_per_branch() {
-    let scratch = init_repo("removal-backup-retention");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
+    let (scratch, root) = root_repo("removal-backup-retention");
 
     for _ in 0..RETENTION_ROUNDS {
         set_branch(&scratch.repo, RETENTION_BRANCH, root);
-        remove_branch_and_worktree(
-            scratch.path(),
-            BASE_BRANCH,
-            &removal_request(RETENTION_BRANCH, root, landed_verdict(root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap();
+        remove(&scratch, RETENTION_BRANCH, root, landed_verdict(root)).unwrap();
     }
 
     assert_eq!(
@@ -714,33 +557,21 @@ fn backup_retention_prunes_to_the_configured_count_per_branch() {
 
 #[test]
 fn two_removals_of_the_same_branch_with_no_delay_produce_distinct_restorable_backups() {
-    let scratch = init_repo("removal-no-delay-distinct-backups");
-    let root = root_commit(&scratch.repo);
-    checkout_main(&scratch, root);
+    let (scratch, root) = root_repo("removal-no-delay-distinct-backups");
 
     let first_tip =
         commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
     checkout_main(&scratch, first_tip);
     set_branch(&scratch.repo, NO_DELAY_BRANCH, first_tip);
-    let first_outcome = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(NO_DELAY_BRANCH, first_tip, landed_verdict(first_tip)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let first_outcome =
+        remove(&scratch, NO_DELAY_BRANCH, first_tip, landed_verdict(first_tip)).unwrap();
 
     let second_tip =
         commit_with_files(&scratch.repo, first_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
     checkout_main(&scratch, second_tip);
     set_branch(&scratch.repo, NO_DELAY_BRANCH, second_tip);
-    let second_outcome = remove_branch_and_worktree(
-        scratch.path(),
-        BASE_BRANCH,
-        &removal_request(NO_DELAY_BRANCH, second_tip, landed_verdict(second_tip)),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let second_outcome =
+        remove(&scratch, NO_DELAY_BRANCH, second_tip, landed_verdict(second_tip)).unwrap();
 
     assert_ne!(first_outcome.backup_ref, second_outcome.backup_ref);
     assert_eq!(backup_ref_count(&scratch.repo, NO_DELAY_BRANCH), 2);
@@ -765,29 +596,14 @@ fn two_removals_of_the_same_branch_with_no_delay_produce_distinct_restorable_bac
 
 #[test]
 fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
-    let locked = init_repo("removal-worktree-locked-missing");
-    let locked_root = root_commit(&locked.repo);
-    checkout_main(&locked, locked_root);
-    let locked_state = git_engine::add_worktree(
-        locked.path(),
-        WORKTREE_NAME,
-        WORKTREE_PATH,
-        LOCKED_BRANCH,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap();
+    let (locked, locked_root) = root_repo("removal-worktree-locked-missing");
+    let locked_state = common::add_worktree(locked.path(), WORKTREE_NAME, LOCKED_BRANCH);
     git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
         .unwrap();
     std::fs::remove_dir_all(&locked_state.worktree.path).unwrap();
 
     let reason = rejection(
-        remove_branch_and_worktree(
-            locked.path(),
-            BASE_BRANCH,
-            &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-        )
-        .unwrap_err(),
+        remove(&locked, LOCKED_BRANCH, locked_root, landed_verdict(locked_root)).unwrap_err(),
     );
 
     assert!(
@@ -799,4 +615,184 @@ fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
         "unexpected rejection: {reason:?}"
     );
     assert!(locked.repo.find_branch(LOCKED_BRANCH, git2::BranchType::Local).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fresh_branch_cannot_advance_during_its_worktree_removal() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (scratch, root) = root_repo("removal-fresh-concurrent-tip");
+    let state = common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
+    let advanced_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    for sequence in 0..BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH {
+        seed_backup_ref(&scratch.repo, FRESH_BRANCH, sequence as u128, root);
+    }
+    let hooks = scratch.repo.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    scratch.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let ready = hooks.join("removal-ready");
+    let release = hooks.join("removal-release");
+    for path in [&ready, &release] {
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+    common::script_fixture::write_executable(
+        &hooks.join("reference-transaction"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$1:$input" in
+    prepared:*refs/ngg/branch-removal/*)
+        hooks=${0%/*}
+        printf ready > "$hooks/removal-ready"
+        read release < "$hooks/removal-release"
+        ;;
+esac
+exit 0
+"#,
+    );
+    let repo_path = scratch.path().to_owned();
+    let worker = std::thread::spawn(move || {
+        remove_branch_and_worktree(
+            &repo_path,
+            BASE_BRANCH,
+            &removal_request(FRESH_BRANCH, root, BranchHygieneVerdict::Fresh),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+    });
+    let event = std::fs::read_to_string(&ready).unwrap();
+    let worktree_present = Path::new(&state.worktree.path).is_dir();
+    let branch_ref = format!("refs/heads/{FRESH_BRANCH}");
+    let advance_result = scratch
+        .repo
+        .find_reference(&branch_ref)
+        .unwrap()
+        .set_target(advanced_tip, BASE_BRANCH_MESSAGE)
+        .map(|_| ())
+        .map_err(|error| error.code());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&release)
+        .unwrap()
+        .write_all(b"release\n")
+        .unwrap();
+    let outcome = worker.join().unwrap().unwrap();
+
+    assert_eq!(event, "ready");
+    assert!(worktree_present);
+    assert_eq!(advance_result, Err(git2::ErrorCode::Locked));
+    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
+    assert!(!Path::new(&state.worktree.path).exists());
+    assert!(scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).is_err());
+    assert_eq!(scratch.repo.find_reference(&outcome.backup_ref).unwrap().target(), Some(root));
+}
+
+#[test]
+fn delete_branch_if_tip_succeeds_despite_a_stray_file_under_the_worktrees_admin_directory() {
+    let (scratch, root) = root_repo("removal-stray-worktrees-entry");
+    common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
+    std::fs::write(scratch.repo.path().join("worktrees").join(".DS_Store"), b"").unwrap();
+    set_branch(&scratch.repo, LANDED_BRANCH, root);
+
+    delete_branch_if_tip(
+        scratch.path(),
+        LANDED_BRANCH,
+        root,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn delete_branch_if_tip_refuses_the_bare_repository_head_branch() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init_bare(directory.path()).unwrap();
+    let symbolic_head = repo.find_reference("HEAD").unwrap();
+    let head_branch = symbolic_head
+        .symbolic_target()
+        .unwrap()
+        .unwrap()
+        .strip_prefix("refs/heads/")
+        .unwrap()
+        .to_owned();
+    let tip = root_commit(&repo);
+    repo.reference(&format!("refs/heads/{head_branch}"), tip, true, "seed head branch").unwrap();
+
+    let error = delete_branch_if_tip(
+        directory.path().to_str().unwrap(),
+        &head_branch,
+        tip,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(matches!(error, Error::BranchRemoval { .. }), "{error:?}");
+    assert_eq!(repo.refname_to_id(&format!("refs/heads/{head_branch}")).unwrap(), tip);
+}
+
+#[test]
+fn a_claim_in_another_worktree_refuses_removal_before_the_bound_worktree_is_deleted() {
+    const CLAIM_WORKTREE_NAME: &str = "removal-claim-worktree";
+    const CLAIM_BRANCH: &str = "wip/claim-holder";
+
+    let (scratch, root) = root_repo("removal-fresh-claim-elsewhere");
+    let state = common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
+    common::add_worktree(scratch.path(), CLAIM_WORKTREE_NAME, CLAIM_BRANCH);
+    let rebase_merge =
+        scratch.repo.path().join("worktrees").join(CLAIM_WORKTREE_NAME).join("rebase-merge");
+    std::fs::create_dir_all(&rebase_merge).unwrap();
+    std::fs::write(rebase_merge.join("head-name"), format!("refs/heads/{FRESH_BRANCH}\n")).unwrap();
+
+    let reason =
+        rejection(remove(&scratch, FRESH_BRANCH, root, BranchHygieneVerdict::Fresh).unwrap_err());
+
+    assert!(matches!(reason, BranchRemovalRejection::BranchCheckedOut { .. }), "{reason:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+    assert_eq!(
+        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(root)
+    );
+}
+
+#[test]
+fn the_head_branch_of_a_bare_repository_refuses_removal_before_its_worktree_is_deleted() {
+    let (scratch, root) = root_repo("removal-fresh-bare-head");
+    let state = common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
+    let head = scratch.repo.path().join("HEAD");
+    std::fs::write(head, format!("ref: refs/heads/{FRESH_BRANCH}\n")).unwrap();
+    scratch.repo.config().unwrap().set_bool("core.bare", true).unwrap();
+
+    let reason =
+        rejection(remove(&scratch, FRESH_BRANCH, root, BranchHygieneVerdict::Fresh).unwrap_err());
+
+    assert!(matches!(reason, BranchRemovalRejection::BranchCheckedOut { .. }), "{reason:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+}
+
+#[test]
+fn an_oversized_operation_claim_line_refuses_removal_before_the_bound_worktree_is_deleted() {
+    const CLAIM_WORKTREE_NAME: &str = "removal-oversized-claim-worktree";
+    const CLAIM_BRANCH: &str = "wip/oversized-claim-holder";
+    const OVERSIZED_CLAIM_LINE_BYTES: usize = 8_192;
+
+    let (scratch, root) = root_repo("removal-fresh-oversized-claim");
+    let state = common::add_worktree(scratch.path(), WORKTREE_NAME, FRESH_BRANCH);
+    common::add_worktree(scratch.path(), CLAIM_WORKTREE_NAME, CLAIM_BRANCH);
+    let rebase_merge =
+        scratch.repo.path().join("worktrees").join(CLAIM_WORKTREE_NAME).join("rebase-merge");
+    std::fs::create_dir_all(&rebase_merge).unwrap();
+    std::fs::write(rebase_merge.join("head-name"), vec![b'r'; OVERSIZED_CLAIM_LINE_BYTES]).unwrap();
+
+    let error = remove(&scratch, FRESH_BRANCH, root, BranchHygieneVerdict::Fresh).unwrap_err();
+
+    assert!(matches!(error, Error::BranchMutationRefused { .. }), "{error:?}");
+    assert!(Path::new(&state.worktree.path).exists());
+    assert_eq!(
+        scratch.repo.find_branch(FRESH_BRANCH, git2::BranchType::Local).unwrap().get().target(),
+        Some(root)
+    );
 }

@@ -71,7 +71,8 @@ fn force_push_prunes_removed_heads_from_cache_and_trends() {
     assert_eq!(report.slowest_jobs.len(), 1);
     assert_eq!(report.slowest_jobs[0].head_oid, HEAD_B);
     let cached =
-        store::get_ci_check_attempts(&database, REPOSITORY, BRANCH, NUMBER).expect("pruned cache");
+        store::merge_ci_check_attempts(&database, REPOSITORY, BRANCH, NUMBER, &first_heads, &[])
+            .expect("pruned cache");
     assert_eq!(cached.len(), 1);
     assert_eq!(cached[0].head_oid, HEAD_B);
 }

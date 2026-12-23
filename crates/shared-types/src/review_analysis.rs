@@ -984,16 +984,6 @@ fn node_identity_bytes(node: &ReviewNodeId) -> usize {
 }
 
 impl ReviewAnalysis {
-    pub fn manifest_and_pages(
-        &self,
-        inventory: &ReviewAnalysisInventory,
-        generation: &str,
-    ) -> Result<(ReviewAnalysisManifest, Vec<ReviewAnalysisPage>)> {
-        let manifest = self.manifest(inventory, generation)?;
-        let pages = self.pages(generation).collect::<Result<Vec<_>>>()?;
-        Ok((manifest, pages))
-    }
-
     pub fn manifest(
         &self,
         inventory: &ReviewAnalysisInventory,

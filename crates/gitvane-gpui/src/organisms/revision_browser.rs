@@ -7,7 +7,8 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, edit_action,
-    icon_button, mono_text, press, press_if, pressable, scrolled_rows, text_input, virtual_list,
+    icon_button, mono_text, muted_text, press, press_if, pressable, scrolled_rows, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,7 +16,10 @@ use crate::element_ids::{
     REVISION_BROWSER_FILE_ID, REVISION_BROWSER_FIND_ID, REVISION_BROWSER_LIST_ID,
     REVISION_BROWSER_MODAL_SELECTOR, REVISION_BROWSER_SEARCH_ID, revision_browser_row_id,
 };
-use crate::model::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
+use crate::model::{
+    BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel, syntax_language,
+};
+use crate::molecules::image_sheet;
 use crate::organisms::{
     ModalSections, ModalShell, SourceEditor, modal_bar, modal_empty, modal_footer, modal_shell,
     source_editor,
@@ -117,11 +121,13 @@ fn toolbar(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> D
 
 fn body(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div {
     let model = props.model;
-    if let Some((path, _, state)) = model.file() {
+    if let Some((path, line, state)) = model.file() {
         return match state {
             FileState::Loading => empty(copy::REVISION_BROWSER_FILE_LOADING),
-            FileState::Unavailable => empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE),
-            FileState::Ready(text) => file_body(path, text),
+            FileState::Unavailable(reason) => empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE)
+                .children(reason.clone().map(muted_text)),
+            FileState::Ready(text) => file_body(path, text, line),
+            FileState::Drawing(preview) => image_sheet(preview),
         };
     }
     if model.tree_unavailable() {
@@ -150,12 +156,15 @@ fn empty(line: &'static str) -> Div {
     modal_empty(line, REVISION_BROWSER_EMPTY_SELECTOR)
 }
 
-fn file_body(path: &str, text: &str) -> Div {
+fn file_body(path: &str, text: &str, line: Option<usize>) -> Div {
+    let row = line.and_then(|line| u32::try_from(line.saturating_sub(1)).ok());
     v_flex().flex_1().min_h_0().child(source_editor(SourceEditor {
         path,
         input: text_input(REVISION_BROWSER_FILE_ID, text, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
-            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .language(syntax_language(path))
+            .fill_height()
             .readonly(true)
+            .reveal_row(row)
             .into_any_element(),
         dirty: false,
         saving: false,

@@ -77,9 +77,9 @@ struct CloneJobState {
     threads: HashMap<RemoteCloneJobId, JoinHandle<()>>,
 }
 
-#[derive(Default)]
 pub struct CloneJobRegistry {
     state: Mutex<CloneJobState>,
+    credentials: Arc<dyn git_engine::RepositoryCredentials>,
 }
 
 struct CloneJobCompletionGuard {
@@ -96,8 +96,8 @@ impl Drop for CloneJobCompletionGuard {
 }
 
 impl CloneJobRegistry {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(credentials: Arc<dyn git_engine::RepositoryCredentials>) -> Self {
+        Self { state: Mutex::default(), credentials }
     }
 
     pub fn start(
@@ -126,7 +126,8 @@ impl CloneJobRegistry {
     {
         let destination = request.destination().clone();
         let normalized_destination = normalize_destination(&destination)?;
-        let process = new_clone_process(&request, destination.clone());
+        let process =
+            new_clone_process(&request, destination.clone(), Arc::clone(&self.credentials));
         let handle = process.cancel_handle();
         {
             let mut state = lock(&self.state)?;
@@ -263,12 +264,14 @@ fn normalize_destination(destination: &CloneDestination) -> Result<PathBuf> {
 fn new_clone_process(
     request: &RemoteCloneRequest,
     destination: CloneDestination,
+    credentials: Arc<dyn git_engine::RepositoryCredentials>,
 ) -> git_engine::CloneProcess {
     git_engine::CloneProcess::new(
         request.url().clone(),
         destination,
         request.credential_mode(),
         request.depth_mode(),
+        credentials,
     )
 }
 

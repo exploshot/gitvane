@@ -100,24 +100,18 @@ fn fast_forward_fixture() -> (common::Fixture, git2::Oid) {
         .repo
         .branch(FAST_FORWARD_BRANCH, &fixture.repo.find_commit(fixture.head).unwrap(), false)
         .unwrap();
-    std::fs::write(fixture.path.join(common::TRACKED), FAST_FORWARD_MESSAGE).unwrap();
-    let mut index = fixture.repo.index().unwrap();
-    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let advanced = fixture
-        .repo
-        .commit(None, &signature, &signature, FAST_FORWARD_MESSAGE, &tree, &[&parent])
-        .unwrap();
+    test_support::write_and_stage(&fixture.repo, common::TRACKED, FAST_FORWARD_MESSAGE);
+    let advanced = test_support::commit_staged_to(
+        &fixture.repo,
+        None,
+        &[fixture.head],
+        FAST_FORWARD_MESSAGE,
+        &common::signature(),
+    );
     fixture
         .repo
         .branch(FAST_FORWARD_TARGET, &fixture.repo.find_commit(advanced).unwrap(), false)
         .unwrap();
-    drop(parent);
-    drop(tree);
-    drop(index);
     (fixture, advanced)
 }
 
@@ -207,6 +201,29 @@ fn branch_delete_on_remote_refuses_an_unmerged_branch_and_reports_each_ref() {
 
     assert_eq!(exit, 0, "{reply}");
     assert!(bare.find_reference("refs/heads/ahead").is_err());
+}
+
+#[test]
+fn branch_merged_reports_ancestry_and_exit_status() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, "landed");
+    let ahead = common::commit_on(&fixture.repo, "refs/heads/ahead", &[fixture.head], "ahead");
+    let merged = |arguments: &[&str]| {
+        json_in(&fixture.path, ["branch", "merged", "--into"].iter().chain(arguments))
+    };
+    let (exit, reply) = merged(&["HEAD", "landed", "ahead"]);
+    assert_eq!(exit, 1, "{reply}");
+    let rows = reply["result"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["branchName"], "landed");
+    assert_eq!(rows[0]["merged"], true);
+    assert_eq!(rows[1]["branchName"], "ahead");
+    assert_eq!(rows[1]["merged"], false);
+    let (exit, reply) = merged(&[&ahead.to_string(), "ahead"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["result"][0]["merged"], true);
+    let (exit, reply) = merged(&["HEAD", "missing-branch"]);
+    assert!(exit > 1, "a failed lookup must not read as not merged: {reply}");
 }
 
 #[test]

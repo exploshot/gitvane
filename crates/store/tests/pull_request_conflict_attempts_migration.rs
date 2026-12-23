@@ -1,29 +1,11 @@
+use crate::legacy_records::{RawRecord, legacy_engine, records_with_prefix};
 use crate::sql_support::{open_store, scratch, seed_chain, seeded_oid};
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use store::engine::{
-    DEFAULT_COMMIT_LIMITS, Engine, MigrationBackup, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PULL_REQUEST_REFRESH_FACTS, PULL_REQUESTS};
 use store::{DURABLE_ENGINE_FILE_NAME, SqlStore};
 
-const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const BEFORE_REFRESH_FACTS_FORMAT: u32 = 11;
 const BEFORE_CONFLICT_ATTEMPTS_FORMAT: u32 = 15;
 const ZERO_ATTEMPTS_BYTES: usize = 1;
-
-type RawRecord = (Vec<u8>, Vec<u8>);
-
-fn records_with_prefix(path: &std::path::Path, prefix: &[u8]) -> Vec<RawRecord> {
-    let database = Database::create(path).expect("raw open");
-    let transaction = database.begin_read().expect("raw read");
-    let table = transaction.open_table(RAW_RECORDS).expect("raw table");
-    table
-        .iter()
-        .expect("iterate")
-        .map(|entry| entry.expect("entry"))
-        .map(|(key, value)| (key.value().to_vec(), value.value().to_vec()))
-        .filter(|(key, _)| key.starts_with(prefix))
-        .collect()
-}
 
 async fn current_store_path() -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = scratch();
@@ -33,22 +15,6 @@ async fn current_store_path() -> (tempfile::TempDir, std::path::PathBuf) {
     }
     let path = directory.path().join(DURABLE_ENGINE_FILE_NAME);
     (directory, path)
-}
-
-fn legacy_engine(path: &std::path::Path, format: u32, records: &[RawRecord]) {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, &[], MigrationBackup::Retain)
-        .expect("create legacy engine")
-        .close()
-        .expect("close");
-    let database = Database::create(path).expect("raw open");
-    let transaction = database.begin_write().expect("raw write");
-    {
-        let mut table = transaction.open_table(RAW_RECORDS).expect("raw table");
-        for (key, value) in records {
-            table.insert(key.as_slice(), value.as_slice()).expect("raw insert");
-        }
-    }
-    transaction.commit().expect("raw commit");
 }
 
 fn without_attempts(records: &[RawRecord]) -> Vec<RawRecord> {

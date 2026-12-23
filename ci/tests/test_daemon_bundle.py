@@ -35,7 +35,11 @@ SECOND_PROGRAM_HEADER = bundle.ELF_HEADER_SIZE + bundle.PROGRAM_HEADER_SIZE
 
 
 def install_make_fixture(directory, overrides=''):
-    initialize_fixture_repository(directory)
+    git = initialize_fixture_repository(directory)
+    (directory / '.git/info/exclude').write_text('*\n')
+    subprocess.run([git, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+                    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'fixture'],
+                   cwd=directory, capture_output=True, text=True, check=True)
     (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
     gate = directory / 'tools/ci/gate.py'
     gate.parent.mkdir(parents=True)
@@ -114,7 +118,8 @@ class DaemonBundle(unittest.TestCase):
             info = {key: key for key in validator.REQUIRED_KEYS}
             info['CFBundleExecutable'] = 'gitvane'
             info['CFBundleIconFile'] = 'gitvane.icns'
-            for path in ('Contents/MacOS/gitvane', 'Contents/Resources/gitvane.icns', validator.SEAL):
+            tools = [f'Contents/MacOS/{name}' for name in validator.COMMAND_LINE_TOOLS]
+            for path in ('Contents/MacOS/gitvane', *tools, 'Contents/Resources/gitvane.icns', validator.SEAL):
                 destination = app / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(b'fixture')

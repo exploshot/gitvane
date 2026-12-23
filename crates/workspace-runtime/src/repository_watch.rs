@@ -561,7 +561,7 @@ impl RepositoryWatchService {
                     Err(error) => (RepositoryWatchImpact::everything(), Err(error)),
                 };
                 let touched = impact.checkouts.iter().cloned().collect::<Vec<_>>();
-                let stale = if impact.repository { &callback_roots } else { &touched };
+                let stale = if impact.every_checkout { &callback_roots } else { &touched };
                 if let Err(error) = crate::status_cache::invalidate(stale) {
                     record_callback_error(&callback_error, &error.to_string());
                     callback_stop.store(true, Ordering::Release);
@@ -801,18 +801,6 @@ impl RepositoryWatchService {
         Ok(())
     }
 
-    pub fn wait_for_subscription_completion(&self, subscription: u32) -> Result<(), Error> {
-        let worker = {
-            let mut state = lock(&self.state)?;
-            state
-                .subscriptions
-                .get_mut(&subscription)
-                .and_then(|value| value.worker.take())
-                .ok_or_else(|| invalid("repository watcher subscription has no worker"))?
-        };
-        worker.join().map_err(|_| invalid("repository watcher worker did not complete"))?
-    }
-
     pub fn attach_if_running(
         &self,
         subscription: u32,
@@ -824,16 +812,6 @@ impl RepositoryWatchService {
             .get(&subscription)
             .is_some_and(|started| !started.exited.load(Ordering::Acquire));
         if running { attach() } else { Ok(false) }
-    }
-
-    pub fn active_subscription_count(&self) -> Result<usize, Error> {
-        let state = lock(&self.state)?;
-        Ok(state.subscriptions.len())
-    }
-
-    pub fn owner_count(&self) -> Result<usize, Error> {
-        let state = lock(&self.state)?;
-        Ok(state.owners.len())
     }
 }
 

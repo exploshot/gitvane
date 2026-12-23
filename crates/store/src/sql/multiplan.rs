@@ -23,6 +23,7 @@ use crate::engine::{
     MULTIPLANS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
+use crate::sql::multiplan_flow_executions::is_building;
 use crate::sql::repositories::{provider_repository, repository, repository_provider_link};
 use crate::sql::types::RecordId;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
@@ -1404,6 +1405,25 @@ fn stored_from(snapshot: MultiplanSnapshot) -> Result<StoredMultiplan> {
     })
 }
 
+fn refuse_building_changes(
+    snapshot: &Snapshot,
+    held: &StoredMultiplan,
+    next: &StoredMultiplan,
+) -> Result<()> {
+    let kept: HashSet<(&str, &str)> =
+        next.prs.iter().map(|pr| (pr.id.as_str(), pr.content_hash.as_str())).collect();
+    for pr in &held.prs {
+        if !kept.contains(&(pr.id.as_str(), pr.content_hash.as_str()))
+            && is_building(snapshot, &held.multiplan.id, &pr.id)?
+        {
+            return Err(Error::Multiplan {
+                reason: MultiplanRejection::PullRequestBuilding { pr_key: pr.key.clone() },
+            });
+        }
+    }
+    Ok(())
+}
+
 pub fn save_multiplan_at_revision(
     store: &SqlStore,
     snapshot: MultiplanSnapshot,
@@ -1439,6 +1459,9 @@ pub fn save_multiplan_observing_heads(
                     actual_revision,
                 });
             }
+            if let Some(held) = &previous {
+                refuse_building_changes(engine_snapshot, &held.stored, &stored)?;
+            }
             let mut writes = WriteSet::new();
             stage_entity_owners(engine_snapshot, &mut writes, previous.as_ref(), &stored)?;
             stage_multiplan(&mut writes, previous.as_ref(), &stored)?;
@@ -1460,14 +1483,12 @@ pub fn multiplan_prs_for_repository(
     let repository_id = repository_id.to_owned();
     let durable = store.durable_handle();
     store.read_blocking(move || {
-        let entries = durable
+        let mut ids = durable
             .snapshot()?
-            .scan_prefix(&MULTIPLAN_REPOSITORY_PRS, &RecordKey::new().text(&repository_id))?;
-        if entries.len() > MAX_MULTIPLAN_ENTRIES {
+            .scan_values(&MULTIPLAN_REPOSITORY_PRS, &RecordKey::new().text(&repository_id))?;
+        if ids.len() > MAX_MULTIPLAN_ENTRIES {
             return Err(invalid());
         }
-        let mut ids: Vec<(String, String)> =
-            entries.into_iter().map(|(_, record)| record.value).collect();
         ids.sort_by(|left, right| (&left.1, &left.0).cmp(&(&right.1, &right.0)));
         Ok(ids)
     })
@@ -1628,9 +1649,8 @@ pub fn load_multiplan_pr_heads(store: &SqlStore, id: &str) -> Result<HashMap<Str
     store.read_blocking(move || {
         Ok(durable
             .snapshot()?
-            .scan_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?
+            .scan_values(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?
             .into_iter()
-            .map(|(_, record)| record.value)
             .collect())
     })
 }
@@ -1745,20 +1765,6 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
             }
             Ok((writes, true))
         })
-    })
-}
-
-pub fn with_multiplan_revision_guard<T, F>(
-    store: &SqlStore,
-    multiplan_id: String,
-    expected_revision: i64,
-    work: F,
-) -> Result<T>
-where
-    F: FnOnce() -> Result<T>,
-{
-    with_multiplan_guard(store, multiplan_id, expected_revision, None, || {
-        work().map(|outcome| (outcome, false))
     })
 }
 

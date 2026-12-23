@@ -16,7 +16,9 @@ use crate::element_ids::{
     pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
     pull_request_stack_toggle_id,
 };
-use crate::model::{PrDensity, PullRequestRowView, RowCi, TooltipCard, initials};
+use crate::model::{
+    PrDensity, PullRequestRowView, RowCi, StackKey, StackLeads, TooltipCard, initials,
+};
 use crate::molecules::{label_badges, reviewer_stack};
 use crate::theme::{self, ThemeStyle};
 
@@ -45,18 +47,32 @@ fn change_stats(additions: i64, deletions: i64) -> Div {
 }
 
 pub struct StackDisclosure {
-    pub collapsed: bool,
-    pub on_toggle: SharedClickHandler,
+    hidden: Option<usize>,
+    on_toggle: SharedClickHandler,
 }
 
-fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Stateful<Div> {
-    let (glyph, label) = if disclosure.collapsed {
+impl StackDisclosure {
+    pub fn of(
+        row: &PullRequestRowView,
+        stacks: &StackLeads,
+        on_toggle: impl FnOnce(StackKey) -> SharedClickHandler,
+    ) -> Option<Self> {
+        let lead = stacks.get(&row.key).filter(|lead| !lead.followers.is_empty())?;
+        Some(Self {
+            hidden: lead.collapsed.then_some(lead.followers.len()),
+            on_toggle: on_toggle(lead.key.clone()),
+        })
+    }
+}
+
+fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Div {
+    let (glyph, label) = if disclosure.hidden.is_some() {
         (IconName::ChevronRight, copy::REPO_PR_STACK_EXPAND)
     } else {
         (IconName::ChevronDown, copy::REPO_PR_STACK_COLLAPSE)
     };
     let on_toggle = disclosure.on_toggle;
-    icon_button(
+    let toggle = icon_button(
         pull_request_stack_toggle_id(key),
         glyph,
         label,
@@ -65,7 +81,11 @@ fn stack_toggle(key: &str, disclosure: StackDisclosure) -> Stateful<Div> {
             cx.stop_propagation();
             on_toggle(event, window, cx)
         }),
-    )
+    );
+    layout::inline(layout::COMPACT)
+        .flex_none()
+        .child(toggle)
+        .children(disclosure.hidden.map(|count| meta_text(copy::repo_pr_stack_hidden(count))))
 }
 
 pub struct PullRequestRowOptions {
@@ -79,9 +99,9 @@ pub struct PullRequestRowOptions {
 }
 
 impl PullRequestRowOptions {
-    pub fn dashboard(shows_repository: bool, density: PrDensity) -> Self {
+    pub fn dashboard(density: PrDensity) -> Self {
         Self {
-            shows_repository,
+            shows_repository: true,
             density,
             shows_updated: true,
             title_marks: Vec::new(),

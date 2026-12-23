@@ -8,9 +8,10 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{
-    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, TabSize,
-    Textarea, TextareaState,
+    Editor, EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, Position,
+    TabSize, Textarea, TextareaState,
 };
+use team_docs::Zeroizing;
 
 use super::pressable::ActionHandler;
 use crate::model::SyntaxLanguage;
@@ -144,8 +145,10 @@ impl Surface {
 
 struct Shared {
     handlers: RefCell<Handlers>,
+    placeholder: Cell<&'static str>,
     last_caret: Cell<Caret>,
-    edits: RefCell<Vec<(Caret, String)>>,
+    revealed: Cell<Option<u32>>,
+    edits: RefCell<Vec<(Caret, Zeroizing<String>)>>,
 }
 
 struct FieldState {
@@ -154,9 +157,9 @@ struct FieldState {
     _subscriptions: [Subscription; 2],
 }
 
-fn restore_caret(edits: &[(Caret, String)], accepted: &str) -> Option<Caret> {
+fn restore_caret(edits: &[(Caret, Zeroizing<String>)], accepted: &str) -> Option<Caret> {
     let first_rejected =
-        edits.iter().rposition(|(_, value)| value == accepted).map_or(0, |i| i + 1);
+        edits.iter().rposition(|(_, value)| value.as_str() == accepted).map_or(0, |i| i + 1);
     edits.get(first_rejected).map(|(caret, _)| *caret)
 }
 
@@ -171,7 +174,8 @@ fn dispatch(
     let handlers = shared.handlers.borrow().clone();
     match event {
         InputEvent::Change => {
-            shared.edits.borrow_mut().push((shared.last_caret.get(), value.clone()));
+            let edited = Zeroizing::new(value.clone());
+            shared.edits.borrow_mut().push((shared.last_caret.get(), edited));
             (handlers.edit)(value, window, cx);
         }
         InputEvent::PressEnter { .. } => {
@@ -216,6 +220,7 @@ pub struct TextInput {
     text: SharedString,
     placeholder: &'static str,
     height_px: Option<f32>,
+    fill_height: bool,
     autofocus: bool,
     focus_now: bool,
     invalid: bool,
@@ -223,6 +228,7 @@ pub struct TextInput {
     masked: bool,
     readonly: bool,
     tab_navigates: bool,
+    reveal_row: Option<u32>,
     selector: Option<&'static str>,
     language: Option<SyntaxLanguage>,
     handlers: Handlers,
@@ -239,6 +245,7 @@ pub fn text_input(
         text: SharedString::from(text.to_owned()),
         placeholder,
         height_px: None,
+        fill_height: false,
         autofocus: false,
         focus_now: false,
         invalid: false,
@@ -246,6 +253,7 @@ pub fn text_input(
         masked: false,
         readonly: false,
         tab_navigates: false,
+        reveal_row: None,
         selector: None,
         language: None,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
@@ -260,6 +268,11 @@ impl TextInput {
 
     pub fn multiline_when(self, multiline: bool, height_px: f32) -> Self {
         if multiline { self.multiline(height_px) } else { self }
+    }
+
+    pub fn fill_height(mut self) -> Self {
+        self.fill_height = true;
+        self
     }
 
     pub fn autofocus(mut self, autofocus: bool) -> Self {
@@ -289,6 +302,11 @@ impl TextInput {
 
     pub fn tab_navigates(mut self) -> Self {
         self.tab_navigates = true;
+        self
+    }
+
+    pub fn reveal_row(mut self, row: Option<u32>) -> Self {
+        self.reveal_row = row;
         self
     }
 
@@ -331,7 +349,8 @@ impl TextInput {
 impl RenderOnce for TextInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let placeholder = self.placeholder;
-        let multiline = self.height_px.is_some();
+        let fill_height = self.fill_height;
+        let multiline = self.height_px.is_some() || fill_height;
         let autofocus = self.autofocus;
         let masked = self.masked;
         let language = self.language;
@@ -340,7 +359,7 @@ impl RenderOnce for TextInput {
             None => self.id.clone(),
         };
         let field = window.use_keyed_state(key, cx, |window, cx| {
-            let surface = if multiline && language.is_some() {
+            let surface = if multiline && (language.is_some() || fill_height) {
                 Surface::Code(cx.new(|cx| code_state("", placeholder, language, window, cx)))
             } else if multiline {
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
@@ -353,7 +372,9 @@ impl RenderOnce for TextInput {
             };
             let shared = Rc::new(Shared {
                 handlers: RefCell::new(self.handlers.clone()),
+                placeholder: Cell::new(placeholder),
                 last_caret: Cell::new(Caret::default()),
+                revealed: Cell::new(None),
                 edits: RefCell::new(Vec::new()),
             });
             let subscriptions = watch(&surface, &shared, window, cx);
@@ -365,12 +386,29 @@ impl RenderOnce for TextInput {
         let surface = field.read(cx).surface.clone();
         let shared = field.read(cx).shared.clone();
         *shared.handlers.borrow_mut() = self.handlers;
+        if shared.placeholder.replace(placeholder) != placeholder {
+            on_surface!(&surface, state => state.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx)
+            }));
+        }
         if self.focus_now {
             surface.focus(window, cx);
         }
         let restore = restore_caret(&shared.edits.take(), &self.text);
         on_surface!(&surface, state => sync_value(state, &self.text, restore, window, cx));
         shared.last_caret.set(surface.caret(cx));
+        if let Some(row) = self.reveal_row
+            && shared.revealed.replace(Some(row)) != Some(row)
+        {
+            on_surface!(&surface, state => {
+                let state = state.clone();
+                window.on_next_frame(move |window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.set_cursor_position(Position::new(row, 0), window, cx)
+                    });
+                });
+            });
+        }
         let palette = theme::palette();
         let surface_bg = rgb(palette.surface);
         let control = match &surface {
@@ -385,6 +423,7 @@ impl RenderOnce for TextInput {
                 .appearance(!self.embedded)
                 .bg(surface_bg)
                 .when_some(self.height_px, |area, height_px| area.h(px(height_px)))
+                .when(fill_height, |area| area.h_full())
                 .w_full()
                 .type_primary()
                 .into_any_element(),
@@ -398,6 +437,7 @@ impl RenderOnce for TextInput {
                 .into_any_element(),
         };
         field_frame(control)
+            .when(fill_height, |frame| frame.h_full())
             .when_some(self.selector, |frame, selector| {
                 frame.debug_selector(move || selector.to_owned())
             })

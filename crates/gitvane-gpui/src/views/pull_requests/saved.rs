@@ -129,6 +129,11 @@ impl PullRequestPanel {
                 self.rebuild(cx);
                 cx.notify();
             }
+            SavedAction::ToggleStack(key) => {
+                if !self.collapsed_stacks.remove(&key) {
+                    self.collapsed_stacks.insert(key);
+                }
+            }
             SavedAction::CloseFilters => {
                 if self.saved.draft().is_none_or(|draft| draft.menu.is_none()) {
                     self.saved.close_filters();

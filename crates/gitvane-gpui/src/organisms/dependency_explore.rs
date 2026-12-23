@@ -6,7 +6,7 @@ use super::dependency_package_facts::{listed_section, section};
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ChipSize, IconName, IconSize, action_click, button,
     icon_sized, meta_text, mono_text, muted_text, outline_chip, press, press_if, pressable,
-    text_action,
+    skeleton_line, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::StatusNote;
 use crate::model::{
-    BumpPlanView, DependencyAction, ExploreView, FixView, TreeRowView, UsageGroupView,
+    BumpPlanView, DependencyAction, ExploreView, FixView, TreeRowView, UsageGroupView, UsagesView,
 };
 use crate::molecules::dependency_status_pills;
 use crate::theme;
@@ -106,15 +106,56 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
 fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<AnyElement> {
     match &fix.plan {
         Some(plan) => vec![bump_plan(plan, fix.busy, on_action).into_any_element()],
-        None => vec![
-            button(
-                ButtonKind::Secondary,
-                dependencies_part_id(DEPENDENCIES_PART_FIX, "plan"),
-                copy::DEPENDENCY_FIX_PLAN,
-                press_if(!fix.busy, action_click(on_action, DependencyAction::PlanBump)),
-            )
-            .into_any_element(),
-        ],
+        None => {
+            let plan = |part: &'static str, label: &'static str, action| {
+                button(
+                    ButtonKind::Secondary,
+                    dependencies_part_id(DEPENDENCIES_PART_FIX, part),
+                    label,
+                    press_if(!fix.busy, action_click(on_action, action)),
+                )
+                .into_any_element()
+            };
+            let latest = plan("plan", copy::DEPENDENCY_FIX_PLAN, DependencyAction::PlanBump);
+            let wanted = fix.wanted_offered.then(|| {
+                plan(
+                    "plan-wanted",
+                    copy::DEPENDENCY_FIX_PLAN_WANTED,
+                    DependencyAction::PlanWantedBump,
+                )
+            });
+            std::iter::once(latest).chain(wanted).collect()
+        }
+    }
+}
+
+pub fn dependency_fix_section(
+    fix: &FixView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Option<Div> {
+    fix.offered.then(|| section(copy::DEPENDENCY_FIX_TITLE, fix_body(fix, on_action), None))
+}
+
+fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyAction>) -> Option<Div> {
+    match usages {
+        UsagesView::Absent => None,
+        UsagesView::Loading => Some(section(
+            copy::DEPENDENCY_USAGES_TITLE,
+            vec![skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH).into_any_element()],
+            None,
+        )),
+        UsagesView::Found { groups, total, truncated } => Some(section(
+            &copy::dependency_usages_heading(*total),
+            groups
+                .iter()
+                .map(|group| usage_group(group, on_action))
+                .chain(
+                    truncated
+                        .then(|| meta_text(copy::DEPENDENCY_USAGES_TRUNCATED).into_any_element()),
+                )
+                .collect(),
+            Some(copy::DEPENDENCY_USAGES_NONE),
+        )),
     }
 }
 
@@ -140,19 +181,10 @@ pub fn dependency_explore_sections(
                 .tree_truncated
                 .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element()),
         );
-    let usages = explore.usages.iter().map(|group| usage_group(group, on_action)).chain(
-        explore
-            .usages_truncated
-            .then(|| meta_text(copy::DEPENDENCY_USAGES_TRUNCATED).into_any_element()),
-    );
     [
         listed_section(copy::DEPENDENCY_DECLARED_TITLE, declared.collect()),
+        usages_section(&explore.usages, on_action),
         listed_section(copy::DEPENDENCY_TREE_TITLE, tree.collect()),
-        listed_section(copy::DEPENDENCY_USAGES_TITLE, usages.collect()),
-        explore
-            .fix
-            .offered
-            .then(|| section(copy::DEPENDENCY_FIX_TITLE, fix_body(&explore.fix, on_action), None)),
     ]
     .into_iter()
     .flatten()

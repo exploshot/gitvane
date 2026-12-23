@@ -8,7 +8,7 @@ use gpui::{
 use shared_errors::Error;
 use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings,
-    CommitMoveDirection,
+    CommitMoveDirection, IntegrationLeftover,
 };
 
 use super::{RepositoryState, RepositoryView};
@@ -21,12 +21,13 @@ use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
     OperationRefusal, RebaseDraft, RebaseTyped, ReorderOutcome, ReorderReason, StepMove, UndoOffer,
-    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    reorder_block, session_from_outcome, session_rows, submit_plan, syntax_language, undo_offer,
+    classify_results, finish_plan, integration_leftover, mutation_unavailable_reason,
+    recovery_plan, recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan,
+    syntax_language, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
-    rebase_panel, recovered_sessions,
+    rebase_panel, recovered_sessions, sequence_abort,
 };
 use crate::theme;
 
@@ -52,7 +53,7 @@ impl RepositoryView {
     pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
         self.load_recoveries(cx);
         let loading = self.runtime.integration_sessions(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_SESSIONS, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(sessions) => {
                     view.operations.sessions = sessions;
@@ -64,7 +65,7 @@ impl RepositoryView {
 
     fn load_recoveries(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.rebase_recoveries(self.path.clone());
-        self.spawn_tracked(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
+        self.spawn_loading(copy::JOB_LOADING_RECOVERIES, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(recoveries) => {
                     view.operations.recoveries = recoveries;
@@ -84,7 +85,15 @@ impl RepositoryView {
             | OperationAction::Rebase
             | OperationAction::Continue
             | OperationAction::Skip
-            | OperationAction::Abort => self.start_operation(action, cx),
+            | OperationAction::Forget => self.start_operation(action, cx),
+            OperationAction::Abort if self.abort_discards() => {
+                self.operations.confirming_abort = true
+            }
+            OperationAction::Abort | OperationAction::ConfirmAbort => {
+                self.operations.confirming_abort = false;
+                self.start_operation(OperationAction::Abort, cx)
+            }
+            OperationAction::CancelAbort => self.operations.confirming_abort = false,
             OperationAction::Conflicts => self.open_conflicts(ConflictScope::Repository, cx),
             OperationAction::Resume(index) => {
                 if let Some(session) = self.operations.sessions.get(index).cloned() {
@@ -279,7 +288,7 @@ impl RepositoryView {
         };
         self.history_reorder.checking();
         let loading = self.runtime.history_reorder_preflight(self.path.clone(), branch);
-        self.spawn_tracked(
+        self.spawn_loading(
             copy::JOB_CHECKING_HISTORY_REORDER,
             loading,
             cx,
@@ -289,13 +298,15 @@ impl RepositoryView {
                 }
                 match outcome {
                     Ok(preflight) => view.history_reorder.apply(preflight),
-                    Err(error) => {
-                        view.history_reorder.refuse(ReorderReason::Unavailable);
-                        view.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, &error, cx);
-                    }
+                    Err(error) => view.refuse_history_reorder_check(&error, cx),
                 }
             },
         );
+    }
+
+    fn refuse_history_reorder_check(&mut self, error: &Error, cx: &mut Context<Self>) {
+        self.history_reorder.refuse(ReorderReason::Unavailable);
+        self.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, error, cx);
     }
 
     pub(super) fn reorder_commits(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
@@ -337,10 +348,7 @@ impl RepositoryView {
                             ReorderOutcome::Refused(reason) => view.warn(reason.line(), None, cx),
                         }
                     }
-                    Err(error) => {
-                        view.history_reorder.refuse(ReorderReason::Unavailable);
-                        view.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, &error, cx);
-                    }
+                    Err(error) => view.refuse_history_reorder_check(&error, cx),
                 }
             },
         );
@@ -504,6 +512,33 @@ impl RepositoryView {
         });
     }
 
+    fn warn_conflicted(&self, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::INTEGRATION_CONFLICTED,
+                None,
+                None,
+                cx,
+            )
+        });
+    }
+
+    fn warn_leftover(&self, leftover: Option<&IntegrationLeftover>, cx: &mut Context<Self>) {
+        let Some(leftover) = leftover else {
+            return;
+        };
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(
+                MessageSeverity::Warning,
+                copy::integration_leftover(&leftover.worktree_path),
+                Some(leftover.reason.clone()),
+                None,
+                cx,
+            )
+        });
+    }
+
     fn session_request(&self) -> Option<BranchIntegrationRequest> {
         let conflicts = self.operations.conflicts.as_ref()?;
         match conflicts.scope() {
@@ -548,7 +583,10 @@ impl RepositoryView {
                         Ok(results) => {
                             let outcome = classify_results(&results, request.as_ref());
                             let switched = matches!(outcome, OperationOutcome::Completed);
-                            view.finish_plan_outcome(outcome, cx);
+                            for leftover in results.iter().filter_map(integration_leftover) {
+                                view.warn_leftover(Some(leftover), cx);
+                            }
+                            view.finish_plan_outcome(outcome, job, cx);
                             if switched
                                 && view.graph_selected == selected
                                 && let Some(sha) = &reveal
@@ -569,13 +607,25 @@ impl RepositoryView {
         .detach();
     }
 
-    fn finish_plan_outcome(&mut self, outcome: OperationOutcome, cx: &mut Context<Self>) {
+    fn finish_plan_outcome(
+        &mut self,
+        outcome: OperationOutcome,
+        job: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.load_recoverable(cx);
         self.reload(cx);
         match outcome {
             OperationOutcome::Completed => {
                 self.operations.close_all();
-                self.announce(copy::OPERATION_DONE, cx);
+                self.announce(copy::job_finished(job), cx);
+            }
+            OperationOutcome::HeadKept(detail) => {
+                self.operations.close_all();
+                let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(severity, summary, Some(detail), None, cx)
+                });
             }
             OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
             OperationOutcome::Conflicted(session) => {
@@ -584,7 +634,7 @@ impl RepositoryView {
                     (None, Some(conflicts)) => conflicts.scope().clone(),
                     (None, None) => ConflictScope::Repository,
                 };
-                self.announce(copy::INTEGRATION_CONFLICTED, cx);
+                self.warn_conflicted(cx);
                 self.open_conflicts(scope, cx);
             }
         }
@@ -699,13 +749,14 @@ impl RepositoryView {
             match outcome {
                 Ok(outcome) => match session_from_outcome(&outcome, &request) {
                     Some(session) => {
-                        view.announce(copy::INTEGRATION_CONFLICTED, cx);
+                        view.warn_conflicted(cx);
                         view.load_recoverable(cx);
                         view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                     }
                     None => {
                         view.operations.close_all();
                         view.operations.undo = undo_offer(&outcome);
+                        view.warn_leftover(outcome.leftover(), cx);
                         view.announce(copy::INTEGRATION_APPLIED, cx);
                         view.load_recoverable(cx);
                         view.reload(cx);
@@ -730,6 +781,8 @@ impl RepositoryView {
                 Ok(conflicts) => {
                     view.operations.dialog = None;
                     view.operations.conflicts = Some(ConflictsModel::new(scope, &conflicts));
+                    view.dismiss_commit_card(cx);
+                    view.settle_hover(None, cx);
                 }
                 Err(error) => view.report_operation_error(copy::CONFLICTS_LOAD_FAILED, &error, cx),
             }
@@ -854,11 +907,30 @@ impl RepositoryView {
         self.operations.job = Some((id, kind));
     }
 
+    pub(super) fn operation_toolbar_height(&self) -> f32 {
+        if matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some()) {
+            theme::BUTTON_H_PX + theme::ISLAND_GAP_PX
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        data.operation().map(|kind| operations_toolbar(kind, &self.operation_handler(cx)))
+        let handler = self.operation_handler(cx);
+        data.operation().map(|kind| {
+            if self.operations.confirming_abort && data.abort_discards() {
+                sequence_abort(kind, &handler)
+            } else {
+                operations_toolbar(data, &handler)
+            }
+        })
+    }
+
+    fn abort_discards(&self) -> bool {
+        matches!(&self.state, RepositoryState::Ready(data) if data.abort_discards())
     }
 
     fn conflict_result_field(&self, cx: &mut Context<Self>) -> Option<TextInput> {
@@ -880,7 +952,6 @@ impl RepositoryView {
                     })
                 },
             )
-            .multiline(theme::CONFLICT_PANES_HEIGHT_PX)
             .language(language),
         )
     }

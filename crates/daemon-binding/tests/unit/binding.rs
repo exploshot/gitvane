@@ -10,17 +10,9 @@ const SUBMODULE_PATH: &str = "vendor/library";
 const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 fn commit_subtree_fixture(repository: &git2::Repository, path: &Path, body: &str) {
     std::fs::write(path.join(SUBTREE_SOURCE_FILE), body).unwrap();
-    let mut index = repository.index().unwrap();
-    index.add_path(Path::new(SUBTREE_SOURCE_FILE)).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let parents = match repository.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parents: Vec<_> = parents.iter().collect();
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).unwrap();
+    test_support::stage(repository, SUBTREE_SOURCE_FILE);
+    let signature = test_support::signature("Fixture", "fixture@example.test");
+    test_support::commit_index(repository, "fixture", &signature);
 }
 
 fn leases() -> Arc<agents::LeaseService> {
@@ -148,6 +140,35 @@ fn enroll(scope: &RepositoryScope, path: &Path) {
         .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn index_progress_answers_when_an_index_moves() {
+    let (root, scope, scheduler, mut binding) = fixture();
+    let repository = git2::Repository::open(root.path()).unwrap();
+    commit_subtree_fixture(&repository, root.path(), "content");
+    let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        scope,
+        scheduler,
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
+    binding.services.history_index = Some(Arc::clone(&history));
+    let session = welcome("session-index-progress");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let mut wait = request(&session, grant.clone(), 1);
+    wait.params = RepositoryOperation::IndexProgress { seen: Some(0) };
+    let mut read = request(&session, grant, 2);
+    read.params = ReadOperation::MessageInsights { message: None }.into();
+    let (progress, insights) = tokio::join!(
+        binding.execute(wait, Cancellation::default()),
+        binding.execute(read, Cancellation::default()),
+    );
+    insights.unwrap();
+    assert!(matches!(progress.unwrap(), RepositoryResult::IndexProgress { generation: Some(1..) }));
+    tokio::task::spawn_blocking(move || history.shutdown()).await.unwrap().unwrap();
+}
+
 struct PendingFlowCancellation {
     entered: Notify,
     cancellation_started: Notify,
@@ -248,6 +269,7 @@ async fn revoking_grant_waits_for_admitted_flow_driver_to_stop() {
         inner: blocked.clone(),
         lifecycle: Arc::clone(&binding.lifecycle),
         operation,
+        _running: Arc::clone(&binding.lifecycle.flow_runners),
     });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service
@@ -307,6 +329,7 @@ async fn closing_the_client_session_keeps_an_admitted_flow_running() {
         inner: blocked.clone(),
         lifecycle: Arc::clone(&binding.lifecycle),
         operation,
+        _running: Arc::clone(&binding.lifecycle.flow_runners),
     });
     let service = FlowService::new(Arc::clone(&store), runner);
     let execution = service
@@ -1330,7 +1353,7 @@ fn check_definition() -> shared_types::LocalCheckDefinition {
 async fn local_check_definition_mutations_refuse_cancelled_invalid_and_revoked_requests() {
     let (root, _, _, binding) = fixture();
     let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
-    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let binding = binding.with_preview_mapping_opener(move || Ok(Arc::clone(&store)));
     let session = welcome("session-check-refusals-0001");
     binding.session_opened(&session).unwrap();
     let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
@@ -1388,4 +1411,68 @@ fn agent_run_host_preserves_incompatible_schema_refusal() {
         host.current(),
         Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy })
     ));
+}
+
+#[tokio::test]
+async fn local_subtree_push_respects_destination_publication_lease() {
+    let (source, scope, _, binding) = fixture();
+    let binding =
+        binding.with_transport_credentials(Arc::new(providers_remote::HostSshAgent::disabled()));
+    let library = tempfile::tempdir().unwrap();
+    commit_subtree_fixture(
+        &git2::Repository::init(library.path()).unwrap(),
+        library.path(),
+        "library\n",
+    );
+    let destination = tempfile::tempdir().unwrap();
+    let target = git2::build::RepoBuilder::new()
+        .bare(true)
+        .clone(library.path().to_str().unwrap(), destination.path())
+        .unwrap();
+    let repository = git2::Repository::open(source.path()).unwrap();
+    commit_subtree_fixture(&repository, source.path(), "source\n");
+    repository.config().unwrap().set_str("user.name", "Fixture").unwrap();
+    repository.config().unwrap().set_str("user.email", "fixture@example.test").unwrap();
+    git_engine::add_subtree_with_remote(
+        source.path().to_str().unwrap(),
+        &shared_types::SubtreeAddRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: destination.path().to_str().unwrap().to_owned(),
+            git_ref: "HEAD".to_owned(),
+            squash: true,
+            configured_remote: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &|| Ok(()),
+    )
+    .unwrap();
+    enroll(&scope, destination.path());
+    let session = welcome("subtree-push-destination-lease");
+    binding.session_opened(&session).unwrap();
+    let source_grant = binding.grant_repository(&session.session_id, source.path()).await.unwrap();
+    binding.grant_repository(&session.session_id, destination.path()).await.unwrap();
+    let lease = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(destination.path()).unwrap()),
+        "worker",
+        "destination",
+    )
+    .unwrap();
+    let mut push = request(&session, source_grant.clone(), 1);
+    push.method = RpcMethod::RepositoryTransport;
+    push.params = RepositoryOperation::Transport(TransportOperation::PushSubtree {
+        request: shared_types::SubtreePushRequest {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            remote_url: destination.path().to_str().unwrap().to_owned(),
+            git_ref: "exported".to_owned(),
+            configured_remote: None,
+        },
+    });
+    let error = binding.execute(push.clone(), Cancellation::default()).await.unwrap_err();
+    assert!(matches!(error, Error::RepositoryScopeBusy), "{error:?}");
+    assert!(target.find_reference("refs/heads/exported").is_err());
+    drop(lease);
+    push.id = RequestId::new(2).unwrap();
+    binding.execute(push, Cancellation::default()).await.unwrap();
+    assert!(target.find_reference("refs/heads/exported").is_ok());
 }

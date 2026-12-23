@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "../../agents/tests/private/process_identity.rs"]
+mod process_identity;
+
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
@@ -18,6 +21,7 @@ use std::sync::{
 use std::time::Duration;
 use tokio::net::UnixListener;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
+use workspace_runtime::daemon_runtime::run_host_directory;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::reads::ReadServices;
@@ -242,16 +246,15 @@ fn marker_for_dead_process() -> String {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let identity = agents::process_identity_json_for_test(child.id());
+    let identity = process_identity::process_identity_json(child.id());
     child.kill().unwrap();
     child.wait().unwrap();
-    identity.unwrap()
+    identity
 }
 
 fn marker_with_reused_pid() -> String {
     let mut identity: Value =
-        serde_json::from_str(&agents::process_identity_json_for_test(std::process::id()).unwrap())
-            .unwrap();
+        serde_json::from_str(&agents::current_process_identity_json().unwrap()).unwrap();
     let start = identity["start_time"].as_u64().unwrap();
     identity["start_time"] = Value::from(start + 1);
     identity.to_string()
@@ -388,6 +391,31 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
     assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
     assert_all_present(&landed.worktrees);
     assert_no_branches_cleaned(&landed);
+}
+
+#[test]
+fn a_crashed_run_host_blocks_no_repository_and_its_own_leftovers_are_removed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "crashed-host-data", PRIVATE_MODE);
+    let root = tempfile::Builder::new().prefix("gvh").tempdir_in("/tmp").unwrap();
+    let base = directory(&root.path().canonicalize().unwrap(), "base", PRIVATE_MODE);
+    let common = landed.fixture.repo.commondir().canonicalize().unwrap();
+    let crashed = |common: &Path| {
+        let name = run_host_directory(common).file_name().unwrap().to_str().unwrap().to_owned();
+        let runtime = directory(&base, &name, PRIVATE_MODE);
+        std::fs::write(runtime.join("token"), SECRET).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(runtime.join(DAEMON_SOCKET_NAME)).unwrap());
+        runtime
+    };
+    let own = crashed(&common);
+    let other = crashed(Path::new("/other/repository/.git"));
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &base, None));
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(removed_branches(&reply).len(), BRANCHES.len(), "{reply}");
+    assert!(!own.exists());
+    assert!(other.exists());
 }
 
 struct PairRun {

@@ -1,12 +1,10 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
 use crate::SqlStore;
 use crate::durable_blob::{self, grantee_key, grantee_prefix};
 use crate::engine::{AUTHORIZED_REPOSITORIES, RecordVersion, WriteSet};
-use crate::error::{store_err, store_failure};
+use crate::error::{current_unix_seconds, store_err, store_failure};
 use crate::sql::payload_bytes_of;
 
 const SUBJECT: &str = AUTHORIZED_REPOSITORIES.name();
@@ -49,7 +47,7 @@ pub fn record_authorized_repository(
 ) -> Result<()> {
     validate_identity(identity)?;
     validate_path(canonical_path)?;
-    let granted_at_unix_seconds = current_unix_seconds()?;
+    let granted_at_unix_seconds = current_unix_seconds(SUBJECT)?;
     let grant = AuthorizedRepositoryGrant {
         identity: identity.to_owned(),
         canonical_path: canonical_path.to_owned(),
@@ -94,14 +92,13 @@ fn write_grant(
                 ));
             }
             let mut writes = WriteSet::new();
-            durable_blob::put_versioned(
+            durable_blob::put(
                 &mut writes,
                 &AUTHORIZED_REPOSITORIES,
                 &key,
                 &identity,
                 &value,
                 AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
-                existing,
             )?;
             Ok((writes, ()))
         })
@@ -160,15 +157,14 @@ pub fn rekey_authorized_repository(
                 grant.identity = identity.clone();
                 let value = encode_grant(&grant)?;
                 let mut writes = WriteSet::new();
-                writes.delete_if(&AUTHORIZED_REPOSITORIES, &old_key, old.version)?;
-                durable_blob::put_versioned(
+                writes.delete(&AUTHORIZED_REPOSITORIES, &old_key)?;
+                durable_blob::put(
                     &mut writes,
                     &AUTHORIZED_REPOSITORIES,
                     &new_key,
                     &identity,
                     &value,
                     AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
-                    RecordVersion::ABSENT,
                 )?;
                 Ok((writes, ()))
             })
@@ -288,20 +284,4 @@ fn validate_path(path: &str) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-fn current_unix_seconds() -> Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error::Store {
-            operation: "current_unix_seconds",
-            table: SUBJECT.to_owned(),
-            detail: error.to_string(),
-        })?
-        .as_secs();
-    i64::try_from(elapsed).map_err(|error| Error::Store {
-        operation: "current_unix_seconds",
-        table: SUBJECT.to_owned(),
-        detail: error.to_string(),
-    })
 }

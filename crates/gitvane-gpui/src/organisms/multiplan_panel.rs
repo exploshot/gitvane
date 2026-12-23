@@ -3,27 +3,30 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge, button,
-    icon_button, inline_row, meta_text, mono_text, muted_text, press, press_if, secondary_button,
-    section_title, text_input, toggle,
+    ActionHandler, ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge,
+    button, icon_button, inline_row, meta_text, mono_text, muted_text, press, press_if,
+    secondary_button, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_ACCEPT_ID, MULTIPLAN_ANSWER_ID, MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID,
-    MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID, MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID,
-    MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID, MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID,
-    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID, MULTIPLAN_OPEN_PR_ID,
-    MULTIPLAN_PANEL_BRANCH_SELECTOR, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID,
-    MULTIPLAN_REOPEN_ID, MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID,
-    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector,
-    multiplan_question_button_id, prefixed_id,
+    MULTIPLAN_ACCEPT_ID, MULTIPLAN_AGENT_QUESTIONS_TOGGLE_ID, MULTIPLAN_ANSWER_ID,
+    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID,
+    MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID, MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID,
+    MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID, MULTIPLAN_HINT_SELECTOR,
+    MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID, MULTIPLAN_OPEN_PR_ID, MULTIPLAN_PANEL_BRANCH_SELECTOR,
+    MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REOPEN_ID,
+    MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
+    MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector, multiplan_question_button_id,
+    prefixed_id,
 };
 use crate::model::{
-    AskAction, AskDraft, AskField, MultiplanApprovalView, MultiplanCheckView, MultiplanDetailState,
-    MultiplanPanelView, MultiplanQuestionView, MultiplanSummaryView, MultiplanTab, QuestionAction,
+    AskAction, AskDraft, AskField, MultiplanAction, MultiplanApprovalView, MultiplanCheckView,
+    MultiplanDetailState, MultiplanPanelView, MultiplanQuestionView, MultiplanSummaryView,
+    MultiplanTab, QuestionAction,
 };
 use crate::molecules::{copy_button, identified_branch_chip, radio_row};
-use crate::organisms::{detail_frame, pull_request_detail_empty};
+use crate::organisms::multiplan_edit::{WaitLinks, card_editor, step_editor};
+use crate::organisms::{DetailPlacement, detail_frame, pull_request_detail_empty};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -33,6 +36,7 @@ pub struct PanelHandlers<'a> {
     pub on_ask_edit: &'a dyn Fn(AskField) -> TextEditHandler,
     pub on_note: &'a dyn Fn(&str) -> TextEditHandler,
     pub on_confirm: ClickHandler,
+    pub on_toggle_agent_questions: ClickHandler,
     pub on_approve: ClickHandler,
     pub on_start: ClickHandler,
     pub on_open_pr: ClickHandler,
@@ -43,6 +47,7 @@ pub struct MultiplanDetailHandlers<'a> {
     pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_close: ClickHandler,
     pub on_repository: ClickHandler,
+    pub on_action: &'a ActionHandler<MultiplanAction>,
     pub panel: PanelHandlers<'a>,
 }
 
@@ -162,6 +167,18 @@ fn ask_form(
         ))
 }
 
+fn agent_questions_toggle(panel: &MultiplanPanelView, on_toggle: ClickHandler) -> Div {
+    layout::column(layout::COMPACT).child(meta_text(copy::MULTIPLAN_AGENT_QUESTIONS_TOGGLE)).child(
+        inline_row()
+            .child(toggle(
+                MULTIPLAN_AGENT_QUESTIONS_TOGGLE_ID,
+                panel.agent_questions_enabled,
+                panel.can_toggle_agent_questions.then_some(on_toggle),
+            ))
+            .child(muted_text(copy::MULTIPLAN_AGENT_QUESTIONS_HINT)),
+    )
+}
+
 fn content_hash(hash: &str, copied: bool, on_copy: ClickHandler) -> Div {
     let full = hash.to_owned();
     let copy_hash = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -233,6 +250,7 @@ fn state_body(
         on_ask_edit,
         on_note,
         on_confirm,
+        on_toggle_agent_questions,
         on_approve,
         on_start,
         on_open_pr,
@@ -303,6 +321,7 @@ fn state_body(
             )),
     )
     .children(panel.ask.as_ref().map(|ask| ask_form(ask, panel.can_ask, on_ask, on_ask_edit)))
+    .child(agent_questions_toggle(panel, on_toggle_agent_questions))
 }
 
 pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_>) -> AnyElement {
@@ -314,12 +333,16 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
     else {
         return pull_request_detail_empty();
     };
-    let MultiplanDetailHandlers { on_pick, on_close, on_repository, panel: actions } = handlers;
-    let (on_action, on_note) = (actions.on_action, actions.on_note);
+    let MultiplanDetailHandlers { on_pick, on_close, on_repository, on_action, panel: actions } =
+        handlers;
+    let (on_question, on_note) = (actions.on_action, actions.on_note);
+    let card = tab.approval_plan().and_then(|id| tab.plan_card(id));
+    let waits =
+        WaitLinks { prefix: MULTIPLAN_DEPENDS_LINK_PREFIX, open: MultiplanAction::QueueDecide };
     let nav = |id, icon, label, (target, enabled): (String, bool)| {
         icon_button(id, icon, label, IconButtonKind::Compact, press_if(enabled, on_pick(&target)))
     };
-    let render_question = |item: &MultiplanQuestionView| question(item, on_action, on_note);
+    let render_question = |item: &MultiplanQuestionView| question(item, on_question, on_note);
     let toolbar = inline_row()
         .child(layout::flexible().child(section_title(panel.heading.clone())))
         .child(badge(panel.read.label.clone(), panel.read.tone))
@@ -353,22 +376,34 @@ pub fn multiplan_detail(tab: &MultiplanTab, handlers: MultiplanDetailHandlers<'_
                 ),
             )
         }))
-        .children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row))
+        .children(card.as_ref().map(|card| card_editor(tab, card, &waits, on_action)))
+        .children(
+            tab.approval_plan()
+                .filter(|id| tab.is_building(id))
+                .map(|_| muted_text(copy::MULTIPLAN_BUILDING)),
+        )
+        .child(match &card {
+            Some(card) => step_editor(tab, card, on_action),
+            None => div().children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row)),
+        })
         .children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, check_row))
         .child(state_body(&panel, approval, actions))
         .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &panel.answered, render_question))
         .children(group(copy::MULTIPLAN_PANEL_SUGGESTIONS, &panel.suggested, render_question))
-        .children(links(
-            copy::MULTIPLAN_DEPENDS_ON,
-            MULTIPLAN_DEPENDS_LINK_PREFIX,
-            &panel.depends_on,
-            on_pick,
-        ))
+        .children(
+            links(
+                copy::MULTIPLAN_DEPENDS_ON,
+                MULTIPLAN_DEPENDS_LINK_PREFIX,
+                &panel.depends_on,
+                on_pick,
+            )
+            .filter(|_| card.is_none()),
+        )
         .children(links(
             copy::MULTIPLAN_UNBLOCKS,
             MULTIPLAN_UNBLOCKS_LINK_PREFIX,
             &panel.unblocks,
             on_pick,
         ));
-    detail_frame(div().child(toolbar), body).into_any_element()
+    detail_frame(DetailPlacement::Pane, div().child(toolbar), body).into_any_element()
 }

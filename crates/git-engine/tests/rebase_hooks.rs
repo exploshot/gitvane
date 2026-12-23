@@ -29,8 +29,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         let base = commit(&repository, "base", "base.txt", "base\n");
         let first = commit(&repository, "first", "first.txt", "first\n");
         let second = commit(&repository, "second", "second.txt", "second\n");

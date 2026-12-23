@@ -58,40 +58,6 @@ const ACTION_REQUEST_CHANGES: &str = "request-changes";
 const DEFAULT_KIND: &str = "review-thread-comment";
 const KIND_REVIEW_SUMMARY: &str = "review-summary";
 const KIND_ISSUE_COMMENT: &str = "issue-comment";
-const REPLY_NAMES: ActionNames =
-    ActionNames { command: "review.provider.reply", preview: "review.provider.reply-preview" };
-const RESOLVE_NAMES: ActionNames =
-    ActionNames { command: "review.provider.resolve", preview: "review.provider.resolve-preview" };
-const UNRESOLVE_NAMES: ActionNames = ActionNames {
-    command: "review.provider.unresolve",
-    preview: "review.provider.unresolve-preview",
-};
-const EDIT_NAMES: ActionNames =
-    ActionNames { command: "review.provider.edit", preview: "review.provider.edit-preview" };
-const DELETE_NAMES: ActionNames =
-    ActionNames { command: "review.provider.delete", preview: "review.provider.delete-preview" };
-const REACT_NAMES: ActionNames =
-    ActionNames { command: "review.provider.react", preview: "review.provider.react-preview" };
-const THREAD_NAMES: ActionNames =
-    ActionNames { command: "review.provider.thread", preview: "review.provider.thread-preview" };
-const CONVERSATION_NAMES: ActionNames = ActionNames {
-    command: "review.provider.conversation",
-    preview: "review.provider.conversation-preview",
-};
-const PENDING_START_NAMES: ActionNames = ActionNames {
-    command: "review.provider.pending-start",
-    preview: "review.provider.pending-start-preview",
-};
-const PENDING_SUBMIT_NAMES: ActionNames = ActionNames {
-    command: "review.provider.pending-submit",
-    preview: "review.provider.pending-submit-preview",
-};
-const DISMISS_NAMES: ActionNames =
-    ActionNames { command: "review.provider.dismiss", preview: "review.provider.dismiss-preview" };
-const MINIMIZE_NAMES: ActionNames = ActionNames {
-    command: "review.provider.minimize",
-    preview: "review.provider.minimize-preview",
-};
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ReviewTargetArgs {
@@ -118,12 +84,42 @@ pub struct CommentBodyArgs {
     body_file: Option<PathBuf>,
 }
 
-#[derive(Debug, Subcommand, PartialEq, Eq)]
-pub enum CommentWriteCommand {
+macro_rules! comment_commands {
+    ($target:ident, $confirm:ident; $(
+        $(#[$attribute:meta])* $variant:ident {
+            $($(#[$field_attribute:meta])* $field:ident: $field_type:ty,)*
+        } => $request:expr
+    ),* $(,)?) => {
+        #[derive(Debug, Subcommand, PartialEq, Eq)]
+        pub enum CommentWriteCommand {
+            $(
+                $(#[$attribute])*
+                $variant {
+                    #[command(flatten)]
+                    $target: ReviewTargetArgs,
+                    $($(#[$field_attribute])* $field: $field_type,)*
+                    #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
+                    $confirm: Option<String>,
+                },
+            )*
+        }
+
+        impl CommentWriteCommand {
+            fn into_request(self) -> Result<(ProviderCommentWrite, Option<String>), Failure> {
+                match self {
+                    $(Self::$variant { $target, $($field,)* $confirm } => {
+                        Ok(($request, $confirm))
+                    },)*
+                }
+            }
+        }
+    };
+}
+
+comment_commands! {
+    target, confirm;
     #[command(about = "Reply to a review thread")]
     Reply {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = THREAD_ID_HELP)]
         thread_id: String,
         #[arg(long, value_parser = crate::parse_text, help = ROOT_COMMENT_ID_HELP)]
@@ -132,68 +128,69 @@ pub enum CommentWriteCommand {
         expected_head: String,
         #[command(flatten)]
         body: CommentBodyArgs,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::Reply(ProviderReplyRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        thread_id,
+        root_comment_id,
+        body: comment_body(body)?,
+        expected_head,
+    }),
     #[command(about = "Resolve a review thread")]
     Resolve {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = THREAD_ID_HELP)]
         thread_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => resolve_request(&target, thread_id, true)?,
     #[command(about = "Reopen a resolved review thread")]
     Unresolve {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = THREAD_ID_HELP)]
         thread_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => resolve_request(&target, thread_id, false)?,
     #[command(about = "Edit a review comment or the body of the pending review")]
     Edit {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_enum, default_value = DEFAULT_KIND, help = KIND_HELP)]
         kind: CommentKindArg,
         #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
         comment_id: String,
         #[command(flatten)]
         body: CommentBodyArgs,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        kind: kind.into(),
+        comment_id,
+        body: comment_body(body)?,
+    }),
     #[command(about = "Delete a review comment or the pending review")]
     Delete {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_enum, default_value = DEFAULT_KIND, help = KIND_HELP)]
         kind: CommentKindArg,
         #[arg(long, value_parser = crate::parse_text, help = COMMENT_ID_HELP)]
         comment_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::Delete(ProviderDeleteCommentRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        kind: kind.into(),
+        comment_id,
+    }),
     #[command(about = "Add or remove a reaction on a review comment")]
     React {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[command(flatten)]
         comment: CommentIdArgs,
         #[arg(long, value_enum, help = REACTION_HELP)]
         content: ReactionArg,
         #[arg(long, help = REMOVE_HELP)]
         remove: bool,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::React(ProviderReactRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        kind: comment.kind.into(),
+        comment_id: comment.comment_id,
+        content: content.into(),
+        add: !remove,
+    }),
     #[command(about = "Start a review thread on a line, a line range or a file")]
     Thread {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
         expected_head: String,
         #[arg(long, value_parser = crate::parse_text, help = PATH_HELP)]
@@ -208,33 +205,56 @@ pub enum CommentWriteCommand {
         side: Option<SideArg>,
         #[command(flatten)]
         body: CommentBodyArgs,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
+    } => {
+        let anchor = match (file, line, side) {
+            (true, _, _) => ProviderThreadAnchor::File,
+            (false, Some(line), Some(side)) => {
+                let side: shared_types::DiffSide = side.into();
+                ProviderThreadAnchor::Line {
+                    side,
+                    line,
+                    start_line,
+                    start_side: start_line.map(|_| side),
+                }
+            }
+            _ => {
+                return Err(
+                    Error::Validation { reason: THREAD_ANCHOR_INVALID.to_owned() }.into()
+                );
+            }
+        };
+        ProviderCommentWrite::NewThread(ProviderNewThreadRequest {
+            repository: repository(&target)?,
+            number: target.number,
+            expected_head,
+            path,
+            anchor,
+            body: comment_body(body)?,
+        })
     },
     #[command(about = "Add a comment to the pull request conversation")]
     Conversation {
         #[command(flatten)]
-        target: ReviewTargetArgs,
-        #[command(flatten)]
         body: CommentBodyArgs,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::IssueComment(ProviderIssueCommentRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        body: comment_body(body)?,
+    }),
     #[command(about = "Start a pending review pinned to the pull request head")]
     PendingStart {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
         expected_head: String,
         #[arg(long, value_parser = crate::parse_text, help = BODY_HELP)]
         body: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::StartPending(ProviderStartPendingRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        expected_head,
+        body: optional_body(body)?,
+    }),
     #[command(about = "Submit the pending review")]
     PendingSubmit {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = REVIEW_ID_HELP)]
         review_id: String,
         #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
@@ -243,133 +263,50 @@ pub enum CommentWriteCommand {
         action: ReviewActionArg,
         #[arg(long, value_parser = crate::parse_text, help = BODY_HELP)]
         body: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::SubmitPending(ProviderSubmitPendingRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        review_id,
+        expected_head,
+        action: action.into(),
+        body: optional_body(body)?,
+    }),
     #[command(about = "Dismiss a submitted review")]
     Dismiss {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[arg(long, value_parser = crate::parse_text, help = REVIEW_ID_HELP)]
         review_id: String,
         #[arg(long, value_parser = crate::parse_text, help = MESSAGE_HELP)]
         message: String,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::DismissReview(ProviderDismissReviewRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        review_id,
+        message,
+    }),
     #[command(about = "Minimize a review comment")]
     Minimize {
-        #[command(flatten)]
-        target: ReviewTargetArgs,
         #[command(flatten)]
         comment: CommentIdArgs,
         #[arg(long, value_enum, help = CLASSIFIER_HELP)]
         classifier: ClassifierArg,
-        #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
-        confirm: Option<String>,
-    },
+    } => ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+        repository: repository(&target)?,
+        number: target.number,
+        kind: comment.kind.into(),
+        comment_id: comment.comment_id,
+        change: ProviderMinimizeChange::Minimize { classifier: classifier.into() },
+    }),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum CommentKindArg {
-    ReviewThreadComment,
-    ReviewSummary,
-    IssueComment,
-}
+crate::value_enum! { pub enum CommentKindArg => ProviderCommentKind { ReviewThreadComment, ReviewSummary, IssueComment, } }
 
-impl From<CommentKindArg> for ProviderCommentKind {
-    fn from(value: CommentKindArg) -> Self {
-        match value {
-            CommentKindArg::ReviewThreadComment => Self::ReviewThreadComment,
-            CommentKindArg::ReviewSummary => Self::ReviewSummary,
-            CommentKindArg::IssueComment => Self::IssueComment,
-        }
-    }
-}
+crate::value_enum! { pub enum ReviewActionArg => ProviderReviewAction { Comment, Approve, RequestChanges, } }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ReviewActionArg {
-    Comment,
-    Approve,
-    RequestChanges,
-}
+crate::value_enum! { pub enum SideArg => shared_types::DiffSide { Old, New, } }
 
-impl From<ReviewActionArg> for ProviderReviewAction {
-    fn from(value: ReviewActionArg) -> Self {
-        match value {
-            ReviewActionArg::Comment => Self::Comment,
-            ReviewActionArg::Approve => Self::Approve,
-            ReviewActionArg::RequestChanges => Self::RequestChanges,
-        }
-    }
-}
+crate::value_enum! { pub enum ReactionArg => ProviderReaction { ThumbsUp, ThumbsDown, Laugh, Confused, Heart, Hooray, Rocket, Eyes, } }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum SideArg {
-    Old,
-    New,
-}
-
-impl From<SideArg> for shared_types::DiffSide {
-    fn from(value: SideArg) -> Self {
-        match value {
-            SideArg::Old => Self::Old,
-            SideArg::New => Self::New,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ReactionArg {
-    ThumbsUp,
-    ThumbsDown,
-    Laugh,
-    Confused,
-    Heart,
-    Hooray,
-    Rocket,
-    Eyes,
-}
-
-impl From<ReactionArg> for ProviderReaction {
-    fn from(value: ReactionArg) -> Self {
-        match value {
-            ReactionArg::ThumbsUp => Self::ThumbsUp,
-            ReactionArg::ThumbsDown => Self::ThumbsDown,
-            ReactionArg::Laugh => Self::Laugh,
-            ReactionArg::Confused => Self::Confused,
-            ReactionArg::Heart => Self::Heart,
-            ReactionArg::Hooray => Self::Hooray,
-            ReactionArg::Rocket => Self::Rocket,
-            ReactionArg::Eyes => Self::Eyes,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum ClassifierArg {
-    Abuse,
-    Duplicate,
-    LowQuality,
-    OffTopic,
-    Outdated,
-    Resolved,
-    Spam,
-}
-
-impl From<ClassifierArg> for ProviderMinimizeClassifier {
-    fn from(value: ClassifierArg) -> Self {
-        match value {
-            ClassifierArg::Abuse => Self::Abuse,
-            ClassifierArg::Duplicate => Self::Duplicate,
-            ClassifierArg::LowQuality => Self::LowQuality,
-            ClassifierArg::OffTopic => Self::OffTopic,
-            ClassifierArg::Outdated => Self::Outdated,
-            ClassifierArg::Resolved => Self::Resolved,
-            ClassifierArg::Spam => Self::Spam,
-        }
-    }
-}
+crate::value_enum! { pub enum ClassifierArg => ProviderMinimizeClassifier { Abuse, Duplicate, LowQuality, OffTopic, Outdated, Resolved, Spam, } }
 
 const UNNAMED_VALUE: &str = "review comment value has no command line name";
 
@@ -397,19 +334,26 @@ fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
 }
 
 fn action_names(write: &ProviderCommentWrite) -> ActionNames {
+    macro_rules! names {
+        ($command:literal) => {
+            ActionNames { command: $command, preview: concat!($command, "-preview") }
+        };
+    }
     match write {
-        ProviderCommentWrite::Reply(_) => REPLY_NAMES,
-        ProviderCommentWrite::Resolve(request) if request.resolved => RESOLVE_NAMES,
-        ProviderCommentWrite::Resolve(_) => UNRESOLVE_NAMES,
-        ProviderCommentWrite::Edit(_) => EDIT_NAMES,
-        ProviderCommentWrite::Delete(_) => DELETE_NAMES,
-        ProviderCommentWrite::React(_) => REACT_NAMES,
-        ProviderCommentWrite::Minimize(_) => MINIMIZE_NAMES,
-        ProviderCommentWrite::NewThread(_) => THREAD_NAMES,
-        ProviderCommentWrite::IssueComment(_) => CONVERSATION_NAMES,
-        ProviderCommentWrite::StartPending(_) => PENDING_START_NAMES,
-        ProviderCommentWrite::SubmitPending(_) => PENDING_SUBMIT_NAMES,
-        ProviderCommentWrite::DismissReview(_) => DISMISS_NAMES,
+        ProviderCommentWrite::Reply(_) => names!("review.provider.reply"),
+        ProviderCommentWrite::Resolve(request) if request.resolved => {
+            names!("review.provider.resolve")
+        }
+        ProviderCommentWrite::Resolve(_) => names!("review.provider.unresolve"),
+        ProviderCommentWrite::Edit(_) => names!("review.provider.edit"),
+        ProviderCommentWrite::Delete(_) => names!("review.provider.delete"),
+        ProviderCommentWrite::React(_) => names!("review.provider.react"),
+        ProviderCommentWrite::Minimize(_) => names!("review.provider.minimize"),
+        ProviderCommentWrite::NewThread(_) => names!("review.provider.thread"),
+        ProviderCommentWrite::IssueComment(_) => names!("review.provider.conversation"),
+        ProviderCommentWrite::StartPending(_) => names!("review.provider.pending-start"),
+        ProviderCommentWrite::SubmitPending(_) => names!("review.provider.pending-submit"),
+        ProviderCommentWrite::DismissReview(_) => names!("review.provider.dismiss"),
     }
 }
 
@@ -513,145 +457,6 @@ fn comment_body(args: CommentBodyArgs) -> Result<String, Failure> {
 
 fn repository(target: &ReviewTargetArgs) -> Result<ProviderRepository, Error> {
     parse_payload(&target.repository, INVALID_REPOSITORY)
-}
-
-impl CommentWriteCommand {
-    fn into_request(self) -> Result<(ProviderCommentWrite, Option<String>), Failure> {
-        match self {
-            Self::Reply { target, thread_id, root_comment_id, expected_head, body, confirm } => {
-                let request = ProviderReplyRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    thread_id,
-                    root_comment_id,
-                    body: comment_body(body)?,
-                    expected_head,
-                };
-                Ok((ProviderCommentWrite::Reply(request), confirm))
-            }
-            Self::Resolve { target, thread_id, confirm } => {
-                Ok((resolve_request(&target, thread_id, true)?, confirm))
-            }
-            Self::Unresolve { target, thread_id, confirm } => {
-                Ok((resolve_request(&target, thread_id, false)?, confirm))
-            }
-            Self::Edit { target, kind, comment_id, body, confirm } => {
-                let request = ProviderEditCommentRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    kind: kind.into(),
-                    comment_id,
-                    body: comment_body(body)?,
-                };
-                Ok((ProviderCommentWrite::Edit(request), confirm))
-            }
-            Self::Delete { target, kind, comment_id, confirm } => {
-                let request = ProviderDeleteCommentRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    kind: kind.into(),
-                    comment_id,
-                };
-                Ok((ProviderCommentWrite::Delete(request), confirm))
-            }
-            Self::React { target, comment, content, remove, confirm } => {
-                let request = ProviderReactRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    kind: comment.kind.into(),
-                    comment_id: comment.comment_id,
-                    content: content.into(),
-                    add: !remove,
-                };
-                Ok((ProviderCommentWrite::React(request), confirm))
-            }
-            Self::Thread {
-                target,
-                expected_head,
-                path,
-                file,
-                line,
-                start_line,
-                side,
-                body,
-                confirm,
-            } => {
-                let anchor = match (file, line, side) {
-                    (true, _, _) => ProviderThreadAnchor::File,
-                    (false, Some(line), Some(side)) => {
-                        let side: shared_types::DiffSide = side.into();
-                        ProviderThreadAnchor::Line {
-                            side,
-                            line,
-                            start_line,
-                            start_side: start_line.map(|_| side),
-                        }
-                    }
-                    _ => {
-                        return Err(
-                            Error::Validation { reason: THREAD_ANCHOR_INVALID.to_owned() }.into()
-                        );
-                    }
-                };
-                let request = ProviderNewThreadRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    expected_head,
-                    path,
-                    anchor,
-                    body: comment_body(body)?,
-                };
-                Ok((ProviderCommentWrite::NewThread(request), confirm))
-            }
-            Self::Conversation { target, body, confirm } => {
-                let request = ProviderIssueCommentRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    body: comment_body(body)?,
-                };
-                Ok((ProviderCommentWrite::IssueComment(request), confirm))
-            }
-            Self::PendingStart { target, expected_head, body, confirm } => {
-                let request = ProviderStartPendingRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    expected_head,
-                    body: optional_body(body)?,
-                };
-                Ok((ProviderCommentWrite::StartPending(request), confirm))
-            }
-            Self::PendingSubmit { target, review_id, expected_head, action, body, confirm } => {
-                let request = ProviderSubmitPendingRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    review_id,
-                    expected_head,
-                    action: action.into(),
-                    body: optional_body(body)?,
-                };
-                Ok((ProviderCommentWrite::SubmitPending(request), confirm))
-            }
-            Self::Dismiss { target, review_id, message, confirm } => {
-                let request = ProviderDismissReviewRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    review_id,
-                    message,
-                };
-                Ok((ProviderCommentWrite::DismissReview(request), confirm))
-            }
-            Self::Minimize { target, comment, classifier, confirm } => {
-                let request = ProviderMinimizeRequest {
-                    repository: repository(&target)?,
-                    number: target.number,
-                    kind: comment.kind.into(),
-                    comment_id: comment.comment_id,
-                    change: ProviderMinimizeChange::Minimize { classifier: classifier.into() },
-                };
-                Ok((ProviderCommentWrite::Minimize(request), confirm))
-            }
-        }
-    }
 }
 
 fn resolve_request(

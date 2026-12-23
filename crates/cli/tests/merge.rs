@@ -86,9 +86,7 @@ fn linked_merge_fixture() -> (common::Fixture, std::path::PathBuf) {
 fn linked_merge_fixture_at(name: &str) -> (common::Fixture, std::path::PathBuf) {
     let fixture = common::repository();
     let linked = fixture.temp.path().join(name);
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = test_support::git_command(&fixture.path)
         .args(["worktree", "add", "-b", THEIRS])
         .arg(&linked)
         .output()
@@ -124,9 +122,7 @@ fn merge_cleanup_dirty_linked_worktree_keeps_branch_after_merge() {
 fn merge_cleanup_refuses_another_worktree_operation_before_removal() {
     let (fixture, linked) = linked_merge_fixture();
     let busy = fixture.temp.path().join("busy-worktree");
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = test_support::git_command(&fixture.path)
         .args(["worktree", "add", "-b", "busy"])
         .arg(&busy)
         .output()
@@ -166,9 +162,7 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
     commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&original_branch).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
-    let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     let hooks = fixture.temp.path().join("caller-hooks");
     std::fs::create_dir(&hooks).unwrap();
     let hook = hooks.join("pre-merge-commit");
@@ -181,7 +175,6 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
     .unwrap();
     std::os::unix::fs::symlink(SCRIPT_SHIM, &hook).unwrap();
     let trace = fixture.temp.path().join("merge-hook-trace");
-    drop(config);
     drop(base);
     (fixture, hooks, trace)
 }
@@ -190,9 +183,7 @@ fn merge_hook_fixture() -> (common::Fixture, std::path::PathBuf, std::path::Path
 #[test]
 fn merge_honours_caller_hooks_and_config_like_git() {
     let (stock_fixture, stock_hooks, stock_trace) = merge_hook_fixture();
-    let stock = Command::new("git")
-        .arg("-C")
-        .arg(&stock_fixture.path)
+    let stock = test_support::git_command(&stock_fixture.path)
         .args(["merge", "--no-ff", "-m", "caller merge", THEIRS])
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "core.hooksPath")
@@ -228,14 +219,7 @@ fn structural_source(side: &str) -> String {
 }
 
 fn commit_structural_file(repo: &Repository, content: &str) {
-    std::fs::write(repo.workdir().unwrap().join(STRUCTURAL_PATH), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(STRUCTURAL_PATH)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "structural", &tree, &[&parent]).unwrap();
+    test_support::commit_path(repo, STRUCTURAL_PATH, content, "structural", &common::signature());
 }
 
 #[test]
@@ -299,9 +283,8 @@ pub(super) fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
     let theirs = commit_file(&fixture.repo, THEIRS_CONTENT, THEIRS);
     fixture.repo.set_head(&format!("refs/heads/{OURS}")).unwrap();
     fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    test_support::configure_identity(&fixture.repo, AUTHOR, EMAIL);
     let mut config = fixture.repo.config().unwrap();
-    config.set_str("user.name", AUTHOR).unwrap();
-    config.set_str("user.email", EMAIL).unwrap();
     config.set_str("core.editor", "false").unwrap();
     drop(base);
     (fixture, ours, theirs)
@@ -352,9 +335,7 @@ fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {
     }
     let (exit, continued) = json_in(&gv_fixture.path, ["merge", "continue"]);
     assert_eq!(exit, 0, "{continued}");
-    let stock = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
+    let stock = test_support::git_command(&git_fixture.path)
         .args(["merge", "--continue"])
         .env("GIT_EDITOR", ":")
         .output()
@@ -452,9 +433,7 @@ fn gv_merge_abort_restores_head_index_and_worktree() {
 #[test]
 fn gv_merge_continue_finishes_a_conflict_started_by_stock_git() {
     let (fixture, ours, theirs) = conflicting();
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&fixture.path)
+    let output = test_support::git_command(&fixture.path)
         .arg("merge")
         .arg("--no-edit")
         .arg(THEIRS)

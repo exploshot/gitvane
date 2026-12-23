@@ -28,10 +28,11 @@ use crate::agent_records::{
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
     AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED, AGENT_EGRESS_ALLOWED_OVERFLOW,
-    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_INJECTED_CREDENTIALS,
-    AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
-    AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS,
-    Keyspace, MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE,
+    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_DELIVERIES,
+    AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE,
+    AGENT_RUN_SPENDING, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT,
+    AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS, Keyspace,
+    MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE,
     MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES, Record, RecordKey, RecordVersion, Snapshot,
     WriteSet,
 };
@@ -336,9 +337,8 @@ fn run_detail(
         if steps.len() == page { steps.last().map(|step| step.sequence) } else { None };
     let hex = run_id.to_hex();
     let mut artifact_ids: Vec<String> = snapshot
-        .scan_prefix(&AGENT_ARTIFACTS_BY_RUN, &run_key(&hex))?
+        .scan_values(&AGENT_ARTIFACTS_BY_RUN, &run_key(&hex))?
         .into_iter()
-        .map(|(_, entry)| entry.value)
         .filter(|id| after_artifact_id.as_ref().is_none_or(|after| id > after))
         .collect();
     let next_artifact_id = if artifact_ids.len() > page {
@@ -355,22 +355,14 @@ fn run_detail(
             to_artifact(record.value)
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut denial_rows: Vec<StoredAgentEgressDenial> = snapshot
-        .scan_prefix(&AGENT_EGRESS_DENIALS, &run_key(&hex))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let mut denial_rows = snapshot.scan_values(&AGENT_EGRESS_DENIALS, &run_key(&hex))?;
     if denial_rows.len() > AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX as usize {
         return Err(unavailable());
     }
     denial_rows.sort_by(|a, b| {
         a.first_seen_at_ms.cmp(&b.first_seen_at_ms).then_with(|| a.host.cmp(&b.host))
     });
-    let allowed_rows: Vec<StoredAgentEgressAllowed> = snapshot
-        .scan_prefix(&AGENT_EGRESS_ALLOWED, &run_key(&hex))?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect();
+    let allowed_rows = snapshot.scan_values(&AGENT_EGRESS_ALLOWED, &run_key(&hex))?;
     if allowed_rows.len() > AGENT_EGRESS_ALLOWED_PER_RUN_MAX as usize {
         return Err(unavailable());
     }
@@ -564,11 +556,16 @@ fn stage_run_removal(
         writes.delete(&AGENT_RUN_STEPS, &RecordKey::new().u64(entry.value))?;
     }
     writes.delete_prefix(&AGENT_RUN_STEPS_BY_RUN, &run)?;
+    if let Some(held) = snapshot.get(&AGENT_RUNS, &run)? {
+        let delivery = RecordKey::new().text(&held.value.repository_id).text(run_id);
+        writes.delete(&AGENT_RUN_DELIVERIES, &delivery)?;
+    }
     writes.delete(&AGENT_RUN_USAGE, &run)?;
     writes.delete(&AGENT_RUN_PROVENANCE, &run)?;
     writes.delete(&AGENT_RUN_PROCESS_IDENTITY, &run)?;
     writes.delete(&AGENT_RUN_UNREAD_OUTPUT, &run)?;
     writes.delete(&AGENT_RUN_INJECTED_CREDENTIALS, &run)?;
+    writes.delete_prefix(&AGENT_RUN_SPENDING, &run)?;
     writes.delete_prefix(&AGENT_TOOL_CALLS, &run)?;
     writes.delete_prefix(&AGENT_EGRESS_DENIALS, &run)?;
     writes.delete(&AGENT_EGRESS_DENIAL_OVERFLOW, &run)?;

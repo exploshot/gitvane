@@ -1,7 +1,7 @@
 use crate::remote_connect::{HOST_BYTES, USER_BYTES, is_absolute_remote_path, ssh_label};
 use crate::remote_protocol::{
-    JsonRpcVersion, MAX_IDENTIFIER_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteCloneJobId,
-    RemoteIncarnationId, RemoteSessionId, RequestId,
+    JsonRpcVersion, MAX_DETAIL_CHARACTERS, MAX_IDENTIFIER_BYTES, ProtocolText,
+    REMOTE_PROTOCOL_VERSION, RemoteCloneJobId, RemoteIncarnationId, RemoteSessionId, RequestId,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
@@ -17,16 +17,16 @@ const CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES: usize = 512;
 // A JSON string escapes '"' and '\' as two-byte sequences; the destination
 // is otherwise unrestricted, so budget for every byte escaping; NGG-285 (F4).
 const CLONE_DESTINATION_JSON_ESCAPE_FACTOR: usize = 2;
+const MAX_UTF8_CHARACTER_BYTES: usize = 4;
 pub const MAX_CLONE_PROGRESS_BYTES: usize = MAX_CLONE_DESTINATION_BYTES
     * CLONE_DESTINATION_JSON_ESCAPE_FACTOR
     + CLONE_PROGRESS_FRAME_IDENTIFIER_COUNT * MAX_IDENTIFIER_BYTES
     + HEX_OID_LENGTHS[1]
+    + MAX_DETAIL_CHARACTERS * MAX_UTF8_CHARACTER_BYTES
     + CLONE_PROGRESS_FRAME_JSON_SCAFFOLD_BYTES;
 pub const MAX_ACTIVE_CLONE_JOBS_PER_SESSION: usize = 2;
 // Bounds replay-protection state for retired jobs; see NGG-285 (B1).
 pub const MAX_RETIRED_CLONE_JOB_IDS: usize = 64;
-pub const REMOTE_CLONE_PROGRESS_EVENT: &str = "remote-clone-progress-event";
-pub const LOCAL_CLONE_PROGRESS_EVENT: &str = "local-clone-progress-event";
 
 const SSH_SCHEME: &str = "ssh://";
 const HTTPS_SCHEME: &str = "https://";
@@ -545,6 +545,8 @@ pub enum CloneCompletion {
     Succeeded {
         head_oid: Option<String>,
         destination: CloneDestination,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkout_failure: Option<CloneCheckoutFailure>,
     },
     Cancelled,
     #[serde(rename_all = "camelCase")]
@@ -552,6 +554,12 @@ pub enum CloneCompletion {
         failure: CloneFailure,
         detail: Option<ProtocolText>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneCheckoutFailure {
+    pub detail: Option<ProtocolText>,
 }
 
 impl CloneCompletion {
@@ -696,9 +704,5 @@ impl CloneProgressOrder {
             self.retired.pop_front();
         }
         self.retired.push_back(job_id);
-    }
-
-    pub fn tracked_len(&self) -> usize {
-        self.tracked.len() + self.retired.len()
     }
 }

@@ -116,9 +116,8 @@ impl Fixture {
 
 fn init_repository(path: &Path) {
     let repository = git2::Repository::init(path).unwrap();
-    let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repository.commit(Some("HEAD"), &signature, &signature, "Fixture", &tree, &[]).unwrap();
+    let signature = test_support::signature("Fixture", "fixture@example.test");
+    test_support::commit_staged_to(&repository, Some("HEAD"), &[], "Fixture", &signature);
 }
 
 async fn request(client: &Client, operation: LiveOperation) -> LiveResult {

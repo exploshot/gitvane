@@ -245,12 +245,7 @@ pub async fn invalidate(store: &SqlStore, key: &CacheKey) -> Result<()> {
 pub async fn marks(store: &SqlStore, scope: &MarkScope) -> Result<BTreeMap<String, i64>> {
     scope
         .access(store, None, |durable, prefix| {
-            Ok(durable
-                .snapshot()?
-                .scan_prefix(&ISSUE_MARKS, &prefix)?
-                .into_iter()
-                .map(|(_, record)| record.value)
-                .collect())
+            Ok(durable.snapshot()?.scan_values(&ISSUE_MARKS, &prefix)?.into_iter().collect())
         })
         .await
 }

@@ -14,19 +14,10 @@ pub fn audit(
     cache: Option<&store::engine::Engine>,
     checkpoint: &impl Fn() -> Result<()>,
 ) -> Result<HistorySizeOutcome> {
-    let snapshot =
-        match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
-            Ok(snapshot) => snapshot,
-            Err(error)
-                if error.is_repository_unavailable()
-                    || matches!(error, Error::Git { .. } | Error::Repo { .. }) =>
-            {
-                return Ok(HistorySizeOutcome::Unavailable {
-                    reason: HistorySizeUnavailable::Repository,
-                });
-            }
-            Err(error) => return Err(error),
-        };
+    let snapshot = match capture_or_unavailable(repo_path, scope)? {
+        Ok(snapshot) => snapshot,
+        Err(outcome) => return Ok(outcome),
+    };
     if snapshot.head_oid.is_none() {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Head });
     }
@@ -90,19 +81,10 @@ pub fn audit(
     if !complete {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::ScanLimit });
     }
-    let current =
-        match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
-            Ok(snapshot) => snapshot,
-            Err(error)
-                if error.is_repository_unavailable()
-                    || matches!(error, Error::Git { .. } | Error::Repo { .. }) =>
-            {
-                return Ok(HistorySizeOutcome::Unavailable {
-                    reason: HistorySizeUnavailable::Repository,
-                });
-            }
-            Err(error) => return Err(error),
-        };
+    let current = match capture_or_unavailable(repo_path, scope)? {
+        Ok(snapshot) => snapshot,
+        Err(outcome) => return Ok(outcome),
+    };
     if current != snapshot {
         return Ok(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Changed });
     }
@@ -125,6 +107,24 @@ pub fn audit(
         store::put_history_size_report(database, &snapshot.repository_id, &report)?;
     }
     Ok(HistorySizeOutcome::Ready(report))
+}
+
+fn capture_or_unavailable(
+    repo_path: &str,
+    scope: &RefScope,
+) -> Result<
+    std::result::Result<git_engine::history_blob_headers::HistoryBlobSnapshot, HistorySizeOutcome>,
+> {
+    match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
+        Ok(snapshot) => Ok(Ok(snapshot)),
+        Err(error)
+            if error.is_repository_unavailable()
+                || matches!(error, Error::Git { .. } | Error::Repo { .. }) =>
+        {
+            Ok(Err(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::Repository }))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn rank(left: &LargeHistoryBlob, right: &LargeHistoryBlob) -> Ordering {

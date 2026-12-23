@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
-use gitvane_gpui::model::{ManagedCommand, ModelField, ModelForm, ModelFormRefusal};
+use gitvane_core::model_providers::ModelKeyService;
+use gitvane_gpui::model::{ManagedCommand, ModelField, ModelForm, ModelFormRefusal, ModelLane};
 use gitvane_gpui::shortcuts::{
     Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, Rebinding, ShortcutRegistry,
 };
-use gitvane_gpui::theme;
 use shared_errors::{Error, SettingsEditRejection};
 use shared_types::ReviewRelationKind;
+use shared_types::account_registry::{OPENROUTER_DEFAULT_MODEL, OPENROUTER_SERVICE_URL};
 use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardSettings};
 use workspace_runtime::settings_document::{BindingEdit, parse_derivation};
 
@@ -120,48 +121,61 @@ fn a_typed_rule_parses_and_a_malformed_one_is_a_typed_rejection() {
 }
 
 const FORM_LABEL: &str = "Work key";
-const FORM_HANDLE: &str = "keychain:work";
-const FORM_ENDPOINT: &str = "https://localhost:11434";
+const FORM_KEY: &str = "controlled-test-secret";
+const FORM_ENDPOINT: &str = "https://models.example.com/v1";
 const FORM_ACCOUNT: &str = "account-1";
 const FORM_REVISION: &str = "revision-1";
 
-fn filled(label: &str, credential: &str) -> ModelForm {
-    let mut form = ModelForm::default();
-    form.toggle();
-    form.set_text(ModelField::Label, label.to_owned());
-    form.set_text(ModelField::Credential, credential.to_owned());
-    form
-}
-
 #[test]
-fn model_form_refuses_an_incomplete_or_non_https_connection() {
+fn model_form_adds_each_service_and_keeps_the_key_out_of_debug_text() {
+    let mut form = ModelForm::default();
+    form.open_add(false);
+    assert_eq!(form.submit(), Err(ModelFormRefusal::Incomplete(ModelField::Label)));
+    form.set_text(ModelField::Label, FORM_LABEL.to_owned());
+    assert_eq!(form.submit(), Err(ModelFormRefusal::Incomplete(ModelField::Key)));
+    form.set_text(ModelField::Key, FORM_KEY.to_owned());
+    let Ok(ManagedCommand::AddModel { service, key, .. }) = form.submit() else {
+        panic!("claude account");
+    };
+    assert_eq!(service, ModelKeyService::Anthropic);
+    assert!(key.secret().is_ok());
+    assert!(!format!("{form:?}{:?}", form.submit()).contains(FORM_KEY));
+
+    form.cycle_lane();
+    form.set_text(ModelField::Key, FORM_KEY.to_owned());
     assert!(matches!(
-        filled("", FORM_HANDLE).submit(),
-        Err(ModelFormRefusal::Incomplete(ModelField::Label, _))
+        form.submit(),
+        Ok(ManagedCommand::AddModel { service: ModelKeyService::Compatible { url, model }, .. })
+            if url == OPENROUTER_SERVICE_URL && model == OPENROUTER_DEFAULT_MODEL
     ));
+
+    form.cycle_lane();
+    form.set_text(ModelField::Key, FORM_KEY.to_owned());
+    form.set_text(ModelField::Model, "coder".to_owned());
+    for refused in ["http://models.example.com", "https://localhost/v1"] {
+        form.set_text(ModelField::Url, refused.to_owned());
+        assert_eq!(form.submit(), Err(ModelFormRefusal::InvalidEndpoint), "{refused}");
+    }
+    form.set_text(ModelField::Url, format!("{FORM_ENDPOINT}/"));
     assert!(matches!(
-        filled(FORM_LABEL, "").submit(),
-        Err(ModelFormRefusal::Incomplete(ModelField::Credential, _))
+        form.submit(),
+        Ok(ManagedCommand::AddModel { service: ModelKeyService::Compatible { url, .. }, .. })
+            if url == FORM_ENDPOINT
     ));
-    let mut local = filled(FORM_LABEL, "http://localhost");
-    local.cycle_lane();
-    local.set_text(ModelField::Credential, "http://localhost".to_owned());
-    assert_eq!(local.submit(), Err(ModelFormRefusal::InvalidEndpoint));
-    local.set_text(ModelField::Credential, theme::MODEL_ENDPOINT_PREFIX.to_owned());
-    assert_eq!(local.submit(), Err(ModelFormRefusal::InvalidEndpoint));
-    local.set_text(ModelField::Credential, FORM_ENDPOINT.to_owned());
-    assert!(matches!(local.submit(), Ok(ManagedCommand::AddModel { .. })));
-    assert!(matches!(
-        filled(FORM_LABEL, FORM_HANDLE).submit(),
-        Ok(ManagedCommand::AddModel { cap: 1, .. })
-    ));
+
+    form.cycle_lane();
+    assert_eq!(form.lane(), ModelLane::Claude);
+    form.open_add(true);
+    for _ in 0..3 {
+        form.cycle_lane();
+    }
+    assert_eq!(form.lane(), ModelLane::OpenAi);
 }
 
 #[test]
 fn model_form_remove_confirms_with_the_account_and_revision() {
     let mut form = ModelForm::default();
     form.open_remove(FORM_ACCOUNT.to_owned(), FORM_LABEL.to_owned(), FORM_REVISION.to_owned());
-    assert!(form.is_open());
     assert_eq!(form.removing(), Some(FORM_LABEL));
     assert_eq!(
         form.submit(),

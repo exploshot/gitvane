@@ -28,8 +28,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let repository = Repository::init(directory.path()).unwrap();
+        let (directory, repository) = test_support::repository();
         commit(&repository, SEED_MESSAGE);
         let trunk = repository.head().unwrap().shorthand().unwrap().to_string();
         Self { directory, repository, trunk }
@@ -150,4 +149,26 @@ fn rename_of_the_checked_out_branch_moves_head_to_the_new_name() {
     assert_eq!(occurrences(&after, RENAMED_BRANCH), SINGLE_MATCH);
     assert_eq!(fixture.head_shorthand(), RENAMED_BRANCH);
     assert_eq!(fixture.head_commit(), tip);
+}
+
+#[test]
+fn rename_updates_an_attached_linked_worktree_head() {
+    let fixture = Fixture::new();
+    fixture.branch_at_head(FEATURE_BRANCH);
+    let linked = fixture.directory.path().join("linked");
+    let reference = fixture.repository.find_reference(UPSTREAM_MERGE).unwrap();
+    fixture
+        .repository
+        .worktree(
+            "linked",
+            &linked,
+            Some(git2::WorktreeAddOptions::new().reference(Some(&reference))),
+        )
+        .unwrap();
+    git_engine::rename_branch(fixture.path(), &request(FEATURE_BRANCH, RENAMED_BRANCH)).unwrap();
+    assert_eq!(
+        Repository::open(linked).unwrap().head().unwrap().shorthand().unwrap(),
+        RENAMED_BRANCH
+    );
+    assert_eq!(fixture.head_shorthand(), fixture.trunk);
 }

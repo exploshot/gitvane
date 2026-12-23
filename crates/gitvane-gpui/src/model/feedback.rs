@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use gpui::RenderImage;
 use providers::feedback::{
     FEEDBACK_MAX_ATTACHMENTS, FEEDBACK_MAX_DESCRIPTION_BYTES, FEEDBACK_MAX_EMAIL_BYTES,
     FEEDBACK_MAX_SUMMARY_BYTES, validate_attachments,
@@ -12,40 +15,29 @@ use crate::copy;
 const EMAIL_SEPARATOR: char = '@';
 const ATTACHMENT_COUNT_REASON: &str = "file count";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FeedbackField {
-    Email,
-    Summary,
-    Description,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FeedbackField {
+        Email => (copy::FEEDBACK_EMAIL, copy::FEEDBACK_EMAIL_PLACEHOLDER, FEEDBACK_MAX_EMAIL_BYTES),
+        Summary => (
+            copy::FEEDBACK_SUMMARY,
+            copy::FEEDBACK_SUMMARY_PLACEHOLDER,
+            FEEDBACK_MAX_SUMMARY_BYTES,
+        ),
+        Description => (
+            copy::FEEDBACK_DESCRIPTION,
+            copy::FEEDBACK_DESCRIPTION_PLACEHOLDER,
+            FEEDBACK_MAX_DESCRIPTION_BYTES,
+        ),
+    }
+    label: &'static str = 0;
+    placeholder: &'static str = 1;
+    limit: usize = 2;
 }
 
 impl FeedbackField {
     pub fn multiline(self) -> bool {
         self == Self::Description
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Email => copy::FEEDBACK_EMAIL,
-            Self::Summary => copy::FEEDBACK_SUMMARY,
-            Self::Description => copy::FEEDBACK_DESCRIPTION,
-        }
-    }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Email => copy::FEEDBACK_EMAIL_PLACEHOLDER,
-            Self::Summary => copy::FEEDBACK_SUMMARY_PLACEHOLDER,
-            Self::Description => copy::FEEDBACK_DESCRIPTION_PLACEHOLDER,
-        }
-    }
-
-    fn limit(self) -> usize {
-        match self {
-            Self::Email => FEEDBACK_MAX_EMAIL_BYTES,
-            Self::Summary => FEEDBACK_MAX_SUMMARY_BYTES,
-            Self::Description => FEEDBACK_MAX_DESCRIPTION_BYTES,
-        }
     }
 }
 
@@ -72,6 +64,12 @@ pub enum FeedbackPending {
 }
 
 #[derive(Debug)]
+pub struct AttachedImage {
+    pub attachment: FeedbackAttachment,
+    pub thumbnail: Option<Arc<RenderImage>>,
+}
+
+#[derive(Debug)]
 pub struct FeedbackForm {
     anonymous: bool,
     email: String,
@@ -81,6 +79,8 @@ pub struct FeedbackForm {
     kinds: Vec<FeedbackKind>,
     kind: Option<usize>,
     attachments: Vec<FeedbackAttachment>,
+    thumbnails: Vec<Option<Arc<RenderImage>>>,
+    retired_thumbnails: Vec<Arc<RenderImage>>,
     log_lines: Vec<String>,
     pending: FeedbackPending,
     uncertain: bool,
@@ -97,6 +97,8 @@ impl Default for FeedbackForm {
             kinds: Vec::new(),
             kind: None,
             attachments: Vec::new(),
+            thumbnails: Vec::new(),
+            retired_thumbnails: Vec::new(),
             log_lines: Vec::new(),
             pending: FeedbackPending::Idle,
             uncertain: false,
@@ -218,6 +220,14 @@ impl FeedbackForm {
         &self.attachments
     }
 
+    pub fn thumbnail(&self, index: usize) -> Option<Arc<RenderImage>> {
+        self.thumbnails.get(index)?.clone()
+    }
+
+    pub fn take_retired_thumbnails(&mut self) -> Vec<Arc<RenderImage>> {
+        std::mem::take(&mut self.retired_thumbnails)
+    }
+
     pub fn log_lines(&self) -> &[String] {
         &self.log_lines
     }
@@ -236,7 +246,15 @@ impl FeedbackForm {
         FEEDBACK_MAX_ATTACHMENTS.saturating_sub(self.attachments.len())
     }
 
-    pub fn add_attachment(&mut self, attachment: FeedbackAttachment) -> Result<()> {
+    pub fn add_image(&mut self, image: AttachedImage) -> Result<()> {
+        self.add_attachment(image.attachment, image.thumbnail)
+    }
+
+    fn add_attachment(
+        &mut self,
+        attachment: FeedbackAttachment,
+        thumbnail: Option<Arc<RenderImage>>,
+    ) -> Result<()> {
         if self.attachments.len() >= FEEDBACK_MAX_ATTACHMENTS {
             return Err(Error::FeedbackAttachmentLimit { reason: ATTACHMENT_COUNT_REASON });
         }
@@ -245,11 +263,12 @@ impl FeedbackForm {
             self.attachments.pop();
             return Err(error);
         }
+        self.thumbnails.push(thumbnail);
         Ok(())
     }
 
     pub fn add_logs(&mut self, text: String, attachment: FeedbackAttachment) -> Result<()> {
-        self.add_attachment(attachment)?;
+        self.add_attachment(attachment, None)?;
         self.log_lines = text.lines().map(str::to_owned).collect();
         Ok(())
     }
@@ -259,19 +278,24 @@ impl FeedbackForm {
             return;
         }
         let removed = self.attachments.remove(index);
+        self.retired_thumbnails.extend(self.thumbnails.remove(index));
         if removed.kind == FeedbackAttachmentKind::Logs {
             self.log_lines.clear();
         }
     }
 
+    fn remove_kind(&mut self, kind: FeedbackAttachmentKind) {
+        if let Some(index) = self.attachments.iter().position(|attached| attached.kind == kind) {
+            self.remove_attachment(index);
+        }
+    }
+
     pub fn remove_view(&mut self) {
-        self.attachments
-            .retain(|attachment| attachment.kind != FeedbackAttachmentKind::ViewScreenshot);
+        self.remove_kind(FeedbackAttachmentKind::ViewScreenshot);
     }
 
     pub fn remove_logs(&mut self) {
-        self.attachments.retain(|attachment| attachment.kind != FeedbackAttachmentKind::Logs);
-        self.log_lines.clear();
+        self.remove_kind(FeedbackAttachmentKind::Logs);
     }
 
     pub fn pending(&self) -> FeedbackPending {
@@ -324,7 +348,13 @@ impl FeedbackForm {
         let kind = self.kind;
         let remembered_email = std::mem::take(&mut self.remembered_email);
         let anonymous = self.anonymous;
+        let retired_thumbnails = std::mem::take(&mut self.thumbnails)
+            .into_iter()
+            .flatten()
+            .chain(self.take_retired_thumbnails())
+            .collect();
         *self = Self::default();
+        self.retired_thumbnails = retired_thumbnails;
         self.kinds = kinds;
         self.kind = kind;
         self.remembered_email = remembered_email;

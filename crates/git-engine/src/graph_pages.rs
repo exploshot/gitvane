@@ -1,14 +1,11 @@
 use std::collections::{
-    BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque,
+    BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque,
     hash_map::{self, RandomState},
 };
 use std::fs::{self, File};
 use std::hash::BuildHasher;
-use std::io::{BufRead, BufReader, Read, Seek, Write};
-#[cfg(unix)]
-use std::os::fd::AsRawFd;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -25,9 +22,14 @@ use crate::commit_graph::{
     CommitFrontier, capture_commit_graph_refs_for_log, capture_commit_graph_refs_for_log_resume,
     commit_node, order_commit_window,
 };
-use crate::git_environment::spawn_error;
+use crate::log_text::LogText;
+use crate::log_walk::{
+    LOG_OPERATION, LogOrder, LogRange, LogRecord, LogWalker, drawn_commits, walk_log,
+};
 use crate::repository::{git_err, open_captured_repository, open_repository};
-use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
+use crate::{
+    CommitGraphRefSnapshot, GitEnvironmentPolicy, caller_config, capture_commit_graph_refs_filtered,
+};
 use text_graph::{TextGraph, TextGraphCommit, TextGraphState};
 
 mod text_graph;
@@ -46,7 +48,6 @@ const MAX_RENDERED_LOG_BYTES: usize = (shared_types::remote_protocol::MAX_RESPON
     - MAX_RESPONSE_BYTES
     - REMOTE_RESPONSE_ENVELOPE_BYTES)
     / MAX_JSON_BYTES_PER_TEXT_BYTE;
-const MAX_GIT_LOG_ERROR_BYTES: u64 = 64 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const PAGE_LOOKAHEAD_NODES: usize = 1;
 const MAX_SEED_TIPS: usize = 10_000;
@@ -62,7 +63,7 @@ const SNAPSHOT_TOKEN_LENGTH: usize = TOKEN_PART_LENGTH * 2;
 const CURSOR_SEPARATOR: char = '-';
 const PAGE_OPERATION: &str = "commit_graph_page";
 const PORTABLE_CURSOR_VERSION: &[u8] = b"gv-log-v3";
-const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v16";
+const STREAMED_LOG_CURSOR_VERSION: &[u8] = b"gv-log-v17";
 const MAX_FRONTIER_COMMITS: usize = 4_096;
 const MAX_DATED_SEEN_COMMITS: usize = 256;
 const MAX_ROOT_ASSOCIATIONS: usize = MAX_FRONTIER_COMMITS * 2;
@@ -88,29 +89,10 @@ const STREAMED_CURSOR_STATE_DIR: &str = "gitvane-log-cursor-state";
 const STREAMED_CURSOR_STATE_NAME_BYTES: usize = STREAMED_CURSOR_KEY_BYTES * 2;
 #[cfg(unix)]
 const PRIVATE_DIR_MODE: u32 = 0o700;
-const MIN_ABBREVIATED_OID_LENGTH: usize = 4;
-const GRAPH_RAIL_CHARACTERS: &str = " |/\\_-.*";
-const GRAPH_COMMIT_MARK: char = '*';
-const MEDIUM_COMMIT_PREFIX: &str = "commit ";
-const GRAPH_BODY_INDENT: &str = "    ";
 const CARRIED_GRAPH_RAILS: usize = 2;
-const TOPO_ORDER_OPTION: &str = "--topo-order";
-const NO_WALK_OPTION: &str = "--no-walk=unsorted";
-const OID_RECORD_FORMAT: &str = "--format=%H";
-const WALK_RECORD_FORMAT: &str = "--format=%H %ct %P";
-const WALK_RECORD_SEPARATOR: char = ' ';
-const UNFORMATTED_COMMIT_TIME: i64 = 0;
-const REV_LIST_COMMAND: &str = "rev-list";
-const REV_LIST_STDIN_OPTION: &str = "--stdin";
-const NO_COMMIT_HEADER_OPTION: &str = "--no-commit-header";
-const DEFAULT_LOG_REVISION: &str = "HEAD";
 const UNKNOWN_WALK_RECORD: &str = "log walk left the resumable frontier";
-const PHASE_OVERLAP: &str = "topological walk crosses an excluded history";
 const WALK_INCOMPLETE: &str = "log walk ended before the page boundary";
 const MISSING_WALK_STATE: &str = "log cursor carries no walk state";
-const LINE_TERMINATOR: u8 = b'\n';
-const RECORD_TERMINATOR: u8 = 0;
-const GIT_LOG_OPERATION: &str = "filter_log";
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -186,7 +168,6 @@ struct LogWalk<'a> {
     hidden: &'a [String],
     filter: &'a LogFilter,
     graph: bool,
-    environment: crate::GitEnvironmentPolicy,
 }
 
 struct PinLaneWindow<'a> {
@@ -281,11 +262,6 @@ struct StreamedPageFrame<'a> {
     response_bytes: usize,
 }
 
-enum GraphRenderInput<'a> {
-    Cursor(Option<&'a GraphCursor>),
-    State(Option<&'a GraphRenderState>),
-}
-
 struct StreamedPageBody {
     nodes: Vec<CommitNode>,
     layout: Vec<GraphLayoutRow>,
@@ -306,6 +282,7 @@ struct CaptureSelection<'a> {
     log_exclusions: bool,
     log_graph: bool,
     log_filter: &'a LogFilter,
+    environment: GitEnvironmentPolicy,
 }
 
 #[derive(Debug, Clone)]
@@ -337,27 +314,12 @@ impl Default for GraphPageLimits {
 
 #[derive(Debug, Clone, Copy)]
 pub struct GraphParentWalkOptions {
-    pub environment: crate::GitEnvironmentPolicy,
+    pub environment: GitEnvironmentPolicy,
     pub time_budget: Option<Duration>,
 }
 
-impl GraphParentWalkOptions {
-    fn deadline(self) -> Result<Option<Instant>, Error> {
-        self.time_budget
-            .map(|budget| {
-                Instant::now()
-                    .checked_add(budget)
-                    .ok_or_else(|| invalid("graph parent time budget exceeds clock range"))
-            })
-            .transpose()
-    }
-}
-
 impl GraphPageLimits {
-    pub fn parent_walk_options(
-        &self,
-        environment: crate::GitEnvironmentPolicy,
-    ) -> GraphParentWalkOptions {
+    pub fn parent_walk_options(&self, environment: GitEnvironmentPolicy) -> GraphParentWalkOptions {
         GraphParentWalkOptions { environment, time_budget: self.max_parent_walk_time }
     }
 
@@ -407,7 +369,6 @@ impl GraphPageSession {
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
         pinned_sha: Option<&str>,
-        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -426,8 +387,8 @@ impl GraphPageSession {
                 log_exclusions: false,
                 log_graph: false,
                 log_filter: &LogFilter::default(),
+                environment: GitEnvironmentPolicy::ScrubInherited,
             },
-            environment,
             checkpoint,
         )
     }
@@ -438,7 +399,7 @@ impl GraphPageSession {
         page_limit: u32,
         seed_filter: Option<&GraphSeedFilter>,
         selection: LogPageSelection<'_>,
-        environment: crate::GitEnvironmentPolicy,
+        environment: GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -460,8 +421,8 @@ impl GraphPageSession {
                 log_exclusions: true,
                 log_graph: selection.graph,
                 log_filter: selection.filter,
+                environment,
             },
-            environment,
             checkpoint,
         )
     }
@@ -469,20 +430,18 @@ impl GraphPageSession {
     pub fn capture<F>(
         repo_path: &str,
         limits: GraphPageLimits,
-        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
-        Self::capture_filtered(repo_path, limits, None, environment, checkpoint)
+        Self::capture_filtered(repo_path, limits, None, checkpoint)
     }
 
     pub fn capture_filtered<F>(
         repo_path: &str,
         limits: GraphPageLimits,
         seed_filter: Option<&GraphSeedFilter>,
-        environment: crate::GitEnvironmentPolicy,
         checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -498,8 +457,8 @@ impl GraphPageSession {
                 log_exclusions: false,
                 log_graph: false,
                 log_filter: &LogFilter::default(),
+                environment: GitEnvironmentPolicy::ScrubInherited,
             },
-            environment,
             checkpoint,
         )
     }
@@ -508,7 +467,6 @@ impl GraphPageSession {
         repo_path: &str,
         limits: GraphPageLimits,
         selection: CaptureSelection<'_>,
-        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -521,6 +479,7 @@ impl GraphPageSession {
             log_exclusions,
             log_graph,
             log_filter,
+            environment,
         } = selection;
         limits.validate()?;
         if let Some(sha) = pinned_sha {
@@ -542,20 +501,25 @@ impl GraphPageSession {
         }
         let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
         if log_exclusions {
+            caller_config::apply(&repo, environment)?;
             validate_log_hidden_refs(seed_filter)?;
             validate_log_filter(log_filter)?;
         }
         let log_order = if log_exclusions && snapshot.tips().is_empty() {
             Some(Vec::new())
         } else if log_exclusions {
-            Some(log_commit_order(
+            Some(commit_ids(walk_log(
                 &repo,
-                positive_refs,
-                seed_filter,
-                log_filter,
-                log_graph,
-                environment,
-            )?)
+                &LogRange {
+                    positive: positive_refs,
+                    hidden: seed_filter.map_or(&[][..], |seed| seed.hidden_refs.as_slice()),
+                    filter: log_filter,
+                    order: LogOrder::for_graph(log_graph),
+                    skip: 0,
+                    count: Some(MAX_NODES + 1),
+                },
+                &mut checkpoint,
+            )?))
         } else {
             None
         };
@@ -687,157 +651,13 @@ impl GraphPageSession {
     pub fn snapshot(&self) -> &CommitGraphRefSnapshot {
         &self.snapshot
     }
-    pub fn node_count(&self) -> usize {
-        self.nodes.len()
-    }
 }
 
-fn log_commit_order(
-    repo: &Repository,
-    positive_refs: &[String],
-    seed_filter: Option<&GraphSeedFilter>,
-    filter: &LogFilter,
-    graph: bool,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<Oid>, Error> {
-    let hidden = seed_filter.map_or(&[][..], |seed| seed.hidden_refs.as_slice());
-    log_commit_order_window(repo, positive_refs, hidden, filter, graph, MAX_NODES + 1, environment)
+fn commit_ids(records: Vec<LogRecord>) -> Vec<Oid> {
+    records.into_iter().map(|(oid, _, _)| oid).collect()
 }
 
-fn log_commit_order_window(
-    repo: &Repository,
-    positive_refs: &[String],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    graph: bool,
-    count: usize,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<Oid>, Error> {
-    log_commit_order_window_at(
-        repo,
-        positive_refs,
-        hidden_refs,
-        filter,
-        graph,
-        LogWindow { skip: 0, count },
-        environment,
-    )
-}
-
-fn checked_topological_window<F>(
-    repo: &Repository,
-    positive_refs: &[String],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    count: usize,
-    environment: crate::GitEnvironmentPolicy,
-    checkpoint: &mut F,
-) -> Result<Vec<Oid>, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-{
-    if positive_refs.is_empty() && !hidden_refs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let command = git_log_command(
-        repo,
-        &[
-            WALK_RECORD_FORMAT.to_owned(),
-            format!("--max-count={count}"),
-            TOPO_ORDER_OPTION.to_owned(),
-        ],
-        positive_refs,
-        hidden_refs,
-        filter,
-        environment,
-    )?;
-    let mut oids = Vec::new();
-    scan_walk_records(command, checkpoint, |oid, _, _| {
-        oids.push(oid);
-        Ok(Scan::Continue)
-    })?;
-    Ok(oids)
-}
-
-struct LogWindow {
-    skip: usize,
-    count: usize,
-}
-
-fn log_commit_order_window_at(
-    repo: &Repository,
-    positive_refs: &[String],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    graph: bool,
-    window: LogWindow,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<Oid>, Error> {
-    let LogWindow { skip, count } = window;
-    let mut options = vec![
-        OID_RECORD_FORMAT.to_owned(),
-        NO_COMMIT_HEADER_OPTION.to_owned(),
-        format!("--max-count={count}"),
-    ];
-    if skip > 0 {
-        options.push(format!("--skip={skip}"));
-    }
-    if graph {
-        options.push(TOPO_ORDER_OPTION.to_owned());
-    }
-    let mut command =
-        git_rev_list_command(repo, &options, positive_refs, hidden_refs, filter, environment)?;
-    if positive_refs.is_empty() && !hidden_refs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let output = command.output().map_err(|error| spawn_error(GIT_LOG_OPERATION, &error))?;
-    if !output.status.success() {
-        return Err(git_log_rejected(&output.stderr));
-    }
-    let text = String::from_utf8(output.stdout).map_err(git_log_failure)?;
-    text.lines()
-        .map(|line| crate::validation::parse_repository_oid(repo, line).map_err(git_log_failure))
-        .collect()
-}
-
-fn git_log_command(
-    repo: &Repository,
-    options: &[String],
-    positive_refs: &[String],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Command, Error> {
-    validate_log_filter(filter)?;
-    let input = git_revision_input(positive_refs, hidden_refs)?;
-    let mut command = Command::new("git");
-    crate::git_environment::select_repository_location_with_optional_worktree(
-        &mut command,
-        repo,
-        environment,
-    )?;
-    command.args(crate::status::FSMONITOR_DISABLED_ARGS);
-    command.arg("log").arg("--no-color").args(options);
-    if let Some(author) = &filter.author {
-        command.arg(format!("--author={author}"));
-    }
-    if let Some(since) = &filter.since {
-        command.arg(format!("--since={since}"));
-    }
-    if let Some(until) = &filter.until {
-        command.arg(format!("--until={until}"));
-    }
-    command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
-    if !filter.paths.is_empty() {
-        command.arg("--");
-        for path in &filter.paths {
-            command.arg(format!(":(literal){path}"));
-        }
-    }
-    Ok(command)
-}
-
-fn validate_log_filter(filter: &LogFilter) -> Result<(), Error> {
+pub(crate) fn validate_log_filter(filter: &LogFilter) -> Result<(), Error> {
     for value in [&filter.author, &filter.since, &filter.until].into_iter().flatten() {
         if value.is_empty() || value.len() > MAX_REVISION_BYTES || value.contains('\0') {
             return Err(invalid("log filter is empty or exceeds the input bound"));
@@ -855,78 +675,22 @@ fn validate_log_filter(filter: &LogFilter) -> Result<(), Error> {
     Ok(())
 }
 
-fn git_rev_list_command(
-    repo: &Repository,
-    options: &[String],
-    positive_refs: &[String],
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Command, Error> {
-    validate_log_filter(filter)?;
-    let input = git_revision_input(positive_refs, hidden_refs)?;
-    let mut command = Command::new("git");
-    crate::git_environment::select_repository_location_with_optional_worktree(
-        &mut command,
-        repo,
-        environment,
-    )?;
-    command.args(crate::status::FSMONITOR_DISABLED_ARGS);
-    command.arg(REV_LIST_COMMAND).args(options);
-    if let Some(author) = &filter.author {
-        command.arg(format!("--author={author}"));
-    }
-    if let Some(since) = &filter.since {
-        command.arg(format!("--since={since}"));
-    }
-    if let Some(until) = &filter.until {
-        command.arg(format!("--until={until}"));
-    }
-    command.arg(REV_LIST_STDIN_OPTION).stdin(Stdio::from(input));
-    if !filter.paths.is_empty() {
-        command.arg("--");
-        for path in &filter.paths {
-            command.arg(format!(":(literal){path}"));
-        }
-    }
-    Ok(command)
-}
-
-fn git_revision_input(positive_refs: &[String], hidden_refs: &[String]) -> Result<File, Error> {
-    let mut input = tempfile::tempfile().map_err(git_log_failure)?;
-    if positive_refs.is_empty() && hidden_refs.is_empty() {
-        writeln!(input, "{DEFAULT_LOG_REVISION}").map_err(git_log_failure)?;
-    }
-    for reference in positive_refs {
-        writeln!(input, "{reference}").map_err(git_log_failure)?;
-    }
-    for reference in hidden_refs {
-        writeln!(input, "^{reference}").map_err(git_log_failure)?;
-    }
-    input.rewind().map_err(git_log_failure)?;
-    Ok(input)
-}
-
 fn git_log_failure(error: impl std::fmt::Display) -> Error {
-    Error::Git { operation: GIT_LOG_OPERATION, detail: error.to_string() }
+    Error::Git { operation: LOG_OPERATION, detail: error.to_string() }
 }
 
-fn git_log_rejected(stderr: &[u8]) -> Error {
-    let detail = String::from_utf8_lossy(stderr).trim().to_owned();
-    crate::command_failure::classify_git_failure(
-        &detail,
-        Error::Git { operation: GIT_LOG_OPERATION, detail: detail.clone() },
-    )
-}
-
-pub fn render_stock_log(
+pub fn render_stock_log<F>(
     repo_path: &str,
     options: StockLogOptions<'_>,
     positive_refs: &[String],
     hidden_refs: &[String],
     filter: &LogFilter,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<String, Error> {
+    environment: GitEnvironmentPolicy,
+    mut checkpoint: F,
+) -> Result<String, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
     let StockLogOptions { graph, oneline, skip: start, commits } = options;
     if commits.is_empty() {
         return Ok(String::new());
@@ -941,28 +705,63 @@ pub fn render_stock_log(
     {
         return Err(invalid("invalid log rendering selection"));
     }
-    start.checked_add(commits.len()).ok_or_else(|| invalid("log rendering overflow"))?;
-    let repo = open_repository(repo_path)?;
-    let mut options = vec!["--no-decorate".to_owned()];
-    if oneline {
-        options.push("--oneline".to_owned());
-    }
+    let count = start
+        .checked_add(commits.len())
+        .and_then(|end| end.checked_add(PAGE_LOOKAHEAD_NODES))
+        .ok_or_else(|| invalid("log rendering overflow"))?;
+    let repo = caller_config::open(repo_path, environment)?;
+    let log_text = LogText::new(&repo, oneline)?;
+    let mut text = String::new();
     if !graph {
-        options.push(NO_WALK_OPTION.to_owned());
-        let command =
-            git_log_command(&repo, &options, commits, &[], &LogFilter::default(), environment)?;
-        return render_log_slice(command, commits, 0, graph, oneline);
+        for commit in commits {
+            let body = log_text.render(crate::validation::validated_oid(commit)?, None)?;
+            push_graph_line(&mut text, "", body.trim_end_matches('\n'))?;
+        }
+        return Ok(text);
     }
-    options.extend(["--graph".to_owned(), TOPO_ORDER_OPTION.to_owned()]);
-    let command =
-        git_log_command(&repo, &options, positive_refs, hidden_refs, filter, environment)?;
-    render_log_slice(command, commits, start, graph, oneline)
-}
-
-pub struct RenderedGraphPage {
-    pub text: String,
-    pub resolved_parents: Vec<Vec<String>>,
-    pub selection_steps: usize,
+    let rows = drawn_commits(
+        &repo,
+        &LogRange {
+            positive: positive_refs,
+            hidden: hidden_refs,
+            filter,
+            order: LogOrder::Topological,
+            skip: 0,
+            count: Some(count),
+        },
+        &mut checkpoint,
+    )?;
+    if rows.len() + PAGE_LOOKAHEAD_NODES < count {
+        return Err(invalid("log rendering omits a selected commit"));
+    }
+    let mut drawing = TextGraph::default();
+    for (index, row) in rows.iter().enumerate() {
+        let sha = row.oid.to_string();
+        drawing.update(&sha, &row.drawn_parents)?;
+        let mut lead = String::new();
+        if !oneline && index > 0 {
+            push_graph_line(&mut lead, &drawing.separator_line()?, "")?;
+        }
+        let commit_prefix = push_lead_lines(&mut lead, &mut drawing)?;
+        if start == 0 || index > start {
+            for line in lead.lines() {
+                push_graph_line(&mut text, line, "")?;
+            }
+        }
+        let Some(position) = index.checked_sub(start) else {
+            while !drawing.is_finished() {
+                drawing.next_line()?;
+            }
+            continue;
+        };
+        let Some(commit) = commits.get(position) else { break };
+        if *commit != sha {
+            return Err(invalid("log rendering diverges from the page commits"));
+        }
+        let body = log_text.render(row.oid, Some(&row.parents))?;
+        push_graph_body(&mut text, &mut drawing, &commit_prefix, &body)?;
+    }
+    Ok(text)
 }
 
 pub struct GraphRenderState {
@@ -1000,80 +799,7 @@ pub fn render_graph_page_with_input_state(
     filter: &LogFilter,
     walk: GraphParentWalkOptions,
 ) -> Result<String, Error> {
-    render_graph_page_with_details_from_state(
-        repo_path,
-        GraphRenderInput::State(input),
-        page,
-        oneline,
-        hidden_refs,
-        filter,
-        walk,
-    )
-    .map(|rendered| rendered.text)
-}
-
-pub fn render_graph_page(
-    repo_path: &str,
-    cursor: Option<&GraphCursor>,
-    page: &GraphPage,
-    oneline: bool,
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<String, Error> {
-    render_graph_page_with_details(repo_path, cursor, page, oneline, hidden_refs, filter, walk)
-        .map(|rendered| rendered.text)
-}
-
-pub fn render_graph_page_with_details(
-    repo_path: &str,
-    cursor: Option<&GraphCursor>,
-    page: &GraphPage,
-    oneline: bool,
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<RenderedGraphPage, Error> {
-    render_graph_page_with_details_from_state(
-        repo_path,
-        GraphRenderInput::Cursor(cursor),
-        page,
-        oneline,
-        hidden_refs,
-        filter,
-        walk,
-    )
-}
-
-fn render_graph_page_with_details_from_state(
-    repo_path: &str,
-    source: GraphRenderInput<'_>,
-    page: &GraphPage,
-    oneline: bool,
-    hidden_refs: &[String],
-    filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-) -> Result<RenderedGraphPage, Error> {
-    let mut selection_steps = 0;
-    let repo = open_repository(repo_path)?;
-    let (captured, input) = match source {
-        GraphRenderInput::Cursor(Some(cursor)) => {
-            if cursor.snapshot_id != page.snapshot_id {
-                return Err(rejected(cursor, "graph page snapshot changed"));
-            }
-            let key = streamed_cursor_key(&repo)?;
-            (
-                Some(GraphRenderState {
-                    snapshot_id: cursor.snapshot_id.clone(),
-                    position: decode_streamed_position(&repo, cursor, &page.snapshot_id, &key)?,
-                }),
-                None,
-            )
-        }
-        GraphRenderInput::Cursor(None) => (None, None),
-        GraphRenderInput::State(input) => (None, input),
-    };
-    let input = input.or(captured.as_ref());
+    let repo = caller_config::open(repo_path, walk.environment)?;
     if input.is_some_and(|input| input.snapshot_id != page.snapshot_id) {
         return Err(invalid("graph page snapshot changed"));
     }
@@ -1092,19 +818,10 @@ fn render_graph_page_with_details_from_state(
         None
     };
     let parent_rows = page.nodes.iter().map(|node| node.parents.clone()).collect::<Vec<_>>();
-    let visible_parents = visible_graph_parents_batch(
-        &repo,
-        &parent_rows,
-        hidden_refs,
-        filter,
-        walk,
-        &mut selection_steps,
-    )?;
-    let commits = page.nodes.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
-    let bodies = render_batched_log_bodies(&repo, &commits, oneline, walk.environment)?;
-    for (index, ((node, parents), body)) in
-        page.nodes.iter().zip(&visible_parents).zip(&bodies).enumerate()
-    {
+    let visible_parents =
+        visible_graph_parents_batch(&repo, &parent_rows, hidden_refs, filter, walk.time_budget)?;
+    let log_text = LogText::new(&repo, oneline)?;
+    for (index, (node, parents)) in page.nodes.iter().zip(&visible_parents).enumerate() {
         let parents = parents
             .iter()
             .filter(|parent| node.parents.contains(parent))
@@ -1117,22 +834,9 @@ fn render_graph_page_with_details_from_state(
                 push_graph_line(&mut text, &separator, "")?;
             }
         }
-        let mut lines = body.lines();
-        let first = lines.next().ok_or_else(|| invalid("log rendering has no commit line"))?;
-        let commit_prefix = loop {
-            let line = graph.next_line()?;
-            if line.is_commit {
-                break line.prefix;
-            }
-            push_graph_line(&mut text, &line.prefix, "")?;
-        };
-        push_graph_line(&mut text, &commit_prefix, first)?;
-        for line in lines {
-            push_graph_line(&mut text, &graph.next_line()?.prefix, line)?;
-        }
-        while !graph.is_finished() {
-            push_graph_line(&mut text, &graph.next_line()?.prefix, "")?;
-        }
+        let commit_prefix = push_lead_lines(&mut text, &mut graph)?;
+        let body = log_text.render(crate::validation::validated_oid(&node.sha)?, None)?;
+        push_graph_body(&mut text, &mut graph, &commit_prefix, &body)?;
     }
     if !oneline && page.has_more && !page.nodes.is_empty() {
         let mut next =
@@ -1146,7 +850,35 @@ fn render_graph_page_with_details_from_state(
         lookahead.update(&next.sha, &next.parents)?;
         push_graph_line(&mut text, &lookahead.separator_line()?, "")?;
     }
-    Ok(RenderedGraphPage { text, resolved_parents: visible_parents, selection_steps })
+    Ok(text)
+}
+
+fn push_lead_lines(text: &mut String, graph: &mut TextGraph) -> Result<String, Error> {
+    loop {
+        let line = graph.next_line()?;
+        if line.is_commit {
+            return Ok(line.prefix);
+        }
+        push_graph_line(text, &line.prefix, "")?;
+    }
+}
+
+fn push_graph_body(
+    text: &mut String,
+    graph: &mut TextGraph,
+    commit_prefix: &str,
+    body: &str,
+) -> Result<(), Error> {
+    let mut lines = body.lines();
+    let first = lines.next().ok_or_else(|| invalid("log rendering has no commit line"))?;
+    push_graph_line(text, commit_prefix, first)?;
+    for line in lines {
+        push_graph_line(text, &graph.next_line()?.prefix, line)?;
+    }
+    while !graph.is_finished() {
+        push_graph_line(text, &graph.next_line()?.prefix, "")?;
+    }
+    Ok(())
 }
 
 fn visible_graph_parents_batch(
@@ -1154,10 +886,9 @@ fn visible_graph_parents_batch(
     parent_rows: &[Vec<String>],
     hidden_refs: &[String],
     filter: &LogFilter,
-    walk: GraphParentWalkOptions,
-    selection_steps: &mut usize,
+    time_budget: Option<Duration>,
 ) -> Result<Vec<Vec<String>>, Error> {
-    let deadline = walk.deadline()?;
+    let deadline = graph_walk_deadline(time_budget)?;
     if hidden_refs.is_empty() && filter == &LogFilter::default() {
         check_graph_parent_deadline(deadline)?;
         return Ok(parent_rows
@@ -1173,44 +904,28 @@ fn visible_graph_parents_batch(
             })
             .collect());
     }
-    let parent_set = parent_rows.iter().flatten().cloned().collect::<HashSet<_>>();
-    let mut parents = parent_set.iter().cloned().collect::<Vec<_>>();
-    parents.sort();
+    let parents = parent_rows.iter().flatten().cloned().collect::<BTreeSet<_>>();
+    let parents = parents.into_iter().collect::<Vec<_>>();
     if parents.is_empty() {
         check_graph_parent_deadline(deadline)?;
         return Ok(parent_rows.iter().map(|_| Vec::new()).collect());
     }
-    let options = [
-        NO_WALK_OPTION.to_owned(),
-        OID_RECORD_FORMAT.to_owned(),
-        NO_COMMIT_HEADER_OPTION.to_owned(),
-    ];
-    let command = git_rev_list_command(repo, &options, &parents, &[], filter, walk.environment)?;
-    let mut stream = GitLogStream::spawn(command)?;
-    let selected = (|| -> Result<HashSet<String>, Error> {
-        let mut selected = HashSet::new();
-        let mut line = Vec::new();
-        while stream.read_line_before(&mut line, deadline)? {
-            *selection_steps += 1;
-            let sha = std::str::from_utf8(&line).map_err(git_log_failure)?.trim_end();
-            crate::validation::validated_oid(sha)?;
-            if !parent_set.contains(sha) {
-                return Err(invalid("filtered graph selected a commit outside the page parents"));
-            }
-            selected.insert(sha.to_owned());
-        }
-        Ok(selected)
-    })();
-    let selected = match selected {
-        Ok(selected) => {
-            stream.finish()?;
-            selected
-        }
-        Err(error) => {
-            stream.stop()?;
-            return Err(error);
-        }
-    };
+    let visible_parents = walk_log(
+        repo,
+        &LogRange {
+            positive: &parents,
+            hidden: &[],
+            filter,
+            order: LogOrder::Unwalked,
+            skip: 0,
+            count: None,
+        },
+        &mut || check_graph_parent_deadline(deadline),
+    )?;
+    let mut visible_parents = visible_parents
+        .into_iter()
+        .map(|(oid, _, _)| (oid, oid.to_string()))
+        .collect::<HashMap<_, _>>();
     let hidden_tips = hidden_refs
         .iter()
         .map(|reference| {
@@ -1226,10 +941,6 @@ fn visible_graph_parents_batch(
             }
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    let mut visible_parents = selected
-        .into_iter()
-        .map(|parent| Ok((crate::validation::validated_oid(&parent)?, parent)))
-        .collect::<Result<HashMap<_, _>, Error>>()?;
     let hidden_tip_set = hidden_tips.iter().copied().collect::<HashSet<_>>();
     visible_parents.retain(|oid, _| !hidden_tip_set.contains(oid));
     if !visible_parents.is_empty() && !hidden_tips.is_empty() {
@@ -1279,81 +990,21 @@ fn visible_graph_parents_batch(
         .collect())
 }
 
+fn graph_walk_deadline(time_budget: Option<Duration>) -> Result<Option<Instant>, Error> {
+    time_budget
+        .map(|budget| {
+            Instant::now()
+                .checked_add(budget)
+                .ok_or_else(|| invalid("graph parent time budget exceeds clock range"))
+        })
+        .transpose()
+}
+
 fn check_graph_parent_deadline(deadline: Option<Instant>) -> Result<(), Error> {
     if deadline.is_some_and(|limit| Instant::now() >= limit) {
         return Err(invalid("filtered graph parent exceeds the page time budget"));
     }
     Ok(())
-}
-
-fn render_batched_log_bodies(
-    repo: &Repository,
-    commits: &[String],
-    oneline: bool,
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<Vec<String>, Error> {
-    if commits.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut options = vec!["--no-decorate".to_owned(), NO_WALK_OPTION.to_owned(), "-z".to_owned()];
-    if oneline {
-        options.push("--oneline".to_owned());
-    }
-    let command =
-        git_log_command(repo, &options, commits, &[], &LogFilter::default(), environment)?;
-    let mut stream = GitLogStream::spawn(command)?;
-    let bodies = read_batched_log_bodies(&mut stream, commits, oneline);
-    match bodies {
-        Ok(bodies) => {
-            stream.finish()?;
-            Ok(bodies)
-        }
-        Err(error) => {
-            stream.stop()?;
-            Err(error)
-        }
-    }
-}
-
-fn read_batched_log_bodies(
-    stream: &mut GitLogStream,
-    commits: &[String],
-    oneline: bool,
-) -> Result<Vec<String>, Error> {
-    let mut bodies = Vec::with_capacity(commits.len());
-    let mut bytes = 0;
-    for commit in commits {
-        let mut buffer = Vec::new();
-        let read = stream
-            .reader
-            .by_ref()
-            .take((MAX_RENDERED_LOG_BYTES + 1) as u64)
-            .read_until(RECORD_TERMINATOR, &mut buffer)
-            .map_err(git_log_failure)?;
-        if read == 0 || buffer.len() > MAX_RENDERED_LOG_BYTES {
-            return Err(invalid("log rendering omits a selected commit"));
-        }
-        if buffer.last() == Some(&RECORD_TERMINATOR) {
-            buffer.pop();
-        }
-        let mut body = String::from_utf8(buffer).map_err(git_log_failure)?;
-        let first =
-            body.lines().next().ok_or_else(|| invalid("log rendering has no commit line"))?;
-        let token = log_commit_token(first, false, oneline)
-            .ok_or_else(|| invalid("log rendering has no commit token"))?;
-        if !commit_token_matches(token, commit, oneline) {
-            return Err(invalid("log rendering diverges from the page commits"));
-        }
-        if !body.ends_with('\n') {
-            body.push('\n');
-        }
-        bytes += body.len();
-        if bytes > MAX_RENDERED_LOG_BYTES {
-            return Err(invalid("rendered log exceeds the remote response budget"));
-        }
-        bodies.push(body);
-    }
-    Ok(bodies)
 }
 
 fn push_graph_line(text: &mut String, prefix: &str, line: &str) -> Result<(), Error> {
@@ -1366,244 +1017,9 @@ fn push_graph_line(text: &mut String, prefix: &str, line: &str) -> Result<(), Er
     Ok(())
 }
 
-fn render_log_slice(
-    command: Command,
-    commits: &[String],
-    start: usize,
-    graph: bool,
-    oneline: bool,
-) -> Result<String, Error> {
-    let mut stream = GitLogStream::spawn(command)?;
-    match copy_log_slice(&mut stream, commits, start, graph, oneline) {
-        Ok(LogSlice::Boundary(text)) => {
-            stream.stop()?;
-            Ok(text)
-        }
-        Ok(LogSlice::Exhausted { text, complete }) => {
-            stream.finish()?;
-            if complete { Ok(text) } else { Err(invalid("log rendering omits a selected commit")) }
-        }
-        Err(error) => {
-            stream.stop()?;
-            Err(error)
-        }
-    }
-}
-
-enum LogSlice {
-    Boundary(String),
-    Exhausted { text: String, complete: bool },
-}
-
-fn copy_log_slice(
-    stream: &mut GitLogStream,
-    commits: &[String],
-    start: usize,
-    graph: bool,
-    oneline: bool,
-) -> Result<LogSlice, Error> {
-    let mut buffer = Vec::new();
-    let mut text = String::new();
-    let mut matched: usize = 0;
-    let mut copying = start == 0;
-    while stream.read_line(&mut buffer)? {
-        let line = std::str::from_utf8(&buffer).map_err(git_log_failure)?;
-        if let Some(token) = log_commit_token(line, graph, oneline) {
-            let Some(row) = matched.checked_sub(start) else {
-                matched += 1;
-                continue;
-            };
-            let Some(commit) = commits.get(row) else {
-                return Ok(LogSlice::Boundary(text));
-            };
-            if !commit_token_matches(token, commit, oneline) {
-                return Err(invalid("log rendering diverges from the page commits"));
-            }
-            copying = true;
-            matched += 1;
-        }
-        if copying {
-            if text.len() + buffer.len() > MAX_RENDERED_LOG_BYTES {
-                return Err(invalid("rendered log exceeds the remote response budget"));
-            }
-            text.push_str(line);
-        }
-    }
-    let complete = matched.checked_sub(start) == Some(commits.len());
-    Ok(LogSlice::Exhausted { text, complete })
-}
-
-fn log_commit_token(line: &str, graph: bool, oneline: bool) -> Option<&str> {
-    let content = if graph {
-        let (rails, marked) = line.split_once(GRAPH_COMMIT_MARK)?;
-        if rails.contains(GRAPH_BODY_INDENT)
-            || !rails.chars().all(|character| GRAPH_RAIL_CHARACTERS.contains(character))
-        {
-            return None;
-        }
-        let content =
-            marked.trim_start_matches(|character| GRAPH_RAIL_CHARACTERS.contains(character));
-        if !marked.strip_suffix(content).is_some_and(|rails| rails.ends_with(' ')) {
-            return None;
-        }
-        content
-    } else {
-        line
-    };
-    let content = if oneline { content } else { content.strip_prefix(MEDIUM_COMMIT_PREFIX)? };
-    let token = content.split_whitespace().next()?;
-    let valid = if oneline {
-        token.len() >= MIN_ABBREVIATED_OID_LENGTH
-            && token.bytes().all(|byte| byte.is_ascii_hexdigit())
-    } else {
-        crate::validation::is_canonical_oid(token)
-    };
-    valid.then_some(token)
-}
-
-fn commit_token_matches(token: &str, commit: &str, oneline: bool) -> bool {
-    if oneline { commit.starts_with(token) } else { token == commit }
-}
-
-struct GitLogStream {
-    child: Child,
-    reader: BufReader<ChildStdout>,
-    stderr: File,
-}
-
-impl GitLogStream {
-    fn spawn(mut command: Command) -> Result<Self, Error> {
-        let stderr = tempfile::tempfile().map_err(git_log_failure)?;
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(stderr.try_clone().map_err(git_log_failure)?)
-            .spawn()
-            .map_err(|error| spawn_error(GIT_LOG_OPERATION, &error))?;
-        let Some(stdout) = child.stdout.take() else {
-            stop_git_log(&mut child)?;
-            return Err(invalid("log rendering has no output"));
-        };
-        Ok(Self { child, reader: BufReader::new(stdout), stderr })
-    }
-
-    fn read_line(&mut self, buffer: &mut Vec<u8>) -> Result<bool, Error> {
-        buffer.clear();
-        let read = self
-            .reader
-            .by_ref()
-            .take((MAX_RENDERED_LOG_BYTES + 1) as u64)
-            .read_until(LINE_TERMINATOR, buffer)
-            .map_err(git_log_failure)?;
-        if buffer.len() > MAX_RENDERED_LOG_BYTES {
-            return Err(invalid("rendered log exceeds the remote response budget"));
-        }
-        Ok(read > 0)
-    }
-
-    fn read_line_before(
-        &mut self,
-        buffer: &mut Vec<u8>,
-        deadline: Option<Instant>,
-    ) -> Result<bool, Error> {
-        let Some(deadline) = deadline else {
-            return self.read_line(buffer);
-        };
-        #[cfg(unix)]
-        {
-            buffer.clear();
-            loop {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(invalid("filtered graph parent exceeds the page time budget"));
-                }
-                if self.reader.buffer().is_empty() {
-                    let timeout = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
-                    let mut descriptor = libc::pollfd {
-                        fd: self.reader.get_ref().as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    };
-                    let ready = unsafe { libc::poll(&mut descriptor, 1, timeout) };
-                    if ready == 0 {
-                        return Err(invalid("filtered graph parent exceeds the page time budget"));
-                    }
-                    if ready < 0 {
-                        let error = std::io::Error::last_os_error();
-                        if error.kind() == std::io::ErrorKind::Interrupted {
-                            continue;
-                        }
-                        return Err(git_log_failure(error));
-                    }
-                }
-                let chunk = self.reader.fill_buf().map_err(git_log_failure)?;
-                if chunk.is_empty() {
-                    return Ok(!buffer.is_empty());
-                }
-                let length = chunk
-                    .iter()
-                    .position(|byte| *byte == LINE_TERMINATOR)
-                    .map_or(chunk.len(), |index| index + 1);
-                buffer.extend_from_slice(&chunk[..length]);
-                self.reader.consume(length);
-                if buffer.len() > MAX_RENDERED_LOG_BYTES {
-                    return Err(invalid("rendered log exceeds the remote response budget"));
-                }
-                if buffer.last() == Some(&LINE_TERMINATOR) {
-                    return Ok(true);
-                }
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = deadline;
-            self.read_line(buffer)
-        }
-    }
-
-    fn stop(&mut self) -> Result<(), Error> {
-        stop_git_log(&mut self.child)
-    }
-
-    fn finish(&mut self) -> Result<(), Error> {
-        let status = self.child.wait().map_err(git_log_failure)?;
-        if status.success() {
-            return Ok(());
-        }
-        self.stderr.rewind().map_err(git_log_failure)?;
-        let mut detail = Vec::new();
-        Read::by_ref(&mut self.stderr)
-            .take(MAX_GIT_LOG_ERROR_BYTES)
-            .read_to_end(&mut detail)
-            .map_err(git_log_failure)?;
-        Err(git_log_rejected(&detail))
-    }
-}
-
-fn stop_git_log(child: &mut Child) -> Result<(), Error> {
-    match child.kill() {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {}
-        Err(error) => return Err(git_log_failure(error)),
-    }
-    child.wait().map_err(git_log_failure)?;
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum Scan {
-    Continue,
-    Stop,
-}
-
-#[derive(Clone, Copy)]
-enum TopoPhase {
-    Root,
-    Stacked(usize),
-}
-
 enum PagePlan {
     Dated(DatedWalk),
-    Topo { stack: Vec<String>, root: bool },
+    Topo(Option<TopoWalk>),
     Replay,
 }
 
@@ -1661,7 +1077,8 @@ fn well_formed_commits(commits: &[String]) -> bool {
 
 impl PagePlan {
     fn for_position(walk: &LogWalk<'_>, position: &StreamedLogPosition) -> Result<Self, Error> {
-        if walk.filter.until.is_some() {
+        let limited = !walk.hidden.is_empty() || walk.filter.since.is_some();
+        if walk.filter.until.is_some() || (walk.graph && limited) {
             return Ok(Self::Replay);
         }
         match (position.index, &position.walk, walk.graph) {
@@ -1675,44 +1092,13 @@ impl PagePlan {
                     .collect();
                 Ok(Self::Dated(DatedWalk { queue, seen: Vec::new(), roots: Vec::new() }))
             }
-            (0, _, true) => Ok(Self::Topo { stack: Vec::new(), root: true }),
+            (0, _, true) => Ok(Self::Topo(None)),
             (_, Some(ResumeWalk::Dated(dated)), false) => Ok(Self::Dated(dated.clone())),
-            (_, Some(ResumeWalk::Topo(topo)), true) => {
-                Ok(Self::Topo { stack: topo.stack.clone(), root: false })
-            }
+            (_, Some(ResumeWalk::Topo(topo)), true) => Ok(Self::Topo(Some(topo.clone()))),
             (_, Some(ResumeWalk::Replay), _) => Ok(Self::Replay),
             _ => Err(unresumable(walk.snapshot_id, MISSING_WALK_STATE)),
         }
     }
-}
-
-fn topo_phases(stack: &[String], root: bool) -> Vec<TopoPhase> {
-    if root {
-        vec![TopoPhase::Root]
-    } else {
-        (0..stack.len()).rev().map(TopoPhase::Stacked).collect()
-    }
-}
-
-fn phase_bounds<'a>(
-    starts: &'a [String],
-    stack: &'a [String],
-    phase: TopoPhase,
-) -> Result<(&'a [String], &'a [String]), Error> {
-    match phase {
-        TopoPhase::Root => Ok((starts, &[])),
-        TopoPhase::Stacked(index) => {
-            let (lower, rest) = stack
-                .split_at_checked(index)
-                .ok_or_else(|| invalid("topological phase exceeds the walk stack"))?;
-            let tip = rest.get(..1).ok_or_else(|| invalid("topological phase has no tip"))?;
-            Ok((tip, lower))
-        }
-    }
-}
-
-fn phase_negatives(hidden: &[String], lower: &[String]) -> Vec<String> {
-    hidden.iter().chain(lower).cloned().collect()
 }
 
 fn since_filter(filter: &LogFilter) -> LogFilter {
@@ -1727,74 +1113,6 @@ fn dated_seen(state: &DatedWalk) -> Result<HashMap<Oid, i64>, Error> {
         .collect()
 }
 
-fn scan_walk_records<F, V>(command: Command, checkpoint: &mut F, mut visit: V) -> Result<(), Error>
-where
-    F: FnMut() -> Result<(), Error>,
-    V: FnMut(Oid, i64, Vec<Oid>) -> Result<Scan, Error>,
-{
-    let mut stream = GitLogStream::spawn(command)?;
-    match read_walk_records(&mut stream, checkpoint, &mut visit) {
-        Ok(Scan::Stop) => stream.stop(),
-        Ok(Scan::Continue) => stream.finish(),
-        Err(error) => {
-            stream.stop()?;
-            Err(error)
-        }
-    }
-}
-
-fn log_commit_records_window<F>(
-    walk: &LogWalk<'_>,
-    starts: &[String],
-    count: usize,
-    checkpoint: &mut F,
-) -> Result<Vec<(Oid, i64, Vec<Oid>)>, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-{
-    if starts.is_empty() && !walk.hidden.is_empty() {
-        return Ok(Vec::new());
-    }
-    let command = git_rev_list_command(
-        walk.repo,
-        &[
-            WALK_RECORD_FORMAT.to_owned(),
-            NO_COMMIT_HEADER_OPTION.to_owned(),
-            format!("--max-count={count}"),
-        ],
-        starts,
-        walk.hidden,
-        walk.filter,
-        walk.environment,
-    )?;
-    let mut records = Vec::new();
-    scan_walk_records(command, checkpoint, |oid, time, parents| {
-        records.push((oid, time, parents));
-        Ok(Scan::Continue)
-    })?;
-    Ok(records)
-}
-
-fn read_walk_records<F, V>(
-    stream: &mut GitLogStream,
-    checkpoint: &mut F,
-    visit: &mut V,
-) -> Result<Scan, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-    V: FnMut(Oid, i64, Vec<Oid>) -> Result<Scan, Error>,
-{
-    let mut buffer = Vec::new();
-    while stream.read_line(&mut buffer)? {
-        checkpoint()?;
-        let (oid, time, parents) = parse_walk_record(&buffer)?;
-        if let Scan::Stop = visit(oid, time, parents)? {
-            return Ok(Scan::Stop);
-        }
-    }
-    Ok(Scan::Continue)
-}
-
 struct DatedScan<'a> {
     snapshot_id: &'a str,
     seen: HashMap<Oid, i64>,
@@ -1803,7 +1121,7 @@ struct DatedScan<'a> {
     known: HashSet<Oid>,
     last: Oid,
     has_more: bool,
-    popped: Vec<(Oid, i64, Vec<Oid>)>,
+    popped: Vec<LogRecord>,
     boundary: Option<Vec<String>>,
 }
 
@@ -1851,7 +1169,7 @@ impl<'a> DatedScan<'a> {
         })
     }
 
-    fn visit(&mut self, oid: Oid, time: i64, parents: Vec<Oid>) -> Result<Scan, Error> {
+    fn reaches_last(&mut self, (oid, time, parents): LogRecord) -> Result<bool, Error> {
         if self.seen.contains_key(&oid) {
             self.queue.remove(&oid);
             for parent in &parents {
@@ -1859,7 +1177,7 @@ impl<'a> DatedScan<'a> {
                     self.queue.push(*parent);
                 }
             }
-            return Ok(Scan::Continue);
+            return Ok(false);
         }
         if !self.queue.remove(&oid) {
             return Err(unresumable(self.snapshot_id, UNKNOWN_WALK_RECORD));
@@ -1871,10 +1189,10 @@ impl<'a> DatedScan<'a> {
         }
         self.popped.push((oid, time, parents));
         if oid != self.last {
-            return Ok(Scan::Continue);
+            return Ok(false);
         }
         self.boundary = Some(self.queue.oids());
-        Ok(Scan::Stop)
+        Ok(true)
     }
 
     fn resume<F>(self, repo: &Repository, checkpoint: &mut F) -> Result<Option<ResumeWalk>, Error>
@@ -2121,7 +1439,7 @@ fn rooted_cursor_fits_dated(dated: &DatedWalk) -> Result<bool, Error> {
 }
 
 fn popped_frontier_ancestry(
-    popped: &[(Oid, i64, Vec<Oid>)],
+    popped: &[LogRecord],
     frontier: &HashSet<Oid>,
 ) -> Option<HashMap<Oid, HashSet<Oid>>> {
     let popped_parents = popped
@@ -2265,261 +1583,42 @@ where
     F: FnMut() -> Result<(), Error>,
 {
     let mut scan = DatedScan::new(walk.snapshot_id, state, last, has_more)?;
-    let command = git_rev_list_command(
+    let filter = since_filter(walk.filter);
+    let mut walker = LogWalker::new(
         walk.repo,
-        &[WALK_RECORD_FORMAT.to_owned(), NO_COMMIT_HEADER_OPTION.to_owned()],
-        &state.queue,
-        walk.hidden,
-        &since_filter(walk.filter),
-        walk.environment,
+        &LogRange {
+            positive: &state.queue,
+            hidden: walk.hidden,
+            filter: &filter,
+            order: LogOrder::Dated,
+            skip: 0,
+            count: None,
+        },
+        checkpoint,
     )?;
-    scan_walk_records(command, checkpoint, |oid, time, parents| scan.visit(oid, time, parents))?;
-    scan.resume(walk.repo, checkpoint)
-}
-
-fn advance_dated_records(
-    walk: &LogWalk<'_>,
-    state: &DatedWalk,
-    records: &[(Oid, i64, Vec<Oid>)],
-    last: Oid,
-    has_more: bool,
-    checkpoint: &mut impl FnMut() -> Result<(), Error>,
-) -> Result<Option<ResumeWalk>, Error> {
-    let mut scan = DatedScan::new(walk.snapshot_id, state, last, has_more)?;
-    for (oid, time, parents) in records {
-        if let Scan::Stop = scan.visit(*oid, *time, parents.clone())? {
+    while let Some(record) = walker.next_record(checkpoint)? {
+        if scan.reaches_last(record)? {
             break;
         }
     }
     scan.resume(walk.repo, checkpoint)
 }
 
-fn phase_records<F>(
+fn advance_dated_records(
     walk: &LogWalk<'_>,
-    stack: &[String],
-    phase: TopoPhase,
-    boundary: Option<Oid>,
-    limit: Option<usize>,
-    checkpoint: &mut F,
-) -> Result<Vec<(Oid, Vec<Oid>)>, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-{
-    let (tips, lower) = phase_bounds(walk.starts, stack, phase)?;
-    let mut options = vec![
-        WALK_RECORD_FORMAT.to_owned(),
-        NO_COMMIT_HEADER_OPTION.to_owned(),
-        TOPO_ORDER_OPTION.to_owned(),
-    ];
-    if let Some(count) = limit {
-        options.push(format!("--max-count={count}"));
-    }
-    let command = git_rev_list_command(
-        walk.repo,
-        &options,
-        tips,
-        &phase_negatives(walk.hidden, lower),
-        &since_filter(walk.filter),
-        walk.environment,
-    )?;
-    let mut records = Vec::new();
-    let mut reached = boundary.is_none();
-    scan_walk_records(command, checkpoint, |oid, _, parents| {
-        records.push((oid, parents));
-        if boundary == Some(oid) {
-            reached = true;
-            return Ok(Scan::Stop);
-        }
-        Ok(Scan::Continue)
-    })?;
-    if !reached {
-        return Err(unresumable(walk.snapshot_id, WALK_INCOMPLETE));
-    }
-    Ok(records)
-}
-
-fn redundant_commits(
-    repo: &Repository,
-    candidates: &[Oid],
-    context: &[String],
-    environment: crate::GitEnvironmentPolicy,
-) -> Result<HashSet<Oid>, Error> {
-    if candidates.is_empty() || candidates.len() + context.len() < 2 {
-        return Ok(HashSet::new());
-    }
-    let positive = candidates.iter().map(Oid::to_string).collect::<Vec<_>>();
-    let command = git_rev_list_command(
-        repo,
-        &[
-            WALK_RECORD_FORMAT.to_owned(),
-            NO_COMMIT_HEADER_OPTION.to_owned(),
-            TOPO_ORDER_OPTION.to_owned(),
-        ],
-        &positive,
-        context,
-        &LogFilter::default(),
-        environment,
-    )?;
-    let candidate_set = candidates.iter().copied().collect::<HashSet<_>>();
-    let mut independent = HashSet::new();
-    let mut descendants = HashSet::new();
-    scan_walk_records(command, &mut || Ok(()), |oid, _, parents| {
-        let has_candidate_descendant = descendants.remove(&oid);
-        let is_candidate = candidate_set.contains(&oid);
-        if is_candidate && !has_candidate_descendant {
-            independent.insert(oid);
-        }
-        if has_candidate_descendant || is_candidate {
-            descendants.extend(parents);
-        }
-        Ok(Scan::Continue)
-    })?;
-    Ok(candidates.iter().filter(|oid| !independent.contains(oid)).copied().collect())
-}
-
-fn check_phase_overlap(
-    walk: &LogWalk<'_>,
-    stack: &[String],
-    phase: TopoPhase,
-    records: &[(Oid, Vec<Oid>)],
-) -> Result<(), Error> {
-    let (_, lower) = phase_bounds(walk.starts, stack, phase)?;
-    let context = phase_negatives(walk.hidden, lower);
-    if context.is_empty() {
-        return Ok(());
-    }
-    let members = records.iter().map(|(oid, _)| *oid).collect::<HashSet<_>>();
-    let bottom = records
-        .iter()
-        .filter(|(_, parents)| !parents.iter().any(|parent| members.contains(parent)))
-        .map(|(oid, _)| *oid)
-        .collect::<Vec<_>>();
-    if redundant_commits(walk.repo, &bottom, &context, walk.environment)?.is_empty() {
-        Ok(())
-    } else {
-        Err(unresumable(walk.snapshot_id, PHASE_OVERLAP))
-    }
-}
-
-fn next_topo_stack(
-    walk: &LogWalk<'_>,
-    stack: &[String],
-    phase: TopoPhase,
-    records: &[(Oid, Vec<Oid>)],
-) -> Result<TopoWalk, Error> {
-    let (_, lower) = phase_bounds(walk.starts, stack, phase)?;
-    let mut keys = HashMap::new();
-    let mut walked = HashSet::new();
-    for (row, (oid, parents)) in records.iter().enumerate() {
-        walked.insert(*oid);
-        for (slot, parent) in parents.iter().enumerate() {
-            keys.insert(*parent, (row, slot));
-        }
-    }
-    let candidates =
-        keys.keys().filter(|parent| !walked.contains(*parent)).copied().collect::<Vec<_>>();
-    let mut roots = Vec::new();
-    if let TopoPhase::Root = phase {
-        let mut unique = HashSet::new();
-        for start in walk.starts {
-            let oid = crate::validation::validated_oid(start)?;
-            if !walked.contains(&oid) && !keys.contains_key(&oid) && unique.insert(oid) {
-                roots.push(oid);
-            }
-        }
-    }
-    let probe = candidates.iter().chain(&roots).copied().collect::<Vec<_>>();
-    let redundant = redundant_commits(
-        walk.repo,
-        &probe,
-        &phase_negatives(walk.hidden, lower),
-        walk.environment,
-    )?;
-    let lower_commits = lower
-        .iter()
-        .map(|oid| crate::validation::validated_oid(oid))
-        .collect::<Result<HashSet<_>, _>>()?;
-    let retained = |oid: &Oid| !redundant.contains(oid) && !lower_commits.contains(oid);
-    let mut keyed = Vec::new();
-    for candidate in candidates.into_iter().filter(retained) {
-        let key = keys.get(&candidate).ok_or_else(|| invalid("log walk parent has no key"))?;
-        keyed.push((*key, candidate));
-    }
-    keyed.sort_unstable();
-    let mut tipped = Vec::new();
-    for (order, oid) in roots.into_iter().filter(retained).enumerate() {
-        let commit = walk.repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?;
-        tipped.push((std::cmp::Reverse(commit.time().seconds()), order, oid));
-    }
-    tipped.sort_unstable();
-    let next = lower
-        .iter()
-        .cloned()
-        .chain(tipped.into_iter().rev().map(|(_, _, oid)| oid.to_string()))
-        .chain(keyed.into_iter().map(|(_, oid)| oid.to_string()))
-        .collect::<Vec<_>>();
-    if next.is_empty() {
-        return Err(unresumable(walk.snapshot_id, WALK_INCOMPLETE));
-    }
-    Ok(TopoWalk { stack: next })
-}
-
-fn phase_record_limit(walk: &LogWalk<'_>, rows: &[usize], phase: usize) -> Option<usize> {
-    let window_matches_records = walk.filter.author.is_none() && walk.filter.until.is_none();
-    window_matches_records.then(|| rows.iter().filter(|row| **row == phase).count())
-}
-
-fn advance_topo<F>(
-    walk: &LogWalk<'_>,
-    stack: &[String],
-    touched: &[TopoPhase],
-    rows: &[usize],
+    state: &DatedWalk,
+    records: &[LogRecord],
     last: Oid,
     has_more: bool,
-    checkpoint: &mut F,
-) -> Result<Option<ResumeWalk>, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-{
-    let (boundary_phase, consumed) =
-        touched.split_last().ok_or_else(|| unresumable(walk.snapshot_id, WALK_INCOMPLETE))?;
-    for (index, phase) in consumed.iter().enumerate() {
-        let limit = phase_record_limit(walk, rows, index);
-        let records = phase_records(walk, stack, *phase, None, limit, checkpoint)?;
-        check_phase_overlap(walk, stack, *phase, &records)?;
+    checkpoint: &mut impl FnMut() -> Result<(), Error>,
+) -> Result<Option<ResumeWalk>, Error> {
+    let mut scan = DatedScan::new(walk.snapshot_id, state, last, has_more)?;
+    for record in records {
+        if scan.reaches_last(record.clone())? {
+            break;
+        }
     }
-    let limit = phase_record_limit(walk, rows, consumed.len());
-    let records = phase_records(walk, stack, *boundary_phase, Some(last), limit, checkpoint)?;
-    check_phase_overlap(walk, stack, *boundary_phase, &records)?;
-    if !has_more {
-        return Ok(None);
-    }
-    let next = next_topo_stack(walk, stack, *boundary_phase, &records)?;
-    if next.stack.len() > MAX_FRONTIER_COMMITS {
-        Ok(Some(ResumeWalk::Replay))
-    } else {
-        Ok(Some(ResumeWalk::Topo(next)))
-    }
-}
-
-fn parse_walk_record(buffer: &[u8]) -> Result<(Oid, i64, Vec<Oid>), Error> {
-    let line = std::str::from_utf8(buffer).map_err(git_log_failure)?;
-    let mut fields =
-        line.trim_end_matches(char::from(LINE_TERMINATOR)).split(WALK_RECORD_SEPARATOR);
-    let oid = crate::validation::validated_oid(
-        fields.next().ok_or_else(|| invalid("log walk record has no commit"))?,
-    )?;
-    let time_field = fields.next().ok_or_else(|| invalid("log walk record has no commit time"))?;
-    let time = if time_field.is_empty() {
-        UNFORMATTED_COMMIT_TIME
-    } else {
-        time_field.parse::<i64>().map_err(git_log_failure)?
-    };
-    let parents = fields
-        .filter(|field| !field.is_empty())
-        .map(crate::validation::validated_oid)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((oid, time, parents))
+    scan.resume(walk.repo, checkpoint)
 }
 
 fn validate_log_hidden_refs(seed_filter: Option<&GraphSeedFilter>) -> Result<(), Error> {
@@ -2583,13 +1682,7 @@ impl GraphPageStore {
     }
 
     pub fn new_portable(limits: GraphPageLimits) -> Result<Self, Error> {
-        limits.validate()?;
-        Ok(Self {
-            sessions: HashMap::new(),
-            desktop_sessions: HashMap::new(),
-            limits,
-            portable: true,
-        })
+        Ok(Self { portable: true, ..Self::new(limits)? })
     }
 
     pub fn is_portable(&self) -> bool {
@@ -2734,7 +1827,6 @@ impl GraphPageStore {
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
-        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
@@ -2742,7 +1834,7 @@ impl GraphPageStore {
     {
         if request.cursor.is_some() {
             checkpoint()?;
-            return self.page(repo_path, request, environment);
+            return self.page(repo_path, request);
         }
         let session = GraphPageSession::capture_for_page_pinned(
             repo_path,
@@ -2750,7 +1842,6 @@ impl GraphPageStore {
             request.limit,
             request.seed_filter.as_ref(),
             request.pinned_sha.as_deref(),
-            environment,
             checkpoint,
         )?;
         self.insert(session, request.limit)
@@ -2820,7 +1911,6 @@ impl GraphPageStore {
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
-        environment: crate::GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
@@ -2828,7 +1918,7 @@ impl GraphPageStore {
     {
         self.validate_limit(request.limit)?;
         if self.portable {
-            return self.portable_graph_page(repo_path, request, environment, checkpoint);
+            return self.portable_graph_page(repo_path, request, checkpoint);
         }
         checkpoint()?;
         let now = Instant::now();
@@ -2962,7 +2052,6 @@ impl GraphPageStore {
             hidden: &[],
             filter: &LogFilter::default(),
             graph: true,
-            environment,
         };
         let remaining = self.limits.max_nodes - position.index;
         let limit = request.limit.min(remaining as u32);
@@ -3054,34 +2143,13 @@ impl GraphPageStore {
         Ok(page)
     }
 
-    pub fn streamed_log_page<F>(
-        &self,
-        repo_path: &str,
-        request: &GraphPageRequest,
-        selection: LogPageSelection<'_>,
-        environment: crate::GitEnvironmentPolicy,
-        checkpoint: F,
-    ) -> Result<GraphPage, Error>
-    where
-        F: FnMut() -> Result<(), Error>,
-    {
-        self.streamed_log_page_with_cursor_budget(
-            repo_path,
-            request,
-            selection,
-            MAX_STREAMED_LOG_CURSOR_BYTES,
-            environment,
-            checkpoint,
-        )
-    }
-
     pub fn streamed_log_page_with_cursor_budget<F>(
         &self,
         repo_path: &str,
         request: &GraphPageRequest,
         selection: LogPageSelection<'_>,
         cursor_budget_bytes: usize,
-        environment: crate::GitEnvironmentPolicy,
+        environment: GitEnvironmentPolicy,
         mut checkpoint: F,
     ) -> Result<GraphPage, Error>
     where
@@ -3117,6 +2185,7 @@ impl GraphPageStore {
             graph,
         )?;
         let repo = open_captured_repository(snapshot.repository_id(), PAGE_OPERATION)?;
+        caller_config::apply(&repo, environment)?;
         let cursor_key = streamed_cursor_key(&repo)?;
         let position = if let Some(cursor) = &request.cursor {
             if cursor.snapshot_id != id {
@@ -3140,8 +2209,7 @@ impl GraphPageStore {
         let tips =
             snapshot.tips().iter().map(|tip| tip.target_oid().to_owned()).collect::<Vec<_>>();
         let starts = if positive_refs.is_empty() { tips.as_slice() } else { positive_refs };
-        let walk =
-            LogWalk { repo: &repo, snapshot_id: &id, starts, hidden, filter, graph, environment };
+        let walk = LogWalk { repo: &repo, snapshot_id: &id, starts, hidden, filter, graph };
         let mut response_bytes = self.limits.max_response_bytes;
         let mut had_fitting_node = false;
         loop {
@@ -3247,8 +2315,7 @@ impl GraphPageStore {
             .checked_add(PAGE_LOOKAHEAD_NODES)
             .ok_or_else(|| invalid("log page limit overflow"))?;
         let plan = PagePlan::for_position(walk, position)?;
-        let mut touched = Vec::new();
-        let mut phase_rows = Vec::new();
+        let mut topo_walker = None;
         let mut dated_records = Vec::new();
         let oids = match &plan {
             _ if snapshot.tips().is_empty() && walk.starts.is_empty() => Vec::new(),
@@ -3258,8 +2325,18 @@ impl GraphPageStore {
                     count.checked_add(seen.len()).ok_or_else(|| invalid("log cursor overflow"))?;
                 let mut window = count;
                 loop {
-                    let mut records =
-                        log_commit_records_window(walk, &dated.queue, window, checkpoint)?;
+                    let mut records = walk_log(
+                        walk.repo,
+                        &LogRange {
+                            positive: &dated.queue,
+                            hidden: walk.hidden,
+                            filter: walk.filter,
+                            order: LogOrder::Dated,
+                            skip: 0,
+                            count: Some(window),
+                        },
+                        checkpoint,
+                    )?;
                     let exhausted = records.len() < window;
                     records.retain(|(oid, _, _)| !seen.contains_key(oid));
                     if records.len() >= count || exhausted || window == max_window {
@@ -3274,38 +2351,41 @@ impl GraphPageStore {
                         .min(max_window);
                 }
             }
-            PagePlan::Topo { stack, root } => {
+            PagePlan::Topo(resumed) => {
+                let (positive, order) = match resumed {
+                    Some(topo) => (topo.stack.as_slice(), LogOrder::Resumed),
+                    None => (walk.starts, LogOrder::Topological),
+                };
+                let walker = topo_walker.insert(LogWalker::new(
+                    walk.repo,
+                    &LogRange {
+                        positive,
+                        hidden: &[],
+                        filter: walk.filter,
+                        order,
+                        skip: 0,
+                        count: Some(count),
+                    },
+                    checkpoint,
+                )?);
                 let mut oids = Vec::new();
-                for phase in topo_phases(stack, *root) {
-                    checkpoint()?;
-                    let (tips, lower) = phase_bounds(walk.starts, stack, phase)?;
-                    let found = checked_topological_window(
-                        walk.repo,
-                        tips,
-                        &phase_negatives(walk.hidden, lower),
-                        walk.filter,
-                        count - oids.len(),
-                        walk.environment,
-                        checkpoint,
-                    )?;
-                    phase_rows.extend(std::iter::repeat_n(touched.len(), found.len()));
-                    oids.extend(found);
-                    touched.push(phase);
-                    if oids.len() >= count {
-                        break;
-                    }
+                while let Some((oid, _, _)) = walker.next_record(checkpoint)? {
+                    oids.push(oid);
                 }
                 oids
             }
-            PagePlan::Replay => log_commit_order_window_at(
+            PagePlan::Replay => commit_ids(walk_log(
                 walk.repo,
-                walk.starts,
-                walk.hidden,
-                walk.filter,
-                walk.graph,
-                LogWindow { skip: position.index, count },
-                walk.environment,
-            )?,
+                &LogRange {
+                    positive: walk.starts,
+                    hidden: walk.hidden,
+                    filter: walk.filter,
+                    order: LogOrder::for_graph(walk.graph),
+                    skip: position.index,
+                    count: Some(count),
+                },
+                checkpoint,
+            )?),
         };
         if position.index > 0 && oids.is_empty() {
             return Err(invalid("log cursor exceeds the revision walk"));
@@ -3440,14 +2520,12 @@ impl GraphPageStore {
             } else {
                 None
             };
-            let mut selection_steps = 0;
             let mut visible_parents = visible_graph_parents_batch(
                 walk.repo,
                 &parent_rows,
                 walk.hidden,
                 walk.filter,
-                self.limits.parent_walk_options(walk.environment),
-                &mut selection_steps,
+                self.limits.max_parent_walk_time,
             )?;
             let next_graph_commit = match next_oid {
                 Some(next_oid) => Some(TextGraphCommit {
@@ -3480,9 +2558,9 @@ impl GraphPageStore {
         let text_graph = text_graph.state()?;
         let medium_text_graph = medium_text_graph.state()?;
         let resumed = position.index > 0;
-        let boundary = end.checked_sub(1).and_then(|row| oids.get(row).map(|oid| (row, *oid)));
+        let boundary = end.checked_sub(1).and_then(|row| oids.get(row).copied());
         let next_walk = match (boundary, &plan) {
-            (Some((_, last)), PagePlan::Dated(dated)) if has_more || resumed => {
+            (Some(last), PagePlan::Dated(dated)) if has_more || resumed => {
                 if walk.filter == &LogFilter::default() {
                     advance_dated_records(
                         walk,
@@ -3496,18 +2574,16 @@ impl GraphPageStore {
                     advance_dated(walk, dated, last, has_more, checkpoint)?
                 }
             }
-            (Some((row, last)), PagePlan::Topo { stack, .. }) if has_more || resumed => {
-                let phase = phase_rows
-                    .get(row)
-                    .copied()
-                    .ok_or_else(|| invalid("log page row has no topological phase"))?;
-                let touched = touched
-                    .get(..=phase)
-                    .ok_or_else(|| invalid("log page phase is out of range"))?;
-                let rows = phase_rows
-                    .get(..=row)
-                    .ok_or_else(|| invalid("log page row has no topological phase"))?;
-                advance_topo(walk, stack, touched, rows, last, has_more, checkpoint)?
+            (Some(last), PagePlan::Topo(_)) if has_more => {
+                let walker = topo_walker
+                    .as_ref()
+                    .ok_or_else(|| unresumable(walk.snapshot_id, WALK_INCOMPLETE))?;
+                Some(match walker.frontier(last)? {
+                    Some(stack) if stack.len() <= MAX_FRONTIER_COMMITS => {
+                        ResumeWalk::Topo(TopoWalk { stack })
+                    }
+                    _ => ResumeWalk::Replay,
+                })
             }
             (Some(_), PagePlan::Replay) if has_more => Some(ResumeWalk::Replay),
             _ => None,
@@ -3572,9 +2648,8 @@ impl GraphPageStore {
         &mut self,
         repo_path: &str,
         request: &GraphPageRequest,
-        environment: crate::GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
-        self.page_with_mode(repo_path, request, None, environment)
+        self.page_with_mode(repo_path, request, None, GitEnvironmentPolicy::ScrubInherited)
     }
 
     pub fn log_page(
@@ -3584,7 +2659,7 @@ impl GraphPageStore {
         positive_refs: &[String],
         log_filter: &LogFilter,
         graph: bool,
-        environment: crate::GitEnvironmentPolicy,
+        environment: GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
         self.page_with_mode(
             repo_path,
@@ -3599,7 +2674,7 @@ impl GraphPageStore {
         repo_path: &str,
         request: &GraphPageRequest,
         selection: Option<LogPageSelection<'_>>,
-        environment: crate::GitEnvironmentPolicy,
+        environment: GitEnvironmentPolicy,
     ) -> Result<GraphPage, Error> {
         let log_exclusions = selection.is_some();
         let default_filter = LogFilter::default();
@@ -3657,7 +2732,6 @@ impl GraphPageStore {
                     request.limit,
                     request.seed_filter.as_ref(),
                     request.pinned_sha.as_deref(),
-                    environment,
                     || Ok(()),
                 )?
             };
@@ -4286,23 +3360,21 @@ fn unresumable(snapshot_id: &str, detail: &str) -> Error {
     Error::GraphCursorRejected { snapshot_id: snapshot_id.to_owned(), detail: detail.to_owned() }
 }
 
+fn bounded_cursor_snapshot_id(cursor: &GraphCursor) -> String {
+    if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
+        cursor.snapshot_id.clone()
+    } else {
+        "invalid".to_string()
+    }
+}
+
 fn rejected(cursor: &GraphCursor, detail: &str) -> Error {
     Error::GraphCursorRejected {
-        snapshot_id: if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
-            cursor.snapshot_id.clone()
-        } else {
-            "invalid".to_string()
-        },
+        snapshot_id: bounded_cursor_snapshot_id(cursor),
         detail: detail.to_string(),
     }
 }
 
 fn expired(cursor: &GraphCursor) -> Error {
-    Error::GraphCursorExpired {
-        snapshot_id: if cursor.snapshot_id.len() <= SNAPSHOT_TOKEN_LENGTH {
-            cursor.snapshot_id.clone()
-        } else {
-            "invalid".to_string()
-        },
-    }
+    Error::GraphCursorExpired { snapshot_id: bounded_cursor_snapshot_id(cursor) }
 }

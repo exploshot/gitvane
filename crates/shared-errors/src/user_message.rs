@@ -24,7 +24,9 @@ pub enum MessageAudience {
 impl Error {
     pub fn validation_reason(&self) -> Option<&str> {
         match self {
-            Self::Validation { reason } | Self::ReviewHeadChanged { reason } => Some(reason),
+            Self::Validation { reason }
+            | Self::ReviewHeadChanged { reason }
+            | Self::ProviderResponseOversized { reason } => Some(reason),
             Self::ProviderAccountNotConnected => Some(crate::ACCOUNT_NOT_CONNECTED_REASON),
             Self::OAuthCallbackUnmatched => Some(crate::CALLBACK_UNMATCHED_REASON),
             Self::ProviderPageRepeated => Some(crate::PAGE_REPEATED_REASON),

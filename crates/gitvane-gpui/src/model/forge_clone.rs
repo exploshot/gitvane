@@ -19,6 +19,7 @@ pub enum ForgeAction {
     Search(String),
     SelectOwner(Option<String>),
     LoadMore,
+    Retry,
     Toggle(usize),
     CloneRow(usize),
     Connect,
@@ -37,32 +38,24 @@ pub enum FirstRun {
     Done,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WizardStep {
-    Welcome,
-    Connect,
-    Choose,
-    Destination,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum WizardStep {
+        Welcome => (Some(Self::Connect), None),
+        Connect => (Some(Self::Choose), Some(Self::Welcome)),
+        Choose => (Some(Self::Destination), Some(Self::Connect)),
+        Destination => (None, Some(Self::Choose)),
+    }
+    next: Option<Self> = 0;
+    previous: Option<Self> = 1;
 }
 
-impl WizardStep {
-    pub fn next(self) -> Option<Self> {
-        match self {
-            Self::Welcome => Some(Self::Connect),
-            Self::Connect => Some(Self::Choose),
-            Self::Choose => Some(Self::Destination),
-            Self::Destination => None,
-        }
-    }
-
-    pub fn previous(self) -> Option<Self> {
-        match self {
-            Self::Welcome => None,
-            Self::Connect => Some(Self::Welcome),
-            Self::Choose => Some(Self::Connect),
-            Self::Destination => Some(Self::Choose),
-        }
-    }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ForgeListing {
+    #[default]
+    Loading,
+    Loaded,
+    Failed,
 }
 
 #[derive(Debug, Default)]
@@ -76,8 +69,7 @@ pub struct ForgeBrowser {
     has_more: bool,
     next_page: u32,
     generation: u64,
-    loaded: bool,
-    loading: bool,
+    listing: ForgeListing,
     selected: BTreeSet<String>,
 }
 
@@ -110,8 +102,8 @@ impl ForgeBrowser {
         self.has_more
     }
 
-    pub fn loaded(&self) -> bool {
-        self.loaded
+    pub fn listing(&self) -> ForgeListing {
+        self.listing
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -126,17 +118,40 @@ impl ForgeBrowser {
         self.accounts.get(self.account).map(|account| account.connection_id.clone())
     }
 
-    pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {
-        self.account = self.account.min(accounts.len().saturating_sub(1));
+    pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>, unreadable: bool) {
+        let kept = self.connection_id().and_then(|connection| {
+            accounts.iter().position(|account| account.connection_id == connection)
+        });
         self.accounts = accounts;
+        match kept {
+            Some(index) => self.account = index,
+            None => {
+                self.account = 0;
+                self.clear_owners();
+            }
+        }
         self.reset_results();
+        if self.accounts.is_empty() {
+            self.listing = if unreadable { ForgeListing::Failed } else { ForgeListing::Loaded };
+        }
+    }
+
+    pub fn begin_accounts(&mut self) {
+        if self.accounts.is_empty() {
+            self.listing = ForgeListing::Loading;
+        }
+    }
+
+    pub fn fail_accounts(&mut self) {
+        if self.accounts.is_empty() {
+            self.listing = ForgeListing::Failed;
+        }
     }
 
     pub fn select_account(&mut self, index: usize) {
         if index < self.accounts.len() {
             self.account = index;
-            self.owner = None;
-            self.owners.clear();
+            self.clear_owners();
             self.reset_results();
         }
     }
@@ -153,22 +168,32 @@ impl ForgeBrowser {
         if self.connection_id().is_none() {
             return Ok(None);
         }
-        if more && self.loading {
+        if more && self.listing == ForgeListing::Loading {
             return Ok(None);
         }
         let page = if more { self.next_page } else { FIRST_FORGE_PAGE };
         let search = Some(self.search.trim().to_owned()).filter(|search| !search.is_empty());
-        let query = ForgeRepositoryQuery::new(search, self.owner.clone(), page)?;
+        if !more {
+            self.clear_rows();
+        }
+        let query = match ForgeRepositoryQuery::new(search, self.owner.clone(), page) {
+            Ok(query) => query,
+            Err(error) => {
+                self.generation += 1;
+                self.fail(self.generation);
+                return Err(error);
+            }
+        };
         if !more {
             self.generation += 1;
         }
-        self.loading = true;
+        self.listing = ForgeListing::Loading;
         Ok(Some((self.generation, query)))
     }
 
     pub fn fail(&mut self, generation: u64) {
         if generation == self.generation {
-            self.loading = false;
+            self.listing = ForgeListing::Failed;
         }
     }
 
@@ -176,20 +201,20 @@ impl ForgeBrowser {
         if generation != self.generation {
             return;
         }
-        self.loading = false;
-        if page.page == FIRST_FORGE_PAGE {
-            self.rows.clear();
-        }
+        self.listing = ForgeListing::Loaded;
         self.owners.extend(
             page.items
                 .iter()
                 .filter_map(|row| row.full_path.rsplit_once(OWNER_SEPARATOR))
                 .map(|(owner, _)| owner.to_owned()),
         );
-        self.rows.extend(page.items);
+        for row in page.items {
+            if self.rows.iter().all(|listed| listed.clone_url != row.clone_url) {
+                self.rows.push(row);
+            }
+        }
         self.has_more = page.has_more;
         self.next_page = page.page + 1;
-        self.loaded = true;
     }
 
     pub fn toggle(&mut self, index: usize) {
@@ -212,12 +237,20 @@ impl ForgeBrowser {
             .collect()
     }
 
-    fn reset_results(&mut self) {
+    fn clear_owners(&mut self) {
+        self.owner = None;
+        self.owners.clear();
+    }
+
+    fn clear_rows(&mut self) {
         self.rows.clear();
         self.selected.clear();
         self.has_more = false;
-        self.loaded = false;
-        self.loading = false;
+    }
+
+    fn reset_results(&mut self) {
+        self.clear_rows();
+        self.listing = ForgeListing::Loading;
         self.generation += 1;
     }
 }

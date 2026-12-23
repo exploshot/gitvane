@@ -43,17 +43,11 @@ pub fn commit_row_name(short: &str, summary: &str, author: &str) -> String {
 }
 
 pub fn changed_files(count: usize) -> String {
-    match count {
-        1 => "1 changed file".to_owned(),
-        _ => format!("{count} changed files"),
-    }
+    super::plural(count, "changed file", "changed files")
 }
 
 pub fn conflict_files(count: usize) -> String {
-    match count {
-        1 => "1 conflict".to_owned(),
-        _ => format!("{count} conflicts"),
-    }
+    super::plural(count, "conflict", "conflicts")
 }
 
 pub fn ahead(count: u32) -> String {
@@ -68,7 +62,7 @@ pub fn behind_arrow(count: u32) -> String {
     format!("{}{count}", super::BEHIND_PREFIX)
 }
 
-pub const SEARCH_PLACEHOLDER: &str = "Filter repositories by name or path";
+pub const SEARCH_PLACEHOLDER: &str = "Filter by name or path";
 pub const COLUMN_BRANCH: &str = "Branch";
 pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
 pub const CHECKED_FORMAT: &str = "%-I:%M %p";

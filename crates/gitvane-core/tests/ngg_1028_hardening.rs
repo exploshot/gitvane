@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::fs::{File, create_dir_all, remove_file};
 use std::path::Path;
 use std::sync::Arc;
@@ -63,7 +67,16 @@ impl Clock for SavingClock {
                             .enable_all()
                             .build()
                             .expect("clock runtime")
-                            .block_on(store.save_review_draft(draft, vec![comment]))
+                            .block_on(async {
+                                let id = draft.id.clone();
+                                let read = store.find_review_draft(id.clone()).await?;
+                                let comments = store.list_draft_comments(id).await?;
+                                let revision = store::review_draft_revision(
+                                    &read.expect("draft was read"),
+                                    &comments,
+                                )?;
+                                store.save_review_draft(draft, vec![comment], Some(revision)).await
+                            })
                     })
                     .join()
                     .expect("clock thread")
@@ -125,7 +138,7 @@ async fn assert_profile_selected(
     assert_eq!(profiles.profiles.len(), origins.len());
     let account = profile_account(target_origin);
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: RecordId::generate().expect("provider repository id"),
         provider_account_id: account.id,
         remote_repository_id: "repository-1028".to_owned(),
@@ -172,7 +185,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     let root = tempfile::tempdir().expect("fixture root");
     let sql = Arc::new(store::open_app_sql_store(root.path()).expect("fixture store"));
     let local_id = RecordId::generate().expect("local repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: local_id.clone(),
         canonical_git_dir: LocalDirectoryPath::parse(
             root.path().to_str().expect("fixture root path"),
@@ -187,7 +200,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     let account = profile_account(&format!("https://{HOST}:443"));
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account.id,
         remote_repository_id: "repository-1183".to_owned(),
@@ -243,7 +256,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         anchor_head_oid: CommitOid::parse(PREVIOUS_HEAD_OID).expect("previous head"),
         updated_at: INITIAL_TIMESTAMP,
     };
-    sql.save_review_draft(draft.clone(), vec![comment.clone()]).await.expect("draft saved");
+    sql.save_review_draft(draft.clone(), vec![comment.clone()], None).await.expect("draft saved");
     let plan =
         plan_review_draft_anchors(&sql, draft_id.as_str().to_owned()).await.expect("anchor plan");
     let requests = plan.stale_requests();
@@ -303,7 +316,7 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
 
     let sql = store::open_app_sql_store(root.path()).expect("fixture store");
     let local_id = RecordId::generate().expect("local repository id");
-    sql.upsert_repository(RepositoryRecord {
+    sql.seed_repository(RepositoryRecord {
         id: local_id.clone(),
         canonical_git_dir: LocalDirectoryPath::parse(repo_path.to_str().expect("repository path"))
             .expect("canonical path"),
@@ -316,7 +329,7 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
     let account = profile_account(&format!("https://{HOST}:443"));
     sql.upsert_provider_account(account.clone()).await.expect("account stored");
     let provider_repository_id = RecordId::generate().expect("provider repository id");
-    sql.upsert_provider_repository(ProviderRepositoryRecord {
+    sql.seed_provider_repository(ProviderRepositoryRecord {
         id: provider_repository_id.clone(),
         provider_account_id: account.id,
         remote_repository_id: "repository-1379".to_owned(),
@@ -373,6 +386,7 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
             anchor_head_oid: CommitOid::parse(&previous_head.to_string()).expect("previous head"),
             updated_at: INITIAL_TIMESTAMP,
         }],
+        None,
     )
     .await
     .expect("draft saved");

@@ -21,11 +21,12 @@ use crate::model::{
 };
 use crate::molecules::{IssueHover, hovercard_host, keyed_hover, pull_request_hovercard};
 use crate::organisms::{
-    IntentAction, StackCards, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
+    DetailPlacement, IntentAction, StackCards, StackFormView, StackHandler, StackSide, StackTree,
+    stack_panel,
 };
 use crate::runtime::{credential_warning_sink, drain_warnings};
 use crate::theme;
-use crate::views::{drive_hover_card, open_external};
+use crate::views::open_external;
 
 impl RepositoryView {
     fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
@@ -241,34 +242,46 @@ impl RepositoryView {
 
     fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
         let reading = self.runtime.read_stack_imports(self.path.clone());
-        self.spawn_tracked(
+        self.spawn_stack_loading(
             copy::JOB_DETECTING_STACK_IMPORTS,
+            generation,
             reading,
             cx,
-            move |view, outcome, cx| {
-                if !view.stack.admits(generation) {
-                    return;
+            move |view, outcome, cx| match outcome {
+                Ok(readout) => {
+                    let details = readout
+                        .unsupported
+                        .iter()
+                        .map(|unsupported| {
+                            copy::stack_import_unsupported(unsupported.tool, &unsupported.found)
+                        })
+                        .collect();
+                    for detail in view.stack.unannounced_unsupported(details) {
+                        view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
+                    }
+                    view.stack.set_imports(readout.offers);
                 }
-                match outcome {
-                    Ok(readout) => {
-                        let details = readout
-                            .unsupported
-                            .iter()
-                            .map(|unsupported| {
-                                copy::stack_import_unsupported(unsupported.tool, &unsupported.found)
-                            })
-                            .collect();
-                        for detail in view.stack.unannounced_unsupported(details) {
-                            view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
-                        }
-                        view.stack.set_imports(readout.offers);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::STACK_IMPORT_DETECT_FAILED, &error, cx);
-                    }
+                Err(error) => {
+                    view.report_operation_error(copy::STACK_IMPORT_DETECT_FAILED, &error, cx);
                 }
             },
         );
+    }
+
+    fn spawn_stack_loading<T: 'static>(
+        &mut self,
+        label: &'static str,
+        generation: u64,
+        work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_loading(label, work, cx, move |view, outcome, cx| {
+            if !view.stack.admits(generation) {
+                return;
+            }
+            apply(view, outcome, cx);
+        });
     }
 
     fn announce_remote_stack_gap(&self, gap: Option<RemoteStackGap>, cx: &mut Context<Self>) {
@@ -337,6 +350,7 @@ impl RepositoryView {
                         let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });
+                        let retry = retry.tracked(view.jobs.clone(), copy::JOB_LOADING_STACKS);
                         view.report_operation_error_with_action(
                             copy::STACK_LOAD_FAILED,
                             &error,
@@ -358,28 +372,24 @@ impl RepositoryView {
         let (operation_id, branch_name) = target;
         let reading =
             self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
-        self.spawn_tracked(
+        self.spawn_stack_loading(
             copy::JOB_CHECKING_CONFLICT_AGENT,
+            generation,
             reading,
             cx,
-            move |view, outcome, cx| {
-                if !view.stack.admits(generation) {
-                    return;
+            move |view, outcome, cx| match outcome {
+                Ok(readout) => {
+                    let pending = view.stack.set_conflict_agent(readout.lane, readout.draft);
+                    if let Some(run_id) = pending {
+                        view.follow_conflict_agent(run_id, cx);
+                    }
                 }
-                match outcome {
-                    Ok(readout) => {
-                        let pending = view.stack.set_conflict_agent(readout.lane, readout.draft);
-                        if let Some(run_id) = pending {
-                            view.follow_conflict_agent(run_id, cx);
-                        }
-                    }
-                    Err(error) => {
-                        view.report_operation_error(
-                            copy::STACK_CONFLICT_AGENT_CHECK_FAILED,
-                            &error,
-                            cx,
-                        );
-                    }
+                Err(error) => {
+                    view.report_operation_error(
+                        copy::STACK_CONFLICT_AGENT_CHECK_FAILED,
+                        &error,
+                        cx,
+                    );
                 }
             },
         );
@@ -548,7 +558,7 @@ impl RepositoryView {
             self.stack.body(epoch_seconds(SystemTime::now()), self.stack_pull_requests(), linked);
         let plan = self.plan_surface(cx);
         let confirmation = self.stack.confirmation().map(|text| (text, self.stack.cancel_label()));
-        let on_action = self.stack_handler(cx);
+        let on_action: StackHandler = Self::bind(&cx.entity(), Self::stack_action);
         stack_panel(
             &body,
             form,
@@ -574,14 +584,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        drive_hover_card(
-            self,
-            |view: &mut Self| &mut view.stack_pr_card,
-            key,
-            (entered, pointer),
-            None,
-            cx,
-        );
+        self.hover_card(|view| &mut view.stack_pr_card, key, entered, pointer, None, cx);
     }
 
     fn stack_pull_request_hover(entity: &Entity<Self>) -> IssueHover {
@@ -630,7 +633,8 @@ impl RepositoryView {
     fn focused_pull_request_detail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let focused = self.stack.focused_pull_request_number(self.stack_pull_requests())?;
         let selected = self.repository_pull_requests.selected_row()?;
-        (selected.number == focused).then(|| self.pull_request_detail_body(cx))
+        (selected.number == focused)
+            .then(|| self.pull_request_detail_body(DetailPlacement::Inline, cx))
     }
 
     fn select_focused_stack_pull_request(&mut self, cx: &mut Context<Self>) {
@@ -676,9 +680,5 @@ impl RepositoryView {
             handle,
             pull_request,
         }
-    }
-
-    fn stack_handler(&self, cx: &mut Context<Self>) -> StackHandler {
-        Self::bind(&cx.entity(), Self::stack_action)
     }
 }

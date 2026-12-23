@@ -56,8 +56,7 @@ fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
 }
 
 fn fixture() -> (TempDir, String, git_engine::LocalPullRequest) {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let repository = Repository::init(directory.path()).expect("repository");
+    let (directory, repository) = git_fixtures::repository();
     let base = commit(&repository, None, "keep\nold\nbase-tail\n");
     let head = commit(&repository, Some(base), "keep\nnew\nhead-tail\n");
     let path = directory.path().to_str().expect("path").to_owned();

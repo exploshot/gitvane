@@ -63,24 +63,29 @@ async fn ownership_and_epoch_refusal_preserves_current_subscription() -> TestRes
 }
 
 #[tokio::test]
-async fn bounded_overflow_requires_resynchronization_and_replacement_epoch() -> TestResult {
-    let (root, scope, queue, _) = fixture()?;
+async fn merged_changes_keep_the_watch_and_its_delivered_order() -> TestResult {
+    let (_root, _scope, queue, _) = fixture()?;
     let binding = queue.binding().clone();
-    for _ in 0..5 {
-        queue.publish(&binding)?;
-    }
-    assert_eq!(queue.next(&binding).await?, RemoteInvalidation::ResyncRequired { sequence: 5 });
-    assert!(queue.publish(&binding).is_err());
-    assert!(queue.next(&binding).await.is_err());
-    let replacement =
-        RemoteWatchQueue::new(Arc::clone(&scope), Arc::new(scope.admit(root.path())?), owner()?)?;
-    assert_ne!(replacement.binding().epoch, binding.epoch);
-    assert!(replacement.publish(&binding).is_err());
-    replacement.publish(replacement.binding())?;
+    let refs = |name: &str| Some(vec![name.to_owned()]);
+    queue.publish_changes(&binding, refs("refs/heads/one"))?;
+    queue.publish_changes(&binding, refs("refs/heads/one"))?;
     assert_eq!(
-        replacement.next(replacement.binding()).await?,
-        RemoteInvalidation::Changed { sequence: 1, ref_changes: None }
+        queue.next_coalesced_after(&binding, 0).await?,
+        RemoteInvalidation::Changed { sequence: 1, ref_changes: refs("refs/heads/one") }
     );
+    for _ in 0..12 {
+        queue.publish_changes(&binding, refs("refs/heads/two"))?;
+    }
+    assert_eq!(
+        queue.next_coalesced_after(&binding, 1).await?,
+        RemoteInvalidation::Changed { sequence: 2, ref_changes: None }
+    );
+    queue.require_resync(&binding)?;
+    assert_eq!(
+        queue.next_coalesced_after(&binding, 2).await?,
+        RemoteInvalidation::ResyncRequired { sequence: 15 }
+    );
+    assert!(queue.next(&binding).await.is_err());
     Ok(())
 }
 

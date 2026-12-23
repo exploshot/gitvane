@@ -22,11 +22,14 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    INTERNAL_VISIBILITY, PAGE_PARAMETER, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path,
-    map_page, map_write, page_query, positive_number, settle_retarget,
+    INTERNAL_VISIBILITY, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path, map_page, map_write,
+    page_query, positive_number, settle_retarget,
 };
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
 
+use crate::provider_issues::{
+    IssueReport, RowsReport, comments_of, gitlab_comment, report_comments,
+};
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
     ApiClient,
@@ -514,25 +517,26 @@ impl GitlabAdapter {
         query: &ForgeRepositoryQuery,
     ) -> Result<ForgeRepositoryListing> {
         let mut parameters = page_query();
-        parameters.push((PAGE_PARAMETER, query.page().to_string()));
         parameters.push((ORDER_BY_PARAMETER, ACTIVITY_ORDER.to_owned()));
         if let Some(search) = query.search() {
             parameters.push((SEARCH_PARAMETER, search.to_owned()));
         }
         let page = match query.owner() {
             Some(owner) => {
-                parameters.push((INCLUDE_SUBGROUPS_PARAMETER, TRUE_VALUE.to_owned()));
-                self.client
-                    .page(
-                        &[GROUPS_SEGMENT, owner, PROJECTS_SEGMENT],
-                        &parameters,
-                        PageCursor::First,
-                    )
-                    .await?
+                let group = [GROUPS_SEGMENT, owner, PROJECTS_SEGMENT];
+                let user = [GITLAB_USERS_SEGMENT, owner, PROJECTS_SEGMENT];
+                let mut grouped = parameters.clone();
+                grouped.push((INCLUDE_SUBGROUPS_PARAMETER, TRUE_VALUE.to_owned()));
+                match self.client.numbered_page(&group, &grouped, query.page()).await {
+                    Err(Error::ProviderResponse {
+                        status_code: PROVIDER_NOT_FOUND_STATUS, ..
+                    }) => self.client.numbered_page(&user, &parameters, query.page()).await?,
+                    listed => listed?,
+                }
             }
             None => {
                 parameters.push((MEMBERSHIP_PARAMETER, TRUE_VALUE.to_owned()));
-                self.client.page(&[PROJECTS_SEGMENT], &parameters, PageCursor::First).await?
+                self.client.numbered_page(&[PROJECTS_SEGMENT], &parameters, query.page()).await?
             }
         };
         let has_more = page.next.is_some();
@@ -661,9 +665,10 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         number: u64,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
         let issue = self.reference_issue(repository, number).await?;
-        self.issue_with_details(repository, issue).await
+        self.issue_with_details(repository, issue, report).await
     }
 
     pub async fn reference_issue(
@@ -728,46 +733,46 @@ impl GitlabAdapter {
         &self,
         repository: &RepositoryIdentity,
         mut issue: ProviderIssue,
+        report: &IssueReport,
     ) -> Result<ProviderIssue> {
         let mut path = self.repository_path(repository)?;
         path.extend(["issues".into(), positive_number(issue.number)?]);
-        let mut notes_path = path.clone();
-        notes_path.push("notes".to_owned());
-        let comments = crate::provider_issues::issue_rows(&self.client, &borrow_path(&notes_path))
-            .await?
-            .iter()
-            .map(crate::provider_issues::gitlab_comment)
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-        let mut links_path = path.clone();
-        links_path.push("links".to_owned());
-        let linked_issues =
-            crate::provider_issues::issue_rows(&self.client, &borrow_path(&links_path))
-                .await?
-                .iter()
+        let arrived = |rows: &[Value]| report_comments(&issue, rows, gitlab_comment, report);
+        let (notes, links, pulls) = tokio::try_join!(
+            self.issue_detail_rows(&path, "notes", &arrived),
+            self.issue_detail_rows(&path, "links", &|_| Ok(())),
+            self.issue_detail_rows(&path, "related_merge_requests", &|_| Ok(())),
+        )?;
+        let complete = notes.complete && links.complete && pulls.complete;
+        let comments = comments_of(&notes.items, gitlab_comment)?;
+        let relations = |rows: &[Value], is_pull| {
+            rows.iter()
                 .map(|row| {
-                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), false)
+                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), is_pull)
                 })
-                .collect::<Result<Vec<_>>>()?;
-        let mut pulls_path = path;
-        pulls_path.push("related_merge_requests".to_owned());
-        let linked_pull_requests =
-            crate::provider_issues::issue_rows(&self.client, &borrow_path(&pulls_path))
-                .await?
-                .iter()
-                .map(|row| {
-                    crate::provider_issues::gitlab_relation(row, self.scope().instance(), true)
-                })
-                .collect::<Result<Vec<_>>>()?;
+                .collect::<Result<Vec<_>>>()
+        };
+        let linked_issues = relations(&links.items, false)?;
+        let linked_pull_requests = relations(&pulls.items, true)?;
         crate::provider_issues::attach_details(
             &mut issue,
             comments,
             linked_issues,
             linked_pull_requests,
+            complete,
         );
         Ok(issue)
+    }
+
+    async fn issue_detail_rows(
+        &self,
+        issue_path: &[String],
+        segment: &str,
+        report: &RowsReport<'_>,
+    ) -> Result<crate::provider_issues::IssueRows> {
+        let mut path = borrow_path(issue_path);
+        path.push(segment);
+        crate::provider_issues::issue_rows_reporting(&self.client, &path, report).await
     }
 
     pub async fn change_request(
@@ -946,18 +951,11 @@ impl GitlabAdapter {
     }
 
     pub(crate) async fn all_pages(&self, path: &[&str]) -> Result<Vec<Value>> {
-        let mut cursor = PageCursor::First;
-        let mut items = Vec::new();
-        for _ in 0..MAX_GITLAB_REVIEW_NOTE_PAGES {
-            let page = self.client.page(path, &page_query(), cursor).await?;
-            let next = page.cursor();
-            items.extend(page.items);
-            match next {
-                Some(next) => cursor = next,
-                None => return Ok(items),
-            }
-        }
-        Err(Error::Validation { reason: GITLAB_PAGE_LIMIT.to_owned() })
+        self.client
+            .collect_pages(path, &page_query(), MAX_GITLAB_REVIEW_NOTE_PAGES, || {
+                Error::Validation { reason: GITLAB_PAGE_LIMIT.to_owned() }
+            })
+            .await
     }
 
     async fn discard_created_draft_notes(

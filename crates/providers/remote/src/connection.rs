@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use shared_errors::{Error, Result};
-use shared_types::remote_protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES};
+use shared_types::remote_protocol::{
+    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, RpcOperation,
+};
 use subtle::ConstantTimeEq;
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
@@ -89,6 +91,12 @@ impl Default for TransportLimits {
 }
 
 impl TransportLimits {
+    pub(crate) fn reserved_response_bytes(&self, operation: &impl RpcOperation) -> usize {
+        operation
+            .expected_response_bytes()
+            .map_or(self.response_bytes, |expected| expected.min(self.response_bytes))
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         if self.pending == 0
             || self.pending > MAX_PENDING
@@ -138,6 +146,14 @@ impl Cancellation {
             }
             notified.await;
         }
+    }
+}
+
+pub(crate) struct CancelOnDrop(pub(crate) Cancellation);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.request();
     }
 }
 

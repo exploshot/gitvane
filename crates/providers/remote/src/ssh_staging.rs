@@ -1,3 +1,4 @@
+use crate::connection::CancelOnDrop;
 use crate::remote_consent::DeploymentConsentToken;
 use crate::resource_bundle::{VerifiedResourceBundle, VerifiedResourceFile};
 use crate::ssh_capture;
@@ -18,7 +19,7 @@ use shared_types::daemon_probe::DaemonProbeIdentity;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_connect::{duration_ms, valid_ssh_host};
 use shared_types::remote_consent::{
-    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, RemoteDeploymentTarget,
+    LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, RemoteDeploymentTarget, valid_host_key_fingerprint,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -37,6 +38,10 @@ const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OBSERVER_LIMIT: Duration = Duration::from_secs(80);
 const UPLOAD_MIN_BYTES_PER_SECOND: u64 = 256 * 1024;
 const OUTPUT_LIMIT: usize = 8192;
+const HOST_KEY_REPORT_OPTIONS: [&str; 6] =
+    ["-o", "VisualHostKey=yes", "-o", "FingerprintHash=sha256", "-o", "LogLevel=INFO"];
+const HOST_KEY_REPORT_PREFIX: &str = "Host key fingerprint is";
+const HOST_KEY_REPORT_SEPARATORS: [char; 2] = [':', ' '];
 const READ_CHUNK: usize = 1024;
 const PATH_LIMIT: usize = 4096;
 const POLICY: &str = include_str!("staging_policy.sh");
@@ -90,6 +95,7 @@ pub struct SshHostCapabilities {
     home: String,
     runtime: String,
     installed: Option<InstalledDaemon>,
+    host_keys: Vec<String>,
 }
 #[derive(Clone)]
 struct InstalledDaemon {
@@ -114,6 +120,9 @@ impl SshHostCapabilities {
     }
     pub fn uid(&self) -> u32 {
         self.uid
+    }
+    pub fn host_keys(&self) -> &[String] {
+        &self.host_keys
     }
     fn arguments(&self) -> Vec<String> {
         vec![
@@ -143,31 +152,6 @@ impl StagedDaemon {
     }
     pub fn artifact(&self) -> Result<&VerifiedDaemonArtifact> {
         Ok(&self.lease.as_ref().ok_or(Error::SupervisorStopped)?.artifact)
-    }
-    pub(crate) fn ensure_resource_consent(
-        &self,
-        bundle: &VerifiedResourceBundle,
-        consent: &DeploymentConsentToken,
-    ) -> Result<()> {
-        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
-        ensure_consent_target(consent, &lease.capabilities.trust)?;
-        consent.ensure_artifact(&lease.artifact)?;
-        consent.ensure_resources(bundle)
-    }
-    pub(crate) async fn stage_resources(
-        &self,
-        bundle: VerifiedResourceBundle,
-        stop: Cancellation,
-    ) -> Result<()> {
-        let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
-        stage_resource_files(
-            &lease.capabilities,
-            lease.artifact.manifest().sha256(),
-            bundle,
-            stop,
-            None,
-        )
-        .await
     }
     pub(crate) async fn discard_prepared(&self, runtime_directory: &str) -> Result<()> {
         let lease = self.lease.as_ref().ok_or(Error::SupervisorStopped)?;
@@ -375,12 +359,6 @@ impl Drop for StagedDaemon {
         }
     }
 }
-struct CancelOnDrop(Cancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.request();
-    }
-}
 
 pub async fn discover_ssh_host(
     config: &SshStagingConfig,
@@ -442,7 +420,9 @@ async fn discover_with_trust(trust: Trust, arguments: Vec<String>) -> Result<Ssh
             }
             status => status?,
         }
-        decode_capabilities(&capture.stdout, trust)
+        let mut capabilities = decode_capabilities(&capture.stdout, trust)?;
+        capabilities.host_keys = capture.host_keys;
+        Ok(capabilities)
     });
     observe(task, Phase::Capability).await
 }
@@ -678,7 +658,26 @@ fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities
         home: fields[4].to_owned(),
         runtime: fields[5].to_owned(),
         installed,
+        host_keys: Vec::new(),
     })
+}
+fn reported_host_keys(ssh_log: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(ssh_log);
+    let mut reports = text
+        .lines()
+        .filter_map(|line| line.trim_end_matches('\r').strip_prefix(HOST_KEY_REPORT_PREFIX))
+        .map(|report| report.trim_start_matches(HOST_KEY_REPORT_SEPARATORS))
+        .filter(|fingerprint| valid_host_key_fingerprint(fingerprint));
+    match (reports.next(), reports.next()) {
+        (Some(fingerprint), None) => vec![fingerprint.to_owned()],
+        _ => Vec::new(),
+    }
+}
+async fn read_ssh_log(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let budget = OUTPUT_LIMIT as u64 + 1;
+    tokio::fs::File::open(path).await?.take(budget).read_to_end(&mut bytes).await?;
+    Ok(bytes)
 }
 fn valid_identity(identity: &str) -> bool {
     let parts: Vec<_> = identity.split(':').collect();
@@ -710,6 +709,7 @@ pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeI
 struct Capture {
     stdout: Vec<u8>,
     status: Result<()>,
+    host_keys: Vec<String>,
 }
 #[derive(Default)]
 struct Bytes {
@@ -750,7 +750,9 @@ async fn execute(
     } else {
         OPERATION_LIMIT
     };
-    let mut command = command(trust, script, arguments)?;
+    let ssh_log =
+        tempfile::NamedTempFile::new().map_err(|error| io(phase, "create_ssh_log", error))?;
+    let mut command = command(trust, script, arguments, ssh_log.path())?;
     let mut child = crate::ssh_spawn::spawn_with_retry_async(|| command.spawn())
         .await
         .map_err(|error| io(phase, "spawn_ssh", error))?;
@@ -844,14 +846,18 @@ async fn execute(
             status = Err(append_error(status, error));
         }
     }
+    let report =
+        read_ssh_log(ssh_log.path()).await.map_err(|error| io(phase, "read_ssh_log", error))?;
     let mut output = retained_stdout.lock().await;
     let diagnostic = retained_stderr.lock().await;
-    if output.overflow || diagnostic.overflow {
+    if output.overflow || diagnostic.overflow || report.len() > OUTPUT_LIMIT {
         status = Err(append_error(status, Error::OutputTooLarge { phase }));
     }
-    status = status
-        .map_err(|error| crate::ssh_capture::classify_connect_error(error, &diagnostic.bytes));
-    Ok(Capture { stdout: std::mem::take(&mut output.bytes), status })
+    let diagnostics = [report.as_slice(), diagnostic.bytes.as_slice()].concat();
+    status =
+        status.map_err(|error| crate::ssh_capture::classify_connect_error(error, &diagnostics));
+    let host_keys = reported_host_keys(&report);
+    Ok(Capture { stdout: std::mem::take(&mut output.bytes), status, host_keys })
 }
 async fn join_reader(mut task: JoinHandle<std::io::Result<()>>, phase: Phase) -> Result<()> {
     match tokio::time::timeout(PIPE_LIMIT, &mut task).await {
@@ -933,7 +939,12 @@ fn validate_trust_paths(trust: &Trust) -> Result<()> {
     }
     Ok(())
 }
-fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
+fn command(
+    trust: &Trust,
+    body: &str,
+    arguments: &[String],
+    ssh_log: &std::path::Path,
+) -> Result<Command> {
     let script = format!("{POLICY}\n{body}");
     let mut remote = format!("sh -c {} sh", quote(&script));
     for argument in arguments {
@@ -942,6 +953,7 @@ fn command(trust: &Trust, body: &str, arguments: &[String]) -> Result<Command> {
     }
     let mut command = Command::new(&trust.executable);
     add_hardened_arguments(&mut command);
+    command.args(HOST_KEY_REPORT_OPTIONS).arg("-E").arg(ssh_log);
     if let Some(host) = &trust.pinned_host {
         add_pinned_host(
             &mut command,

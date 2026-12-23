@@ -8,8 +8,6 @@ mod accounts_issues;
 mod agent_bus_interaction;
 #[path = "../agent_conflict_interaction.rs"]
 mod agent_conflict_interaction;
-#[path = "../agent_daemon.rs"]
-mod agent_daemon;
 #[path = "../agent_interaction.rs"]
 mod agent_interaction;
 #[path = "../agent_lease.rs"]
@@ -44,6 +42,8 @@ mod cherry_pick;
 mod ci_insights;
 #[path = "../cli.rs"]
 mod cli;
+#[path = "../code.rs"]
+mod code;
 #[path = "../commit.rs"]
 mod commit;
 #[path = "../commit_git_parity.rs"]
@@ -64,6 +64,9 @@ mod diff;
 mod diff_git_parity;
 #[path = "../e2e_guard.rs"]
 mod e2e_guard;
+#[cfg(target_os = "linux")]
+#[path = "../feedback.rs"]
+mod feedback;
 #[path = "../fetch.rs"]
 mod fetch;
 #[path = "../file_inspection.rs"]
@@ -124,6 +127,11 @@ mod merge_recovery;
 mod multiplan;
 #[path = "../network_startup.rs"]
 mod network_startup;
+#[path = "../../../store/tests/support/record_seed.rs"]
+mod record_seed;
+#[cfg(unix)]
+#[path = "../unit/review_local.rs"]
+mod review_local_binding;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gv");
 #[path = "../parity_1859.rs"]
 mod parity_1859;

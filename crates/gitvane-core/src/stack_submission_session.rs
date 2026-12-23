@@ -1,17 +1,21 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::identity::AccountScope;
 use providers::token_credentials::StoredProviderCredentialSource;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
+use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderProfile};
 use shared_types::{
     ProviderRepositoryKey, StackOperation, StackOperationKind, StackStepAction, StackStepState,
 };
 
-use crate::cli_provider::{LinkedAccount, LinkedAccountLookup, find_linked_account};
+use crate::cli_provider::{
+    HeadlessConnection, LinkedAccount, LinkedAccountLookup, find_linked_account,
+    persisted_link_profile,
+};
 use crate::provider_commands::ProviderFuture;
 use crate::repository_provider_links;
 use crate::stack_commands::{STACK_SERVICES, list_recoverable_stack_operation_candidates_impl};
@@ -60,7 +64,7 @@ pub fn resolve_linked_account_blocking(
 
 pub struct LinkedSubmissionProvider {
     account: ProviderAccountView,
-    connection: Arc<crate::cli_provider::HeadlessConnection>,
+    connection: Arc<HeadlessConnection>,
     repository: ProviderRepositoryKey,
     warnings: CredentialWarningSink,
 }
@@ -72,7 +76,8 @@ impl LinkedSubmissionProvider {
         token: Option<ApiToken>,
         warnings: CredentialWarningSink,
     ) -> Result<Arc<dyn SubmissionProvider>> {
-        let connection = Arc::new(linked.connect(token, SpendCaller::Cli)?);
+        let connection = Arc::new(linked.connect(store, token, SpendCaller::Cli)?);
+        connection.refresh_sign_in().await?;
         let repository = linked.cached_repository(store).await?;
         let key = ProviderRepositoryKey {
             provider: linked.profile.account.kind,
@@ -116,7 +121,11 @@ impl SubmissionProvider for LinkedSubmissionProvider {
 pub struct SingleSourceCredentials(pub Arc<dyn git_engine::CredentialSource>);
 
 impl git_engine::RepositoryCredentials for SingleSourceCredentials {
-    fn for_repository(&self, _repository: &Path) -> Arc<dyn git_engine::CredentialSource> {
+    fn for_repository(
+        &self,
+        _repository: &Path,
+        _: Arc<AtomicBool>,
+    ) -> Arc<dyn git_engine::CredentialSource> {
         Arc::clone(&self.0)
     }
 }
@@ -128,8 +137,41 @@ pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSou
     ))
 }
 
-pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::RepositoryCredentials> {
-    Arc::new(SingleSourceCredentials(git_config_source(repository)))
+struct HelperAfterFailure {
+    helper: Arc<dyn git_engine::CredentialSource>,
+    cause: Error,
+}
+
+impl git_engine::CredentialSource for HelperAfterFailure {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::GitCredential> {
+        self.helper.credential(request).map_err(|_| self.cause.clone())
+    }
+
+    fn interactive_credentials(&self) -> bool {
+        self.helper.interactive_credentials()
+    }
+
+    fn ssh_transport(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::SshTransport> {
+        self.helper.ssh_transport(request)
+    }
+
+    fn authenticated(&self) {
+        self.helper.authenticated();
+    }
+
+    fn rejected(&self) {
+        self.helper.rejected();
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        self.helper.take_warning()
+    }
 }
 
 pub type StoreOpener = Box<dyn Fn() -> Result<Arc<store::SqlStore>> + Send + Sync>;
@@ -139,6 +181,7 @@ struct ProviderFirstSource {
     helper: Arc<dyn git_engine::CredentialSource>,
     // see NGG-4270
     bound_account: Option<AccountScope>,
+    linked_directory: Option<PathBuf>,
     selected: std::sync::Mutex<
         Option<(git_engine::RemoteIdentity, Arc<dyn git_engine::CredentialSource>)>,
     >,
@@ -158,26 +201,45 @@ impl ProviderFirstSource {
         {
             return Ok(Arc::clone(source));
         }
-        let mut source = Arc::clone(&self.helper);
+        let source = match self.account_source(remote) {
+            Ok(source) => source,
+            Err(cause) => Arc::new(HelperAfterFailure { helper: Arc::clone(&self.helper), cause }),
+        };
+        *selected = Some((remote.clone(), Arc::clone(&source)));
+        Ok(source)
+    }
+
+    fn account_source(
+        &self,
+        remote: &git_engine::RemoteIdentity,
+    ) -> Result<Arc<dyn git_engine::CredentialSource>> {
         let store = (self.open_store)()?;
+        if let Some(directory) = &self.linked_directory
+            && let Some(profile) = block_on(persisted_link_profile(&store, directory))?
+            && git_engine::RemoteIdentity::parse(&profile.account.web_origin)
+                .is_ok_and(|origin| origin == *remote)
+        {
+            let helper = Arc::clone(&self.helper);
+            return block_on(refreshed_account_source(&store, &profile, helper));
+        }
         for profile in store::list_provider_profiles(&store)?.profiles {
-            if git_engine::RemoteIdentity::parse(&profile.account.web_origin)? != *remote {
+            if !git_engine::RemoteIdentity::parse(&profile.account.web_origin)
+                .is_ok_and(|origin| origin == *remote)
+            {
                 continue;
             }
             let scope = crate::provider_commands::profile_scope(&profile)?;
             if self.bound_account.as_ref().is_some_and(|bound| *bound != scope) {
                 continue;
             }
-            source = Arc::new(StoredProviderCredentialSource::new(
+            return Ok(Arc::new(StoredProviderCredentialSource::new(
                 remote.clone(),
                 scope,
                 profile,
                 Arc::clone(&self.helper),
-            ));
-            break;
+            )));
         }
-        *selected = Some((remote.clone(), Arc::clone(&source)));
-        Ok(source)
+        Ok(Arc::clone(&self.helper))
     }
 }
 
@@ -189,7 +251,18 @@ impl git_engine::CredentialSource for ProviderFirstSource {
         self.resolve(request.remote())?.credential(request)
     }
 
+    fn ssh_transport(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> Result<git_engine::SshTransport> {
+        self.helper.ssh_transport(request)
+    }
+
     fn authenticated(&self) {
+        match self.selected.lock() {
+            Ok(mut selected) => *selected = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
         self.helper.authenticated();
     }
 
@@ -205,8 +278,47 @@ impl git_engine::CredentialSource for ProviderFirstSource {
 pub fn provider_first_credentials(
     store: &Arc<store::SqlStore>,
     repository: &Path,
-) -> Arc<dyn git_engine::RepositoryCredentials> {
-    provider_first_credentials_for_account(store, repository, None)
+    profile: &ProviderProfile,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+    let scope = crate::provider_commands::profile_scope(profile)?;
+    Ok(provider_first_credentials_for_account(store, repository, Some(scope)))
+}
+
+pub async fn recovery_credentials(
+    lookup: LinkedAccountLookup,
+    store: &Arc<store::SqlStore>,
+    repository: &Path,
+) -> Result<Arc<dyn git_engine::RepositoryCredentials>> {
+    match lookup {
+        LinkedAccountLookup::Linked(linked) => {
+            let helper = git_config_source(repository);
+            let source = refreshed_account_source(store, &linked.profile, helper).await?;
+            Ok(Arc::new(SingleSourceCredentials(source)))
+        }
+        LinkedAccountLookup::NoProviderAccount | LinkedAccountLookup::NoRepositoryBinding => {
+            Ok(Arc::new(SingleSourceCredentials(git_config_source(repository))))
+        }
+    }
+}
+
+async fn refreshed_account_source(
+    store: &Arc<store::SqlStore>,
+    profile: &ProviderProfile,
+    helper: Arc<dyn git_engine::CredentialSource>,
+) -> Result<Arc<dyn git_engine::CredentialSource>> {
+    let refreshed: Result<()> = async {
+        HeadlessConnection::connect(store, profile, None, SpendCaller::Cli)?
+            .refresh_sign_in()
+            .await?;
+        Ok(())
+    }
+    .await;
+    if let Err(cause) = refreshed {
+        return Ok(Arc::new(HelperAfterFailure { helper, cause }));
+    }
+    let scope = crate::provider_commands::profile_scope(profile)?;
+    let store = Arc::clone(store);
+    Ok(provider_first_over(Box::new(move || Ok(Arc::clone(&store))), helper, Some(scope)))
 }
 
 pub(crate) fn provider_first_credentials_for_account(
@@ -222,11 +334,18 @@ pub(crate) fn provider_first_credentials_for_account(
     )))
 }
 
-pub fn provider_first_source(
+pub fn linked_repository_source(
     open_store: StoreOpener,
+    common_directory: PathBuf,
     helper: Arc<dyn git_engine::CredentialSource>,
 ) -> Arc<dyn git_engine::CredentialSource> {
-    provider_first_over(open_store, helper, None)
+    Arc::new(ProviderFirstSource {
+        open_store,
+        helper,
+        bound_account: None,
+        linked_directory: Some(common_directory),
+        selected: std::sync::Mutex::new(None),
+    })
 }
 
 fn provider_first_over(
@@ -238,6 +357,7 @@ fn provider_first_over(
         open_store,
         helper,
         bound_account,
+        linked_directory: None,
         selected: std::sync::Mutex::new(None),
     })
 }

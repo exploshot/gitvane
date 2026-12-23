@@ -6,6 +6,7 @@ use gpui::{App, ClipboardItem, Context, Div, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::team_identity::RebindPlan;
 use workspace_runtime::transport::TransportOperation;
 
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
@@ -14,10 +15,9 @@ use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
-    ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
-    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
-    branch_busy_blocker,
+    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
+    ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode, SubtreePushPlan,
+    SubtreeSubmission, TeamDocumentNamePlan, TeamDocumentSyncPlan, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -57,6 +57,10 @@ impl RepositoryView {
             },
             ManagementAction::CreateTeamDocument => match self.management.create_team_document() {
                 Ok(plan) => self.spawn_team_document_create(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::RebindTeamDocument => match self.management.rebind_team_document() {
+                Ok(plan) => self.spawn_team_document_rebind_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::RenameRemote(index) => {
@@ -153,7 +157,12 @@ impl RepositoryView {
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
-            ManagementAction::ToggleSubtreeForm => self.management.toggle_subtree_form(),
+            ManagementAction::ToggleSubtreeForm => {
+                if self.management.tab() != Some(ManagementTab::Subtrees) {
+                    self.management_action(ManagementAction::Open(ManagementTab::Subtrees), cx);
+                }
+                self.management.toggle_subtree_form();
+            }
             ManagementAction::CopySubtreeSplit(index) => self.copy_subtree_oid(index, false, cx),
             ManagementAction::CopySubtreeLastSync(index) => self.copy_subtree_oid(index, true, cx),
             ManagementAction::Confirm => {
@@ -166,6 +175,11 @@ impl RepositoryView {
                 }
                 if let Some(lease_id) = self.management.take_lease_break() {
                     self.spawn_lease_break(lease_id, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(confirmed) = self.management.take_rebind() {
+                    self.spawn_team_document_rebind(confirmed, cx);
                     cx.notify();
                     return;
                 }
@@ -293,7 +307,7 @@ impl RepositoryView {
         apply: fn(&mut ManagementModel, T),
         cx: &mut Context<Self>,
     ) {
-        self.spawn_tracked(job, reading, cx, move |view, outcome, cx| match outcome {
+        self.spawn_loading(job, reading, cx, move |view, outcome, cx| match outcome {
             Ok(value) => apply(&mut view.management, value),
             Err(error) => view.report_operation_error(failure, &error, cx),
         });
@@ -316,6 +330,7 @@ impl RepositoryView {
                     let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
                         view.inspect_submodule(path.clone(), cx)
                     });
+                    let retry = retry.tracked(this.jobs.clone(), copy::JOB_INSPECTING_SUBMODULE);
                     this.report_operation_error_with_action(
                         copy::SUBMODULE_INSPECT_FAILED,
                         &error,
@@ -331,16 +346,24 @@ impl RepositoryView {
         let ConsequenceRequest { operation, worktree_path, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
         self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
-            let read = match outcome {
-                Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
-                Err(error) => {
-                    view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
-                    ConsequenceRead::Failed
-                }
-            };
+            let read = view.read_destructive_consequence(outcome, cx);
             view.management.set_consequence(&worktree_path, generation, read);
             cx.notify();
         });
+    }
+
+    pub(super) fn read_destructive_consequence(
+        &mut self,
+        outcome: Result<shared_types::OperationConsequence>,
+        cx: &mut Context<Self>,
+    ) -> ConsequenceRead {
+        match outcome {
+            Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
+            Err(error) => {
+                self.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
+                ConsequenceRead::Failed
+            }
+        }
     }
 
     fn load_leases(&mut self, cx: &mut Context<Self>) {
@@ -386,7 +409,7 @@ impl RepositoryView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(()) => {
-                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.announce(copy::job_finished(copy::JOB_BREAKING_LEASE), cx);
                     view.load_management(ManagementTab::Worktrees, cx);
                 }
                 Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
@@ -417,7 +440,7 @@ impl RepositoryView {
         }
     }
 
-    fn spawn_team_document_create(&mut self, plan: TeamDocumentCreatePlan, cx: &mut Context<Self>) {
+    fn spawn_team_document_create(&mut self, plan: TeamDocumentNamePlan, cx: &mut Context<Self>) {
         let RequestPlan { request, job, failure } = plan;
         let creating = self.runtime.create_team_document(self.path.clone(), request);
         self.spawn_tracked(job, creating, cx, move |view, outcome, cx| match outcome {
@@ -426,6 +449,39 @@ impl RepositoryView {
                 view.management.clear_drafts();
             }
             Err(error) => view.report_operation_error(failure, &error, cx),
+        });
+    }
+
+    fn spawn_team_document_rebind_plan(
+        &mut self,
+        plan: TeamDocumentNamePlan,
+        cx: &mut Context<Self>,
+    ) {
+        let RequestPlan { request, job, failure } = plan;
+        let planning = self.runtime.team_document_rebind_plan(self.path.clone(), request);
+        self.spawn_tracked(job, planning, cx, move |view, outcome, cx| match outcome {
+            Ok(Some(plan)) => {
+                view.management.request_rebind(plan);
+                cx.notify();
+            }
+            Ok(None) => view.announce(copy::TEAM_DOCUMENTS_ALREADY_BOUND, cx),
+            Err(error) => view.report_operation_error(failure, &error, cx),
+        });
+    }
+
+    fn spawn_team_document_rebind(&mut self, confirmed: RebindPlan, cx: &mut Context<Self>) {
+        let moving = self.runtime.rebind_team_documents(self.path.clone(), confirmed);
+        self.spawn_tracked(copy::JOB_REBINDING_TEAM_DOCUMENT, moving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(moved) => {
+                    let line = copy::team_documents_rebound(&moved.documents, &moved.contested);
+                    view.announce(line, cx);
+                    view.management.clear_drafts();
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::TEAM_DOCUMENT_REBIND_FAILED, &error, cx)
+                }
+            }
         });
     }
 
@@ -448,7 +504,7 @@ impl RepositoryView {
             Ok((skipped, warning))
         };
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.finish_ref_transport(outcome, failure, copy::TEAM_DOCUMENT_SKIPPED, cx);
+            view.finish_ref_transport(outcome, job, failure, copy::TEAM_DOCUMENT_SKIPPED, cx);
         });
     }
 
@@ -468,7 +524,7 @@ impl RepositoryView {
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.ref_mutations = view.ref_mutations.saturating_sub(1);
-            view.finish_ref_transport(outcome, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
+            view.finish_ref_transport(outcome, job, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
             view.reload(cx);
         });
     }
@@ -476,13 +532,14 @@ impl RepositoryView {
     fn finish_ref_transport(
         &mut self,
         outcome: Result<(Vec<String>, Option<String>)>,
+        job: &'static str,
         failure: &'static str,
         skipped_title: &'static str,
         cx: &mut Context<Self>,
     ) {
         match outcome {
             Ok((skipped, warning)) => {
-                self.announce(copy::MANAGEMENT_DONE, cx);
+                self.announce(copy::job_finished(job), cx);
                 if !skipped.is_empty() {
                     self.push_management_lines(
                         MessageSeverity::Warning,
@@ -554,7 +611,7 @@ impl RepositoryView {
                 let attention =
                     results.iter().flatten().flat_map(result_attention).collect::<Vec<_>>();
                 if attention.is_empty() {
-                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.announce(copy::job_finished(job), cx);
                 } else {
                     view.push_management_lines(
                         MessageSeverity::Error,
@@ -607,19 +664,10 @@ impl RepositoryView {
             tab,
             &self.management.body(&data.stashes),
             form,
-            self.page_confirmation(&data.stashes),
+            self.management.confirmation(&data.stashes).filter(|_| !self.submodule_modal_open()),
             &self.management.consequence_view(),
             &handler,
         ))
-    }
-
-    pub(super) fn page_confirmation(
-        &self,
-        stashes: &[StashEntry],
-    ) -> Option<ManagementConfirmation> {
-        self.management
-            .confirmation(stashes)
-            .filter(|_| !(self.submodule_modal_open() && self.management.submodule_confirming()))
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {

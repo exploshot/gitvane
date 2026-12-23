@@ -1,15 +1,61 @@
 use super::*;
 
-impl SessionInner {
-    pub(super) fn next_sequence(&self) -> Result<u64> {
-        self.sequence
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
-                value.checked_add(OUTPUT_SEQUENCE_STEP)
-            })
-            .map(|value| value + OUTPUT_SEQUENCE_STEP)
-            .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
+pub(super) fn advance_sequence(sequence: &AtomicU64, id: &MicroVmSessionId) -> Result<u64> {
+    sequence
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            value.checked_add(OUTPUT_SEQUENCE_STEP)
+        })
+        .map(|value| value + OUTPUT_SEQUENCE_STEP)
+        .map_err(|_| failed(MicroVmStage::Stream, id))
+}
+
+impl EgressPeer for SessionInner {
+    fn session_id(&self) -> &MicroVmSessionId {
+        &self.description.session_id
     }
 
+    fn nonce(&self) -> &[u8; HOST_NONCE_BYTES] {
+        &self.nonce
+    }
+
+    fn egress_revision(&self) -> u64 {
+        self.egress_revision
+    }
+
+    fn gateway(&self) -> &dyn SessionGateway {
+        self.services.gateway.as_ref()
+    }
+
+    fn transport(&self) -> Arc<dyn GuestTransport> {
+        Arc::clone(&self.services.transport)
+    }
+
+    fn egress_send_lock(&self) -> &Mutex<()> {
+        &self.egress_send_lock
+    }
+
+    fn next_sequence(&self) -> Result<u64> {
+        advance_sequence(&self.sequence, &self.description.session_id)
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    fn stopped(&self) -> watch::Receiver<bool> {
+        self.stopped_tx.subscribe()
+    }
+
+    fn emit_egress<'a>(
+        &'a self,
+        decision: GatewayEgressDecision,
+        flow: &'a EgressFlow,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(self.record_egress(decision, flow))
+    }
+}
+
+impl SessionInner {
     pub(super) fn absorb_egress_after_exit(&self, denied: bool) -> Result<bool> {
         if !self.terminal_event.load(Ordering::Acquire) {
             return Ok(false);
@@ -24,7 +70,7 @@ impl SessionInner {
         Ok(true)
     }
 
-    pub(super) async fn emit_egress(
+    async fn record_egress(
         &self,
         decision: GatewayEgressDecision,
         flow: &EgressFlow,
@@ -245,8 +291,7 @@ pub(super) async fn monitor(
                         .as_ref()
                         .cloned()
                         .ok_or_else(|| Error::MicroVmHostRejected { cause: Box::new(HostFailureCause::new(HostOperation::Scan, MicroVmStage::ShareRevalidation, HostPredicate::SharePresent)) })?;
-                    let revalidator = Arc::clone(&scan_inner.services.worktree_revalidator);
-                    revalidator(&share)
+                    share.revalidate()
                 });
             }
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
@@ -270,26 +315,17 @@ pub(super) async fn monitor(
                             && let Some(decision_slot) = egress_decision_slots.pop()
                         {
                             let request_id = frame.sequence();
-                            match egress_initial_credit(frame.payload()) {
-                                Ok(credits) => {
-                                    let flow = Arc::new(EgressFlow::new(credits, Some(decision_slot)));
-                                    egress_flows.insert(request_id, Arc::clone(&flow));
-                                    let request_inner = Arc::clone(&inner);
-                                    requests.spawn(async move {
-                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
-                                    });
-                                    validation
-                                }
-                                Err(_) => {
-                                    let flow = Arc::new(EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, Some(decision_slot)));
-                                    egress_flows.insert(request_id, Arc::clone(&flow));
-                                    let request_inner = Arc::clone(&inner);
-                                    requests.spawn(async move {
-                                        (request_id, accept_egress(&request_inner, frame, &flow).await)
-                                    });
-                                    validation
-                                }
-                            }
+                            let flow = match egress_initial_credit(frame.payload()) {
+                                Ok(credits) => EgressFlow::new(credits, Some(decision_slot)),
+                                Err(_) => EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, Some(decision_slot)),
+                            };
+                            let flow = Arc::new(flow);
+                            egress_flows.insert(request_id, Arc::clone(&flow));
+                            let request_inner = Arc::clone(&inner);
+                            requests.spawn(async move {
+                                (request_id, accept_egress(&request_inner, frame, &flow).await)
+                            });
+                            validation
                         } else if validation.is_ok() {
                             if let Err(error) = inner.emit_flow_limit() {
                                 if let Err(event_error) = inner.emit_socket_stalled() {
@@ -357,6 +393,7 @@ pub fn failed_guest_exit(error: &Error, stage: MicroVmStage) -> GuestExit {
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             GuestExit::SubscriptionRefreshFailed
         }
+        Error::ModelKeyRefused { reason } => GuestExit::ModelKeyRefused { reason: *reason },
         _ => {
             GuestExit::HostRejected { cause: Box::new(HostFailureCause::from_error(error, stage)) }
         }

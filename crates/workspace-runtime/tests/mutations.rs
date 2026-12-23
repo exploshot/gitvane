@@ -54,19 +54,8 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
 }
 
 fn subtree_commit(repo: &git2::Repository, file: &str, body: &str) {
-    let workdir = repo.workdir().unwrap();
-    std::fs::write(workdir.join(file), body).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new(file)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now(SUBTREE_AUTHOR, SUBTREE_EMAIL).unwrap();
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parents: Vec<_> = parents.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, file, &tree, &parents).unwrap();
+    let signature = git_fixtures::signature(SUBTREE_AUTHOR, SUBTREE_EMAIL);
+    git_fixtures::commit_path(repo, file, body, file, &signature);
 }
 
 #[tokio::test]
@@ -74,16 +63,14 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
     use agents::{LeaseService, SystemLeaseClock};
     use workspace_runtime::lease_gate::LeaseMutationAdmission;
 
-    let source_dir = tempfile::tempdir().unwrap();
-    let source = git2::Repository::init(source_dir.path()).unwrap();
+    let (source_dir, source) = git_fixtures::repository();
     subtree_commit(&source, SUBTREE_FILE, "first\n");
     let source_path = source_dir.path().canonicalize().unwrap();
     let source_url = source_path.to_str().unwrap().to_owned();
     let scheduler = GitScheduler::new(Default::default()).unwrap();
 
     for pull in [false, true] {
-        let destination_dir = tempfile::tempdir().unwrap();
-        let destination = git2::Repository::init(destination_dir.path()).unwrap();
+        let (destination_dir, destination) = git_fixtures::repository();
         let mut config = destination.config().unwrap();
         config.set_str("user.name", SUBTREE_AUTHOR).unwrap();
         config.set_str("user.email", SUBTREE_EMAIL).unwrap();
@@ -92,8 +79,19 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
         let destination_path = destination_dir.path().canonicalize().unwrap();
         let destination_url = destination_path.to_str().unwrap();
         if pull {
-            git_engine::add_subtree(destination_url, SUBTREE_PREFIX, &source_url, "HEAD", true)
-                .unwrap();
+            git_engine::add_subtree_with_remote(
+                destination_url,
+                &shared_types::SubtreeAddRequest {
+                    prefix: SUBTREE_PREFIX.to_owned(),
+                    remote_url: source_url.to_owned(),
+                    git_ref: "HEAD".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                &|| Ok(()),
+            )
+            .unwrap();
             subtree_commit(&source, SUBTREE_FILE, "second\n");
         }
         let original_head = destination.head().unwrap().target();
@@ -179,20 +177,15 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
 fn branch_with_new_commit(repo: &git2::Repository, branch_name: &str) {
     let base = repo.head().unwrap().peel_to_commit().unwrap();
     repo.branch(branch_name, &base, false).unwrap();
-    let mut builder = repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
-    let blob = repo.blob(b"finished\n").unwrap();
-    builder.insert("finished.txt", blob, 0o100644).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    repo.commit(
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    git_fixtures::commit_child_tree(
+        repo,
         Some(&format!("refs/heads/{branch_name}")),
-        &signature,
-        &signature,
+        base.id(),
+        &[("finished.txt", "finished\n")],
         "finished",
-        &tree,
-        &[&base],
-    )
-    .unwrap();
+        &signature,
+    );
 }
 
 #[tokio::test]
@@ -267,9 +260,10 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
     std::fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = prepared ]; then exit 1; fi\n").unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -320,9 +314,10 @@ fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() 
         verdict: Box::new(finished.verdict.clone()),
         include_ignored: true,
     };
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -380,9 +375,10 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
     .unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -419,9 +415,10 @@ fn merge_cleanup_refuses_locked_registration_before_removing_checkout() {
     let registration = repo.find_worktree("finished-worktree").unwrap();
     registration.lock(Some("in use")).unwrap();
 
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -476,9 +473,10 @@ fn merge_cleanup_refuses_a_branch_not_merged_into_head() {
     branch_with_new_commit(&repo, "unmerged");
     let path_text = path.to_str().unwrap();
     let candidate = git_engine::validate_merge_cleanup_branch(path_text, "unmerged").unwrap();
-    let error = git_engine::cleanup_merged_branch(
+    let error = git_engine::cleanup_branch(
         path_text,
         &candidate,
+        &git_engine::BranchCleanupCondition::Head,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();

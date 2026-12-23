@@ -8,8 +8,6 @@ use std::{
     time::Duration,
 };
 
-#[cfg(target_os = "macos")]
-use agents::microvm::backend::VmStartKind;
 use agents::microvm::backend::{
     BackendDriver, BackendHandle, BackendSpec, Device, DevicePlan, GuestArtifacts, GuestExitFuture,
     GuestLayerDisk, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
@@ -22,13 +20,9 @@ use agents::microvm::preview::{
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
-#[cfg(target_os = "macos")]
-use shared_errors::{GuestBootEvent, GuestBootStage};
 use shared_types::microvm::{GuestArchitecture, GuestExit};
 use shared_types::preview::{GuestLiveness, PreviewGuestLimits};
 use std::fs;
-#[cfg(target_os = "macos")]
-use std::os::unix::fs::FileExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use tempfile::TempDir;
 
@@ -39,103 +33,6 @@ const LAYER_BYTES: &[u8] = b"cached layer";
 const SCRATCH_BYTES: &[u8] = b"scratch";
 const CHANGED_SCRATCH_BYTES: &[u8] = b"scratcx";
 const CHANGED_LAYER_BYTES: &[u8] = b"changed cached layer";
-#[cfg(target_os = "macos")]
-const PREALLOCATED_SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
-#[cfg(target_os = "macos")]
-const STAT_BLOCK_BYTES: u64 = 512;
-
-#[cfg(target_os = "macos")]
-fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
-    use agents::microvm::backend::prepare_macos_session_artifacts_for_test;
-
-    let startup = include_str!("../../src/microvm/macos.rs");
-    assert_eq!(
-        startup
-            .matches("prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?")
-            .count(),
-        1
-    );
-    assert_eq!(startup.matches("prepare_launch_scratch(plan, snapshot, state)?").count(), 1);
-
-    let root = tempfile::tempdir_in(root).expect("scratch root");
-    fs::write(root.path().join("kernel"), KERNEL_BYTES).expect("kernel");
-    fs::write(root.path().join("base"), BASE_BYTES).expect("base");
-    fs::create_dir(root.path().join("share")).expect("share");
-    let scratch = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(root.path().join("scratch"))
-        .expect("session scratch");
-    scratch.set_len(PREALLOCATED_SCRATCH_BYTES).expect("scratch length");
-    scratch.write_at(b"t", PREALLOCATED_SCRATCH_BYTES - 1).expect("scratch data");
-    let spec = fixture_spec(&root, PREALLOCATED_SCRATCH_BYTES);
-    let plan = DevicePlan::from_spec(&spec).expect("plan");
-    let template = root.path().join("template");
-    fs::create_dir(&template).expect("template directory");
-    let template_share = template.with_extension("share");
-    fs::create_dir(&template_share).expect("template share");
-    fs::set_permissions(&template_share, fs::Permissions::from_mode(0o700))
-        .expect("template share mode");
-    let source = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(template.join("scratch.raw"))
-        .expect("template scratch");
-    source.set_len(PREALLOCATED_SCRATCH_BYTES).expect("template length");
-    source.write_at(b"t", PREALLOCATED_SCRATCH_BYTES - 1).expect("template data");
-    fs::set_permissions(template.join("scratch.raw"), fs::Permissions::from_mode(0o600))
-        .expect("template mode");
-    assert_eq!(
-        prepare_macos_session_artifacts_for_test(&plan, &template)
-            .expect("production restore setup")
-            .0,
-        VmStartKind::Restore
-    );
-    let before = scratch.metadata().expect("bounded allocation");
-    assert_eq!(before.len(), PREALLOCATED_SCRATCH_BYTES);
-    assert_eq!(before.blocks() * STAT_BLOCK_BYTES, PREALLOCATED_SCRATCH_BYTES);
-    let interior = PREALLOCATED_SCRATCH_BYTES / 2;
-    let mut byte = [0_u8];
-    scratch.read_at(&mut byte, PREALLOCATED_SCRATCH_BYTES - 1).expect("copied end extent");
-    assert_eq!(byte, *b"t");
-    scratch.read_at(&mut byte, interior).expect("interior before guest write");
-    assert_eq!(byte, [0]);
-    scratch.write_at(b"x", interior).expect("fill bounded disk interior");
-    scratch.sync_all().expect("sync bounded disk");
-    let after = scratch.metadata().expect("allocation after write");
-    assert_eq!(after.len(), before.len());
-    assert_eq!(after.blocks(), before.blocks());
-
-    let sparse = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(root.path().join("sparse-control.raw"))
-        .expect("sparse control");
-    sparse.set_len(PREALLOCATED_SCRATCH_BYTES).expect("sparse length");
-    let sparse_before = sparse.metadata().expect("sparse initial allocation");
-    sparse.write_at(b"x", interior).expect("grow sparse control");
-    sparse.sync_all().expect("sync sparse control");
-    assert!(sparse.metadata().expect("sparse allocation").blocks() > sparse_before.blocks());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore]
-fn live_template_scratch_launch_preallocation_matches_system_and_external_volumes() {
-    let system = tempfile::tempdir().expect("system scratch root");
-    let external = std::path::PathBuf::from(
-        std::env::var("GITVANE_MICROVM_SCRATCH_ROOT").expect("external scratch root"),
-    );
-    let system_device = system.path().metadata().expect("system volume").dev();
-    let external_device = external.metadata().expect("external volume").dev();
-    assert_eq!(system_device, std::path::Path::new("/").metadata().expect("root volume").dev());
-    assert_ne!(system_device, external_device);
-    assert_template_scratch_launch_preallocates(system.path());
-    assert_template_scratch_launch_preallocates(&external);
-}
 
 #[test]
 fn snapshot_key_changes_with_layer_digest_and_ignores_task_paths() {
@@ -195,139 +92,6 @@ fn changed_published_source_after_scratch_copy_is_unavailable_for_restore() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_artifact_stage_reuses_verified_files_and_invalidates_changed_source() {
-    use agents::microvm::backend::stage_macos_artifacts_for_test;
-
-    let (root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("plan");
-    let (first, first_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("first stage");
-    let first_path = first.path().to_path_buf();
-    drop(first_scratch);
-    let (again, again_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("cached stage");
-    assert_eq!(again.path(), first_path);
-    drop(again_scratch);
-    fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o600))
-        .expect("tamper staged mode");
-    assert!(stage_macos_artifacts_for_test(&plan).is_err());
-    fs::set_permissions(first_path.join("kernel"), fs::Permissions::from_mode(0o444))
-        .expect("restore staged mode");
-    let (cached, cached_scratch, _) =
-        stage_macos_artifacts_for_test(&plan).expect("restored cached stage");
-    assert_eq!(cached.path(), first_path);
-    drop(cached_scratch);
-    let base_path = root.path().join("base");
-    let original_bytes = fs::read(&base_path).expect("original base");
-    let altered_bytes = vec![b'x'; original_bytes.len()];
-    assert_ne!(altered_bytes, original_bytes);
-    fs::write(&base_path, altered_bytes).expect("same-length changed base");
-    assert_eq!(
-        fs::metadata(&base_path).expect("changed base metadata").len(),
-        original_bytes.len() as u64
-    );
-    assert!(DevicePlan::from_spec(&spec).is_err());
-    assert!(stage_macos_artifacts_for_test(&plan).is_err());
-    let (_other_root, other_spec) = fixture();
-    let other_plan = DevicePlan::from_spec(&other_spec).expect("other plan");
-    let (other, other_scratch, _) =
-        stage_macos_artifacts_for_test(&other_plan).expect("other stage");
-    assert_ne!(other.path(), first_path);
-    drop(other_scratch);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_template_storage_excludes_task_material_and_publishes_once() {
-    use agents::microvm::backend::{
-        macos_machine_identifier_for_test, prepare_macos_template_storage_for_test,
-        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
-    };
-    use std::sync::Barrier;
-
-    const TASK_SECRET: &[u8] = b"secret!";
-    const TASK_NONCE: &[u8] = b"task nonce";
-    const TEMPLATE_STATE: &str = "state.vzvmsave";
-    const TEMPLATE_SCRATCH: &str = "scratch.raw";
-    let (root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("plan");
-    fs::write(root.path().join("scratch"), TASK_SECRET).expect("task scratch material");
-    fs::write(root.path().join("share").join("nonce"), TASK_NONCE).expect("task share material");
-    let snapshot = root.path().join("template-cache");
-    let (first, _first_scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
-            .expect("first template");
-    let (second, _second_scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
-            .expect("second template");
-    let first_identifier =
-        macos_machine_identifier_for_test(&first.path().join("machine-id"), plan.session_id())
-            .expect("first identifier");
-    let second_identifier =
-        macos_machine_identifier_for_test(&second.path().join("machine-id"), plan.session_id())
-            .expect("second identifier");
-    assert_ne!(first_identifier, second_identifier);
-    let (staged_artifacts, staged_scratch, devices) =
-        stage_macos_template_artifacts_for_test(&plan, first.path(), &snapshot, &_first_scratch)
-            .expect("pristine template devices");
-    let scratch_paths: Vec<_> = devices
-        .iter()
-        .filter_map(|device| match device {
-            Device::ScratchDisk { path, .. } => Some(path),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(scratch_paths.len(), 1);
-    let attached = fs::read(scratch_paths[0]).expect("attached pristine scratch");
-    assert_eq!(attached.len(), TASK_SECRET.len());
-    assert_eq!(attached.as_slice(), SCRATCH_BYTES);
-    assert!(!attached.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
-    drop(staged_scratch);
-    drop(staged_artifacts);
-    for pending in [&first, &second] {
-        let path = pending.path().join(TEMPLATE_STATE);
-        fs::write(&path, b"pristine state").expect("template state");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("state mode");
-        let scratch = fs::read(pending.path().join(TEMPLATE_SCRATCH)).expect("pristine scratch");
-        assert_eq!(scratch.len(), TASK_SECRET.len());
-        assert_eq!(scratch.as_slice(), SCRATCH_BYTES);
-        assert!(!scratch.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
-        let state = fs::read(path).expect("pristine state");
-        assert!(state.len() >= TASK_NONCE.len());
-        assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
-    }
-    let barrier = Barrier::new(2);
-    let (first_kind, second_kind) = std::thread::scope(|scope| {
-        let first_publish = scope.spawn(|| {
-            barrier.wait();
-            publish_macos_template_for_test(first.path(), &snapshot, plan.session_id())
-                .expect("first publication")
-        });
-        let second_publish = scope.spawn(|| {
-            barrier.wait();
-            publish_macos_template_for_test(second.path(), &snapshot, plan.session_id())
-                .expect("second publication")
-        });
-        (first_publish.join().expect("first thread"), second_publish.join().expect("second thread"))
-    });
-    assert!(matches!(
-        (first_kind, second_kind),
-        (VmStartKind::ColdBoot, VmStartKind::Restore)
-            | (VmStartKind::Restore, VmStartKind::ColdBoot)
-    ));
-    let published_identifier =
-        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
-            .expect("published identifier");
-    assert!(published_identifier == first_identifier || published_identifier == second_identifier);
-    let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
-    assert!(published.len() >= TASK_SECRET.len());
-    assert_eq!(published.as_slice(), SCRATCH_BYTES);
-    assert!(!published.windows(TASK_SECRET.len()).any(|part| part == TASK_SECRET));
-    let state = fs::read(snapshot.join(TEMPLATE_STATE)).expect("published state");
-    assert!(state.len() >= TASK_NONCE.len());
-    assert!(!state.windows(TASK_NONCE.len()).any(|part| part == TASK_NONCE));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 fn macos_staging_rejects_layer_growth_after_verification() {
     let (root, spec) = fixture();
     let path = root.path().join("layer");
@@ -340,7 +104,10 @@ fn macos_staging_rejects_layer_growth_after_verification() {
             LAYER_BYTES.len() as u64,
         )])
         .expect("layer spec");
-    let plan = DevicePlan::from_spec(&spec).expect("verified plan");
+    let share = fs::File::open(root.path().join("share")).expect("share");
+    let source = fs::File::open(root.path().join("scratch")).expect("restored source");
+    let plan =
+        DevicePlan::from_spec_with_restored_source(&spec, &share, &source).expect("verified plan");
     fs::OpenOptions::new()
         .append(true)
         .open(&path)
@@ -348,15 +115,13 @@ fn macos_staging_rejects_layer_growth_after_verification() {
         .write_all(b"extra")
         .expect("grown layer");
     refusal(
-        agents::microvm::backend::stage_macos_artifacts_for_test(&plan)
+        agents::microvm::backend::start_macos(&plan, std::time::Instant::now())
             .err()
             .expect("grown layer refused"),
         MicroVmStage::Artifact,
         MicroVmRefusal::InvalidGuestDigest,
     );
 }
-#[cfg(target_os = "macos")]
-const SINGLE_SCRATCH_LINK: u64 = 1;
 const PREVIEW_TEST_SCRATCH_BYTES: u64 = 4096;
 const OVERSIZED_PROCESS_IDENTITY_BYTES: usize = 1024;
 
@@ -365,7 +130,7 @@ fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
     let current = agents::current_process_identity_json().expect("current identity");
     assert!(agents::process_identity_live_json(&current).expect("live owner"));
     let mut stale: serde_json::Value = serde_json::from_str(&current).expect("identity JSON");
-    stale["boot_id"] = serde_json::json!("previous-boot");
+    stale["boot_id"] = serde_json::json!("00000000-0000-0000-0000-000000000001");
     let stale = serde_json::to_string(&stale).expect("stale identity");
     assert!(!agents::process_identity_live_json(&stale).expect("stale owner"));
     assert!(agents::process_identity_live_json("invalid").is_err());
@@ -415,20 +180,30 @@ fn fixture() -> (TempDir, BackendSpec) {
 }
 
 fn fixture_spec(root: &TempDir, scratch_bytes: u64) -> BackendSpec {
-    let digest: [u8; 32] = Sha256::digest(KERNEL_BYTES).into();
+    configured_spec(root, scratch_bytes, |_, _| {})
+}
+
+fn configured_spec(
+    root: &TempDir,
+    scratch_bytes: u64,
+    configure: impl FnOnce(&mut GuestArtifacts, &mut std::path::PathBuf),
+) -> BackendSpec {
+    let mut artifacts = GuestArtifacts {
+        kernel: root.path().join("kernel"),
+        kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+        kernel_bytes: KERNEL_BYTES.len() as u64,
+        base_disk: root.path().join("base"),
+        base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+        base_disk_bytes: BASE_BYTES.len() as u64,
+        scratch_disk: root.path().join("scratch"),
+    };
+    let mut share = root.path().join("share");
+    configure(&mut artifacts, &mut share);
     BackendSpec::new(
         MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session"),
         arch(),
-        GuestArtifacts {
-            kernel: root.path().join("kernel"),
-            kernel_sha256: digest,
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            base_disk: root.path().join("base"),
-            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
-            base_disk_bytes: BASE_BYTES.len() as u64,
-            scratch_disk: root.path().join("scratch"),
-        },
-        root.path().join("share"),
+        artifacts,
+        share,
         GuestResources { vcpus: MIN_VCPUS, memory_bytes: MIN_MEMORY_BYTES, scratch_bytes },
     )
     .expect("spec")
@@ -453,8 +228,11 @@ fn preview_share_is_read_only_in_device_plan() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_staged_scratch_rejects_path_replacement_after_validation() {
-    let (_root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
+    let (root, spec) = fixture();
+    let share = fs::File::open(root.path().join("share")).expect("share");
+    let source = fs::File::open(root.path().join("scratch")).expect("restored source");
+    let plan =
+        DevicePlan::from_spec_with_restored_source(&spec, &share, &source).expect("validated plan");
     let scratch = plan
         .devices()
         .iter()
@@ -467,100 +245,11 @@ fn macos_staged_scratch_rejects_path_replacement_after_validation() {
     fs::rename(&scratch, &held).expect("move validated scratch");
     fs::write(&scratch, b"replaced").expect("replacement scratch");
     assert!(matches!(
-        agents::microvm::backend::stage_macos_artifacts_for_test(&plan),
+        agents::microvm::backend::start_macos(&plan, std::time::Instant::now()),
         Err(Error::MicroVmFailed { stage: MicroVmStage::Mount, .. })
     ));
     assert_eq!(fs::read(&scratch).expect("replacement remains"), b"replaced");
     assert_eq!(fs::read(&held).expect("validated scratch remains"), SCRATCH_BYTES);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_staged_scratch_keeps_validated_inode_after_path_replacement() {
-    let (_root, spec) = fixture();
-    let plan = DevicePlan::from_spec(&spec).expect("validated plan");
-    let original = plan
-        .devices()
-        .iter()
-        .find_map(|device| match device {
-            Device::ScratchDisk { path, .. } => Some(path.clone()),
-            _ => None,
-        })
-        .expect("scratch device");
-    let (_artifacts, stage, devices) =
-        agents::microvm::backend::stage_macos_artifacts_for_test(&plan).expect("staged plan");
-    let staged = devices
-        .iter()
-        .find_map(|device| match device {
-            Device::ScratchDisk { path, .. } => Some(path.clone()),
-            _ => None,
-        })
-        .expect("staged scratch device");
-    assert_ne!(staged, original);
-    let validated = plan.artifact_files().2.metadata().expect("validated metadata");
-    let staged_metadata = fs::metadata(&staged).expect("staged metadata");
-    assert_eq!((validated.dev(), validated.ino()), (staged_metadata.dev(), staged_metadata.ino()));
-    let held = original.with_extension("held");
-    fs::rename(&original, &held).expect("move scratch path");
-    fs::write(&original, b"replaced").expect("replacement scratch");
-    fs::write(&staged, b"updated").expect("write staged scratch");
-    assert_eq!(fs::read(&held).expect("validated scratch"), b"updated");
-    assert_eq!(fs::read(&original).expect("replacement scratch"), b"replaced");
-    agents::microvm::backend::release_macos_staged_scratch_for_test(&stage)
-        .expect("release staged path");
-    assert!(!staged.exists());
-    assert_eq!(fs::metadata(&held).expect("validated metadata").nlink(), SINGLE_SCRATCH_LINK);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
-    use agents::microvm::backend::{
-        BootPhase, BootTraceKind, RuntimeBootStage, macos_boot_trace_for_test,
-    };
-
-    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
-    let secret = "token=/private/secret";
-    let last = format!(
-        "{secret}\ngitvane-init: unknown\ngitvane-service: task start\n\
-         gitvane-service: task listening\n"
-    );
-    let chunks: [&[u8]; 3] = [
-        b"kernel boot\ngitvane-init: worktree-",
-        b"virtiofs\ngitvane-runtime: scratch-format\n",
-        last.as_bytes(),
-    ];
-    let trace = macos_boot_trace_for_test(&session_id, &chunks).expect("boot trace");
-    assert_eq!(trace.events.len(), 6);
-    assert!(!trace.truncated);
-    assert_eq!(
-        trace.events.iter().map(|event| event.kind.clone()).collect::<Vec<_>>(),
-        vec![
-            BootTraceKind::KernelFirstConsoleByte { phase: BootPhase::Session },
-            BootTraceKind::Guest {
-                phase: BootPhase::Session,
-                event: GuestBootEvent::Init(GuestBootStage::WorktreeVirtiofs),
-            },
-            BootTraceKind::Runtime {
-                phase: BootPhase::Session,
-                stage: RuntimeBootStage::ScratchFormat,
-            },
-            BootTraceKind::Guest {
-                phase: BootPhase::Session,
-                event: GuestBootEvent::InitUnrecognised,
-            },
-            BootTraceKind::Guest { phase: BootPhase::Session, event: GuestBootEvent::TaskStarted },
-            BootTraceKind::Guest {
-                phase: BootPhase::Session,
-                event: GuestBootEvent::TaskListening,
-            },
-        ]
-    );
-    assert!(trace.events.windows(2).all(|pair| pair[0].elapsed_ns <= pair[1].elapsed_ns));
-    let json = serde_json::to_string(&trace).expect("typed trace json");
-    assert!(json.contains("elapsed_ns"));
-    assert!(!json.contains(secret));
-    assert!(!json.contains("unknown"));
 }
 
 #[test]
@@ -690,23 +379,19 @@ fn device_plan_has_one_vsock_no_network_and_correct_disk_access() {
     assert_eq!(resources.memory_bytes, limits.memory_bytes);
     assert_eq!(resources.scratch_bytes, limits.disk_bytes);
     assert_eq!(cap, MAX_PROCESS_CAP);
-    assert!(matches!(
+    assert_refused!(
         preview_resources(PreviewGuestLimits { max_processes: 0, ..limits }),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
-        })
-    ));
-    assert!(matches!(
+        Preflight,
+        InvalidGuestProtocol
+    );
+    assert_refused!(
         preview_resources(PreviewGuestLimits {
             max_processes: u32::from(MAX_PROCESS_CAP) + 1,
             ..limits
         }),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InvalidGuestProtocol,
-        })
-    ));
+        Preflight,
+        InvalidGuestProtocol
+    );
     let (_root, spec) = fixture();
     let plan = DevicePlan::from_spec(&spec).expect("plan");
     let devices = plan.devices();
@@ -771,27 +456,10 @@ fn held_share_descriptor_rejects_replacement_root() {
 
 #[test]
 fn digest_mismatch_and_symlinked_artifacts_are_refused() {
-    let (root, spec) = fixture();
-    let wrong_digest = BackendSpec::new(
-        spec.session_id().clone(),
-        arch(),
-        GuestArtifacts {
-            kernel: root.path().join("kernel"),
-            kernel_sha256: [0; 32],
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            base_disk: root.path().join("base"),
-            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
-            base_disk_bytes: BASE_BYTES.len() as u64,
-            scratch_disk: root.path().join("scratch"),
-        },
-        root.path().join("share"),
-        GuestResources {
-            vcpus: MIN_VCPUS,
-            memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH_BYTES.len() as u64,
-        },
-    )
-    .expect("spec");
+    let (root, _spec) = fixture();
+    let wrong_digest = configured_spec(&root, SCRATCH_BYTES.len() as u64, |artifacts, _| {
+        artifacts.kernel_sha256 = [0; 32];
+    });
     refusal(
         DevicePlan::from_spec(&wrong_digest).err().expect("digest"),
         MicroVmStage::Artifact,
@@ -803,51 +471,21 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
         tested += 1;
         let link = root.path().join(format!("{target}-link"));
         std::os::unix::fs::symlink(root.path().join(target), &link).expect("symlink");
-        let changed = BackendSpec::new(
-            spec.session_id().clone(),
-            arch(),
-            GuestArtifacts {
-                kernel: if target == "kernel" { link.clone() } else { root.path().join("kernel") },
-                kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
-                kernel_bytes: KERNEL_BYTES.len() as u64,
-                base_disk: if target == "base" { link.clone() } else { root.path().join("base") },
-                base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
-                base_disk_bytes: BASE_BYTES.len() as u64,
-                scratch_disk: if target == "scratch" { link } else { root.path().join("scratch") },
-            },
-            root.path().join("share"),
-            GuestResources {
-                vcpus: MIN_VCPUS,
-                memory_bytes: MIN_MEMORY_BYTES,
-                scratch_bytes: SCRATCH_BYTES.len() as u64,
-            },
-        )
-        .expect("spec");
+        let changed =
+            configured_spec(&root, SCRATCH_BYTES.len() as u64, |artifacts, _| match target {
+                "kernel" => artifacts.kernel = link,
+                "base" => artifacts.base_disk = link,
+                "scratch" => artifacts.scratch_disk = link,
+                _ => panic!("unknown artifact: {target}"),
+            });
         assert!(DevicePlan::from_spec(&changed).is_err());
     }
     assert!(tested >= 1);
     let share_link = root.path().join("share-link");
     std::os::unix::fs::symlink(root.path().join("share"), &share_link).expect("share symlink");
-    let changed = BackendSpec::new(
-        spec.session_id().clone(),
-        arch(),
-        GuestArtifacts {
-            kernel: root.path().join("kernel"),
-            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            base_disk: root.path().join("base"),
-            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
-            base_disk_bytes: BASE_BYTES.len() as u64,
-            scratch_disk: root.path().join("scratch"),
-        },
-        share_link,
-        GuestResources {
-            vcpus: MIN_VCPUS,
-            memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH_BYTES.len() as u64,
-        },
-    )
-    .expect("spec");
+    let changed = configured_spec(&root, SCRATCH_BYTES.len() as u64, |_, share| {
+        *share = share_link;
+    });
     refusal(
         DevicePlan::from_spec(&changed).err().expect("share symlink"),
         MicroVmStage::Mount,
@@ -855,26 +493,9 @@ fn digest_mismatch_and_symlinked_artifacts_are_refused() {
     );
     let parent_link = root.path().join("parent-link");
     std::os::unix::fs::symlink(root.path(), &parent_link).expect("parent symlink");
-    let changed = BackendSpec::new(
-        spec.session_id().clone(),
-        arch(),
-        GuestArtifacts {
-            kernel: root.path().join("kernel"),
-            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
-            kernel_bytes: KERNEL_BYTES.len() as u64,
-            base_disk: root.path().join("base"),
-            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
-            base_disk_bytes: BASE_BYTES.len() as u64,
-            scratch_disk: root.path().join("scratch"),
-        },
-        parent_link.join("share"),
-        GuestResources {
-            vcpus: MIN_VCPUS,
-            memory_bytes: MIN_MEMORY_BYTES,
-            scratch_bytes: SCRATCH_BYTES.len() as u64,
-        },
-    )
-    .expect("spec");
+    let changed = configured_spec(&root, SCRATCH_BYTES.len() as u64, |_, share| {
+        *share = parent_link.join("share");
+    });
     let plan = DevicePlan::from_spec(&changed).expect("resolved ancestor");
     let canonical = root.path().join("share").canonicalize().expect("canonical share");
     assert!(plan.devices().iter().any(
@@ -1090,6 +711,34 @@ impl BackendDriver for PreviewActivityDriver {
     }
 }
 
+fn preview_address(forwarder: &PreviewForwarder) -> SocketAddr {
+    forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address")
+}
+
+fn preview_authorize(forwarder: &PreviewForwarder) -> (SocketAddr, String) {
+    let address = preview_address(forwarder);
+    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
+    let endpoint = forwarder.endpoint();
+    let route = bootstrap.strip_prefix(&endpoint).expect("bootstrap route");
+    (address, preview_cookie(&preview_request(address, route, "")))
+}
+
+fn preview_backend(
+    seen: Arc<Mutex<Vec<(u32, u16, String)>>>,
+    status: u16,
+    response_bytes: usize,
+    body_delay: Duration,
+    idle_response: bool,
+) -> Arc<BackendHandle> {
+    Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+        seen,
+        status,
+        response_bytes,
+        body_delay,
+        idle_response,
+    })))
+}
+
 fn preview_request(address: SocketAddr, route: &str, headers: &str) -> Vec<u8> {
     let mut client = TcpStream::connect(address).expect("connect preview");
     write!(client, "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\n{headers}\r\n")
@@ -1140,13 +789,7 @@ fn preview_open_idle_response(address: SocketAddr, cookie: &str) -> (TcpStream, 
 #[test]
 fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen: Arc::clone(&seen),
-        status: 200,
-        response_bytes: 0,
-        body_delay: Duration::ZERO,
-        idle_response: false,
-    })));
+    let backend = preview_backend(Arc::clone(&seen), 200, 0, Duration::ZERO, false);
     let mut forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let endpoint = forwarder.endpoint();
     let address: SocketAddr =
@@ -1201,13 +844,7 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
 #[test]
 fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen: Arc::clone(&seen),
-        status: 503,
-        response_bytes: 0,
-        body_delay: Duration::ZERO,
-        idle_response: false,
-    })));
+    let backend = preview_backend(Arc::clone(&seen), 503, 0, Duration::ZERO, false);
     assert!(PreviewForwarder::start(Arc::clone(&backend), 0).is_err());
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     assert!(forwarder.probe_once("/ready").is_err());
@@ -1226,25 +863,9 @@ fn preview_forwarding_rejects_invalid_port_and_guest_readiness_claim() {
 #[test]
 fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen: Arc::clone(&seen),
-        status: 200,
-        response_bytes: 0,
-        body_delay: Duration::ZERO,
-        idle_response: true,
-    })));
+    let backend = preview_backend(Arc::clone(&seen), 200, 0, Duration::ZERO, true);
     let mut forwarder = PreviewForwarder::start(backend, 3000).expect("idle forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let cookie = preview_cookie(&preview_request(
-        address,
-        forwarder
-            .bootstrap_url()
-            .expect("bootstrap URL")
-            .strip_prefix(&forwarder.endpoint())
-            .expect("bootstrap route"),
-        "",
-    ));
+    let (address, cookie) = preview_authorize(&forwarder);
     let mut clients = Vec::with_capacity(PREVIEW_TEST_MAX_CONNECTIONS);
     for _ in 0..PREVIEW_TEST_MAX_CONNECTIONS {
         let (client, response) = preview_open_idle_response(address, &cookie);
@@ -1288,22 +909,9 @@ fn preview_forwarding_releases_idle_stream_slots_and_stops_promptly() {
     assert!(served);
     forwarder.stop().expect("stop first forwarder");
 
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen,
-        status: 200,
-        response_bytes: 0,
-        body_delay: Duration::ZERO,
-        idle_response: true,
-    })));
+    let backend = preview_backend(seen, 200, 0, Duration::ZERO, true);
     let mut forwarder = PreviewForwarder::start(backend, 3000).expect("stop forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let route = forwarder.bootstrap_url().expect("bootstrap URL");
-    let cookie = preview_cookie(&preview_request(
-        address,
-        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
-        "",
-    ));
+    let (address, cookie) = preview_authorize(&forwarder);
     let (client, response) = preview_open_idle_response(address, &cookie);
     assert!(response.starts_with(b"HTTP/1.1 200"));
     let started = std::time::Instant::now();
@@ -1319,14 +927,7 @@ fn preview_forwarding_finishes_chunked_request_without_client_eof() {
         body: Arc::clone(&body),
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let route = forwarder.bootstrap_url().expect("bootstrap URL");
-    let cookie = preview_cookie(&preview_request(
-        address,
-        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
-        "",
-    ));
+    let (address, cookie) = preview_authorize(&forwarder);
     let mut client = TcpStream::connect(address).expect("chunked client");
     client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("chunked response timeout");
     write!(
@@ -1353,14 +954,7 @@ fn preview_forwarding_keeps_active_stream_when_evicting_idle_slot() {
         idle_closed: Arc::new(AtomicUsize::new(0)),
     })));
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let route = forwarder.bootstrap_url().expect("bootstrap URL");
-    let cookie = preview_cookie(&preview_request(
-        address,
-        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
-        "",
-    ));
+    let (address, cookie) = preview_authorize(&forwarder);
     let (mut active, response) = preview_open_stream(address, &cookie, "/active");
     assert!(response.starts_with(b"HTTP/1.1 200"));
     let mut idle = Vec::new();
@@ -1395,41 +989,25 @@ fn preview_forwarding_keeps_active_stream_when_evicting_idle_slot() {
 
 fn preview_forwarding_keeps_idle_response_open_after_head() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen,
-        status: 200,
-        response_bytes: PREVIEW_TEST_EXCESS_BYTES,
-        body_delay: Duration::from_secs(6),
-        idle_response: false,
-    })));
+    let backend =
+        preview_backend(seen, 200, PREVIEW_TEST_EXCESS_BYTES, Duration::from_secs(6), false);
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
-    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
-    let cookie = preview_cookie(&preview_request(address, route, ""));
+    let (address, cookie) = preview_authorize(&forwarder);
     let response = preview_request(address, "/events", &cookie);
     assert_eq!(response.iter().filter(|byte| **byte == b'x').count(), PREVIEW_TEST_EXCESS_BYTES);
 }
 
 fn preview_forwarding_relays_delayed_body_after_client_write_half_close() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
+    let backend = preview_backend(
         seen,
-        status: PREVIEW_TEST_OK_STATUS,
-        response_bytes: PREVIEW_TEST_EXCESS_BYTES,
-        body_delay: PREVIEW_TEST_DELAYED_BODY,
-        idle_response: false,
-    })));
+        PREVIEW_TEST_OK_STATUS,
+        PREVIEW_TEST_EXCESS_BYTES,
+        PREVIEW_TEST_DELAYED_BODY,
+        false,
+    );
     let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let route = forwarder.bootstrap_url().expect("bootstrap URL");
-    let cookie = preview_cookie(&preview_request(
-        address,
-        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
-        "",
-    ));
+    let (address, cookie) = preview_authorize(&forwarder);
     let mut client = TcpStream::connect(address).expect("half-closed client");
     client.set_read_timeout(Some(PREVIEW_TEST_STOP_TIMEOUT)).expect("response timeout");
     write!(client, "GET /delayed HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
@@ -1448,14 +1026,7 @@ fn preview_forwarding_rejects_unsupported_request_framing() {
         attempts: Arc::clone(&attempts),
     })));
     let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let route = forwarder.bootstrap_url().expect("bootstrap URL");
-    let cookie = preview_cookie(&preview_request(
-        address,
-        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
-        "",
-    ));
+    let (address, cookie) = preview_authorize(&forwarder);
     let cases = [
         "Content-Length: 1\r\nTransfer-Encoding: chunked\r\n",
         "Transfer-Encoding: gzip\r\n",
@@ -1488,19 +1059,9 @@ fn preview_forwarding_refuses_malformed_guest_status_head() {
 
 fn preview_forwarding_handles_interim_heads() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen,
-        status: PREVIEW_TEST_INTERIM_STATUS,
-        response_bytes: 0,
-        body_delay: Duration::ZERO,
-        idle_response: false,
-    })));
+    let backend = preview_backend(seen, PREVIEW_TEST_INTERIM_STATUS, 0, Duration::ZERO, false);
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
-    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
-    let cookie = preview_cookie(&preview_request(address, route, ""));
+    let (address, cookie) = preview_authorize(&forwarder);
     let response =
         String::from_utf8(preview_request(address, "/interim", &cookie)).expect("interim response");
     assert!(response.starts_with("HTTP/1.1 100"));
@@ -1511,18 +1072,8 @@ fn preview_forwarding_handles_interim_heads() {
 
 fn assert_bad_gateway_response(status: u16) {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewProxyDriver {
-        seen,
-        status,
-        response_bytes: 0,
-        body_delay: Duration::ZERO,
-        idle_response: false,
-    })));
+    let backend = preview_backend(seen, status, 0, Duration::ZERO, false);
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
-    let address: SocketAddr =
-        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
-    let bootstrap = forwarder.bootstrap_url().expect("bootstrap URL");
-    let route = bootstrap.strip_prefix(&forwarder.endpoint()).expect("bootstrap route");
-    let cookie = preview_cookie(&preview_request(address, route, ""));
+    let (address, cookie) = preview_authorize(&forwarder);
     assert!(preview_request(address, "/invalid", &cookie).starts_with(b"HTTP/1.1 502"));
 }

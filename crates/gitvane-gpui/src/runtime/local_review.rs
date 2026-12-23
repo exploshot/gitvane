@@ -4,6 +4,7 @@ use std::sync::Arc;
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::stack_journal::block_on;
 use shared_errors::{Error, Result};
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
     LocalAgentReviewReport, LocalAgentSuggestionOutcome, LocalAgentSuggestionState,
@@ -18,6 +19,9 @@ use shared_types::{
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReplyLocalReviewThreadRequest,
     ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+};
+use workspace_runtime::agent_author::{
+    PullRequestRef, PullRequestRuns, PullRequestRunsStamp, runs_behind_pull_request,
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
@@ -201,14 +205,29 @@ fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<S
 }
 
 impl RepositoryRuntime {
+    pub fn pull_request_runs(
+        &self,
+        path: PathBuf,
+        pull_request: PullRequestRef,
+        known: Option<PullRequestRunsStamp>,
+    ) -> RuntimeFuture<Option<PullRequestRuns>> {
+        let store = self.session.store();
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            if is_remote_endpoint(&repository) {
+                return Ok(None);
+            }
+            runs_behind_pull_request(&store, repository, pull_request, known).await
+        })
+    }
+
     pub fn open_local_review(
         &self,
         path: PathBuf,
         id: LocalPullRequestId,
     ) -> RuntimeFuture<LocalReviewSnapshot> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
+            let store = session.store();
             let (canonical, common) = {
                 let admission = session.repository_scope().admit(&path)?;
                 (admission.canonical().to_path_buf(), admission.common().to_path_buf())
@@ -275,9 +294,8 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         cancel: ReviewCancel,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let services = super::resolve_run_services(&cell, &session)?;
             if !services.local_reviewer_available()? {
                 return Err(refused(copy::LOCAL_REVIEW_AGENT_RUNTIME));
@@ -344,8 +362,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         record: LocalPullRequestRecord,
     ) -> RuntimeFuture<Vec<DiffFile>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
             let outcome = local_review_quality::local_review_diff(
                 &|operation| session.read(path.clone(), operation),
                 record.id,
@@ -366,9 +383,8 @@ impl RepositoryRuntime {
         path: PathBuf,
         run: impl FnOnce(&Path, &Path, &store::SqlStore) -> Result<Option<String>> + Send + 'static,
     ) -> RuntimeFuture<Option<String>> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
+        self.on_session(move |session| async move {
+            let store = session.store();
             let common = session.stack_identity(&path)?;
             session
                 .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {

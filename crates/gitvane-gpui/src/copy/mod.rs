@@ -7,6 +7,7 @@ mod agent_surfaces;
 mod agent_task;
 mod branch_review;
 mod commit_card;
+mod companion;
 mod consent;
 mod constellation;
 mod context_menu;
@@ -54,6 +55,7 @@ mod settings;
 mod shortcuts;
 mod source_dialog;
 mod source_edit;
+mod spaces;
 mod stack;
 mod text;
 mod working_tree;
@@ -68,6 +70,7 @@ pub use agent_surfaces::*;
 pub use agent_task::*;
 pub use branch_review::*;
 pub use commit_card::*;
+pub use companion::*;
 pub use consent::*;
 pub use constellation::*;
 pub use context_menu::*;
@@ -115,12 +118,17 @@ pub use settings::*;
 pub use shortcuts::*;
 pub use source_dialog::*;
 pub use source_edit::*;
+pub use spaces::*;
 pub use stack::*;
 pub use text::*;
 pub use working_tree::*;
 pub use worktrees_modal::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
+pub const PR_PANES_RESTORE_FAILED: &str = "Could not restore the pull request pane widths";
+pub const PR_PANES_SAVE_FAILED: &str = "Could not save the pull request pane widths";
+pub const REVIEW_PANES_RESTORE_FAILED: &str = "Could not restore the review pane widths";
+pub const REVIEW_PANES_SAVE_FAILED: &str = "Could not save the review pane widths";
 pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";
 pub const LEGACY_STATE_DISCARDED: &str = "Records from an earlier profile were discarded";
 pub const LEGACY_STATE_NOTICE_FAILED: &str =
@@ -166,6 +174,7 @@ pub const CANCEL: &str = "Cancel";
 pub const ARROW: &str = "→";
 pub const SPACED_ARROW: &str = " → ";
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+fn plural(count: impl std::fmt::Display, one: &str, many: &str) -> String {
+    let count = count.to_string();
+    format!("{count} {}", if count == "1" { one } else { many })
 }

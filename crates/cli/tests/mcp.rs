@@ -7,6 +7,13 @@ use gitvane_cli::{
     mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES, MAX_REQUEST_ID_BYTES, MCP_OUTPUT_BUDGET_BYTES},
 };
 use serde_json::{Value, json};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
+use shared_types::flow::{FlowNodeType, FlowPackage};
+use shared_types::{
+    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -1014,12 +1021,25 @@ fn initialize_and_list_match_the_clap_tree() {
     leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
     let exclusions = [
         "mcp",
+        "agent.stop-host",
         "agent.launch-profile.set",
         "agent.launch-profile.clear",
         "account.model.connect",
         "account.model.api-key",
-        "account.model.local",
+        "account.model.replace-key",
+        "account.model.test",
+        "account.model.automatic",
+        "account.model.limit",
         "account.model.login",
+        "account.model.sign-out",
+        "account.model.download-antigravity",
+        "account.model.remove",
+        "account.model.rename",
+        "account.model.enable",
+        "account.model.disable",
+        "account.model.concurrency",
+        "account.model.reorder",
+        "account.model.list",
         "agent.model.retention.set",
         "agent.model.add",
         "agent.model.remove",
@@ -1042,14 +1062,25 @@ fn initialize_and_list_match_the_clap_tree() {
         "account.provider.oauth.poll",
         "account.provider.oauth.cancel",
         "account.provider.map",
+        "account.gitvane.connect",
+        "account.gitvane.status",
+        "account.gitvane.disconnect",
+        "settings.set",
         "issue.provider.list",
         "issue.provider.show",
+        "issue.jira.transition",
+        "issue.jira.comment",
+        "issue.jira.link-pr",
         "issue.tracker.connect",
+        "issue.tracker.add",
+        "issue.tracker.update",
+        "issue.tracker.forget-credentials",
         "issue.tracker.disconnect",
         "issue.tracker.bind",
         "issue.tracker.unbind",
         "issue.tracker.browse",
         "issue.provider.browse",
+        "issue.provider.transition",
         "issue.comment",
         "issue.set",
         "issue.time",
@@ -1066,6 +1097,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.close",
         "pr.reopen",
         "pr.ready",
+        "pr.draft",
         "pr.rerun-checks",
         "pr.rerun-job",
         "pr.request-reviewers",
@@ -1088,7 +1120,28 @@ fn initialize_and_list_match_the_clap_tree() {
         "device.revert",
         "device.trust",
         "device.untrust",
+        "companion.list",
+        "companion.allow",
+        "companion.deny",
+        "companion.revoke",
+        "companion.serve",
+        "space.list",
+        "space.create",
+        "space.device-code",
+        "space.admit",
+        "space.join",
+        "space.members",
+        "space.remove",
+        "space.recovery-code",
+        "space.recover",
+        "space.link",
+        "space.unlink",
+        "space.sync",
+        "space.delete",
+        "space.take-version",
+        "space.drop-trust",
         "team-document.create",
+        "team-document.rebind",
         "team-document.sync",
         "team-document.sync-peer",
         "team-document.serve",
@@ -1098,17 +1151,23 @@ fn initialize_and_list_match_the_clap_tree() {
         "store.import",
         "agent.bus.mode",
         "agent.bus.release",
+        "agent.bus.mailbox-mode",
+        "agent.bus.release-run",
         "agent.bus.bridge",
         "agent.tool.grant-approve",
+        "agent.tool.waiting",
+        "agent.tool.answer",
         "agent.tool.server",
         "agent.tool.scope",
         "agent.conflict.discard",
+        "agent.run.attach",
         "agent.conflict.dispatch",
         "agent.conflict.accept",
         "repo.open",
         "repo.store",
         "repo.grant.list",
         "repo.grant.revoke",
+        "repo.grant.regrant",
         "repo.settings.show",
         "repo.settings.set",
         "repo.path.canonicalize",
@@ -1140,10 +1199,52 @@ fn initialize_and_list_match_the_clap_tree() {
         "review.provider.thread",
         "review.provider.conversation",
         "review.analysis.start",
+        "review.local.merge",
         "preview.compare",
         "preview.config.approve",
+        "preview.config.edit",
         "preview.config.authorize",
+        "flow.approve",
+        "flow.reject",
+        "flow.run.approve",
+        "flow.run.reject",
+        "multiplan.approve",
+        "multiplan.answer",
+        "multiplan.reopen",
+        "multiplan.read",
+        "multiplan.suggestion",
+        "multiplan.agent-questions",
         "multiplan.open-pr",
+        "multiplan.edit.title",
+        "multiplan.edit.plan",
+        "multiplan.edit.link",
+        "multiplan.edit.rename",
+        "multiplan.edit.remove",
+        "multiplan.edit.group",
+        "multiplan.edit.rename-group",
+        "multiplan.edit.remove-group",
+        "multiplan.edit.order",
+        "multiplan.edit.unorder",
+        "multiplan.edit.size",
+        "multiplan.edit.estimate",
+        "multiplan.edit.add-step",
+        "multiplan.edit.rename-step",
+        "multiplan.edit.step-done",
+        "multiplan.edit.move-step",
+        "multiplan.edit.remove-step",
+        "multiplan.edit.undo",
+        "push",
+        "subtree.push",
+        "stack.submit",
+        "stack.submit-recover",
+        "stack.land",
+        "stack.land-recover",
+        "stack.bind-provider",
+        "repo.recent.set",
+        "repo.recent.remove",
+        "repo.recent.relocate",
+        "repo.recent.pin",
+        "repo.recent.unpin",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {
@@ -1160,6 +1261,22 @@ fn initialize_and_list_match_the_clap_tree() {
     );
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
+    }
+    let delete = actual.iter().find(|tool| tool["name"] == "branch.delete").unwrap();
+    assert!(delete["inputSchema"]["properties"]["on_remote"].is_null());
+    for (id, command) in [
+        (3, json!(["branch", "delete", "--on-remote", "origin", "topic"])),
+        (4, json!(["flow", "run", "approve", "execution", "--revision", "1"])),
+        (5, json!(["agent", "tool", "answer", "0123456789abcdef", "approve"])),
+    ] {
+        let refused = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "ada", "task": "ngg-3710", "command": command
+            }}
+        }));
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_failure(&refused["result"]["structuredContent"], "validation", "invalid_input");
     }
     let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
     assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
@@ -1188,24 +1305,6 @@ fn initialize_and_list_match_the_clap_tree() {
     assert!(profiles["inputSchema"]["required"].as_array().unwrap().contains(&json!("intent")));
     assert!(profiles["inputSchema"]["properties"]["profile_id"].is_null());
     assert!(profiles["inputSchema"]["properties"]["input"].is_null());
-    for omitted in [
-        "repo.grant.revoke",
-        "repo.settings.show",
-        "repo.settings.set",
-        "remote-host.connect",
-        "remote-host.reopen",
-        "remote.worker.launch",
-        "remote.worker.logs",
-        "clone.local",
-        "clone.remote",
-        "clone.cancel",
-        "init",
-        "forge.repos",
-        "remote-host.consent.grant",
-        "remote-host.consent.revoke",
-    ] {
-        assert!(!actual.iter().any(|tool| tool["name"] == omitted), "{omitted}");
-    }
     assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
     assert!(actual.iter().all(|tool| tool["inputSchema"]["properties"]["argv"].is_null()));
     let status = actual.iter().find(|tool| tool["name"] == "status").unwrap();
@@ -1314,6 +1413,55 @@ fn retention_set_mcp_requires_operator_authorization_and_preserves_settings_on_r
     );
     assert_eq!(applied["result"]["isError"], false, "{applied}");
     assert_eq!(store.load_pool_history_retention_outcome().unwrap().settings, changed);
+}
+
+#[test]
+fn an_mcp_client_cannot_start_a_run_with_an_account_paid_by_key() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("key-account-mcp-data");
+    let store = store::open_app_sql_store(&root).unwrap();
+    let account = AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned()).unwrap();
+    let (_, revision) = store.load_configured_account_registry_revision().unwrap();
+    store
+        .mutate_configured_account_registry(
+            revision,
+            store::AccountRegistryMutation::Add(AccountProfile {
+                id: account.clone(),
+                tool: AccountToolKind::ClaudeCode,
+                label: "Paid".to_owned(),
+                credential: AccountCredentialReference::ApiKey {
+                    handle: "keychain:mcp-test".to_owned(),
+                },
+                enabled: true,
+                concurrency_cap: 1,
+                automatic_use: true,
+                run_limit: None,
+                created_at_unix_seconds: 1,
+                updated_at_unix_seconds: 1,
+            }),
+        )
+        .unwrap();
+    let input = AgentRunInput::new(BoundedText::new("Review".to_owned()).unwrap(), Vec::new())
+        .unwrap()
+        .with_account_pin(account);
+    let request = AgentRunRequest::new(
+        AgentRunId::from_bytes([1; 16]),
+        fixture.path.to_str().unwrap().to_owned(),
+        RunKind::Reviewer,
+        "task".to_owned(),
+        IsolationClass::MicroVm,
+        input,
+    )
+    .unwrap();
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let refused = call_tool(
+        &mut server,
+        4357,
+        "agent.run.start",
+        json!({"request": serde_json::to_string(&request).unwrap()}),
+    );
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_eq!(refused["result"]["structuredContent"]["code"], "model_key_refused", "{refused}");
 }
 
 #[test]
@@ -1574,6 +1722,7 @@ fn editing_tools_advertise_confirmation_and_refuse_unconfirmed_mutations() {
         "git.diff.wip",
         "git.diff.merge-base",
         "git.hunk.discard",
+        "git.hunk.revert",
         "git.history-edit.apply",
         "git.history-edit.preview",
         "git.rebase.parse",
@@ -1654,40 +1803,23 @@ fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() 
 
 // NGG-598
 #[test]
-fn mcp_lease_take_refuses_a_non_gv_first_word() {
+fn mcp_lease_take_refuses_a_disallowed_first_word() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
-    let reply = server.send(&json!({
-        "jsonrpc": "2.0", "id": 24, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {
-            "owner": "ada", "task": "ngg-598", "command": ["sh", "-c", "echo hi"]
-        }}
-    }));
-    assert_eq!(reply["result"]["isError"], true, "{reply}");
-    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    let leases = listed["result"]["data"].as_array().unwrap();
-    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
-}
-
-// NGG-598
-#[test]
-fn mcp_lease_take_refuses_mcp_as_the_first_word() {
-    let fixture = common::repository();
-    let mut server = Server::start(&fixture.path);
-    let reply = server.send(&json!({
-        "jsonrpc": "2.0", "id": 25, "method": "tools/call",
-        "params": {"name": "lease.take", "arguments": {
-            "owner": "ada", "task": "ngg-598", "command": ["mcp"]
-        }}
-    }));
-    assert_eq!(reply["result"]["isError"], true, "{reply}");
-    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
-    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
-    assert_eq!(list_exit, 0, "{listed}");
-    let leases = listed["result"]["data"].as_array().unwrap();
-    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+    for (id, command, case) in [
+        (24, json!(["sh", "-c", "echo hi"]), "non-gv first word"),
+        (25, json!(["mcp"]), "mcp as the first word"),
+    ] {
+        let reply = server.send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "lease.take", "arguments": {
+                "owner": "ada", "task": "ngg-598", "command": command
+            }}
+        }));
+        assert_eq!(reply["result"]["isError"], true, "{case}: {reply}");
+        assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    }
+    assert_no_lease(&fixture.path);
 }
 
 fn take(server: &mut Server, id: u64, trailing: &[&str]) -> Value {
@@ -1770,4 +1902,59 @@ fn mcp_lease_take_refuses_a_nested_lease_take() {
         assert!(message.contains("must not nest"), "{message}");
     }
     assert_no_lease(&fixture.path);
+}
+
+#[tokio::test]
+async fn mcp_refuses_to_start_or_resume_a_flow_that_runs_antigravity() {
+    let fixture = common::repository();
+    let root = fixture.temp.path().join("antigravity-flow-data");
+    let sql = store::open_app_sql_store(&root).expect("flow store");
+    let mut definition = workspace_runtime::flows::built_in_definition();
+    definition.id = "antigravity-flow".to_owned();
+    let node = definition
+        .nodes
+        .iter_mut()
+        .find(|node| node.kind == FlowNodeType::AgentsRun)
+        .expect("agent step");
+    node.settings.provider = Some(workspace_runtime::flows::FLOW_AGENT_ANTIGRAVITY.to_owned());
+    sql.create_flow(definition.clone()).await.expect("flow");
+    workspace_runtime::flow_library::save_version(&sql, definition.id.clone())
+        .await
+        .expect("version");
+    let execution_id =
+        shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let package = FlowPackage {
+        repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+        title: "Antigravity".to_owned(),
+        brief: "Review the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Implement task".to_owned()]),
+        multiplan_approval: None,
+    };
+    let execution = workspace_runtime::flow_execution::start(
+        execution_id.clone(),
+        1,
+        definition.clone(),
+        package.clone(),
+        1,
+    )
+    .expect("execution");
+    sql.admit_flow_execution(execution, false, |_| Ok(())).await.expect("saved execution");
+    sql.close().await.expect("closed store");
+    drop(sql);
+    let mut server = Server::start_with_data_dir(&fixture.path, &root);
+    let package = serde_json::to_string(&package).expect("package");
+    let start = json!({"id": definition.id, "version": 1, "package": package});
+    let resume = json!({"id": execution_id, "revision": 0});
+    for (id, name, arguments) in [
+        (4350, "flow.start", start.clone()),
+        (4351, "flow.run.start", start),
+        (4352, "flow.run.resume", resume),
+    ] {
+        let reply = call_tool(&mut server, id, name, arguments);
+        let envelope = &reply["result"]["structuredContent"];
+        assert_failure(envelope, "validation", "invalid_input");
+        let message = envelope["message"].as_str().expect("message");
+        assert!(message.contains("cannot choose Antigravity"), "{name}: {reply}");
+    }
 }

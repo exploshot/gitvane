@@ -22,7 +22,7 @@ use workspace_runtime::conflict_agent::{
 };
 
 use crate::model_providers::{
-    ModelProviderAvailability, ModelProviderSnapshot, snapshot_with_probe,
+    ModelProviderAccount, ModelProviderAvailability, ModelProviderSnapshot, snapshot_with_probe,
 };
 use crate::stack_commands::{STACK_SERVICES, get_stack_operation_impl};
 
@@ -141,7 +141,11 @@ pub fn eligible_conflict_lane(
     snapshot: &ModelProviderSnapshot,
     model_family: &str,
 ) -> Option<ConflictAgentLane> {
-    snapshot.accounts.iter().find_map(|account| {
+    let unpaid = |account: &&ModelProviderAccount| !account.paid_by_key();
+    let automatic =
+        |account: &&ModelProviderAccount| account.paid_by_key() && account.automatic_use;
+    let accounts = &snapshot.accounts;
+    accounts.iter().filter(unpaid).chain(accounts.iter().filter(automatic)).find_map(|account| {
         if account.enabled
             && matches!(
                 account.availability,
@@ -167,8 +171,16 @@ pub async fn available_lane(
     let Some(family) = services.conflict_model_family()? else {
         return Ok(None);
     };
+    lane_for_family(store, profile_root, &family).await
+}
+
+pub async fn lane_for_family(
+    store: Arc<SqlStore>,
+    profile_root: &Path,
+    model_family: &str,
+) -> Result<Option<ConflictAgentLane>> {
     let snapshot = snapshot_with_probe(store, profile_root).await?;
-    Ok(eligible_conflict_lane(&snapshot, &family))
+    Ok(eligible_conflict_lane(&snapshot, model_family))
 }
 
 pub fn require_lane(lane: Option<ConflictAgentLane>) -> Result<ConflictAgentLane> {

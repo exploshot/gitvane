@@ -1,4 +1,6 @@
 use crate::common;
+use test_support::repository as init_repo;
+use test_support::stage_all;
 
 use std::collections::BTreeSet;
 
@@ -6,7 +8,7 @@ use common::{commit_all, write_file};
 use git_engine::{
     MAX_MANIFEST_TREE_ENTRIES_WALKED, RevisionBlobSource, RevisionTreeListingTruncation,
 };
-use git2::{Index, IndexEntry, IndexTime, Oid, Repository};
+use git2::{IndexEntry, IndexTime, Oid};
 
 const PACKAGE_JSON: &str = "package.json";
 const CARGO_TOML: &str = "Cargo.toml";
@@ -27,19 +29,6 @@ const NODE_MODULES_FILLER_PREFIX: &str = "node_modules/filler-";
 const NODE_MODULES_PACKAGE_JSON: &str = "node_modules/package.json";
 const NODE_MODULES_ENTRY_COUNT: usize = MAX_MANIFEST_TREE_ENTRIES_WALKED + 5;
 const _: () = assert!(NODE_MODULES_ENTRY_COUNT > MAX_MANIFEST_TREE_ENTRIES_WALKED);
-
-fn init_repo() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repository = Repository::init(directory.path()).expect("repository");
-    (directory, repository)
-}
-
-fn stage_all(repository: &Repository) -> Index {
-    let mut index = repository.index().expect("index");
-    index.add_all(["*"], git2::IndexAddOption::DEFAULT, None).expect("stage fixture files");
-    index.write().expect("write index");
-    index
-}
 
 fn synthetic_index_entry(path: &str, oid: Oid, mode: u32) -> IndexEntry {
     IndexEntry {

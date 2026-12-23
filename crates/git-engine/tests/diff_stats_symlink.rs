@@ -4,7 +4,6 @@ use crate::common;
 
 use std::cell::Cell;
 use std::os::unix::fs::symlink;
-use std::path::Path;
 
 use common::{commit_all, write_file};
 use git2::Repository;
@@ -19,12 +18,9 @@ const UPDATED_BODY: &str = "after\n";
 const OUTSIDE_BODY: &str = "outside metadata must not be read\n";
 
 fn modified_nested_repo() -> (tempfile::TempDir, Repository) {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     write_file(directory.path(), FILE_PATH, ORIGINAL_BODY);
-    let mut index = repo.index().expect("index");
-    index.add_path(Path::new(FILE_PATH)).expect("stage file");
-    index.write().expect("write index");
+    test_support::stage(&repo, FILE_PATH);
     commit_all(&repo, "initial", None);
     write_file(directory.path(), FILE_PATH, UPDATED_BODY);
     (directory, repo)

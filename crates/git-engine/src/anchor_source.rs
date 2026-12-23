@@ -116,6 +116,12 @@ fn resolve_agent_setup_symlink(source: &str, target: &str) -> Result<String, Err
     Ok(resolved)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeCommit {
+    pub sha: String,
+    pub is_merge: bool,
+}
+
 pub struct RevisionBlobSource {
     repository: Repository,
 }
@@ -136,6 +142,37 @@ impl RevisionBlobSource {
             Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(error) => Err(git_err("anchor_source_commit_time", error)),
         }
+    }
+
+    pub fn commits_beyond(
+        &self,
+        hidden_oids: &[&str],
+        head_oid: &str,
+        limit: usize,
+    ) -> Result<Option<Vec<RangeCommit>>, Error> {
+        for commit_oid in hidden_oids.iter().chain([&head_oid]) {
+            if self.commit_time(commit_oid)?.is_none() {
+                return Ok(None);
+            }
+        }
+        let failed = |error: git2::Error| git_err("anchor_source_commits_beyond", error);
+        let mut walk = self.repository.revwalk().map_err(failed)?;
+        walk.push(parse_commit_oid(head_oid)?).map_err(failed)?;
+        for commit_oid in hidden_oids {
+            walk.hide(parse_commit_oid(commit_oid)?).map_err(failed)?;
+        }
+        let mut commits = Vec::new();
+        for oid in walk {
+            if commits.len() == limit {
+                return Ok(None);
+            }
+            let commit = self.repository.find_commit(oid.map_err(failed)?).map_err(failed)?;
+            commits.push(RangeCommit {
+                sha: commit.id().to_string(),
+                is_merge: commit.parent_count() > 1,
+            });
+        }
+        Ok(Some(commits))
     }
 
     pub fn is_ancestor(&self, ancestor_oid: &str, descendant_oid: &str) -> Result<bool, Error> {
@@ -174,10 +211,6 @@ pub enum RevisionTreeListingTruncation {
 }
 
 impl RevisionBlobReader<'_> {
-    pub fn tree_identity(&self) -> String {
-        self.tree.id().to_string()
-    }
-
     pub fn agent_setup_input_bytes(
         &self,
         repo_relative_path: &str,

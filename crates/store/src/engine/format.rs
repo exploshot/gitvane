@@ -8,6 +8,7 @@ use redb::{ConcurrencyMode, Database, DatabaseError, ReadableDatabase};
 use shared_errors::Error;
 
 use super::{
+    agent_records_migration::upgrade_agent_records,
     bus_thread_index_migration::backfill_bus_thread_index,
     committer::begin_immediate,
     dependency_inventory_migration::clear_dependency_inventory,
@@ -29,10 +30,10 @@ use super::{
 };
 use crate::{
     error::{store_err, store_failure},
-    sql::network_mount::is_local_filesystem,
+    sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 21;
+pub const ENGINE_FORMAT: u32 = 23;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -58,7 +59,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_dependency_inventory,
     clear_dependency_inventory,
     clear_dependency_inventory,
-    backfill_pull_request_refresh_facts,
+    backfill_pull_request_refresh_facts::<PullRequestFilterView>,
     append_absent_multiplan_goal,
     record_flow_node_runs,
     backfill_bus_thread_index,
@@ -68,6 +69,8 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     clear_retired_issue_caches,
     append_default_jira_progress_window,
     clear_team_trusted_devices,
+    upgrade_agent_records,
+    backfill_pull_request_refresh_facts::<StoredPullRequest>,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

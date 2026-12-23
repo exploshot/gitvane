@@ -139,39 +139,8 @@ pub async fn read_stack_pull_request_facts(
     Ok(())
 }
 
-fn stack_import_record_for(
-    services: &StackServices,
-    stack: &Stack,
-) -> Option<store::StackImportRecord> {
-    (services.stack_import_record_for)(stack)
-}
-
-fn stack_to_stored(
-    services: &StackServices,
-    stack: &Stack,
-    created: i64,
-    updated: i64,
-) -> shared_errors::Result<store::StackRecord> {
-    (services.stack_to_stored)(stack, created, updated)
-}
-
-fn stack_with_import_to_dto(
-    services: &StackServices,
-    record: store::StackWithImport,
-) -> shared_errors::Result<Stack> {
-    (services.stack_with_import_to_dto)(record)
-}
-
-fn stored_stack_operation_to_dto(
-    services: &StackServices,
-    record: store::StackOperationRecord,
-) -> shared_errors::Result<StackOperation> {
-    (services.stored_stack_operation_to_dto)(record)
-}
-
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_restack_clock";
-const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
 const STACK_ADOPTION_TARGET_INVALID: &str = "stack candidate overlaps another saved stack";
@@ -221,14 +190,7 @@ pub fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
 }
 
 fn now_unix_ms() -> shared_errors::Result<i64> {
-    workspace_runtime::unix_millis::now().map_err(|error| match error {
-        workspace_runtime::unix_millis::UnixMillisError::Clock(error) => {
-            Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") }
-        }
-        workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
-            Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
-        }
-    })
+    crate::stack_submission::now_unix_ms_for(CLOCK_OPERATION)
 }
 
 fn generate_stack_operation_id() -> shared_errors::Result<StackOperationId> {
@@ -345,7 +307,7 @@ fn load_stack_operation(
             table: store::STACK_OPERATION_TABLE,
             detail: format!("{command}: {STACK_OPERATION_NOT_FOUND}: {operation_id}"),
         })?;
-    stored_stack_operation_to_dto(services, record)
+    (services.stored_stack_operation_to_dto)(record)
 }
 
 fn load_operation_stack(
@@ -362,7 +324,7 @@ fn load_operation_stack(
                 table: store::STACK_TABLE,
                 detail: format!("{command}: {STACK_NOT_FOUND}: {stack_id}"),
             })?;
-    stack_with_import_to_dto(services, with_import)
+    (services.stack_with_import_to_dto)(with_import)
 }
 
 fn applied_branches(
@@ -469,13 +431,13 @@ fn complete_restack(
     let restacked = restacked_stack(workspace, stack, &operation)?;
     let created_at =
         stored_created_at(store, workspace, &restacked, COMPLETE_STACK_RESTACK_COMMAND)?;
-    let record = stack_to_stored(services, &restacked, created_at, updated_at_unix_ms)?;
+    let record = (services.stack_to_stored)(&restacked, created_at, updated_at_unix_ms)?;
     block_on(store.complete_stack_restack(store::StackRestackCompletion {
         operation_id: store::RecordId::parse(operation_id.as_str())?,
         repository_identity: workspace.repository_identity.clone(),
         updated_at_unix_ms,
         stack: record,
-        import: stack_import_record_for(services, &restacked),
+        import: (services.stack_import_record_for)(&restacked),
     }))?;
     Ok(())
 }
@@ -721,7 +683,7 @@ pub(crate) fn stacks_for_repository(
         } else {
             store::StackWithImport { stack: record, import: None }
         };
-        stacks.push(stack_with_import_to_dto(services, with_import)?);
+        stacks.push((services.stack_with_import_to_dto)(with_import)?);
     }
     Ok(stacks)
 }
@@ -790,8 +752,8 @@ pub fn apply_stack_restack_impl(
         Some(existing) => existing.created_at_unix_ms,
         None => timestamp,
     };
-    let record = stack_to_stored(services, &stack, created_at, timestamp)?;
-    match stack_import_record_for(services, &stack) {
+    let record = (services.stack_to_stored)(&stack, created_at, timestamp)?;
+    match (services.stack_import_record_for)(&stack) {
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,
     }
@@ -823,74 +785,48 @@ pub fn apply_stack_restack_impl(
     }
 }
 
-pub fn continue_stack_restack_impl(
-    scope: StackExecutionScope<'_>,
-    operation_id: String,
-    branch_name: String,
-    job: JobId,
-    job_context: &dyn StackJobContext,
-) -> shared_errors::Result<StackOperation> {
-    let StackExecutionScope { services, store, canonical } = scope;
-    check_not_cancelled(job_context, &job)?;
-    let workspace = restack_workspace(&canonical)?;
-    let (operation, stack, validated) = load_restack_target(
-        services,
-        &store,
-        &workspace,
-        &operation_id,
-        CONTINUE_STACK_RESTACK_COMMAND,
-    )?;
-    check_not_cancelled(job_context, &job)?;
-    let context = restack_context(&workspace, &store, now_unix_ms()?)?;
-    let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
-        complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
+macro_rules! resume_stack_restack_commands {
+    ($($name:ident => $command:ident, $resume:ident;)+) => {
+        $(pub fn $name(
+            scope: StackExecutionScope<'_>,
+            operation_id: String,
+            branch_name: String,
+            job: JobId,
+            job_context: &dyn StackJobContext,
+        ) -> shared_errors::Result<StackOperation> {
+            let StackExecutionScope { services, store, canonical } = scope;
+            check_not_cancelled(job_context, &job)?;
+            let workspace = restack_workspace(&canonical)?;
+            let (operation, stack, validated) = load_restack_target(
+                services,
+                &store,
+                &workspace,
+                &operation_id,
+                $command,
+            )?;
+            check_not_cancelled(job_context, &job)?;
+            let context = restack_context(&workspace, &store, now_unix_ms()?)?;
+            let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
+                complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
+            };
+            let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
+            let result = git_engine::$resume(
+                context,
+                &validated,
+                &operation,
+                &branch_name,
+                &mut journal,
+            );
+            let outcome = result.operation?;
+            prune_stale_restore_points(&store, &workspace, &stack)?;
+            Ok(outcome)
+        })+
     };
-    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
-    let result = git_engine::continue_restack_with_drops(
-        context,
-        &validated,
-        &operation,
-        &branch_name,
-        &mut journal,
-    );
-    let outcome = result.operation?;
-    prune_stale_restore_points(&store, &workspace, &stack)?;
-    Ok(outcome)
 }
 
-pub fn skip_stack_restack_node_impl(
-    scope: StackExecutionScope<'_>,
-    operation_id: String,
-    branch_name: String,
-    job: JobId,
-    job_context: &dyn StackJobContext,
-) -> shared_errors::Result<StackOperation> {
-    let StackExecutionScope { services, store, canonical } = scope;
-    check_not_cancelled(job_context, &job)?;
-    let workspace = restack_workspace(&canonical)?;
-    let (operation, stack, validated) = load_restack_target(
-        services,
-        &store,
-        &workspace,
-        &operation_id,
-        SKIP_STACK_RESTACK_COMMAND,
-    )?;
-    check_not_cancelled(job_context, &job)?;
-    let context = restack_context(&workspace, &store, now_unix_ms()?)?;
-    let complete = |operation_id: &StackOperationId, updated_at_unix_ms: i64| {
-        complete_restack(services, &store, &workspace, &stack, operation_id, updated_at_unix_ms)
-    };
-    let mut journal = CompletingRestackJournal::new(services, &store, &workspace, &complete);
-    let result = git_engine::skip_restack_node_with_drops(
-        context,
-        &validated,
-        &operation,
-        &branch_name,
-        &mut journal,
-    );
-    let outcome = result.operation?;
-    prune_stale_restore_points(&store, &workspace, &stack)?;
-    Ok(outcome)
+resume_stack_restack_commands! {
+    continue_stack_restack_impl => CONTINUE_STACK_RESTACK_COMMAND, continue_restack_with_drops;
+    skip_stack_restack_node_impl => SKIP_STACK_RESTACK_COMMAND, skip_restack_node_with_drops;
 }
 
 pub fn abort_stack_restack_impl(
@@ -1014,14 +950,14 @@ fn classify_stored_restore_point(
         return Ok(ClassifiedRestorePoint::refused(StackRestorePointRefusal::OperationUnavailable));
     };
     let written_at_unix_ms = Some(record.updated_at_unix_ms);
-    let operation = stored_stack_operation_to_dto(services, record)?;
+    let operation = (services.stored_stack_operation_to_dto)(record)?;
     let stored_stack = block_on(store.load_stack_with_import(
         operation.stack_id.as_str().to_string(),
         repository_identity.to_string(),
     ))?;
     let status = match stored_stack {
         Some(stored_stack) => {
-            let stack = stack_with_import_to_dto(services, stored_stack)?;
+            let stack = (services.stack_with_import_to_dto)(stored_stack)?;
             match validated_stack(repo_path, &stack) {
                 Ok(validated) => {
                     let inspected = git_engine::inspect_stack_restore_point(
@@ -1147,8 +1083,8 @@ pub fn restore_stack_backup_impl(
     validated_stack(&workspace.repo_path, &restored)?;
     let created_at =
         stored_created_at(&store, &workspace, &restored, RESTORE_STACK_BACKUP_COMMAND)?;
-    let record = stack_to_stored(services, &restored, created_at, now_unix_ms()?)?;
-    let import = stack_import_record_for(services, &restored);
+    let record = (services.stack_to_stored)(&restored, created_at, now_unix_ms()?)?;
+    let import = (services.stack_import_record_for)(&restored);
     match expected_revision {
         Some(revision) => block_on(store.write_stack_at_revision(record, import, revision))?,
         None => match import {
@@ -1172,21 +1108,13 @@ pub fn refresh_stack_restore_checkouts_impl(
 ) -> shared_errors::Result<StackCheckoutRefresh> {
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
-    let operation = load_stack_operation(
+    let (operation, _stack, validated) = load_restack_target(
         services,
         &store,
-        &workspace.repository_identity,
+        &workspace,
         &operation_id,
         REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
     )?;
-    let stack = load_operation_stack(
-        services,
-        &store,
-        &workspace.repository_identity,
-        &operation,
-        REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
-    )?;
-    let validated = validated_stack(&workspace.repo_path, &stack)?;
     let in_flight = StoredOperationsInFlight {
         store: store.as_ref(),
         repository_identity: &workspace.repository_identity,
@@ -1226,8 +1154,8 @@ pub fn create_stack_impl(
     siblings.push(stack.clone());
     git_engine::validate_stack_membership(&siblings)?;
     let timestamp = now_unix_ms()?;
-    let record = stack_to_stored(services, &stack, timestamp, timestamp)?;
-    if !block_on(store.create_stack(record, stack_import_record_for(services, &stack)))? {
+    let record = (services.stack_to_stored)(&stack, timestamp, timestamp)?;
+    if !block_on(store.create_stack(record, (services.stack_import_record_for)(&stack)))? {
         return Err(Error::Stack {
             reason: shared_errors::StackRejection::StackAlreadyExists {
                 command: CREATE_STACK_COMMAND.to_string(),
@@ -1347,7 +1275,7 @@ pub fn update_stack_impl(
                 detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
             })?;
     let created_at = existing.stack.created_at_unix_ms;
-    let recorded = stack_with_import_to_dto(services, existing)?;
+    let recorded = (services.stack_with_import_to_dto)(existing)?;
     let repository =
         git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
     for node in &stack.nodes {
@@ -1371,8 +1299,8 @@ pub fn update_stack_impl(
     siblings.push(stack.clone());
     git_engine::validate_stack_membership(&siblings)?;
     let updated_at = now_unix_ms()?;
-    let record = stack_to_stored(services, &stack, created_at, updated_at)?;
-    match stack_import_record_for(services, &stack) {
+    let record = (services.stack_to_stored)(&stack, created_at, updated_at)?;
+    match (services.stack_import_record_for)(&stack) {
         Some(import) => block_on(store.import_stack(record, import))?,
         None => block_on(store.write_stack(record))?,
     }
@@ -1381,7 +1309,7 @@ pub fn update_stack_impl(
             table: store::STACK_TABLE,
             detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
         })?;
-    stack_with_import_to_dto(services, stored)
+    (services.stack_with_import_to_dto)(stored)
 }
 
 pub fn rename_stack_impl(
@@ -1400,7 +1328,7 @@ pub fn rename_stack_impl(
         display_name,
         now_unix_ms()?,
     ))?;
-    stack_with_import_to_dto(services, stored)
+    (services.stack_with_import_to_dto)(stored)
 }
 
 pub fn delete_stack_impl(
@@ -1489,7 +1417,7 @@ pub fn sync_stack_impl(
                 table: store::STACK_TABLE,
                 detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
             })?;
-    if stack_with_import_to_dto(services, expected.clone())? != stack {
+    if (services.stack_with_import_to_dto)(expected.clone())? != stack {
         return Err(Error::Stack {
             reason: shared_errors::StackRejection::StackSyncStale { stack_id },
         });
@@ -1536,7 +1464,7 @@ pub fn sync_stack_impl(
     siblings.push(stack.clone());
     git_engine::validate_stack_membership(&siblings)?;
     let record =
-        stack_to_stored(services, &stack, expected.stack.created_at_unix_ms, now_unix_ms()?)?;
+        (services.stack_to_stored)(&stack, expected.stack.created_at_unix_ms, now_unix_ms()?)?;
     match block_on(store.replace_stack_if_unchanged(expected, record)) {
         Err(Error::Stack {
             reason: shared_errors::StackRejection::StackSubmissionPreviewStale { .. },
@@ -1694,7 +1622,7 @@ fn planned_reparent_stack(
         detail: format!("{REPARENT_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
     })?;
     let created_at = existing.stack.created_at_unix_ms;
-    let mut stack = stack_with_import_to_dto(services, existing)?;
+    let mut stack = (services.stack_with_import_to_dto)(existing)?;
     if stack.edges.iter().filter(|candidate| **candidate == *edge).count() != 1 {
         return Err(Error::Stack {
             reason: shared_errors::StackRejection::ReparentEdgeMismatch {
@@ -1755,8 +1683,8 @@ pub fn reparent_stack_onto_merged_upstream_impl(
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
     let (stack, created_at) =
         planned_reparent_stack(services, &store, &repository_identity, &repo_path, &plan)?;
-    let record = stack_to_stored(services, &stack, created_at, now_unix_ms()?)?;
-    let import = stack_import_record_for(services, &stack);
+    let record = (services.stack_to_stored)(&stack, created_at, now_unix_ms()?)?;
+    let import = (services.stack_import_record_for)(&stack);
     match expected_revision {
         Some(revision) => block_on(store.write_stack_at_revision(record, import, revision))?,
         None => match import {
@@ -1778,20 +1706,21 @@ fn stack_import_application(
     for stack in &plan.imported_stacks {
         let created_at =
             stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
-        let record = stack_to_stored(services, stack, created_at, timestamp)?;
-        let import = stack_import_record_for(services, stack).ok_or_else(|| Error::Validation {
-            reason: format!(
-                "{CONFIRM_STACK_IMPORT_COMMAND}: {IMPORTED_PROVENANCE_EXPECTED}: {}",
-                stack.id.as_str()
-            ),
-        })?;
+        let record = (services.stack_to_stored)(stack, created_at, timestamp)?;
+        let import =
+            (services.stack_import_record_for)(stack).ok_or_else(|| Error::Validation {
+                reason: format!(
+                    "{CONFIRM_STACK_IMPORT_COMMAND}: {IMPORTED_PROVENANCE_EXPECTED}: {}",
+                    stack.id.as_str()
+                ),
+            })?;
         imported.push(store::StackImportWrite { stack: record, import });
     }
     let mut rewritten = Vec::with_capacity(plan.rewritten_existing_stacks.len());
     for stack in &plan.rewritten_existing_stacks {
         let created_at =
             stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
-        rewritten.push(stack_to_stored(services, stack, created_at, timestamp)?);
+        rewritten.push((services.stack_to_stored)(stack, created_at, timestamp)?);
     }
     Ok(store::StackImportApplication {
         repository_identity: repository_identity.to_string(),
@@ -1904,7 +1833,7 @@ pub async fn list_stacks_from_discovery_impl(
         } else {
             store::StackWithImport { stack: record, import: None }
         };
-        stacks.push(stack_with_import_to_dto(services, with_import)?);
+        stacks.push((services.stack_with_import_to_dto)(with_import)?);
     }
     let candidates = discovery
         .candidates
@@ -2066,7 +1995,7 @@ pub async fn get_stack_impl(
             table: store::STACK_TABLE,
             detail: format!("{GET_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
         })?;
-    stack_with_import_to_dto(services, with_import)
+    (services.stack_with_import_to_dto)(with_import)
 }
 
 pub async fn get_stack_operation_impl(
@@ -2086,7 +2015,7 @@ pub async fn get_stack_operation_impl(
                 ),
             }
         })?;
-    stored_stack_operation_to_dto(services, record)
+    (services.stored_stack_operation_to_dto)(record)
 }
 
 pub async fn list_incomplete_stack_operations_impl(
@@ -2098,7 +2027,7 @@ pub async fn list_incomplete_stack_operations_impl(
     let records = store.list_incomplete_stack_operations(repository_identity).await?;
     let mut operations = Vec::with_capacity(records.len());
     for record in records {
-        operations.push(stored_stack_operation_to_dto(services, record)?);
+        operations.push((services.stored_stack_operation_to_dto)(record)?);
     }
     Ok(operations)
 }
@@ -2117,7 +2046,7 @@ pub async fn list_recoverable_stack_operation_candidates_impl(
     let records = store.list_recoverable_stack_operations(repository_identity).await?;
     let mut candidates = Vec::with_capacity(records.len());
     for record in records {
-        let operation = stored_stack_operation_to_dto(services, record)?;
+        let operation = (services.stored_stack_operation_to_dto)(record)?;
         let branch_names = if matches!(&operation.state, StackOperationState::Aborted)
             && operation.kind == StackOperationKind::Restack
         {

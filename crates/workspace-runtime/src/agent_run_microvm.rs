@@ -1,11 +1,7 @@
 use agents::ContainedWorkerBackend;
-use agents::microvm::backend::GuestLayerDisk;
-#[cfg(all(target_os = "linux", feature = "test-support"))]
-use agents::microvm::linux::SidecarOwnerPolicy;
+use agents::microvm::backend::{AntigravityDisks, GuestLayerDisk};
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
-#[cfg(target_os = "linux")]
-use agents::microvm::session::DevicePlanRequest;
 use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeGuestTransport,
     NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionCapacity,
@@ -17,14 +13,15 @@ use agents::{
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::guest_manifest::decode_guest_manifest;
-use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{GuestArchitecture, read_bounded_sha256};
+use shared_types::microvm::{SessionDescription, SessionEvent};
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::user_guest_layer::UserLayerBuildStage;
 use std::ffi::OsString;
@@ -39,20 +36,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 use store::{AgentRunRecord, SqlStore};
-
-#[cfg(target_os = "linux")]
-use agents::microvm::{
-    backend::{BackendHandle, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS},
-    linux::{LinuxBackend, LinuxSidecars},
-    session::connect_worker_stream,
-    task_protocol::{GuestTaskProtocol, write_request},
-};
-#[cfg(target_os = "linux")]
-use shared_errors::MicroVmSessionId;
-#[cfg(target_os = "linux")]
-use shared_types::microvm::{GuestExit, SessionEvent};
-#[cfg(target_os = "linux")]
-use std::time::Instant;
 
 const GUEST_DIRECTORY: &str = "guest-image";
 #[cfg(target_os = "linux")]
@@ -109,52 +92,13 @@ const BUILDER_LAYER_FILE: &str = "layer.squashfs";
 const BUILDER_MANIFEST_FILE: &str = "manifest.json";
 const BUILDER_SUCCESS_CODE: i32 = 0;
 const BUILDER_TASK_REF_PREFIX: &str = "user-layer:";
+const ACCOUNT_TASK_REF_PREFIX: &str = "account-sign-in:";
 const BUILDER_FIRST_ATTEMPT: u64 = 0;
 const BUILDER_ACTIVE_ATTEMPT: u64 = 1;
 const BUILDER_FIRST_REVISION: u64 = 0;
 const BUILDER_CLOCK_UNAVAILABLE: &str = "builder clock unavailable";
 const BUILDER_STARTING_UNITS: u64 = 1;
 const BUILDER_BUILDING_UNITS: u64 = 2;
-#[cfg(target_os = "linux")]
-const PROBE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
-#[cfg(target_os = "linux")]
-const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
-#[cfg(target_os = "linux")]
-const PROBE_STOP_GRACE: Duration = Duration::from_secs(5);
-#[cfg(target_os = "linux")]
-const PROBE_OUTPUT_UPDATES: usize = agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES;
-#[cfg(target_os = "linux")]
-const PROBE_SHARE_DIRECTORY: &str = "worktree";
-#[cfg(target_os = "linux")]
-const PROBE_SCRATCH_FILE: &str = "scratch.img";
-#[cfg(target_os = "linux")]
-const PROBE_SHELL: &str = "/bin/sh";
-#[cfg(target_os = "linux")]
-const PROBE_SHELL_COMMAND_ARGUMENT: &str = "-c";
-#[cfg(target_os = "linux")]
-const PROBE_VM_KEY: &str = "vm";
-#[cfg(target_os = "linux")]
-const PROBE_VIRTIO_KEY: &str = "virtiofsd";
-#[cfg(target_os = "linux")]
-const PROBE_PID_KEY: &str = "pid";
-#[cfg(target_os = "linux")]
-const PROBE_COMMAND: &str = "set -- /sys/class/net/*; [ \"$#\" -eq 1 ] && [ \"$1\" = /sys/class/net/lo ] && [ -b /dev/vda ] && [ -b /dev/vdb ] && [ ! -e /dev/vdc ] && [ ! -e /dev/kvm ] && exec /bin/true";
-#[cfg(target_os = "linux")]
-const PROBE_APP_PROFILE: &str = "gitvane (enforce)";
-#[cfg(target_os = "linux")]
-const PROBE_VM_PROFILE: &str = "gitvane-cloud-hypervisor (enforce)";
-#[cfg(target_os = "linux")]
-const PROBE_VIRTIO_PROFILE: &str = "gitvane-virtiofsd (enforce)";
-#[cfg(target_os = "linux")]
-const PROBE_SUCCESS_CODE: i32 = 0;
-
-#[cfg(target_os = "linux")]
-pub struct LinuxProbeReport {
-    pub app_profile: String,
-    pub vm_profile: String,
-    pub virtio_profile: String,
-    pub exit: GuestExit,
-}
 
 #[cfg(target_os = "macos")]
 #[derive(serde::Deserialize)]
@@ -231,6 +175,31 @@ struct BuilderSessionRun<'a> {
     publish: crate::user_layers::UserLayerProgressPublisher,
 }
 
+struct ServiceRun {
+    root: Arc<tempfile::TempDir>,
+    checkout: PathBuf,
+    worktree: git_engine::AgentWorktreeIdentity,
+    record: AgentRunRecord,
+}
+
+pub struct AccountSession {
+    pub session: MicroVmSession,
+    pub events: tokio::sync::mpsc::Receiver<SessionEvent>,
+    store: Arc<SqlStore>,
+    record: AgentRunRecord,
+    _root: Arc<tempfile::TempDir>,
+}
+
+impl AccountSession {
+    pub async fn finish(mut self, succeeded: bool) -> Result<()> {
+        let stopped = self.session.stop(BUILDER_STOP_GRACE).await;
+        let ended = succeeded && stopped.is_ok();
+        let settled = finish_service_run(self.store.as_ref(), &mut self.record, ended).await;
+        stopped?;
+        settled
+    }
+}
+
 pub struct BuiltUserLayerOutput {
     _root: Arc<tempfile::TempDir>,
     pub layer: PathBuf,
@@ -241,30 +210,78 @@ pub struct BuiltUserLayerOutput {
 
 impl BuiltUserLayerOutput {
     pub async fn finish(mut self, succeeded: bool) -> Result<()> {
-        let state = if succeeded { RunState::Completed } else { RunState::Failed };
-        let failure = if succeeded { None } else { Some(RunFailure::RunnerFailed) };
-        advance_builder_run(
-            self.store.as_ref(),
-            &mut self.record,
-            state,
-            RunStepKind::GuestExit,
-            failure,
-        )
-        .await
+        finish_service_run(self.store.as_ref(), &mut self.record, succeeded).await
     }
 }
 
+async fn finish_service_run(
+    store: &SqlStore,
+    record: &mut AgentRunRecord,
+    succeeded: bool,
+) -> Result<()> {
+    let (state, failure) = if succeeded {
+        (RunState::Completed, None)
+    } else {
+        (RunState::Failed, Some(RunFailure::RunnerFailed))
+    };
+    advance_builder_run(store, record, state, RunStepKind::GuestExit, failure).await
+}
+
 impl MicroVmBundle {
-    pub async fn run_user_layer_builder(
+    pub async fn open_account_session(
         self,
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
-        request: &UserLayerBuildRequest,
-        revision: &str,
-        builder: GuestLayerDisk,
-        publish: crate::user_layers::UserLayerProgressPublisher,
-    ) -> Result<BuiltUserLayerOutput> {
-        request.validate()?;
+        account: AccountId,
+        launcher: GuestLayerDisk,
+        disks: AntigravityDisks,
+    ) -> Result<AccountSession> {
+        let task_ref = format!("{ACCOUNT_TASK_REF_PREFIX}{}", account.as_str());
+        let ServiceRun { root, checkout, worktree, mut record } =
+            self.prepare_service_run(store.as_ref(), RunKind::AccountSignIn, task_ref).await?;
+        let lease = Arc::clone(&root);
+        let started = async {
+            let (spec, services) = self.service_session(
+                &store,
+                gateway,
+                record.run.run_id,
+                (checkout, worktree),
+                |artifacts| artifacts.with_antigravity(launcher, disks).with_artifact_lease(lease),
+            )?;
+            MicroVmSession::start(spec.with_egress_account_id(Some(account)), services).await
+        }
+        .await;
+        let (session, events) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                finish_service_run(store.as_ref(), &mut record, false).await?;
+                return Err(error);
+            }
+        };
+        let running = advance_builder_run(
+            store.as_ref(),
+            &mut record,
+            RunState::Running,
+            RunStepKind::RunnerStart,
+            None,
+        )
+        .await;
+        let opened = AccountSession { session, events, store, record, _root: root };
+        match running {
+            Ok(()) => Ok(opened),
+            Err(error) => {
+                opened.finish(false).await?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn prepare_service_run(
+        &self,
+        store: &SqlStore,
+        kind: RunKind,
+        task_ref: String,
+    ) -> Result<ServiceRun> {
         let root = Arc::new(
             tempfile::tempdir_in(&self.app_data_dir)
                 .map_err(|_| artifact_error(MicroVmRefusal::GuestLayerUnavailable))?,
@@ -273,18 +290,10 @@ impl MicroVmBundle {
         let worktree_id = WorktreeId::generate()?;
         let (checkout, worktree) =
             git_engine::create_private_builder_worktree(root.path(), run_id, worktree_id)?;
-        let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
-        let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
-        let mut record = builder_run_record(run_id, &checkout, &worktree, &request.name)?;
+        let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
         store.insert_agent_run(record.clone()).await?;
-        advance_builder_run(
-            store.as_ref(),
-            &mut record,
-            RunState::Preparing,
-            RunStepKind::Admission,
-            None,
-        )
-        .await?;
+        advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::Admission, None)
+            .await?;
         record.run.worktree_id = Some(worktree.worktree_id);
         record.run.worktree_path = Some(
             worktree
@@ -296,42 +305,78 @@ impl MicroVmBundle {
         record.worktree_admin_identity = Some(worktree.admin_identity.clone());
         record.run.disposition = WorktreeDisposition::Active;
         advance_builder_run(
-            store.as_ref(),
+            store,
             &mut record,
             RunState::Preparing,
             RunStepKind::WorktreeCreate,
             None,
         )
         .await?;
+        Ok(ServiceRun { root, checkout, worktree, record })
+    }
+
+    fn service_session(
+        self,
+        store: &Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        run_id: AgentRunId,
+        (checkout, worktree): (PathBuf, git_engine::AgentWorktreeIdentity),
+        attach: impl FnOnce(SessionArtifacts) -> SessionArtifacts,
+    ) -> Result<(SessionSpec, SessionServices)> {
+        let description = SessionDescription::new(
+            run_id,
+            IsolationClass::MicroVm,
+            self.architecture,
+            self.manifest_digest,
+        )?;
+        let spec = SessionSpec::new(
+            description,
+            RepositoryLeaseFence::new(BUILDER_FENCE)
+                .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?,
+            worktree,
+            checkout,
+            attach(self.artifacts),
+            SessionCapacity::new(self.scratch_root, self.limits),
+            EGRESS_REVISION,
+        )?;
+        let services = SessionServices::new(
+            Arc::new(NativeSessionBackend),
+            Arc::new(SqlSessionRecords::new(Arc::clone(store))),
+            gateway,
+            Arc::new(NativeGuestTransport::new()),
+            Arc::new(SystemSessionClock),
+        )
+        .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
+            Arc::new(NativeGuestTransport::new())
+        }));
+        Ok((spec, services))
+    }
+
+    pub async fn run_user_layer_builder(
+        self,
+        store: Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        request: &UserLayerBuildRequest,
+        revision: &str,
+        builder: GuestLayerDisk,
+        publish: crate::user_layers::UserLayerProgressPublisher,
+    ) -> Result<BuiltUserLayerOutput> {
+        request.validate()?;
+        let task_ref = format!("{BUILDER_TASK_REF_PREFIX}{}", request.name);
+        let ServiceRun { root, checkout, worktree, mut record } =
+            self.prepare_service_run(store.as_ref(), RunKind::UserLayerBuild, task_ref).await?;
+        let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
+        let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
+        let max_runtime = self.limits.runtime();
+        let lease = Arc::clone(&root);
         let result = async {
-            let lease: Arc<dyn std::any::Any + Send + Sync> = root.clone();
-            let artifacts = self.artifacts.with_layers(vec![builder]).with_artifact_lease(lease);
-            let description = SessionDescription::new(
-                run_id,
-                IsolationClass::MicroVm,
-                self.architecture,
-                self.manifest_digest,
-            )?;
-            let spec = SessionSpec::new(
-                description,
-                RepositoryLeaseFence::new(BUILDER_FENCE)
-                    .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?,
-                worktree,
-                checkout,
-                artifacts,
-                SessionCapacity::new(self.scratch_root, self.limits),
-                EGRESS_REVISION,
-            )?;
-            let services = SessionServices::new(
-                Arc::new(NativeSessionBackend),
-                Arc::new(SqlSessionRecords::new(Arc::clone(&store))),
+            let (spec, services) = self.service_session(
+                &store,
                 gateway,
-                Arc::new(NativeGuestTransport::new()),
-                Arc::new(SystemSessionClock),
-            )
-            .with_transport_factory(Arc::new(|| -> Arc<dyn GuestTransport> {
-                Arc::new(NativeGuestTransport::new())
-            }));
+                record.run.run_id,
+                (checkout, worktree),
+                |artifacts| artifacts.with_layers(vec![builder]).with_artifact_lease(lease),
+            )?;
             Self::run_builder_session(
                 spec,
                 services,
@@ -340,7 +385,7 @@ impl MicroVmBundle {
                     revision,
                     record: &mut record,
                     store: store.as_ref(),
-                    max_runtime: self.limits.runtime(),
+                    max_runtime,
                     publish: Arc::clone(&publish),
                 },
             )
@@ -348,14 +393,7 @@ impl MicroVmBundle {
         }
         .await;
         if let Err(error) = result {
-            advance_builder_run(
-                store.as_ref(),
-                &mut record,
-                RunState::Failed,
-                RunStepKind::GuestExit,
-                Some(RunFailure::RunnerFailed),
-            )
-            .await?;
+            finish_service_run(store.as_ref(), &mut record, false).await?;
             return Err(error);
         }
         Ok(BuiltUserLayerOutput { _root: root, layer, manifest, store, record })
@@ -408,7 +446,7 @@ impl MicroVmBundle {
                 tokio::select! {
                     result = &mut run => break result,
                     event = events.recv(), if events_open => match event {
-                        Some(shared_types::microvm::SessionEvent::Stdout { .. } | shared_types::microvm::SessionEvent::Stderr { .. }) => {
+                        Some(SessionEvent::Stdout { .. } | SessionEvent::Stderr { .. }) => {
                             crate::user_layers::publish_progress(&publish, &request.name, UserLayerBuildStage::Building, BUILDER_BUILDING_UNITS)?;
                         }
                         Some(_) => {}
@@ -428,94 +466,6 @@ impl MicroVmBundle {
         }
         Ok(())
     }
-    #[cfg(target_os = "linux")]
-    pub fn probe_linux_guest(&self) -> Result<LinuxProbeReport> {
-        let app_profile = probe_profile(std::process::id())?;
-        if app_profile != PROBE_APP_PROFILE {
-            return Err(probe_refused(
-                MicroVmStage::Preflight,
-                MicroVmRefusal::InsufficientIsolation,
-            ));
-        }
-        let root = tempfile::tempdir()
-            .map_err(|_| probe_refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        let share = root.path().join(PROBE_SHARE_DIRECTORY);
-        fs::create_dir(&share)
-            .map_err(|_| probe_refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        let scratch = root.path().join(PROBE_SCRATCH_FILE);
-        File::create(&scratch)
-            .and_then(|file| file.set_len(PROBE_SCRATCH_BYTES))
-            .map_err(|_| probe_refused(MicroVmStage::Mount, MicroVmRefusal::DiskLimit))?;
-        let sidecar_dir = self
-            .artifacts
-            .sidecar_directory()
-            .ok_or_else(|| probe_refused(MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar))?;
-        let sidecars = LinuxSidecars::resolve(sidecar_dir, self.architecture)?;
-        let session = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
-        let plan = self.artifacts.device_plan(DevicePlanRequest {
-            session_id: session.clone(),
-            architecture: self.architecture,
-            scratch_disk: scratch,
-            share,
-            resources: GuestResources {
-                vcpus: MIN_VCPUS,
-                memory_bytes: MIN_MEMORY_BYTES,
-                scratch_bytes: PROBE_SCRATCH_BYTES,
-            },
-            held_share: None,
-            restored_source: None,
-            fresh_scratch: None,
-            read_only_share: false,
-        })?;
-        let handle = LinuxBackend::start(&plan, &sidecars, self.artifacts.runtime_directory())?;
-        let result = (|| -> Result<LinuxProbeReport> {
-            let identity = handle.recovery_identity()?.ok_or_else(|| {
-                probe_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
-            })?;
-            let identity: serde_json::Value = serde_json::from_str(&identity).map_err(|_| {
-                probe_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)
-            })?;
-            let vm_profile = probe_child_profile(&identity, PROBE_VM_KEY)?;
-            let virtio_profile = probe_child_profile(&identity, PROBE_VIRTIO_KEY)?;
-            if vm_profile != PROBE_VM_PROFILE || virtio_profile != PROBE_VIRTIO_PROFILE {
-                return Err(probe_refused(
-                    MicroVmStage::Preflight,
-                    MicroVmRefusal::InsufficientIsolation,
-                ));
-            }
-            let profile = WorkerProcessProfile::new(
-                PathBuf::from(PROBE_SHELL),
-                vec![OsString::from(PROBE_SHELL_COMMAND_ARGUMENT), OsString::from(PROBE_COMMAND)],
-                Vec::new(),
-            )
-            .map_err(|_| {
-                probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
-            })?;
-            let task = GuestTask::new(WorkerProcessLaunch {
-                profile: Arc::new(profile),
-                input: None,
-                limits: WorkerProcessLimits {
-                    max_runtime: PROBE_TIMEOUT,
-                    termination_grace: PROBE_STOP_GRACE,
-                    drain_deadline: PROBE_STOP_GRACE,
-                    output_updates: PROBE_OUTPUT_UPDATES,
-                },
-            })
-            .map_err(|_| {
-                probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
-            })?;
-            let deadline = Instant::now() + PROBE_TIMEOUT;
-            let exit = probe_linux_guest_task(&handle, &session, &task, deadline)?;
-            Ok(LinuxProbeReport { app_profile, vm_profile, virtio_profile, exit })
-        })();
-        let stopped = handle.stop(PROBE_STOP_GRACE);
-        match (result, stopped) {
-            (_, Err(error)) => Err(error),
-            (Err(error), Ok(_)) => Err(error),
-            (Ok(report), Ok(_)) => Ok(report),
-        }
-    }
-
     #[cfg(target_os = "macos")]
     pub fn scratch_device(&self) -> Result<u64> {
         self.scratch_root.device()
@@ -563,23 +513,13 @@ impl MicroVmBundle {
                 resource_dir,
                 app_data_dir,
                 limits,
-                None,
                 false,
                 verify_external_scratch,
-                |artifacts| artifacts,
             )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Self::locate_with_verifier(
-                resource_dir,
-                app_data_dir,
-                limits,
-                None,
-                false,
-                |_, _| Ok(()),
-                |artifacts| artifacts,
-            )
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, false, |_, _| Ok(()))
         }
     }
 
@@ -602,90 +542,25 @@ impl MicroVmBundle {
                 resource_dir,
                 app_data_dir,
                 limits,
-                None,
                 true,
                 verify_external_scratch,
-                |artifacts| artifacts,
             )
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Self::locate_with_verifier(
-                resource_dir,
-                app_data_dir,
-                limits,
-                None,
-                true,
-                |_, _| Ok(()),
-                |artifacts| artifacts,
-            )
+            Self::locate_with_verifier(resource_dir, app_data_dir, limits, true, |_, _| Ok(()))
         }
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn locate_with_trusted_manifest_for_test(
+    fn locate_with_verifier<F>(
         resource_dir: &Path,
         app_data_dir: &Path,
         limits: ResourceLimits,
-        trusted_manifest_digest: &str,
-    ) -> Result<Self> {
-        #[cfg(target_os = "macos")]
-        {
-            Self::locate_with_verifier(
-                resource_dir,
-                app_data_dir,
-                limits,
-                Some(trusted_manifest_digest),
-                true,
-                verify_external_scratch,
-                |artifacts| artifacts,
-            )
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Self::locate_with_verifier(
-                resource_dir,
-                app_data_dir,
-                limits,
-                Some(trusted_manifest_digest),
-                true,
-                |_, _| Ok(()),
-                |artifacts| artifacts,
-            )
-        }
-    }
-
-    #[cfg(all(target_os = "linux", feature = "test-support"))]
-    pub fn locate_with_trusted_sidecar_owner_for_test(
-        resource_dir: &Path,
-        app_data_dir: &Path,
-        limits: ResourceLimits,
-        trusted_manifest_digest: &str,
-        owner_policy: SidecarOwnerPolicy,
-    ) -> Result<Self> {
-        Self::locate_with_verifier(
-            resource_dir,
-            app_data_dir,
-            limits,
-            Some(trusted_manifest_digest),
-            true,
-            |_, _| Ok(()),
-            |artifacts| artifacts.with_trusted_sidecar_owner_for_test(owner_policy),
-        )
-    }
-
-    fn locate_with_verifier<F, G>(
-        resource_dir: &Path,
-        app_data_dir: &Path,
-        limits: ResourceLimits,
-        trusted_manifest_digest: Option<&str>,
         include_user_layer: bool,
         verify_scratch: F,
-        configure_artifacts: G,
     ) -> Result<Self>
     where
         F: FnOnce(&Path, &ScratchRoot) -> Result<()>,
-        G: FnOnce(SessionArtifacts) -> SessionArtifacts,
     {
         if !resource_dir.is_absolute() || !app_data_dir.is_absolute() {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
@@ -694,18 +569,7 @@ impl MicroVmBundle {
         let base_view_lease = Arc::new(cache.lease_base_view()?);
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
-        let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
-            match trusted_manifest_digest {
-                Some(digest) => (MAX_MANIFEST_BYTES, digest.to_owned(), false),
-                None => {
-                    let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
-                    (pin.manifest_bytes(), pin.manifest_sha256().to_owned(), true)
-                }
-            };
-        let bytes = read_artifact(&manifest_path, manifest_limit)?;
-        if exact_manifest_bytes && bytes.len() as u64 != manifest_limit {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
+        let bytes = read_manifest(&manifest_path)?;
         let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
         let architecture = match manifest.arch() {
             "aarch64-linux" => GuestArchitecture::Aarch64,
@@ -718,14 +582,6 @@ impl MicroVmBundle {
         let kernel_digest = manifest.kernel_digest();
         let base_digest = manifest.rootfs_digest();
         let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
-        if trusted_manifest_digest.len() != SHA256_HEX_BYTES
-            || !trusted_manifest_digest
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            || manifest_digest != trusted_manifest_digest
-        {
-            return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
-        }
         #[cfg(target_os = "linux")]
         let sidecar = {
             let directory = resource_dir.join(SIDECAR_DIRECTORY);
@@ -781,7 +637,7 @@ impl MicroVmBundle {
         } else {
             None
         };
-        let artifacts = configure_artifacts(SessionArtifacts::new(
+        let artifacts = SessionArtifacts::new(
             SessionArtifactFiles {
                 manifest: manifest_path,
                 manifest_bytes: bytes.len() as u64,
@@ -794,7 +650,7 @@ impl MicroVmBundle {
             },
             sidecar,
             runtime_directory,
-        )?)
+        )?
         .with_layers(layers)
         .with_user_layer(user_layer)
         .with_base_view_lease(base_view_lease);
@@ -912,7 +768,8 @@ fn builder_run_record(
     run_id: AgentRunId,
     checkout: &Path,
     worktree: &git_engine::AgentWorktreeIdentity,
-    name: &str,
+    kind: RunKind,
+    task_ref: String,
 ) -> Result<AgentRunRecord> {
     let now = builder_now()?;
     let checkout =
@@ -927,7 +784,7 @@ fn builder_run_record(
             ticket_ref: None,
             worktree_id: None,
             worktree_path: None,
-            kind: RunKind::UserLayerBuild,
+            kind,
             state: RunState::Queued,
             required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
@@ -941,7 +798,7 @@ fn builder_run_record(
         },
         resume_session_id: None,
         source_worktree_path: Some(checkout.to_owned()),
-        task_ref: format!("{BUILDER_TASK_REF_PREFIX}{name}"),
+        task_ref,
         input: None,
         worktree_admin_identity: None,
         lease_id: None,
@@ -1004,76 +861,16 @@ fn builder_now() -> Result<i64> {
         .map_err(|_| Error::Validation { reason: BUILDER_CLOCK_UNAVAILABLE.to_owned() })
 }
 
-#[cfg(target_os = "linux")]
-pub fn probe_linux_guest_task(
-    handle: &BackendHandle,
-    session: &MicroVmSessionId,
-    task: &GuestTask,
-    deadline: Instant,
-) -> Result<GuestExit> {
-    let mut stream = connect_worker_stream(handle, session)?;
-    write_request(&mut stream, task)?;
-    let mut protocol = GuestTaskProtocol::new();
-    protocol.acknowledge_until(&mut stream, deadline)?;
-    loop {
-        let (event, residue) = protocol.next(&mut stream, deadline)?;
-        if residue {
-            return Err(probe_refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
-        }
-        if let SessionEvent::Exited { outcome, .. } = event {
-            if outcome != (GuestExit::Code { code: PROBE_SUCCESS_CODE }) {
-                return Err(probe_refused(
-                    MicroVmStage::Stream,
-                    MicroVmRefusal::InvalidGuestProtocol,
-                ));
-            }
-            return Ok(outcome);
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn probe_refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
-}
-
-#[cfg(target_os = "linux")]
-fn probe_profile(pid: u32) -> Result<String> {
-    fs::read_to_string(format!("/proc/{pid}/attr/current"))
-        .map(|profile| profile.trim_end().to_owned())
-        .map_err(|_| probe_refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation))
-}
-
-#[cfg(target_os = "linux")]
-fn probe_child_profile(identity: &serde_json::Value, name: &str) -> Result<String> {
-    let pid = identity
-        .get(name)
-        .and_then(|child| child.get(PROBE_PID_KEY))
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or_else(|| probe_refused(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
-    probe_profile(pid)
-}
-
 fn verify_disk(
     path: &Path,
     expected: [u8; SHA256_BYTES],
     bytes: u64,
     read_only: bool,
 ) -> Result<u64> {
-    let mut file = File::from(
-        open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(artifact_open_error)?,
-    );
+    let mut file = open_artifact(path, bytes)?;
     let metadata =
         file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    if !metadata.is_file()
-        || metadata.len() == 0
-        || metadata.len() != bytes
-        || metadata.nlink() != SINGLE_LINK
-        || (read_only && metadata.mode() & WRITABLE_MODE_BITS != 0)
-        || (metadata.uid() != 0 && metadata.uid() != rustix::process::geteuid().as_raw())
-    {
+    if metadata.len() != bytes || (read_only && metadata.mode() & WRITABLE_MODE_BITS != 0) {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     let actual = read_bounded_sha256(&mut file, bytes, bytes)
@@ -1084,7 +881,38 @@ fn verify_disk(
     Ok(actual.bytes)
 }
 
-fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+fn read_manifest(path: &Path) -> Result<Vec<u8>> {
+    let pin = crate::guest_layers::pinned_artifact(host_architecture()?, "base")?;
+    let manifest_limit = pin.manifest_bytes();
+    let trusted_manifest_digest = pin.manifest_sha256().to_owned();
+    let bytes = read_artifact(path, MAX_MANIFEST_BYTES)?;
+    if bytes.len() as u64 != manifest_limit {
+        return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
+    }
+    let manifest_digest = format!("{:x}", Sha256::digest(&bytes));
+    if trusted_manifest_digest.len() != SHA256_HEX_BYTES
+        || !trusted_manifest_digest
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
+    }
+    if manifest_digest != trusted_manifest_digest {
+        return Err(artifact_error(MicroVmRefusal::MissingGuestImage));
+    }
+    Ok(bytes)
+}
+
+pub fn check_preview_image(app_data: &Path) -> Result<()> {
+    let directory = app_data.join(GUEST_DIRECTORY);
+    let bytes = read_manifest(&directory.join(MANIFEST_FILE))?;
+    let manifest = decode_guest_manifest(&bytes).map_err(artifact_error)?;
+    open_artifact(&directory.join(KERNEL_FILE), manifest.kernel_bytes())?;
+    open_artifact(&directory.join(BASE_DISK_FILE), manifest.rootfs_shipped_bytes())?;
+    Ok(())
+}
+
+fn open_artifact(path: &Path, max_bytes: u64) -> Result<File> {
     let file = File::from(
         open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
             .map_err(artifact_open_error)?,
@@ -1099,11 +927,18 @@ fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
+    Ok(file)
+}
+
+fn read_artifact(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    let file = open_artifact(path, max_bytes)?;
+    let expected =
+        file.metadata().map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?.len();
     let mut bytes = Vec::new();
     file.take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestDigest))?;
-    if bytes.len() as u64 != metadata.len() {
+    if bytes.len() as u64 != expected {
         return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
     }
     Ok(bytes)
@@ -1157,10 +992,9 @@ fn open_scratch_root(app_data_dir: &Path) -> Result<ScratchRoot> {
 
 #[cfg(target_os = "macos")]
 pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
-    let verified = open_scratch_root(app_data_dir)
-        .and_then(|root| verify_external_scratch(app_data_dir, &root));
+    let verified = check_scratch_root(app_data_dir);
     match verified {
-        Ok(()) => Ok(None),
+        Ok(_) => Ok(None),
         Err(Error::MicroVmRefused {
             reason:
                 reason @ (MicroVmRefusal::ScratchRootMissing | MicroVmRefusal::ScratchRootInvalid),
@@ -1168,6 +1002,23 @@ pub fn scratch_root_refusal(app_data_dir: &Path) -> Result<Option<MicroVmRefusal
         }) => Ok(Some(reason)),
         Err(error) => Err(error),
     }
+}
+
+pub fn check_scratch_root(app_data_dir: &Path) -> Result<()> {
+    let _root = open_scratch_root(app_data_dir)?;
+    #[cfg(target_os = "macos")]
+    verify_external_scratch(app_data_dir, &_root)?;
+    Ok(())
+}
+
+pub fn check_preview_sidecars(resource_dir: Option<&Path>) -> Result<()> {
+    let _directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
+    #[cfg(target_os = "linux")]
+    agents::microvm::linux::LinuxSidecars::resolve(
+        &_directory.join(SIDECAR_DIRECTORY),
+        host_architecture()?,
+    )?;
+    Ok(())
 }
 
 fn scratch_root_invalid(error: Error) -> Error {

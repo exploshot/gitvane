@@ -35,6 +35,17 @@ impl VerifiedWorkdirFile {
         }
         Ok(&self.path)
     }
+
+    fn verified(
+        requested: &str,
+        path: PathBuf,
+        handle: platform::Handle,
+        executable_policy: ExecutablePolicy,
+    ) -> Result<Self, Error> {
+        let verified = Self { requested: requested.to_string(), path, handle, executable_policy };
+        verified.reverified_path()?;
+        Ok(verified)
+    }
 }
 
 pub fn resolve_workdir_file(repo_path: &str, path: &str) -> Result<VerifiedWorkdirFile, Error> {
@@ -95,14 +106,7 @@ fn verified_workdir_file_at(
         target.canonicalize().map_err(|_| Error::WorkdirFileReplaced { path: path.to_string() })?;
     platform::confirm_unchanged(&handle, &resolved_target, path)?;
     reject_git_directory_path(&repo, path, &resolved_target)?;
-    let verified = VerifiedWorkdirFile {
-        requested: path.to_string(),
-        path: target,
-        handle,
-        executable_policy,
-    };
-    verified.reverified_path()?;
-    Ok(verified)
+    VerifiedWorkdirFile::verified(path, target, handle, executable_policy)
 }
 
 fn verified_workdir_file(
@@ -113,14 +117,7 @@ fn verified_workdir_file(
     let repo = open_repository(repo_path)?;
     let target = canonical_existing_repo_path(&repo, path)?;
     let handle = platform::open_verified(&target, path)?;
-    let verified = VerifiedWorkdirFile {
-        requested: path.to_string(),
-        path: target,
-        handle,
-        executable_policy,
-    };
-    verified.reverified_path()?;
-    Ok(verified)
+    VerifiedWorkdirFile::verified(path, target, handle, executable_policy)
 }
 
 #[cfg(unix)]

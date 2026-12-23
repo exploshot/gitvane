@@ -16,17 +16,8 @@ const REBASE_RECOVERY_COUNT: usize = 1;
 const REBASE_CONFLICT_COUNT: usize = 1;
 
 fn append(repo: &git2::Repository, body: &str) -> String {
-    std::fs::write(repo.workdir().unwrap().join("file.txt"), body).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new("file.txt")).unwrap();
-    index.write().unwrap();
-    let id = index.write_tree().unwrap();
-    let tree = repo.find_tree(id).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, "next", &tree, &[&parent])
-        .unwrap()
-        .to_string()
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
+    git_fixtures::commit_path(repo, "file.txt", body, "next", &signature).to_string()
 }
 
 #[tokio::test]
@@ -98,9 +89,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
     for abort in [false, true] {
         let (_root, path, scope, scheduler) = fixture();
         let repo = git2::Repository::open(&path).unwrap();
-        let mut config = repo.config().unwrap();
-        config.set_str("user.name", "Fixture").unwrap();
-        config.set_str("user.email", "fixture@example.test").unwrap();
+        git_fixtures::configure_identity(&repo, "Fixture", "fixture@example.test");
         let upstream = repo.head().unwrap().target().unwrap().to_string();
         append(&repo, "one\n");
         let head = append(&repo, "two\n");
@@ -209,9 +198,7 @@ async fn rebase_registry_preserves_pause_recovery_continue_and_abort() {
 async fn retained_rebase_sequencer_resolves_merged_buffer_and_continues() {
     let (_root, path, scope, scheduler) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
-    let mut config = repo.config().unwrap();
-    config.set_str("user.name", "Fixture").unwrap();
-    config.set_str("user.email", "fixture@example.test").unwrap();
+    git_fixtures::configure_identity(&repo, "Fixture", "fixture@example.test");
     let upstream = repo.head().unwrap().target().unwrap().to_string();
     append(&repo, REBASE_FIRST_CONTENT);
     let head = append(&repo, REBASE_SECOND_CONTENT);

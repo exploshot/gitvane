@@ -1,3 +1,4 @@
+use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
 use shared_types::preview::{
@@ -6,7 +7,6 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
-use tempfile::TempDir;
 use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
@@ -14,12 +14,6 @@ use workspace_runtime::preview_guest_layers::required_layers;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-fn fixture() -> (TempDir, Repository) {
-    let directory = tempfile::tempdir().unwrap();
-    let repository = Repository::init(directory.path()).unwrap();
-    (directory, repository)
-}
 
 fn commit(repository: &Repository, files: &[(&str, &str)]) -> String {
     commit_files(repository, files, &signature("Preview Fixture", "preview@example.test"))
@@ -152,28 +146,19 @@ fn alias_bomb_is_rejected_before_expansion() {
 #[test]
 fn unknown_keys_schema_mismatches_and_outside_paths_are_rejected() {
     let base = yaml(".");
-    assert_eq!(
-        parse_preview_yaml(
-            &format!("{base}unknown: true\n"),
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
+    for (name, text, expected) in [
+        ("unknown key", format!("{base}unknown: true\n"), PreviewRejection::InvalidConfiguration),
+        (
+            "unsupported version",
+            base.replace("schema_version: 1", "schema_version: 2"),
+            PreviewRejection::UnsupportedVersion,
         ),
-        Err(PreviewRejection::InvalidConfiguration)
-    );
-    assert_eq!(
-        parse_preview_yaml(
-            &base.replace("schema_version: 1", "schema_version: 2"),
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
-        ),
-        Err(PreviewRejection::UnsupportedVersion)
-    );
-    assert_eq!(
-        parse_preview_yaml(
-            &yaml("../outside"),
-            &|_| Some(IMAGE.to_owned()),
-            &ResolutionContext::default()
-        ),
-        Err(PreviewRejection::InvalidPath)
-    );
+        ("outside path", yaml("../outside"), PreviewRejection::InvalidPath),
+    ] {
+        assert_eq!(
+            parse_preview_yaml(&text, &|_| Some(IMAGE.to_owned()), &ResolutionContext::default()),
+            Err(expected),
+            "{name}"
+        );
+    }
 }

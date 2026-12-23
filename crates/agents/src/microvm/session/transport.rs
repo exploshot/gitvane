@@ -397,6 +397,8 @@ impl GuestTransport for NativeGuestTransport {
         let mut reader =
             stream.try_clone_stream().map_err(|_| failed(MicroVmStage::Egress, session))?;
         *self.egress.lock().map_err(|_| failed(MicroVmStage::Egress, session))? = Some(stream);
+        *self.peer.lock().map_err(|_| failed(MicroVmStage::Egress, session))? =
+            Some((session.clone(), nonce));
         let sender = self.output_tx.clone();
         std::thread::Builder::new()
             .name(EGRESS_READER_NAME.to_owned())

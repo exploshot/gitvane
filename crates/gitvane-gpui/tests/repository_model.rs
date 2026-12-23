@@ -1,8 +1,9 @@
 use gitvane_gpui::copy;
+use std::path::Path;
 
-use gitvane_gpui::messages::MessageSeverity;
+use git_engine::OpenSequence;
 use gitvane_gpui::model::{
-    Listing, LoadEffect, LoadGate, Notice, OperationKind, RefRowKind, RefSectionKind,
+    Listing, LoadEffect, LoadGate, OperationAction, OperationKind, RefRowKind, RefSectionKind,
     RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,
     unavailable_reason, watch_start_effect,
 };
@@ -110,6 +111,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     }
 }
 
@@ -152,6 +154,15 @@ fn operation_prefers_rebase_then_cherry_pick_then_merge() {
     assert_eq!(state.operation(), Some(OperationKind::Merge));
     state.cherry_picking = true;
     assert_eq!(state.operation(), Some(OperationKind::CherryPick));
+    let offered = |state: &RepositoryData| {
+        [OperationAction::Forget, OperationAction::Skip, OperationAction::Abort]
+            .map(|action| state.offers(action))
+    };
+    assert_eq!(offered(&state), [false, true, true]);
+    state.open_sequence = Some(OpenSequence::HeadMoved);
+    assert_eq!(offered(&state), [true, false, true]);
+    state.open_sequence = Some(OpenSequence::StartMissing);
+    assert_eq!(offered(&state), [true, false, false]);
     state.rebasing = true;
     assert_eq!(state.operation(), Some(OperationKind::Rebase));
     assert_eq!(OperationKind::Rebase.job_label(), copy::OPERATION_REBASE);
@@ -336,23 +347,15 @@ fn ready_report(
 }
 
 #[test]
-fn coupling_notices_name_each_missing_companion_and_unobserved_files() {
+fn coupling_notices_name_each_missing_companion_but_no_new_file() {
     let paths = vec!["a.rs".to_owned(), "b.rs".to_owned()];
     let missing = vec![relation("a.rs", "c.rs"), relation("a.rs", "d.rs")];
-    let expected = missing.len() + 1;
+    let expected = missing.len();
     let notices = coupling_notices(&paths, &ready_report(&["a.rs"], &["b.rs"], missing));
     assert_eq!(notices.len(), expected);
     assert_eq!(
         notices[0].summary,
         "a.rs usually changes with c.rs, which is not staged for this commit."
-    );
-    assert_eq!(
-        notices[2],
-        Notice {
-            severity: MessageSeverity::Warning,
-            summary: "Coupling unavailable for 1 file".to_owned(),
-            detail: vec!["b.rs".to_owned()],
-        }
     );
 }
 
@@ -375,4 +378,105 @@ fn a_superseded_current_load_can_retry_but_never_settles_a_newer_load() {
     assert!(matches!(gate.resolve(retry, Ok(data())), LoadEffect::Ready(_)));
     assert!(!gate.in_flight());
     assert!(matches!(gate.resolve(first, Err(cancelled())), LoadEffect::Stale));
+}
+
+fn reconnect_catalog(session: &str) -> shared_types::remote_connect::RemoteConnectionCatalog {
+    use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+    use shared_types::remote_protocol::{
+        HandshakeNonce, JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
+        RemoteIncarnationId, RemoteSessionId, ServerWelcome,
+    };
+    let version = ProtocolText::try_from("0.1.0".to_owned()).unwrap();
+    let welcome = ServerWelcome {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from("fixture-nonce-0001".to_owned()).unwrap(),
+        session_id: RemoteSessionId::try_from(session.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("fixture-incarnation-0001".to_owned()).unwrap(),
+        daemon_version: version.clone(),
+        request_bytes: 4096,
+        response_bytes: 4096,
+    };
+    let grants = RepositoryGrants {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: CatalogMethod::RepositoryGrants,
+        session_id: welcome.session_id.clone(),
+        incarnation: welcome.incarnation.clone(),
+        host_grant_id: RemoteGrantId::try_from("fixture-host-grant-0001".to_owned()).unwrap(),
+        repositories: vec![GrantedRepository {
+            grant_id: RemoteGrantId::try_from("fixture-grant-0001".to_owned()).unwrap(),
+            label: ProtocolText::try_from("repo".to_owned()).unwrap(),
+            repository_path: "/srv/repo".to_owned(),
+        }],
+    };
+    let mut catalog = shared_types::remote_connect::RemoteConnectionCatalog::from_authenticated(
+        &welcome, &grants, &version,
+    )
+    .unwrap();
+    catalog
+        .add_repository(
+            RemoteGrantId::try_from("fixture-grant-0002".to_owned()).unwrap(),
+            ProtocolText::try_from("worktree".to_owned()).unwrap(),
+            "/srv/worktree".to_owned(),
+        )
+        .unwrap();
+    catalog
+}
+
+#[test]
+fn reconnect_remaps_every_repository_of_the_old_host_by_its_catalog_label() {
+    use gitvane_gpui::model::{RemoteHealthBoard, reconnected_repository};
+    use shared_types::remote_connect::RemoteDisconnectReason;
+    let old = reconnect_catalog("fixture-session-0001");
+    let new = reconnect_catalog("fixture-session-0002");
+    let other = reconnect_catalog("fixture-session-0003");
+    assert_eq!(old.repositories().len(), 2);
+    assert_eq!(new.repositories().len(), old.repositories().len());
+    let event = old
+        .disconnected(RemoteDisconnectReason::Requested, None)
+        .remove(0)
+        .reconnected(new.clone());
+    let mut board = RemoteHealthBoard::default();
+    board.apply(&event.clone().reconnecting());
+    assert_eq!(
+        board.health(Path::new(event.endpoint())),
+        Some(gitvane_gpui::model::RemoteHealth::Reconnecting)
+    );
+    for event in new.disconnected(RemoteDisconnectReason::Requested, None) {
+        board.apply(&event);
+    }
+    board.apply(&event);
+    assert_eq!(board.health(Path::new(event.endpoint())), None);
+    for (before, after) in old.repositories().iter().zip(new.repositories()) {
+        let path = Path::new(before.endpoint());
+        assert_eq!(
+            reconnected_repository(path, before.label().as_str(), &event).unwrap(),
+            Some(Path::new(after.endpoint()).to_path_buf())
+        );
+        assert_eq!(board.health(Path::new(after.endpoint())), None);
+        let absent = reconnected_repository(path, "absent", &event);
+        if before.endpoint() == event.endpoint() {
+            assert!(matches!(
+                absent,
+                Err(Error::RemoteCall { code: "remote_connect_invalid_catalog", .. })
+            ));
+        } else {
+            assert_eq!(absent.unwrap(), None);
+        }
+    }
+    let unrelated = &other.repositories()[0];
+    assert_eq!(
+        reconnected_repository(Path::new(unrelated.endpoint()), "repo", &event).unwrap(),
+        None
+    );
+    assert_eq!(reconnected_repository(Path::new("/local/repo"), "repo", &event).unwrap(), None);
+    assert_eq!(
+        reconnected_repository(
+            Path::new(old.repositories()[0].endpoint()),
+            "repo",
+            &event.reconnecting()
+        )
+        .unwrap(),
+        None
+    );
 }

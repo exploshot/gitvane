@@ -215,8 +215,13 @@ impl GitConfigCredentialSource {
 pub struct GitConfigCredentials;
 
 impl RepositoryCredentials for GitConfigCredentials {
-    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource> {
-        Arc::new(GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false))
+    fn for_repository(
+        &self,
+        repository: &Path,
+        cancelled: Arc<AtomicBool>,
+    ) -> Arc<dyn CredentialSource> {
+        let source = GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false);
+        Arc::new(GitConfigCredentialSource { cancelled, ..source })
     }
 }
 
@@ -432,9 +437,10 @@ fn run_helper(
                 ChildCaptureError::Cancelled => {
                     Error::Validation { reason: HELPER_CANCELLED.to_owned() }
                 }
-                ChildCaptureError::TimedOut => {
-                    Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() }
-                }
+                ChildCaptureError::TimedOut => Error::Git {
+                    operation: CREDENTIAL_COMMAND,
+                    detail: HELPER_TIMEOUT_REASON.to_owned(),
+                },
                 ChildCaptureError::OutputLimit => {
                     Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() }
                 }

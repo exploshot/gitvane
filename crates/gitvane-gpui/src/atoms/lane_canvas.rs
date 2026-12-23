@@ -66,11 +66,11 @@ pub(crate) fn arrowhead(
     Some(path)
 }
 
-fn diamond(center: Vertex, radius: f32) -> Path<Pixels> {
-    let top = pixel_point((center.0, center.1 - radius));
-    let right = pixel_point((center.0 + radius, center.1));
-    let bottom = pixel_point((center.0, center.1 + radius));
-    let left = pixel_point((center.0 - radius, center.1));
+fn diamond(center: Vertex, (across, down): Vertex) -> Path<Pixels> {
+    let top = pixel_point((center.0, center.1 - down));
+    let right = pixel_point((center.0 + across, center.1));
+    let bottom = pixel_point((center.0, center.1 + down));
+    let left = pixel_point((center.0 - across, center.1));
     let mut path = Path::new(top);
     path.push_triangle((top, right, bottom), solid());
     path.push_triangle((top, bottom, left), solid());
@@ -113,7 +113,7 @@ fn paint_node(
     let center = translated(area, (lane_x(lane), height * HALF));
     let color = tinted(lane, opacity);
     match node_shape(lane) {
-        NodeShape::Diamond => window.paint_path(diamond(center, radius), color),
+        NodeShape::Diamond => window.paint_path(diamond(center, (radius, radius)), color),
         NodeShape::Circle => {
             let bounds = Bounds::new(
                 point(px(center.0 - radius), px(center.1 - radius)),
@@ -156,6 +156,22 @@ pub fn lane_canvas(
     .h(px(theme::COMMIT_ROW_HEIGHT_PX))
 }
 
+pub fn diamond_layer(surface: Hsla, border: Hsla) -> impl IntoElement + use<> {
+    canvas(
+        |_, _, _| (),
+        move |area, (), window, _| {
+            let half = (f32::from(area.size.width) * HALF, f32::from(area.size.height) * HALF);
+            let center = translated(area, half);
+            let shrink =
+                1.0 - theme::CANVAS_EDGE_WIDTH_PX / half.1.max(theme::CANVAS_EDGE_WIDTH_PX);
+            window.paint_path(diamond(center, half), border);
+            window.paint_path(diamond(center, (half.0 * shrink, half.1 * shrink)), surface);
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum EdgeTone {
     Dimmed,
@@ -168,7 +184,7 @@ pub type Stroke = (Vertex, Vertex, EdgeTone);
 pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
-    let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_OPACITY);
+    let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_EDGE_OPACITY);
     let accent = Hsla::from(rgb(palette.accent));
     canvas(
         |area, _, _| area,

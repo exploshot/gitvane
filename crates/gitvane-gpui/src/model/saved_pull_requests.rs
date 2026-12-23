@@ -18,9 +18,10 @@ use super::pr_qualifiers::{
     KEY_REPO_ID, KEY_REVIEW, KEY_REVIEW_REQUESTED, KEY_REVIEWED_BY, KEY_STACKED_ON, KEY_TEXT,
     KEY_UPDATED, STATE_VALUES, decompose as atom_of, qualifier,
 };
-use super::{PrFacet, PrListSort, PullRequestStateFilter};
+use super::{PrFacet, PrListSort, PullRequestStateFilter, StackKey};
 use super::{form_focus::FieldFocus, invalid};
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 
 pub const SAVED_NAME_MAX_CHARS: usize = 120;
 const OR_KEY: &str = "or";
@@ -45,6 +46,7 @@ pub struct SavedSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedAction {
+    ToggleStack(StackKey),
     ToggleDrafts,
     ClearFilter,
     BeginNaming,
@@ -103,10 +105,13 @@ pub struct FilterChip {
     pub label: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SavedKind {
-    Filter,
-    View,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SavedKind {
+        Filter => (copy::SAVED_FILTER_SLUG,),
+        View => (copy::SAVED_VIEW_SLUG,),
+    }
+    slug: &'static str = 0;
 }
 
 impl SavedKind {
@@ -114,13 +119,6 @@ impl SavedKind {
         match self {
             Self::Filter => copy::saved_filter_rejected(name),
             Self::View => copy::saved_view_rejected(name),
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Filter => copy::SAVED_FILTER_SLUG,
-            Self::View => copy::SAVED_VIEW_SLUG,
         }
     }
 }
@@ -168,35 +166,38 @@ pub enum SavedField {
     InvalidClause(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClauseField {
-    State,
-    Author,
-    Label,
-    TitleContains,
-    RepoPattern,
-    RepoId,
-    HeadOid,
-    Assignee,
-    ReviewRequested,
-    CiStatus,
-    HasConflict,
-    IsStacked,
-    IsDraft,
-    StackedOnMyBranches,
-    ReviewedBy,
-    ApprovedBy,
-    Involves,
-    Base,
-    Head,
-    Review,
-    HasAssignee,
-    HasLabel,
-    Created,
-    Updated,
-    Merged,
-    Closed,
-    Comments,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ClauseField {
+        State => (copy::SAVED_FIELD_STATE,),
+        Author => (copy::PR_FACET_AUTHOR,),
+        Label => (copy::PR_FACET_LABEL,),
+        TitleContains => (copy::SAVED_FIELD_TITLE,),
+        RepoPattern => (copy::SAVED_FIELD_REPO_PATTERN,),
+        RepoId => (copy::SAVED_FIELD_REPO_ID,),
+        HeadOid => (copy::SAVED_FIELD_HEAD,),
+        Assignee => (copy::PR_FACET_ASSIGNEE,),
+        ReviewRequested => (copy::PR_GROUP_REVIEW,),
+        CiStatus => (copy::SAVED_FIELD_CI,),
+        HasConflict => (copy::SAVED_FIELD_CONFLICT,),
+        IsStacked => (copy::SAVED_FIELD_STACKED,),
+        IsDraft => (copy::SAVED_FIELD_DRAFT,),
+        StackedOnMyBranches => (copy::SAVED_FIELD_STACKED_ON_MINE,),
+        ReviewedBy => (copy::SAVED_FIELD_REVIEWED_BY,),
+        ApprovedBy => (copy::SAVED_FIELD_APPROVED_BY,),
+        Involves => (copy::SAVED_FIELD_INVOLVES,),
+        Base => (copy::SAVED_FIELD_BASE,),
+        Head => (copy::SAVED_FIELD_HEAD_BRANCH,),
+        Review => (copy::SAVED_FIELD_REVIEW,),
+        HasAssignee => (copy::SAVED_FIELD_HAS_ASSIGNEE,),
+        HasLabel => (copy::SAVED_FIELD_HAS_LABEL,),
+        Created => (copy::SAVED_FIELD_CREATED,),
+        Updated => (copy::SAVED_FIELD_UPDATED,),
+        Merged => (copy::SAVED_FIELD_MERGED,),
+        Closed => (copy::SAVED_FIELD_CLOSED,),
+        Comments => (copy::SAVED_FIELD_COMMENTS,),
+    }
+    label: &'static str = 0;
 }
 
 enum Shape {
@@ -264,38 +265,6 @@ impl ClauseField {
             Self::Merged => Shape::Named(KEY_MERGED),
             Self::Closed => Shape::Named(KEY_CLOSED),
             Self::Comments => Shape::Named(KEY_COMMENTS),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::State => copy::SAVED_FIELD_STATE,
-            Self::Author => copy::PR_FACET_AUTHOR,
-            Self::Label => copy::PR_FACET_LABEL,
-            Self::TitleContains => copy::SAVED_FIELD_TITLE,
-            Self::RepoPattern => copy::SAVED_FIELD_REPO_PATTERN,
-            Self::RepoId => copy::SAVED_FIELD_REPO_ID,
-            Self::HeadOid => copy::SAVED_FIELD_HEAD,
-            Self::Assignee => copy::PR_FACET_ASSIGNEE,
-            Self::ReviewRequested => copy::PR_GROUP_REVIEW,
-            Self::CiStatus => copy::SAVED_FIELD_CI,
-            Self::HasConflict => copy::SAVED_FIELD_CONFLICT,
-            Self::IsStacked => copy::SAVED_FIELD_STACKED,
-            Self::IsDraft => copy::SAVED_FIELD_DRAFT,
-            Self::StackedOnMyBranches => copy::SAVED_FIELD_STACKED_ON_MINE,
-            Self::ReviewedBy => copy::SAVED_FIELD_REVIEWED_BY,
-            Self::ApprovedBy => copy::SAVED_FIELD_APPROVED_BY,
-            Self::Involves => copy::SAVED_FIELD_INVOLVES,
-            Self::Base => copy::SAVED_FIELD_BASE,
-            Self::Head => copy::SAVED_FIELD_HEAD_BRANCH,
-            Self::Review => copy::SAVED_FIELD_REVIEW,
-            Self::HasAssignee => copy::SAVED_FIELD_HAS_ASSIGNEE,
-            Self::HasLabel => copy::SAVED_FIELD_HAS_LABEL,
-            Self::Created => copy::SAVED_FIELD_CREATED,
-            Self::Updated => copy::SAVED_FIELD_UPDATED,
-            Self::Merged => copy::SAVED_FIELD_MERGED,
-            Self::Closed => copy::SAVED_FIELD_CLOSED,
-            Self::Comments => copy::SAVED_FIELD_COMMENTS,
         }
     }
 
@@ -772,6 +741,25 @@ impl SavedPullRequests {
 
     pub fn focus(&mut self, field: Option<SavedField>) {
         self.focus.set(field);
+    }
+
+    pub fn claims_key(&self, key: &str) -> bool {
+        match self.focused() {
+            Some(SavedField::List) => [KEY_DOWN, KEY_UP, KEY_ENTER, KEY_ESCAPE].contains(&key),
+            field => field.is_some(),
+        }
+    }
+
+    pub fn release_list(&mut self) {
+        if self.focused() == Some(SavedField::List) {
+            self.focus(None);
+        }
+    }
+
+    pub fn reclaim_list(&mut self) {
+        if self.focused().is_none() && !self.rows(SavedKind::View).is_empty() {
+            self.focus(Some(SavedField::List));
+        }
     }
 
     pub fn text(&self, field: SavedField) -> Option<&str> {

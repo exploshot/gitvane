@@ -1,21 +1,27 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::gitvane_account::account_service;
+use gitvane_core::antigravity;
+use gitvane_core::companion::{PairingStage, allow_companion};
+use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
     disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
     put_binding_impl, remove_binding_admitted, remove_binding_impl,
     remove_leftover_credentials_impl, update_connection_impl,
 };
-use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gitvane_core::model_providers::{
+    self, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
+};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::snapshot_quota;
+use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::companion::CompanionActionRecord;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
@@ -28,7 +34,8 @@ use shared_types::{
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
-use workspace_runtime::gitvane_account::GitVaneAccountService;
+use tokio::sync::broadcast;
+use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHints};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
@@ -41,20 +48,17 @@ use crate::instrumentation::StartupClock;
 use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
-    consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows,
-    model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
+    companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
+    layer_rows, model_provider_rows, push_outcome_rows, repository_engine_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
+use crate::runtime::companion::CompanionRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
+use crate::space_backend::SpaceBackend;
 
-const BUILD_ACCOUNT_RELAY_URL: Option<&str> = option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
+pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
+    option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
-
-pub type AgentStatusLoader =
-    Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
-
-pub type SnapshotUsageLoader =
-    Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<PullRequestSnapshotUsage> + Send + Sync>;
 
 fn core_agent_status(
     store: Arc<SqlStore>,
@@ -92,8 +96,21 @@ fn account(id: String) -> Result<AccountId> {
     AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
 }
 
+async fn change_model_accounts(
+    store: Arc<SqlStore>,
+    root: &Path,
+    revision: String,
+    mutation: AccountRegistryMutation,
+) -> Result<Option<EngineOutcome>> {
+    model_providers::mutate_with_probe(store, root, revision, mutation).await.map(|_| None)
+}
+
 fn engine_runtime(engine: Option<RepositoryRuntime>) -> Result<RepositoryRuntime> {
     engine.ok_or(Error::RepositoryNotInSession { path: None })
+}
+
+fn companion_runtime(companion: Option<CompanionRuntime>) -> Result<CompanionRuntime> {
+    companion.ok_or_else(|| Error::Validation { reason: copy::COMPANION_UNAVAILABLE.to_owned() })
 }
 
 fn engine_remote(runtime: &RepositoryRuntime) -> Result<Arc<RemoteRuntime>> {
@@ -171,11 +188,10 @@ pub struct ManagedBackend {
     trackers: Arc<TrackerService>,
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
+    companion: Option<CompanionRuntime>,
     cache: Option<Arc<StoreHandle>>,
-    agent_status_loader: AgentStatusLoader,
-    snapshot_usage_loader: SnapshotUsageLoader,
     sign_in: Option<Arc<SignInRegistry>>,
-    gitvane_account: std::result::Result<Arc<GitVaneAccountService>, String>,
+    gitvane_account: std::result::Result<SpaceBackend, String>,
     logins: Arc<LoginBook>,
 }
 
@@ -209,12 +225,14 @@ impl LoginBook {
         match (position, tool, status.phase) {
             (Some(position), _, ModelProviderLoginPhase::Running) => {
                 logins[position].terminal_fallback = status.terminal_fallback;
+                logins[position].sign_in_url.clone_from(&status.sign_in_url);
             }
             (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
                 account_id: id.clone(),
                 tool,
                 connecting: true,
                 terminal_fallback: status.terminal_fallback,
+                sign_in_url: status.sign_in_url.clone(),
             }),
             (Some(position), _, _) => {
                 logins.remove(position);
@@ -239,12 +257,11 @@ impl ManagedBackend {
             provider,
             data_dir,
             engine: None,
+            companion: None,
             cache: None,
             sign_in: None,
             gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
             logins: Arc::default(),
-            agent_status_loader: Arc::new(core_agent_status),
-            snapshot_usage_loader: Arc::new(core_snapshot_usage),
         }
     }
 
@@ -261,33 +278,47 @@ impl ManagedBackend {
         self
     }
 
+    pub fn with_companion(mut self, companion: CompanionRuntime) -> Self {
+        self.companion = Some(companion);
+        self
+    }
+
+    pub fn companion_actions(&self) -> Option<broadcast::Receiver<CompanionActionRecord>> {
+        self.companion.as_ref().map(CompanionRuntime::acted)
+    }
+
+    pub fn resume_companion(&self) -> RuntimeFuture<()> {
+        let companion = companion_runtime(self.companion.clone());
+        let account = self.space_backend().map(|spaces| spaces.relay);
+        run_on(&self.handle, async move {
+            let companion = companion?;
+            match account {
+                Ok(account) => companion.keep_phones_registered(account),
+                Err(error) => tracing::warn!(%error, "phones reach this computer without a relay"),
+            }
+            companion.resume().await
+        })
+    }
+
+    pub fn next_companion_pairing(
+        &self,
+        seen: Option<PairingStage>,
+    ) -> RuntimeFuture<Option<PairingStage>> {
+        let companion = companion_runtime(self.companion.clone());
+        run_on(&self.handle, async move { Ok(companion?.next_pairing(seen).await) })
+    }
+
     pub fn with_cache(mut self, cache: Arc<StoreHandle>) -> Self {
         self.cache = Some(cache);
         self
     }
 
-    pub fn with_agent_status_loader(mut self, loader: AgentStatusLoader) -> Self {
-        self.agent_status_loader = loader;
-        self
-    }
-
-    pub fn with_snapshot_usage_loader(mut self, loader: SnapshotUsageLoader) -> Self {
-        self.snapshot_usage_loader = loader;
-        self
-    }
-
     pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
-        run_on(
-            &self.handle,
-            (self.agent_status_loader)(Arc::clone(&self.store), self.data_dir.clone()),
-        )
+        run_on(&self.handle, core_agent_status(Arc::clone(&self.store), self.data_dir.clone()))
     }
 
     pub fn snapshot_usage(&self) -> RuntimeFuture<PullRequestSnapshotUsage> {
-        run_on(
-            &self.handle,
-            (self.snapshot_usage_loader)(Arc::clone(&self.store), self.data_dir.clone()),
-        )
+        run_on(&self.handle, core_snapshot_usage(Arc::clone(&self.store), self.data_dir.clone()))
     }
 
     pub fn with_sign_in(mut self) -> Result<Self> {
@@ -297,24 +328,34 @@ impl ManagedBackend {
     }
 
     pub fn with_gitvane_account(mut self) -> Self {
-        self.gitvane_account = account_service(BUILD_ACCOUNT_RELAY_URL)
-            .map(Arc::new)
+        self.gitvane_account = GitVaneAccountRelay::from_environment(BUILD_ACCOUNT_RELAY_URL)
+            .map(|relay| {
+                SpaceBackend::new(
+                    self.handle.clone(),
+                    Arc::new(relay),
+                    Arc::clone(&self.store),
+                    Arc::new(local_key_vault()),
+                )
+            })
             .map_err(|error| error.to_string());
         self
     }
 
     fn gitvane_service(&self) -> Result<Arc<GitVaneAccountService>> {
+        self.space_backend().map(|spaces| spaces.account)
+    }
+
+    pub fn space_backend(&self) -> Result<SpaceBackend> {
         self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
     }
 
-    pub fn gitvane_watch(
-        &self,
-    ) -> RuntimeFuture<(RepositoryRuntime, workspace_runtime::gitvane_account::WatchHints)> {
-        let service = self.gitvane_service();
+    pub fn gitvane_watch(&self) -> RuntimeFuture<(RepositoryRuntime, WatchHints)> {
+        let spaces = self.space_backend();
         let engine = self.engine.clone();
         run_on(&self.handle, async move {
             let runtime = engine_runtime(engine)?;
-            let hints = runtime.start_watch(service?).await?;
+            let spaces = spaces?;
+            let hints = runtime.start_watch(spaces.account, spaces.live).await?;
             Ok((runtime, hints))
         })
     }
@@ -345,7 +386,16 @@ impl ManagedBackend {
 
     pub fn gitvane_disconnect(&self) -> RuntimeFuture<()> {
         let service = self.gitvane_service();
-        run_on(&self.handle, async move { service?.disconnect().await })
+        let companion = self.companion.clone();
+        run_on(&self.handle, async move {
+            service?.disconnect().await?;
+            if let Some(companion) = companion
+                && let Err(error) = companion.reconnect().await
+            {
+                tracing::warn!(code = error.code(), "companion listener failed");
+            }
+            Ok(())
+        })
     }
 
     fn registry(&self) -> Result<Arc<SignInRegistry>> {
@@ -624,6 +674,7 @@ impl ManagedBackend {
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
+        let companion = self.companion.clone();
         let cache = self.cache.clone();
         let logins = Arc::clone(&self.logins);
         let repository = repository.map(Path::to_path_buf);
@@ -635,6 +686,7 @@ impl ManagedBackend {
                     })
                     .await
                 }
+                ManagedPage::TeamSpace => Ok(Vec::new()),
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;
@@ -645,6 +697,9 @@ impl ManagedBackend {
                     .and_then(|layers| guest_layer_rows(&layers)),
                 ManagedPage::UserLayers => {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
+                }
+                ManagedPage::Companion => {
+                    companion_rows(&companion_runtime(companion)?.readout().await?)
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;
@@ -698,6 +753,7 @@ impl ManagedBackend {
         let trackers = Arc::clone(&self.trackers);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
+        let companion = self.companion.clone();
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             let root = model_providers::model_provider_profile_root(&data_dir);
@@ -712,56 +768,90 @@ impl ManagedBackend {
                 ManagedCommand::SetModelEnabled { account: id, enabled, revision } => {
                     let mutation =
                         AccountRegistryMutation::SetEnabled { account: account(id)?, enabled };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::RenameModel { account: id, label, revision } => {
                     let mutation = AccountRegistryMutation::Rename { account: account(id)?, label };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::SetModelConcurrency { account: id, cap, revision } => {
                     let mutation = AccountRegistryMutation::SetConcurrency {
                         account: account(id)?,
                         concurrency_cap: cap,
                     };
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::ReorderModels { order, revision } => {
                     let order = order.into_iter().map(account).collect::<Result<Vec<_>>>()?;
                     let mutation = AccountRegistryMutation::Reorder(order);
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
-                ManagedCommand::AddModel { tool, label, credential, cap } => {
-                    model_providers::add_other_connection(
-                        store, &root, tool, label, credential, cap,
+                ManagedCommand::AddModel { service, label, key, cap } => {
+                    let account = NewKeyAccount {
+                        service,
+                        label,
+                        secret: key.secret()?,
+                        concurrency_cap: cap,
+                    };
+                    let id = model_providers::add_key_account(Arc::clone(&store), &root, account)
+                        .await?;
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::ReplaceModelKey { account: id, key } => {
+                    model_providers::replace_account_key(
+                        Arc::clone(&store),
+                        id.clone(),
+                        key.secret()?,
                     )
-                    .await
-                    .map(|_| None)
+                    .await?;
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::TestModelKey(id) => {
+                    model_providers::check_account_key(store, id).await.map(|_| None)
+                }
+                ManagedCommand::SetModelAutomatic { account: id, automatic_use, revision } => {
+                    let mutation = AccountRegistryMutation::SetAutomaticUse {
+                        account: account(id)?,
+                        automatic_use,
+                    };
+                    change_model_accounts(store, &root, revision, mutation).await
+                }
+                ManagedCommand::SetModelLimit { account: id, limit, revision } => {
+                    let mutation = AccountRegistryMutation::SetRunLimit {
+                        account: account(id)?,
+                        limit: limit.amount(),
+                    };
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
+                | ManagedCommand::BeginReplaceModelKey(_)
+                | ManagedCommand::BeginModelLimit { .. }
                 | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
+                | ManagedCommand::BeginRevokeCompanion { .. }
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
+                | ManagedCommand::OpenLink(_)
+                | ManagedCommand::BeginModelCode(_)
                 | ManagedCommand::SetModelMenu(_)
                 | ManagedCommand::CopyText(_) => {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
                 }
+                ManagedCommand::SubmitModelCode { account, code } => {
+                    model_providers::submit_login_code(&account, &code).map(|()| None)
+                }
+                ManagedCommand::SignOutModel(id) => {
+                    antigravity::sign_out(store, &root, &account(id)?).await.map(|()| None)
+                }
+                ManagedCommand::DownloadAntigravity => {
+                    antigravity::download(store, &data_dir).await.map(|()| None)
+                }
                 ManagedCommand::RemoveModel { account: id, revision } => {
                     let mutation = AccountRegistryMutation::Remove(account(id)?);
-                    model_providers::mutate_with_probe(store, &root, revision, mutation)
-                        .await
-                        .map(|_| None)
+                    change_model_accounts(store, &root, revision, mutation).await
                 }
                 ManagedCommand::ActivateLayer(name) => {
                     user_layers::activate(&data_dir, &name).await.map(|_| None)
@@ -784,6 +874,20 @@ impl ManagedBackend {
                 ManagedCommand::RevokeConsent(key) => {
                     let remote = engine_remote(&engine_runtime(engine)?)?;
                     remote.revoke_consent(key).await.map(|()| None)
+                }
+                ManagedCommand::PairCompanion => {
+                    companion_runtime(companion)?.pair().await.map(|()| None)
+                }
+                ManagedCommand::AllowCompanion { device, capability, allowed } => {
+                    blocking(move || allow_companion(&store, &device, capability, allowed))
+                        .await
+                        .map(|_| None)
+                }
+                ManagedCommand::SettleCompanion { device, confirmed } => {
+                    companion_runtime(companion)?.settle(&device, confirmed).await.map(|()| None)
+                }
+                ManagedCommand::RevokeCompanion(device) => {
+                    companion_runtime(companion)?.revoke(device).await.map(|()| None)
                 }
                 ManagedCommand::Fetch(remote) => {
                     transport(engine, repository, CommandKind::Fetch, move |options| {

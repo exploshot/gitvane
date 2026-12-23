@@ -34,8 +34,7 @@ impl RunServices {
             None => transition_record_async(self.store.as_ref(), current, transition).await?,
         };
         self.settlement_notify.notify_waiters();
-        #[cfg(feature = "test-support")]
-        self.state_notify.notify_waiters();
+
         Ok(run)
     }
 
@@ -129,10 +128,7 @@ impl RunServices {
         &self,
         current: &AgentRunRecord,
         entry: &LiveRun,
-    ) -> Result<Option<RunnerStopReport>> {
-        if entry.handle.isolation() != IsolationClass::MicroVm {
-            return Ok(None);
-        }
+    ) -> Result<RunnerStopReport> {
         let stop = entry
             .lifecycle
             .stop(
@@ -147,7 +143,7 @@ impl RunServices {
                 run_id: current.run.run_id.to_hex(),
             }));
         }
-        Ok(Some(stop))
+        Ok(stop)
     }
 
     pub(super) async fn settle_terminal(
@@ -157,6 +153,13 @@ impl RunServices {
         now: i64,
     ) -> Result<AgentRunRecord> {
         let stop = self.stop_terminal_guest(current, entry).await?;
+        if let RunnerStopVerdict::Exited(
+            evidence @ RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused { .. }),
+        ) = stop.verdict()
+        {
+            self.terminal_failure_transition(current, entry, evidence.run_failure()).await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let invalid_cause = {
             let output = entry.output_slot.value.lock().await;
             match output.as_ref() {
@@ -166,12 +169,29 @@ impl RunServices {
                 _ => None,
             }
         };
+        if invalid_cause.is_none()
+            && matches!(
+                stop.verdict(),
+                RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code
+                })) if code != SUCCESS_GUEST_EXIT_CODE
+            )
+            && let Some(refusal) = *entry.output_slot.account_refusal.lock().await
+        {
+            self.terminal_failure_transition(
+                current,
+                entry,
+                RunFailure::ModelAccountRefused { refusal },
+            )
+            .await?;
+            return self.store.get_agent_run(current.run.run_id).await;
+        }
         let artifacts = if invalid_cause.is_none()
             && matches!(
-                stop.as_ref().map(RunnerStopReport::verdict),
-                Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                stop.verdict(),
+                RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                     code: SUCCESS_GUEST_EXIT_CODE
-                })))
+                }))
             ) {
             None
         } else {
@@ -277,13 +297,7 @@ impl RunServices {
             }
             self.store.get_agent_run(current.run.run_id).await?
         };
-        #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.before_inbox_stop
-            && let Some(gate) = gate.lock().await.take()
-        {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
+
         entry.output_slot.pending_inbox_failure_stop.store(true, Ordering::Release);
         let stop = entry
             .lifecycle
@@ -330,10 +344,26 @@ impl RunServices {
                 RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::HostRejected {
                     cause,
                 })) => RunFailure::RunnerHostRejected { cause },
+                RunnerLiveness::Exited(
+                    evidence @ RunnerExitEvidence::MicroVm(GuestExit::ModelKeyRefused { .. }),
+                ) => evidence.run_failure(),
                 _ => failure,
             }
         } else {
             failure
+        };
+        let failure = match *entry.output_slot.account_refusal.lock().await {
+            Some(refusal)
+                if matches!(
+                    failure,
+                    RunFailure::AgentCliExited { .. }
+                        | RunFailure::InboxRelayExited { .. }
+                        | RunFailure::InboxRelayUnavailable
+                ) =>
+            {
+                RunFailure::ModelAccountRefused { refusal }
+            }
+            _ => failure,
         };
         self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await
@@ -451,8 +481,7 @@ impl RunServices {
                 self.terminal_recovery.lock().await.remove(&run_id);
                 self.terminal_recovery_errors.lock().await.remove(&run_id);
                 self.settlement_notify.notify_waiters();
-                #[cfg(feature = "test-support")]
-                self.state_notify.notify_waiters();
+
                 self.queue_notify.notify_one();
                 continue;
             }
@@ -530,68 +559,6 @@ impl RunServices {
         }
     }
 
-    pub(super) async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
-        let direct: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::new(
-            Arc::clone(&self.leases),
-            Arc::clone(&self.store),
-        ));
-        let mut cursor = None;
-        let mut pending = false;
-        loop {
-            let rows = self
-                .store
-                .list_terminal_direct_process_identities(cursor, AGENT_RUN_PAGE_LIMIT)
-                .await?;
-            let has_more = rows.len() == AGENT_RUN_PAGE_LIMIT as usize;
-            for (run_id, attempt, value) in rows {
-                cursor = Some(run_id);
-                let record = self.store.get_agent_run(run_id).await?;
-                let runner = match record.run.required_isolation {
-                    IsolationClass::OsSandbox => {
-                        self.backend.borrow().runner_for(IsolationClass::OsSandbox)
-                    }
-                    IsolationClass::DirectProcess => {
-                        match self.backend.borrow().runner_for(IsolationClass::DirectProcess) {
-                            Some(runner) => Some(runner),
-                            None => Some(Arc::clone(&direct)),
-                        }
-                    }
-                    IsolationClass::MicroVm => return Err(persistence()),
-                };
-                let Some(runner) = runner else {
-                    pending = true;
-                    continue;
-                };
-                let fence = match RepositoryLeaseFence::new(value) {
-                    Ok(fence) => fence,
-                    Err(error) => {
-                        eprintln!("agent run direct recovery fence invalid: {error}");
-                        pending = true;
-                        continue;
-                    }
-                };
-                match runner.recover_lost(run_id, attempt, fence).await {
-                    Ok(Some(proof)) if proof.matches_attempt(run_id, attempt, fence) => {
-                        if let Err(error) = runner.complete_recovery(proof).await {
-                            self.log_recovery_completion_error_once(run_id, &error).await;
-                            pending = true;
-                        } else {
-                            self.recovery_completion_errors.lock().await.remove(&run_id);
-                        }
-                    }
-                    Ok(_) => pending = true,
-                    Err(error) => {
-                        eprintln!("agent run direct recovery proof unavailable: {error}");
-                        pending = true;
-                    }
-                }
-            }
-            if !has_more {
-                return Ok(pending);
-            }
-        }
-    }
-
     pub(super) async fn retry_unsettled_microvm_recoveries(&self) -> Result<bool> {
         let Some(runner) = self.backend.borrow().runner_for(IsolationClass::MicroVm) else {
             return Ok(false);
@@ -611,8 +578,7 @@ impl RunServices {
             if !matches!(
                 run.run.state,
                 RunState::Completed | RunState::Failed | RunState::Cancelled
-            ) || run.run.required_isolation != IsolationClass::MicroVm
-                || !attempted.insert(record.session.run_id)
+            ) || !attempted.insert(record.session.run_id)
             {
                 continue;
             }
@@ -697,6 +663,9 @@ impl RunServices {
                     None
                 };
                 if let Some(delivery_id) = pending_delivery {
+                    if run_paid_by_key(&self.store, &record).await? {
+                        return Ok(());
+                    }
                     if self.worktree_changed(&record) || self.admit_record(&record).is_err() {
                         match self
                             .terminal_transition(

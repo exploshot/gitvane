@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -12,18 +12,20 @@ use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::MicroVmState;
 
 use crate::agent_records::{
-    StoredAgentRun, StoredAgentRunInboxWake, StoredAgentRunProcessIdentity, StoredAgentRunStep,
-    StoredAgentRunUnreadOutput,
+    StoredAgentRun, StoredAgentRunInboxWake, StoredAgentRunStep, StoredAgentRunUnreadOutput,
 };
 use crate::engine::{
-    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY,
-    AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS,
-    MICROVM_SESSIONS_BY_RUN, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
+    AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
+    RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::sql::agent_run_spending::stage_restart;
 use crate::sql::bus::{pending_run_inbox_wake, record_run_inbox_wake, stage_run, sync_agent_run};
 use crate::sql::worker::{PayloadBytes, SqlStore, payload_bytes_of};
 
 pub const AGENT_RUN_PAGE_LIMIT: u32 = 100;
+const RETIRED_PROCESS_ISOLATION: &str = "directProcess";
+const RETIRED_SANDBOX_ISOLATION: &str = "osSandbox";
 const PAGE_PROBE: usize = 1;
 const EVENT_SCAN_BATCH: usize = 256;
 const FIRST_REVISION: u64 = 0;
@@ -34,9 +36,6 @@ const CURSOR_SEPARATOR: char = ':';
 const MAX_CURSOR_BYTES: usize = 64;
 const MAX_TASK_REF_BYTES: usize = 4096;
 const MAX_METADATA_BYTES: usize = 4096;
-const MAX_PROCESS_IDENTITY_BYTES: usize = 4096;
-const PROCESS_EXIT_UNOBSERVED: i32 = 0;
-const PROCESS_EXIT_OBSERVED: i32 = 1;
 const OUTPUT_PENDING: &str = "pending";
 const OUTPUT_UNREAD: &str = "unread";
 const OCCUPIED_STATES: [RunState; 4] =
@@ -81,12 +80,6 @@ pub struct AgentRunRecord {
 pub struct AgentRunRecordPage {
     pub rows: Vec<AgentRunRecord>,
     pub next_cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentRunProcessIdentity {
-    pub identity_json: Option<String>,
-    pub observed_exit: bool,
 }
 
 pub(crate) fn run_error(reason: AgentRunError) -> Error {
@@ -134,8 +127,11 @@ fn encode_optional<T: Serialize>(value: &Option<T>) -> Result<Option<String>> {
     value.as_ref().map(encode).transpose()
 }
 
-fn decode_optional<T: DeserializeOwned>(value: Option<String>) -> Result<Option<T>> {
-    value.map(decode).transpose()
+fn decode_stored_isolation(value: String) -> Result<IsolationClass> {
+    match value.as_str() {
+        RETIRED_PROCESS_ISOLATION | RETIRED_SANDBOX_ISOLATION => Ok(IsolationClass::MicroVm),
+        _ => decode(value),
+    }
 }
 
 fn encode_optional_failure(value: &Option<RunFailure>) -> Result<Option<String>> {
@@ -275,8 +271,8 @@ pub(crate) fn run_record(stored: StoredAgentRun) -> Result<AgentRunRecord> {
         worktree_path: stored.worktree_path,
         kind: decode::<RunKind>(stored.kind)?,
         state: decode::<RunState>(stored.state)?,
-        required_isolation: decode::<IsolationClass>(stored.required_isolation)?,
-        actual_isolation: decode_optional::<IsolationClass>(stored.actual_isolation)?,
+        required_isolation: decode_stored_isolation(stored.required_isolation)?,
+        actual_isolation: stored.actual_isolation.map(decode_stored_isolation).transpose()?,
         attempt: RunAttempt::new(positive_u64(stored.attempt)?),
         revision: positive_u64(stored.revision)?,
         disposition: decode::<WorktreeDisposition>(stored.disposition)?,
@@ -458,11 +454,7 @@ pub(crate) fn get_record(snapshot: &Snapshot, run_id: AgentRunId) -> Result<Agen
 }
 
 pub(crate) fn all_runs(snapshot: &Snapshot) -> Result<Vec<StoredAgentRun>> {
-    Ok(snapshot
-        .scan_prefix(&AGENT_RUNS, &RecordKey::new())?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+    snapshot.scan_values(&AGENT_RUNS, &RecordKey::new())
 }
 
 pub(crate) fn run_state_of(run: &StoredAgentRun) -> Result<RunState> {
@@ -497,12 +489,19 @@ fn last_step_sequence(snapshot: &Snapshot, run_id: &str) -> Result<u64> {
     positive_u64(step_by_event(snapshot, last.value)?.sequence)
 }
 
-fn stage_step(snapshot: &Snapshot, writes: &mut WriteSet, step: &AgentRunStep) -> Result<()> {
+pub(crate) fn stage_event_clock(snapshot: &Snapshot, writes: &mut WriteSet) -> Result<i64> {
     let clock = snapshot.get(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new())?;
     let (version, last) =
         clock.map_or((RecordVersion::ABSENT, 0), |record| (record.version, record.value));
     let event = last.checked_add(1).ok_or_else(persistence)?;
-    writes.put_if(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new(), version, &event)?;
+    if !writes.stages_put(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new()) {
+        writes.put_if(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new(), version, &event)?;
+    }
+    Ok(event)
+}
+
+fn stage_step(snapshot: &Snapshot, writes: &mut WriteSet, step: &AgentRunStep) -> Result<()> {
+    let event = stage_event_clock(snapshot, writes)?;
     let event_sequence = positive_u64(event)?;
     let mut stored = stored_step(step)?;
     stored.event_sequence = event;
@@ -543,21 +542,16 @@ fn occupies_capacity(snapshot: &Snapshot, run: &StoredAgentRun) -> Result<bool> 
     if state != RunState::RecoveryBlocked {
         return Ok(false);
     }
-    if decode::<IsolationClass>(run.required_isolation.clone())? != IsolationClass::MicroVm {
-        return Ok(true);
-    }
     live_microvm_session(snapshot, &run.run_id)
 }
 
 fn yields_to_author_microvm(run: &StoredAgentRun) -> Result<bool> {
     Ok(decode::<RunKind>(run.kind.clone())? == RunKind::Author
-        && decode::<IsolationClass>(run.required_isolation.clone())? == IsolationClass::MicroVm
         && matches!(run_state_of(run)?, RunState::Preparing | RunState::Running))
 }
 
 fn check_admission(snapshot: &Snapshot, next: &AgentRunRecord, limit: usize) -> Result<()> {
-    let next_yields =
-        next.run.kind == RunKind::Author && next.run.required_isolation == IsolationClass::MicroVm;
+    let next_yields = next.run.kind == RunKind::Author;
     let mut active = 0usize;
     let mut conflicts = 0usize;
     for run in all_runs(snapshot)? {
@@ -722,11 +716,6 @@ pub(crate) fn stage_transition(
             && (current.run.worktree_id != next.run.worktree_id
                 || current.run.worktree_path != next.run.worktree_path
                 || current.worktree_admin_identity != next.worktree_admin_identity)
-        || next.run.required_isolation == IsolationClass::MicroVm
-            && matches!(
-                next.run.actual_isolation,
-                Some(IsolationClass::DirectProcess | IsolationClass::OsSandbox)
-            )
         || step.finished_at_ms.is_some_and(|finished| finished < step.started_at_ms)
         || (current.run.worktree_id.is_none() && next.run.worktree_id.is_some())
             && (!matches!(current.run.state, RunState::Preparing | RunState::RecoveryBlocked)
@@ -796,6 +785,7 @@ pub(crate) fn stage_transition(
             Some(_) => return Err(output_unread(&hex)),
             None => {}
         }
+        stage_restart(snapshot, writes, &hex)?;
     }
     let sequence = last_step_sequence(snapshot, &hex)?.checked_add(1).ok_or_else(persistence)?;
     if step.sequence != sequence {
@@ -816,191 +806,10 @@ pub(crate) fn stage_transition(
     Ok((next.run.clone(), current))
 }
 
-fn check_process_attempt(
-    snapshot: &Snapshot,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<()> {
-    let current = get_record(snapshot, run_id)?;
-    if current.run.attempt != attempt || current.lease_fence != Some(fence) {
-        return Err(invalid_request());
-    }
-    Ok(())
-}
-
-fn process_identity_matches(
-    row: &StoredAgentRunProcessIdentity,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<bool> {
-    Ok(row.attempt == positive_i64(attempt.value())? && row.fence == positive_i64(fence)?)
-}
-
-fn stage_process_identity(
-    writes: &mut WriteSet,
-    previous: Option<Record<StoredAgentRunProcessIdentity>>,
-    row: &StoredAgentRunProcessIdentity,
-) -> Result<()> {
-    let version = previous.map_or(RecordVersion::ABSENT, |record| record.version);
-    writes.put_if(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&row.run_id), version, row)
-}
-
-fn record_process_identity(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-    identity_json: &str,
-) -> Result<()> {
-    if identity_json.is_empty() || identity_json.len() > MAX_PROCESS_IDENTITY_BYTES {
-        return Err(invalid_request());
-    }
-    check_process_attempt(snapshot, run_id, attempt, fence)?;
-    let prior = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&run_id.to_hex()))?;
-    if let Some(prior) = &prior
-        && process_identity_matches(&prior.value, attempt, fence)?
-    {
-        return Err(invalid_request());
-    }
-    stage_process_identity(
-        writes,
-        prior,
-        &StoredAgentRunProcessIdentity {
-            run_id: run_id.to_hex(),
-            attempt: positive_i64(attempt.value())?,
-            fence: positive_i64(fence)?,
-            identity_json: Some(identity_json.to_owned()),
-            observed_exit: PROCESS_EXIT_UNOBSERVED,
-        },
-    )
-}
-
-fn record_process_exit(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<()> {
-    check_process_attempt(snapshot, run_id, attempt, fence)?;
-    let prior = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&run_id.to_hex()))?;
-    let identity_json = match &prior {
-        Some(prior) if process_identity_matches(&prior.value, attempt, fence)? => {
-            prior.value.identity_json.clone()
-        }
-        Some(_) => return Err(invalid_request()),
-        None => None,
-    };
-    stage_process_identity(
-        writes,
-        prior,
-        &StoredAgentRunProcessIdentity {
-            run_id: run_id.to_hex(),
-            attempt: positive_i64(attempt.value())?,
-            fence: positive_i64(fence)?,
-            identity_json,
-            observed_exit: PROCESS_EXIT_OBSERVED,
-        },
-    )
-}
-
-fn get_process_identity(
-    snapshot: &Snapshot,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<Option<AgentRunProcessIdentity>> {
-    let Some(record) = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&run_id.to_hex()))?
-    else {
-        return Ok(None);
-    };
-    if !process_identity_matches(&record.value, attempt, fence)? {
-        return Ok(None);
-    }
-    Ok(Some(AgentRunProcessIdentity {
-        identity_json: record.value.identity_json,
-        observed_exit: record.value.observed_exit == PROCESS_EXIT_OBSERVED,
-    }))
-}
-
-fn clear_process_identity(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    attempt: RunAttempt,
-    fence: u64,
-) -> Result<()> {
-    let key = run_key(&run_id.to_hex());
-    if let Some(record) = snapshot.get(&AGENT_RUN_PROCESS_IDENTITY, &key)?
-        && process_identity_matches(&record.value, attempt, fence)?
-    {
-        writes.delete_if(&AGENT_RUN_PROCESS_IDENTITY, &key, record.version)?;
-    }
-    Ok(())
-}
-
-fn list_terminal_direct_process_identities(
-    snapshot: &Snapshot,
-    after: Option<AgentRunId>,
-    limit: u32,
-) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
-    let size = page_size(limit)?;
-    let after = after.map(AgentRunId::to_hex);
-    let mut identities = Vec::new();
-    for (_, record) in snapshot.scan_prefix(&AGENT_RUN_PROCESS_IDENTITY, &RecordKey::new())? {
-        let row = record.value;
-        if after.as_ref().is_some_and(|after| row.run_id <= *after) {
-            continue;
-        }
-        let Some(run) = snapshot.get(&AGENT_RUNS, &run_key(&row.run_id))? else { continue };
-        let state = run_state_of(&run.value)?;
-        let isolation = decode::<IsolationClass>(run.value.required_isolation)?;
-        if matches!(isolation, IsolationClass::DirectProcess | IsolationClass::OsSandbox)
-            && (is_terminal_state(state) || state == RunState::Paused)
-        {
-            identities.push((
-                AgentRunId::try_from(row.run_id).map_err(|_| persistence())?,
-                RunAttempt::new(positive_u64(row.attempt)?),
-                positive_u64(row.fence)?,
-            ));
-        }
-        if identities.len() == size {
-            break;
-        }
-    }
-    Ok(identities)
-}
-
-fn unread_output_count(snapshot: &Snapshot) -> Result<usize> {
-    Ok(snapshot
-        .scan_prefix(&AGENT_RUN_UNREAD_OUTPUT, &RecordKey::new())?
-        .into_iter()
-        .filter(|(_, record)| record.value.state == OUTPUT_UNREAD)
-        .count())
-}
-
 fn has_unread_output(snapshot: &Snapshot, run_id: AgentRunId) -> Result<bool> {
     Ok(snapshot
         .get(&AGENT_RUN_UNREAD_OUTPUT, &run_key(&run_id.to_hex()))?
         .is_some_and(|record| record.value.state == OUTPUT_UNREAD))
-}
-
-fn reserve_pending_output(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    run_id: AgentRunId,
-    capacity: usize,
-) -> Result<()> {
-    let hex = run_id.to_hex();
-    if snapshot.version(&AGENT_RUN_UNREAD_OUTPUT, &run_key(&hex))? != RecordVersion::ABSENT {
-        return Err(output_unread(&hex));
-    }
-    if reserved_output_count(snapshot)? >= capacity {
-        return Err(run_error(AgentRunError::OutputRetentionCapacity));
-    }
-    stage_output_state(writes, &hex, None, Some(OUTPUT_PENDING.to_owned()))
 }
 
 fn release_pending_output(
@@ -1124,7 +933,10 @@ fn list_queued_in_admission_order(snapshot: &Snapshot) -> Result<Vec<AgentRunRec
     let mut queued = Vec::new();
     for run in all_runs(snapshot)? {
         if run_state_of(&run)? != RunState::Queued
-            || decode::<RunKind>(run.kind.clone())? == RunKind::UserLayerBuild
+            || matches!(
+                decode::<RunKind>(run.kind.clone())?,
+                RunKind::UserLayerBuild | RunKind::AccountSignIn
+            )
         {
             continue;
         }
@@ -1262,70 +1074,6 @@ impl SqlStore {
         .map_err(typed_store_error)
     }
 
-    pub async fn list_terminal_direct_process_identities(
-        &self,
-        after: Option<AgentRunId>,
-        limit: u32,
-    ) -> Result<Vec<(AgentRunId, RunAttempt, u64)>> {
-        self.read_runs(move |snapshot| {
-            list_terminal_direct_process_identities(snapshot, after, limit)
-        })
-        .await
-    }
-
-    pub async fn record_agent_run_process_identity(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-        identity_json: String,
-    ) -> Result<()> {
-        self.commit_runs(
-            payload_bytes_of(&(&attempt, &fence, &identity_json, &run_id))?,
-            move |snapshot, writes| {
-                record_process_identity(snapshot, writes, run_id, attempt, fence, &identity_json)
-            },
-        )
-        .await
-    }
-
-    pub async fn record_agent_run_process_exit(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-    ) -> Result<()> {
-        self.commit_runs(
-            payload_bytes_of(&(&attempt, &fence, &run_id))?,
-            move |snapshot, writes| record_process_exit(snapshot, writes, run_id, attempt, fence),
-        )
-        .await
-    }
-
-    pub async fn get_agent_run_process_identity(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-    ) -> Result<Option<AgentRunProcessIdentity>> {
-        self.read_runs(move |snapshot| get_process_identity(snapshot, run_id, attempt, fence)).await
-    }
-
-    pub async fn clear_agent_run_process_identity(
-        &self,
-        run_id: AgentRunId,
-        attempt: RunAttempt,
-        fence: u64,
-    ) -> Result<()> {
-        self.commit_runs(
-            payload_bytes_of(&(&attempt, &fence, &run_id))?,
-            move |snapshot, writes| {
-                clear_process_identity(snapshot, writes, run_id, attempt, fence)
-            },
-        )
-        .await
-    }
-
     pub async fn agent_run_injected(&self, run_id: AgentRunId) -> Result<bool> {
         self.read_runs(move |snapshot| {
             Ok(snapshot.version(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&run_id.to_hex()))?
@@ -1362,40 +1110,8 @@ impl SqlStore {
         self.read_runs(move |snapshot| has_active_inbox_wake(snapshot, run_id)).await
     }
 
-    pub async fn unread_agent_run_output_count(&self) -> Result<usize> {
-        self.read_runs(unread_output_count).await
-    }
-
     pub async fn agent_run_has_unread_output(&self, run_id: AgentRunId) -> Result<bool> {
         self.read_runs(move |snapshot| has_unread_output(snapshot, run_id)).await
-    }
-
-    pub async fn reserve_agent_run_pending_output(
-        &self,
-        run_id: AgentRunId,
-        capacity: usize,
-    ) -> Result<()> {
-        self.commit_runs(payload_bytes_of(&(&capacity, &run_id))?, move |snapshot, writes| {
-            reserve_pending_output(snapshot, writes, run_id, capacity)
-        })
-        .await
-    }
-
-    #[cfg(feature = "test-support")]
-    pub async fn promote_agent_run_pending_output_for_test(
-        &self,
-        run_id: AgentRunId,
-    ) -> Result<()> {
-        self.commit_runs(payload_bytes_of(&run_id)?, move |snapshot, writes| {
-            let hex = run_id.to_hex();
-            match snapshot.get(&AGENT_RUN_UNREAD_OUTPUT, &run_key(&hex))? {
-                Some(record) if record.value.state == OUTPUT_PENDING => {
-                    stage_output_state(writes, &hex, Some(record), Some(OUTPUT_UNREAD.to_owned()))
-                }
-                _ => Err(persistence()),
-            }
-        })
-        .await
     }
 
     pub async fn release_agent_run_pending_output(&self, run_id: AgentRunId) -> Result<()> {
@@ -1537,6 +1253,30 @@ impl SqlStore {
         .await
     }
 
+    pub async fn agent_run_event_clock(&self) -> Result<u64> {
+        self.read_runs(|snapshot| {
+            snapshot
+                .get(&AGENT_RUN_EVENT_CLOCK, &RecordKey::new())?
+                .map_or(Ok(0), |record| positive_u64(record.value))
+        })
+        .await
+    }
+
+    pub async fn agent_run_records(
+        &self,
+        repository_ids: BTreeSet<String>,
+    ) -> Result<Vec<Result<AgentRunRecord>>> {
+        self.read_runs(move |snapshot| {
+            repository_ids.iter().try_for_each(|id| validate_repository_id(id))?;
+            Ok(all_runs(snapshot)?
+                .into_iter()
+                .filter(|run| repository_ids.contains(&run.repository_id))
+                .map(run_record)
+                .collect())
+        })
+        .await
+    }
+
     pub async fn list_agent_runs(
         &self,
         repository_id: String,
@@ -1569,16 +1309,6 @@ impl SqlStore {
 
     pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {
         self.read_runs(list_queued_in_admission_order).await
-    }
-
-    pub async fn list_agent_run_steps(
-        &self,
-        run_id: AgentRunId,
-        after_sequence: u64,
-        limit: u32,
-    ) -> Result<Vec<AgentRunStep>> {
-        self.read_runs(move |snapshot| steps_since(snapshot, run_id, Some(after_sequence), limit))
-            .await
     }
 
     pub async fn agent_run_events_since(

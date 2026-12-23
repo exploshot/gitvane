@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use clap::Args;
 use gitvane_core::provider_commands::run_provider_pull_request_action_impl;
-use gitvane_core::provider_service::merge_options_on_provider;
+use gitvane_core::provider_service::{
+    ProviderService, merge_options_on_provider, reviewer_candidates_on_provider,
+};
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::Error;
 use shared_types::provider::{
-    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
-    ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionRequest,
+    ProviderRepository,
 };
 use shared_types::{
     BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
@@ -24,8 +26,8 @@ use workspace_runtime::transport::TransportOperation;
 use crate::commands::pr::{linked_account, provider_service};
 use crate::commands::review::parse_payload;
 use crate::commands::review_provider::{
-    ProviderWritePreview, confirmation_token, confirmed_provider_write, linked_write_link,
-    require_confirmation, require_current_head,
+    ProviderWritePreview, confirmation_token, confirmed_provider_write, confirmed_receipt_output,
+    linked_write_link, require_confirmation, require_current_head,
 };
 use crate::commands::transport::TokenArgs;
 use crate::reply::{Failure, Output};
@@ -35,6 +37,7 @@ use crate::views;
 const INVALID_REPOSITORY: &str = "pull request repository is invalid";
 const CHECKOUT_COMMAND: &str = "pr.checkout";
 const MERGE_OPTIONS_COMMAND: &str = "pr.merge-options";
+const REVIEWERS_COMMAND: &str = "pr.reviewers";
 pub(crate) const DEFAULT_REMOTE_NAME: &str = "origin";
 const CHECKOUT_DIRTY: &str = "pull request checkout refused: the working tree has local changes";
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
@@ -100,6 +103,14 @@ pub struct PullRequestMergeOptionsArgs {
     pub expected_head: String,
 }
 
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct PullRequestReviewersArgs {
+    #[arg(long, value_parser = crate::parse_text, help = REPOSITORY_HELP)]
+    pub repository: String,
+    #[arg(value_parser = crate::parse_text, help = "Part of a login or name")]
+    pub query: String,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct MergeOptionsReport {
@@ -108,17 +119,46 @@ struct MergeOptionsReport {
     admin_direct: bool,
 }
 
+async fn linked_service(
+    local: &Local,
+    sql: &Arc<store::SqlStore>,
+    repository: &ProviderRepository,
+) -> Result<ProviderService, Failure> {
+    let linked = linked_account(sql, local).await?;
+    let cached = linked.cached_repository(sql).await?;
+    linked_write_link(sql, local, &linked, &cached, repository).await?;
+    let service = provider_service(sql)?;
+    service.restore().await?;
+    Ok(service)
+}
+
+pub async fn run_reviewers(
+    local: &Local,
+    sql: &Arc<store::SqlStore>,
+    args: PullRequestReviewersArgs,
+) -> Result<Output, Failure> {
+    let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
+    let service = linked_service(local, sql, &repository).await?;
+    let candidates = reviewer_candidates_on_provider(&service, repository, &args.query).await?;
+    let text = candidates
+        .iter()
+        .map(|candidate| match &candidate.name {
+            Some(name) => {
+                format!("{}\t{}\n", views::sanitize(&candidate.login), views::sanitize(name))
+            }
+            None => format!("{}\n", views::sanitize(&candidate.login)),
+        })
+        .collect::<String>();
+    Output::new(REVIEWERS_COMMAND, &candidates, text)
+}
+
 pub async fn run_merge_options(
     local: &Local,
     sql: &Arc<store::SqlStore>,
     args: PullRequestMergeOptionsArgs,
 ) -> Result<Output, Failure> {
     let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
-    let linked = linked_account(sql, local).await?;
-    let cached = linked.cached_repository(sql).await?;
-    linked_write_link(sql, local, &linked, &cached, &repository).await?;
-    let service = provider_service(sql)?;
-    service.restore().await?;
+    let service = linked_service(local, sql, &repository).await?;
     let options =
         merge_options_on_provider(&service, repository, args.number, &args.expected_head).await?;
     let text = views::merge_options(&options);
@@ -149,15 +189,6 @@ pub struct PullRequestCheckoutArgs {
 struct PullRequestCheckoutReport {
     branch_name: String,
     head_oid: String,
-}
-
-fn receipt_output(
-    command: &'static str,
-    receipt: ProviderPullRequestActionReceipt,
-) -> Result<Output, Failure> {
-    let confirmed = receipt.confirmed;
-    let output = Output::new(command, &receipt, format!("{}\n", views::sanitize(&receipt.detail)))?;
-    if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }
 
 pub async fn run_action(
@@ -211,7 +242,7 @@ pub async fn run_action(
             },
         )
         .await?;
-    receipt_output(names.command, receipt)
+    confirmed_receipt_output(names.command, &receipt, receipt.confirmed, &receipt.detail)
 }
 
 struct CliCheckoutHost<'a> {
@@ -278,7 +309,7 @@ pub async fn run_checkout(
     let detail =
         require_current_head(&service, &repository, args.number, &args.expected_head).await?;
     let head_branch =
-        if detail.request.from_fork { None } else { Some(detail.request.source_branch.clone()) };
+        if detail.request.from_fork { None } else { detail.request.source_branch.clone() };
     let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
         provider: linked.profile.account.kind,
         remote_name: args.remote_name,

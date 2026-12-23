@@ -1,5 +1,6 @@
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
@@ -18,18 +19,13 @@ const EXPECTED_RENAME_HISTORY: usize = 2;
 const EXPECTED_MERGE_LINES: usize = 2;
 
 fn commit(repo: &Repository, parents: &[Oid], subject: &str) -> Oid {
-    let mut index = repo.index().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = Signature::now("File history", "file@example.invalid").unwrap();
-    let parents = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect::<Vec<_>>();
-    let borrowed = parents.iter().collect::<Vec<_>>();
-    repo.commit(Some("HEAD"), &signature, &signature, subject, &tree, &borrowed).unwrap()
+    commit_staged_to(repo, Some("HEAD"), parents, subject, &signature)
 }
 
 #[test]
 fn file_at_revision_uses_tree_without_resolving_checkout_symlinks() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
     stage(&repo, OLD_PATH);
     let revision = commit(&repo, &[], "original").to_string();
@@ -51,8 +47,7 @@ fn file_at_revision_uses_tree_without_resolving_checkout_symlinks() {
 
 #[test]
 fn file_history_follows_rename_and_opens_rename_preview_with_diff_renames_disabled() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), CONTENT).unwrap();
     stage(&repo, OLD_PATH);
     let original = commit(&repo, &[], "original");
@@ -111,8 +106,7 @@ fn file_history_follows_rename_and_opens_rename_preview_with_diff_renames_disabl
 
 #[test]
 fn history_and_blame_over_merge_include_contributing_commits() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(OLD_PATH), "one\ntwo\n").unwrap();
     stage(&repo, OLD_PATH);
     let base = commit(&repo, &[], "base");
@@ -147,8 +141,7 @@ fn history_and_blame_over_merge_include_contributing_commits() {
 
 #[test]
 fn binary_and_large_files_return_typed_refusals() {
-    let temp = tempfile::tempdir().unwrap();
-    let repo = Repository::init(temp.path()).unwrap();
+    let (temp, repo) = test_support::repository();
     std::fs::write(temp.path().join(BINARY_PATH), BINARY_CONTENT).unwrap();
     std::fs::write(temp.path().join(LARGE_PATH), vec![b'x'; LARGE_BYTES]).unwrap();
     stage(&repo, BINARY_PATH);

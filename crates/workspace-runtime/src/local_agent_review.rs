@@ -6,8 +6,8 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, JobCancellationCause, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
-    IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass,
+    MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
 };
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -76,45 +76,19 @@ pub fn agent_run_failed(run: &AgentRun) -> Result<Error> {
     crate::flow_live::failed_run_error(run)
 }
 
-pub trait ReviewRunPort: Send + Sync {
-    fn get(&self, run_id: AgentRunId) -> impl Future<Output = Result<AgentRun>> + Send;
-    fn cancel_review_run(
-        &self,
-        run_id: AgentRunId,
-    ) -> impl Future<Output = Result<AgentRun>> + Send;
-    fn read_validated_output(
-        &self,
-        run_id: AgentRunId,
-    ) -> impl Future<Output = Result<AgentRunOutput>> + Send;
-}
-
-impl ReviewRunPort for RunServices {
-    async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
-        RunServices::get(self, run_id).await
-    }
-
-    async fn cancel_review_run(&self, run_id: AgentRunId) -> Result<AgentRun> {
-        self.cancel_current_local_review_run(run_id).await
-    }
-
-    async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
-        RunServices::read_validated_output(self, run_id).await
-    }
-}
-
 fn stop_unconfirmed(run_id: AgentRunId) -> Error {
     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() } }
 }
 
 async fn cancel_review_run(
-    port: &impl ReviewRunPort,
+    port: &RunServices,
     run_id: AgentRunId,
     poll: Duration,
 ) -> Result<AgentRun> {
     let mut attempts = 0;
     loop {
         attempts += 1;
-        match port.cancel_review_run(run_id).await {
+        match port.cancel_current_local_review_run(run_id).await {
             Ok(run) => {
                 return match run.state {
                     RunState::Completed
@@ -134,7 +108,7 @@ async fn cancel_review_run(
 }
 
 pub async fn await_review_output(
-    port: &impl ReviewRunPort,
+    port: &RunServices,
     run_id: AgentRunId,
     wait: Duration,
     poll: Duration,

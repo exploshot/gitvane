@@ -18,6 +18,7 @@ const THREADS_SCHEMA_VERSION: u32 = 2;
 const LEGACY_LINE_OUT_OF_RANGE: &str = "legacy anchor line is out of range";
 pub const MAX_REVIEW_THREADS: usize = 64;
 pub const MAX_COMMENTS_PER_THREAD: usize = 32;
+const MAX_TOTAL_COMMENTS: usize = MAX_REVIEW_THREADS * MAX_COMMENTS_PER_THREAD;
 pub const MAX_COMMENT_BODY_BYTES: usize = 2 * 1024;
 
 pub struct Threads;
@@ -33,6 +34,15 @@ impl Schema for Threads {
     ];
 
     fn verify_content(records: &Records) -> Result<()> {
+        require_total_comment_capacity([
+            records.keys(COMMENTS).len(),
+            records.keys(COMMENT_META).len(),
+            records.keys(RESOLVED).len(),
+        ])?;
+        Self::verify_stored_content(records)
+    }
+
+    fn verify_stored_content(records: &Records) -> Result<()> {
         let mut thread_ids: Vec<&str> = Vec::new();
         for key in records.keys(THREADS) {
             let [id, _] = split::<2>(key)?;
@@ -148,6 +158,13 @@ fn require_comment_capacity(existing: usize) -> Result<()> {
     Ok(())
 }
 
+fn require_total_comment_capacity(counts: [usize; 3]) -> Result<()> {
+    if counts.into_iter().any(|count| count > MAX_TOTAL_COMMENTS) {
+        return Err(rejected(TeamDocumentRejection::CommentLimit));
+    }
+    Ok(())
+}
+
 fn require_body(body: &str) -> Result<()> {
     require_text(body)?;
     if body.len() > MAX_COMMENT_BODY_BYTES {
@@ -190,6 +207,7 @@ impl ReviewThreadDocument {
             return Err(rejected(TeamDocumentRejection::DuplicateComment));
         }
         require_comment_capacity(found.comments.len())?;
+        self.require_comment_growth(1, 0)?;
         self.write_comment(thread, comment, author, body, meta)?;
         self.commit();
         Ok(())
@@ -203,6 +221,7 @@ impl ReviewThreadDocument {
         if thread.comments.len() > MAX_COMMENTS_PER_THREAD {
             return Err(rejected(TeamDocumentRejection::CommentLimit));
         }
+        self.require_comment_growth(thread.comments.len(), usize::from(thread.resolved))?;
         let mut written = Vec::with_capacity(thread.comments.len());
         for comment in &thread.comments {
             require_identifier(&comment.id)?;
@@ -229,6 +248,14 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
+    fn require_comment_growth(&self, comments: usize, resolved: usize) -> Result<()> {
+        require_total_comment_capacity([
+            self.keys(COMMENTS).len().saturating_add(comments),
+            self.keys(COMMENT_META).len().saturating_add(comments),
+            self.keys(RESOLVED).len().saturating_add(resolved),
+        ])
+    }
+
     fn write_comment(
         &self,
         thread: &str,
@@ -246,6 +273,10 @@ impl ReviewThreadDocument {
     pub fn set_resolved(&self, thread: &str, resolved: bool) -> Result<()> {
         require_identifier(thread)?;
         if resolved {
+            self.require_comment_growth(
+                0,
+                usize::from(!self.keys(RESOLVED).iter().any(|id| id == thread)),
+            )?;
             self.put(RESOLVED, thread)?;
         } else {
             self.remove(RESOLVED, thread)?;
@@ -298,7 +329,7 @@ impl ReviewThreadDocument {
                 thread.anchors.push(anchor);
                 continue;
             }
-            let thread_comments = comments
+            let mut thread_comments = comments
                 .iter()
                 .filter(|[thread, _, _, _]| *thread == id)
                 .map(|[_, comment, author, body]| {
@@ -318,6 +349,8 @@ impl ReviewThreadDocument {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
+            thread_comments
+                .sort_by_key(|comment| comment.meta.as_ref().map(|meta| meta.created_at));
             threads.push(ReviewThread {
                 id: id.to_owned(),
                 anchors: vec![anchor],

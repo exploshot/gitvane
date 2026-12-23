@@ -21,6 +21,10 @@ pub fn input_field(state: &Entity<InputState>) -> Div {
     adorned_input_field(state, ClearField { state: state.clone() })
 }
 
+pub fn name_input_field(state: &Entity<InputState>) -> Div {
+    field_frame(plain_input(state))
+}
+
 pub fn adorned_input_field(state: &Entity<InputState>, trailing: impl IntoElement) -> Div {
     field_frame(search_input(state).suffix(trailing))
 }
@@ -78,8 +82,11 @@ pub fn search_key(key: &str, query_empty: bool) -> SearchKey {
 }
 
 fn search_input(state: &Entity<InputState>) -> Input {
+    plain_input(state).prefix(icon(IconName::Search, theme::palette().text_muted))
+}
+
+fn plain_input(state: &Entity<InputState>) -> Input {
     Styled::h(Input::new(state), px(theme::CONTROL_H_PX))
-        .prefix(icon(IconName::Search, theme::palette().text_muted))
         .bg(rgb(theme::palette().surface))
         .w_full()
         .type_primary()

@@ -19,66 +19,26 @@ use crate::model::{
     ReviewerSuggestion, accepted_reviewer, rank_reviewer_suggestions, verdict_block,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PullRequestControl {
-    Merge,
-    Close,
-    Reopen,
-    MarkReady,
-    ConvertToDraft,
-    Checkout,
-    RerunChecks,
-    Reviewers,
-    Labels,
-    Review,
+super::enum_metadata! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PullRequestControl {
+        Merge => (copy::PR_ACTION_MERGE, "merge", PullRequestBarAction::Merge(ProviderMergeMethod::Merge)),
+        Close => (copy::PR_ACTION_CLOSE, "close", PullRequestBarAction::Close),
+        Reopen => (copy::PR_ACTION_REOPEN, "reopen", PullRequestBarAction::Reopen),
+        MarkReady => (copy::PR_ACTION_MARK_READY, "mark-ready", PullRequestBarAction::MarkReady),
+        ConvertToDraft => (copy::PR_ACTION_CONVERT_TO_DRAFT, "convert-to-draft", PullRequestBarAction::ConvertToDraft),
+        Checkout => (copy::PR_ACTION_CHECKOUT, "checkout", PullRequestBarAction::Checkout),
+        RerunChecks => (copy::PR_ACTION_RERUN_CHECKS, "rerun-checks", PullRequestBarAction::RerunChecks),
+        Reviewers => (copy::PR_ACTION_ADD_REVIEWER, "add-reviewer", PullRequestBarAction::AddReviewer),
+        Labels => (copy::PR_ACTION_ADD_LABEL, "add-label", PullRequestBarAction::AddLabel),
+        Review => (copy::REVIEW_BUTTON, "review", PullRequestBarAction::OpenReview),
+    }
+    label: &'static str = 0;
+    slug: &'static str = 1;
+    bar_action: PullRequestBarAction = 2;
 }
 
 impl PullRequestControl {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Merge => copy::PR_ACTION_MERGE,
-            Self::Close => copy::PR_ACTION_CLOSE,
-            Self::Reopen => copy::PR_ACTION_REOPEN,
-            Self::MarkReady => copy::PR_ACTION_MARK_READY,
-            Self::ConvertToDraft => copy::PR_ACTION_CONVERT_TO_DRAFT,
-            Self::Checkout => copy::PR_ACTION_CHECKOUT,
-            Self::RerunChecks => copy::PR_ACTION_RERUN_CHECKS,
-            Self::Reviewers => copy::PR_ACTION_ADD_REVIEWER,
-            Self::Labels => copy::PR_ACTION_ADD_LABEL,
-            Self::Review => copy::REVIEW_BUTTON,
-        }
-    }
-
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::Merge => "merge",
-            Self::Close => "close",
-            Self::Reopen => "reopen",
-            Self::MarkReady => "mark-ready",
-            Self::ConvertToDraft => "convert-to-draft",
-            Self::Checkout => "checkout",
-            Self::RerunChecks => "rerun-checks",
-            Self::Reviewers => "add-reviewer",
-            Self::Labels => "add-label",
-            Self::Review => "review",
-        }
-    }
-
-    pub fn bar_action(self) -> PullRequestBarAction {
-        match self {
-            Self::Merge => PullRequestBarAction::Merge(ProviderMergeMethod::Merge),
-            Self::Close => PullRequestBarAction::Close,
-            Self::Reopen => PullRequestBarAction::Reopen,
-            Self::MarkReady => PullRequestBarAction::MarkReady,
-            Self::ConvertToDraft => PullRequestBarAction::ConvertToDraft,
-            Self::Checkout => PullRequestBarAction::Checkout,
-            Self::RerunChecks => PullRequestBarAction::RerunChecks,
-            Self::Reviewers => PullRequestBarAction::AddReviewer,
-            Self::Labels => PullRequestBarAction::AddLabel,
-            Self::Review => PullRequestBarAction::OpenReview,
-        }
-    }
-
     pub fn applies_to(self, row: &PullRequestRowView) -> bool {
         match self {
             Self::Merge | Self::Close | Self::Reviewers | Self::Labels => row.is_open(),
@@ -87,7 +47,7 @@ impl PullRequestControl {
             Self::ConvertToDraft => row.is_open() && !row.detail.draft,
             Self::Checkout => row.is_open(),
             Self::Review => row.is_open() && !row.viewer.authored,
-            Self::RerunChecks => row.detail.failed_checks.is_some_and(|failed| failed > 0),
+            Self::RerunChecks => row.detail.unsuccessful_checks.is_some_and(|count| count > 0),
         }
     }
 }
@@ -314,7 +274,7 @@ pub fn control_block(
             } else if bar.mode != ProviderMergeMode::Direct {
                 None
             } else if row.provider_kind != Some(ProviderKind::GitHub)
-                && row.detail.failed_checks.is_some_and(|failed| failed > 0)
+                && row.detail.unsuccessful_checks.is_some_and(|count| count > 0)
             {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
             } else if row.detail.checks_unknown {
@@ -362,7 +322,7 @@ pub fn control_block(
             }
         }),
         PullRequestControl::RerunChecks => write_block(row, bar).or_else(|| {
-            (!row.detail.failed_checks.is_some_and(|failed| failed > 0))
+            (!row.detail.unsuccessful_checks.is_some_and(|count| count > 0))
                 .then_some(copy::PR_ACTION_NO_FAILED_CHECKS)
         }),
     }
@@ -448,7 +408,7 @@ fn checkout_command(row: &PullRequestRowView) -> Result<PullRequestCommand> {
     Ok(PullRequestCommand::Checkout(PullRequestCheckoutTarget {
         connection_id: row.connection_id.clone(),
         number: row.number,
-        head_branch: Some(head.branch.clone()),
+        head_branch: head.branch.clone(),
         expected_head: head.oid.clone(),
     }))
 }
@@ -1083,9 +1043,13 @@ impl PullRequestBarView {
     }
 }
 
+fn reads_merge_options(kind: Option<ProviderKind>) -> bool {
+    matches!(kind, Some(ProviderKind::GitHub | ProviderKind::Forgejo))
+}
+
 impl PullRequestBarState {
     pub fn begin_merge_options(&mut self, row: &PullRequestRowView, force: bool) -> Option<u64> {
-        let eligible = row.provider_kind == Some(ProviderKind::GitHub)
+        let eligible = reads_merge_options(row.provider_kind)
             && row.is_open()
             && !row.detail.draft
             && !row.account_unavailable
@@ -1161,7 +1125,7 @@ impl PullRequestBarState {
             return view;
         }
         if self.target.as_ref().is_none_or(|target| !target.matches(row))
-            || row.provider_kind != Some(ProviderKind::GitHub)
+            || !reads_merge_options(row.provider_kind)
         {
             view.mode = ProviderMergeMode::Blocked;
             view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_UNAVAILABLE);

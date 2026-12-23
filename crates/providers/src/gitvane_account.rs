@@ -1,6 +1,7 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use team_docs::{DeviceKey, encode_hex};
+use team_docs::{DeviceId, DeviceKey, encode_hex};
 use uuid::Uuid;
 
 use reqwest::{
@@ -13,25 +14,30 @@ use shared_errors::{Error, Result};
 use crate::credential_store;
 use crate::credential_store::{Keychain, SystemKeychain};
 use crate::oauth::device::{
-    ACCESS_DENIED, AUTHORIZATION_PENDING, EXPIRED_TOKEN, SLOW_DOWN, checked_lifetime, sanitized,
+    ACCESS_DENIED, AUTHORIZATION_PENDING, EXPIRED_TOKEN, SLOW_DOWN, checked_lifetime,
     valid_user_code,
 };
 use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
+use crate::oauth::grant::sanitized;
 use crate::oauth::secret::OAuthSecret;
 use crate::relay_session::{MessagePace, MessagePacer, RelaySession, SPACE_MESSAGE_PACE};
-use crate::transport::HttpTransport;
+use crate::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
 const KEYCHAIN_SERVICE: &str = "com.gitvane.account.device-token.v1";
 const CREDENTIAL_SEPARATOR: char = '\n';
 const CREDENTIAL_SEPARATOR_BYTE: u8 = b'\n';
 const ERASED_BYTE: u8 = 0;
+const PING_PATH: &str = "ping";
+const PING_TIMEOUT: Duration = Duration::from_secs(3);
 const DEVICES_PATH: &str = "v1/devices";
 const ENROLL_PATH: &str = "v1/devices/enroll";
 const TOKEN_PATH: &str = "v1/devices/enroll/token";
 const ENDPOINT_KEY_PATH: &str = "v1/devices/endpoint-key";
+const PHONES_PATH: &str = "v1/devices/phones";
 const ENROLL_DOMAIN: &[u8] = b"gitvane.relay.endpoint.enroll.v1";
 const BIND_DOMAIN: &[u8] = b"gitvane.relay.endpoint.bind.v1";
+const PHONES_DOMAIN: &[u8] = b"gitvane.relay.endpoint.phones.v1";
 const VERIFICATION_ORIGIN_CODE: &str = "verification_uri_origin";
 const BEARER_PREFIX: &str = "Bearer ";
 const INVALID_ORIGIN: &str = "GitVane account relay url is invalid";
@@ -70,6 +76,10 @@ impl RelayOrigin {
         &self.account
     }
 
+    pub fn text(&self) -> String {
+        self.url.origin().ascii_serialization()
+    }
+
     pub(crate) fn url(&self) -> &Url {
         &self.url
     }
@@ -81,6 +91,25 @@ impl RelayOrigin {
             && candidate.username().is_empty()
             && candidate.password().is_none()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayAnswer {
+    Offered,
+    NotOffered,
+    Unreachable,
+}
+
+pub async fn ask_for_relay(origin: &RelayOrigin) -> Result<RelayAnswer> {
+    let transport = ReqwestTransport::new(TransportConfig {
+        timeout: PING_TIMEOUT,
+        ..TransportConfig::default()
+    })?;
+    Ok(match RelayClient::new(Arc::new(transport), origin.clone()).offers_relay().await {
+        Ok(true) => RelayAnswer::Offered,
+        Ok(false) => RelayAnswer::NotOffered,
+        Err(_) => RelayAnswer::Unreachable,
+    })
 }
 
 #[derive(Debug)]
@@ -121,6 +150,14 @@ struct PollRequest<'a> {
 }
 
 #[derive(Serialize)]
+struct PhonesRequest {
+    phones: Vec<String>,
+    signed_at: i64,
+    #[serde(flatten)]
+    endpoint: EndpointProof,
+}
+
+#[derive(Serialize)]
 struct EndpointProof {
     endpoint_key: String,
     endpoint_proof: String,
@@ -129,7 +166,7 @@ struct EndpointProof {
 impl EndpointProof {
     fn new(key: &DeviceKey, origin: &RelayOrigin, domain: &[u8], context: &[u8]) -> Self {
         let public = key.device_id();
-        let origin = origin.url.origin().ascii_serialization();
+        let origin = origin.text();
         let message = [
             domain,
             &(origin.len() as u64).to_be_bytes(),
@@ -173,6 +210,7 @@ impl Reply {
             (StatusCode::BAD_REQUEST, "invalid_endpoint_proof") => {
                 Error::GitVaneInvalidEndpointProof
             }
+            (StatusCode::BAD_REQUEST, "device_clock_wrong") => Error::GitVaneClockWrong,
             (StatusCode::CONFLICT, "endpoint_key_in_use") => Error::GitVaneEndpointKeyInUse,
             _ => {
                 Error::GitVaneRelayRejected { status_code: self.status.as_u16(), code: self.code() }
@@ -198,6 +236,7 @@ fn checked_device_id(id: &str) -> Result<Uuid> {
     Ok(uuid)
 }
 
+#[derive(Clone)]
 pub struct RelayClient {
     transport: Arc<dyn HttpTransport>,
     origin: RelayOrigin,
@@ -214,12 +253,8 @@ impl RelayClient {
         self
     }
 
-    pub async fn watch(
-        &self,
-        token: &OAuthSecret,
-        limits: &git_engine::network_timeouts::NetworkTimeouts,
-    ) -> Result<crate::relay_watch::RelayWatch> {
-        crate::relay_watch::RelayWatch::connect(&self.origin, token, limits).await
+    pub fn origin(&self) -> &RelayOrigin {
+        &self.origin
     }
 
     pub async fn session(
@@ -257,6 +292,17 @@ impl RelayClient {
             return Err(Error::Validation { reason: OVERSIZED_REPLY.to_owned() });
         }
         Ok(Reply { status: response.status, body: response.body })
+    }
+
+    pub async fn offers_relay(&self) -> Result<bool> {
+        let reply = self.send(Method::GET, PING_PATH, None, None, MAX_OAUTH_RESPONSE_BYTES).await?;
+        match reply.status {
+            status if status.is_success() => Ok(true),
+            status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
+                Err(reply.rejected())
+            }
+            _ => Ok(false),
+        }
     }
 
     pub async fn enroll(&self, device_name: &str, platform: &str) -> Result<RelayEnrollment> {
@@ -351,6 +397,36 @@ impl RelayClient {
         }
     }
 
+    pub async fn replace_phones(
+        &self,
+        credential: &DeviceCredential,
+        key: &DeviceKey,
+        signed_at: i64,
+        phones: &[DeviceId],
+    ) -> Result<bool> {
+        let device = checked_device_id(&credential.device_id)?;
+        let mut context = device.as_bytes().to_vec();
+        context.extend(signed_at.to_be_bytes());
+        for phone in phones {
+            context.extend(phone.as_bytes());
+        }
+        let body = serde_json::to_vec(&PhonesRequest {
+            phones: phones.iter().map(DeviceId::to_hex).collect(),
+            signed_at,
+            endpoint: EndpointProof::new(key, &self.origin, PHONES_DOMAIN, &context),
+        })
+        .map_err(|_| malformed())?;
+        let token = Some(&credential.token);
+        let reply = self
+            .send(Method::PUT, PHONES_PATH, token, Some(body), MAX_OAUTH_RESPONSE_BYTES)
+            .await?;
+        match reply.status {
+            StatusCode::NO_CONTENT => Ok(true),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Ok(false),
+            _ => Err(reply.rejected()),
+        }
+    }
+
     pub async fn list_devices(&self, token: &OAuthSecret) -> Result<Vec<RelayDevice>> {
         let reply = self
             .send(Method::GET, DEVICES_PATH, Some(token), None, MAX_OAUTH_RESPONSE_BYTES)
@@ -397,6 +473,7 @@ fn parse_credential(bytes: Vec<u8>) -> Option<DeviceCredential> {
     Some(DeviceCredential { device_id: device_id.to_owned(), token: OAuthSecret::new(token).ok()? })
 }
 
+#[derive(Clone)]
 pub struct OsGitVaneAccountStore {
     account: String,
     keychain: Arc<dyn Keychain>,

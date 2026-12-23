@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+test = false
+
 [dependencies]
 agent-mcp = { workspace = true }
 dependency-insights = { workspace = true }
@@ -13,6 +16,7 @@ git-engine = { workspace = true }
 getrandom = { workspace = true }
 libc = { workspace = true }
 open = { workspace = true }
+qrcodegen = { workspace = true }
 review-analysis = { workspace = true }
 semver = { workspace = true }
 providers = { workspace = true }
@@ -31,9 +35,9 @@ url = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
-providers-remote = { workspace = true, features = ["test-support"] }
-workspace-runtime = { workspace = true, features = ["test-support"] }
+test-support = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+blake3 = { workspace = true }
 git2 = { workspace = true }
 keyring = { workspace = true }
 loro = { workspace = true }
@@ -41,4 +45,4 @@ openssl = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
-store = { workspace = true, features = ["test-fixtures"] }
+tokio-tungstenite = { workspace = true }

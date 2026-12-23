@@ -50,13 +50,8 @@ fn commit_on_head(
     parent: git2::Oid,
 ) -> git2::Oid {
     fs::write(path.join(file), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(file)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = signature();
-    let parent_commit = repo.find_commit(parent).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+    test_support::stage(repo, file);
+    test_support::commit_staged_to(repo, Some("HEAD"), &[parent], message, &signature())
 }
 
 fn build(conflicting: bool) -> RebaseFixture {
@@ -136,9 +131,7 @@ fn rebase_plan_lists_pending_pick_steps() {
     for (step, oid) in steps.iter().zip([fixture.topic1, fixture.topic2]) {
         assert_eq!(step["action"], "pick");
         assert_eq!(step["commitOid"], oid.to_string());
-        let stock = Command::new("git")
-            .arg("-C")
-            .arg(&fixture.path)
+        let stock = test_support::git_command(&fixture.path)
             .args(["log", "-1", "--format=%s", &oid.to_string()])
             .output()
             .unwrap();
@@ -203,25 +196,17 @@ fn rebase_run_onto_rewritten_base_replays_only_topic_commits() {
 fn clean_rebase_matches_git_refs_and_exit_status() {
     let stock = build(false);
     let gv = build(false);
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
-        .args(["rebase", UPSTREAM_BRANCH])
-        .output()
-        .unwrap();
+    let stock_output =
+        test_support::git_command(&stock.path).args(["rebase", UPSTREAM_BRANCH]).output().unwrap();
     let gv_output = gv_in(&gv.path, ["rebase", "run", UPSTREAM_BRANCH]);
 
     assert!(stock_output.status.success(), "{}", String::from_utf8_lossy(&stock_output.stderr));
     assert_eq!(gv_output.status.code(), stock_output.status.code());
-    let stock_refs = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
+    let stock_refs = test_support::git_command(&stock.path)
         .args(["for-each-ref", "--format=%(refname)"])
         .output()
         .unwrap();
-    let gv_refs = Command::new("git")
-        .arg("-C")
-        .arg(&gv.path)
+    let gv_refs = test_support::git_command(&gv.path)
         .args(["for-each-ref", "--format=%(refname)"])
         .output()
         .unwrap();
@@ -240,9 +225,7 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
     fs::write(git_fixture.path.join(UPSTREAM_FILE), COLLISION_CONTENT).unwrap();
     fs::write(gv_fixture.path.join(UPSTREAM_FILE), COLLISION_CONTENT).unwrap();
 
-    let git_output = Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
+    let git_output = test_support::git_command(&git_fixture.path)
         .args(["rebase", UPSTREAM_BRANCH])
         .output()
         .unwrap();
@@ -262,8 +245,16 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
         COLLISION_CONTENT
     );
     assert_eq!(fs::read_to_string(gv_fixture.path.join(UPSTREAM_FILE)).unwrap(), COLLISION_CONTENT);
-    assert!(!git_engine::native_rebase_in_progress(git_fixture.path.to_str().unwrap()).unwrap());
-    assert!(!git_engine::native_rebase_in_progress(gv_fixture.path.to_str().unwrap()).unwrap());
+    assert!(
+        !git_engine::in_progress_operations(git_fixture.path.to_str().unwrap())
+            .map(|operations| operations.rebasing)
+            .unwrap()
+    );
+    assert!(
+        !git_engine::in_progress_operations(gv_fixture.path.to_str().unwrap())
+            .map(|operations| operations.rebasing)
+            .unwrap()
+    );
     let recoveries = git_engine::list_rebase_recoveries(gv_fixture.path.to_str().unwrap()).unwrap();
     assert_eq!(recoveries.entries.len(), 0);
 }
@@ -330,12 +321,8 @@ fn rebase_run_conflict_then_conflicts_list_and_abort_restore_original_head() {
     let fixture = build(true);
     let stock = build(true);
     let original_tip = fixture.topic2;
-    let stock_output = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
-        .args(["rebase", UPSTREAM_BRANCH])
-        .output()
-        .unwrap();
+    let stock_output =
+        test_support::git_command(&stock.path).args(["rebase", UPSTREAM_BRANCH]).output().unwrap();
     assert_eq!(stock_output.status.code(), Some(1));
 
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
@@ -416,25 +403,21 @@ fn rebase_conflict_can_continue_and_replay_later_commits() {
 fn rebase_skip_discards_conflicted_commit_and_replays_later_commit_like_git() {
     let stock = build(true);
     let fixture = build(true);
-    let stock_run = Command::new("git")
-        .arg("-C")
-        .arg(&stock.path)
-        .args(["rebase", UPSTREAM_BRANCH])
-        .output()
-        .unwrap();
+    let stock_run =
+        test_support::git_command(&stock.path).args(["rebase", UPSTREAM_BRANCH]).output().unwrap();
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
     assert_eq!(stock_run.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
     assert_eq!(run_exit, REBASE_CONFLICT_EXIT_CODE, "{run_reply}");
     fs::write(stock.path.join(SHARED_FILE), "staged resolution\n").unwrap();
     let stock_stage =
-        Command::new("git").arg("-C").arg(&stock.path).args(["add", SHARED_FILE]).output().unwrap();
+        test_support::git_command(&stock.path).args(["add", SHARED_FILE]).output().unwrap();
     assert!(stock_stage.status.success());
     fs::write(fixture.path.join(SHARED_FILE), "staged resolution\n").unwrap();
     let (stage_exit, stage_reply) = json_in(&fixture.path, ["stage", SHARED_FILE]);
     assert_eq!(stage_exit, 0, "{stage_reply}");
 
     let stock_skip =
-        Command::new("git").arg("-C").arg(&stock.path).args(["rebase", "--skip"]).output().unwrap();
+        test_support::git_command(&stock.path).args(["rebase", "--skip"]).output().unwrap();
     let (skip_exit, skip_reply) = json_in(&fixture.path, ["rebase", "skip"]);
 
     assert_eq!(skip_exit, stock_skip.status.code().unwrap(), "{skip_reply}");
@@ -464,7 +447,11 @@ fn rebase_plan_and_run_refuse_a_second_paused_rebase() {
         assert_eq!(exit, 4);
         common::assert_failure(&reply, "rebase_in_progress", "refused");
     }
-    assert!(git_engine::native_rebase_in_progress(fixture.path.to_str().unwrap()).unwrap());
+    assert!(
+        git_engine::in_progress_operations(fixture.path.to_str().unwrap())
+            .map(|operations| operations.rebasing)
+            .unwrap()
+    );
     assert_eq!(topic_tip(&fixture.repo), original_tip);
 
     let (abort_exit, abort_reply) = json_in(&fixture.path, ["rebase", "abort"]);
@@ -492,9 +479,7 @@ fn rebase_run_onto_identical_upstream_matches_stock_git_no_op() {
 
     let git_fixture = build(false);
     let git_original_tip = topic_tip(&git_fixture.repo);
-    let git_output = Command::new("git")
-        .arg("-C")
-        .arg(&git_fixture.path)
+    let git_output = test_support::git_command(&git_fixture.path)
         .arg("rebase")
         .arg(TOPIC_BRANCH)
         .output()

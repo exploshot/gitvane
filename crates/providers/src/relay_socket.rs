@@ -23,8 +23,9 @@ use tokio_tungstenite::tungstenite::{
 
 use crate::gitvane_account::RelayOrigin;
 use crate::oauth::secret::OAuthSecret;
+use crate::transport::bounded::read_capped;
 
-pub(crate) const MAX_UPGRADE_ERROR_BODY_BYTES: usize = 256;
+const MAX_UPGRADE_ERROR_BODY_BYTES: usize = 256;
 const MESSAGES_EXCEEDED_CLOSE_CODE: u16 = 4029;
 const SYNC_PATH: &str = "v1/sync";
 const BEARER_PREFIX: &str = "Bearer ";
@@ -54,7 +55,6 @@ impl RelaySocket {
         token: &OAuthSecret,
         limits: &NetworkTimeouts,
         max_message_bytes: usize,
-        hello: Option<&str>,
     ) -> Result<Self> {
         let connect_limit = checked_limit(limits.connect_milliseconds)?;
         let idle_limit = checked_limit(limits.server_milliseconds)?;
@@ -98,12 +98,7 @@ impl RelaySocket {
             }
             validate_upgrade(response.headers(), &key)?;
             let upgraded = response.upgrade().await.map_err(http_failure)?;
-            let mut stream =
-                WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await;
-            if let Some(hello) = hello {
-                stream.send(Message::Text(hello.into())).await.map_err(socket_failure)?;
-            }
-            Ok(stream)
+            Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await)
         })
         .await
         .map_err(|_| failure(RelayWatchError::ConnectTimeout))??;
@@ -116,13 +111,6 @@ impl RelaySocket {
 
     pub(crate) async fn send(&mut self, text: String, limit: Duration) -> Result<()> {
         timeout(limit, self.stream.send(Message::Text(text.into())))
-            .await
-            .map_err(|_| failure(RelayWatchError::IdleTimeout))?
-            .map_err(socket_failure)
-    }
-
-    pub(crate) async fn close(&mut self) -> Result<()> {
-        timeout(self.idle_limit / 2, self.stream.close(None))
             .await
             .map_err(|_| failure(RelayWatchError::IdleTimeout))?
             .map_err(socket_failure)
@@ -280,13 +268,10 @@ async fn upgrade_failure(mut response: reqwest::Response) -> Result<Error> {
     if status == StatusCode::UNAUTHORIZED {
         return Ok(failure(RelayWatchError::Unauthorized));
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(http_failure)? {
-        if chunk.len() > MAX_UPGRADE_ERROR_BODY_BYTES - body.len() {
-            return Err(failure(RelayWatchError::MessageTooLarge));
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body = read_capped(&mut response, MAX_UPGRADE_ERROR_BODY_BYTES, http_failure, || {
+        failure(RelayWatchError::MessageTooLarge)
+    })
+    .await?;
     Ok(failure(match (status, body.as_slice()) {
         (StatusCode::TOO_MANY_REQUESTS, b"sync_sessions_exceeded") => {
             RelayWatchError::SessionsExceeded

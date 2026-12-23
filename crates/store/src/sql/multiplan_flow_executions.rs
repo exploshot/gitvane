@@ -5,7 +5,7 @@ use shared_types::flow::{
 use shared_types::multiplan::MultiplanPrStatus;
 
 use crate::durable_engine::DurableEngine;
-use crate::engine::{Snapshot, WriteSet};
+use crate::engine::{FLOW_EXECUTIONS_BY_MULTIPLAN_PR, RecordKey, Snapshot, WriteSet};
 use crate::sql::flow_executions::{
     get_flow_execution, multiplan_executions, stage_create_execution, stage_new_execution,
     stage_update_execution,
@@ -127,6 +127,21 @@ fn approval(execution: &FlowExecution) -> Result<&MultiplanFlowApproval> {
         .multiplan_approval
         .as_ref()
         .ok_or_else(|| rejected(MultiplanRejection::ApprovalRequired))
+}
+
+pub(crate) fn is_building(snapshot: &Snapshot, multiplan_id: &str, pr_id: &str) -> Result<bool> {
+    snapshot.try_any_in_prefix(
+        &FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+        &RecordKey::new().text(multiplan_id).text(pr_id),
+        |(_, id)| {
+            Ok(matches!(
+                get_flow_execution(snapshot, id)?.state,
+                FlowExecutionState::Running
+                    | FlowExecutionState::WaitingReview
+                    | FlowExecutionState::WaitingGateRetry
+            ))
+        },
+    )
 }
 
 fn require_latest(snapshot: &Snapshot, execution: &FlowExecution) -> Result<()> {
@@ -267,6 +282,43 @@ fn stage_create_multiplan_execution(
 }
 
 impl SqlStore {
+    pub async fn has_multiplan_build(
+        &self,
+        multiplan_id: String,
+        pr_id: String,
+        content_hash: String,
+    ) -> Result<bool> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            let snapshot = durable.snapshot()?;
+            snapshot.try_any_in_prefix(
+                &FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+                &RecordKey::new().text(&multiplan_id).text(&pr_id),
+                |(_, id)| {
+                    let execution = get_flow_execution(&snapshot, id)?;
+                    Ok(!matches!(
+                        execution.state,
+                        FlowExecutionState::Interrupted | FlowExecutionState::Unavailable
+                    ) && execution
+                        .package
+                        .multiplan_approval
+                        .as_ref()
+                        .is_some_and(|gate| gate.approved_content_hash == content_hash))
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn is_multiplan_pr_building(
+        &self,
+        multiplan_id: String,
+        pr_id: String,
+    ) -> Result<bool> {
+        let durable = self.durable_handle();
+        self.read(move || is_building(&durable.snapshot()?, &multiplan_id, &pr_id)).await
+    }
+
     pub async fn list_multiplan_flow_executions(
         &self,
         multiplan_id: String,
@@ -313,31 +365,6 @@ impl SqlStore {
                 })
             },
         )
-        .await
-    }
-
-    pub async fn create_multiplan_flow_execution(
-        &self,
-        execution: FlowExecution,
-        expected_multiplan_revision: i64,
-    ) -> Result<FlowExecution> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&execution, &expected_multiplan_revision))?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let mut writes = WriteSet::new();
-                let mut plan = PlanState::load(snapshot, &approval(&execution)?.multiplan_id)?;
-                let saved = stage_create_multiplan_execution(
-                    snapshot,
-                    &mut writes,
-                    &mut plan,
-                    execution.clone(),
-                    expected_multiplan_revision,
-                    false,
-                )?;
-                plan.stage(&mut writes)?;
-                Ok((writes, saved))
-            })
-        })
         .await
     }
 

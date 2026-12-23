@@ -1,0 +1,397 @@
+use crate::{
+    App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
+    IntoElement, LayoutId, MouseDownEvent, Pixels, Style, StyleRefinement, Styled, Window,
+};
+use futures::{StreamExt, channel::mpsc};
+use refineable::Refineable;
+use std::{cell::RefCell, rc::Rc};
+
+const LOOPBACK_PREFIX: &str = "http://127.0.0.1:";
+const URL_PORT_ENDS: [char; 3] = ['/', '?', '#'];
+const WEB_VIEW_ID: &str = "web-view";
+
+/// Why a platform cannot show web content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebViewUnavailable {
+    /// The platform has no web view.
+    Platform,
+    /// The system is too old to restrict the network access of a page, so nothing was loaded.
+    Outdated,
+    /// The network restriction could not be installed, so nothing was loaded.
+    Policy,
+}
+
+/// A script that runs in the page, and the one channel through which the page can answer it.
+#[derive(Clone, Debug)]
+pub struct WebViewScript {
+    /// JavaScript that runs at the start of every document of the main frame. It shares the
+    /// JavaScript world of the page, so the page can change it and can forge its messages.
+    pub source: String,
+    /// Name of the message handler, reached as `window.webkit.messageHandlers.<channel>`.
+    pub channel: String,
+    /// Longest message the channel accepts, in UTF-16 code units.
+    pub message_limit: usize,
+}
+
+/// Something the page posted. Untrusted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebViewMessage {
+    /// A string within the limit.
+    Text(String),
+    /// Anything else. Its content is dropped.
+    Refused,
+}
+
+/// The document in the main frame and what it posted last.
+#[derive(Debug, Default)]
+pub struct WebViewDocument {
+    /// Counts the documents the view has shown.
+    pub number: u64,
+    /// The newest message of this document, unless it was taken before.
+    pub message: Option<WebViewMessage>,
+}
+
+/// What happened inside a web view. Never carries page content: see [`WebViewDocument`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebViewEvent {
+    /// A navigation started.
+    Started,
+    /// The main frame shows another document, or its document posted a message. See
+    /// [`WebViewEvents::take_document`].
+    Document,
+    /// The page finished loading.
+    Finished,
+    /// The page failed to load.
+    Failed,
+    /// A navigation, new window or download outside the policy was refused.
+    Refused,
+    /// The process that renders the page ended.
+    Crashed,
+    /// The web view cannot be shown.
+    Unavailable(WebViewUnavailable),
+}
+
+/// A step the host takes in the page's own history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebViewNavigation {
+    /// Go to the previous page.
+    Back,
+    /// Go to the next page.
+    Forward,
+    /// Load the current page again.
+    Reload,
+}
+
+#[derive(Default)]
+struct WebViewMailbox {
+    document: WebViewDocument,
+    announced: bool,
+}
+
+/// Reports events from the platform to the owner of a [`WebViewHandle`]. Only the newest message
+/// waits for the owner, so a page cannot fill the memory of the app.
+#[derive(Clone)]
+pub struct WebViewEventSender {
+    events: mpsc::UnboundedSender<WebViewEvent>,
+    mailbox: Rc<RefCell<WebViewMailbox>>,
+}
+
+impl WebViewEventSender {
+    /// Reports `event`.
+    pub fn send(&self, event: WebViewEvent) {
+        self.events.unbounded_send(event).ok();
+    }
+
+    /// Reports that the main frame shows another document. Drops the message of the previous one.
+    pub fn begin_document(&self) {
+        self.change(|document| {
+            document.number += 1;
+            document.message = None;
+        });
+    }
+
+    /// Reports a message of the current document.
+    pub fn post(&self, message: WebViewMessage) {
+        self.change(|document| document.message = Some(message));
+    }
+
+    fn change(&self, change: impl FnOnce(&mut WebViewDocument)) {
+        let mut mailbox = self.mailbox.borrow_mut();
+        change(&mut mailbox.document);
+        if !mailbox.announced {
+            mailbox.announced = true;
+            self.send(WebViewEvent::Document);
+        }
+    }
+}
+
+/// Reports that the page took the keyboard focus from the window.
+pub type WebViewFocusSender = mpsc::UnboundedSender<()>;
+
+/// Receives the events of a [`WebViewHandle`].
+pub struct WebViewEvents {
+    events: mpsc::UnboundedReceiver<WebViewEvent>,
+    mailbox: Rc<RefCell<WebViewMailbox>>,
+}
+
+impl WebViewEvents {
+    /// Waits for the next event. `None` once the handle and its view are gone.
+    pub async fn next(&mut self) -> Option<WebViewEvent> {
+        self.events.next().await
+    }
+
+    /// Takes the newest message together with the number of the document that posted it.
+    pub fn take_document(&self) -> WebViewDocument {
+        let mut mailbox = self.mailbox.borrow_mut();
+        mailbox.announced = false;
+        WebViewDocument {
+            number: mailbox.document.number,
+            message: mailbox.document.message.take(),
+        }
+    }
+}
+
+/// A native web view restricted to one loopback port. Dropping it removes the view.
+pub trait PlatformWebView {
+    /// Loads a URL of the permitted origin.
+    fn load(&self, url: &str);
+    /// Moves through the history of the page.
+    fn navigate(&self, navigation: WebViewNavigation);
+    /// Runs JavaScript in the main frame. Its result is dropped.
+    fn run_script(&self, source: &str);
+    /// Shows the part of `bounds` that lies inside `visible`, in window coordinates.
+    fn place(&self, bounds: Bounds<Pixels>, visible: Bounds<Pixels>);
+    /// Hides the view and returns its keyboard focus to the window.
+    fn hide(&self);
+    /// Returns the keyboard focus to the window.
+    fn release_focus(&self);
+}
+
+/// Whether `url`, in serialized form, belongs to the plain HTTP origin of `port` on 127.0.0.1.
+pub fn is_loopback_url(port: u16, url: &str) -> bool {
+    url.strip_prefix(LOOPBACK_PREFIX)
+        .and_then(|rest| rest.strip_prefix(port.to_string().as_str()))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(URL_PORT_ENDS))
+}
+
+fn loopback_port(url: &str) -> Option<u16> {
+    let port = url
+        .strip_prefix(LOOPBACK_PREFIX)?
+        .split(URL_PORT_ENDS)
+        .next()?
+        .parse::<u16>()
+        .ok()?;
+    is_loopback_url(port, url).then_some(port)
+}
+
+enum WebViewSlot {
+    Unopened(String),
+    Open(Box<dyn PlatformWebView>),
+    Unavailable,
+}
+
+struct WebViewState {
+    port: u16,
+    script: Option<WebViewScript>,
+    events: WebViewEventSender,
+    slot: WebViewSlot,
+    presence: u64,
+}
+
+/// Owns one web view that may only show the origin of one loopback port.
+#[derive(Clone)]
+pub struct WebViewHandle(Rc<RefCell<WebViewState>>);
+
+impl WebViewHandle {
+    /// Creates a handle that shows `url` and stays on its origin. `None` unless that origin is
+    /// plain HTTP on a port of 127.0.0.1. The native view opens when its element is first painted.
+    pub fn new(url: &str, script: Option<WebViewScript>) -> Option<(Self, WebViewEvents)> {
+        let port = loopback_port(url)?;
+        let (events, receiver) = mpsc::unbounded();
+        let mailbox = Rc::new(RefCell::new(WebViewMailbox::default()));
+        let receiver = WebViewEvents {
+            events: receiver,
+            mailbox: mailbox.clone(),
+        };
+        let state = WebViewState {
+            port,
+            script,
+            events: WebViewEventSender { events, mailbox },
+            slot: WebViewSlot::Unopened(url.to_owned()),
+            presence: 0,
+        };
+        Some((Self(Rc::new(RefCell::new(state))), receiver))
+    }
+
+    /// Moves through the history of the page.
+    pub fn navigate(&self, navigation: WebViewNavigation) {
+        self.with_view(|view| view.navigate(navigation));
+    }
+
+    /// Runs JavaScript in the page. Does nothing before the native view is open.
+    pub fn run_script(&self, source: &str) {
+        self.with_view(|view| view.run_script(source));
+    }
+
+    fn open(&self, window: &Window, cx: &App) {
+        let mut state = self.0.borrow_mut();
+        let WebViewSlot::Unopened(url) = &state.slot else {
+            return;
+        };
+        let (focus, mut focused) = mpsc::unbounded();
+        let opened = window.platform_window.open_web_view(
+            state.port,
+            state.script.as_ref(),
+            state.events.clone(),
+            focus,
+        );
+        state.slot = match opened {
+            Ok(view) => {
+                view.load(url);
+                window
+                    .spawn(cx, async move |cx| {
+                        while focused.next().await.is_some() {
+                            if cx.update(|window, cx| window.blur(cx)).is_err() {
+                                return;
+                            }
+                        }
+                    })
+                    .detach();
+                WebViewSlot::Open(view)
+            }
+            Err(reason) => {
+                state.events.send(WebViewEvent::Unavailable(reason));
+                WebViewSlot::Unavailable
+            }
+        };
+    }
+
+    fn arrive(&self) -> WebViewPresence {
+        let mut state = self.0.borrow_mut();
+        state.presence += 1;
+        WebViewPresence {
+            handle: self.clone(),
+            presence: state.presence,
+        }
+    }
+
+    fn with_view(&self, run: impl FnOnce(&dyn PlatformWebView)) {
+        if let WebViewSlot::Open(view) = &self.0.borrow().slot {
+            run(view.as_ref());
+        }
+    }
+}
+
+struct WebViewPresence {
+    handle: WebViewHandle,
+    presence: u64,
+}
+
+impl Drop for WebViewPresence {
+    fn drop(&mut self) {
+        if self.handle.0.borrow().presence == self.presence {
+            self.handle.with_view(|view| view.hide());
+        }
+    }
+}
+
+/// An element that shows a [`WebViewHandle`] in its bounds.
+pub struct WebView {
+    handle: WebViewHandle,
+    style: StyleRefinement,
+}
+
+/// Creates an element for `handle`. A handle may be in the tree once per frame.
+pub fn web_view(handle: &WebViewHandle) -> WebView {
+    WebView {
+        handle: handle.clone(),
+        style: StyleRefinement::default(),
+    }
+}
+
+impl Element for WebView {
+    type RequestLayoutState = ();
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        let address = Rc::as_ptr(&self.handle.0) as usize;
+        Some(ElementId::named_usize(WEB_VIEW_ID, address))
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+    }
+
+    fn paint(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        hitbox: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(global_id) = global_id {
+            window.with_element_state(global_id, |presence, _| {
+                let presence = match presence {
+                    Some(presence) => presence,
+                    None => self.handle.arrive(),
+                };
+                ((), presence)
+            });
+        }
+        self.handle.open(window, cx);
+        let visible = bounds.intersect(&hitbox.content_mask.bounds);
+        let covered = visible.is_empty() || window.is_covered(hitbox);
+        self.handle.with_view(|view| {
+            if covered {
+                view.hide();
+            } else {
+                view.place(bounds, visible);
+            }
+        });
+        let handle = self.handle.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, _, _, _| {
+            handle.with_view(|view| view.release_focus());
+        });
+    }
+}
+
+impl IntoElement for WebView {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Styled for WebView {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}

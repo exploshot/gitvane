@@ -2,11 +2,23 @@ use crate::repository::repository_identity;
 use git2::Repository;
 use shared_errors::Error;
 use std::path::{Component, Path};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 const OPERATION: &str = "checkout_refused";
 const ADMIN_DIRECTORY: &str = "worktrees";
 #[cfg(unix)]
 const LOCK_FILE: &str = "gitvane-checkout.lock";
+#[cfg(unix)]
+const LOCK_WAIT: Duration = Duration::from_secs(30);
+#[cfg(unix)]
+const LOCK_RETRY: Duration = Duration::from_millis(10);
+#[cfg(unix)]
+const LOCK_TASK: &str = "checkout reservation";
+#[cfg(unix)]
+const UNRECORDED_HOLDER: &str = "a process that recorded no id";
+#[cfg(unix)]
+const MAX_HOLDER_BYTES: usize = 16;
 #[cfg(unix)]
 const HEAD_FILE: &str = "HEAD";
 const SYMBOLIC_PREFIX: &str = "ref: ";
@@ -22,14 +34,14 @@ pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
 
 #[cfg(unix)]
 pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
-    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
+    use rustix::fs::{Mode, OFlags, open, openat};
 
     let directory = open(
         common,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|error| refusal(error.to_string()))?;
+    .map_err(|error| refusal(format!("{}: {error}", common.display())))?;
     let descriptor = openat(
         &directory,
         LOCK_FILE,
@@ -41,8 +53,57 @@ pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
     if !file.metadata().map_err(|error| refusal(error.to_string()))?.is_file() {
         return Err(refusal("checkout reservation lock is not a regular file"));
     }
-    flock(&file, FlockOperation::LockExclusive).map_err(|error| refusal(error.to_string()))?;
+    hold_within_wait(&file, common)?;
+    if let Err(error) = record_holder(&file) {
+        tracing::warn!(%error, "checkout reservation holder was not recorded");
+    }
     Ok(file)
+}
+
+#[cfg(unix)]
+fn hold_within_wait(file: &std::fs::File, common: &Path) -> Result<(), Error> {
+    use rustix::fs::{FlockOperation, flock};
+    use rustix::io::Errno;
+
+    let started = Instant::now();
+    loop {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK) if started.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            Err(Errno::WOULDBLOCK) => {
+                return Err(Error::RepositoryLeaseBusy {
+                    worktree_path: common.display().to_string(),
+                    owner: recorded_holder(file)?,
+                    task_id: LOCK_TASK.to_owned(),
+                });
+            }
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(refusal(error.to_string())),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn record_holder(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    file.set_len(0)?;
+    file.write_all_at(std::process::id().to_string().as_bytes(), 0)
+}
+
+#[cfg(unix)]
+fn recorded_holder(file: &std::fs::File) -> Result<String, Error> {
+    use std::os::unix::fs::FileExt;
+
+    let mut bytes = [0; MAX_HOLDER_BYTES];
+    let length = file.read_at(&mut bytes, 0).map_err(|error| refusal(error.to_string()))?;
+    let holder = String::from_utf8_lossy(&bytes[..length]);
+    if holder.is_empty() || !holder.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(UNRECORDED_HOLDER.to_owned());
+    }
+    Ok(format!("process {holder}, the last one recorded"))
 }
 
 #[cfg(not(unix))]

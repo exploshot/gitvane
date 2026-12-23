@@ -7,33 +7,11 @@ const RESOLVE_REVISION: &str = "resolve_revision";
 const MAX_REVISION_BYTES: usize = 4096;
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const IS_ANCESTOR: &str = "is_ancestor";
-const MIN_OID_PREFIX_LENGTH: usize = 4;
 const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
 const FIRST_PARENT_ROOT: &str = "first_parent_root";
 const SHALLOW_ROOT: &str = "shallow repository has no stable root commit";
 const FIRST_PARENT_WALK: &str = "first_parent_window";
 const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
-
-pub fn resolve_commit_oid_prefix(repo_path: &str, prefix: &str) -> Result<String, Error> {
-    if !(MIN_OID_PREFIX_LENGTH..=crate::validation::MAX_OID_HEX_LEN).contains(&prefix.len())
-        || !prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(Error::RevisionInvalid { revision: prefix.to_owned() });
-    }
-    let repo = open_repository(repo_path)?;
-    let object = repo.find_object_by_prefix(prefix, None).map_err(|error| match error.code() {
-        ErrorCode::NotFound => Error::RevisionNotFound { revision: prefix.to_owned() },
-        ErrorCode::Ambiguous => Error::RevisionAmbiguous { revision: prefix.to_owned() },
-        ErrorCode::InvalidSpec | ErrorCode::Invalid => {
-            Error::RevisionInvalid { revision: prefix.to_owned() }
-        }
-        _ => git_err(RESOLVE_REVISION, error),
-    })?;
-    let commit = object
-        .as_commit()
-        .ok_or_else(|| Error::RevisionNotCommit { revision: prefix.to_owned() })?;
-    Ok(commit.id().to_string())
-}
 
 pub(crate) fn revparse_checked<'repo>(
     repo: &'repo git2::Repository,
@@ -162,11 +140,16 @@ pub fn resolve_merge_base(
     let repo = open_repository(repo_path)?;
     let base_oid = parse_oid(&repo, base_sha)?;
     let head_oid = parse_oid(&repo, head_sha)?;
-    let base = repo.find_commit(base_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
-    let head = repo.find_commit(head_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
-    repo.merge_base(base.id(), head.id())
+    let missing = |revision: String, error: git2::Error| match error.code() {
+        ErrorCode::NotFound => Error::RevisionNotFound { revision },
+        _ => git_err(RESOLVE_MERGE_BASE, error),
+    };
+    for oid in [base_oid, head_oid] {
+        repo.find_commit(oid).map_err(|error| missing(oid.to_string(), error))?;
+    }
+    repo.merge_base(base_oid, head_oid)
         .map(|oid| oid.to_string())
-        .map_err(|error| git_err(RESOLVE_MERGE_BASE, error))
+        .map_err(|error| missing(format!("{base_oid}...{head_oid}"), error))
 }
 
 pub fn is_ancestor(

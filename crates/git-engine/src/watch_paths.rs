@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use git2::{ErrorCode, Index, Repository};
 use shared_errors::Error;
 
-use crate::change_token::{COMMON_ENTRIES, WORKTREE_ENTRIES};
+use crate::change_token::{CONFIG_ENTRIES, REF_ENTRIES, WORKTREE_ENTRIES};
 use crate::repository::{git_err, open_repository};
+use crate::worktrees::REMOVAL_STAGING_PREFIX;
 
 const LOCK_SUFFIX: &str = ".lock";
 const INDEX_LOCK_FILE_NAME: &str = "index.lock";
 const INDEX_ENTRY: &str = "index";
 const GIT_ENTRY: &str = ".git";
+const LISTED_WORKTREE_ENTRIES: [&str; 3] = ["HEAD", "gitdir", "locked"];
 const WORKTREE_METADATA_DIRECTORY: &str = "worktrees";
 const STATUS_REFRESH_FILE_NAME: &str = "gitvane-status-refresh";
 const LEASE_FILE_PREFIX: &str = "gitvane-lease";
@@ -34,13 +36,14 @@ pub fn repository_watch_paths(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepositoryWatchImpact {
     pub repository: bool,
+    pub every_checkout: bool,
     pub current: bool,
     pub checkouts: BTreeSet<PathBuf>,
 }
 
 impl RepositoryWatchImpact {
     pub fn everything() -> Self {
-        Self { repository: true, ..Self::default() }
+        Self { repository: true, every_checkout: true, ..Self::default() }
     }
 
     pub fn is_none(&self) -> bool {
@@ -53,6 +56,7 @@ impl RepositoryWatchImpact {
 
     pub fn merge(&mut self, other: Self) {
         self.repository |= other.repository;
+        self.every_checkout |= other.every_checkout;
         self.current |= other.current;
         self.checkouts.extend(other.checkouts);
     }
@@ -83,9 +87,9 @@ impl WatchedWorktree {
 
     fn touched(&self) -> RepositoryWatchImpact {
         RepositoryWatchImpact {
-            repository: false,
             current: self.current,
             checkouts: BTreeSet::from([self.root.clone()]),
+            ..RepositoryWatchImpact::default()
         }
     }
 
@@ -180,12 +184,38 @@ impl RepositoryWatchRelevance {
         if !relevant {
             return Ok(RepositoryWatchImpact::default());
         }
-        let staged = self
-            .worktrees
-            .iter()
-            .find(|worktree| relative == Path::new(INDEX_ENTRY) && worktree.git_dir == directory);
-        Ok(staged.map_or_else(RepositoryWatchImpact::everything, WatchedWorktree::touched))
+        let owner = self.worktrees.iter().find(|worktree| worktree.git_dir == directory);
+        if let (Some(worktree), Some(entry)) = (owner, entry_of(&WORKTREE_ENTRIES, relative)) {
+            let repository = entry != INDEX_ENTRY
+                && (worktree.current || LISTED_WORKTREE_ENTRIES.contains(&entry));
+            return Ok(RepositoryWatchImpact { repository, ..worktree.touched() });
+        }
+        if let Some(root) = owner.and_then(|main| unregistered_checkout(&main.repository, relative))
+        {
+            return Ok(RepositoryWatchImpact {
+                checkouts: BTreeSet::from([root]),
+                ..RepositoryWatchImpact::default()
+            });
+        }
+        if entry_of(&REF_ENTRIES, relative).is_some() {
+            return Ok(RepositoryWatchImpact {
+                repository: true,
+                ..RepositoryWatchImpact::default()
+            });
+        }
+        Ok(RepositoryWatchImpact::everything())
     }
+}
+
+fn unregistered_checkout(repository: &Repository, relative: &Path) -> Option<PathBuf> {
+    let registration = relative.parent()?;
+    let staged = relative.file_name()? == INDEX_ENTRY
+        && registration.parent()? == Path::new(WORKTREE_METADATA_DIRECTORY);
+    if !staged {
+        return None;
+    }
+    let worktree = repository.find_worktree(registration.file_name()?.to_str()?).ok()?;
+    worktree.path().canonicalize().ok()
 }
 
 fn is_read_artifact(relative: &Path) -> bool {
@@ -207,14 +237,28 @@ fn is_read_artifact(relative: &Path) -> bool {
 }
 
 fn is_bulk_git_store(relative: &Path) -> bool {
-    BULK_GIT_STORES.iter().any(|store| relative.starts_with(store) && relative != Path::new(store))
+    let staged_removal = relative
+        .components()
+        .next()
+        .and_then(|first| first.as_os_str().to_str())
+        .is_some_and(|name| name.starts_with(REMOVAL_STAGING_PREFIX));
+    staged_removal
+        || BULK_GIT_STORES
+            .iter()
+            .any(|store| relative.starts_with(store) && relative != Path::new(store))
 }
 
 fn is_git_state_path(relative: &Path) -> bool {
     relative.as_os_str().is_empty()
-        || WORKTREE_ENTRIES.iter().chain(COMMON_ENTRIES.iter()).any(|entry| {
-            relative.starts_with(entry) || relative == Path::new(&format!("{entry}{LOCK_SUFFIX}"))
-        })
+        || [&WORKTREE_ENTRIES[..], &CONFIG_ENTRIES[..], &REF_ENTRIES[..]]
+            .into_iter()
+            .any(|entries| entry_of(entries, relative).is_some())
+}
+
+fn entry_of(entries: &[&'static str], relative: &Path) -> Option<&'static str> {
+    entries.iter().copied().find(|entry| {
+        relative.starts_with(entry) || relative == Path::new(&format!("{entry}{LOCK_SUFFIX}"))
+    })
 }
 
 // NGG-954: a write to a gitignored file or a non-state git-dir file (e.g.

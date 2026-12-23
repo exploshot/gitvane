@@ -40,6 +40,8 @@ const CLONE_FAILURE_CODE: &str = "remote_clone";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
 const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
     then gv rebase continue, skip or abort";
+const CLONE_CHECKOUT_MESSAGE: &str =
+    "the repository was cloned, but its files could not be checked out; retry the checkout in";
 const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
 
 pub fn settle_live<T>(
@@ -93,6 +95,7 @@ pub enum Failure {
     PartialActions { source: Box<Failure>, actions: String },
     MicroVmRefused { source: Box<Failure>, refusal: MicroVmRefusal },
     Clone { failure: CloneFailure, detail: Option<String> },
+    CloneCheckout { destination: String, detail: Option<String> },
     CloneCancelled,
 }
 
@@ -116,49 +119,35 @@ impl From<&Error> for Failure {
     }
 }
 
+fn clap_context_error(detail: &str) -> Error {
+    Error::Repo { operation: CLAP_CONTEXT_OPERATION, path: None, detail: detail.to_owned() }
+}
+
 impl Failure {
     pub fn from_clap(error: &clap::Error) -> Result<Self, Error> {
         let reason = if error.kind() == ErrorKind::ValueValidation {
             let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
-                return Err(Error::Repo {
-                    operation: CLAP_CONTEXT_OPERATION,
-                    path: None,
-                    detail: "value validation has no argument name".to_owned(),
-                });
+                return Err(clap_context_error("value validation has no argument name"));
             };
-            let source = StdError::source(error).ok_or_else(|| Error::Repo {
-                operation: CLAP_CONTEXT_OPERATION,
-                path: None,
-                detail: "value validation has no parser error".to_owned(),
-            })?;
+            let source = StdError::source(error)
+                .ok_or_else(|| clap_context_error("value validation has no parser error"))?;
             let message = match source.downcast_ref::<Error>().and_then(Error::validation_reason) {
                 Some(reason) => reason.to_owned(),
                 None => source.to_string(),
             };
             format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
         } else if error.kind() == ErrorKind::MissingRequiredArgument {
-            let Some(ContextValue::Strings(arguments)) = error.get(ContextKind::InvalidArg) else {
-                return Err(Error::Repo {
-                    operation: CLAP_CONTEXT_OPERATION,
-                    path: None,
-                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
-                });
+            let arguments = match error.get(ContextKind::InvalidArg) {
+                Some(ContextValue::Strings(arguments)) if !arguments.is_empty() => arguments,
+                _ => return Err(clap_context_error(MISSING_REQUIRED_ARGUMENT_CONTEXT)),
             };
-            if arguments.is_empty() {
-                return Err(Error::Repo {
-                    operation: CLAP_CONTEXT_OPERATION,
-                    path: None,
-                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
-                });
-            }
             format!("{MISSING_REQUIRED_ARGUMENTS}: {}", arguments.join(", "))
         } else {
             let rendered = error.to_string();
-            let first_line = rendered.lines().next().ok_or_else(|| Error::Repo {
-                operation: CLAP_CONTEXT_OPERATION,
-                path: None,
-                detail: "clap error has no message".to_owned(),
-            })?;
+            let first_line = rendered
+                .lines()
+                .next()
+                .ok_or_else(|| clap_context_error("clap error has no message"))?;
             first_line.trim_start_matches(CLAP_ERROR_PREFIX).to_owned()
         };
         Ok(Self::Local(Error::Validation { reason }))
@@ -178,7 +167,9 @@ impl Failure {
             Self::Clone { failure: CloneFailure::DestinationRefused, .. } => {
                 Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }.code()
             }
-            Self::Clone { .. } | Self::CloneCancelled => CLONE_FAILURE_CODE,
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => {
+                CLONE_FAILURE_CODE
+            }
         }
     }
 
@@ -202,6 +193,7 @@ impl Failure {
                 CloneFailure::HostUnreachable => ErrorClass::Transport,
                 CloneFailure::GitFailed => ErrorClass::Internal,
             },
+            Self::CloneCheckout { .. } => ErrorClass::Internal,
             Self::CloneCancelled => ErrorClass::Refused,
         }
     }
@@ -229,6 +221,10 @@ impl Failure {
                 Some(detail) => format!("local clone {failure:?}: {detail}"),
                 None => format!("local clone {failure:?}"),
             },
+            Self::CloneCheckout { destination, detail } => match detail {
+                Some(detail) => format!("{CLONE_CHECKOUT_MESSAGE} {destination}: {detail}"),
+                None => format!("{CLONE_CHECKOUT_MESSAGE} {destination}"),
+            },
             Self::CloneCancelled => CLONE_CANCELLED_MESSAGE.to_owned(),
         }
     }
@@ -249,7 +245,9 @@ impl Failure {
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
             Self::MicroVmRefused { source, .. } => source.exit_code(),
-            Self::Clone { .. } | Self::CloneCancelled => exit_code(self.class()),
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => {
+                exit_code(self.class())
+            }
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -269,7 +267,7 @@ impl Failure {
             Self::PushUpstream { source } => source.warning(),
             Self::PartialActions { source, .. } => source.warning(),
             Self::MicroVmRefused { source, .. } => source.warning(),
-            Self::Clone { .. } | Self::CloneCancelled => None,
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
         }
     }
 
@@ -280,7 +278,7 @@ impl Failure {
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
             Self::MicroVmRefused { source, .. } => source.git_output(),
-            Self::Clone { .. } | Self::CloneCancelled => None,
+            Self::Clone { .. } | Self::CloneCheckout { .. } | Self::CloneCancelled => None,
             _ => None,
         }
     }
@@ -296,9 +294,11 @@ impl Failure {
             Self::PushUpstream { source } | Self::PartialActions { source, .. } => {
                 source.micro_vm_refusal()
             }
-            Self::Remote { .. } | Self::Host { .. } | Self::Clone { .. } | Self::CloneCancelled => {
-                None
-            }
+            Self::Remote { .. }
+            | Self::Host { .. }
+            | Self::Clone { .. }
+            | Self::CloneCheckout { .. }
+            | Self::CloneCancelled => None,
         }
     }
 

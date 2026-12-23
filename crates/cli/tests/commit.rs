@@ -14,9 +14,7 @@ const AMENDED_MESSAGE: &str = "add extra file, amended";
 
 fn stage_new_file(path: &Path, repo: &git2::Repository, name: &str, content: &str) {
     fs::write(path.join(name), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(name)).unwrap();
-    index.write().unwrap();
+    test_support::stage(repo, name);
 }
 
 fn json_without_identity<I, S>(repository: &Path, arguments: I) -> (i32, serde_json::Value)
@@ -33,6 +31,12 @@ where
         .arg("--json")
         .env("HOME", &isolated)
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_AUTHOR_NAME")
+        .env_remove("GIT_AUTHOR_EMAIL")
+        .env_remove("EMAIL")
         .env_remove("XDG_CONFIG_HOME")
         .output()
         .unwrap();
@@ -72,6 +76,15 @@ fn commit_refuses_without_configured_identity() {
     let (exit, reply) = json_without_identity(&fixture.path, ["commit", "-m", MESSAGE]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn repo_identity_reports_null_without_configured_identity() {
+    let fixture = repository();
+    let (exit, reply) = json_without_identity(&fixture.path, ["repo", "identity"]);
+    assert_eq!(exit, 0);
+    assert!(reply["result"].as_object().unwrap().contains_key("commit"));
+    assert_eq!(reply["result"]["commit"], serde_json::Value::Null);
 }
 
 #[test]

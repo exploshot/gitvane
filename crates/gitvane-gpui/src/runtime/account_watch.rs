@@ -5,9 +5,10 @@ use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
 use store::{RecordId, SqlStore};
 use workspace_runtime::gitvane_account::{GitVaneAccountService, WatchHint, WatchHints};
+use workspace_runtime::live_spaces::LiveSpaces;
 use workspace_runtime::pull_request_offline::find_offline_repository;
 
-use super::{RepositoryRuntime, RuntimeFuture, run_on};
+use super::{RepositoryRuntime, RuntimeFuture};
 use crate::pull_requests::connected_account;
 
 pub async fn resolve_hint(store: &SqlStore, hint: WatchHint) -> Result<Option<Vec<RecordId>>> {
@@ -28,8 +29,12 @@ pub async fn resolve_hint(store: &SqlStore, hint: WatchHint) -> Result<Option<Ve
 type WatchedRepositories = (Option<Vec<RecordId>>, Vec<(usize, RecordId)>);
 
 impl RepositoryRuntime {
-    pub async fn start_watch(&self, service: Arc<GitVaneAccountService>) -> Result<WatchHints> {
-        service.start_watch(self.providers()?.sync).await
+    pub async fn start_watch(
+        &self,
+        service: Arc<GitVaneAccountService>,
+        spaces: Arc<LiveSpaces>,
+    ) -> Result<WatchHints> {
+        service.start_watch(self.providers()?.sync, spaces).await
     }
 
     pub fn watch_repositories(
@@ -37,8 +42,7 @@ impl RepositoryRuntime {
         hint: Option<WatchHint>,
         open: Vec<ProviderRepository>,
     ) -> RuntimeFuture<WatchedRepositories> {
-        let providers = self.providers();
-        run_on(&self.handle, async move {
+        self.on_providers(move |providers| async move {
             let providers = providers?;
             let env = &providers.environment;
             let store = env.store();

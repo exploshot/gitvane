@@ -2,7 +2,7 @@ use git_engine::StagePathspecWarning;
 use git2::{FileMode, Oid, Repository, Signature};
 use shared_errors::Error;
 use std::path::Path;
-use std::process::Command;
+use test_support::commit_staged_to;
 
 const TRACKED: &str = "tracked.txt";
 const EMBEDDED: &str = "scratch/deep/checkout";
@@ -12,13 +12,9 @@ const INDEX_POPULATION: usize = 2;
 const PATHSPEC_INDEX_POPULATION: usize = 3;
 
 fn commit_file(repo: &Repository, path: &str) -> Oid {
-    let mut index = repo.index().expect("index");
-    index.add_path(Path::new(path)).expect("stage fixture file");
-    index.write().expect("write index");
-    let tree = repo.find_tree(index.write_tree().expect("tree id")).expect("tree");
+    test_support::stage(repo, path);
     let signature = Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])
-        .expect("commit fixture")
+    commit_staged_to(repo, Some("HEAD"), &[], "fixture", &signature)
 }
 
 fn fixture(path: &Path) -> (Repository, Oid) {
@@ -70,12 +66,8 @@ fn stage_whole_repository_stages_embedded_gitlink_and_tracked_change_like_git_ad
         || Ok(()),
     )
     .expect("stage whole repository");
-    let git_output = Command::new("git")
-        .arg("-C")
-        .arg(git_dir.path())
-        .args(["add", "."])
-        .output()
-        .expect("git add");
+    let git_output =
+        test_support::git_command(git_dir.path()).args(["add", "."]).output().expect("git add");
     assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
 
     let gv_modes = index_modes(&gv_repo);
@@ -132,9 +124,7 @@ fn directory_pathspecs_stage_embedded_gitlink_and_sibling_like_git_add() {
             || Ok(()),
         )
         .expect("stage directory pathspec");
-        let git_output = Command::new("git")
-            .arg("-C")
-            .arg(git_dir.path())
+        let git_output = test_support::git_command(git_dir.path())
             .args(["add", "--", pathspec])
             .output()
             .expect("git add");

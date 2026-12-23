@@ -15,7 +15,8 @@ pub const WORKTREES_COLUMN_NAME: &str = "Name";
 pub const WORKTREES_COLUMN_PATH: &str = "Path";
 pub const WORKTREES_COLUMN_BRANCH: &str = "Branch";
 pub const WORKTREES_COLUMN_CHANGES: &str = "Changes";
-pub const WORKTREES_KEY_HINT: &str = "Esc closes";
+pub const WORKTREES_KEY_HINT: &str =
+    "\u{2191}\u{2193} select, Enter opens, Shift+F10 shows the menu, Esc closes";
 pub const WORKTREES_REVEAL_REMOTE: &str = "Remote worktrees cannot be revealed locally";
 pub const WORKTREES_CREATE_NEW_BRANCH: &str = "New branch";
 pub const WORKTREES_CREATE_EXISTING_BRANCH: &str = "Existing branch";
@@ -36,7 +37,7 @@ pub const FORCE_REMOVE_WORKTREE_WARNING: &str =
 pub const WORKTREE_FORCE_REMOVE: &str = "Force remove";
 
 pub fn worktrees_total(count: usize) -> String {
-    format!("{count} worktrees")
+    super::plural(count, "worktree", "worktrees")
 }
 
 pub fn worktrees_with_changes(count: usize) -> String {

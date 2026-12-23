@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use gitvane_core::issue_previews;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, asset_admitted, connect_impl, disconnect_impl,
-    list_assigned_admitted, list_connections_impl, list_open_admitted, preview_admitted,
-    preview_request_admitted, put_binding_admitted,
+    list_connections_impl, list_issues_admitted, preview_admitted, preview_request_admitted,
+    put_binding_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
@@ -36,7 +36,7 @@ use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::credential_store::Keychain;
 use providers::issue_tracker::{
-    TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerTrustRoots,
+    TrackerClient, TrackerCredentialStore, TrackerHttpClient, TrackerIssueQuery, TrackerTrustRoots,
     ValidatedTrackerConnection, credential_fingerprint,
 };
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
@@ -325,7 +325,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         deployment: ProviderDeployment::SelfHosted,
         api_origin: format!("{}/api/v3", fixture.origin),
         web_origin: fixture.origin.clone(),
-        token: PROVIDER_TOKEN.to_owned(),
+        token: PROVIDER_TOKEN.to_owned().into(),
         token_kind: ProviderTokenKind::PersonalAccess,
         proxy: None,
         trusted_root_pem: None,
@@ -370,7 +370,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
             .unwrap();
     assert_eq!(closed.items.len(), 1);
     assert_eq!(closed.items[0].number, 6);
-    let shown = get_provider_issue_impl(&restored, mapped.clone(), 7).await.unwrap();
+    let shown = get_provider_issue_impl(&restored, mapped.clone(), 7, &|_| Ok(())).await.unwrap();
     assert_eq!(shown.title, "Local issue");
     assert_eq!(shown.details.as_ref().unwrap().comments.as_ref().unwrap().len(), 1);
     let hover_request_start = fixture.requests.lock().unwrap().len();
@@ -390,7 +390,7 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         ["/api/v3/repos/team/repo".to_owned(), "/api/v3/repos/team/repo/issues/7".to_owned(),]
     );
     assert!(matches!(
-        get_provider_issue_impl(&restored, mapped, 9).await.unwrap_err(),
+        get_provider_issue_impl(&restored, mapped, 9, &|_| Ok(())).await.unwrap_err(),
         Error::Validation { .. }
     ));
     let headless = gitvane_core::provider_accounts::Session::open_with_dependencies(
@@ -839,24 +839,26 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         }
         other => return Err(format!("unexpected preview: {other:?}").into()),
     };
-    let assigned = list_assigned_admitted(
+    let assigned = list_issues_admitted(
         &service,
         path.clone(),
         connection.connection_id.clone(),
         "NGG".to_owned(),
         0,
+        TrackerIssueQuery::Assigned,
         admitted_bindings,
     )
     .await?;
     assert!(
         matches!(assigned, TrackerIssueListOutcome::Fresh { issues, .. } if !issues.is_empty() && issues.len() == 1)
     );
-    let open = list_open_admitted(
+    let open = list_issues_admitted(
         &service,
         path.clone(),
         connection.connection_id.clone(),
         "NGG".to_owned(),
         0,
+        TrackerIssueQuery::Open,
         admitted_bindings,
     )
     .await?;

@@ -1,6 +1,8 @@
 use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    agent_tooling::ToolApprovalScope, pull_request_snapshot::PullRequestSnapshotManifest,
+    agent_tooling::ToolApprovalScope,
+    companion::{CompanionActionRecord, CompanionDevice},
+    pull_request_snapshot::PullRequestSnapshotManifest,
     repository_insights::HistorySizeReport,
 };
 
@@ -14,14 +16,15 @@ use crate::{
     advisory::records::{AdvisoryPointerRecord, AdvisoryProvenanceRecord, StoredAdvisoryPackage},
     agent_records::{
         StoredAgentArtifact, StoredAgentEgressAllowed, StoredAgentEgressDenial, StoredAgentRun,
-        StoredAgentRunInboxWake, StoredAgentRunProcessIdentity, StoredAgentRunProvenance,
-        StoredAgentRunStep, StoredAgentRunUnreadOutput, StoredAgentRunUsage,
-        StoredAgentRunUserLayer, StoredAgentToolCall, StoredBusClockState, StoredBusDeliveryRow,
-        StoredBusGrant, StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal,
-        StoredBusRetentionCursor, StoredBusThread, StoredMicroVmResidue, StoredMicroVmSession,
-        StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
-        StoredPoolState,
+        StoredAgentRunDelivery, StoredAgentRunInboxWake, StoredAgentRunProcessIdentity,
+        StoredAgentRunProvenance, StoredAgentRunStep, StoredAgentRunUnreadOutput,
+        StoredAgentRunUsage, StoredAgentRunUserLayer, StoredAgentToolCall, StoredBusClockState,
+        StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
+        StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread, StoredMicroVmResidue,
+        StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+        StoredPoolHistoryRetention, StoredPoolState, StoredSpending,
     },
+    code_index::{CodeSegment, CodeTreeFiles, StoredCodeManifest, StoredCodePostings},
     conflict_agent_drafts::StoredDraftRow,
     durable_blob::DurableBlob,
     job_sequence_ledger::LedgerHighWater,
@@ -49,7 +52,8 @@ use crate::{
         multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository,
         stack_group::StoredDroppedChange,
-        team_spaces::{StoredSpaceEntry, StoredSpaceLink, StoredSpaceRecord},
+        team_document_generations::StoredGeneration,
+        team_spaces::{LinkRecord, StoredSpaceDocument, StoredSpaceEntry, StoredSpaceRecord},
     },
 };
 
@@ -71,8 +75,23 @@ pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
 pub const DEPENDENCY_INVENTORY: Keyspace<CachedDependencyInventory> =
     Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 9, DurabilityClass::Relaxed);
 
+pub const CODE_INDEX_MANIFESTS: Keyspace<StoredCodeManifest> =
+    Keyspace::new("cache.code_index_manifests", &[0x20, 0x03], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_SEGMENTS: Keyspace<CodeSegment> =
+    Keyspace::new("cache.code_index_segments", &[0x20, 0x04], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_POSTINGS: Keyspace<StoredCodePostings> =
+    Keyspace::new("cache.code_index_postings", &[0x20, 0x05], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_FILES: Keyspace<CodeTreeFiles> =
+    Keyspace::new("cache.code_index_files", &[0x20, 0x07], 1, DurabilityClass::Relaxed);
+
+pub const CODE_INDEX_USES: Keyspace<i64> =
+    Keyspace::new("cache.code_index_uses", &[0x20, 0x06], 1, DurabilityClass::Relaxed);
+
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
-    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);
+    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 3, DurabilityClass::Synced);
 
 pub const REPOSITORY_COMMAND_OPTIONS: Keyspace<RepositoryCommandOptions> =
     Keyspace::new("durable.repository_command_options", &[0x30, 0x02], 1, DurabilityClass::Synced);
@@ -270,11 +289,23 @@ pub const TEAM_SPACES: Keyspace<StoredSpaceRecord> =
 pub const TEAM_SPACE_ENTRIES: Keyspace<StoredSpaceEntry> =
     Keyspace::new("durable.team_space_entries", &[0x3E, 0x07], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_DOCUMENTS: Keyspace<Vec<u8>> =
+pub const TEAM_SPACE_DOCUMENTS: Keyspace<StoredSpaceDocument> =
     Keyspace::new("durable.team_space_documents", &[0x3E, 0x08], 1, DurabilityClass::Synced);
 
-pub const TEAM_SPACE_LINKS: Keyspace<StoredSpaceLink> =
+pub const TEAM_SPACE_LINKS: Keyspace<LinkRecord> =
     Keyspace::new("durable.team_space_links", &[0x3E, 0x09], 1, DurabilityClass::Synced);
+
+pub const TEAM_REPOSITORY_IDS: Keyspace<String> =
+    Keyspace::new("durable.team_repository_ids", &[0x3E, 0x0C], 1, DurabilityClass::Synced);
+
+pub const COMPANION_DEVICES: Keyspace<CompanionDevice> =
+    Keyspace::new("durable.companion_devices", &[0x3E, 0x0A], 1, DurabilityClass::Synced);
+
+pub const COMPANION_ACTIONS: Keyspace<CompanionActionRecord> =
+    Keyspace::new("durable.companion_actions", &[0x3E, 0x0B], 1, DurabilityClass::Synced);
+
+pub const TEAM_DOCUMENT_GENERATIONS: Keyspace<StoredGeneration> =
+    Keyspace::new("durable.team_document_generations", &[0x3E, 0x0D], 1, DurabilityClass::Synced);
 
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
     Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
@@ -420,6 +451,9 @@ pub const AGENT_RUN_PROVENANCE: Keyspace<StoredAgentRunProvenance> =
 pub const AGENT_RUN_PROCESS_IDENTITY: Keyspace<StoredAgentRunProcessIdentity> =
     Keyspace::new("durable.agent_run_process_identity", &[0x55, 0x08], 1, DurabilityClass::Synced);
 
+pub const AGENT_RUN_DELIVERIES: Keyspace<StoredAgentRunDelivery> =
+    Keyspace::new("durable.agent_run_deliveries", &[0x55, 0x11], 1, DurabilityClass::Synced);
+
 pub const AGENT_RUN_USER_LAYERS: Keyspace<StoredAgentRunUserLayer> =
     Keyspace::new("durable.agent_run_user_layers", &[0x55, 0x09], 1, DurabilityClass::Synced);
 
@@ -435,6 +469,9 @@ pub const AGENT_RUN_INJECTED_CREDENTIALS: Keyspace<()> = Keyspace::new(
     1,
     DurabilityClass::Synced,
 );
+
+pub const AGENT_RUN_SPENDING: Keyspace<StoredSpending> =
+    Keyspace::new("durable.agent_run_spending", &[0x55, 0x12], 1, DurabilityClass::Synced);
 
 pub const AGENT_TOOL_CALLS: Keyspace<StoredAgentToolCall> =
     Keyspace::new("durable.agent_tool_calls", &[0x55, 0x0C], 1, DurabilityClass::Synced);
@@ -574,22 +611,6 @@ pub const POOL_HISTORY_RETENTION: Keyspace<StoredPoolHistoryRetention> = Keyspac
 
 pub const DURABLE_ACCOUNT_REGISTRY: Keyspace<Vec<u8>> =
     Keyspace::new("durable.durable_account_registry", &[0x54, 0x07], 1, DurabilityClass::Synced);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_SYNCED: Keyspace<String> =
-    Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_RELAXED: Keyspace<String> =
-    Keyspace::new("engine.probe_relaxed", &[0x7F, 0x02], 1, DurabilityClass::Relaxed);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_INDEXED_SOURCE: Keyspace<String> =
-    Keyspace::new("engine.probe_indexed_source", &[0x7F, 0x03], 1, DurabilityClass::Synced);
-
-#[cfg(feature = "test-support")]
-pub const PROBE_INDEX: Keyspace<()> =
-    Keyspace::new("engine.probe_index", &[0x7F, 0x04], 1, DurabilityClass::Synced);
 
 pub const REPOSITORIES: Keyspace<RepositoryRecord> =
     Keyspace::new("durable.repositories", &[0x70, 0x01], 1, DurabilityClass::Synced);
@@ -796,10 +817,7 @@ pub struct IndexSpec {
     pub index: KeyspacePrefix,
 }
 
-pub const REGISTERED_INDEXES: &[IndexSpec] = &[
-    #[cfg(feature = "test-support")]
-    IndexSpec { source: PROBE_INDEXED_SOURCE.prefix(), index: PROBE_INDEX.prefix() },
-];
+pub const REGISTERED_INDEXES: &[IndexSpec] = &[];
 
 pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
     let keyspaces = vec![
@@ -808,6 +826,11 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         LEASE_LEDGER.descriptor(),
         HISTORY_SIZE_REPORT.descriptor(),
         DEPENDENCY_INVENTORY.descriptor(),
+        CODE_INDEX_MANIFESTS.descriptor(),
+        CODE_INDEX_FILES.descriptor(),
+        CODE_INDEX_SEGMENTS.descriptor(),
+        CODE_INDEX_POSTINGS.descriptor(),
+        CODE_INDEX_USES.descriptor(),
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
@@ -875,6 +898,10 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         TEAM_SPACE_ENTRIES.descriptor(),
         TEAM_SPACE_DOCUMENTS.descriptor(),
         TEAM_SPACE_LINKS.descriptor(),
+        TEAM_REPOSITORY_IDS.descriptor(),
+        COMPANION_DEVICES.descriptor(),
+        COMPANION_ACTIONS.descriptor(),
+        TEAM_DOCUMENT_GENERATIONS.descriptor(),
         LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
         CONFLICT_AGENT_DRAFTS.descriptor(),
         CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
@@ -913,12 +940,14 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_RUN_STEPS_BY_RUN.descriptor(),
         AGENT_RUN_EVENT_CLOCK.descriptor(),
         AGENT_RUN_USAGE.descriptor(),
+        AGENT_RUN_DELIVERIES.descriptor(),
         AGENT_RUN_PROVENANCE.descriptor(),
         AGENT_RUN_PROCESS_IDENTITY.descriptor(),
         AGENT_RUN_USER_LAYERS.descriptor(),
         AGENT_RUN_UNREAD_OUTPUT.descriptor(),
         AGENT_RUN_INBOX_WAKES.descriptor(),
         AGENT_RUN_INJECTED_CREDENTIALS.descriptor(),
+        AGENT_RUN_SPENDING.descriptor(),
         AGENT_TOOL_CALLS.descriptor(),
         AGENT_ARTIFACTS.descriptor(),
         AGENT_ARTIFACTS_BY_RUN.descriptor(),
@@ -1002,17 +1031,6 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
     [keyspaces, probe_keyspaces()].concat()
 }
 
-#[cfg(feature = "test-support")]
-fn probe_keyspaces() -> Vec<KeyspaceDescriptor> {
-    vec![
-        PROBE_SYNCED.descriptor(),
-        PROBE_RELAXED.descriptor(),
-        PROBE_INDEXED_SOURCE.descriptor(),
-        PROBE_INDEX.descriptor(),
-    ]
-}
-
-#[cfg(not(feature = "test-support"))]
 fn probe_keyspaces() -> Vec<KeyspaceDescriptor> {
     Vec::new()
 }
@@ -1026,6 +1044,11 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     LEASE_LEDGER.prefix(),
     HISTORY_SIZE_REPORT.prefix(),
     DEPENDENCY_INVENTORY.prefix(),
+    CODE_INDEX_MANIFESTS.prefix(),
+    CODE_INDEX_FILES.prefix(),
+    CODE_INDEX_SEGMENTS.prefix(),
+    CODE_INDEX_POSTINGS.prefix(),
+    CODE_INDEX_USES.prefix(),
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),
@@ -1093,6 +1116,10 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     TEAM_SPACE_ENTRIES.prefix(),
     TEAM_SPACE_DOCUMENTS.prefix(),
     TEAM_SPACE_LINKS.prefix(),
+    TEAM_REPOSITORY_IDS.prefix(),
+    COMPANION_DEVICES.prefix(),
+    COMPANION_ACTIONS.prefix(),
+    TEAM_DOCUMENT_GENERATIONS.prefix(),
     LOCAL_TASK_LAUNCH_PROFILE.prefix(),
     CONFLICT_AGENT_DRAFTS.prefix(),
     CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),
@@ -1131,12 +1158,14 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_RUN_STEPS_BY_RUN.prefix(),
     AGENT_RUN_EVENT_CLOCK.prefix(),
     AGENT_RUN_USAGE.prefix(),
+    AGENT_RUN_DELIVERIES.prefix(),
     AGENT_RUN_PROVENANCE.prefix(),
     AGENT_RUN_PROCESS_IDENTITY.prefix(),
     AGENT_RUN_USER_LAYERS.prefix(),
     AGENT_RUN_UNREAD_OUTPUT.prefix(),
     AGENT_RUN_INBOX_WAKES.prefix(),
     AGENT_RUN_INJECTED_CREDENTIALS.prefix(),
+    AGENT_RUN_SPENDING.prefix(),
     AGENT_TOOL_CALLS.prefix(),
     AGENT_ARTIFACTS.prefix(),
     AGENT_ARTIFACTS_BY_RUN.prefix(),
@@ -1216,12 +1245,4 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     DRAFT_COMMENT_OWNERS.prefix(),
     SAVED_PR_VIEWS.prefix(),
     SAVED_PR_VIEW_PRESET_SEEDS.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_SYNCED.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_RELAXED.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_INDEXED_SOURCE.prefix(),
-    #[cfg(feature = "test-support")]
-    PROBE_INDEX.prefix(),
 ];

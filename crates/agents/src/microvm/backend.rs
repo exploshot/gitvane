@@ -67,6 +67,8 @@ const LAYER_DEVICE_TAG: u8 = 4;
 const SHARE_DEVICE_TAG: u8 = 5;
 const VSOCK_DEVICE_TAG: u8 = 6;
 const CONSOLE_DEVICE_TAG: u8 = 7;
+const ACCOUNT_DEVICE_TAG: u8 = 8;
+const ACCOUNT_DISK_FORBIDDEN_MODE: u32 = 0o077;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 #[cfg(target_os = "macos")]
 const VERIFIED_ARTIFACT_CACHE_LIMIT: usize = 64;
@@ -323,9 +325,34 @@ pub struct BackendSpec {
     memory_bytes: u64,
     scratch_bytes: u64,
     layers: Vec<GuestLayerDisk>,
+    account_disk: Option<PathBuf>,
 }
 
-const LAYER_SLOTS: [&str; 5] = ["codex", "claude-code", "rust-toolchain", "nix-builder", "user"];
+pub const ANTIGRAVITY_PROGRAM_DISK_NAME: &str = "antigravity-program";
+const LAYER_SLOTS: [&str; 7] = [
+    "codex",
+    "claude-code",
+    "rust-toolchain",
+    "nix-builder",
+    "user",
+    "antigravity",
+    ANTIGRAVITY_PROGRAM_DISK_NAME,
+];
+pub const ANTIGRAVITY_ACCOUNT_DISK_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(target_os = "macos")]
+const FIXED_BLOCK_DEVICES: usize = 2;
+#[cfg(target_os = "macos")]
+const ACCOUNT_BLOCK_DEVICES: usize = 1;
+#[cfg(target_os = "macos")]
+pub(crate) const BLOCK_DEVICES: std::ops::RangeInclusive<usize> =
+    FIXED_BLOCK_DEVICES..=FIXED_BLOCK_DEVICES + LAYER_SLOTS.len() + ACCOUNT_BLOCK_DEVICES;
+
+#[derive(Clone)]
+pub struct AntigravityDisks {
+    pub program: GuestLayerDisk,
+    pub account: PathBuf,
+    pub lease: Arc<dyn std::any::Any + Send + Sync>,
+}
 
 impl BackendSpec {
     pub fn session_id(&self) -> &MicroVmSessionId {
@@ -360,7 +387,7 @@ impl BackendSpec {
             || kernel == scratch_disk
             || base_disk == scratch_disk
         {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            return Err(invalid_guest_digest());
         }
         if !share.is_absolute()
             || !kernel.is_absolute()
@@ -385,7 +412,19 @@ impl BackendSpec {
             memory_bytes,
             scratch_bytes,
             layers: Vec::new(),
+            account_disk: None,
         })
+    }
+
+    pub fn with_account_disk(mut self, account_disk: Option<PathBuf>) -> Result<Self> {
+        if account_disk
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute() || self.layers.len() != LAYER_SLOTS.len())
+        {
+            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable));
+        }
+        self.account_disk = account_disk;
+        Ok(self)
     }
 
     pub fn with_layers(mut self, layers: Vec<GuestLayerDisk>) -> Result<Self> {
@@ -394,21 +433,17 @@ impl BackendSpec {
                 !layer.path.is_absolute() || !LAYER_SLOTS.contains(&layer.name.as_str())
             })
         {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            return Err(invalid_guest_digest());
         }
         let mut layers = layers;
         layers
             .sort_by_key(|layer| LAYER_SLOTS.iter().position(|name| *name == layer.name.as_str()));
         if layers.windows(2).any(|pair| pair[0].name == pair[1].name) {
-            return Err(refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
+            return Err(invalid_guest_digest());
         }
         let slot = |name: &str| LAYER_SLOTS.iter().position(|entry| *entry == name);
         let highest = match layers.last() {
-            Some(layer) => {
-                slot(&layer.name).ok_or_else(|| {
-                    refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest)
-                })? + 1
-            }
+            Some(layer) => slot(&layer.name).ok_or_else(invalid_guest_digest)? + 1,
             None => 0,
         };
         let mut ordered = Vec::new();
@@ -439,6 +474,7 @@ pub enum Device {
     BaseDisk { path: PathBuf, read_only: bool },
     ScratchDisk { path: PathBuf, read_only: bool },
     LayerDisk { path: PathBuf, read_only: bool },
+    AccountDisk { path: PathBuf },
     Share { host_path: PathBuf, guest_tag: &'static str, read_only: bool },
     Vsock { guest_cid: u32, relay_port: u32 },
     Console,
@@ -461,6 +497,7 @@ pub struct DevicePlan {
     layer_files: Vec<File>,
     layer_digests: Vec<[u8; SHA256_BYTES]>,
     layer_sizes: Vec<u64>,
+    account_file: Option<File>,
     kernel_bytes: u64,
     base_disk_bytes: u64,
     kernel_sha256: [u8; SHA256_BYTES],
@@ -490,7 +527,7 @@ impl DevicePlan {
     ) -> Result<Self> {
         if spec.session_id() != scratch.session_id() || spec.scratch_disk != scratch.scratch_path()
         {
-            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+            return Err(unsafe_worktree());
         }
         Self::from_spec_with_share_source(spec, held_share, None, Some(scratch))
     }
@@ -561,18 +598,12 @@ impl DevicePlan {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::DiskLimit));
         }
         let share_path = validate_share_path(&spec.share)?;
-        let share_file = held_share
-            .try_clone()
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-        let metadata = share_file
-            .metadata()
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let share_file = held_share.try_clone().map_err(|_| unsafe_worktree())?;
+        let metadata = share_file.metadata().map_err(|_| unsafe_worktree())?;
         if !metadata.is_dir() {
-            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+            return Err(unsafe_worktree());
         }
-        let path_metadata = open_share(&share_path)?
-            .metadata()
-            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        let path_metadata = open_share(&share_path)?.metadata().map_err(|_| unsafe_worktree())?;
         if metadata.dev() != path_metadata.dev() || metadata.ino() != path_metadata.ino() {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch));
         }
@@ -584,6 +615,14 @@ impl DevicePlan {
         for layer in &spec.layers {
             devices.push(Device::LayerDisk { path: layer.path.clone(), read_only: true });
         }
+        let account_file = spec
+            .account_disk
+            .as_ref()
+            .map(|path| {
+                devices.push(Device::AccountDisk { path: path.clone() });
+                open_account_disk(path)
+            })
+            .transpose()?;
         devices.extend([
             Device::Share {
                 host_path: share_path,
@@ -635,6 +674,7 @@ impl DevicePlan {
             layer_files,
             layer_digests: spec.layers.iter().map(|layer| layer.sha256).collect(),
             layer_sizes: spec.layers.iter().map(|layer| layer.bytes).collect(),
+            account_file,
             kernel_bytes: spec.kernel_bytes,
             base_disk_bytes: spec.base_disk_bytes,
             kernel_sha256: spec.kernel_sha256,
@@ -682,6 +722,16 @@ impl DevicePlan {
     }
     pub(crate) fn restored_setup(&self) -> bool {
         self.restored_setup
+    }
+    pub(crate) fn snapshot_bar(&self) -> Option<SnapshotFallbackReason> {
+        if self.restored_setup {
+            Some(SnapshotFallbackReason::RestoredSetup)
+        } else {
+            self.account_file.as_ref().map(|_| SnapshotFallbackReason::AccountDisk)
+        }
+    }
+    pub fn account_file(&self) -> Option<&File> {
+        self.account_file.as_ref()
     }
     pub fn layer_digests(&self) -> &[[u8; SHA256_BYTES]] {
         &self.layer_digests
@@ -738,6 +788,7 @@ impl DevicePlan {
                 Device::LayerDisk { read_only, .. } => {
                     digest.update([LAYER_DEVICE_TAG, u8::from(*read_only)]);
                 }
+                Device::AccountDisk { .. } => digest.update([ACCOUNT_DEVICE_TAG]),
                 Device::Share { guest_tag, read_only, .. } => {
                     digest.update([SHARE_DEVICE_TAG, u8::from(*read_only)]);
                     digest.update(guest_tag.as_bytes());
@@ -767,6 +818,7 @@ pub enum VmStartKind {
 pub enum SnapshotFallbackReason {
     Unsupported,
     RestoredSetup,
+    AccountDisk,
     Invalid,
     IdentityBusy,
     CaptureFailed,
@@ -917,25 +969,21 @@ pub struct VmStartTiming {
 }
 
 fn validate_share_path(path: &Path) -> Result<PathBuf> {
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| unsafe_worktree())?;
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        return Err(unsafe_worktree());
     }
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let canonical = std::fs::canonicalize(path).map_err(|_| unsafe_worktree())?;
     Ok(canonical)
 }
 
 fn open_share(path: &Path) -> Result<File> {
     let fd = open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+        .map_err(|_| unsafe_worktree())?;
     let file = File::from(fd);
-    let metadata = file
-        .metadata()
-        .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+    let metadata = file.metadata().map_err(|_| unsafe_worktree())?;
     if !metadata.is_dir() {
-        return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        return Err(unsafe_worktree());
     }
     Ok(file)
 }
@@ -945,7 +993,7 @@ pub(crate) fn verify_digest(
     expected: [u8; SHA256_BYTES],
     bytes: u64,
 ) -> Result<()> {
-    let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    let invalid = invalid_guest_digest;
     if bytes == 0 {
         return Err(invalid());
     }
@@ -995,7 +1043,7 @@ pub(crate) fn verify_digest_cached(
     bytes: u64,
 ) -> Result<()> {
     let cache = VERIFIED_ARTIFACTS.get_or_init(|| Mutex::new(HashSet::new()));
-    let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    let invalid = invalid_guest_digest;
     let identity = ArtifactIdentity::new(file, expected, bytes)?;
     let key = VerifiedArtifact { path: path.to_path_buf(), identity: identity.clone() };
     let hit = cache.lock().map_err(|_| invalid())?.contains(&key);
@@ -1034,7 +1082,7 @@ pub(crate) struct ArtifactIdentity {
 
 impl ArtifactIdentity {
     pub(crate) fn new(file: &File, digest: [u8; SHA256_BYTES], bytes: u64) -> Result<Self> {
-        let invalid = || refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+        let invalid = invalid_guest_digest;
         let metadata = file.metadata().map_err(|_| invalid())?;
         if !metadata.is_file() || metadata.len() != bytes {
             return Err(invalid());
@@ -1146,6 +1194,21 @@ fn open_regular(
     let metadata = file.metadata().map_err(|_| refusal(stage, reason))?;
     if !metadata.is_file() {
         return Err(refusal(stage, reason));
+    }
+    Ok(file)
+}
+
+fn open_account_disk(path: &Path) -> Result<File> {
+    let unavailable = || refusal(MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable);
+    let file =
+        open_regular(path, true, MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable)?;
+    let metadata = file.metadata().map_err(|_| unavailable())?;
+    if metadata.len() != ANTIGRAVITY_ACCOUNT_DISK_BYTES
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & ACCOUNT_DISK_FORBIDDEN_MODE != 0
+    {
+        return Err(unavailable());
     }
     Ok(file)
 }
@@ -1313,90 +1376,6 @@ pub fn stop_failed_macos_boot(session_id: &MicroVmSessionId) -> Result<bool> {
     super::macos::stop_failed_boot(session_id)
 }
 
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn fail_macos_session_start_for_test(
-    plan: &DevicePlan,
-    started: Instant,
-) -> Result<BackendHandle> {
-    super::macos::VzActor::fail_after_session_start_for_test(plan, started)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn failed_macos_actor_active_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
-    super::macos::failed_boot_actor_active_for_test(session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn stage_macos_artifacts_for_test(
-    plan: &DevicePlan,
-) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
-    super::macos::stage_artifacts(plan)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn release_macos_staged_scratch_for_test(
-    directory: &super::overlay::StagedScratch,
-) -> Result<()> {
-    directory.release()
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn prepare_macos_template_storage_for_test(
-    plan: &DevicePlan,
-    root: &Path,
-    snapshot: &Path,
-) -> Result<(tempfile::TempDir, File)> {
-    super::macos::prepare_template_storage_for_test(plan, root, snapshot)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_machine_identifier_for_test(
-    path: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<Vec<u8>> {
-    super::macos::machine_identifier_for_test(path, session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_boot_trace_for_test(
-    session_id: &MicroVmSessionId,
-    chunks: &[&[u8]],
-) -> Result<BootTraceSnapshot> {
-    super::macos::boot_trace_for_test(session_id, chunks)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn macos_take_failed_boot_trace_for_test() -> std::io::Result<Option<BootTraceSnapshot>> {
-    super::macos::take_failed_boot_trace_for_test()
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn stage_macos_template_artifacts_for_test(
-    plan: &DevicePlan,
-    pending: &Path,
-    snapshot: &Path,
-    scratch: &File,
-) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
-    super::macos::stage_template_artifacts_for_test(plan, pending, snapshot, scratch)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn publish_macos_template_for_test(
-    pending: &Path,
-    snapshot: &Path,
-    session_id: &MicroVmSessionId,
-) -> Result<VmStartKind> {
-    super::macos::publish_template_for_test(pending, snapshot, session_id)
-}
-
-#[cfg(all(feature = "test-support", target_os = "macos"))]
-pub fn prepare_macos_session_artifacts_for_test(
-    plan: &DevicePlan,
-    snapshot: &Path,
-) -> Result<(VmStartKind, Vec<Device>)> {
-    super::macos::prepare_session_artifacts_for_test(plan, snapshot)
-}
-
 #[cfg(target_os = "linux")]
 pub fn start_linux(
     plan: &DevicePlan,
@@ -1404,4 +1383,12 @@ pub fn start_linux(
     runtime_dir: &Path,
 ) -> Result<BackendHandle> {
     super::linux::LinuxBackend::start(plan, sidecars, runtime_dir)
+}
+
+fn invalid_guest_digest() -> Error {
+    refusal(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest)
+}
+
+fn unsafe_worktree() -> Error {
+    refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
 }

@@ -1,5 +1,7 @@
 #[path = "../advisory_sync.rs"]
 mod advisory_sync;
+#[path = "../companion_iroh_session.rs"]
+mod companion_iroh_session;
 #[path = "../contract_time.rs"]
 mod contract_time;
 #[path = "../credential_owner.rs"]
@@ -34,12 +36,10 @@ mod issue_tracker;
 mod issue_tracker_https;
 #[path = "../jira.rs"]
 mod jira;
-#[path = "../model_lanes.rs"]
-mod model_lanes;
+#[path = "../model_keys.rs"]
+mod model_keys;
 #[path = "../model_provider_status.rs"]
 mod model_provider_status;
-#[path = "../model_tooling.rs"]
-mod model_tooling;
 #[path = "../oauth_sessions.rs"]
 mod oauth_sessions;
 #[path = "../oauth_sign_in.rs"]
@@ -78,8 +78,6 @@ mod providers_stack_retarget;
 mod providers_viewer_teams;
 #[path = "../pull_request_start.rs"]
 mod pull_request_start;
-#[path = "../rate_limit_reset.rs"]
-mod rate_limit_reset;
 #[path = "../relay_session.rs"]
 mod relay_session;
 #[path = "../relay_spaces.rs"]
@@ -98,6 +96,7 @@ mod review_capture;
 mod review_repository;
 #[path = "../subscription_auth.rs"]
 mod subscription_auth;
+mod support;
 #[path = "../team_document_iroh_round_trip.rs"]
 mod team_document_iroh_round_trip;
 #[path = "../token_credentials.rs"]

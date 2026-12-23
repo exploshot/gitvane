@@ -65,6 +65,7 @@ fn data() -> RepositoryData {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     }
 }
 
@@ -409,7 +410,7 @@ fn reword_without_a_message_is_refused() {
     let mut draft = RebaseDraft::new(plan()).expect("draft");
     assert!(draft.set_action(2, RebaseAction::Reword));
     assert!(draft.begin_edit(2));
-    assert_eq!(draft.editing_text(), Some(""));
+    assert_eq!(draft.rows()[2].message.as_deref(), Some(""));
     assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
     assert!(draft.set_editing_text("  \n".to_owned()));
     assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
@@ -563,6 +564,7 @@ fn applied_outcome() -> BranchIntegrationOutcome {
         moved_commits: 2,
         moved_commit_ids: vec![HEAD_OID.to_owned(), FEATURE_OID.to_owned()],
         undo_ref: "refs/heads/main@{1}".to_owned(),
+        leftover: None,
     }
 }
 

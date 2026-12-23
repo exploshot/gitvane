@@ -1,18 +1,13 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use super::support::{ScriptedTransport, response};
 
-use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
-    capability::CapabilityOutcome,
-    identity::*,
-};
+use std::sync::Arc;
+
+use providers::contract::{auth::AuthScheme, capability::CapabilityOutcome, identity::*};
 use providers::github::{self, GithubAdapter};
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-};
+use providers::transport::{ApiClient, HttpResponse, TransportResult};
 use reqwest::{
-    Request, StatusCode,
+    StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
@@ -26,39 +21,6 @@ const ACTIONS_HEAD: &str = "2a20ba5eda32d793be4a29ea1ca6744865969d92";
 const ACTIONS_CHECK_RUN: &str = include_str!("fixtures/github/actions-check-run.json");
 const ACTIONS_JOB_LOG: &str = include_str!("fixtures/github/actions-job-log.txt");
 const ACTIONS_RUN_FORBIDDEN: &str = include_str!("fixtures/github/actions-run-forbidden.json");
-
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let requests = self.requests.lock().unwrap();
-        assert_eq!(requests.len(), expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
-fn response(value: Value) -> TransportResult {
-    Ok(HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(&value).unwrap(),
-    })
-}
 
 fn redirect_response(location: &str) -> TransportResult {
     let mut headers = HeaderMap::new();
@@ -89,14 +51,12 @@ fn github_scope() -> AccountScope {
 
 fn github_client(transport: Arc<ScriptedTransport>) -> ApiClient {
     let scope = github_scope();
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
+    super::support::client(
+        &scope,
+        transport,
         AuthScheme::default_for(scope.instance().kind()),
-        ApiToken::new(SECRET).unwrap(),
+        SECRET,
     )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 
 fn github_identity() -> RepositoryIdentity {

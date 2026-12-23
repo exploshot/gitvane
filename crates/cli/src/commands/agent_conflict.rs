@@ -18,6 +18,7 @@ use store::SqlStore;
 use workspace_runtime::agent_bus::{BusReconcileReport, BusReconciler, BusService};
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 
@@ -50,7 +51,7 @@ const ACCEPTED_TEXT: &str = "accepted";
 const PENDING_TEXT: &str = "pending";
 const READY_TEXT: &str = "ready";
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
-const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+pub(crate) const RUN_SETTLEMENT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Serialize)]
 #[serde(tag = "status", content = "lane", rename_all = "camelCase")]
@@ -138,33 +139,36 @@ pub async fn run(command: ConflictCommand, target: &Target) -> Result<Output, Fa
                 Target::Local(local) => {
                     let root = data_dir::app_data_dir()?;
                     if let Some(host) = HostClient::discover(root.clone()).await? {
-                        let run = host
+                        let dispatched = host
                             .dispatch(
                                 local.path().to_path_buf(),
-                                operation_id,
-                                branch_name,
-                                account_id,
-                                model_id,
+                                operation_id.clone(),
+                                branch_name.clone(),
+                                account_id.clone(),
+                                model_id.clone(),
                             )
-                            .await
-                            .map_err(host_dispatch_error)?;
-                        let store = store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
-                        return wait_for_persisted_run_settlement(
-                            &store,
-                            local,
-                            run.run_id,
-                            async {
-                                loop {
-                                    tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
-                                    if host.ping().await.is_err() {
-                                        return;
+                            .await;
+                        if !dispatched.as_ref().is_err_and(HostDispatchError::repository_not_open) {
+                            let run = dispatched.map_err(host_dispatch_error)?;
+                            let store =
+                                store::open_peer_sql_store(&root).map_err(|_| unavailable())?;
+                            return wait_for_persisted_run_settlement(
+                                &store,
+                                local,
+                                run.run_id,
+                                async {
+                                    loop {
+                                        tokio::time::sleep(RUN_SETTLEMENT_POLL_INTERVAL).await;
+                                        if host.ping().await.is_err() {
+                                            return;
+                                        }
                                     }
-                                }
-                            },
-                        )
-                        .await;
+                                },
+                            )
+                            .await;
+                        }
                     }
-                    let remote = Remote::discover_for_repository(local.path())
+                    let remote = Remote::discover_for_repository(local.path(), true)
                         .await?
                         .ok_or(Error::RemoteTransport { reason: DAEMON_HOST_MISSING })?;
                     let run = remote
@@ -385,7 +389,7 @@ pub async fn wait_for_persisted_run_settlement(
     }
 }
 
-fn settled(run: &AgentRun) -> bool {
+pub(crate) fn settled(run: &AgentRun) -> bool {
     matches!(
         run.state,
         RunState::Completed
@@ -418,8 +422,7 @@ async fn available_lane(
     let root = data_dir::app_data_dir()?;
     let store = Arc::new(store::open_peer_sql_store(&root)?);
     let profile_root = model_providers::model_provider_profile_root(&root);
-    let snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
-    Ok(conflict_agent::eligible_conflict_lane(&snapshot, &family))
+    Ok(conflict_agent::lane_for_family(store, &profile_root, &family).await?)
 }
 
 pub struct ConflictHost {
@@ -467,6 +470,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scheduler.clone(),
         Arc::clone(&store),
         Some(bus.clone()),
+        Arc::new(CodeIndexService::new(root.clone())),
     ));
     let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
@@ -476,11 +480,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host: host,
-            bus: Some(bus),
-            isolation_probe: None,
-        },
+        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: host, bus: Some(bus) },
     )
     .map_err(|_| host_unavailable())?;
     let services = Arc::new(

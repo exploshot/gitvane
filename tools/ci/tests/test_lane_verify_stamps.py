@@ -74,6 +74,23 @@ class FastVerifyEvidence(unittest.TestCase):
             self.assertFalse((Path(directory) / gate.FAST_LANES_RECORD).exists())
 
 
+class LeaseStateRecord(unittest.TestCase):
+    def test_a_red_fast_run_records_lost_records_and_its_time_limit(self):
+        stale = 'engine stale reference: oi7p3wjykun5qo3au0l0jrcwe\n'
+        budget = 'Error: fast gate exceeded the 15 minute wall clock budget\n'
+        for output, fast, timed_out, recorded in (
+                (stale, False, False, 'lost'),
+                (budget, True, False, 'time-limit'),
+                (stale, True, True, 'time-limit lost'),
+                (budget, False, True, '')):
+            with self.subTest(output=output, fast=fast), tempfile.TemporaryDirectory() as directory:
+                raw, target = Path(directory) / 'raw.log', Path(directory) / 'state'
+                raw.write_text(output)
+                with mock.patch.dict(gate.os.environ, {gate.CACHE_STATE_FILE_VARIABLE: str(target)}):
+                    gate.record_lease_state(raw, 1, '', fast, timed_out)
+                self.assertEqual(target.read_text(), recorded)
+
+
 class FastLogName(unittest.TestCase):
     def test_both_goals_keep_their_own_log(self):
         self.assertEqual(gate.goal_log('verify-fast'), gate.FAST_GATE_LOG)

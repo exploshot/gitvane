@@ -62,6 +62,18 @@ pub struct UsageGroupView {
     pub hidden: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UsagesView {
+    #[default]
+    Absent,
+    Loading,
+    Found {
+        groups: Vec<UsageGroupView>,
+        total: usize,
+        truncated: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BumpDiffLine {
     pub added: bool,
@@ -78,6 +90,7 @@ pub struct BumpPlanView {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FixView {
     pub offered: bool,
+    pub wanted_offered: bool,
     pub busy: bool,
     pub plan: Option<BumpPlanView>,
 }
@@ -87,8 +100,7 @@ pub struct ExploreView {
     pub declared: Vec<(LocationKind, String)>,
     pub tree: Vec<TreeRowView>,
     pub tree_truncated: bool,
-    pub usages: Vec<UsageGroupView>,
-    pub usages_truncated: bool,
+    pub usages: UsagesView,
     pub fix: FixView,
 }
 
@@ -341,10 +353,18 @@ impl ExploreState {
             tree: self.rows.clone(),
             tree_truncated: self.rows_capped
                 || self.tree.as_ref().is_some_and(|tree| tree.truncated),
-            usages: self.usages.as_ref().map_or_else(Vec::new, usage_groups),
-            usages_truncated: self.usages.as_ref().is_some_and(|report| report.truncated),
+            usages: match &self.usages {
+                Some(report) => UsagesView::Found {
+                    groups: usage_groups(report),
+                    total: report.usages.len(),
+                    truncated: report.truncated,
+                },
+                None if self.failed || self.identity.is_none() => UsagesView::Absent,
+                None => UsagesView::Loading,
+            },
             fix: FixView {
                 offered: direct,
+                wanted_offered: false,
                 busy: self.applying || self.planning,
                 plan: self.plan.as_ref().map(|plan| BumpPlanView {
                     range: copy::dependency_fix_range(&plan.from, &plan.to),

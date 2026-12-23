@@ -12,7 +12,10 @@ let
   git = pkgs.gitMinimal;
   guestCommandPath = "/bin:${lib.makeBinPath [ pkgs.coreutils busybox git ]}:/run/gitvane/layers/user/bin";
   nodejs = pkgs.nodejs-slim_22;
-  python3 = pkgs.python3;
+  python3 = pkgs.python3.buildEnv.override {
+    extraLibs = [ pkgs.python3.pkgs.pip ];
+    permitUserSite = true;
+  };
   nix = pkgs.nix;
   squashfsTools = pkgs.squashfsTools;
   guestLayerBuild = pkgs.writeShellScriptBin "gitvane-layer-build" ''
@@ -36,7 +39,76 @@ let
   worktreeMountRetryDelay = "0.1";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
+  antigravityPermissions = pkgs.writeText "antigravity-settings.json" (builtins.toJSON {
+    agentMode = "default";
+    toolPermission = "request-review";
+    permissions = {
+      allow = [ "mcp(*)" ];
+      deny = [
+        "command(*)"
+        "unsandboxed(*)"
+        "read_file(*)"
+        "write_file(*)"
+        "read_url(*)"
+        "execute_url(*)"
+      ];
+    };
+  });
+  # see NGG-4350: Google's terms forbid shipping agy, the host supplies it
+  antigravity = pkgs.writeScriptBin "agy" ''
+    #!${busybox}/bin/sh
+    set -e
+    clear_except() {
+      directory=$1
+      shift
+      if [ -L "$directory" ] || [ ! -d "$directory" ]; then
+        rm -rf "$directory"
+        mkdir "$directory"
+      fi
+      for entry in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        for kept in "$@"; do
+          if [ "''${entry##*/}" = "$kept" ]; then
+            continue 2
+          fi
+        done
+        rm -rf "$entry"
+      done
+    }
+    export AGY_CLI_DISABLE_AUTO_UPDATE=true
+    export HOME=/run/gitvane/antigravity-home
+    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+    export HTTPS_PROXY=http://127.0.0.1:43175
+    umask 077
+    state="$HOME/.gemini/antigravity-cli"
+    clear_except "$HOME" .gemini
+    clear_except "$HOME/.gemini" antigravity-cli
+    clear_except "$state" antigravity-oauth-token conversations
+    if [ -L "$state/antigravity-oauth-token" ] || [ ! -f "$state/antigravity-oauth-token" ]; then
+      rm -rf "$state/antigravity-oauth-token"
+    fi
+    if [ -L "$state/conversations" ] || [ ! -d "$state/conversations" ]; then
+      rm -rf "$state/conversations"
+    else
+      find "$state/conversations" -type l -exec rm -f {} ';'
+    fi
+    mkdir "$HOME/.gemini/config"
+    if [ -z "''${GITVANE_ANTIGRAVITY_MCP:-}" ]; then
+      GITVANE_ANTIGRAVITY_MCP='{}'
+    fi
+    printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
+    printf '{}' > "$HOME/.gemini/config/hooks.json"
+    chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
+    cat ${antigravityPermissions} > "$state/settings.json"
+    unset GITVANE_ANTIGRAVITY_MCP
+    cd /run/gitvane/antigravity
+    exec /run/gitvane/antigravity/antigravity "$@"
+  '';
+  glibcLoader =
+    if system == "x86_64-linux" then { directory = "lib64"; name = "ld-linux-x86-64.so.2"; }
+    else { directory = "lib"; name = "ld-linux-aarch64.so.1"; };
   commandPackages = {
+    antigravity = antigravity;
     busybox = busybox;
     cc = cc;
     claude-code = claudeCode;
@@ -100,6 +172,12 @@ let
     keyUsage = critical,digitalSignature,keyEncipherment
     extendedKeyUsage = serverAuth
     subjectAltName = IP:127.0.0.1
+    subjectKeyIdentifier = hash
+    authorityKeyIdentifier = keyid
+    [egress_registry]
+    basicConstraints = critical,CA:FALSE
+    keyUsage = critical,digitalSignature
+    extendedKeyUsage = serverAuth
     subjectKeyIdentifier = hash
     authorityKeyIdentifier = keyid
   '';
@@ -260,7 +338,7 @@ let
     { name = "openssl"; package = pkgs.openssl; }
     { name = "nodejs"; package = nodejs; }
     { name = "npm"; package = nodejs.npm; }
-    { name = "python3"; package = python3; }
+    { name = "python3"; package = python3; version = pkgs.python3.version; }
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
     { name = "gitvane-task-service"; package = taskService; }
     { name = "gitvane-egress"; package = egressClient; version = "1"; }
@@ -270,6 +348,7 @@ let
     { name = "claude-code"; package = claudeCode; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
     { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
+    { name = "antigravity"; package = antigravity; version = "1.6.2"; device = "/dev/vdh"; }
   ];
   baseManifest = pkgs.writeText "guest-base-manifest.json" (builtins.toJSON {
     arch = system;
@@ -366,6 +445,24 @@ let
         fi
       done
     fi
+    step antigravity
+    if [ -b /dev/vdj ]; then
+      ${busybox}/bin/rm -rf /scratch/antigravity
+      ${busybox}/bin/mkdir -p /run/gitvane/antigravity /run/gitvane/antigravity-home /scratch/antigravity
+      ${busybox}/bin/chmod 0700 /scratch/antigravity /run/gitvane/antigravity-home
+      ${busybox}/bin/cp /dev/vdi /scratch/antigravity/antigravity
+      ${busybox}/bin/chmod 0555 /scratch/antigravity/antigravity
+      ${busybox}/bin/touch /run/gitvane/antigravity/antigravity
+      ${busybox}/bin/mount --bind /scratch/antigravity/antigravity /run/gitvane/antigravity/antigravity
+      ${busybox}/bin/mount -o remount,bind,ro,nosuid,nodev /run/gitvane/antigravity/antigravity
+      accountMagic=$(${busybox}/bin/dd if=/dev/vdj bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
+      if [ "$accountMagic" != "${scratchMagicHex}" ]; then
+        ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdj
+        ${busybox}/bin/sync
+      fi
+      ${busybox}/bin/chown ${toString scratchDeviceUid}:${toString scratchDeviceGid} /dev/vdj
+      ${busybox}/bin/chmod ${scratchDeviceMode} /dev/vdj
+    fi
     step store-registration
     if [ -x /bin/nix-store ]; then
       ${busybox}/bin/mkdir -p /nix/var/nix
@@ -420,8 +517,7 @@ let
       -CA /run/gitvane/egress-ca.pem -CAkey /run/gitvane/egress-ca-key.pem \
       -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \
       -days 365 -subj /CN=gitvane-egress >/dev/null
-    ${busybox}/bin/rm -f /run/gitvane/egress-ca-key.pem
-    ${busybox}/bin/chmod 0400 /run/gitvane/egress-key.pem
+    ${busybox}/bin/chmod 0400 /run/gitvane/egress-ca-key.pem /run/gitvane/egress-key.pem
     ${busybox}/bin/chmod 0444 /run/gitvane/egress-cert.pem /run/gitvane/egress-ca.pem
     step worktree-virtiofs
     printf 'gitvane-init: awaiting worktree virtiofs\n'
@@ -474,6 +570,7 @@ pkgs.stdenvNoCC.mkDerivation {
       cp -a --no-preserve=ownership "$storePath" root/nix/store/
     done
     test ! -e root${codex}
+    test ! -e root${antigravity}
     test ! -e root${claudeCode}
     test ! -e root${rustToolchain}
     test ! -e root${cc}
@@ -484,6 +581,8 @@ pkgs.stdenvNoCC.mkDerivation {
     chmod 0444 root/etc/gitvane/conflict-bundle-reader.py
     cp ${baseClosure}/registration root/etc/gitvane/store-registration
     cp ${./egress-timeouts.json} root/etc/gitvane/egress-timeouts.json
+    cp ${egressCertificateConfig} root/etc/gitvane/egress-openssl.cnf
+    ln -s ${pkgs.openssl}/bin/openssl root/etc/gitvane/openssl
     cp ${init} root/init
     chmod 0555 root/init
     cp ${runtimeMount} root/etc/gitvane/runtime-mount
@@ -509,6 +608,10 @@ INITTAB
     done
     test -x root${busybox}/sbin/init
     ln -s /init root/sbin/init
+    mkdir -p root/${glibcLoader.directory}
+    test -x ${pkgs.glibc}/lib/${glibcLoader.name}
+    grep -Fqx ${pkgs.glibc} ${baseClosure}/store-paths
+    ln -s ${pkgs.glibc}/lib/${glibcLoader.name} root/${glibcLoader.directory}/${glibcLoader.name}
     ln -s ${busybox}/bin/chown root/bin/chown
     ${lib.concatMapStringsSep "\n    " (command:
       if command.layer == "base" then
@@ -582,7 +685,7 @@ PY
     cmp root/etc/inittab extracted-inittab
     mkdir -p smoke-root
     cp -a root/. smoke-root/
-    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder
+    mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder smoke-root/run/gitvane/layers/antigravity
     for layer in layers/*/root/nix/store/*; do
       if [ -e "$layer" ] && [ ! -e "smoke-root/nix/store/''${layer##*/}" ]; then
         cp -a "$layer" smoke-root/nix/store/

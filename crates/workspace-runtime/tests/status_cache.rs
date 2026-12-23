@@ -1,12 +1,9 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
-use workspace_runtime::repository_watch::RepositoryWatchService;
+use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::status_cache::{StatusLookup, read_status};
 
-const INVALIDATION_DEADLINE: Duration = Duration::from_secs(20);
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const UNTRACKED_FILE: &str = "untracked.txt";
 const TRACKED_FILE: &str = "tracked.txt";
 
@@ -19,15 +16,15 @@ fn read(path: &Path, lookup: StatusLookup, reads: &Cell<usize>) -> shared_types:
     .expect("status")
 }
 
-fn watched(path: &Path) -> RepositoryWatchService {
-    let (sender, _receiver) = mpsc::channel();
+fn watched(path: &Path) -> (RepositoryWatchService, mpsc::Receiver<RepositoryWatchEvent>) {
+    let (sender, receiver) = mpsc::channel();
     let service = RepositoryWatchService::new(move |event| {
         sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
     });
     service.reset_owner("main", "main").expect("owner");
     let request = service.begin_subscription("main", "main").expect("begin").expect("request");
     service.subscribe("main", request, path.to_str().expect("utf8 path"), 1).expect("subscribe");
-    service
+    (service, receiver)
 }
 
 #[test]
@@ -41,7 +38,7 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
     read(&repository, StatusLookup::Use, &reads);
     assert_eq!(reads.get(), 2);
 
-    let service = watched(&repository);
+    let (service, events) = watched(&repository);
     let baseline = reads.get();
     let clean = read(&repository, StatusLookup::Use, &reads);
     read(&repository, StatusLookup::Use, &reads);
@@ -53,10 +50,10 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
     assert_eq!(reads.get(), baseline + 2);
 
     std::fs::write(repository.join(UNTRACKED_FILE), "new").expect("write");
-    let deadline = Instant::now() + INVALIDATION_DEADLINE;
     let mut dirty = clean;
-    while dirty.entries.is_empty() && Instant::now() < deadline {
-        std::thread::sleep(POLL_INTERVAL);
+    while dirty.entries.is_empty() {
+        let event = events.recv().expect("watch invalidation");
+        assert!(event.error.is_none());
         dirty = read(&repository, StatusLookup::Use, &reads);
     }
     assert_eq!(dirty.entries.len(), 1);
@@ -67,13 +64,8 @@ fn quiet_reads_are_served_from_cache_and_untracked_files_invalidate() {
 fn repository_with_tracked_file(directory: &Path) -> std::path::PathBuf {
     let repository = directory.join("repository");
     let git = git2::Repository::init(&repository).expect("init");
-    std::fs::write(repository.join(TRACKED_FILE), "one").expect("write");
-    let mut index = git.index().expect("index");
-    index.add_path(Path::new(TRACKED_FILE)).expect("add");
-    index.write().expect("index write");
-    let tree = git.find_tree(index.write_tree().expect("tree")).expect("find tree");
-    let signature = git2::Signature::now("test", "test@example.invalid").expect("signature");
-    git.commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[]).expect("commit");
+    let signature = git_fixtures::signature("test", "test@example.invalid");
+    git_fixtures::commit_path(&git, TRACKED_FILE, "one", "initial", &signature);
     repository
 }
 
@@ -82,17 +74,17 @@ fn editing_a_tracked_file_without_touching_the_index_invalidates() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = repository_with_tracked_file(directory.path());
     let reads = Cell::new(0);
-    let service = watched(&repository);
+    let (service, events) = watched(&repository);
     let clean = read(&repository, StatusLookup::Use, &reads);
     read(&repository, StatusLookup::Use, &reads);
     assert_eq!(reads.get(), 1);
     assert!(clean.entries.is_empty());
 
     std::fs::write(repository.join(TRACKED_FILE), "two plus more").expect("edit");
-    let deadline = Instant::now() + INVALIDATION_DEADLINE;
     let mut dirty = clean;
-    while dirty.entries.is_empty() && Instant::now() < deadline {
-        std::thread::sleep(POLL_INTERVAL);
+    while dirty.entries.is_empty() {
+        let event = events.recv().expect("watch invalidation");
+        assert!(event.error.is_none());
         dirty = read(&repository, StatusLookup::Use, &reads);
     }
     assert_eq!(dirty.entries.len(), 1);
@@ -104,7 +96,7 @@ fn editing_a_tracked_file_without_touching_the_index_invalidates() {
 fn reading_a_removed_directory_reports_the_path_unavailable_while_watching() {
     let directory = tempfile::tempdir().expect("directory");
     let repository = repository_with_tracked_file(directory.path());
-    let service = watched(&repository);
+    let (service, _events) = watched(&repository);
     let removed = directory.path().join("removed");
     let removed_path = removed.to_str().expect("utf8 path");
 
@@ -169,7 +161,7 @@ async fn nested_ref_update_from_the_main_checkout_refreshes_linked_worktree_stat
         .expect("grant");
     let scheduler =
         workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
-    let service = watched(&checkout);
+    let (service, events) = watched(&checkout);
     let initial_sha = initial.id().to_string();
     for _ in 0..2 {
         let head = linked_head_sha(&scope, &scheduler, &checkout, &linked).await;
@@ -183,10 +175,10 @@ async fn nested_ref_update_from_the_main_checkout_refreshes_linked_worktree_stat
         .expect("commit");
     git.reference("refs/heads/fix/x", updated, true, "update-ref").expect("update-ref");
     let updated_sha = updated.to_string();
-    let deadline = Instant::now() + INVALIDATION_DEADLINE;
     let mut head = linked_head_sha(&scope, &scheduler, &checkout, &linked).await;
-    while head.as_deref() != Some(updated_sha.as_str()) && Instant::now() < deadline {
-        tokio::time::sleep(POLL_INTERVAL).await;
+    while head.as_deref() != Some(updated_sha.as_str()) {
+        let event = events.recv().expect("watch invalidation");
+        assert!(event.error.is_none());
         head = linked_head_sha(&scope, &scheduler, &checkout, &linked).await;
     }
     assert_eq!(head.as_deref(), Some(updated_sha.as_str()));

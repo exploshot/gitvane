@@ -229,19 +229,4 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.read_blocking(move || load_settings(&durable.snapshot()?))
     }
-
-    pub fn set_pool_history_retention(
-        &self,
-        settings: PoolHistoryRetentionSettings,
-    ) -> Result<PoolHistoryRetentionSettings> {
-        let settings = validate(settings)?;
-        let durable = self.durable_handle();
-        self.write_blocking(payload_bytes_of(&settings)?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let previous = load_record(snapshot)?;
-                let row = with_settings(settings, previous.as_ref().map(|record| &record.value));
-                Ok((put_row(snapshot, &row)?, settings))
-            })
-        })
-    }
 }

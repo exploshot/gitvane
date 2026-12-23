@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::{Error, Result};
 use shared_types::pull_request_issue_links::{MAX_PULL_REQUEST_ISSUE_LINKS, PullRequestIssueScope};
 
-use crate::engine::{PULL_REQUEST_ISSUE_LINKS, RecordKey, RecordVersion, Snapshot, WriteSet};
+use crate::engine::{PULL_REQUEST_ISSUE_LINKS, RecordKey, Snapshot, WriteSet};
 use crate::{RecordId, SqlStore, find_pull_request_by_provider_repository_and_number};
 
 const LINK_LIMIT: &str = "pull request issue link limit reached";
@@ -17,14 +17,10 @@ fn scope_key(scope: &PullRequestIssueScope) -> RecordKey {
     repository_prefix(&scope.provider_account_id, &scope.remote_id).u64(scope.number)
 }
 
-fn linked(
-    snapshot: &Snapshot,
-    scope: &PullRequestIssueScope,
-) -> Result<(RecordVersion, Vec<String>)> {
-    Ok(match snapshot.get(&PULL_REQUEST_ISSUE_LINKS, &scope_key(scope))? {
-        Some(record) => (record.version, record.value),
-        None => (RecordVersion::ABSENT, Vec::new()),
-    })
+fn linked(snapshot: &Snapshot, scope: &PullRequestIssueScope) -> Result<Vec<String>> {
+    Ok(snapshot
+        .get(&PULL_REQUEST_ISSUE_LINKS, &scope_key(scope))?
+        .map_or_else(Vec::new, |record| record.value))
 }
 
 impl SqlStore {
@@ -35,7 +31,7 @@ impl SqlStore {
         linked_wanted: bool,
     ) -> Result<Vec<String>> {
         self.durable().commit_optimistic(|snapshot| {
-            let (version, mut keys) = linked(snapshot, &scope)?;
+            let mut keys = linked(snapshot, &scope)?;
             let mut writes = WriteSet::new();
             if keys.contains(&issue_key) != linked_wanted {
                 if linked_wanted {
@@ -47,7 +43,7 @@ impl SqlStore {
                 } else {
                     keys.retain(|key| *key != issue_key);
                 }
-                writes.put_if(&PULL_REQUEST_ISSUE_LINKS, &scope_key(&scope), version, &keys)?;
+                writes.put(&PULL_REQUEST_ISSUE_LINKS, &scope_key(&scope), &keys)?;
             }
             Ok((writes, keys))
         })
@@ -117,6 +113,6 @@ impl SqlStore {
         scope: PullRequestIssueScope,
     ) -> Result<Vec<String>> {
         let durable = self.durable_handle();
-        self.read(move || Ok(linked(&durable.snapshot()?, &scope)?.1)).await
+        self.read(move || linked(&durable.snapshot()?, &scope)).await
     }
 }

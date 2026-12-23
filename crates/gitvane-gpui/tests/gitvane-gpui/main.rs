@@ -36,14 +36,20 @@ mod diff_reload_keeps_view;
 mod diff_scope;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
+#[path = "../excalidraw.rs"]
+mod excalidraw;
 #[path = "../external_browser.rs"]
 mod external_browser;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
+#[path = "../file_view_fills_pane.rs"]
+mod file_view_fills_pane;
 #[path = "../flow_editing.rs"]
 mod flow_editing;
 #[path = "../flow_runs.rs"]
 mod flow_runs;
+#[path = "../forge_listing.rs"]
+mod forge_listing;
 #[path = "../git_fixture/mod.rs"]
 mod git_fixture;
 #[path = "../graph_seed_filter.rs"]
@@ -66,6 +72,8 @@ mod lru;
 mod managed_settings;
 #[path = "../management.rs"]
 mod management;
+#[path = "../../../workspace-runtime/tests/common/memory_key_vault.rs"]
+mod memory_key_vault;
 #[path = "../mermaid_git67.rs"]
 mod mermaid_git67;
 #[path = "../mermaid_layout.rs"]
@@ -81,10 +89,10 @@ mod multiplan_scene;
 #[path = "../../../cli/tests/network_startup.rs"]
 mod network_startup;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
-#[path = "../open_dispatch_once.rs"]
-mod open_dispatch_once;
 #[path = "../operations.rs"]
 mod operations;
+#[path = "../preview_page.rs"]
+mod preview_page;
 #[path = "../provider_card.rs"]
 mod provider_card;
 #[path = "../pull_request_card.rs"]
@@ -159,6 +167,8 @@ mod shell_support;
 mod shortcuts;
 #[path = "../source_open_split.rs"]
 mod source_open_split;
+#[path = "../space_dialog.rs"]
+mod space_dialog;
 #[path = "../stack_agent_gating.rs"]
 mod stack_agent_gating;
 #[path = "../stack_panel.rs"]
@@ -171,6 +181,8 @@ mod support;
 mod tab_model;
 #[path = "../triage_l3715.rs"]
 mod triage_l3715;
+#[path = "../uasset_preview.rs"]
+mod uasset_preview;
 #[path = "../wait_support/mod.rs"]
 mod wait_support;
 #[path = "../watch_refresh.rs"]

@@ -39,12 +39,15 @@ pub fn menu_row(
     destructive: bool,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let selector = id.clone();
     let label = label.into();
     named(
         pressable(menu_body(label.clone(), None, destructive), id, on_click),
         Role::MenuItem,
         label,
     )
+    .debug_selector(move || selector.to_string())
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {

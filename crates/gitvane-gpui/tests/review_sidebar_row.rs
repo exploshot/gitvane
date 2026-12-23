@@ -96,7 +96,7 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         let failed = check_page((0..FAILED_CHECKS).map(failed_check).collect(), None);
         let review = opened(target, &listed, failed);
         let sidebar = review.pull_request_row().expect("sidebar row");
-        assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
+        assert_eq!(sidebar.detail.unsuccessful_checks, Some(FAILED_CHECKS));
         assert!(sidebar.detail.checks.is_some());
         assert_eq!(
             control_block(PullRequestControl::Merge, sidebar, &bar),
@@ -116,7 +116,7 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         check_page(Vec::new(), Some(NEXT_CURSOR.to_owned())),
     );
     let sidebar = partial.pull_request_row().expect("sidebar row");
-    assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
+    assert_eq!(sidebar.detail.unsuccessful_checks, Some(FAILED_CHECKS));
     assert_eq!(
         control_block(PullRequestControl::Merge, sidebar, &bar),
         Some(copy::PR_ACTION_CHECKS_FAILING)
@@ -130,9 +130,23 @@ fn open_review_sidebar_row_matches_the_listed_row() {
 }
 
 #[test]
+fn a_stale_check_beside_a_passed_one_keeps_the_review_pending() {
+    let concluded = |index, conclusion: &str| ProviderCheck {
+        conclusion: Some(conclusion.to_owned()),
+        ..failed_check(index)
+    };
+    let listed = listed_row();
+    let checks = check_page(vec![concluded(0, "success"), concluded(1, "stale")], None);
+    let review = opened(ReviewTarget::from_row(&listed), &listed, checks);
+    let ci = review.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("check state");
+    assert_eq!(ci.pill.label, copy::REVIEW_CHECK_RUNNING);
+    assert_eq!(ci.counts.map(|counts| (counts.passed, counts.pending)), Some((1, 1)));
+}
+
+#[test]
 fn adding_a_label_runs_set_labels_with_the_full_set() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
     row.detail.labels = Some(vec![LabelView { name: "bug".to_owned(), color: None }]);
     let mut bar = PullRequestBarState::default();
     bar.apply(PullRequestBarAction::EditLabelDraft(" ui ".to_owned()), &row, true);
@@ -149,7 +163,7 @@ fn adding_a_label_runs_set_labels_with_the_full_set() {
 #[test]
 fn removing_a_reviewer_runs_the_remove_reviewers_action() {
     let mut row = listed_row();
-    row.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    row.head = Some(PullRequestHead { branch: Some("feature".to_owned()), oid: HEAD.to_owned() });
     let mut bar = PullRequestBarState::default();
     let effect = bar.apply(PullRequestBarAction::RemoveReviewer(ASSIGNEE.to_owned()), &row, true);
     let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = effect else {

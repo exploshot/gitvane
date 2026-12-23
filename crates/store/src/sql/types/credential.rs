@@ -1,6 +1,6 @@
 use shared_errors::{Error, Result};
 
-use crate::sql::types::text_column;
+use crate::sql::types::text_newtype;
 
 pub const CREDENTIAL_REFERENCE_SCHEME: &str = "keychain";
 pub const CREDENTIAL_REFERENCE_MAX_BYTES: usize = 160;
@@ -39,14 +39,10 @@ impl CredentialReference {
         }
         Ok(Self(raw.to_string()))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 fn invalid(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
-text_column!(CredentialReference);
+text_newtype!(CredentialReference);

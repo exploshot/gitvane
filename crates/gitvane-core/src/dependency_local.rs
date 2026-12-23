@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use dependency_insights::policy::{
     update_kind,
 };
 use dependency_insights::revision;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
@@ -20,12 +21,14 @@ use shared_types::{
     DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyNotice, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyRevision, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
-    PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    DependencyRevision, DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason,
+    Ecosystem, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
     WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
-use workspace_runtime::dependency_reads::{fetch_dependency_inventory, origin_documents};
+use workspace_runtime::dependency_reads::{
+    fetch_dependency_inventory, fetch_dependency_tree, origin_documents,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use crate::dependency_policy::MILLIS_PER_DAY;
@@ -35,9 +38,13 @@ const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
-const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
+const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest or --resolved";
+const MAX_EXPLAINED_VERSIONS: usize = 32;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
 pub const ONLINE_BATCH_ROWS: usize = 50;
+const RELEASE_LOOKUP_CONCURRENCY: usize = 8;
+pub const LIST_ROW_LIMIT: usize = 256;
+const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
 pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
@@ -62,6 +69,7 @@ const DIFF_GENERATION: u32 = 1;
 const INVENTORY_OPERATION: &str = "dependency_inventory";
 const WORKING_BASE_REVISION: &str = "HEAD";
 const WORKING_OPERATION: &str = "dependency_working_tree";
+const LOCAL_OPERATION: &str = "dependency_local";
 const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
@@ -117,7 +125,7 @@ fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
     }
 }
 
-pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
+fn is_outdated(row: &DependencyInsight) -> Result<bool> {
     match &row.resolved {
         Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
         None => Ok(false),
@@ -125,15 +133,33 @@ pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
 }
 
 pub fn distinct_rows(rows: &mut Vec<DependencyInsight>) {
-    let mut seen: Vec<(DependencyIdentity, Option<String>)> = Vec::new();
+    let mut seen = HashSet::new();
     rows.retain(|row| {
         let key = (row.identity.clone(), row.resolved.as_ref().map(|r| r.version.clone()));
-        let fresh = !seen.contains(&key);
-        if fresh {
-            seen.push(key);
-        }
-        fresh
+        seen.insert(key)
     });
+}
+
+pub fn list_nodes(nodes: Vec<DependencyNode>, transitive: bool) -> Vec<DependencyNode> {
+    nodes
+        .into_iter()
+        .filter(|node| transitive && matches!(node.relation, DependencyRelation::Transitive { .. }))
+        .collect()
+}
+
+pub fn truncate_listing(
+    rows: &mut Vec<DependencyInsight>,
+    nodes: &mut Vec<DependencyNode>,
+) -> bool {
+    let truncated = rows.len() > LIST_ROW_LIMIT
+        || nodes.len() > LIST_ROW_LIMIT
+        || rows.iter().any(|row| row.findings.len() > LIST_FINDINGS_PER_ROW);
+    rows.truncate(LIST_ROW_LIMIT);
+    nodes.truncate(LIST_ROW_LIMIT);
+    for row in rows {
+        row.findings.truncate(LIST_FINDINGS_PER_ROW);
+    }
+    truncated
 }
 
 pub fn registry_selectors(rows: &[DependencyInsight]) -> (Vec<DependencyInsightSelector>, bool) {
@@ -164,23 +190,87 @@ pub fn filter_rows(
     Ok(())
 }
 
-pub fn resolve_origin_identity(
-    head: Vec<DependencyInsight>,
+struct IdentitySelector<'a> {
+    name: &'a str,
+    manifest: Option<&'a str>,
+    version: Option<&'a str>,
+}
+
+impl IdentitySelector<'_> {
+    fn selects(&self, identity: &DependencyIdentity, resolved: Option<&str>) -> bool {
+        identity.name == self.name
+            && self.manifest.is_none_or(|path| path == identity.manifest_path)
+            && (self.version.is_none() || self.version == resolved)
+    }
+
+    fn direct(&self, rows: Vec<DependencyInsight>) -> Vec<DependencyIdentity> {
+        rows.into_iter()
+            .filter(|row| {
+                let resolved = row.resolved.as_ref().map(|found| found.version.as_str());
+                self.selects(&row.identity, resolved)
+            })
+            .map(|row| row.identity)
+            .collect()
+    }
+
+    fn locked(&self, nodes: Vec<DependencyNode>) -> Vec<DependencyIdentity> {
+        nodes
+            .into_iter()
+            .filter(|node| self.selects(&node.identity, Some(node.resolved_version.as_str())))
+            .map(|node| node.identity)
+            .collect()
+    }
+}
+
+pub fn locked_identities(
+    direct: Vec<DependencyInsight>,
+    nodes: Vec<DependencyNode>,
     name: &str,
     manifest: Option<&str>,
-) -> Result<DependencyIdentity> {
-    let mut matches: Vec<DependencyIdentity> = Vec::new();
-    for identity in head.into_iter().map(|row| row.identity) {
-        let wanted =
-            identity.name == name && manifest.is_none_or(|path| path == identity.manifest_path);
-        if wanted && !matches.contains(&identity) {
-            matches.push(identity);
+    version: Option<&str>,
+) -> Result<Vec<DependencyIdentity>> {
+    let selector = IdentitySelector { name, manifest, version };
+    let mut matches: Vec<DependencyIdentity> = nodes
+        .into_iter()
+        .filter(|node| selector.selects(&node.identity, Some(node.resolved_version.as_str())))
+        .map(|node| DependencyIdentity { version: Some(node.resolved_version), ..node.identity })
+        .collect();
+    if matches.is_empty() {
+        matches = selector.direct(direct);
+    }
+    let mut identities: Vec<DependencyIdentity> = Vec::new();
+    for identity in matches {
+        if !identities.contains(&identity) {
+            identities.push(identity);
         }
     }
-    if matches.len() > 1 {
+    if identities.is_empty() {
+        return Err(invalid(DEPENDENCY_NOT_FOUND));
+    }
+    let versions: BTreeSet<_> = identities.iter().map(|identity| &identity.version).collect();
+    if versions.len() > MAX_EXPLAINED_VERSIONS {
         return Err(invalid(DEPENDENCY_AMBIGUOUS));
     }
-    matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))
+    Ok(identities)
+}
+
+pub fn resolve_identity(
+    direct: Vec<DependencyInsight>,
+    nodes: Vec<DependencyNode>,
+    name: &str,
+    manifest: Option<&str>,
+    version: Option<&str>,
+) -> Result<DependencyIdentity> {
+    let selector = IdentitySelector { name, manifest, version };
+    let mut matches = selector.direct(direct);
+    if matches.is_empty() {
+        matches = selector.locked(nodes);
+    }
+    let identity = matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))?;
+    if matches.iter().any(|other| *other != identity) {
+        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+    }
+    Ok(identity)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,7 +440,7 @@ fn summarize(
 fn invalid(detail: &str) -> Error {
     Error::DependencyInsights {
         reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
-            identifier: detail.to_owned(),
+            identifier: LOCAL_OPERATION.to_owned(),
             detail: detail.to_owned(),
         },
     }
@@ -502,10 +592,9 @@ impl From<DependencyInventoryRead> for LoadedRows {
     }
 }
 
-pub async fn matched_inventory<R, F>(
+pub async fn listed_inventory<R, F>(
     read: &R,
     state: &Arc<store::SqlStore>,
-    directory: &Path,
     revision: String,
 ) -> Result<MatchedInventory>
 where
@@ -513,7 +602,16 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let settings = settings_blocking(state).await?;
-    match_revision(read, directory, &settings, revision, true).await
+    list_revision(read, &settings, revision, true).await
+}
+
+pub async fn matched_inventory(
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    listed: MatchedInventory,
+) -> Result<MatchedInventory> {
+    let settings = settings_blocking(state).await?;
+    match_listed(directory, &settings, listed).await
 }
 
 async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
@@ -545,18 +643,44 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    let listed = list_revision(read, settings, revision, with_transitive).await?;
+    match_listed(directory, settings, listed).await
+}
+
+async fn list_revision<R, F>(
+    read: &R,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    with_transitive: bool,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let typed = DependencyRevision::try_new(revision)?;
     let online = online_scan_available(settings);
     let outcome =
         fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let transitive = match &outcome {
+        DependencyInventoryOutcome::Ready(inventory) if with_transitive => {
+            transitive_rows(&inventory.inventory.nodes)?
+        }
+        _ => Vec::new(),
+    };
+    Ok(MatchedInventory { outcome, transitive, online })
+}
+
+async fn match_listed(
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    listed: MatchedInventory,
+) -> Result<MatchedInventory> {
+    let MatchedInventory { outcome, transitive, online } = listed;
     let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(MatchedInventory { outcome, transitive: Vec::new(), online });
+        return Ok(MatchedInventory { outcome, transitive, online });
     };
-    let (matchable, rejected) = if with_transitive {
-        transitive_rows(&inventory.inventory.nodes)?
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (matchable, rejected): (Vec<_>, Vec<_>) =
+        transitive.into_iter().partition(dependency_insights::matcher::is_matchable);
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
     let direct = std::mem::take(&mut inventory.direct);
     let (mut transitive, matched) = run_blocking(INVENTORY_OPERATION, move || {
@@ -572,15 +696,12 @@ where
     })
 }
 
-fn transitive_rows(
-    nodes: &[DependencyNode],
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let rows = nodes
+fn transitive_rows(nodes: &[DependencyNode]) -> Result<Vec<DependencyInsight>> {
+    nodes
         .iter()
         .filter(|node| node.relation != DependencyRelation::Direct)
         .map(transitive_insight)
-        .collect::<Result<Vec<_>>>()?;
-    Ok(rows.into_iter().partition(dependency_insights::matcher::is_matchable))
+        .collect()
 }
 
 fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
@@ -613,16 +734,63 @@ fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
             lockfile_path,
         });
         row.resolution_state = ResolutionState::Resolved;
-        row.unsupported_reason = None;
+        row.unsupported_reason = (row.identity.ecosystem == Ecosystem::Npm
+            && row.identity.source == PackageSource::Unsupported)
+            .then_some(DependencyUnsupportedReason::RegistryNotDeclared);
         row.status = DependencyInsightStatus::Unknown;
     }
     Ok(row)
 }
 
+#[derive(Debug, Clone)]
 pub struct MatchedInventory {
     pub outcome: DependencyInventoryOutcome,
     pub transitive: Vec<DependencyInsight>,
     pub online: bool,
+}
+
+pub async fn matched_dependency_tree<R, F>(
+    read: &R,
+    repository: &Path,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    manifest: String,
+) -> Result<DependencyTreeView>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let matched = match_revision(read, directory, settings, revision.clone(), true).await?;
+    let inventory = match matched.outcome {
+        DependencyInventoryOutcome::Ready(inventory) => inventory,
+        DependencyInventoryOutcome::Unavailable { reason } => {
+            return Err(unavailable(reason, repository, &revision));
+        }
+    };
+    let pinned = DependencyRevision::try_new(inventory.inventory.revision_oid)?;
+    let mut tree = fetch_dependency_tree(read, pinned, manifest).await?;
+    let mut checked = HashMap::new();
+    for row in inventory.direct.iter().chain(&matched.transitive) {
+        let resolved = row.resolved.as_ref().map(|resolved| resolved.version.as_str());
+        let advisories = row.findings.iter().filter(|finding| !finding.withdrawn).count();
+        checked.insert(
+            (&row.identity, resolved.or(row.identity.version.as_deref())),
+            (row.status, u32::try_from(advisories).map_err(|error| invalid(&error.to_string()))?),
+        );
+    }
+    for node in &mut tree.nodes {
+        if !settings.enabled_ecosystems.contains(&node.identity.ecosystem) {
+            continue;
+        }
+        let found = checked.get(&(&node.identity, Some(node.version.as_str()))).copied();
+        (node.status, node.advisory_count) = found.ok_or_else(|| Error::DependencyInsights {
+            reason: DependencyInsightsRejection::InventoryIdentityMissing {
+                package: node.identity.name.clone(),
+            },
+        })?;
+    }
+    Ok(tree)
 }
 
 pub async fn compare_inventories<R, F>(
@@ -757,9 +925,9 @@ pub fn match_read_pair(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
-    let mut corpus =
+    let corpus =
         store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?;
-    dependency_insights::matcher::match_pair(&mut corpus, base, head, now_millis()?)
+    dependency_insights::matcher::match_pair(&corpus, base, head, now_millis()?)
 }
 
 pub fn report(
@@ -1077,6 +1245,30 @@ pub enum ReleaseLookup<'a> {
     Network(&'a dyn providers::release::ReleaseTransport),
 }
 
+type ReleaseKey<'a> = [&'a str; 4];
+
+fn release_key<'a>(row: &'a DependencyInsight, resolved: &'a ResolvedVersion) -> ReleaseKey<'a> {
+    [row.identity.ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version]
+}
+
+async fn settle_release<'a>(
+    settings: DependencyInsightSettings,
+    key: ReleaseKey<'a>,
+    row: &'a DependencyInsight,
+    transport: &'a dyn providers::release::ReleaseTransport,
+) -> (ReleaseKey<'a>, Result<ReleaseAvailability>) {
+    let [_, _, constraint, installed] = key;
+    let looked_up = providers::release::lookup_release(
+        &settings,
+        &row.identity,
+        constraint,
+        Some(installed),
+        transport,
+    )
+    .await;
+    (key, looked_up)
+}
+
 pub async fn fetch_release_rows<F, Fut, C, E>(
     inventory: &[DependencyInsight],
     policies: &DependencyPolicyState,
@@ -1131,51 +1323,66 @@ where
         today: now_ms.div_euclid(MILLIS_PER_DAY),
         fetched_at_millis: now_ms,
     };
-    let mut failed_lookups = BTreeMap::new();
-    for (row, resolved) in candidates {
+    let mut settled: BTreeMap<ReleaseKey<'_>, Result<ReleaseAvailability>> = BTreeMap::new();
+    let mut missing: BTreeMap<ReleaseKey<'_>, &DependencyInsight> = BTreeMap::new();
+    for &(row, resolved) in &candidates {
         checkpoint()?;
-        let ecosystem = row.identity.ecosystem;
-        let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
+        let key = release_key(row, resolved);
+        if settled.contains_key(&key) || missing.contains_key(&key) {
+            continue;
+        }
         let cached =
-            store::get_registry_release_cache(cache, &parts, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
-        let availability = match (cached, network) {
-            (Some(availability), _) => availability,
-            (None, None) => {
-                fetch.unchecked += 1;
-                fetch.uncached.push(row.clone());
-                continue;
+            store::get_registry_release_cache(cache, &key, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
+        match cached {
+            Some(availability) => {
+                settled.insert(key, Ok(availability));
             }
-            (None, Some(transport)) => {
+            None => {
+                missing.insert(key, row);
+            }
+        }
+    }
+    if let Some(transport) = network {
+        let mut queued = missing.into_iter();
+        let mut running = FuturesUnordered::new();
+        loop {
+            while running.len() < RELEASE_LOOKUP_CONCURRENCY {
+                let Some((key, row)) = queued.next() else {
+                    break;
+                };
+                checkpoint()?;
                 let current = load_settings().await?;
                 current.validated()?;
                 if !online_scan_available(&current) {
                     return Ok(ReleaseFetch::Offline);
                 }
-                if !current.enabled_ecosystems.contains(&ecosystem) {
-                    continue;
+                if current.enabled_ecosystems.contains(&row.identity.ecosystem) {
+                    running.push(settle_release(current, key, row, transport));
                 }
-                if let Some(error) = failed_lookups.get(&parts) {
-                    fetch.record_failure(ecosystem, error);
-                    continue;
+            }
+            let Some((key, looked_up)) = running.next().await else {
+                break;
+            };
+            if let Ok(availability) = &looked_up {
+                store::put_registry_release_cache(cache, &key, now, availability)?;
+            }
+            settled.insert(key, looked_up);
+        }
+    }
+    for (row, resolved) in candidates {
+        let ecosystem = row.identity.ecosystem;
+        let availability = match settled.get(&release_key(row, resolved)) {
+            Some(Ok(availability)) => availability.clone(),
+            Some(Err(error)) => {
+                fetch.record_failure(ecosystem, error);
+                continue;
+            }
+            None => {
+                if network.is_none() {
+                    fetch.unchecked += 1;
+                    fetch.uncached.push(row.clone());
                 }
-                let looked_up = providers::release::lookup_release(
-                    &current,
-                    &row.identity,
-                    &row.declared.raw,
-                    Some(&resolved.version),
-                    transport,
-                )
-                .await;
-                let availability = match looked_up {
-                    Ok(availability) => availability,
-                    Err(error) => {
-                        fetch.record_failure(ecosystem, &error);
-                        failed_lookups.insert(parts, error);
-                        continue;
-                    }
-                };
-                store::put_registry_release_cache(cache, &parts, now, &availability)?;
-                availability
+                continue;
             }
         };
         let update = match release_update(&availability, &resolved.version) {

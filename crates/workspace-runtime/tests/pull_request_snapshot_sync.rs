@@ -1,7 +1,11 @@
+use crate::record_seed::SeedStore;
+
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::CommitNode;
-use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
+use shared_types::provider::{
+    ProviderChangedFile, ProviderCheck, ProviderCommentKind, ProviderReviewComment,
+};
 use shared_types::pull_request_snapshot::{
     DELTA_WIRE_VERSION, SnapshotDelta, SnapshotMark, SnapshotUpsert,
 };
@@ -16,11 +20,12 @@ use store::{
     open_app_sql_store,
 };
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::pull_request_offline::stored_review_comments;
 use workspace_runtime::pull_request_snapshot::{
     CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
     SnapshotMetadata, SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
     read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
-    sync_pull_request_snapshot_reporting,
+    stored_files_at_head, sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -261,7 +266,7 @@ pub(crate) async fn seed(store: &SqlStore) -> PullRequestSnapshotKey {
         .expect("account");
     let repository = record_id();
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
             remote_repository_id: "99001".to_owned(),
@@ -548,6 +553,10 @@ async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted
             ("src/c.rs".to_owned(), Some(FIRST_HEAD.to_owned())),
         ]
     );
+    for head in [FIRST_HEAD, MOVED_HEAD] {
+        let shown = stored_files_at_head(&store, key.clone(), head.to_owned()).await;
+        assert!(shown.expect("files at head").is_empty(), "{head}");
+    }
     sync_at_head(&store, &key, &FixtureSource::paged(), MOVED_HEAD, SYNCED_AT + 2)
         .await
         .expect("resumed sync");
@@ -560,6 +569,8 @@ async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted
             ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
         ]
     );
+    let shown = stored_files_at_head(&store, key, MOVED_HEAD.to_owned()).await.expect("files");
+    assert_eq!(shown.len(), PAGED_MOVED_FILES.len());
 }
 
 #[tokio::test]
@@ -602,4 +613,38 @@ async fn push_keeps_older_comments_readable_after_incremental_thread_refresh() {
         *source.thread_marks.lock().expect("thread marks"),
         [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]
     );
+}
+
+#[tokio::test]
+async fn stored_comments_read_oldest_first_and_an_unplaced_note_is_conversation() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+    let reply = ProviderReviewComment {
+        path: Some("src/a.rs".to_owned()),
+        created_at: "2026-12-10T00:00:01.000+00:00".to_owned(),
+        ..comment("1")
+    };
+    let bodies = vec![reply, comment("2")];
+    store
+        .commit_snapshot_delta(key, snapshot_delta(FIRST_HEAD, bodies, mark(), false), None)
+        .await
+        .expect("comments");
+    let accounts = store.list_provider_accounts().await.expect("accounts");
+    assert_eq!(accounts.len(), 1);
+    let account = accounts[0].id.as_str();
+
+    let stored = stored_review_comments(&store, account, "99001", PULL_REQUEST_NUMBER)
+        .await
+        .expect("stored comments");
+    let read: Vec<_> = stored.iter().map(|comment| (comment.id.as_str(), comment.kind)).collect();
+    assert_eq!(read, [("2", Some(ProviderCommentKind::IssueComment)), ("1", None)]);
+
+    let uncached = stored_review_comments(&store, account, "unknown", PULL_REQUEST_NUMBER)
+        .await
+        .expect("uncached repository");
+    assert!(uncached.is_empty());
 }

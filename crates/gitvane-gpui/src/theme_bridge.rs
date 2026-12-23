@@ -7,7 +7,9 @@ use gpui_component::highlighter::HighlightTheme;
 use gpui_component::{Theme, ThemeMode};
 use serde_json::json;
 
-use crate::model::{CAPTURE_KINDS, SyntaxFailure, SyntaxLanguage, record_syntax_failure};
+use crate::model::{
+    CAPTURE_KINDS, EMBEDDED_CAPTURE, SyntaxFailure, SyntaxLanguage, record_syntax_failure,
+};
 use crate::theme::{self, Palette};
 
 const STYLE_KEY: &str = "style";
@@ -32,8 +34,11 @@ fn build_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<Highl
     let base = if dark { HighlightTheme::default_dark() } else { HighlightTheme::default_light() };
     let mut value = serde_json::to_value(&*base).ok()?;
     let syntax = value.get_mut(STYLE_KEY)?.get_mut(SYNTAX_KEY)?.as_object_mut()?;
-    for (capture, kind) in CAPTURE_KINDS {
-        let color = format!("{HEX_COLOR_PREFIX}{:06x}", theme::syntax_color(dark, language, kind));
+    let kinds = CAPTURE_KINDS.map(|(name, kind)| (name, theme::syntax_color(dark, language, kind)));
+    for (capture, color) in
+        kinds.into_iter().chain([(EMBEDDED_CAPTURE, theme::palette_of(dark).text)])
+    {
+        let color = format!("{HEX_COLOR_PREFIX}{color:06x}");
         syntax.insert(capture.to_owned(), json!({ COLOR_KEY: color }));
     }
     serde_json::from_value::<HighlightTheme>(value).ok().map(Arc::new)
@@ -71,8 +76,8 @@ pub fn sync(palette: &Palette, cx: &mut App) {
         colors.muted = hsla(palette.surface_sunken);
         colors.muted_foreground = hsla(palette.text_muted);
         colors.border = hsla(palette.border);
-        colors.input = hsla(palette.surface);
-        colors.ring = hsla(palette.text_muted);
+        colors.input = hsla(palette.control_border);
+        colors.ring = hsla(palette.accent);
         colors.caret = hsla(palette.text);
         colors.selection = hsla(palette.accent).opacity(SELECTION_ALPHA);
         colors.search_match = hsla(palette.accent).opacity(SEARCH_MATCH_ALPHA);

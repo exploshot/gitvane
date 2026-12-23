@@ -7,9 +7,7 @@ use shared_types::review_marks::{ReviewMark, ReviewMarkSet};
 use shared_types::{ReviewAnalysisScope, ReviewNodeId};
 
 use crate::SqlStore;
-use crate::engine::{
-    REVIEW_MARK_HEADS, REVIEW_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
-};
+use crate::engine::{REVIEW_MARK_HEADS, REVIEW_MARKS, RecordKey, Snapshot, WriteSet};
 use crate::sql::RecordId;
 use crate::sql::store::{find_provider_repository, find_pull_request};
 
@@ -55,7 +53,6 @@ struct NodeParts {
 struct Retained {
     writes: WriteSet,
     marks: Vec<(RecordKey, StoredReviewMark)>,
-    pruned: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,12 +133,9 @@ fn retain(
     head_write: HeadWrite,
 ) -> Result<Retained> {
     let pull_request = pull_request_key(scope);
-    let (version, head, head_changed) = match snapshot.get(&REVIEW_MARK_HEADS, &pull_request)? {
-        Some(record) if record.value.current_head_oid == scope.head_oid => {
-            (record.version, record.value, false)
-        }
+    let (head, head_changed) = match snapshot.get(&REVIEW_MARK_HEADS, &pull_request)? {
+        Some(record) if record.value.current_head_oid == scope.head_oid => (record.value, false),
         Some(record) => (
-            record.version,
             StoredReviewMarkHead {
                 current_head_oid: scope.head_oid.clone(),
                 previous_head_oid: Some(record.value.current_head_oid),
@@ -149,7 +143,6 @@ fn retain(
             true,
         ),
         None => (
-            RecordVersion::ABSENT,
             StoredReviewMarkHead {
                 current_head_oid: scope.head_oid.clone(),
                 previous_head_oid: None,
@@ -175,9 +168,9 @@ fn retain(
         writes.delete_prefix(&REVIEW_MARKS, &pull_request.clone().text(stale_head))?;
     }
     if head_write == HeadWrite::Always || head_changed || pruned > 0 {
-        writes.put_if(&REVIEW_MARK_HEADS, &pull_request, version, &head)?;
+        writes.put(&REVIEW_MARK_HEADS, &pull_request, &head)?;
     }
-    Ok(Retained { writes, marks, pruned })
+    Ok(Retained { writes, marks })
 }
 
 fn owner_matches(snapshot: &Snapshot, scope: &ReviewAnalysisScope) -> Result<bool> {
@@ -287,13 +280,5 @@ impl SqlStore {
             }
         }
         Ok(result)
-    }
-
-    pub async fn prune_review_marks(&self, scope: ReviewAnalysisScope) -> Result<usize> {
-        self.require_owned_scope(&scope).await?;
-        self.durable().commit_optimistic(|snapshot| {
-            let retained = retain(snapshot, &scope, HeadWrite::WhenChanged)?;
-            Ok((retained.writes, retained.pruned))
-        })
     }
 }

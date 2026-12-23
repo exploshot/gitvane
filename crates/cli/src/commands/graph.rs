@@ -1,7 +1,7 @@
 use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::repository_insights::{
@@ -131,18 +131,10 @@ fn heat_output(outcome: GraphHeatRangeOutcome) -> Result<Output, Failure> {
     Output::new(HEAT_RANGE_COMMAND, &outcome, text)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum HeatMetric {
-    Churn,
-    FilesChanged,
-}
-
-impl From<HeatMetric> for GraphHeatMetric {
-    fn from(value: HeatMetric) -> Self {
-        match value {
-            HeatMetric::Churn => Self::Churn,
-            HeatMetric::FilesChanged => Self::FilesChanged,
-        }
+crate::value_enum! {
+    pub enum HeatMetric => GraphHeatMetric {
+        Churn,
+        FilesChanged,
     }
 }
 

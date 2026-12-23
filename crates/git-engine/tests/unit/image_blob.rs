@@ -1,10 +1,9 @@
 use std::sync::Mutex;
 
-use git2::Repository;
 use shared_types::ImageBlobRead;
 
 use super::{
-    MAX_IMAGE_SNAPSHOT_ENTRIES, SNAPSHOT_DIR_PREFIX, SNAPSHOT_FILE_PREFIX,
+    MAX_IMAGE_BLOB_BYTES, MAX_IMAGE_SNAPSHOT_ENTRIES, SNAPSHOT_DIR_PREFIX, SNAPSHOT_FILE_PREFIX,
     SNAPSHOT_OWNER_LOCK_FILE, SnapshotBatch, SnapshotDirectory, SnapshotStore, read_image_blob_in,
 };
 
@@ -48,25 +47,26 @@ fn next_process_recovers_abandoned_snapshot_files_and_preserves_live_snapshots()
 
 #[test]
 fn stale_locator_returns_typed_unavailable_state() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().expect("repository path");
     let store = new_store();
     let mut batch = SnapshotBatch::new(&store);
     for index in 0..MAX_IMAGE_SNAPSHOT_ENTRIES {
         batch
-            .snapshot_working_image(
+            .snapshot_working_blob(
                 &repo,
                 &format!("retained-{index}.png"),
                 &image_bytes(index, SMALL_IMAGE_BYTES),
+                MAX_IMAGE_BLOB_BYTES,
             )
             .expect("retained snapshot");
     }
     let image = directory.path().join("located.png");
     let original = image_bytes(MAX_IMAGE_SNAPSHOT_ENTRIES, SMALL_IMAGE_BYTES);
     std::fs::write(&image, &original).expect("located image");
-    let oid =
-        batch.snapshot_working_image(&repo, "located.png", &original).expect("located snapshot");
+    let oid = batch
+        .snapshot_working_blob(&repo, "located.png", &original, MAX_IMAGE_BLOB_BYTES)
+        .expect("located snapshot");
     {
         let guard = store.lock().expect("store");
         assert!(guard.entries.len() >= SNAPSHOT_POPULATION_FLOOR);
@@ -84,8 +84,7 @@ fn stale_locator_returns_typed_unavailable_state() {
 
 #[test]
 fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = test_support::repository();
     let path = directory.path().to_str().expect("repository path");
     let store = new_store();
     let mut holder = SnapshotBatch::new(&store);
@@ -93,20 +92,22 @@ fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
     for index in 0..MAX_IMAGE_SNAPSHOT_ENTRIES {
         oids.push(
             holder
-                .snapshot_working_image(
+                .snapshot_working_blob(
                     &repo,
                     &format!("held-{index}.png"),
                     &image_bytes(index, SMALL_IMAGE_BYTES),
+                    MAX_IMAGE_BLOB_BYTES,
                 )
                 .expect("held snapshot"),
         );
     }
     let mut contender = SnapshotBatch::new(&store);
     contender
-        .snapshot_working_image(
+        .snapshot_working_blob(
             &repo,
             "contender.png",
             &image_bytes(MAX_IMAGE_SNAPSHOT_ENTRIES, SMALL_IMAGE_BYTES),
+            MAX_IMAGE_BLOB_BYTES,
         )
         .expect("contender snapshot");
     {
@@ -123,13 +124,38 @@ fn concurrent_batch_cannot_evict_entries_pinned_by_another_batch() {
     }
     holder.release().expect("release holder");
     contender
-        .snapshot_working_image(
+        .snapshot_working_blob(
             &repo,
             "after-release.png",
             &image_bytes(MAX_IMAGE_SNAPSHOT_ENTRIES + 1, SMALL_IMAGE_BYTES),
+            MAX_IMAGE_BLOB_BYTES,
         )
         .expect("snapshot after release");
     assert_eq!(store.lock().expect("store").entries.len(), MAX_IMAGE_SNAPSHOT_ENTRIES);
     contender.release().expect("release contender");
     assert!(store.lock().expect("store").pinned.is_empty());
+}
+
+#[test]
+fn listing_unstaged_uassets_writes_no_snapshots() {
+    let (directory, repo) = test_support::repository();
+    let path = directory.path().to_str().unwrap();
+    let asset = directory.path().join("asset.uasset");
+    std::fs::write(&asset, b"\0before").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("asset.uasset")).unwrap();
+    index.write().unwrap();
+    std::fs::write(&asset, b"\0after").unwrap();
+    let key = super::repository_key(&repo).unwrap();
+    let assert_no_snapshots = || {
+        let guard = super::snapshots().lock().unwrap();
+        assert_eq!(guard.entries.keys().filter(|(root, _)| root == &key).count(), 0);
+        assert_eq!(guard.locator_paths.keys().filter(|(root, _)| root == &key).count(), 0);
+    };
+    assert_no_snapshots();
+    let files = crate::get_diff(path, &shared_types::DiffTarget::WorkdirToIndex).unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].binary);
+    assert_eq!(files[0].new_blob.as_ref().unwrap().working.as_ref().unwrap().path, "asset.uasset");
+    assert_no_snapshots();
 }

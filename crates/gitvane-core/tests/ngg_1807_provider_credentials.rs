@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
@@ -174,7 +178,7 @@ async fn connect_during_keychain_approval_survives_restore() {
                 deployment: ProviderDeployment::Cloud,
                 api_origin: "https://api.github.com".to_owned(),
                 web_origin: "https://github.com".to_owned(),
-                token: CREDENTIAL.to_owned(),
+                token: CREDENTIAL.to_owned().into(),
                 token_kind: ProviderTokenKind::PersonalAccess,
                 proxy: None,
                 trusted_root_pem: None,
@@ -238,7 +242,7 @@ async fn pending_credential_is_typed_and_connected_session_survives_pr_head_chan
     let account_id = store::RecordId::parse(&available.accounts[0].provider_account_id)
         .expect("registered account id");
     let repository_id = store::RecordId::generate().expect("repository id");
-    sql.upsert_provider_repository(store::ProviderRepositoryRecord {
+    sql.seed_provider_repository(store::ProviderRepositoryRecord {
         id: repository_id.clone(),
         provider_account_id: account_id,
         remote_repository_id: REMOTE_ID.to_owned(),

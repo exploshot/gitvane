@@ -10,7 +10,7 @@ pub const SYNTAX_THEME_SUBJECT: &str = "editor";
 pub const SYNTAX_OVERSIZE: &str = "File too large to syntax highlight";
 pub const DIFF_IDLE: &str = "Select a commit to see its changes";
 pub const DIFF_TOO_LARGE: &str = "This diff is too large to display";
-pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
+pub const DIFF_NO_CHANGES: &str = "No file changes to show";
 pub const DIFF_LAYOUT_UNIFIED: &str = "Inline";
 pub const DIFF_LAYOUT_SPLIT: &str = "Split";
 pub const DIFF_MODE_FILE: &str = "File";
@@ -48,6 +48,21 @@ pub const IMAGE_BEFORE: &str = "Before";
 pub const IMAGE_AFTER: &str = "After";
 pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
+pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
+pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";
+pub const UASSET_ABSENT: &str = "No preview";
+pub const UASSET_NOT_A_PACKAGE: &str = "Not an Unreal package";
+pub const UASSET_UNSUPPORTED_VERSION: &str = "Unsupported package version";
+pub const UASSET_UNVERSIONED: &str = "Unversioned package, not previewed";
+pub const UASSET_COOKED: &str = "Cooked package, not previewed";
+pub const UASSET_MALFORMED: &str = "Could not read this Unreal package";
+pub const UASSET_TOO_LARGE: &str = "Unreal asset too large to preview";
+pub const UASSET_NO_THUMBNAIL: &str = "No thumbnail in this asset";
+pub const UASSET_CLASS: &str = "Class";
+pub const UASSET_ENGINE_VERSION: &str = "Engine version";
+pub const UASSET_IMPORTS_ADDED: &str = "Imports added";
+pub const UASSET_IMPORTS_REMOVED: &str = "Imports removed";
+pub const UASSET_CLASS_UNKNOWN: &str = "Unknown";
 pub const DESCRIPTION_IMAGE_LIMIT: &str = "A description loads at most twelve images";
 
 pub const DESCRIPTION_IMAGES_FAILED: &str = "Could not load images in this description";
@@ -72,7 +87,6 @@ pub const DIFF_MARKER_CONTEXT: &str = " ";
 
 pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
 pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
-pub const DIFF_CONTEXT_UNCHANGED: &str = "unchanged lines";
 pub const DIFF_CONTEXT_ALL_SHOWN: &str = "All context shown";
 pub const DIFF_CONTEXT_LESS: &str = "Show less context";
 pub const HUNK_COLLAPSE: &str = "Collapse change";
@@ -88,7 +102,7 @@ pub const JOB_LOADING_HIGHLIGHTING: &str = "Loading highlighting";
 pub const HIGHLIGHT_SOURCE_FAILED: &str = "Highlighting could not read a file";
 
 pub fn diff_context_count(count: u32) -> String {
-    format!("{count} {DIFF_CONTEXT_UNCHANGED}")
+    super::plural(count, "unchanged line", "unchanged lines")
 }
 pub const IMAGE_MISSING: &str = "\u{2014}";
 
@@ -98,6 +112,10 @@ pub fn image_dimensions(width: u32, height: u32) -> String {
 
 pub fn image_bytes(bytes: u64) -> String {
     format!("{} B", group_digits(bytes))
+}
+
+pub fn image_undrawn(count: usize) -> String {
+    super::plural(count, "element not drawn", "elements not drawn")
 }
 
 fn signed(value: i64) -> String {

@@ -7,8 +7,7 @@ use git_engine::{
 
 #[test]
 fn initial_window_is_bounded_all_ref_and_topological_under_clock_skew() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(directory.path()).unwrap();
+    let (directory, repo) = test_support::repository();
     let tree_id = repo.treebuilder(None).unwrap().write().unwrap();
     let tree = repo.find_tree(tree_id).unwrap();
     let population = INITIAL_COMMIT_GRAPH_NODES + 40;

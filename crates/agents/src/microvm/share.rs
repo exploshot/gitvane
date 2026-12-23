@@ -130,24 +130,15 @@ impl WorktreeShare {
             staging: None,
         };
         if let Err(error) = share.create_mount_nonce() {
-            return Err(match share.clear_mount_identity() {
-                Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(cleanup),
-            });
+            return Err(cleanup_error(error, share.clear_mount_identity()));
         }
         if let Err(error) = stage_microvm_worktree_gitdir(&identity.canonical_path) {
-            return Err(match share.clear_mount_identity() {
-                Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(cleanup),
-            });
+            return Err(cleanup_error(error, share.clear_mount_identity()));
         }
         share.directories = match share.scan(MicroVmStage::Mount) {
             Ok(directories) => directories,
             Err(error) => {
-                return Err(match share.discard_unstarted() {
-                    Ok(()) => error,
-                    Err(cleanup) => error.with_cleanup(cleanup),
-                });
+                return Err(cleanup_error(error, share.discard_unstarted()));
             }
         };
         Ok(share)
@@ -287,10 +278,7 @@ impl WorktreeShare {
         let mut file = match cloned {
             Ok(file) => file,
             Err(error) => {
-                return Err(match self.remove_staged_files_since(staged_start) {
-                    Ok(()) => error,
-                    Err(cleanup) => error.with_cleanup(cleanup),
-                });
+                return Err(cleanup_error(error, self.remove_staged_files_since(staged_start)));
             }
         };
         let written = write(&mut file)
@@ -308,12 +296,15 @@ impl WorktreeShare {
                 }
                 Ok(())
             })
-            .and_then(|()| self.publish_verified_file(&file, &temporary, name));
-        if let Err(error) = written {
-            return Err(match self.remove_staged_files_since(staged_start) {
-                Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(cleanup),
+            .and_then(|()| {
+                let staging =
+                    self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
+                let published = staging.publish(&self.directory, &file, &temporary, name)?;
+                self.staged_files.push(published);
+                Ok(())
             });
+        if let Err(error) = written {
+            return Err(cleanup_error(error, self.remove_staged_files_since(staged_start)));
         }
         let published = (|| {
             let mut file = File::from(
@@ -333,10 +324,7 @@ impl WorktreeShare {
             Ok(())
         })();
         if let Err(error) = published {
-            return Err(match self.remove_staged_files_since(staged_start) {
-                Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(cleanup),
-            });
+            return Err(cleanup_error(error, self.remove_staged_files_since(staged_start)));
         }
         let temporary_file = self
             .staged_files
@@ -345,56 +333,14 @@ impl WorktreeShare {
             .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
         let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
         if let Err(error) = staging.remove(&self.directory, temporary_file) {
-            return Err(match self.remove_staged_files_since(staged_start) {
-                Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(cleanup),
-            });
+            return Err(cleanup_error(error, self.remove_staged_files_since(staged_start)));
         }
         self.staged_files.retain(|staged| staged.name != temporary);
         if let Err(error) =
             self.directory.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))
         {
-            return Err(match self.remove_staged_files_since(staged_start) {
-                Ok(()) => error,
-                Err(cleanup) => error.with_cleanup(cleanup),
-            });
+            return Err(cleanup_error(error, self.remove_staged_files_since(staged_start)));
         }
-        Ok(())
-    }
-
-    fn publish_verified_file(&mut self, file: &File, temporary: &str, name: &str) -> Result<()> {
-        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        let published = staging.publish(&self.directory, file, temporary, name)?;
-        self.staged_files.push(published);
-        Ok(())
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn staged_directory_for_test(&self) -> Result<PathBuf> {
-        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        Ok(self
-            .identity
-            .canonical_path
-            .parent()
-            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?
-            .join(&staging.name))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn remove_staged_file_with_interleaving_for_test(
-        &mut self,
-        name: &str,
-        before_capture: impl FnOnce(),
-        after_capture: impl FnOnce(),
-    ) -> Result<()> {
-        let staged = self
-            .staged_files
-            .iter_mut()
-            .find(|staged| staged.name == name)
-            .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        let staging = self.staging.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        staging.remove_with_interleaving(&self.directory, staged, before_capture, after_capture)?;
-        self.staged_files.retain(|staged| staged.name != name);
         Ok(())
     }
 
@@ -830,4 +776,11 @@ fn host_rejection(
 
 fn unsafe_worktree(stage: MicroVmStage) -> Error {
     Error::MicroVmRefused { stage, reason: MicroVmRefusal::UnsafeWorktree }
+}
+
+fn cleanup_error(error: Error, cleanup: Result<()>) -> Error {
+    match cleanup {
+        Ok(()) => error,
+        Err(cleanup) => error.with_cleanup(cleanup),
+    }
 }

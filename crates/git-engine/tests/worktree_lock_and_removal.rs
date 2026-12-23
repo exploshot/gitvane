@@ -1,3 +1,5 @@
+use crate::common::ScratchRepo as Fixture;
+
 use std::{
     path::{Path, PathBuf},
     process,
@@ -27,7 +29,6 @@ const AHEAD_FILE: &str = "ahead.txt";
 const MAIN_AHEAD_FILE: &str = "main-ahead.txt";
 const DIVERGE_BRANCH: &str = "diverge";
 const DIVERGE_FILE: &str = "diverge.txt";
-const REGULAR_FILE_MODE: i32 = 0o100_644;
 const LOCK_REASON: &str = "held while the review sandbox is running";
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
@@ -36,17 +37,6 @@ const EXPECTED_DELETED_REF_COUNT: usize = 1;
 const EXPECTED_REMOVED_WORKTREE_COUNT: usize = 1;
 const MINIMUM_POPULATION: usize = 1;
 const LOCKED_MISSING_WORKTREE_COUNT: usize = 1;
-
-struct Fixture {
-    path: PathBuf,
-    repo: Repository,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 struct ScratchDirectory {
     path: PathBuf,
@@ -116,41 +106,17 @@ fn add_feature_worktree(fixture: &Fixture) -> String {
 
 fn commit_ahead_of_main(worktree_path: &str) {
     let repo = Repository::open(worktree_path).expect("linked worktree must be openable");
-    let workdir = repo.workdir().expect("linked worktree must have a workdir").to_path_buf();
-    std::fs::write(workdir.join(AHEAD_FILE), "ahead\n").expect("ahead file must be writable");
-    let mut index = repo.index().expect("linked index must be readable");
-    index.add_path(Path::new(AHEAD_FILE)).expect("ahead file must be stageable");
-    index.write().expect("linked index must be writable");
-    let tree_oid = index.write_tree().expect("linked tree must be writable");
-    let tree = repo.find_tree(tree_oid).expect("linked tree must be findable");
-    let parent = repo
-        .head()
-        .expect("linked head must be readable")
-        .peel_to_commit()
-        .expect("linked head must peel to a commit");
-    let signature = test_signature();
-    repo.commit(Some("HEAD"), &signature, &signature, "ahead commit", &tree, &[&parent])
-        .expect("ahead commit must succeed");
+    test_support::commit_path(&repo, AHEAD_FILE, "ahead\n", "ahead commit", &test_signature());
 }
 
 fn commit_on_main(fixture: &Fixture, file_name: &str, contents: &str) {
-    std::fs::write(fixture.path.join(file_name), contents).expect("main file must be writable");
-    let mut index = fixture.repo.index().expect("main index must be readable");
-    index.add_path(Path::new(file_name)).expect("main file must be stageable");
-    index.write().expect("main index must be writable");
-    let tree_oid = index.write_tree().expect("main tree must be writable");
-    let tree = fixture.repo.find_tree(tree_oid).expect("main tree must be findable");
-    let parent = fixture
-        .repo
-        .head()
-        .expect("main head must be readable")
-        .peel_to_commit()
-        .expect("main head must peel to a commit");
-    let signature = test_signature();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "main advance commit", &tree, &[&parent])
-        .expect("main advance commit must succeed");
+    test_support::commit_path(
+        &fixture.repo,
+        file_name,
+        contents,
+        "main advance commit",
+        &test_signature(),
+    );
 }
 
 fn commit_divergent_branch(
@@ -160,18 +126,15 @@ fn commit_divergent_branch(
     file_name: &str,
     contents: &str,
 ) -> git2::Oid {
-    let blob_oid = repo.blob(contents.as_bytes()).expect("divergent blob must be writable");
-    let base_tree = base.tree().expect("base tree must be readable");
-    let mut builder = repo.treebuilder(Some(&base_tree)).expect("tree builder must be creatable");
-    builder
-        .insert(file_name, blob_oid, REGULAR_FILE_MODE)
-        .expect("divergent blob must be insertable");
-    let tree_oid = builder.write().expect("divergent tree must be writable");
-    let tree = repo.find_tree(tree_oid).expect("divergent tree must be findable");
-    let signature = test_signature();
     let full_ref = format!("refs/heads/{branch_name}");
-    repo.commit(Some(&full_ref), &signature, &signature, "divergent commit", &tree, &[base])
-        .expect("divergent commit must succeed")
+    test_support::commit_child_tree(
+        repo,
+        Some(&full_ref),
+        base.id(),
+        &[(file_name, contents)],
+        "divergent commit",
+        &test_signature(),
+    )
 }
 
 fn lock_request(worktree_path: &str, locked: bool, reason: Option<&str>) -> WorktreeLockRequest {

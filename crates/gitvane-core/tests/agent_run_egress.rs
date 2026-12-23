@@ -2,7 +2,7 @@ use agents::microvm::session::{
     GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
 };
 use agents::read_selected_cli_credential;
-use gitvane_core::agent_run_egress::ProviderSessionGateway;
+use gitvane_core::agent_run_egress::{ProviderSessionGateway, install_gateways_with_components};
 use gitvane_core::model_providers::model_provider_profile_root;
 use providers::egress::{
     AllowedHost, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressMethod, EgressPolicy, EgressRequest,
@@ -399,6 +399,58 @@ fn package_request(capability: &[u8]) -> GatewayEgressRequest {
 }
 
 #[tokio::test]
+async fn preview_install_reaches_only_the_approved_registry_and_nothing_when_network_is_off() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gateways = install_gateways_with_components(
+        Arc::clone(&store),
+        Arc::new(PublicResolver(Arc::clone(&calls))),
+        Arc::new(OkTransport),
+    );
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let hosts = [PACKAGE_HOST.to_owned()];
+    let gateway = gateways(&hosts).expect("gateway");
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let registry = gateway
+        .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("registry decision");
+    assert_eq!(registry.response.expect("registry response").status, TEST_EGRESS_OK_STATUS);
+    let resolved = calls.load(Ordering::Acquire);
+    assert!(resolved > 0);
+    let mut elsewhere = package_request(&capability);
+    elsewhere.url = "https://attacker.example.org/gitvane".to_owned();
+    let mut upload = package_request(&capability);
+    upload.method = GatewayEgressMethod::Post;
+    upload.body = b"secret".to_vec();
+    for request in [elsewhere, upload] {
+        let refused = gateway
+            .request(session.clone(), nonce, EGRESS_REVISION, request)
+            .await
+            .expect("refused decision");
+        assert!(matches!(refused.decisions.as_slice(), [decision] if matches!(
+            &decision.verdict,
+            GatewayEgressVerdict::Denied(_)
+        )));
+        assert!(refused.response.is_err());
+    }
+    assert_eq!(calls.load(Ordering::Acquire), resolved);
+    let mut settings = AppSettings::default();
+    settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
+    store::put_app_settings(&store, &settings).expect("settings");
+    let closed = gateways(&hosts).expect("closed gateway");
+    let capability = closed.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let refused = closed
+        .request(session, nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("closed decision");
+    assert!(refused.response.is_err());
+    assert_eq!(calls.load(Ordering::Acquire), resolved);
+}
+
+#[tokio::test]
 async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     let root = tempfile::tempdir().expect("temporary root");
     let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
@@ -525,6 +577,8 @@ fn account(id: &str) -> AccountProfile {
         credential: AccountCredentialReference::ApiKey { handle: TEST_HANDLE.to_owned() },
         enabled: true,
         concurrency_cap: 1,
+        automatic_use: false,
+        run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
     }

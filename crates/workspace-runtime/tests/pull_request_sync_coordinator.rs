@@ -1,3 +1,5 @@
+use crate::record_seed::SeedStore;
+
 use shared_errors::Error;
 use shared_types::CommitNode;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
@@ -249,7 +251,7 @@ async fn seed_repository(store: &SqlStore) -> RecordId {
     let repository = RecordId::generate().expect("repository id");
     let full_path = format!("fixture/{}", repository.as_str());
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: repository.clone(),
             provider_account_id: account,
             remote_repository_id: repository.as_str().to_owned(),

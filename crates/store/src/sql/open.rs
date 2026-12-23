@@ -10,9 +10,9 @@ use crate::secure_fs::create_private_file;
 use crate::sql::error::sql_err;
 use crate::sql::subjects::STORE_SUBJECT;
 
-pub const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const GUI_OWNER_LOCK_OPERATION: &str = "sql_gui_owner_lock";
-pub const REVIEW_SUBMISSION_LOCK_SUFFIX: &str = "-review-submission.lock";
+const REVIEW_SUBMISSION_LOCK_SUFFIX: &str = "-review-submission.lock";
 const REVIEW_SUBMISSION_LOCK_OPERATION: &str = "sql_review_submission_lock";
 
 #[cfg(unix)]

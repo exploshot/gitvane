@@ -75,8 +75,7 @@ impl GuestMcpLaunch {
             workdir: definition.workdir.as_deref(),
             approved_tools: self.approved_tools.iter().map(|tool| tool.wire_name()).collect(),
         };
-        let encoded = serde_json::to_vec(&command)
-            .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
+        let encoded = serde_json::to_vec(&command).map_err(|_| launch_rejected())?;
         let mut payload = INSTALL_COMMAND.to_vec();
         payload.extend_from_slice(&encoded);
         let mut reply = INSTALLED_REPLY.to_vec();
@@ -116,44 +115,34 @@ impl GuestMcpLaunch {
 }
 
 fn repository_file_content(resources: &mut RepositoryResources) -> Result<(String, Vec<u8>)> {
-    let file = resources
-        .executable
-        .as_mut()
-        .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    let file = resources.executable.as_mut().ok_or_else(activation_rejected)?;
     let mut magic = [0_u8; ELF_MAGIC.len()];
-    file.read_exact(&mut magic)
-        .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    file.read_exact(&mut magic).map_err(|_| activation_rejected())?;
     if magic != ELF_MAGIC {
-        return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+        return Err(activation_rejected());
     }
-    file.rewind().map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    file.rewind().map_err(|_| activation_rejected())?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; FILE_DIGEST_BUFFER_BYTES];
     let mut bytes = Vec::new();
     loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        let read = file.read(&mut buffer).map_err(|_| activation_rejected())?;
         if read == 0 {
             break;
         }
-        let count = bytes
-            .len()
-            .checked_add(read)
-            .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        let count = bytes.len().checked_add(read).ok_or_else(activation_rejected)?;
         if count > MAX_MCP_EXECUTABLE_FILE_BYTES {
-            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+            return Err(activation_rejected());
         }
         hasher.update(&buffer[..read]);
         bytes.extend_from_slice(&buffer[..read]);
     }
-    file.rewind().map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    file.rewind().map_err(|_| activation_rejected())?;
     Ok((format!("{:x}", hasher.finalize()), bytes))
 }
 
 pub fn effective_configuration_digest(effective: &EffectiveConfiguration) -> Result<String> {
-    let encoded = serde_json::to_vec(effective)
-        .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    let encoded = serde_json::to_vec(effective).map_err(|_| activation_rejected())?;
     Ok(format!("{:x}", Sha256::digest(encoded)))
 }
 
@@ -220,10 +209,7 @@ impl GuestMcpRun {
     }
 
     pub(crate) fn clear_after_teardown(&self) -> Result<()> {
-        self.active
-            .lock()
-            .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?
-            .clear();
+        self.active.lock().map_err(|_| launch_rejected())?.clear();
         Ok(())
     }
 }
@@ -232,7 +218,6 @@ impl GuestMcpRun {
 pub struct GuestMcpServer {
     id: String,
     transport: McpServerTransport,
-    destination: Option<String>,
     approved_tools: Vec<GitVaneTool>,
 }
 
@@ -259,18 +244,6 @@ impl GuestMcpConfig {
     pub fn servers(&self) -> &[GuestMcpServer] {
         &self.servers
     }
-
-    pub fn permits_tool(&self, server_id: &str, tool: GitVaneTool) -> bool {
-        self.servers
-            .iter()
-            .any(|server| server.id == server_id && server.approved_tools.contains(&tool))
-    }
-
-    pub fn permits_http_destination(&self, server_id: &str, destination: &str) -> bool {
-        self.servers.iter().any(|server| {
-            server.id == server_id && server.destination.as_deref() == Some(destination)
-        })
-    }
 }
 
 pub fn prepare_guest_servers(
@@ -279,11 +252,9 @@ pub fn prepare_guest_servers(
     activations: &[McpServerActivation],
     grant: &RunToolGrant,
 ) -> Result<GuestMcpConfig> {
-    let effective: EffectiveConfiguration = serde_json::from_value(
-        serde_json::to_value(effective)
-            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?,
-    )
-    .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+    let effective: EffectiveConfiguration =
+        serde_json::from_value(serde_json::to_value(effective).map_err(|_| activation_rejected())?)
+            .map_err(|_| activation_rejected())?;
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?
@@ -296,10 +267,9 @@ pub fn prepare_guest_servers(
     {
         return Err(rejected(AgentToolingRejection::StaleGrant));
     }
-    let mut active =
-        run.active.lock().map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
+    let mut active = run.active.lock().map_err(|_| launch_rejected())?;
     if !active.is_empty() {
-        return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+        return Err(activation_rejected());
     }
     let mut prepared = Vec::new();
     let mut seen = BTreeSet::new();
@@ -307,27 +277,25 @@ pub fn prepare_guest_servers(
         if activation.repository_identity() != run.repository_identity
             || !seen.insert(activation.server_id())
         {
-            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+            return Err(activation_rejected());
         }
         let definition = effective
             .mcp_servers
             .iter()
             .find(|definition| definition.id == activation.server_id())
-            .ok_or_else(|| rejected(AgentToolingRejection::ServerActivationRejected))?;
-        definition
-            .validate()
-            .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+            .ok_or_else(activation_rejected)?;
+        definition.validate().map_err(|_| activation_rejected())?;
         if definition.transport == McpServerTransport::GuestStdio
             && !repository_executable(definition)
             && !FIXED_GUEST_EXECUTABLE_IDS.contains(&definition.executable.as_str())
         {
-            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+            return Err(activation_rejected());
         }
         let mut resources = if repository_executable(definition) {
             Some(
                 definition
                     .validate_in_repository(&run.repository_root)
-                    .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?,
+                    .map_err(|_| activation_rejected())?,
             )
         } else {
             None
@@ -337,9 +305,9 @@ pub fn prepare_guest_servers(
             Some((_, bytes)) => definition.definition_digest_with_executable_bytes(bytes),
             None => definition.definition_digest(&run.repository_root),
         }
-        .map_err(|_| rejected(AgentToolingRejection::ServerActivationRejected))?;
+        .map_err(|_| activation_rejected())?;
         if digest != activation.definition_digest() {
-            return Err(rejected(AgentToolingRejection::ServerActivationRejected));
+            return Err(activation_rejected());
         }
         let (repository_file_sha256, repository_file_bytes) = match content {
             Some((digest, bytes)) => (Some(digest), Some(bytes)),
@@ -362,7 +330,6 @@ pub fn prepare_guest_servers(
             GuestMcpServer {
                 id: definition.id.clone(),
                 transport: definition.transport,
-                destination: destination.clone(),
                 approved_tools: approved_tools.clone(),
             },
             GuestMcpLaunch {
@@ -372,7 +339,7 @@ pub fn prepare_guest_servers(
                 resources,
                 repository_file_sha256,
                 repository_file_bytes,
-                http_destination: destination.clone(),
+                http_destination: destination,
             },
         ));
     }
@@ -409,8 +376,7 @@ fn revoke_active(run: &GuestMcpRun, active: &mut BTreeSet<String>) -> Result<()>
 }
 
 pub fn stop_guest_servers(run: &GuestMcpRun) -> Result<()> {
-    let mut active =
-        run.active.lock().map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
+    let mut active = run.active.lock().map_err(|_| launch_rejected())?;
     revoke_active(run, &mut active)
 }
 
@@ -465,15 +431,15 @@ impl GuestMcpVm for MicroVmSession {
             || (definition.transport == McpServerTransport::GuestStdio
                 && launch.http_destination().is_some())
         {
-            return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
+            return Err(launch_rejected());
         }
         if let Some(bytes) = launch.repository_file_bytes() {
             let digest = format!("{:x}", Sha256::digest(bytes));
             if launch.repository_file_sha256() != Some(digest.as_str()) {
-                return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
+                return Err(launch_rejected());
             }
         } else if launch.repository_file_sha256().is_some() {
-            return Err(rejected(AgentToolingRejection::ServerLaunchRejected));
+            return Err(launch_rejected());
         }
         self.mark_guest_mcp_server(&definition.id)?;
         if let (Some(bytes), Some(digest)) =
@@ -487,8 +453,7 @@ impl GuestMcpVm for MicroVmSession {
                     index,
                     bytes_base64: base64::engine::general_purpose::STANDARD.encode(chunk),
                 };
-                let encoded = serde_json::to_vec(&file)
-                    .map_err(|_| rejected(AgentToolingRejection::ServerLaunchRejected))?;
+                let encoded = serde_json::to_vec(&file).map_err(|_| launch_rejected())?;
                 let mut payload = FILE_COMMAND.to_vec();
                 payload.extend_from_slice(&encoded);
                 let mut reply = FILE_REPLY.to_vec();
@@ -515,4 +480,12 @@ impl GuestMcpVm for MicroVmSession {
         self.exchange_guest_mcp_command(run_id, fence, repository_root, &payload, &reply)?;
         self.unmark_guest_mcp_server(server_id)
     }
+}
+
+fn activation_rejected() -> Error {
+    rejected(AgentToolingRejection::ServerActivationRejected)
+}
+
+fn launch_rejected() -> Error {
+    rejected(AgentToolingRejection::ServerLaunchRejected)
 }

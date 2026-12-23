@@ -21,25 +21,23 @@ pub fn defer_pull_request(
     deferral: &StoredPullRequestDeferral,
     minutes: u64,
 ) -> Result<()> {
-    let mut writes = WriteSet::new();
-    writes.put(&PULL_REQUEST_DEFERRALS, &deferral_key(&deferral.pull_request_key), deferral)?;
-    writes.put(&PULL_REQUEST_DEFER_LAST_MINUTES, &RecordKey::new(), &minutes)?;
-    store.durable().commit(writes)
+    store.durable().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        writes.put(&PULL_REQUEST_DEFERRALS, &deferral_key(&deferral.pull_request_key), deferral)?;
+        writes.put(&PULL_REQUEST_DEFER_LAST_MINUTES, &RecordKey::new(), &minutes)?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn undefer_pull_request(store: &SqlStore, pull_request_key: &str) -> Result<()> {
-    let mut writes = WriteSet::new();
-    writes.delete(&PULL_REQUEST_DEFERRALS, &deferral_key(pull_request_key))?;
-    store.durable().commit(writes)
+    store
+        .durable()
+        .delete_if_present(&PULL_REQUEST_DEFERRALS, &deferral_key(pull_request_key))
+        .map(drop)
 }
 
 pub fn list_pull_request_deferrals(store: &SqlStore) -> Result<Vec<StoredPullRequestDeferral>> {
-    Ok(store
-        .durable()
-        .scan(&PULL_REQUEST_DEFERRALS)?
-        .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+    store.durable().scan_values(&PULL_REQUEST_DEFERRALS)
 }
 
 pub fn last_pull_request_defer_minutes(store: &SqlStore) -> Result<Option<u64>> {

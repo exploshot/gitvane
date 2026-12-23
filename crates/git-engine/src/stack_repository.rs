@@ -485,7 +485,7 @@ impl StackRepository {
             if own_commits.is_empty() {
                 continue;
             }
-            let positions = self.branch_positions(branch_name, *tip)?;
+            let positions = branch_positions(&self.repository, branch_name, *tip)?;
             candidates.insert(
                 branch_name,
                 LocalCandidate { tip: *tip, trunk_fork, own_commits, positions },
@@ -745,23 +745,6 @@ impl StackRepository {
         Ok(reference.peel_to_commit().map_err(|_| not_found())?.id())
     }
 
-    fn branch_positions(&self, branch_name: &str, tip: Oid) -> Result<Vec<Oid>, Error> {
-        let mut positions: Vec<Oid> = vec![tip];
-        let reflog =
-            match self.repository.reflog(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")) {
-                Ok(reflog) => Some(reflog),
-                Err(error) if error.code() == ErrorCode::NotFound => None,
-                Err(error) => return Err(git_err(OPERATION, error)),
-            };
-        let Some(reflog) = reflog else {
-            return Ok(positions);
-        };
-        for entry in reflog.iter() {
-            positions.push(entry.id_new());
-        }
-        Ok(positions)
-    }
-
     fn local_branch_tips(&self) -> Result<BTreeMap<String, Oid>, Error> {
         let branches = self
             .repository
@@ -989,4 +972,18 @@ fn discovered_stack_id(
     }
     let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     StackId::new(format!("{DISCOVERED_STACK_ID_PREFIX}{digest}"))
+}
+
+pub(crate) fn branch_positions(
+    repository: &Repository,
+    branch_name: &str,
+    tip: Oid,
+) -> Result<Vec<Oid>, Error> {
+    let mut positions = vec![tip];
+    match repository.reflog(&format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}")) {
+        Ok(reflog) => positions.extend(reflog.iter().map(|entry| entry.id_new())),
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(git_err(OPERATION, error)),
+    }
+    Ok(positions)
 }

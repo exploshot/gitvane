@@ -12,7 +12,7 @@ use crate::element_ids::{
     FLOW_RUN_ISOLATION_ID, FLOW_RUN_PLAN_ID, FLOW_RUN_PLAN_TOGGLE_ID, FLOW_RUN_REPOSITORY_ID,
     FLOW_RUN_START_ID, FLOW_RUN_TITLE_ID,
 };
-use crate::model::{FlowAction, FlowField, FlowLibraryModel, IsolationFix, RunField};
+use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
 use crate::molecules::labeled_input;
 use crate::organisms::scrim_modal;
 use crate::theme;
@@ -80,18 +80,13 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
     let selected = model.run().repository();
     let buttons = model.repositories().iter().enumerate().map(|(index, choice)| {
         let on_click = action_click(on_action, FlowAction::SelectRepository(index));
-        if selected == Some(choice.path.as_path()) {
-            button(
-                ButtonKind::Pressed,
-                (FLOW_RUN_REPOSITORY_ID, index),
-                choice.label.clone(),
-                press(on_click),
-            )
-            .into_any_element()
+        let kind = if selected == Some(choice.path.as_path()) {
+            ButtonKind::Pressed
         } else {
-            secondary_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), on_click)
-                .into_any_element()
-        }
+            ButtonKind::Secondary
+        };
+        button(kind, (FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), press(on_click))
+            .into_any_element()
     });
     layout::column(layout::COMPACT)
         .child(muted_text(copy::FLOW_RUN_REPOSITORY_LABEL))
@@ -114,16 +109,13 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
             press(action_click(on_action, FlowAction::TogglePlan)),
         ))
         .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
+        .children(model.spending_notice().map(muted_text))
         .children(model.start_blocker().map(muted_text))
-        .children(model.isolation_fix().map(|fix| {
-            let label = match fix {
-                IsolationFix::EnableSandbox => copy::FLOW_ISOLATION_ENABLE_SANDBOX,
-                IsolationFix::PrepareGuest => copy::FLOW_ISOLATION_PREPARE_GUEST,
-            };
+        .children(model.needs_guest().then(|| {
             secondary_button(
                 FLOW_RUN_ISOLATION_ID,
-                label,
-                action_click(on_action, FlowAction::FixIsolation(fix)),
+                copy::FLOW_ISOLATION_PREPARE_GUEST,
+                action_click(on_action, FlowAction::PrepareGuest),
             )
         }))
         .child(

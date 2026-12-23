@@ -1,4 +1,4 @@
-use git2::{Repository, Signature};
+use git2::Repository;
 use shared_types::repository_insights::{CouplingCommit, CouplingReport};
 use std::path::Path;
 
@@ -17,24 +17,19 @@ fn coupling(
 }
 
 fn commit(repo: &Repository, root: &Path, files: &[&str], sequence: usize) {
-    let mut index = repo.index().expect("index");
     for name in files {
         std::fs::write(root.join(name), sequence.to_string()).expect("file");
-        index.add_path(Path::new(name)).expect("stage");
+        git_fixtures::stage(repo, name);
     }
-    index.write().expect("index write");
-    let tree_oid = index.write_tree().expect("tree oid");
-    let tree = repo.find_tree(tree_oid).expect("tree");
-    let signature = Signature::now("Fixture", "fixture@example.test").expect("signature");
+    let signature = git_fixtures::signature("Fixture", "fixture@example.test");
     let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
-    let parents: Vec<_> = parent.iter().collect();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parents).expect("commit");
+    let parents: Vec<_> = parent.iter().map(|parent| parent.id()).collect();
+    git_fixtures::commit_staged_to(repo, Some("HEAD"), &parents, "fixture", &signature);
 }
 
 #[test]
 fn known_pairs_exclude_large_commits_and_update_incrementally() {
-    let directory = tempfile::tempdir().expect("directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+    let (directory, repo) = git_fixtures::repository();
     for sequence in 0..3 {
         commit(&repo, directory.path(), &[SOURCE, COMPANION], sequence);
     }

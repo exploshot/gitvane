@@ -32,8 +32,7 @@ fn canonical_oid_accepts_only_full_lowercase_nonzero_oids() {
 
 #[test]
 fn restack_git_directory_boundary_refuses_lexically_valid_metadata_alias() {
-    let directory = tempfile::tempdir().unwrap();
-    let repo = Repository::init(directory.path()).unwrap();
+    let (_directory, repo) = test_support::repository();
     let signature = Signature::now(TEST_AUTHOR, TEST_EMAIL).unwrap();
     let tree_oid = repo.index().unwrap().write_tree().unwrap();
     let tree = repo.find_tree(tree_oid).unwrap();
@@ -66,4 +65,14 @@ fn restack_git_directory_boundary_refuses_lexically_valid_metadata_alias() {
         Error::GitDirectoryAccessRefused { path } if path == METADATA_CONFIG_PATH
     ));
     assert_eq!(fs::read(target).unwrap(), config_before);
+}
+
+#[test]
+fn canonical_oid_hex_accepts_only_full_lowercase_ascii_hex() {
+    let valid = "a".repeat(super::SHA1_OID_HEX_LEN);
+    assert!(super::is_canonical_oid_hex(&valid));
+    assert!(!super::is_canonical_oid_hex(&valid.to_uppercase()));
+    assert!(!super::is_canonical_oid_hex(&valid[..valid.len() - 1]));
+    assert!(!super::is_canonical_oid_hex(&format!("{}g", &valid[1..])));
+    assert!(!super::is_canonical_oid_hex(&format!("é{}", &valid[2..])));
 }

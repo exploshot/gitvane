@@ -83,6 +83,22 @@ class NoSlotRetry(unittest.TestCase):
                 broker.call.assert_any_call('DELETE', '/lease/l1', headers=header)
                 self.assertFalse(state.exists())
 
+    def test_lost_records_and_a_time_limit_are_sent_on_release(self):
+        state_header = lease_client.CACHE_STATE_HEADER
+        for content, fenced, header in (
+                (b'lost', True, {state_header: 'lost'}),
+                (b'time-limit lost', True, {state_header: 'lost', 'X-Release-Reason': 'signal'}),
+                (b'time-limit', False, None)):
+            with self.subTest(content=content, fenced=fenced), tempfile.TemporaryDirectory() as directory:
+                broker = mock.Mock()
+                broker.call.return_value = (200, {}, {})
+                lease = lease_client.Lease(broker, dict(LEASE, fencing=fenced))
+                state = Path(directory) / 'state'
+                lease.state_file = str(state)
+                state.write_bytes(content)
+                lease.release()
+                broker.call.assert_any_call('DELETE', '/lease/l1', headers=header)
+
 
 if __name__ == '__main__':
     unittest.main()

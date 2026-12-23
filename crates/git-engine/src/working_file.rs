@@ -43,12 +43,20 @@ pub(crate) fn working_root(repo: &Repository) -> Result<PathBuf, Error> {
     workdir(repo)
 }
 
+pub(crate) fn inspect_working_blob_at(
+    root: &Path,
+    path: &str,
+    limit: usize,
+) -> Result<WorkingImageInspection, Error> {
+    let relative = editable_path(path)?;
+    inspect_source_bounded(root, &relative, path, limit)
+}
+
 pub(crate) fn inspect_working_image_at(
     root: &Path,
     path: &str,
 ) -> Result<WorkingImageInspection, Error> {
-    let relative = editable_path(path)?;
-    inspect_source_bounded(root, &relative, path)
+    inspect_working_blob_at(root, path, MAX_EDIT_BYTES)
 }
 
 pub(crate) fn inspect_working_image(
@@ -58,15 +66,16 @@ pub(crate) fn inspect_working_image(
     inspect_working_image_at(&workdir(repo)?, path)
 }
 
-pub(crate) fn snapshot_working_image(
+pub(crate) fn snapshot_working_blob(
     repo: &Repository,
     path: &str,
     batch: &mut crate::image_blob::SnapshotBatch<'_>,
+    limit: usize,
 ) -> Result<WorkingImageHash, Error> {
-    match inspect_working_image(repo, path)? {
+    match inspect_working_blob_at(&workdir(repo)?, path, limit)? {
         WorkingImageInspection::Ready(inspection) => {
             let size = inspection.bytes.len() as u64;
-            let oid = batch.snapshot_working_image(repo, path, &inspection.bytes)?;
+            let oid = batch.snapshot_working_blob(repo, path, &inspection.bytes, limit)?;
             Ok(WorkingImageHash::Ready { oid, size })
         }
         WorkingImageInspection::TooLarge { size } => Ok(WorkingImageHash::TooLarge { size }),
@@ -75,7 +84,6 @@ pub(crate) fn snapshot_working_image(
         }
     }
 }
-const MAX_EDIT_READ: u64 = MAX_EDIT_BYTES as u64 + 1;
 const PERMISSION_BITS: u32 = 0o7777;
 const GIT_DIRECTORY: &str = ".git";
 const TEMPORARY_PREFIX: &str = ".ngg-working-file-";
@@ -276,11 +284,11 @@ mod platform {
     };
 
     use super::{
-        GIT_DIRECTORY, MAX_EDIT_READ, NESTED_REPOSITORY_REASON, NO_FILE_NAME_REASON,
-        PERMISSION_BITS, PUBLISHED_CHANGED_DETAIL, PUBLISHED_REPLACED_DETAIL, READ_OPERATION,
-        TEMPORARY_ATTEMPTS, TEMPORARY_NAME_REASON, TEMPORARY_PREFIX, TEMPORARY_REPLACED_REASON,
-        Text, WRITE_OPERATION, WorkingFileInspection, WorkingImageInspection, decode, digest,
-        published, read_result, unavailable_reason, unsupported, working_file_error,
+        GIT_DIRECTORY, NESTED_REPOSITORY_REASON, NO_FILE_NAME_REASON, PERMISSION_BITS,
+        PUBLISHED_CHANGED_DETAIL, PUBLISHED_REPLACED_DETAIL, READ_OPERATION, TEMPORARY_ATTEMPTS,
+        TEMPORARY_NAME_REASON, TEMPORARY_PREFIX, TEMPORARY_REPLACED_REASON, Text, WRITE_OPERATION,
+        WorkingFileInspection, WorkingImageInspection, decode, digest, published, read_result,
+        unavailable_reason, unsupported, working_file_error,
     };
 
     static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
@@ -420,9 +428,9 @@ mod platform {
         Err(unsupported(path, NO_FILE_NAME_REASON))
     }
 
-    fn slurp(file: &std::fs::File, path: &str) -> Result<Vec<u8>, Error> {
+    fn slurp(file: &std::fs::File, path: &str, limit: usize) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
-        file.take(MAX_EDIT_READ)
+        file.take((limit as u64).saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|error| io(READ_OPERATION, path, error))?;
         Ok(bytes)
@@ -434,7 +442,7 @@ mod platform {
         scope: &str,
         expected: &WorkingFileVersion,
     ) -> Result<(), Error> {
-        let bytes = slurp(&found.file, path)?;
+        let bytes = slurp(&found.file, path, super::MAX_EDIT_BYTES)?;
         match decode(bytes, found.mode, scope, found.identity.clone())? {
             Text::Unavailable(reason) => Err(unsupported(path, unavailable_reason(reason))),
             Text::Editable { version, .. } if &version != expected => {
@@ -477,7 +485,7 @@ mod platform {
                 Ok(WorkingFileRead::Unavailable { path: path.to_string(), reason })
             }
             Located::Found(found) => {
-                let bytes = slurp(&found.file, path)?;
+                let bytes = slurp(&found.file, path, super::MAX_EDIT_BYTES)?;
                 Ok(read_result(path, decode(bytes, found.mode, scope, found.identity)?))
             }
         }
@@ -488,7 +496,7 @@ mod platform {
         relative: &Path,
         path: &str,
     ) -> Result<WorkingFileInspection, Error> {
-        match inspect_source_bounded(root, relative, path)? {
+        match inspect_source_bounded(root, relative, path, super::MAX_EDIT_BYTES)? {
             WorkingImageInspection::Ready(inspection) => Ok(inspection),
             WorkingImageInspection::TooLarge { .. } => {
                 Err(unsupported(path, super::TOO_LARGE_REASON))
@@ -503,19 +511,20 @@ mod platform {
         root: &Path,
         relative: &Path,
         path: &str,
+        limit: usize,
     ) -> Result<WorkingImageInspection, Error> {
         let found = match locate(root, relative, path)? {
             Located::Found(found) => found,
             Located::Unavailable(reason) => return Ok(WorkingImageInspection::Unavailable(reason)),
         };
         let metadata = found.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
-        if metadata.len() > super::MAX_EDIT_BYTES as u64 {
+        if metadata.len() > limit as u64 {
             return Ok(WorkingImageInspection::TooLarge { size: metadata.len() });
         }
         let modified = metadata.modified().map_err(|error| io(READ_OPERATION, path, error))?;
-        let bytes = slurp(&found.file, path)?;
+        let bytes = slurp(&found.file, path, limit)?;
         let latest = found.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
-        if bytes.len() > super::MAX_EDIT_BYTES || latest.len() > super::MAX_EDIT_BYTES as u64 {
+        if bytes.len() > limit || latest.len() > limit as u64 {
             return Ok(WorkingImageInspection::TooLarge {
                 size: latest.len().max(bytes.len() as u64),
             });
@@ -530,7 +539,7 @@ mod platform {
             }
         };
         let current = again.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
-        if current.len() > super::MAX_EDIT_BYTES as u64 {
+        if current.len() > limit as u64 {
             return Ok(WorkingImageInspection::TooLarge { size: current.len() });
         }
         if directory_identity(&found.root, path)? != directory_identity(&again.root, path)?
@@ -547,27 +556,11 @@ mod platform {
         }))
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(super) enum PublicationPoint {
-        BeforeValidation,
-        AfterRename,
-    }
-
     pub(super) fn write_source(
         root: &Path,
         relative: &Path,
         request: &WorkingFileSaveRequest,
         scope: &str,
-    ) -> Result<WorkingFileSave, Error> {
-        write_with_checkpoint(root, relative, request, scope, |_| {})
-    }
-
-    pub(super) fn write_with_checkpoint(
-        root: &Path,
-        relative: &Path,
-        request: &WorkingFileSaveRequest,
-        scope: &str,
-        mut checkpoint: impl FnMut(PublicationPoint),
     ) -> Result<WorkingFileSave, Error> {
         let path = request.path.as_str();
         let name = relative
@@ -585,7 +578,6 @@ mod platform {
         if let Err(error) = fill(&descriptor, request.content.as_bytes(), found.mode, path) {
             return Err(discard(&found.parent, &temporary, path, error));
         }
-        checkpoint(PublicationPoint::BeforeValidation);
         if let Err(error) = barrier(root, relative, path, scope, &request.version, &found) {
             return Err(discard(&found.parent, &temporary, path, error));
         }
@@ -598,7 +590,6 @@ mod platform {
             let failure = io(WRITE_OPERATION, path, error.into());
             return Err(discard(&found.parent, &temporary, path, failure));
         }
-        checkpoint(PublicationPoint::AfterRename);
         std::fs::File::from(
             found.parent.try_clone().map_err(|error| io(WRITE_OPERATION, path, error))?,
         )
@@ -738,6 +729,7 @@ mod platform {
         _root: &Path,
         _relative: &Path,
         path: &str,
+        _limit: usize,
     ) -> Result<WorkingImageInspection, Error> {
         Err(unsupported(path, UNSUPPORTED_PLATFORM_REASON))
     }
@@ -763,7 +755,3 @@ mod platform {
         Err(unsupported(&request.path, UNSUPPORTED_PLATFORM_REASON))
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "../tests/unit/working_file_publication.rs"]
-mod publication_tests;

@@ -1,4 +1,5 @@
 use crate::common;
+use crate::common::commit_path;
 
 use crate::common::signature;
 use common::{gv_in, json_in};
@@ -27,24 +28,6 @@ struct ConflictFixture {
     _temp: tempfile::TempDir,
     path: std::path::PathBuf,
     repo: git2::Repository,
-}
-
-fn commit_file(
-    repo: &git2::Repository,
-    path: &Path,
-    file: &str,
-    content: &[u8],
-    message: &str,
-    parent: git2::Oid,
-) -> git2::Oid {
-    fs::write(path.join(file), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(file)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = signature();
-    let parent_commit = repo.find_commit(parent).unwrap();
-    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
 }
 
 fn build() -> ConflictFixture {
@@ -82,16 +65,15 @@ fn build_with_conflicts(files: &[(&str, &[u8], &[u8])]) -> ConflictFixture {
     repo.checkout_head(Some(&mut checkout)).unwrap();
     let mut theirs_tip = base;
     for (file, _, theirs_content) in files {
-        theirs_tip = commit_file(&repo, &path, file, theirs_content, THEIRS_MESSAGE, theirs_tip);
+        theirs_tip = commit_path(&repo, file, theirs_content, THEIRS_MESSAGE);
     }
 
     repo.set_head(&format!("refs/heads/{OURS_BRANCH}")).unwrap();
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force();
     repo.checkout_head(Some(&mut checkout)).unwrap();
-    let mut ours_tip = base;
     for (file, ours_content, _) in files {
-        ours_tip = commit_file(&repo, &path, file, ours_content, OURS_MESSAGE, ours_tip);
+        commit_path(&repo, file, ours_content, OURS_MESSAGE);
     }
 
     let annotated = repo.find_annotated_commit(theirs_tip).unwrap();

@@ -14,6 +14,14 @@ pub type ParsedSources = Vec<(String, Result<Option<SourceSyntax>>)>;
 pub enum SourceOrigin {
     Blob(String),
     WorkingFile(String),
+    Revision { revision: String, path: String },
+    ForkPoint { base: String, head: String, path: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRevisions {
+    pub base: Option<String>,
+    pub head: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,8 +31,29 @@ pub struct SourceRequest {
     pub origin: SourceOrigin,
 }
 
-fn request(file: &DiffFile, side: DiffSide, generation: u64) -> Option<SourceRequest> {
-    let context = file.context.as_ref()?;
+impl ReviewRevisions {
+    fn origin(&self, file: &DiffFile, side: DiffSide) -> Option<(String, SourceOrigin)> {
+        let head = &self.head;
+        Some(match side {
+            DiffSide::Old => {
+                let (base, path) = (self.base.clone()?, file.old_path.clone()?);
+                let key = format!("{base}...{head}:{path}");
+                (key, SourceOrigin::ForkPoint { base, head: head.clone(), path })
+            }
+            DiffSide::New => {
+                let path = file.new_path.clone()?;
+                (format!("{head}:{path}"), SourceOrigin::Revision { revision: head.clone(), path })
+            }
+        })
+    }
+}
+
+fn request(
+    file: &DiffFile,
+    side: DiffSide,
+    generation: u64,
+    review: Option<&ReviewRevisions>,
+) -> Option<SourceRequest> {
     let partial = !matches!(file.status, DiffFileStatus::Added | DiffFileStatus::Deleted);
     let textual = matches!(file.encoding, None | Some(DiffEncoding::Utf8 | DiffEncoding::Utf8Bom));
     if file.binary || !partial || !textual {
@@ -34,6 +63,10 @@ fn request(file: &DiffFile, side: DiffSide, generation: u64) -> Option<SourceReq
         .into_iter()
         .flatten()
         .find_map(|path| syntax_language(path))?;
+    let Some(context) = &file.context else {
+        let (identity, origin) = review?.origin(file, side)?;
+        return Some(SourceRequest { key: format!("{language}:{identity}"), language, origin });
+    };
     let blob = match side {
         DiffSide::Old => file.old_blob.as_ref(),
         DiffSide::New => file.new_blob.as_ref(),
@@ -55,15 +88,34 @@ fn request(file: &DiffFile, side: DiffSide, generation: u64) -> Option<SourceReq
 
 pub struct SourceColors {
     held: RecencyCache<String, Option<SourceSyntax>>,
+    review: Option<ReviewRevisions>,
 }
 
 impl Default for SourceColors {
     fn default() -> Self {
-        Self { held: RecencyCache::new(theme::SYNTAX_SOURCES_CAPACITY) }
+        Self { held: RecencyCache::new(theme::SYNTAX_SOURCES_CAPACITY), review: None }
     }
 }
 
 impl SourceColors {
+    pub(super) fn set_review(&mut self, review: ReviewRevisions) {
+        self.review = Some(review);
+    }
+
+    pub(super) fn cached(
+        &self,
+        language: SyntaxLanguage,
+        path: &str,
+        side: DiffSide,
+    ) -> Option<SourceSyntax> {
+        let review = self.review.as_ref()?;
+        let identity = match side {
+            DiffSide::Old => format!("{}...{}:{path}", review.base.as_ref()?, review.head),
+            DiffSide::New => format!("{}:{path}", review.head),
+        };
+        self.held.peek(&format!("{language}:{identity}")).flatten()
+    }
+
     pub(super) fn pending(
         &mut self,
         files: &[impl AsRef<DiffFile>],
@@ -71,7 +123,9 @@ impl SourceColors {
     ) -> Vec<SourceRequest> {
         let wanted: Vec<SourceRequest> = files
             .iter()
-            .flat_map(|file| SIDES.map(|side| request(file.as_ref(), side, generation)))
+            .flat_map(|file| {
+                SIDES.map(|side| request(file.as_ref(), side, generation, self.review.as_ref()))
+            })
             .flatten()
             .take(theme::SYNTAX_SOURCES_CAPACITY)
             .collect();
@@ -100,7 +154,7 @@ impl SourceColors {
             .iter()
             .map(|file| {
                 SIDES.map(|side| {
-                    let wanted = request(file.as_ref(), side, generation)?;
+                    let wanted = request(file.as_ref(), side, generation, self.review.as_ref())?;
                     self.held.get(&wanted.key).flatten()
                 })
             })

@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use shared_errors::{Error, FlowRejection, Result};
+use shared_types::AgentCli;
+use shared_types::account_registry::AccountId;
+use shared_types::agent_runtime::AgentRunInput;
+use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
     FlowSimulation, FlowSimulationEvent,
@@ -22,7 +26,6 @@ pub const MAX_FLOW_POSITION: i32 = 6_000;
 pub const BUILTIN_FLOW_ID: &str = "implement-review-deliver";
 pub const BUILTIN_FLOW_NAME: &str = "Implement, review & deliver";
 pub const BUILTIN_FLOW_VERSION: u32 = 1;
-const DEFAULT_PROVIDER: &str = "auto";
 const DEFAULT_ROLE: &str = "From task plan";
 const ISOLATED_WORKSPACE: &str = "isolated";
 const BUILTIN_MAX_PARALLEL_AGENTS: u32 = 3;
@@ -30,9 +33,60 @@ const BUILTIN_MAX_STEPS: u32 = 100;
 const BUILTIN_MAX_ATTEMPTS: u32 = 2;
 pub const FLOW_NODE_WIDTH: i32 = 168;
 const BUILTIN_WIRE_ROOM: i32 = 128;
-const BUILTIN_COLUMN_PITCH: i32 = FLOW_NODE_WIDTH + BUILTIN_WIRE_ROOM;
-const BUILTIN_ORIGIN_X: i32 = 40;
-pub const SUPPORTED_PROVIDERS: [&str; 5] = ["auto", "codex", "antigravity", "openrouter", "dsh"];
+pub(crate) const BUILTIN_COLUMN_PITCH: i32 = FLOW_NODE_WIDTH + BUILTIN_WIRE_ROOM;
+pub(crate) const BUILTIN_ORIGIN_X: i32 = 40;
+pub const FLOW_AGENT_AUTOMATIC: &str = "auto";
+pub const FLOW_AGENT_CODEX: &str = "codex";
+pub const FLOW_AGENT_CLAUDE: &str = "claude";
+pub const FLOW_AGENT_ANTIGRAVITY: &str = "antigravity";
+pub const FLOW_AGENT_CHOICES: [&str; 4] =
+    [FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CODEX, FLOW_AGENT_CLAUDE, FLOW_AGENT_ANTIGRAVITY];
+const ACCOUNT_PREFIX: &str = "account:";
+const CODEX_MODEL_PREFIX: &str = "gpt-";
+const CLAUDE_MODEL_PREFIX: &str = "claude-";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowAgent {
+    Automatic,
+    Chosen { cli: AgentCli, model: Option<ModelField> },
+    Account(AccountId),
+}
+
+impl FlowAgent {
+    pub fn account_value(account: &AccountId) -> String {
+        format!("{ACCOUNT_PREFIX}{account}")
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        if let Some(account) = value.strip_prefix(ACCOUNT_PREFIX) {
+            return AccountId::try_from(account.to_owned())
+                .map(Self::Account)
+                .map_err(|_| rejected(FlowRejection::UnknownAgent));
+        }
+        let (cli, model) = match value {
+            FLOW_AGENT_AUTOMATIC => return Ok(Self::Automatic),
+            FLOW_AGENT_CODEX => (AgentCli::Codex, None),
+            FLOW_AGENT_CLAUDE => (AgentCli::ClaudeCode, None),
+            FLOW_AGENT_ANTIGRAVITY => (AgentCli::Antigravity, None),
+            model if model.starts_with(CODEX_MODEL_PREFIX) => (AgentCli::Codex, Some(model)),
+            model if model.starts_with(CLAUDE_MODEL_PREFIX) => (AgentCli::ClaudeCode, Some(model)),
+            _ => return Err(rejected(FlowRejection::UnknownAgent)),
+        };
+        let model = model.map(|model| ModelField::new(model.to_owned())).transpose()?;
+        Ok(Self::Chosen { cli, model })
+    }
+
+    pub fn select(&self, input: AgentRunInput) -> AgentRunInput {
+        match self {
+            Self::Automatic => input,
+            Self::Chosen { cli, model: None } => input.with_selected_cli(*cli),
+            Self::Chosen { cli, model: Some(model) } => {
+                input.with_selected_cli(*cli).with_provider_model(model.clone())
+            }
+            Self::Account(account) => input.with_account_pin(account.clone()),
+        }
+    }
+}
 
 pub(crate) fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -82,10 +136,10 @@ pub(crate) fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Re
                 settings.provider.as_deref().ok_or_else(|| rejected(FlowRejection::Settings))?;
             let workspace =
                 settings.workspace.as_deref().ok_or_else(|| rejected(FlowRejection::Settings))?;
+            FlowAgent::parse(provider)?;
             concurrency >= 1
                 && concurrency <= max_parallel_agents
                 && valid_text(role)
-                && SUPPORTED_PROVIDERS.contains(&provider)
                 && workspace == ISOLATED_WORKSPACE
                 && settings.max_attempts.is_none()
         }
@@ -158,6 +212,59 @@ pub fn validate_draft(definition: &FlowDefinition) -> Result<()> {
     Ok(())
 }
 
+fn reachable(definition: &FlowDefinition) -> HashSet<&str> {
+    let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in &definition.edges {
+        adjacency.entry(&edge.from).or_default().push(&edge.to);
+    }
+    let mut reached = HashSet::new();
+    let mut pending: Vec<&str> = definition
+        .nodes
+        .iter()
+        .filter(|node| node.kind == FlowNodeType::PackageReceived)
+        .map(|node| node.id.as_str())
+        .collect();
+    while let Some(id) = pending.pop() {
+        if reached.insert(id)
+            && let Some(targets) = adjacency.get(id)
+        {
+            pending.extend(targets);
+        }
+    }
+    reached
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowNodeProblem {
+    Settings,
+    UnwiredOutcome,
+    Unreachable,
+}
+
+pub fn node_problems(definition: &FlowDefinition) -> HashMap<&str, FlowNodeProblem> {
+    let wired: HashSet<(&str, &str)> =
+        definition.edges.iter().map(|edge| (edge.from.as_str(), edge.outcome.as_str())).collect();
+    let reached = reachable(definition);
+    definition
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let id = node.id.as_str();
+            let problem = if validate_settings(node, definition.limits.max_parallel_agents).is_err()
+            {
+                FlowNodeProblem::Settings
+            } else if outcomes(node.kind).iter().any(|outcome| !wired.contains(&(id, *outcome))) {
+                FlowNodeProblem::UnwiredOutcome
+            } else if !reached.contains(id) {
+                FlowNodeProblem::Unreachable
+            } else {
+                return None;
+            };
+            Some((id, problem))
+        })
+        .collect()
+}
+
 pub fn validate(definition: &FlowDefinition) -> Result<()> {
     validate_draft(definition)?;
     let nodes: HashMap<_, _> =
@@ -165,16 +272,15 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     for node in &definition.nodes {
         validate_settings(node, definition.limits.max_parallel_agents)?;
     }
-    let triggers: Vec<_> =
-        definition.nodes.iter().filter(|node| node.kind == FlowNodeType::PackageReceived).collect();
-    if triggers.len() != 1 {
+    let triggers =
+        definition.nodes.iter().filter(|node| node.kind == FlowNodeType::PackageReceived).count();
+    if triggers != 1 {
         return Err(rejected(FlowRejection::Trigger));
     }
     if !definition.nodes.iter().any(|node| node.kind == FlowNodeType::AgentsRun) {
         return Err(rejected(FlowRejection::Worker));
     }
     let mut wired = HashSet::new();
-    let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
     for edge in &definition.edges {
         let source =
             nodes.get(edge.from.as_str()).ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
@@ -189,22 +295,12 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
         if !wired.insert((edge.from.as_str(), edge.outcome.as_str())) {
             return Err(rejected(FlowRejection::DuplicateOutcome));
         }
-        adjacency.entry(&edge.from).or_default().push(&edge.to);
     }
     for node in &definition.nodes {
         for outcome in outcomes(node.kind) {
             if !wired.contains(&(node.id.as_str(), outcome)) {
                 return Err(rejected(FlowRejection::UnwiredOutcome));
             }
-        }
-    }
-    let mut reached = HashSet::new();
-    let mut pending = vec![triggers[0].id.as_str()];
-    while let Some(id) = pending.pop() {
-        if reached.insert(id)
-            && let Some(targets) = adjacency.get(id)
-        {
-            pending.extend(targets);
         }
     }
     let cycle_adjacency: HashMap<_, _> = definition
@@ -225,7 +321,7 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     for id in nodes.keys() {
         visit_cycle(id, &cycle_adjacency, &mut visiting, &mut visited)?;
     }
-    if reached.len() != nodes.len() {
+    if reachable(definition).len() != nodes.len() {
         return Err(rejected(FlowRejection::Unreachable));
     }
     Ok(())
@@ -342,7 +438,7 @@ pub fn default_settings(kind: FlowNodeType, concurrency: u32) -> FlowNodeSetting
     match kind {
         FlowNodeType::AgentsRun => FlowNodeSettings {
             role: Some(DEFAULT_ROLE.to_owned()),
-            provider: Some(DEFAULT_PROVIDER.to_owned()),
+            provider: Some(FLOW_AGENT_AUTOMATIC.to_owned()),
             concurrency: Some(concurrency),
             workspace: Some(ISOLATED_WORKSPACE.to_owned()),
             ..FlowNodeSettings::default()

@@ -143,6 +143,10 @@ fn rejection(reason: StackRejection) -> Error {
     Error::Stack { reason }
 }
 
+fn preview_stale(preview: &StackLandPreview) -> Error {
+    rejection(StackRejection::LandPreviewStale { stack_id: preview.stack_id.as_str().to_owned() })
+}
+
 fn ensure_nonempty(stack: &Stack) -> Result<()> {
     if stack.nodes.is_empty() {
         return Err(rejection(StackRejection::LandEmpty {
@@ -228,9 +232,7 @@ fn validate_preview_uniqueness(preview: &StackLandPreview) -> Result<()> {
     if branch_names.len() != preview.requests_bottom_to_top.len()
         || request_numbers.len() != preview.requests_bottom_to_top.len()
     {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(preview));
     }
     Ok(())
 }
@@ -251,9 +253,7 @@ fn validate_preview_nodes(stack: &Stack, preview: &StackLandPreview) -> Result<(
             })
         });
     if !matches {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(preview));
     }
     Ok(())
 }
@@ -560,11 +560,7 @@ fn persist_landed(
                     .iter_mut()
                     .find(|node| node.branch_name == result.branch_name)
                     .and_then(|node| node.provider_binding.as_mut())
-                    .ok_or_else(|| {
-                        rejection(StackRejection::LandPreviewStale {
-                            stack_id: preview.stack_id.as_str().to_owned(),
-                        })
-                    })?;
+                    .ok_or_else(|| preview_stale(preview))?;
                 if matches!(result.state, StackLandState::Merged | StackLandState::Closed) {
                     binding.state = store::StoredProviderRequestState::Merged;
                 }
@@ -597,19 +593,13 @@ fn landing_store_snapshot(
         && Some(block_on(store.stack_revision(preview.repository_identity.clone()))?)
             != preview.store_revision
     {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(preview));
     }
     let expected = block_on(store.load_stack_with_import(
         preview.stack_id.as_str().to_owned(),
         preview.repository_identity.clone(),
     ))?
-    .ok_or_else(|| {
-        rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        })
-    })?;
+    .ok_or_else(|| preview_stale(preview))?;
     let stack = stack_with_import_to_dto(expected.clone())?;
     validate_recovery_preview(&stack, preview)?;
     if check_revision
@@ -620,9 +610,7 @@ fn landing_store_snapshot(
             })
         })
     {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(preview));
     }
     Ok(expected)
 }
@@ -661,11 +649,7 @@ pub fn recover_with_store(
         preview.stack_id.as_str().to_owned(),
         preview.repository_identity.clone(),
     ))?
-    .ok_or_else(|| {
-        rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        })
-    })?;
+    .ok_or_else(|| preview_stale(preview))?;
     let observed_stack = stack_with_import_to_dto(observed.clone())?;
     validate_preview_uniqueness(preview)?;
     let identity_matches = observed_stack.id == preview.stack_id
@@ -713,9 +697,7 @@ fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Resul
         && stack.repository_identity == preview.repository_identity
         && stack.trunk_branch == preview.trunk_branch;
     if !matches {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(preview));
     }
     validate_preview_nodes(stack, preview)?;
     if preview.requests_bottom_to_top.iter().any(|plan| {
@@ -727,9 +709,7 @@ fn validate_recovery_preview(stack: &Stack, preview: &StackLandPreview) -> Resul
                     .is_some_and(|binding| same_binding_identity(binding, &plan.binding))
         })
     }) {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(preview));
     }
     Ok(())
 }
@@ -785,9 +765,7 @@ pub fn confirm_stack_land_impl(
     let mut current = preview_with_provider(&repo_path, &stack, &remote, &connected)?;
     current.store_revision = Some(block_on(store.stack_revision(identity))?);
     if current != preview {
-        return Err(rejection(StackRejection::LandPreviewStale {
-            stack_id: preview.stack_id.as_str().to_owned(),
-        }));
+        return Err(preview_stale(&preview));
     }
     confirm_with_provider(&repo_path, &store, &preview, &connected)
 }

@@ -16,16 +16,16 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::operations::push_failure;
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::text_input;
+use crate::atoms::{name_input_field, text_input};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
-    CommandAction, ConsequenceRead, ContextAction, ContextEffect, ContextItem, ContextMenu,
-    ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
-    ReviewTarget, TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason,
-    names_folder, names_remote, push_warning_lines, saved_view_id, short_oid,
+    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
+    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
+    TipCommit, apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
+    names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::organisms::{
     ContextHandler, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -70,20 +70,22 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
         if opened {
             self.inspect_ref_target(cx);
+            self.inspect_folder_target(cx);
             self.sync_context_review(cx);
         }
     }
 
     fn tip_commit(&self, sha: &str) -> Option<TipCommit> {
         self.graph.detail(sha).map(|(node, _)| TipCommit {
-            parent_labels: (1..)
-                .zip(&node.parents)
-                .map(|(number, parent)| self.parent_choice(number, parent))
-                .collect(),
+            parent_labels: self.parent_labels(&node.parents),
             summary: node.summary.clone(),
             body: node.body.clone(),
             inspection: Inspection::Inspecting,
         })
+    }
+
+    fn parent_labels(&self, parents: &[String]) -> Vec<String> {
+        (1..).zip(parents).map(|(number, parent)| self.parent_choice(number, parent)).collect()
     }
 
     pub(super) fn sync_context_review(&mut self, cx: &mut Context<Self>) {
@@ -126,10 +128,7 @@ impl RepositoryView {
                 remote_branch,
                 primary: self.graph.primary_ref(sha),
                 sha: sha.to_owned(),
-                parent_labels: (1..)
-                    .zip(&node.parents)
-                    .map(|(number, parent)| self.parent_choice(number, parent))
-                    .collect(),
+                parent_labels: self.parent_labels(&node.parents),
                 summary: node.summary.clone(),
                 body: node.body.clone(),
             })
@@ -180,6 +179,23 @@ impl RepositoryView {
             ContextMenu::resolve_rebase,
             cx,
         );
+    }
+
+    fn inspect_folder_target(&mut self, cx: &mut Context<Self>) {
+        let candidates = self
+            .context
+            .target()
+            .map(ContextTarget::unmerged_candidates)
+            .filter(|names| !names.is_empty());
+        if let Some(names) = candidates {
+            let reading = self.runtime.unmerged_branches(self.path.clone(), names);
+            self.await_inspection(
+                reading,
+                copy::CONTEXT_INSPECT_FAILED,
+                ContextMenu::resolve_unmerged,
+                cx,
+            );
+        }
     }
 
     fn await_inspection<T: 'static>(
@@ -523,7 +539,7 @@ impl RepositoryView {
     ) {
         let target = self
             .review_diff
-            .new_path(index)
+            .listed_path(index)
             .map(|path| ContextTarget::ReviewFile(path.to_owned()))
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
@@ -620,13 +636,7 @@ impl RepositoryView {
         };
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
         self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
-            let read = match outcome {
-                Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
-                Err(error) => {
-                    view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
-                    ConsequenceRead::Failed
-                }
-            };
+            let read = view.read_destructive_consequence(outcome, cx);
             view.context.set_consequence(generation, read);
             cx.notify();
         });
@@ -782,7 +792,11 @@ impl RepositoryView {
             }
             ContextEffect::IgnoreWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {
-                    Some(index) => self.ignore_working(index, cx),
+                    Some(index) => {
+                        if let Some(plan) = self.shown_mut().ignore(index) {
+                            self.run_mutation(plan, None, cx);
+                        }
+                    }
                     None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
                 }
             }
@@ -818,7 +832,7 @@ impl RepositoryView {
                 _ => window.focus(&self.context.focus, cx),
             }
         }
-        let handler = self.context_handler(cx);
+        let handler: ContextHandler = Self::bind(&cx.entity(), Self::context_action);
         if let Some(confirmation) = self.context.confirmation() {
             let consequence = self.context.consequence_view();
             let focus = &self.context.focus;
@@ -829,7 +843,7 @@ impl RepositoryView {
             let label = label?;
             if !multiline {
                 return Some(
-                    self.search_field(CONTEXT_PROMPT_ID)
+                    self.search_field_with(CONTEXT_PROMPT_ID, name_input_field)
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                             if event.keystroke.key == KEY_ENTER {
                                 this.context_action(ContextAction::Submit, cx);
@@ -860,10 +874,6 @@ impl RepositoryView {
             Some(field) if multiline => Some(reword_modal(label?, field, &handler)),
             field => Some(context_menu(&self.context, &items, window, field, &handler)),
         }
-    }
-
-    fn context_handler(&self, cx: &mut Context<Self>) -> ContextHandler {
-        Self::bind(&cx.entity(), Self::context_action)
     }
 }
 

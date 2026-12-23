@@ -5,6 +5,38 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
+pub fn cli_settings_keys() -> impl Iterator<Item = String> {
+    use shared_types::settings_id::SettingId;
+    use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};
+
+    SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| {
+            !matches!(descriptor.id, SettingId::FeedbackIdentified | SettingId::KeyboardBindings)
+        })
+        .map(|descriptor| {
+            let scope = match descriptor.scope {
+                SettingScope::Repository => "repository",
+                SettingScope::Global => "app",
+            };
+            format!("{scope}.{}", descriptor.id.key())
+        })
+        .chain(
+            [
+                "keyboard.repo-fetch",
+                "keyboard.resetAll",
+                "signing.format",
+                "signing.key",
+                "signing.commitSign",
+                "signing.tagSign",
+                "signing.gpgProgram",
+                "signing.sshProgram",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+}
+
 pub const INTERNAL_EXIT: i32 = gitvane_cli::reply::EXIT_INTERNAL as i32;
 pub const REFUSED_EXIT: i32 = gitvane_cli::reply::EXIT_REFUSED as i32;
 pub const AUTHOR: &str = "CLI fixture";
@@ -62,14 +94,7 @@ pub fn repository() -> Fixture {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
-    std::fs::write(path.join(TRACKED), "one\n").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = signature();
-    let head = repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
-    drop(tree);
+    let head = commit_path(&repo, TRACKED, "one\n", "fixture");
     Fixture { temp, path, repo, head }
 }
 
@@ -88,6 +113,16 @@ pub fn commit_path(
 
 pub fn configure_identity(repo: &git2::Repository) {
     test_support::configure_identity(repo, AUTHOR, EMAIL);
+}
+
+pub fn configure_committer(repo: &git2::Repository) {
+    configure_identity(repo);
+    repo.config().unwrap().set_bool("commit.gpgsign", false).unwrap();
+}
+
+pub fn configure_noninteractive(repo: &git2::Repository) {
+    configure_committer(repo);
+    repo.config().unwrap().set_str("core.editor", "true").unwrap();
 }
 
 pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>) {
@@ -160,6 +195,36 @@ where
     S: AsRef<OsStr>,
 {
     Command::new(env!("CARGO_BIN_EXE_gv")).args(arguments).output().unwrap()
+}
+
+fn data_command(data_dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir);
+    command
+}
+
+pub fn json_command(data_dir: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = data_command(data_dir).arg("--json").args(arguments).output().unwrap();
+    json_reply(&output)
+}
+
+pub fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
+    let output = data_command(data_dir)
+        .args(arguments)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--json")
+        .output()
+        .unwrap();
+    json_reply(&output)
+}
+
+fn json_reply(output: &Output) -> (i32, Value) {
+    assert_json_stderr(&output.stderr, false);
+    (
+        output.status.code().expect("gv exit code"),
+        serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
+    )
 }
 
 pub fn isolated_data_dir(repository: &Path) -> PathBuf {
@@ -396,4 +461,31 @@ pub async fn ingest_pull_requests(
     })
     .await
     .expect("pull request page");
+}
+
+pub fn github_profile(
+    connection_id: &str,
+    account_id: &str,
+    login: &str,
+) -> shared_types::provider::ProviderProfile {
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    ProviderProfile {
+        account: ProviderAccount {
+            connection_id: connection_id.to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: account_id.to_owned(),
+            login: login.to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    }
 }

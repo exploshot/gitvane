@@ -410,6 +410,15 @@ fn owned_entry<'entries>(
         .ok_or(Error::HistorySnapshotExpired)
 }
 
+fn join_pin_worker(handle: JoinHandle<Result<()>>, failures: &mut Vec<Error>) {
+    match handle.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(Error::HistoryIndexCancelled)) => {}
+        Ok(Err(error)) => failures.push(error),
+        Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
+    }
+}
+
 fn join_pin_workers(entry: &mut Entry) -> Result<()> {
     let mut failures = Vec::new();
     for worker in entry
@@ -419,12 +428,7 @@ fn join_pin_workers(entry: &mut Entry) -> Result<()> {
         .chain(entry.retired_pin_workers.drain(..))
     {
         worker.cancel.store(true, Ordering::Release);
-        match worker.handle.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(Error::HistoryIndexCancelled)) => {}
-            Ok(Err(error)) => failures.push(error),
-            Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
-        }
+        join_pin_worker(worker.handle, &mut failures);
     }
     settle(failures)
 }
@@ -442,12 +446,7 @@ fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<Error> {
             running.push(worker);
             continue;
         }
-        match worker.handle.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(Error::HistoryIndexCancelled)) => {}
-            Ok(Err(error)) => failures.push(error),
-            Err(_) => failures.push(invalid(PIN_WORKER_PANICKED)),
-        }
+        join_pin_worker(worker.handle, &mut failures);
     }
     entry.retired_pin_workers = running;
     failures
@@ -2203,15 +2202,7 @@ impl HistoryIndexService {
         let canonical_repo = admission.repository_key().to_path_buf();
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
-        entry.authority.checkpoint()?;
-        if let Some(error) =
-            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
-        {
-            return Err(error.clone());
-        }
-        if entry.cancel.load(Ordering::Acquire) {
-            return Err(self.cancellation());
-        }
+        self.check_entry(entry)?;
         let status = match store::get_commit_index_status(&self.db, &entry.store_key)? {
             Some(status) if status.snapshot == snapshot => status,
             _ if !entry.finished.load(Ordering::Acquire) => CommitIndexStatus {
@@ -2357,15 +2348,7 @@ impl HistoryIndexService {
         if !retired.is_empty() {
             retain_retirement_failures(&self.retirement_failures, &entry.authority.owner, retired)?;
         }
-        entry.authority.checkpoint()?;
-        if let Some(error) =
-            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
-        {
-            return Err(error.clone());
-        }
-        if entry.cancel.load(Ordering::Acquire) {
-            return Err(self.cancellation());
-        }
+        self.check_entry(entry)?;
         let pin_changed = pinned_sha.is_some_and(|pin| entry.requested_pin.as_deref() != Some(pin));
         if let Some(pin) = pinned_sha.filter(|_| pin_changed) {
             let _pin_guard = match entry.pin_guard.try_lock() {
@@ -2474,10 +2457,7 @@ impl HistoryIndexService {
         Ok(range)
     }
 
-    fn insights_key(&self, admission: &HistoryAdmission, snapshot: &str) -> Result<String> {
-        self.validate(admission)?;
-        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
+    fn check_entry(&self, entry: &Entry) -> Result<()> {
         entry.authority.checkpoint()?;
         if let Some(error) =
             entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
@@ -2487,6 +2467,14 @@ impl HistoryIndexService {
         if entry.cancel.load(Ordering::Acquire) {
             return Err(self.cancellation());
         }
+        Ok(())
+    }
+
+    fn insights_key(&self, admission: &HistoryAdmission, snapshot: &str) -> Result<String> {
+        self.validate(admission)?;
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        let entry = owned_entry(&entries, admission, admission.repository_key(), snapshot)?;
+        self.check_entry(entry)?;
         Ok(entry.store_key.clone())
     }
 

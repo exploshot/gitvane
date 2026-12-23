@@ -1,12 +1,13 @@
 use crate::commands::account::{AccountCommand, ProviderAccountCommand};
-use crate::commands::agent::AgentCommand;
-use crate::commands::agent::{OWNERS_COMMAND, OwnershipPage};
+use crate::commands::agent::{self, AgentCommand, ModelCommand, OWNERS_COMMAND, OwnershipPage};
 use crate::commands::agent_conflict;
+use crate::commands::branch::BranchCommand;
 use crate::commands::git::{
     ConflictPlanCommand, FileCommand, GitCommand, PatchCommand, RebasePlanCommand,
 };
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
+use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
 use crate::{Cli, Command, GlobalArgs, Target, commands};
@@ -96,7 +97,28 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "device.revert",
     "device.trust",
     "device.untrust",
+    "companion.list",
+    "companion.allow",
+    "companion.deny",
+    "companion.revoke",
+    "companion.serve",
+    "space.list",
+    "space.create",
+    "space.device-code",
+    "space.admit",
+    "space.join",
+    "space.members",
+    "space.remove",
+    "space.recovery-code",
+    "space.recover",
+    "space.link",
+    "space.unlink",
+    "space.sync",
+    "space.delete",
+    "space.take-version",
+    "space.drop-trust",
     "team-document.create",
+    "team-document.rebind",
     "team-document.sync",
     "team-document.sync-peer",
     "team-document.serve",
@@ -104,11 +126,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.thread-post-back",
     "preview.config.authorize",
     "preview.config.approve",
+    "preview.config.edit",
     "preview.compare",
-    "account.model.connect",
-    "account.model.api-key",
-    "account.model.local",
-    "account.model.login",
     "account.provider.connect",
     "account.provider.disconnect",
     "account.provider.oauth.availability",
@@ -117,12 +136,20 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "account.provider.oauth.callback",
     "account.provider.oauth.poll",
     "account.provider.oauth.cancel",
+    "settings.set",
+    "issue.jira.transition",
+    "issue.jira.comment",
+    "issue.jira.link-pr",
     "issue.tracker.connect",
+    "issue.tracker.add",
+    "issue.tracker.update",
+    "issue.tracker.forget-credentials",
     "issue.tracker.disconnect",
     "issue.tracker.bind",
     "issue.tracker.unbind",
     "issue.tracker.browse",
     "issue.provider.browse",
+    "issue.provider.transition",
     "issue.comment",
     "issue.set",
     "issue.time",
@@ -147,10 +174,39 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "review.provider.pending-submit",
     "review.provider.dismiss",
     "review.analysis.start",
+    "review.local.merge",
     "pr.browse",
     "pr.start",
     "pr.create",
+    "flow.approve",
+    "flow.reject",
+    "flow.run.approve",
+    "flow.run.reject",
+    "multiplan.approve",
+    "multiplan.answer",
+    "multiplan.reopen",
+    "multiplan.read",
+    "multiplan.suggestion",
+    "multiplan.agent-questions",
     "multiplan.open-pr",
+    "multiplan.edit.title",
+    "multiplan.edit.plan",
+    "multiplan.edit.link",
+    "multiplan.edit.rename",
+    "multiplan.edit.remove",
+    "multiplan.edit.group",
+    "multiplan.edit.rename-group",
+    "multiplan.edit.remove-group",
+    "multiplan.edit.order",
+    "multiplan.edit.unorder",
+    "multiplan.edit.size",
+    "multiplan.edit.estimate",
+    "multiplan.edit.add-step",
+    "multiplan.edit.rename-step",
+    "multiplan.edit.step-done",
+    "multiplan.edit.move-step",
+    "multiplan.edit.remove-step",
+    "multiplan.edit.undo",
     "pr.merge",
     "pr.enable-auto-merge",
     "pr.disable-auto-merge",
@@ -159,6 +215,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.close",
     "pr.reopen",
     "pr.ready",
+    "pr.draft",
     "pr.rerun-checks",
     "pr.rerun-job",
     "pr.request-reviewers",
@@ -175,7 +232,17 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.outbox-resolve",
     "pr.defer",
     "pr.undefer",
+    "push",
+    "subtree.push",
+    "stack.submit",
+    "stack.submit-recover",
+    "stack.land",
+    "stack.land-recover",
+    "stack.bind-provider",
 ];
+const BRANCH_DELETE_TOOL: &str = "branch.delete";
+const REMOTE_BRANCH_ARGS: [&str; 2] = ["on_remote", "into"];
+const REMOTE_BRANCH_DELETE_REFUSED: &str = "MCP tools cannot delete branches on a remote";
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];
 const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
@@ -191,7 +258,7 @@ const REMOTE_PR_HIDDEN_TOOLS: &[&str] = &[
     "pr.issue.list",
     "pr.start-check",
 ];
-const LOCAL_TRACKER_TOOLS: &[&str] = &[
+const PATH_KEYED_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.bindings",
     "issue.tracker.preview",
     "issue.tracker.previews",
@@ -201,7 +268,8 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 20] = [
+    "agent.stop-host",
     "agent.launch-profile.set",
     "agent.launch-profile.clear",
     "agent.env.status",
@@ -212,8 +280,12 @@ const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 15] = [
     "agent.lease.repair",
     "agent.bus.mode",
     "agent.bus.release",
+    "agent.bus.mailbox-mode",
+    "agent.bus.release-run",
     "agent.bus.bridge",
     "agent.tool.grant-approve",
+    "agent.tool.waiting",
+    "agent.tool.answer",
     "agent.tool.server",
     "agent.tool.scope",
     "agent.conflict.discard",
@@ -222,15 +294,22 @@ const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.
 const PATH_INSPECTION_TOOLS: [&str; 2] = ["repo.path.canonicalize", "repo.path.probe"];
 const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
-const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 10] = [
     "repo.open",
+    "repo.recent.set",
+    "repo.recent.remove",
+    "repo.recent.relocate",
+    "repo.recent.pin",
+    "repo.recent.unpin",
     "repo.store",
-    "repo.grant.list",
-    "repo.grant.revoke",
+    "repo.grant",
     "repo.settings.show",
     "repo.settings.set",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 9] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 12] = [
+    "account.model",
+    "account.gitvane",
+    "agent.run.attach",
     "remote-host.connect",
     "remote-host.reopen",
     "remote.worker.launch",
@@ -386,8 +465,7 @@ impl PreviewReceipts {
         if !matches!(tool, INTEGRATE_RUN_TOOL | INTEGRATE_UNDO_TOOL) {
             return Ok(());
         }
-        let object =
-            arguments.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        let object = required_parameter(arguments.as_object_mut())?;
         if object.get(CONFIRM_ARGUMENT) != Some(&Value::Bool(true)) {
             return Err(argument_error(INVALID_TOOL_PARAMS));
         }
@@ -416,18 +494,14 @@ impl PreviewReceipts {
             let original_warning = output.warning.clone();
             output.warning = Some(MCP_TRUNCATION_WARNING.to_owned());
             for candidate in &preview.candidates {
-                let receipt_count = output.result["previewReceipts"]
-                    .as_array()
-                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
-                    .len();
+                let receipt_count =
+                    required_parameter(output.result["previewReceipts"].as_array())?.len();
                 if receipt_count + INTEGRATION_OPERATIONS.len() > MAX_PENDING_PREVIEW_RECEIPTS {
                     truncated = true;
                     break;
                 }
                 let candidate_value = serde_json::to_value(candidate).map_err(json_error)?;
-                let candidates = output.result["candidates"]
-                    .as_array_mut()
-                    .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                let candidates = required_parameter(output.result["candidates"].as_array_mut())?;
                 candidates.push(candidate_value);
                 let mut issued = Vec::with_capacity(INTEGRATION_OPERATIONS.len());
                 for operation in INTEGRATION_OPERATIONS {
@@ -439,9 +513,8 @@ impl PreviewReceipts {
                         "expected_target_oid": candidate.target_oid,
                     });
                     let receipt = self.issue(payload)?;
-                    let receipts = output.result["previewReceipts"]
-                        .as_array_mut()
-                        .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                    let receipts =
+                        required_parameter(output.result["previewReceipts"].as_array_mut())?;
                     receipts.push(json!({
                         "targetRef": candidate.target_ref,
                         "operation": operation,
@@ -454,13 +527,9 @@ impl PreviewReceipts {
                 if serde_json::to_vec(&response).map_err(json_error)?.len()
                     > MCP_OUTPUT_BUDGET_BYTES
                 {
-                    output.result["candidates"]
-                        .as_array_mut()
-                        .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
-                        .pop();
-                    let receipts = output.result["previewReceipts"]
-                        .as_array_mut()
-                        .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                    required_parameter(output.result["candidates"].as_array_mut())?.pop();
+                    let receipts =
+                        required_parameter(output.result["previewReceipts"].as_array_mut())?;
                     for token in issued {
                         receipts.pop();
                         self.0.remove(&token);
@@ -493,7 +562,7 @@ fn receipt_payload(tool: &str, object: &Map<String, Value>) -> Result<Value, Err
     };
     let mut payload = Map::new();
     for name in names {
-        let value = object.get(*name).ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        let value = required_parameter(object.get(*name))?;
         payload.insert((*name).to_owned(), value.clone());
     }
     Ok(Value::Object(payload))
@@ -628,7 +697,9 @@ fn tool_available(
         && !OPERATOR_ONLY_TOOLS.contains(&name)
         && (!name.starts_with(REVIEW_TOOL_PREFIX) || global.remote.is_none())
         && (!name.starts_with(PREVIEW_TOOL_PREFIX) || global.remote.is_none())
-        && (!LOCAL_TRACKER_TOOLS.contains(&name) || global.remote.is_none())
+        && (!PATH_KEYED_TRACKER_TOOLS.contains(&name)
+            || global.remote.is_none()
+            || global.ssh_host.is_some())
         && (!LOCAL_WORKDIR_FILE_TOOLS.contains(&name) || global.remote.is_none())
         && (!REMOTE_PR_HIDDEN_TOOLS.contains(&name) || global.remote.is_none())
         && (!GRANTED_PROVIDER_TOOLS.contains(&name)
@@ -643,6 +714,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         if (GRANTED_PROVIDER_TOOLS.contains(&tool)
             && (name == PROVIDER_TOKEN_ENV || name == PROVIDER_REMOTE_ID))
             || (RESOURCE_DIR_TOOLS.contains(&tool) && name == RESOURCE_DIR_ARG)
+            || (tool == BRANCH_DELETE_TOOL && REMOTE_BRANCH_ARGS.contains(&name))
         {
             continue;
         }
@@ -764,30 +836,18 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
     if let Some(source) = source {
         let source_clause =
             json!({"anyOf": [{"required": [source]}, {"required": [INPUT_FILE_ARG]}]});
-        if let Some(all_of) = schema["allOf"].as_array_mut() {
-            all_of.push(source_clause);
-        } else {
-            schema["allOf"] = json!([source_clause]);
-        }
+        extend_all_of(&mut schema, [source_clause]);
     }
     if tool == AGENT_RUN_AUTHOR_TOOL {
         let selection = json!({"anyOf": [{"required": ["run_id"]}, {"required": ["title"]}]});
-        if let Some(all_of) = schema["allOf"].as_array_mut() {
-            all_of.push(selection);
-        } else {
-            schema["allOf"] = json!([selection]);
-        }
+        extend_all_of(&mut schema, [selection]);
     }
     if matches!(tool, LAYER_FETCH_TOOL | LAYER_REMOVE_TOOL) {
         let selection = json!({"anyOf": [
             {"required": ["name"]},
             {"required": ["all"], "properties": {"all": {"const": true}}}
         ]});
-        if let Some(all_of) = schema["allOf"].as_array_mut() {
-            all_of.push(selection);
-        } else {
-            schema["allOf"] = json!([selection]);
-        }
+        extend_all_of(&mut schema, [selection]);
     }
     let mut conflicts = BTreeMap::new();
     for arg in command.get_arguments() {
@@ -817,11 +877,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
         })
         .collect();
     if !exclusions.is_empty() {
-        if let Some(all_of) = schema["allOf"].as_array_mut() {
-            all_of.extend(exclusions);
-        } else {
-            schema["allOf"] = json!(exclusions);
-        }
+        extend_all_of(&mut schema, exclusions);
     }
     if tool == LOG_TOOL {
         let optional_booleans: Vec<_> = command
@@ -867,13 +923,17 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
                 })
             })
             .collect::<Vec<_>>();
-        if let Some(all_of) = schema["allOf"].as_array_mut() {
-            all_of.extend(exclusions);
-        } else {
-            schema["allOf"] = json!(exclusions);
-        }
+        extend_all_of(&mut schema, exclusions);
     }
     schema
+}
+
+fn extend_all_of(schema: &mut Value, clauses: impl IntoIterator<Item = Value>) {
+    if let Some(all_of) = schema["allOf"].as_array_mut() {
+        all_of.extend(clauses);
+    } else {
+        schema["allOf"] = Value::Array(clauses.into_iter().collect());
+    }
 }
 
 fn emitted_arg_clause(arg: &Arg) -> Value {
@@ -1096,7 +1156,7 @@ fn read_range(name: &str, input: &mut Value) -> Result<Option<ReadRange>, Error>
     if !is_paged_read(name) {
         return Ok(None);
     }
-    let fields = input.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let fields = required_parameter(input.as_object_mut())?;
     let offset = match fields.remove(MCP_READ_OFFSET_ARG) {
         Some(value) => value.as_u64().and_then(|value| usize::try_from(value).ok()),
         None => Some(0),
@@ -1147,13 +1207,7 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         Cow::Borrowed(content)
     };
     let digest = match output.command {
-        REBASE_PARSE_TOOL => Some(
-            output
-                .content_digest
-                .as_deref()
-                .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
-                .to_owned(),
-        ),
+        REBASE_PARSE_TOOL => Some(required_parameter(output.content_digest.as_deref())?.to_owned()),
         INITIAL_GRAPH_TOOL => Some(format!("{:x}", Sha256::digest(content.as_bytes()))),
         _ => None,
     };
@@ -1178,8 +1232,7 @@ fn page_read_output(output: &mut Output, range: ReadRange) -> Result<(), Error> 
         .to_owned();
     let next_offset = (end < total_bytes).then_some(end);
     if output.command == FILE_READ_TOOL {
-        let fields =
-            output.result.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+        let fields = required_parameter(output.result.as_object_mut())?;
         fields.insert("content".to_owned(), json!(page));
         fields.insert("offset".to_owned(), json!(range.offset));
         fields.insert("totalBytes".to_owned(), json!(total_bytes));
@@ -1359,7 +1412,7 @@ fn truncate_patch_receipt(reply: &mut Reply, total_paths: usize, keep: usize) ->
     let Reply::Success { result, .. } = reply else {
         return Err(argument_error(INVALID_TOOL_PARAMS));
     };
-    let fields = result.as_object_mut().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let fields = required_parameter(result.as_object_mut())?;
     let mut remaining = keep;
     for field in MCP_RECEIPT_PATH_FIELDS {
         let paths = fields
@@ -1409,14 +1462,7 @@ fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Err
     let mut budget = limit
         .saturating_sub(envelope_bytes + MCP_TRUNCATION_WARNING.len() + MCP_VALUE_OVERHEAD_BYTES);
     let result_truncated = bound_value(result, &mut budget)?;
-    let warning_truncated = match warning.as_mut() {
-        Some(value) if budget <= MCP_VALUE_OVERHEAD_BYTES => {
-            value.clear();
-            true
-        }
-        Some(value) => bound_string(value, &mut budget)?,
-        None => false,
-    };
+    let warning_truncated = bound_warning(warning, &mut budget)?;
     if result_truncated || warning_truncated {
         *warning = Some(MCP_TRUNCATION_WARNING.to_owned());
     }
@@ -1483,18 +1529,22 @@ fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), 
         None => false,
     };
     let message_truncated = bound_string(message, &mut budget)?;
-    let warning_truncated = match warning.as_mut() {
-        Some(value) if budget <= MCP_VALUE_OVERHEAD_BYTES => {
-            value.clear();
-            true
-        }
-        Some(value) => bound_string(value, &mut budget)?,
-        None => false,
-    };
+    let warning_truncated = bound_warning(warning, &mut budget)?;
     if result_truncated || message_truncated || warning_truncated {
         *warning = Some(MCP_TRUNCATION_WARNING.to_owned());
     }
     Ok(())
+}
+
+fn bound_warning(warning: &mut Option<String>, budget: &mut usize) -> Result<bool, Error> {
+    match warning.as_mut() {
+        Some(value) if *budget <= MCP_VALUE_OVERHEAD_BYTES => {
+            value.clear();
+            Ok(true)
+        }
+        Some(value) => bound_string(value, budget),
+        None => Ok(false),
+    }
 }
 
 pub fn bound_output(output: &mut Output) -> Result<bool, Error> {
@@ -1601,7 +1651,7 @@ fn truncate_string(value: &mut String, max_bytes: usize) -> bool {
 }
 
 fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
-    let object = input.as_object().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+    let object = required_parameter(input.as_object())?;
     if RESOURCE_DIR_TOOLS.contains(&tool.name.as_str()) && object.contains_key(RESOURCE_DIR_ARG) {
         return Err(argument_error(RESOURCE_DIR_OVERRIDE));
     }
@@ -1636,22 +1686,14 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
             .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
         let mut words = Vec::new();
         match arg.get_action() {
-            ArgAction::SetTrue => {
-                let selected =
-                    value.as_bool().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
-                if selected {
-                    words.push(option_name(arg).map_err(argument_error)?);
-                }
-            }
-            ArgAction::SetFalse => {
-                let selected =
-                    value.as_bool().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
-                if !selected {
+            action @ (ArgAction::SetTrue | ArgAction::SetFalse) => {
+                let selected = required_parameter(value.as_bool())?;
+                if selected == matches!(action, ArgAction::SetTrue) {
                     words.push(option_name(arg).map_err(argument_error)?);
                 }
             }
             ArgAction::Count => {
-                let count = value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+                let count = required_parameter(value.as_u64())?;
                 if count > MAX_FORCE_FLAGS as u64 {
                     return Err(argument_error(INVALID_TOOL_PARAMS));
                 }
@@ -1659,41 +1701,21 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
                     words.push(option_name(arg).map_err(argument_error)?);
                 }
             }
-            ArgAction::Append => {
-                let values = value.as_array().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
+            _ if matches!(arg.get_action(), ArgAction::Append)
+                || arg.get_num_args().is_some_and(|range| range.max_values() > 1) =>
+            {
+                let values = required_parameter(value.as_array())?;
                 for value in values {
-                    words.push(
-                        value
-                            .as_str()
-                            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
-                            .to_owned(),
-                    );
-                }
-            }
-            _ if arg.get_num_args().is_some_and(|range| range.max_values() > 1) => {
-                let values = value.as_array().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?;
-                for value in values {
-                    words.push(
-                        value
-                            .as_str()
-                            .ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?
-                            .to_owned(),
-                    );
+                    words.push(required_parameter(value.as_str())?.to_owned());
                 }
             }
             _ if signed_numeric_arg(arg) => {
-                words.push(
-                    value.as_i64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
-                );
+                words.push(required_parameter(value.as_i64())?.to_string());
             }
             _ if numeric_arg(arg) => {
-                words.push(
-                    value.as_u64().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_string(),
-                );
+                words.push(required_parameter(value.as_u64())?.to_string());
             }
-            _ => words.push(
-                value.as_str().ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))?.to_owned(),
-            ),
+            _ => words.push(required_parameter(value.as_str())?.to_owned()),
         }
         if let Some(index) = positional_index(&tool.command, arg) {
             positionals.insert(index, (arg.is_last_set(), words));
@@ -1727,6 +1749,10 @@ fn tool_arguments(tool: &Tool, input: &Value) -> Result<Vec<String>, Error> {
         return Err(argument_error(TOO_MANY_ARGUMENTS));
     }
     Ok(options)
+}
+
+fn required_parameter<T>(value: Option<T>) -> Result<T, Error> {
+    value.ok_or_else(|| argument_error(INVALID_TOOL_PARAMS))
 }
 
 fn argument_error(reason: &'static str) -> Error {
@@ -1876,14 +1902,15 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
+    admit_model_accounts(&command, global).await?;
     if matches!(
         &command,
-        Command::Account { command: AccountCommand::Model { .. } | AccountCommand::Gitvane { .. } }
-    ) {
-        return Err(Error::Validation {
-            reason: "model and GitVane account commands require a local gv session".to_owned(),
-        }
-        .into());
+        Command::Agent { command: AgentCommand::Model { command: ModelCommand::Snapshot } }
+    ) && global.remote.is_none()
+    {
+        let root = crate::data_dir::app_data_dir()?;
+        let store = Arc::new(store::open_peer_sql_store(&root)?);
+        return agent::subscription_snapshot(store, &root).await;
     }
     if let Command::Pr { command: pr_command } = &mut command
         && pr_command.needs_mcp_account_scope()
@@ -2006,6 +2033,10 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
         argv.push(OsString::from("--grant"));
         argv.push(OsString::from(grant));
     }
+    if let Some(ssh_host) = &global.ssh_host {
+        argv.push(OsString::from("--ssh-host"));
+        argv.push(OsString::from(ssh_host));
+    }
     argv.extend(name.split(TOOL_PATH_SEPARATOR).map(OsString::from));
     argv.extend(arguments.into_iter().map(OsString::from));
     match Cli::try_parse_from(&argv) {
@@ -2030,6 +2061,12 @@ fn parse_tool(name: &str, arguments: Vec<String>, global: &GlobalArgs) -> Result
             };
             if supplied {
                 return Err(validation(PROVIDER_TOKEN_ENV_REFUSED));
+            }
+            if matches!(
+                &cli.command,
+                Command::Branch { command: BranchCommand::Delete { on_remote: Some(_), .. } }
+            ) {
+                return Err(validation(REMOTE_BRANCH_DELETE_REFUSED));
             }
             if RESOURCE_DIR_TOOLS.contains(&name) {
                 let overridden = match &cli.command {
@@ -2109,7 +2146,10 @@ fn validation(reason: &str) -> Failure {
 }
 
 fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
-    parsed.repo != server.repo || parsed.remote != server.remote || parsed.grant != server.grant
+    parsed.repo != server.repo
+        || parsed.remote != server.remote
+        || parsed.grant != server.grant
+        || parsed.ssh_host != server.ssh_host
 }
 
 fn rpc_error(id: Value, code: i32, message: &str) -> Value {

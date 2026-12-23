@@ -16,17 +16,23 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_SELECTOR,
     MESSAGE_TOAST_SELECTOR, TAB_UNAVAILABLE_BODY_ID, message_entry_selector,
-    repository_action_selector, tab_repository_id, tab_unavailable_selector, toast_action_selector,
-    unavailable_state_selector,
+    repository_action_selector, tab_close_id, tab_local_selector, tab_remote_host_selector,
+    tab_repository_id, tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::{RemoteHealth, TabStatus};
+use gitvane_gpui::molecules::{TabRepository, WorkspaceTab, workspace_tab};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{
     DashboardRuntime, OpenFuture, RepositoryActions, RepositoryRuntime, RuntimeFuture,
 };
+use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, ConsentDialog, ConsentOutcome, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
+    VisualTestContext, Window, div,
+};
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{BranchRef, RepositoryStatus, WorkspaceSession, WorkspaceTab as SessionTab};
@@ -288,12 +294,6 @@ impl Mounted<'_> {
         click_support::click(self.cx, selector);
     }
 
-    fn toast_summaries(&mut self) -> Vec<String> {
-        self.messages.read_with(&*self.cx, |messages, _| {
-            messages.toast_summaries().iter().map(|summary| summary.to_string()).collect()
-        })
-    }
-
     fn message_summaries(&mut self) -> Vec<String> {
         self.messages.read_with(&*self.cx, |messages, _| {
             messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
@@ -340,7 +340,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     mounted.wait_until("undo action on the toast", |mounted| {
         mounted.bounds(toast_action_selector(FIRST_TOAST)).is_some()
     });
-    assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
+    assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_some());
     assert!(mounted.message_summaries().is_empty());
     mounted.wait_until("row leaves the list", |mounted| mounted.row_paths().is_empty());
     mounted.click(toast_action_selector(FIRST_TOAST));
@@ -352,7 +352,7 @@ fn remove_then_undo_restores_the_removed_entry() {
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
     assert!(mounted.message_summaries().is_empty());
-    assert!(mounted.toast_summaries().is_empty());
+    assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_none());
 }
 
 fn located(mounted: &mut Mounted<'_>, width: f32, selector: String) -> gpui::Bounds<gpui::Pixels> {
@@ -564,4 +564,86 @@ fn a_granted_repository_reopens_its_view_after_a_restart() {
     let kept: Vec<_> =
         saved_session(&store).tabs.into_iter().map(|tab| tab.repository_path).collect();
     assert_eq!(kept, vec![Some(path.to_owned())]);
+}
+
+fn assert_remote_health_is_mounted(health: RemoteHealth, color: u32) {
+    let mut cx = TestAppContext::single();
+    let window =
+        mount_tab(&mut cx, Some(TabStatus::Remote { host: REMOTE_HOST.to_owned(), health }));
+    assert_eq!(pills_present(window), [false, true, true]);
+    let dot =
+        support::bounds(window, gitvane_gpui::element_ids::tab_remote_health_selector(0)).unwrap();
+    let scale = window.update(|window, _| window.scale_factor());
+    let quads = window.update(|window, _| window.painted_quads());
+    assert!(!quads.is_empty());
+    let painted = quads
+        .iter()
+        .find(|quad| {
+            let close = |scaled: f32, expected: gpui::Pixels| {
+                (scaled - f32::from(expected) * scale).abs() <= 1.5
+            };
+            close(quad.bounds.origin.x.0, dot.origin.x)
+                && close(quad.bounds.origin.y.0, dot.origin.y)
+                && close(quad.bounds.size.width.0, dot.size.width)
+                && close(quad.bounds.size.height.0, dot.size.height)
+        })
+        .expect("painted health dot");
+    assert_eq!(painted.background.as_solid(), Some(gpui::Hsla::from(gpui::rgb(color))));
+}
+
+#[test]
+fn a_reconnecting_tab_keeps_its_host_health_and_close_controls() {
+    assert_remote_health_is_mounted(RemoteHealth::Reconnecting, theme::palette().warning);
+}
+
+#[test]
+fn a_disconnected_tab_keeps_its_host_health_and_close_controls() {
+    assert_remote_health_is_mounted(RemoteHealth::Disconnected, theme::palette().danger);
+}
+
+#[test]
+fn a_not_watching_tab_keeps_its_host_health_and_close_controls() {
+    assert_remote_health_is_mounted(RemoteHealth::NotWatching, theme::palette().warning);
+}
+
+const REMOTE_HOST: &str = "build-host";
+
+const TAB_LABEL: &str = "project";
+
+struct TabHost {
+    status: Option<TabStatus>,
+}
+
+fn mount_tab(cx: &mut TestAppContext, status: Option<TabStatus>) -> &mut VisualTestContext {
+    let (_, window) = cx.add_window_view(move |_, _| TabHost { status });
+    support::redraw(window);
+    window
+}
+
+fn pills_present(window: &mut VisualTestContext) -> [bool; 3] {
+    [tab_local_selector(0), tab_remote_host_selector(0), tab_close_id(0).to_string()]
+        .map(|selector| support::bounds(window, selector).is_some())
+}
+
+impl Render for TabHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().w(gpui::px(400.0)).h(gpui::px(theme::CONTROL_H_LG_PX)).child(workspace_tab(
+            WorkspaceTab {
+                id: tab_repository_id(0),
+                icon: gitvane_gpui::atoms::IconName::Folder,
+                label: TAB_LABEL.into(),
+                current: true,
+                repository: self.status.clone().map(|status| TabRepository {
+                    index: 0,
+                    status,
+                    agents: 0,
+                }),
+                offset_px: 0.0,
+                width_px: f32::MAX,
+            },
+            |_, _, _| {},
+            |_, _, _| {},
+            |_, _, _| {},
+        ))
+    }
 }

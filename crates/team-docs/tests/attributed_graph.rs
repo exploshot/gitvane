@@ -57,6 +57,9 @@ fn agent_change_is_attributed_and_revertible() -> Result<()> {
     assert!(graph.is_reverted(change.id()));
     let again = graph.revert(&key, None, change.id()).err().and_then(reason);
     assert_eq!(again, Some(TeamDocumentRejection::AlreadyReverted));
+    let second = SignedChange::sign(&key, DOCUMENT, None, Vec::new(), Some(change.id()))?;
+    let replayed = graph.replay(second).err().and_then(reason);
+    assert_eq!(replayed, Some(TeamDocumentRejection::DuplicateRevert));
     Ok(())
 }
 
@@ -78,5 +81,27 @@ fn tampered_or_untrusted_changes_are_refused() -> Result<()> {
     assert_eq!(untrusted, Some(TeamDocumentRejection::UntrustedDevice));
     replica.apply(change)?;
     assert_eq!(replica.document().nodes(), vec!["pr1".to_owned()]);
+    Ok(())
+}
+
+#[test]
+fn replay_refuses_a_second_revert_of_the_same_change() -> Result<()> {
+    let key = DeviceKey::load_or_create_marked(&MemoryVault::default())?.0;
+    let mut left = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
+    let mut right = AttributedGraph::new(DOCUMENT, PEER + 1, [key.device_id()])?;
+    let change =
+        SignedChange::sign(&key, DOCUMENT, None, vec![GraphOp::AddNode("pr1".into())], None)?;
+    left.apply(change.clone())?;
+    right.apply(change.clone())?;
+    let first = left.revert(&key, None, change.id())?;
+    let second = right.revert(&key, None, change.id())?;
+    assert_ne!(first.id(), second.id());
+    let mut stored = AttributedGraph::new(DOCUMENT, PEER + 2, [key.device_id()])?;
+    stored.replay(change.clone())?;
+    stored.replay(first.clone())?;
+    let duplicate = stored.replay(second).err().and_then(reason);
+    assert_eq!(duplicate, Some(TeamDocumentRejection::DuplicateRevert));
+    assert!(stored.is_reverted(change.id()));
+    assert_eq!(stored.changes().cloned().collect::<Vec<_>>(), vec![change, first]);
     Ok(())
 }

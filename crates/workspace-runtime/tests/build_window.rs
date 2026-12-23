@@ -1,18 +1,22 @@
+use crate::multiplan_fixture::{local_pr, snapshot};
+use crate::record_seed::SeedStore;
+
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use jiff::Timestamp;
-use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowExecution, FlowNode};
-use shared_types::multiplan::{
-    Multiplan, MultiplanBuildWindow, MultiplanCiStatus, MultiplanGroup, MultiplanPr,
-    MultiplanPrSource, MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState,
-    MultiplanSize, MultiplanSnapshot,
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
+use shared_errors::{AgentRunError, Error, FlowRejection, Result};
+use shared_types::agent_runtime::AgentRunId;
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole,
 };
+use shared_types::multiplan::{Multiplan, MultiplanBuildWindow};
 use workspace_runtime::build_window::{run_all_due_builds, window_open};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -25,6 +29,7 @@ const REPOSITORY: &str = "11111111111111111111111111111111";
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ALL_DAYS: [i32; 7] = [0, 1, 2, 3, 4, 5, 6];
 const FRIDAY: i32 = 4;
+const FAILING_ATTEMPTS: usize = 6;
 const RUN_OUTCOMES: [&str; 3] = ["completed", "completed", "accepted"];
 
 fn at(text: &str) -> Timestamp {
@@ -92,7 +97,7 @@ impl Fixture {
         let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
         let repository = store::RecordId::parse(REPOSITORY).expect("repository ID");
         store
-            .upsert_repository(store::RepositoryRecord {
+            .seed_repository(store::RepositoryRecord {
                 id: repository.clone(),
                 canonical_git_dir: store::LocalDirectoryPath::parse(
                     git.path().canonicalize().expect("Git directory").to_str().expect("path"),
@@ -126,8 +131,8 @@ impl Fixture {
                 GrantSource::HostConfiguration,
             )
             .expect("grant");
-        let mut snapshot = MultiplanSnapshot {
-            multiplan: Multiplan {
+        let mut snapshot = snapshot(
+            Multiplan {
                 id: MULTIPLAN.to_owned(),
                 title: "Window".to_owned(),
                 revision: 1,
@@ -138,44 +143,13 @@ impl Fixture {
                 created_at_ms: 1,
                 updated_at_ms: 1,
             },
-            groups: vec![MultiplanGroup {
-                id: "group".to_owned(),
-                multiplan_id: MULTIPLAN.to_owned(),
-                label: "Group".to_owned(),
-                order: 0,
-            }],
-            prs: [FIRST, SECOND]
+            "group",
+            [FIRST, SECOND]
                 .into_iter()
-                .map(|id| MultiplanPr {
-                    id: id.to_owned(),
-                    multiplan_id: MULTIPLAN.to_owned(),
-                    key: id.to_owned(),
-                    source: MultiplanPrSource::Local { branch_ref: format!("refs/heads/{id}") },
-                    repository_id: REPOSITORY.to_owned(),
-                    repository: MultiplanRepository::unresolved(REPOSITORY),
-                    repository_state: MultiplanRepositoryState::Available,
-                    group_id: "group".to_owned(),
-                    title: id.to_owned(),
-                    stack_id: None,
-                    stack_position: None,
-                    status: MultiplanPrStatus::NotStarted,
-                    ci: MultiplanCiStatus::Unknown,
-                    live_state: None,
-                    content_hash: HASH.to_owned(),
-                    steps: Vec::new(),
-                    verify_checks: Vec::new(),
-                    size: MultiplanSize::S,
-                    estimated_minutes: None,
-                    updated_at_ms: 1,
-                })
+                .map(|id| local_pr(MULTIPLAN, id, REPOSITORY, HASH))
                 .collect(),
-            dependencies: Vec::new(),
-            questions: Vec::new(),
-            decisions: Vec::new(),
-            approvals: Vec::new(),
-            read_marks: Vec::new(),
-            build_window: window,
-        };
+        );
+        snapshot.build_window = window;
         store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
         let hashes = [FIRST, SECOND]
             .map(|id| snapshot.prs.iter().find(|pr| pr.id == id).expect("PR").content_hash.clone());
@@ -192,15 +166,16 @@ impl Fixture {
 
     async fn tick(&self, runner: &Arc<Runner>, instant: &str) -> usize {
         let runner: Arc<dyn FlowNodeRunner> = Arc::clone(runner) as Arc<dyn FlowNodeRunner>;
+        let instant = at(instant);
         let report = run_all_due_builds(
             Arc::clone(&self.store),
             &|_: &str| Ok(Arc::clone(&runner)),
             &self.scope,
-            at(instant),
+            &move || instant,
         )
         .await
         .expect("tick");
-        assert!(report.failures.is_empty());
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
         report.started.len()
     }
 
@@ -228,15 +203,29 @@ impl Runner {
 }
 
 impl FlowNodeRunner for Runner {
+    fn admit_agents(&self, _definition: &FlowDefinition) -> Result<()> {
+        if self.results.lock().expect("results").is_empty() {
+            return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
+        }
+        Ok(())
+    }
+
     fn execute<'a>(
         &'a self,
         _node: &'a FlowNode,
-        _execution: &'a mut FlowExecution,
-        _progress: &'a dyn FlowProgress,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
     ) -> Pin<Box<dyn Future<Output = Result<FlowNodeResult>> + Send + 'a>> {
         Box::pin(async move {
-            let outcome = self.results.lock().expect("results").pop_front().expect("result")?;
-            Ok(FlowNodeResult::new(outcome))
+            let outcome = self.results.lock().expect("results").pop_front().expect("result");
+            if outcome.is_err() {
+                let refused = AgentRunId::generate().expect("run ID").to_hex();
+                progress
+                    .record_run(execution, refused, FlowNodeRunRole::Planner)
+                    .await
+                    .expect("recorded run");
+            }
+            Ok(FlowNodeResult::new(outcome?))
         })
     }
 
@@ -262,20 +251,109 @@ async fn nothing_starts_outside_the_window_and_one_build_starts_inside_it() {
 }
 
 #[tokio::test]
-async fn repeated_ticks_never_start_a_build_twice() {
-    let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
+async fn failing_builds_pause_stop_and_do_not_block_each_other() {
     let runner = Runner::new(
-        [Err(Error::Flow { reason: FlowRejection::Package })]
-            .into_iter()
-            .chain(RUN_OUTCOMES.into_iter().map(Ok))
+        (0..FAILING_ATTEMPTS)
+            .map(|_| Err(Error::Flow { reason: FlowRejection::Package }))
             .collect(),
     );
-    let started = [
-        fixture.tick(&runner, "2026-06-10T01:00:00Z").await,
-        fixture.tick(&runner, "2026-06-10T01:01:00Z").await,
-        fixture.tick(&runner, "2026-06-10T01:02:00Z").await,
-    ];
-    assert_eq!(started, [1, 1, 0]);
-    assert_eq!(fixture.attempts(FIRST).await, 2);
+    let observed = observe_window(&runner).await;
+    assert_eq!(observed, [(2, 0, 0), (0, 0, 0), (2, 0, 0), (0, 0, 0), (2, 0, 0), (0, 0, 2)]);
+}
+
+#[tokio::test]
+async fn builds_whose_agent_is_unavailable_stop_after_the_same_attempts() {
+    let observed = observe_window(&Runner::new(Vec::new())).await;
+    assert_eq!(observed, [(0, 2, 0), (0, 0, 0), (0, 2, 0), (0, 0, 0), (0, 2, 0), (0, 0, 2)]);
+}
+
+async fn observe_window(runner: &Arc<Runner>) -> Vec<(usize, usize, usize)> {
+    let now = Timestamp::now();
+    let start = now
+        .checked_sub(Span::new().hours(1))
+        .expect("instant")
+        .to_zoned(TimeZone::UTC)
+        .strftime("%H:%M")
+        .to_string();
+    let fixture = Fixture::new(Some(window("UTC", &start, Some(&start), &ALL_DAYS))).await;
+    let mut observed = Vec::new();
+    for minutes in [0, 1, 6, 10, 27, 60] {
+        let instant = now.checked_add(Span::new().minutes(minutes)).expect("instant");
+        let shared: Arc<dyn FlowNodeRunner> = Arc::clone(runner) as Arc<dyn FlowNodeRunner>;
+        let report = run_all_due_builds(
+            Arc::clone(&fixture.store),
+            &|_: &str| Ok(Arc::clone(&shared)),
+            &fixture.scope,
+            &move || instant,
+        )
+        .await
+        .expect("tick");
+        observed.push((report.started.len(), report.failures.len(), report.stopped.len()));
+    }
+    assert_eq!(fixture.attempts(FIRST).await, 3);
+    assert_eq!(fixture.attempts(SECOND).await, 3);
+    observed
+}
+
+#[tokio::test]
+async fn build_window_does_not_restart_approved_content() {
+    let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
+    let runner = Runner::succeeding();
+    assert_eq!(fixture.tick(&runner, "2026-06-10T01:00:00Z").await, 1);
+    let executions = fixture
+        .store
+        .list_multiplan_flow_executions(MULTIPLAN.to_owned(), FIRST.to_owned())
+        .await
+        .unwrap();
+    assert_eq!(executions.len(), 1);
+    let gate = executions[0].package.multiplan_approval.as_ref().unwrap();
+    assert!(
+        fixture
+            .store
+            .has_multiplan_build(
+                MULTIPLAN.to_owned(),
+                FIRST.to_owned(),
+                gate.approved_content_hash.clone()
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !fixture
+            .store
+            .has_multiplan_build(MULTIPLAN.to_owned(), FIRST.to_owned(), HASH.to_owned())
+            .await
+            .unwrap()
+    );
+    let runner: Arc<dyn FlowNodeRunner> = Runner::succeeding();
+    let stopped = FlowService::new(Arc::clone(&fixture.store), Arc::clone(&runner))
+        .stop(executions[0].id.clone(), executions[0].revision)
+        .await
+        .unwrap();
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    let report = run_all_due_builds(
+        Arc::clone(&fixture.store),
+        &|_| Ok(Arc::clone(&runner)),
+        &fixture.scope,
+        &|| at("2026-06-10T01:01:00Z"),
+    )
+    .await
+    .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(fixture.attempts(FIRST).await, 1);
+    assert_eq!(fixture.attempts(SECOND).await, 1);
+    assert_eq!(report.started.len(), 1);
+}
+
+#[tokio::test]
+async fn two_callers_at_once_start_a_due_build_once() {
+    let fixture = Fixture::new(Some(window("UTC", "00:00", None, &ALL_DAYS))).await;
+    let runner = Runner::succeeding();
+    let (app, daemon) = tokio::join!(
+        fixture.tick(&runner, "2026-06-10T01:00:00Z"),
+        fixture.tick(&runner, "2026-06-10T01:00:00Z"),
+    );
+    assert_eq!(app + daemon, 1);
+    assert_eq!(fixture.attempts(FIRST).await, 1);
     assert_eq!(fixture.attempts(SECOND).await, 0);
 }

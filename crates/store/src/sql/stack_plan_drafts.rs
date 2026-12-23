@@ -118,12 +118,14 @@ pub fn save_stack_plan_titles(
     repository_identity: &str,
     titles: &[(String, String)],
 ) -> Result<()> {
-    let mut writes = WriteSet::new();
-    for (branch_name, title) in titles {
-        validate_text_field(title, MAX_TEXT_FIELD_BYTES)?;
-        writes.put(&STACK_PLAN_TITLES, &title_key(repository_identity, branch_name)?, title)?;
-    }
-    store.durable().commit(writes)
+    store.durable().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        for (branch_name, title) in titles {
+            validate_text_field(title, MAX_TEXT_FIELD_BYTES)?;
+            writes.put(&STACK_PLAN_TITLES, &title_key(repository_identity, branch_name)?, title)?;
+        }
+        Ok((writes, ()))
+    })
 }
 
 pub fn load_stack_plan_title(

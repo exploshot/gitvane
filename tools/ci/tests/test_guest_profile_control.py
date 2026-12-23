@@ -256,6 +256,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
             '    close(channel); return result == 0 ? 0 : 1;',
             '}',
         ]
+    parser.insert(0, section(source, 'static int cli_program(', 'static int parse_task('))
     return '\n'.join([
         '#define _GNU_SOURCE',
         '#include <errno.h>',

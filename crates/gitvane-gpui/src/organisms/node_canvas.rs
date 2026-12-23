@@ -21,9 +21,9 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, CardHunk,
     ConstellationSession, DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX,
-    Minimap, PanZoom, Point2, RangeGesture, Rect, Scene, UNIT_SCALE, Viewport, arrow_bounds,
-    canvas_centre, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds,
-    visible_indices,
+    Minimap, PanZoom, Point2, RangeGesture, Rect, Scene, SceneEdge, UNIT_SCALE, Viewport,
+    arrow_bounds, canvas_centre, dashed, minimap_frame, place_labels, rounded_polyline,
+    route_bounds, visible_indices,
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
@@ -91,7 +91,7 @@ pub struct NodeCanvas<'a> {
     pub tickets: Option<TicketLinks<'a>>,
 }
 
-fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
+pub(super) fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
     let origin = bounds.get();
     (f32::from(position.x) - origin.x, f32::from(position.y) - origin.y)
 }
@@ -153,12 +153,27 @@ fn edge_label(label: &str, width: f32, at: Point2) -> Div {
         )
 }
 
-fn frame_title(title: &str, rect: &Rect) -> Div {
+fn lane(rect: &Rect) -> Div {
+    let palette = theme::palette();
     div()
         .absolute()
         .left(px(rect.x))
         .top(px(rect.y))
         .w(px(rect.width))
+        .h(px(rect.height))
+        .rounded(px(theme::RADIUS_MD_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface_sunken))
+}
+
+fn frame_title(title: &str, rect: &Rect, inset: f32) -> Div {
+    div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width))
+        .px(px(inset))
         .h(px(FRAME_HEADER_PX))
         .flex()
         .items_center()
@@ -249,6 +264,7 @@ fn minimap_layer(
 
 fn fit_control(
     viewport: &Viewport,
+    zoom_percent: u8,
     bounds: &CanvasBounds,
     focus: LayerFocus<'_>,
     on_action: &CanvasHandler,
@@ -264,7 +280,7 @@ fn fit_control(
         .flex()
         .items_center()
         .justify_center()
-        .child(meta_text(copy::percent_label(viewport.zoom_percent())));
+        .child(meta_text(copy::percent_label(zoom_percent)));
     let percent = if focus.reset_zoom {
         let reset =
             CanvasAction::Pinch { delta: viewport.scale.recip() - UNIT_SCALE, at, phase: None };
@@ -370,13 +386,13 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
     canvas_layers(
-        viewport,
+        (viewport, session.zoom_percent()),
         scene,
         labels,
         cards,
         props.bounds,
         on_action,
-        LayerFocus { fit_width: true, reset_zoom: false, chain: None },
+        LayerFocus { fit_width: true, reset_zoom: false, lanes: false, light: CanvasLight::Even },
     )
 }
 
@@ -398,14 +414,37 @@ fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mu
 }
 
 #[derive(Clone, Copy)]
+pub enum CanvasLight<'a> {
+    Even,
+    Members(&'a BTreeSet<usize>),
+    Chain(&'a BTreeSet<usize>),
+}
+
+impl CanvasLight<'_> {
+    fn edge_tone(self, edge: &SceneEdge) -> EdgeTone {
+        match self {
+            Self::Members(cards) | Self::Chain(cards)
+                if !(cards.contains(&edge.from) && cards.contains(&edge.to)) =>
+            {
+                EdgeTone::Dimmed
+            }
+            Self::Chain(_) if edge.directed => EdgeTone::Lit,
+            _ if edge.lit => EdgeTone::Lit,
+            _ => EdgeTone::Faint,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct LayerFocus<'a> {
     pub fit_width: bool,
     pub reset_zoom: bool,
-    pub chain: Option<&'a BTreeSet<usize>>,
+    pub lanes: bool,
+    pub light: CanvasLight<'a>,
 }
 
 pub fn canvas_layers(
-    viewport: &Viewport,
+    (viewport, zoom_percent): (&Viewport, u8),
     scene: &Scene,
     labels: Option<EdgeLabels<'_>>,
     cards: Vec<AnyElement>,
@@ -413,13 +452,33 @@ pub fn canvas_layers(
     on_action: &CanvasHandler,
     focus: LayerFocus<'_>,
 ) -> Div {
-    let chain = focus.chain;
     let window = viewport.visible_world(CULL_MARGIN_PX);
-    let titles = scene
+    let frames: Vec<(&str, Rect)> = scene
         .frames
         .iter()
         .filter(|frame| frame.rect.intersects(&window))
-        .map(|frame| frame_title(&frame.title, &viewport.screen_rect(&frame.rect)));
+        .map(|frame| (frame.title.as_str(), viewport.screen_rect(&frame.rect)))
+        .collect();
+    let inset = if focus.lanes { theme::SPACE_12_PX } else { 0.0 };
+    let lanes = frames.iter().filter(|_| focus.lanes).map(|(_, rect)| lane(rect));
+    let titles: Vec<(&str, Rect)> = frames
+        .iter()
+        .map(|(title, rect)| {
+            let rect = if focus.lanes {
+                let x = rect.x.max(0.0);
+                Rect::new(
+                    x,
+                    rect.y,
+                    (rect.right().min(viewport.size.0) - x).max(0.0),
+                    FRAME_HEADER_PX,
+                )
+            } else {
+                *rect
+            };
+            (*title, rect)
+        })
+        .filter(|(_, rect)| rect.width > 0.0)
+        .collect();
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
     let mut arrow_obstacles = Vec::new();
@@ -431,20 +490,19 @@ pub fn canvas_layers(
         .map(|node| viewport.screen_rect(node))
         .chain(labels.iter().flat_map(|rules| rules.obstacles.iter().copied()))
         .collect();
+    if focus.lanes {
+        obstacles.extend(titles.iter().map(|(title, rect)| Rect {
+            width: label_width(title) + inset,
+            height: FRAME_HEADER_PX,
+            ..*rect
+        }));
+    }
     let strict = labels.as_ref().is_some_and(|rules| rules.strict);
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
         };
-        let tone = if edge.lit {
-            EdgeTone::Lit
-        } else if chain
-            .is_some_and(|chain| !(chain.contains(&edge.from) && chain.contains(&edge.to)))
-        {
-            EdgeTone::Dimmed
-        } else {
-            EdgeTone::Faint
-        };
+        let tone = focus.light.edge_tone(edge);
         if !route_bounds(route).is_some_and(|extent| extent.intersects(&window)) {
             continue;
         }
@@ -472,7 +530,7 @@ pub fn canvas_layers(
                 obstacles.push(Rect::new(start.0, start.1 - height * HALF, width, height));
                 pinned.push(edge_label(label, width, (start.0 + width * HALF, start.1)));
             }
-            (Some(label), None, true) => {
+            (Some(label), None, true) if tone != EdgeTone::Dimmed => {
                 routed.push((screen, label, edge.lit || edge.dash.is_none()))
             }
             _ => {}
@@ -493,13 +551,14 @@ pub fn canvas_layers(
         .absolute()
         .size_full()
         .overflow_hidden()
+        .children(lanes)
         .child(edge_layer(segments.into(), arrows.into()))
-        .children(titles)
+        .children(titles.iter().map(|(title, rect)| frame_title(title, rect, inset)))
         .children(labels)
         .children(cards)
         .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(viewport, bounds, focus, on_action))
+        .child(fit_control(viewport, zoom_percent, bounds, focus, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {

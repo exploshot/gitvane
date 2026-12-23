@@ -56,6 +56,8 @@ pub enum RelaySpaceError {
     Malformed,
     #[error("space data uses a version this build does not support")]
     UnsupportedVersion,
+    #[error("relay sent other data than the requested entry")]
+    WrongContent,
     #[error("space data belongs to another space")]
     WrongSpace,
     #[error("space data failed authentication")]
@@ -96,6 +98,30 @@ pub enum RelaySpaceError {
     AdmissionSpent,
     #[error("space entry reuses an operation id of its document")]
     ReusedOperation { author: [u8; 32] },
+    #[error("the space holds no other version of this document to take")]
+    NoSpaceVersion,
+    #[error("no linked repository still trusts this device after its removal")]
+    NoTrustToDrop,
+    #[error("space is not stored on this device")]
+    NotStored,
+    #[error("reviews of a repository linked to a space are not published to git")]
+    LinkedToSpace,
+    #[error("reviews that were shared with a space need consent before git publishing")]
+    UnlinkedFromSpace,
+    #[error("repository is or was linked to another space")]
+    LinkedElsewhere { space: [u8; 16] },
+    #[error("another process is reading this space")]
+    Busy,
+    #[error("a device cannot remove itself from a space")]
+    OwnDevice,
+    #[error("space admission code belongs to another relay")]
+    WrongRelay,
+    #[error("space work was interrupted and must be opened again")]
+    Interrupted,
+    #[error("the space is full; a device of the account that owns it has to make room")]
+    OwnerMakesRoom,
+    #[error("the relay is too old to make room in a space safely")]
+    OutdatedRelay,
 }
 
 impl RelaySpaceError {

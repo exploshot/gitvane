@@ -1,6 +1,9 @@
 use providers::transport::SpendCaller;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +14,9 @@ use gitvane_core::remote_reopen::{
     RemoteSession, RemoteSessionConnector, SessionFuture, SessionRemoteReopener,
 };
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    ACCOUNT_CANCEL_ID, ACCOUNT_CONNECT_SELECTOR, ACCOUNT_OPEN_ID, managed_row_selector,
+};
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -24,28 +30,33 @@ use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{CredentialStoreUnavailableReason, RemoteConnectError};
-use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
-use shared_types::{
-    AgentSettingsStatus, RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing,
-};
+use shared_types::{RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
+
+use crate::click_support::click;
+use crate::support::bounds;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
 const SEEDED_LOGIN: &str = "seeded-login";
 const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "credential"];
 const REJECTED_ACCOUNT: &str = "not a valid account id";
+const KEY_ESCAPE: &str = "escape";
 const ORIGIN: &str = "origin";
 const MAIN: &str = "main";
 const REPOSITORY_INFO_ROWS: usize = 3;
-const PUSH_OUTCOME_ROWS: usize = 4;
+const PUSH_OUTCOME_IDS: [&str; 4] = [
+    "engine-update-pushed",
+    "engine-update-local",
+    "engine-update-advertised",
+    "engine-update-remote-oid",
+];
 const FETCH_AND_PUSH: usize = 2;
 const GIT_IDENTITY: [&str; 4] =
     ["-c", "user.name=settings-test", "-c", "user.email=settings-test@example.test"];
@@ -100,13 +111,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     )
     .with_engine(engine)
     .with_cache(cache)
-    .with_gitvane_account()
-    .with_agent_status_loader(Arc::new(|_, _| {
-        Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
-    }))
-    .with_snapshot_usage_loader(Arc::new(|_, _| {
-        Box::pin(async { Ok(PullRequestSnapshotUsage { store_bytes: 0, sandbox_bytes: None }) })
-    }));
+    .with_gitvane_account();
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     cx.update(gpui_component::init);
@@ -331,10 +336,6 @@ fn assert_push_unavailable(row: &ManagedRow) {
     assert_eq!(reasons, [None, Some(copy::COMMAND_NO_BRANCH_PUSH)]);
 }
 
-fn outcome_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
-    fixture.view.read_with(cx, |view, _| view.engine_outcome().to_vec())
-}
-
 #[test]
 fn engine_rows_disable_push_on_a_detached_head() {
     let remotes = vec![RemoteEntry {
@@ -362,6 +363,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         rebasing: false,
         cherry_picking: false,
         reverting: false,
+        open_sequence: None,
     };
     let rows = repository_engine_rows(Some((Path::new("/work/repo"), &detached)));
     assert_eq!(rows.len(), REPOSITORY_INFO_ROWS + detached.remotes.len());
@@ -378,24 +380,18 @@ fn push_runs_through_the_runtime_and_reports_the_outcome(cx: &mut TestAppContext
     fixture.view.update(window_cx, |view, cx| {
         view.run_managed(ManagedCommand::Push(ORIGIN.to_owned()), cx)
     });
-    assert!(settle(window_cx, |cx| !outcome_rows(&fixture, cx).is_empty()));
-    assert_eq!(outcome_rows(&fixture, window_cx).len(), PUSH_OUTCOME_ROWS);
+    assert!(settle(window_cx, |cx| {
+        crate::support::draw(cx);
+        !summaries(&fixture, cx).is_empty()
+            && PUSH_OUTCOME_IDS
+                .iter()
+                .all(|id| crate::support::bounds(cx, managed_row_selector(id)).is_some())
+    }));
     assert_eq!(
         git(&repositories.bare, &["rev-parse", MAIN]),
         git(&repositories.work, &["rev-parse", MAIN])
     );
     assert_eq!(summaries(&fixture, window_cx), vec![copy::push_done(MAIN, ORIGIN)]);
-}
-
-fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> AgentSettingsStatus {
-    AgentSettingsStatus {
-        codex_installed: codex,
-        claude_code_installed: claude,
-        effective_backend: guest.then_some(IsolationClass::MicroVm),
-        fallback_reason: None,
-        mcp_endpoint_enabled: false,
-        mcp_endpoint_address: None,
-    }
 }
 
 const LOCKED_DETAIL: &str = "keychain locked";
@@ -408,7 +404,7 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     let Ok(AccountRequest::Provider(request)) = form.request() else {
         panic!("complete provider form");
     };
-    assert_eq!(request.token, "secret-value");
+    assert_eq!(request.token.as_str(), "secret-value");
     assert!(request.proxy.is_none() && request.trusted_root_pem.is_none());
     assert!(AccountField::Token.masked());
     assert_eq!(AccountField::ALL.iter().filter(|field| field.masked()).count(), 1);
@@ -418,10 +414,36 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
     form.clear_token();
     assert!(form.text(AccountField::Token).is_empty());
-    let placeholders: std::collections::BTreeSet<&str> =
+    let placeholders: BTreeSet<&str> =
         AccountField::ALL.iter().map(|field| field.placeholder()).collect();
     assert_eq!(placeholders.len(), AccountField::ALL.len());
     assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
+}
+
+#[gpui::test]
+fn showing_the_same_repository_again_reads_its_commit_signing_once(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let idle =
+        |cx: &mut VisualTestContext| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0;
+    assert!(settle(window_cx, idle));
+    let seen = Rc::new(RefCell::new(BTreeSet::new()));
+    let observed = Rc::clone(&seen);
+    window_cx.update(|_, cx| {
+        cx.observe(&fixture.jobs, move |jobs, cx| {
+            let jobs = jobs.read(cx);
+            let reads = jobs.running().chain(jobs.queued());
+            let reads = reads.filter(|job| &*job.label == copy::JOB_LOADING_SIGNING);
+            observed.borrow_mut().extend(reads.map(|job| job.id));
+        })
+        .detach();
+    });
+    let repository = fixture.directory.path().to_path_buf();
+    fixture.view.update(window_cx, |view, cx| {
+        view.set_repository(Some(repository.clone()), cx);
+        view.set_repository(Some(repository), cx);
+    });
+    assert!(settle(window_cx, idle));
+    assert_eq!(seen.borrow().len(), 1);
 }
 
 fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome> {
@@ -449,6 +471,26 @@ fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
     assert!(settle(window_cx, |cx| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
     assert_eq!(sign_in_jobs(&fixture, window_cx), vec![JobOutcome::Failed]);
+}
+
+#[gpui::test]
+fn the_account_form_is_a_dialog_that_escape_and_cancel_close(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    fixture.view.update(window_cx, |view, cx| view.select_managed(ManagedPage::GitAccounts, cx));
+    assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx).is_some()));
+    let shown = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        bounds(cx, ACCOUNT_CONNECT_SELECTOR.to_owned()).is_some()
+    };
+    assert!(!shown(window_cx));
+    click(window_cx, ACCOUNT_OPEN_ID.to_owned());
+    assert!(shown(window_cx));
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert!(!shown(window_cx));
+    click(window_cx, ACCOUNT_OPEN_ID.to_owned());
+    assert!(shown(window_cx));
+    click(window_cx, ACCOUNT_CANCEL_ID.to_owned());
+    assert!(!shown(window_cx));
 }
 
 const REMEMBERED_EMAIL: &str = "reporter@example.com";

@@ -3,10 +3,14 @@ mod advisory_store;
 #[cfg(unix)]
 #[path = "../agent_environment_cache.rs"]
 mod agent_environment_cache;
+#[path = "../agent_records_migration.rs"]
+mod agent_records_migration;
 #[path = "../agent_tooling.rs"]
 mod agent_tooling;
 #[path = "../authorized_repository.rs"]
 mod authorized_repository;
+#[path = "../support/bus_seed.rs"]
+mod bus_seed;
 #[path = "../cache_budget.rs"]
 mod cache_budget;
 #[path = "../cache_engine.rs"]
@@ -15,8 +19,8 @@ mod cache_engine;
 mod cache_roles;
 #[path = "../ci_insights_cache.rs"]
 mod ci_insights_cache;
-#[path = "../code_index_cache.rs"]
-mod code_index_cache;
+#[path = "../code_index.rs"]
+mod code_index;
 #[path = "../commit_graph_cache.rs"]
 mod commit_graph_cache;
 #[path = "../commit_index.rs"]
@@ -31,12 +35,16 @@ mod dependency_inventory_cache;
 mod dependency_inventory_migration;
 #[path = "../dependency_policy_migration.rs"]
 mod dependency_policy_migration;
+#[path = "../durable_engine_reopen.rs"]
+mod durable_engine_reopen;
 #[path = "../durable_payload_limit.rs"]
 mod durable_payload_limit;
 #[path = "../durable_workspace.rs"]
 mod durable_workspace;
 #[path = "../engine.rs"]
 mod engine;
+#[path = "../support/engine_format.rs"]
+mod engine_format;
 #[path = "../engine_ops.rs"]
 mod engine_ops;
 #[path = "../engine_safety.rs"]
@@ -61,6 +69,8 @@ mod jira_triage;
 mod job_sequence_ledger;
 #[path = "../lease_ledger.rs"]
 mod lease_ledger;
+#[path = "../support/legacy_records.rs"]
+mod legacy_records;
 #[path = "../legacy_state_notice.rs"]
 mod legacy_state_notice;
 #[path = "../mcp_approvals.rs"]
@@ -87,6 +97,8 @@ mod provider_refresh_lock;
 mod pull_request_conflict_attempts_migration;
 #[path = "../pull_request_issue_links.rs"]
 mod pull_request_issue_links;
+#[path = "../pull_request_refresh_facts_conflict_attempts_migration.rs"]
+mod pull_request_refresh_facts_conflict_attempts_migration;
 #[path = "../pull_request_snapshot.rs"]
 mod pull_request_snapshot;
 #[path = "../pull_request_snapshot_bodies.rs"]
@@ -95,6 +107,10 @@ mod pull_request_snapshot_bodies;
 mod pull_request_snapshot_delta;
 #[path = "../pull_request_snapshot_manifest_migration.rs"]
 mod pull_request_snapshot_manifest_migration;
+#[path = "../support/raw_records.rs"]
+mod raw_records;
+#[path = "../support/record_seed.rs"]
+mod record_seed;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]
@@ -197,8 +213,6 @@ mod sql_types;
 mod sql_worker;
 #[path = "../stack_resolution.rs"]
 mod stack_resolution;
-#[path = "../store_busy_retry.rs"]
-mod store_busy_retry;
 #[path = "../team_spaces.rs"]
 mod team_spaces;
 #[path = "../team_trusted_devices_migration.rs"]

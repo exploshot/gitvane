@@ -12,6 +12,7 @@ use shared_types::{
 };
 use store::{
     ForeignOwner, SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
+    register_linked_document,
 };
 use team_docs::{
     CommentMeta, KeyVault, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
@@ -21,16 +22,17 @@ use team_docs::{
 pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
+use crate::team_document_generations::Generations;
 use crate::team_identity::{device_identity, trust_scope_at};
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
-const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
+pub(crate) const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
 const LINE_OUT_OF_RANGE: &str = "review line is out of range";
 const PLACE_SEPARATOR: char = ':';
 const UNANCHORED_HASH: &str = "";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const BRANCH_TOO_LONG: &str = "branch name is too long";
-const MAX_BRANCH_BYTES: usize = 128;
+pub(crate) const MAX_BRANCH_BYTES: usize = 128;
 const EMPTY_PATH: &str = "review path must be set";
 const ORPHANED_AT_HEAD: &str = "anchor could not be reconciled at the current head";
 
@@ -107,10 +109,12 @@ pub(crate) fn load_scoped<S: Schema>(
     store: &SqlStore,
     scope: &ReviewScope,
 ) -> Result<TeamDocument<S>> {
-    let name = scoped_name::<S>(scope);
-    let document = TeamDocument::new(fresh_team_document_peer()?)?;
-    for stored in list_team_changes(store, &name)? {
-        document.merge(&stored)?;
+    let base = scoped_name::<S>(scope);
+    let generations = Generations::load(store)?;
+    let name = generations.current(&base);
+    let document = TeamDocument::named(name, fresh_team_document_peer()?)?;
+    for stored in list_team_changes(store, name)? {
+        document.merge_stored(&stored)?;
     }
     Ok(document)
 }
@@ -121,15 +125,28 @@ pub(crate) fn persist_scoped<S: Schema>(
     scope: &ReviewScope,
     document: &TeamDocument<S>,
 ) -> Result<()> {
-    let name = scoped_name::<S>(scope);
-    let trust_scope = trust_scope_at(path)?;
-    store::claim_team_document(store, &name, &trust_scope, ForeignOwner::Contest)?;
-    merge_team_snapshot(store, &name, |stored| {
+    let name = document.name()?;
+    let mut generations = Generations::load(store)?;
+    if !generations.accepts_edits(&scoped_name::<S>(scope), name) {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::GenerationRetired });
+    }
+    let trust_scope = trust_scope_at(store, path)?;
+    store::claim_team_document(store, name, &trust_scope, ForeignOwner::Contest)?;
+    merge_team_snapshot(store, name, |stored| {
         for update in stored {
-            document.merge(update)?;
+            document.merge_stored(update)?;
         }
         document.snapshot()
-    })
+    })?;
+    generations.carry_late_edit(store, &trust_scope, name)?;
+    if generations.is_retired(name) {
+        return Ok(());
+    }
+    let (root, key) = scope.key();
+    match generations.linked_document(store, &trust_scope, name, (root, &key))? {
+        Some(linked) => register_linked_document(store, &trust_scope, &linked),
+        None => Ok(()),
+    }
 }
 
 fn human_meta() -> Result<CommentMeta> {

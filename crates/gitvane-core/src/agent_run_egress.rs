@@ -1,31 +1,39 @@
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome,
     GatewayEgressRequest, GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture,
-    SessionGateway,
+    InstallGatewayFactory, SessionGateway,
 };
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
     EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
     HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
-    Resolver, SystemResolver,
+    Resolver, SystemResolver, model_host_methods,
 };
+use providers::model_keys::{OsModelKeychain, model_price};
+use providers::model_spend::RunSpendMeter;
 use providers::subscription_auth::{
     GuestCodexRefresh, begin_guest_codex_refresh, settle_guest_codex_refresh,
     settle_guest_codex_refresh_stream,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
-use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, RunSpendingLimit,
+};
+use shared_types::agent_runtime::{AgentRunId, AgentRunInput};
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::OnceCell;
 use workspace_runtime::agent_run_credential::InjectedCredentials;
+use workspace_runtime::flow_spending::flow_limit_for_run;
 
 const SESSION_NONCE_BYTES: usize = 32;
+const CLAUDE_HELPER_MODELS: [&str; 2] = ["claude-haiku-4-5", "claude-haiku-4-5-20251001"];
+const MODEL_VARIANT_START: char = '[';
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
 const REFRESH_REPLY_STATUS: u16 = 200;
@@ -39,12 +47,23 @@ struct SessionCapability {
     revoked: bool,
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
-    model_hosts: Vec<&'static str>,
+    model_hosts: Vec<String>,
     refresh_profile: Option<(AccountId, PathBuf)>,
     run_id: Option<AgentRunId>,
+    key_run: Option<Arc<KeyRun>>,
 }
 
-type ConfiguredEgress = (Arc<SessionEgress>, Vec<&'static str>, Option<(AccountId, PathBuf)>);
+struct KeyRun {
+    account: AccountProfile,
+    meter: OnceCell<Arc<RunSpendMeter>>,
+}
+
+struct ConfiguredEgress {
+    egress: Arc<SessionEgress>,
+    model_hosts: Vec<String>,
+    refresh_profile: Option<(AccountId, PathBuf)>,
+    key_run: Option<Arc<KeyRun>>,
+}
 
 enum EgressAccount<'a> {
     Registered(Option<&'a AccountId>),
@@ -64,6 +83,7 @@ pub struct ProviderSessionGateway {
     profile_store: Option<Arc<store::SqlStore>>,
     profile_root: Option<PathBuf>,
     injected_credentials: InjectedCredentials,
+    antigravity_sign_in: bool,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 }
@@ -118,9 +138,15 @@ impl ProviderSessionGateway {
             profile_store: None,
             profile_root: None,
             injected_credentials: InjectedCredentials::default(),
+            antigravity_sign_in: false,
             resolver,
             transport,
         }
+    }
+
+    pub fn for_antigravity_sign_in(mut self) -> Self {
+        self.antigravity_sign_in = true;
+        self
     }
 
     pub fn with_profile_root(mut self, profile_root: PathBuf) -> Self {
@@ -151,6 +177,39 @@ impl ProviderSessionGateway {
     }
 }
 
+pub fn install_gateways(store: Arc<store::SqlStore>) -> Arc<InstallGatewayFactory> {
+    install_gateways_with_components(
+        store,
+        Arc::new(SystemResolver),
+        Arc::new(PinnedHttpsTransport),
+    )
+}
+
+pub fn install_gateways_with_components(
+    store: Arc<store::SqlStore>,
+    resolver: Arc<dyn Resolver + Send + Sync>,
+    transport: Arc<dyn HttpTransport>,
+) -> Arc<InstallGatewayFactory> {
+    Arc::new(move |hosts: &[String]| -> Result<Arc<dyn SessionGateway>> {
+        let network = workspace_runtime::operational_settings::app_settings(store.as_ref())?
+            .sandboxing
+            .network_policy;
+        let allowed = match network {
+            AgentNetworkPolicy::Off => Vec::new(),
+            AgentNetworkPolicy::Allowlist => hosts
+                .iter()
+                .map(|host| AllowedHost::new(host, vec![EgressMethod::Get]))
+                .collect::<Result<Vec<_>>>()?,
+        };
+        Ok(Arc::new(ProviderSessionGateway::with_components(
+            EgressPolicy::new(allowed),
+            Arc::new(NoCredentials),
+            Arc::clone(&resolver),
+            Arc::clone(&transport),
+        )))
+    })
+}
+
 impl Default for ProviderSessionGateway {
     fn default() -> Self {
         Self::new()
@@ -169,9 +228,16 @@ impl SessionGateway for ProviderSessionGateway {
         if revision == 0 {
             return Err(denied());
         }
-        let (egress, model_hosts, refresh_profile) = match &self.profile_store {
+        let ConfiguredEgress { egress, model_hosts, refresh_profile, key_run } = match &self
+            .profile_store
+        {
             Some(store) => self.configured_egress(store, EgressAccount::Registered(account_id))?,
-            None => (Arc::clone(&self.default_egress), Vec::new(), None),
+            None => ConfiguredEgress {
+                egress: Arc::clone(&self.default_egress),
+                model_hosts: Vec::new(),
+                refresh_profile: None,
+                key_run: None,
+            },
         };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         if sessions.contains_key(session) {
@@ -193,6 +259,7 @@ impl SessionGateway for ProviderSessionGateway {
                 model_hosts,
                 refresh_profile,
                 run_id: None,
+                key_run,
             },
         );
         Ok(bytes)
@@ -208,11 +275,12 @@ impl SessionGateway for ProviderSessionGateway {
         };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         let record = sessions.get_mut(session).ok_or_else(denied)?;
-        if let Some((egress, model_hosts, refresh_profile)) = injected {
-            record.credentials = Arc::clone(&egress.credentials);
-            record.egress = egress;
-            record.model_hosts = model_hosts;
-            record.refresh_profile = refresh_profile;
+        if let Some(injected) = injected {
+            record.credentials = Arc::clone(&injected.egress.credentials);
+            record.egress = injected.egress;
+            record.model_hosts = injected.model_hosts;
+            record.refresh_profile = injected.refresh_profile;
+            record.key_run = injected.key_run;
         }
         record.run_id = Some(run_id);
         Ok(())
@@ -284,11 +352,9 @@ impl SessionGateway for ProviderSessionGateway {
             Vec::new()
         };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
-        for host in model_hosts.iter().copied() {
-            policy_hosts.push(
-                AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
-                    .map_err(|_| unavailable())?,
-            );
+        for host in &model_hosts {
+            policy_hosts
+                .push(AllowedHost::new(host, model_host_methods(host)).map_err(|_| unavailable())?);
         }
         record.egress = Arc::new(SessionEgress {
             service: EgressService::new(EgressPolicy::new(policy_hosts)),
@@ -362,6 +428,50 @@ impl ProviderSessionGateway {
         }
     }
 
+    async fn spend_meter(
+        &self,
+        account: &AccountProfile,
+        run_id: AgentRunId,
+        session: &MicroVmSessionId,
+    ) -> Result<Arc<RunSpendMeter>> {
+        let store = self.profile_store.as_ref().ok_or_else(denied)?;
+        let limit = account.run_spending_limit().map_err(|_| denied())?.ok_or_else(denied)?;
+        let record = store.get_agent_run(run_id).await?;
+        let model = account
+            .credential
+            .endpoint_model()
+            .or_else(|| {
+                let model = record.input.as_ref().and_then(AgentRunInput::provider_model)?;
+                model.as_str().split(MODEL_VARIANT_START).next()
+            })
+            .ok_or(Error::AgentRun { reason: AgentRunError::ModelRequired })?;
+        let price = match limit {
+            RunSpendingLimit::UsdCents(_) => Some(
+                model_price(
+                    &account.credential,
+                    account.tool,
+                    model,
+                    &OsModelKeychain,
+                    self.resolver.as_ref(),
+                    self.transport.as_ref(),
+                )
+                .await?,
+            ),
+            RunSpendingLimit::Tokens(_) => None,
+        };
+        let mut models = vec![model.to_owned()];
+        if account.tool == AccountToolKind::ClaudeCode {
+            models.extend(CLAUDE_HELPER_MODELS.map(str::to_owned));
+        }
+        let spending = store::RunSpending {
+            run_id,
+            session: session.as_str().to_owned(),
+            limit,
+            flow_limit: flow_limit_for_run(store.as_ref(), run_id, limit).await?,
+        };
+        RunSpendMeter::new(Arc::clone(store), spending, models, price).map(Arc::new)
+    }
+
     fn configured_egress(
         &self,
         store: &store::SqlStore,
@@ -373,11 +483,15 @@ impl ProviderSessionGateway {
         if !profiles.unavailable.is_empty() {
             return Err(denied());
         }
-        let (refresh_profile, (policy, credentials)) = match account {
+        let (refresh_profile, key_run, (policy, credentials)) = match account {
             EgressAccount::Registered(account_id) => {
                 let registry = store.load_configured_account_registry()?;
-                let refresh_profile = account_id
-                    .and_then(|id| registry.accounts().iter().find(|account| &account.id == id))
+                let selected = account_id
+                    .and_then(|id| registry.accounts().iter().find(|account| &account.id == id));
+                let key_run = selected.filter(|account| account.paid_by_key()).map(|account| {
+                    Arc::new(KeyRun { account: account.clone(), meter: OnceCell::new() })
+                });
+                let refresh_profile = selected
                     .filter(|account| {
                         account.enabled
                             && account.tool == AccountToolKind::Codex
@@ -391,14 +505,18 @@ impl ProviderSessionGateway {
                             .as_ref()
                             .map(|root| (account.id.clone(), root.join(account.directory_name())))
                     });
-                let configured = ProfileCredentials::from_configuration(
+                let (mut policy, mut credentials) = ProfileCredentials::from_configuration(
                     &profiles.profiles,
                     &registry,
                     account_id,
                 )?;
-                (refresh_profile, configured)
+                if let Some(account) = account_id.filter(|_| self.antigravity_sign_in) {
+                    credentials.allow_antigravity_sign_in(&mut policy, account)?;
+                }
+                (refresh_profile, key_run, (policy, credentials))
             }
             EgressAccount::Injected(tool, account_id) => (
+                None,
                 None,
                 ProfileCredentials::from_injected_subscription(
                     &profiles.profiles,
@@ -416,8 +534,8 @@ impl ProviderSessionGateway {
         } else {
             Vec::new()
         };
-        Ok((
-            Arc::new(SessionEgress {
+        Ok(ConfiguredEgress {
+            egress: Arc::new(SessionEgress {
                 service: EgressService::new(policy),
                 credentials: Arc::new(credentials),
                 unapproved_hosts: Vec::new(),
@@ -426,7 +544,8 @@ impl ProviderSessionGateway {
             }),
             model_hosts,
             refresh_profile,
-        ))
+            key_run,
+        })
     }
 
     async fn request_checked(
@@ -463,11 +582,17 @@ impl ProviderSessionGateway {
         let method = match request.method {
             GatewayEgressMethod::Get => EgressMethod::Get,
             GatewayEgressMethod::Post => EgressMethod::Post,
+            GatewayEgressMethod::Connect => EgressMethod::Connect,
         };
-        let (egress, refresh_profile, run_id) = {
+        let (egress, refresh_profile, run_id, key_run) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;
             let record = sessions.get(&session).ok_or_else(denied)?;
-            (Arc::clone(&record.egress), record.refresh_profile.clone(), record.run_id)
+            (
+                Arc::clone(&record.egress),
+                record.refresh_profile.clone(),
+                record.run_id,
+                record.key_run.clone(),
+            )
         };
         let host = event_host(&request.url)?;
         if egress
@@ -511,6 +636,13 @@ impl ProviderSessionGateway {
         } else {
             None
         };
+        let spend = match key_run.zip(run_id) {
+            Some((key_run, run_id)) if method == EgressMethod::Post => {
+                let open = || self.spend_meter(&key_run.account, run_id, &session);
+                Some(Arc::clone(key_run.meter.get_or_try_init(open).await?))
+            }
+            Some(_) | None => None,
+        };
         let guest_request = EgressRequest {
             url: request.url,
             method,
@@ -535,6 +667,7 @@ impl ProviderSessionGateway {
                         EgressExchangeContext {
                             session: session.clone(),
                             first_reply_deadline: deadline,
+                            spend,
                         },
                         guest_request,
                         &request.body,
@@ -597,7 +730,7 @@ async fn exchange_codex_refresh(
     let EgressExchange { decisions, response } = egress
         .service
         .execute_until(
-            EgressExchangeContext { session, first_reply_deadline: deadline },
+            EgressExchangeContext { session, first_reply_deadline: deadline, spend: None },
             request,
             &outbound_body,
             resolver.as_ref(),

@@ -28,18 +28,15 @@ impl Fixture {
     }
 
     fn commit(&self, message: &str, parents: &[&Commit<'_>]) -> Commit<'_> {
-        let tree_id = self
-            .repo
-            .treebuilder(None)
-            .expect("tree builder must open")
-            .write()
-            .expect("tree must write");
-        let tree = self.repo.find_tree(tree_id).expect("tree must exist");
-        let signature = test_signature();
-        let oid = self
-            .repo
-            .commit(None, &signature, &signature, message, &tree, parents)
-            .expect("commit must write");
+        let parents: Vec<_> = parents.iter().map(|parent| parent.id()).collect();
+        let oid = test_support::commit_blob_tree(
+            &self.repo,
+            None,
+            &parents,
+            &[],
+            message,
+            &test_signature(),
+        );
         self.repo.find_commit(oid).expect("commit must exist")
     }
 

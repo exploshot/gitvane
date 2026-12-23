@@ -6,10 +6,11 @@ use std::path::Path;
 use crate::GitEnvironmentPolicy;
 use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
 use crate::merge::fast_forward_merge;
-use crate::merge_cleanup::{SubmoduleStatus, UNTRACKED_NO, linked_worktree_has_changes};
+use crate::merge_cleanup::{SubmoduleStatus, linked_worktree_has_changes};
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
-use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
+use crate::sequence_state::repository_operation_in_progress;
+use crate::validation::local_branch_name_is_valid;
 use crate::worktrees::list_worktrees;
 
 const OPERATION: &str = "fast_forward_branch";
@@ -41,7 +42,7 @@ pub fn fast_forward_branch(
         return Err(refused(name, INVALID_BRANCH));
     }
     let repo = open_repository(repo_path)?;
-    if repository_operation_in_progress(&repo) {
+    if repository_operation_in_progress(&repo)? {
         return Err(refused(name, OPERATION_IN_PROGRESS));
     }
     let branch = repo.find_branch(name, BranchType::Local).map_err(|error| {
@@ -51,6 +52,8 @@ pub fn fast_forward_branch(
             git_err(OPERATION, error)
         }
     })?;
+    crate::ref_transaction::refuse_branch_use(&repo, name, |_| true)
+        .map_err(|error| refused(name, &error.to_string()))?;
     let scan = scan_worktrees(repo_path, name)?;
     let mut unreadable_worktrees = scan.unreadable;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
@@ -97,11 +100,9 @@ pub fn fast_forward_branch(
     } else if let Some(path) = scan.occupant {
         fast_forward_occupied(&path, &branch_ref, name, previous, target)?;
     } else {
-        let rescan = scan_worktrees(repo_path, name)?;
-        if let Some(path) = rescan.occupant {
-            return Err(occupied(name, &path));
-        }
-        unreadable_worktrees = rescan.unreadable;
+        unreadable_worktrees = scan_worktrees(repo_path, name)?.unreadable;
+        crate::ref_transaction::refuse_checked_out_branch(&repo, name)
+            .map_err(|error| refused(name, &error.to_string()))?;
         repo.reference_matching(&branch_ref, target, true, previous, REFLOG_MESSAGE).map_err(
             |error| {
                 if error.code() == ErrorCode::Modified || error.code() == ErrorCode::Locked {
@@ -134,13 +135,15 @@ fn fast_forward_occupied(
     target: Oid,
 ) -> Result<(), Error> {
     let linked = open_repository(path)?;
-    if repository_operation_in_progress(&linked) {
+    crate::ref_transaction::refuse_branch_use(&linked, name, |admin| admin == linked.path())
+        .map_err(|error| refused(name, &error.to_string()))?;
+    if repository_operation_in_progress(&linked)? {
         return Err(refused(name, &format!("{OPERATION_IN_PROGRESS}: {path}")));
     }
     let changed = linked_worktree_has_changes(
         &linked,
         GitEnvironmentPolicy::HonourCaller,
-        UNTRACKED_NO,
+        false,
         SubmoduleStatus::Include,
     )?;
     if changed {

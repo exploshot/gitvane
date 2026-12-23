@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
     process,
 };
-use test_support::{configure_identity, signature};
+use test_support::commit_staged_to;
+use test_support::{configure_identity, signature, write_file};
 
 use git2::{Oid, Repository};
 use shared_errors::Error;
@@ -52,27 +53,11 @@ fn scratch_repo_path(name: &str) -> PathBuf {
     path
 }
 
-fn write_file(path: &Path, name: &str, contents: &str) {
-    std::fs::write(path.join(name), contents).expect("fixture file must be writable");
-}
-
-fn stage_file(repository: &Repository, name: &str) {
-    let mut index = repository.index().expect("fixture index must be readable");
-    index.add_path(Path::new(name)).expect("fixture file must be stageable");
-    index.write().expect("fixture index must be writable");
-}
-
 fn commit(repository: &Repository, message: &str, parent: Option<Oid>) -> Oid {
-    stage_file(repository, "file.txt");
-    let mut index = repository.index().expect("index must be readable");
-    let tree_oid = index.write_tree().expect("fixture tree must be writable");
-    let tree = repository.find_tree(tree_oid).expect("fixture tree must be findable");
+    test_support::stage(repository, "file.txt");
     let signature = signature(COMMITTER_NAME, COMMITTER_EMAIL);
-    let parent_commit = parent.map(|oid| repository.find_commit(oid).expect("parent must exist"));
-    let parent_refs = parent_commit.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parent_refs)
-        .expect("fixture commit must succeed")
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_staged_to(repository, Some("HEAD"), &parents, message, &signature)
 }
 
 fn linear_fixture(name: &str) -> Fixture {
@@ -275,7 +260,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
         Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
     let sequencer_workdir = sequencer.workdir().expect("sequencer must have a workdir");
     write_file(sequencer_workdir, "edited.txt", "amended during edit pause\n");
-    stage_file(&sequencer, "edited.txt");
+    test_support::stage(&sequencer, "edited.txt");
 
     let completed = git_engine::continue_rebase_plan(
         fixture_path(&fixture),

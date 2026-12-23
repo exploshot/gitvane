@@ -38,6 +38,8 @@ kill on a 404, no early release on a signal. On SIGINT/SIGTERM/SIGHUP the signal
 (also when the group leader has exited already); a fenced lease is released at once with X-Release-Reason: signal (the broker holds the
 slot for the grace). The final release only happens once the process group is empty (leftovers of a command that exited are killed too,
 as the next job on this slot must not share it with them); if it cannot be emptied the release says so and the broker holds the slot.
+The wrapped gate reports through DAGGER_LEASE_CACHE_STATE_FILE (NGG-4236): warm, cold or lost go out as X-Cache-State on the release,
+time-limit releases a fenced lease with X-Release-Reason: signal.
 A small watchdog process (own session, holds a pipe to the wrapper) kills the group when the wrapper dies without releasing (SIGKILL).
 
 Engine identity (NGG-4131): the wrapped command gets the leased engine's stable name and id in its environment:
@@ -126,9 +128,10 @@ PROFILE_RE = re.compile(r"[a-z0-9-]{1,32}")
 PROFILE_HEADER = "X-Lease-Profile"
 CACHE_STATE_HEADER = "X-Cache-State"
 CACHE_STATE_FILE_VAR = "DAGGER_LEASE_CACHE_STATE_FILE"
-CACHE_STATES = ("warm", "cold")
+CACHE_STATES = ("warm", "cold", "lost")
+TIME_LIMIT_STATE = "time-limit"
 RETRYABLE_STATUSES = (429, 503)  # NGG-4260
-CACHE_STATE_READ_BYTES = 16
+CACHE_STATE_READ_BYTES = 32
 CACHE_STATE_DIR_NAME = "dagger-lease"
 CACHE_STATE_FILE_PREFIX = "cache-state-"
 PLATFORM_RE = re.compile(r"[a-z0-9]{2,16}/[a-z0-9]{2,16}(/[a-z0-9]{1,16})?")
@@ -570,9 +573,9 @@ class Lease:
             self.relay.close()
         if not self.done:
             self.done = True
-            state = self.cache_state()
-            hdrs = {CACHE_STATE_HEADER: state} if state else {}
-            if hold and self.fenced:
+            states = self.reported_states()
+            hdrs = {CACHE_STATE_HEADER: state for state in states if state in CACHE_STATES}
+            if self.fenced and (hold or TIME_LIMIT_STATE in states):  # NGG-4236
                 hdrs["X-Release-Reason"] = "signal"
             self.broker.call("DELETE", f"/lease/{self.id}", headers=hdrs or None)
         if self.state_file:
@@ -582,15 +585,14 @@ class Lease:
                 log(f"cache state file not removed: {error}")
             self.state_file = None
 
-    def cache_state(self):
+    def reported_states(self):
         if not self.state_file:
-            return None
+            return []
         try:
             with open(self.state_file, "rb") as f:
-                state = f.read(CACHE_STATE_READ_BYTES).decode("ascii", "replace").strip()
+                return f.read(CACHE_STATE_READ_BYTES).decode("ascii", "replace").split()
         except OSError:
-            return None
-        return state if state in CACHE_STATES else None
+            return []
 
     def failed(self):
         self.stop.set()  # the report consumes the lease

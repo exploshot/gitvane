@@ -61,8 +61,7 @@ pub fn remote_ref(remote: &str, branch: &str) -> String {
 }
 
 pub fn remotes_count_label(count: usize) -> String {
-    let noun = if count == 1 { "remote" } else { "remotes" };
-    format!("{count} {noun}")
+    super::plural(count, "remote", "remotes")
 }
 
 pub fn pull_upstream(upstream: &str) -> String {
@@ -100,7 +99,7 @@ pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> St
 }
 
 pub fn fetch_done(remote: &str, updates: usize) -> String {
-    format!("Fetched {remote}: {updates} reference updates")
+    format!("Fetched {remote}: {}", super::plural(updates, "reference update", "reference updates"))
 }
 
 pub fn push_done(branch: &str, remote: &str) -> String {
@@ -137,7 +136,7 @@ pub const SWITCHER_CHECKOUT: &str = "Check out branch";
 pub const BRANCH_SWITCHER_HINT: &str = "Local branches · branches in use open their worktree.";
 
 pub fn repository_switcher_tooltip(name: &str, path: &str) -> String {
-    format!("{SWITCH_REPOSITORY}\n{name}\n{path}")
+    format!("{SWITCH_REPOSITORY}\n{name}\n{}", super::home_relative(path))
 }
 
 pub fn branch_switcher_tooltip(label: &str) -> String {
@@ -145,7 +144,7 @@ pub fn branch_switcher_tooltip(label: &str) -> String {
 }
 
 pub fn worktree_choice_tooltip(name: &str, path: &str) -> String {
-    format!("{name}\n{path}")
+    format!("{name}\n{}", super::home_relative(path))
 }
 pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";

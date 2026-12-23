@@ -12,15 +12,17 @@ use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 use crate::{
     StructuralPolicy,
     conflicts::{ConflictPathsError, conflicted_index_paths},
-    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location, spawn_error, worktree_git_command,
+    },
     rebase::{checkout_rebase_tree, ensure_no_active_rebase_in, list_rebase_recoveries},
     repository::open_repository,
+    sequence_state::repository_operation_in_progress,
     structural_replay,
     validation::validated_oid,
 };
 
 const OPERATION: &str = "native_rebase";
-const GIT_PROGRAM: &str = "git";
 const DIRECTORY_FLAG: &str = "-C";
 const REBASE_COMMAND: &str = "rebase";
 const AUTOSTASH_FLAG: &str = "--autostash";
@@ -172,7 +174,7 @@ fn run_native_rebase_with_autostash(
     if native_rebase_state(&repo) {
         return Err(Error::RebaseInProgress);
     }
-    if repo.state() != RepositoryState::Clean {
+    if repository_operation_in_progress(&repo)? {
         return Err(Error::Validation { reason: OPERATION_IN_PROGRESS.to_owned() });
     }
     let actual_head = repo
@@ -338,22 +340,20 @@ pub fn continue_native_rebase(
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
-    let repo = open_repository(repo_path)?;
-    require_native_rebase(&repo)?;
-    run_with_policy(
-        &repo,
-        repo_path,
-        &[CONTINUE_FLAG],
-        false,
-        RebaseOrigin::recorded_in(&repo)?,
-        environment,
-        policy,
-    )?;
-    Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
+    run_native_rebase_step(repo_path, CONTINUE_FLAG, environment, policy)
 }
 
 pub fn skip_native_rebase(
     repo_path: &str,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<CommitOutcome, Error> {
+    run_native_rebase_step(repo_path, SKIP_FLAG, environment, policy)
+}
+
+fn run_native_rebase_step(
+    repo_path: &str,
+    flag: &str,
     environment: GitEnvironmentPolicy,
     policy: StructuralPolicy,
 ) -> Result<CommitOutcome, Error> {
@@ -362,7 +362,7 @@ pub fn skip_native_rebase(
     run_with_policy(
         &repo,
         repo_path,
-        &[SKIP_FLAG],
+        &[flag],
         false,
         RebaseOrigin::recorded_in(&repo)?,
         environment,
@@ -379,11 +379,6 @@ pub fn abort_native_rebase(
     require_native_rebase(&repo)?;
     run(&repo, repo_path, &[ABORT_FLAG], false, RebaseOrigin::Direct, environment)?;
     Ok(CommitOutcome { commit_oid: head_oid(&repo)?, stdout: None, stderr: None })
-}
-
-pub fn native_rebase_in_progress(repo_path: &str) -> Result<bool, Error> {
-    let repo = open_repository(repo_path)?;
-    Ok(native_rebase_state(&repo))
 }
 
 fn require_native_rebase(repo: &Repository) -> Result<(), Error> {
@@ -506,7 +501,7 @@ fn run_with_policy(
 }
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {
-    let mut command = Command::new(GIT_PROGRAM);
+    let mut command = worktree_git_command();
     command
         .arg(DIRECTORY_FLAG)
         .arg(repo.workdir().ok_or_else(|| rebase_error("rebase requires a worktree".to_owned()))?);

@@ -107,31 +107,19 @@ fn replay_text(report: &ReplayReport) -> String {
 
 fn sync_text(report: &SnapshotSyncReport) -> String {
     let synced = report.synced.iter().map(manifest_text);
-    let failed = report.failed.iter().map(|failure| {
-        format!("#{} failed {}\n", failure.number, crate::views::sanitize(&failure.reason))
+    let failures = [
+        ("failed", &report.failed),
+        ("budget enforcement failed", &report.budget_failed),
+        ("thread mirror failed", &report.mirror_failed),
+        ("fell back to direct", &report.fallback),
+    ]
+    .into_iter()
+    .flat_map(|(label, failures)| {
+        failures.iter().map(move |failure| {
+            format!("#{} {label} {}\n", failure.number, crate::views::sanitize(&failure.reason))
+        })
     });
-    let budget_failed = report.budget_failed.iter().map(|failure| {
-        format!(
-            "#{} budget enforcement failed {}\n",
-            failure.number,
-            crate::views::sanitize(&failure.reason)
-        )
-    });
-    let mirror_failed = report.mirror_failed.iter().map(|failure| {
-        format!(
-            "#{} thread mirror failed {}\n",
-            failure.number,
-            crate::views::sanitize(&failure.reason)
-        )
-    });
-    let fallback = report.fallback.iter().map(|failure| {
-        format!(
-            "#{} fell back to direct {}\n",
-            failure.number,
-            crate::views::sanitize(&failure.reason)
-        )
-    });
-    synced.chain(failed).chain(budget_failed).chain(mirror_failed).chain(fallback).collect()
+    synced.chain(failures).collect()
 }
 
 fn eviction_text(report: &SnapshotEvictionReport) -> String {

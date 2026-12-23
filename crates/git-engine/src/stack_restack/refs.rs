@@ -263,6 +263,7 @@ pub(super) fn move_branches(
         .collect();
     let transaction = transaction(repository, &targets)?;
     for branch_move in moves {
+        crate::ref_transaction::refuse_branch_use(repository, &branch_move.branch_name, |_| true)?;
         require_tip(repository, &branch_move.branch_name, branch_move.expected)?;
     }
     transaction.finish()
@@ -656,21 +657,12 @@ fn force_checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,
 ) -> Result<(), Error> {
-    force_checkout_head_with_step(repository, guard, || {})
-}
-
-fn force_checkout_head_with_step(
-    repository: &Repository,
-    guard: &LinkedWorktreeWriteGuard,
-    before_checkout: impl FnOnce(),
-) -> Result<(), Error> {
     guard.verify()?;
     guard.attach_index(repository)?;
     #[cfg(target_os = "macos")]
-    super::checkout::checkout_head(repository, guard, before_checkout)?;
+    super::checkout::checkout_head(repository, guard)?;
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = before_checkout;
         let mut builder = CheckoutBuilder::new();
         let checkout_path = guard.checkout_path()?;
         builder.force().target_dir(&checkout_path);
@@ -691,10 +683,6 @@ fn force_checkout_head_with_step(
     index.write().map_err(|err| git_err(OPERATION, err))?;
     guard.verify()
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/stack_restack_checkout.rs"]
-mod tests;
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     let commit = match repository.find_commit(oid) {
@@ -857,24 +845,6 @@ pub(super) fn delete_restore_scope(
     Ok(())
 }
 
-// see NGG-417: enumerates the operation ids that currently hold a restore
-// point, for retention pruning and for `delete_stack_impl` cleanup.
-pub(super) fn restore_point_operation_ids(
-    repository: &Repository,
-) -> Result<BTreeSet<String>, Error> {
-    let mut ids = BTreeSet::new();
-    for (ref_name, _) in refs_under(repository, STACK_RESTACK_RESTORE_REF_PREFIX)? {
-        let remainder = ref_name
-            .strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX)
-            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
-        let (operation_id, _) = remainder
-            .split_once('/')
-            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
-        ids.insert(operation_id.to_string());
-    }
-    Ok(ids)
-}
-
 pub(super) struct RestackRepository {
     repository: Repository,
     environment: crate::GitEnvironmentPolicy,
@@ -929,3 +899,7 @@ fn create_ref(repository: &RestackRepository, name: String, oid: Oid) -> Result<
         REFLOG_MESSAGE,
     )
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../../tests/unit/stack_restack_checkout.rs"]
+mod tests;

@@ -101,16 +101,6 @@ impl StagingDirectory {
     }
 
     pub fn remove(&self, worktree: &File, staged: &mut StagedFile) -> Result<()> {
-        self.remove_with_interleaving(worktree, staged, || {}, || {})
-    }
-
-    pub fn remove_with_interleaving(
-        &self,
-        worktree: &File,
-        staged: &mut StagedFile,
-        before_capture: impl FnOnce(),
-        after_capture: impl FnOnce(),
-    ) -> Result<()> {
         if staged.private {
             let file = File::from(
                 openat(&self.directory, staged.name.as_str(), FILE_FLAGS, Mode::empty())
@@ -122,7 +112,6 @@ impl StagingDirectory {
         }
         if staged.quarantine.is_none() {
             let name = unique_name(STAGED_FILE_PREFIX)?;
-            before_capture();
             match renameat_with(
                 worktree,
                 staged.name.as_str(),
@@ -134,7 +123,6 @@ impl StagingDirectory {
                 Err(rustix::io::Errno::NOENT) => return Ok(()),
                 Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
             }
-            after_capture();
         }
         let name =
             staged.quarantine.as_ref().ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;

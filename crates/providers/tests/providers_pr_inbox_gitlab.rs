@@ -1,22 +1,18 @@
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use super::support::ScriptedTransport;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
     sync::PullRequestSyncState,
-    time::{Clock, SleepFuture, Sleeper},
 };
 use providers::gitlab::GitlabAdapter;
-use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
-    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
-};
+use providers::transport::{HttpResponse, TransportResult, origin::InstanceOrigin};
 use reqwest::{
-    Request, StatusCode,
+    StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
@@ -24,7 +20,6 @@ use shared_errors::{Error, Result};
 use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket, PrInboxStateScope};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const NOW_SECONDS: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT: &str = "12345";
 const ACCOUNT_ID: u64 = 12_345;
@@ -34,68 +29,6 @@ const SELF_MANAGED_API: &str = "https://git.internal.example/gitlab/api/v4";
 const SELF_MANAGED_WEB: &str = "https://git.internal.example/gitlab";
 const AUTHORED_URL: &str = "https://gitlab.com/api/v4/merge_requests?per_page=100&state=opened&scope=created_by_me&non_archived=true&order_by=created_at&sort=desc";
 const REVIEW_REQUESTED_URL: &str = "https://gitlab.com/api/v4/merge_requests?per_page=100&state=opened&scope=all&reviewer_id=12345&non_archived=true&order_by=created_at&sort=desc";
-
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-
-    fn urls(&self) -> Vec<String> {
-        self.requests.lock().unwrap().iter().map(|request| request.url().to_string()).collect()
-    }
-
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let population = self.requests.lock().unwrap().len();
-        assert!(population >= 1);
-        assert_eq!(population, expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-
-    fn assert_zero_requests(&self) {
-        assert_eq!(self.requests.lock().unwrap().len(), 0);
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
-struct TestClock(AtomicI64);
-
-impl Clock for TestClock {
-    fn unix_seconds(&self) -> Result<i64> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
-struct AdvancingSleeper {
-    clock: Arc<TestClock>,
-}
-
-impl Sleeper for AdvancingSleeper {
-    fn sleep(&self, duration: Duration) -> SleepFuture<'_> {
-        self.clock.0.fetch_add(duration.as_secs() as i64, Ordering::SeqCst);
-        Box::pin(async {})
-    }
-}
-
-struct TestJitter;
-
-impl Jitter for TestJitter {
-    fn millis_upto(&self, _ceiling_millis: u64) -> Result<u64> {
-        Ok(0)
-    }
-}
 
 fn scope_at(api: &str, web: &str, deployment: Deployment) -> AccountScope {
     let instance = ProviderInstance::new(
@@ -112,23 +45,7 @@ fn cloud_scope() -> AccountScope {
 }
 
 fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAdapter {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::Bearer,
-        ApiToken::new(FIXTURE_TOKEN).unwrap(),
-    )
-    .unwrap();
-    let clock = Arc::new(TestClock(AtomicI64::new(NOW_SECONDS)));
-    let sleeper = Arc::new(AdvancingSleeper { clock: clock.clone() });
-    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
-        .unwrap()
-        .with_retry_environment(
-            Arc::new(RateLimitLedger::new().unwrap()),
-            clock,
-            sleeper,
-            Arc::new(TestJitter),
-        );
+    let client = super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN);
     GitlabAdapter::new(client).unwrap()
 }
 

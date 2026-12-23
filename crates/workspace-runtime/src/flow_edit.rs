@@ -1,11 +1,19 @@
+use std::collections::{HashMap, VecDeque};
+
 use shared_errors::{FlowRejection, Result};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
 };
 
-use crate::flows::{self, MAX_FLOW_EDGES, MAX_FLOW_NODES, rejected};
+use crate::flows::{
+    self, BUILTIN_COLUMN_PITCH, BUILTIN_ORIGIN_X, MAX_FLOW_EDGES, MAX_FLOW_NODES, rejected,
+};
 
 pub const NEW_NODE_CONCURRENCY: u32 = 1;
+const LAYOUT_ORIGIN_Y: i32 = 80;
+const LAYOUT_ROW_PITCH: i32 = 220;
+const LAYOUT_BAND_COLUMNS: usize = 20;
+const LAYOUT_COLUMN_ROWS: usize = 8;
 
 fn id_stem(kind: FlowNodeType) -> &'static str {
     match kind {
@@ -92,6 +100,61 @@ pub fn remove_node(definition: &mut FlowDefinition, id: &str) -> Result<()> {
 pub fn move_node(definition: &mut FlowDefinition, id: &str, position: FlowPosition) -> Result<()> {
     let index = node_index(definition, id)?;
     definition.nodes[index].position = checked_position(position)?;
+    Ok(())
+}
+
+fn layout_columns(definition: &FlowDefinition) -> Vec<Vec<usize>> {
+    let slots: HashMap<&str, usize> =
+        definition.nodes.iter().enumerate().map(|(slot, node)| (node.id.as_str(), slot)).collect();
+    let mut targets = vec![Vec::new(); definition.nodes.len()];
+    for edge in &definition.edges {
+        if let (Some(from), Some(to)) = (slots.get(edge.from.as_str()), slots.get(edge.to.as_str()))
+        {
+            targets[*from].push(*to);
+        }
+    }
+    let mut roots: Vec<usize> = (0..definition.nodes.len()).collect();
+    roots.sort_by_key(|slot| definition.nodes[*slot].kind != FlowNodeType::PackageReceived);
+    let mut columns: Vec<Vec<usize>> = Vec::new();
+    let mut placed = vec![false; definition.nodes.len()];
+    for root in roots {
+        if std::mem::replace(&mut placed[root], true) {
+            continue;
+        }
+        let mut pending = VecDeque::from([(root, 0)]);
+        while let Some((slot, column)) = pending.pop_front() {
+            if columns.len() == column {
+                columns.push(Vec::new());
+            }
+            columns[column].push(slot);
+            for target in &targets[slot] {
+                if !std::mem::replace(&mut placed[*target], true) {
+                    pending.push_back((*target, column + 1));
+                }
+            }
+        }
+    }
+    columns
+}
+
+pub fn auto_layout(definition: &mut FlowDefinition) -> Result<()> {
+    let layers = layout_columns(definition);
+    let columns: Vec<&[usize]> =
+        layers.iter().flat_map(|layer| layer.chunks(LAYOUT_COLUMN_ROWS)).collect();
+    let mut top = LAYOUT_ORIGIN_Y;
+    for band in columns.chunks(LAYOUT_BAND_COLUMNS) {
+        let mut bottom = top;
+        for (column, slots) in (0_i32..).zip(band) {
+            let mut y = top;
+            for slot in *slots {
+                let x = BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH;
+                definition.nodes[*slot].position = checked_position(FlowPosition { x, y })?;
+                y += LAYOUT_ROW_PITCH;
+            }
+            bottom = bottom.max(y);
+        }
+        top = bottom;
+    }
     Ok(())
 }
 

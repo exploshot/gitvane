@@ -3,7 +3,7 @@ use rustix::fs::{
     mkdirat, open, openat, renameat_with, statat, unlinkat,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{Error, GuestFetchFailure, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::microvm::read_bounded_sha256;
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -44,7 +44,8 @@ const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 const TEMP_NAME_BYTES: usize = 16;
-const LAYER_NAMES: [&str; 5] = ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
+const LAYER_NAMES: [&str; 6] =
+    ["base", "codex", "claude-code", "rust-toolchain", "nix-builder", "antigravity"];
 const USER_LAYER_PREFIX: &str = "user:";
 const MAX_USER_LAYERS: usize = 128;
 const ACTIVE_USER_LAYER_FILE: &str = "active-user-v1";
@@ -104,10 +105,7 @@ struct ActiveUserLayer {
 pub struct GuestLayerCache {
     root: CacheRoot,
     data: CacheRoot,
-    operation_lock_probe: Option<OperationLockProbe>,
 }
-
-pub type OperationLockProbe = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 struct CacheRoot {
     path: PathBuf,
@@ -285,7 +283,7 @@ impl CacheRoot {
         let mut output = self.open(to, OFlags::RDWR | OFlags::CREATE | OFlags::EXCL, false)?;
         copy_pinned_verified(&mut input, &mut output, digest, bytes)?;
         fchmod(&output, mode).map_err(|_| unavailable())?;
-        output.sync_all().map_err(|_| unavailable())
+        output.sync_all().map_err(|_| unwritable())
     }
 
     fn entries(&self, relative: &Path) -> Result<Dir> {
@@ -536,13 +534,7 @@ impl GuestLayerCache {
     pub fn new(data_dir: &Path) -> Result<Self> {
         let data = CacheRoot::new(data_dir)?;
         let root = CacheRoot::new(&data.path.join(CACHE_DIRECTORY))?;
-        Ok(Self { root, data, operation_lock_probe: None })
-    }
-
-    pub fn with_operation_lock_probe(data_dir: &Path, probe: OperationLockProbe) -> Result<Self> {
-        let mut cache = Self::new(data_dir)?;
-        cache.operation_lock_probe = Some(probe);
-        Ok(cache)
+        Ok(Self { root, data })
     }
 
     pub fn staging(&self, artifact_digest: &str) -> Result<GuestLayerStaging> {
@@ -608,7 +600,7 @@ impl GuestLayerCache {
         if file.metadata().map_err(|_| unavailable())?.len() != offset {
             return Err(Error::Validation { reason: IMPORT_CHUNK_OUT_OF_ORDER.to_owned() });
         }
-        file.write_all(bytes).map_err(|_| unavailable())
+        file.write_all(bytes).map_err(|_| unwritable())
     }
 
     pub fn discard_import(&self, import: &GuestLayerImport) -> Result<()> {
@@ -672,18 +664,6 @@ impl GuestLayerCache {
     fn operation_lock(&self, mode: FlockOperation) -> Result<GuestLayerOperation> {
         let lock =
             self.root.open(Path::new(OPERATION_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
-        if let Some(probe) = &self.operation_lock_probe {
-            let attempt = match &mode {
-                FlockOperation::LockShared => FlockOperation::NonBlockingLockShared,
-                FlockOperation::LockExclusive => FlockOperation::NonBlockingLockExclusive,
-                _ => return Err(invalid()),
-            };
-            match flock(&lock, attempt) {
-                Ok(()) => return Ok(GuestLayerOperation { _lock: lock }),
-                Err(rustix::io::Errno::AGAIN) => probe(),
-                Err(_) => return Err(unavailable()),
-            }
-        }
         flock(&lock, mode).map_err(|_| unavailable())?;
         Ok(GuestLayerOperation { _lock: lock })
     }
@@ -1106,7 +1086,7 @@ impl GuestLayerCache {
                 self.root.temporary_file(Path::new(OBJECT_DIRECTORY))?;
             copy_pinned_verified(&mut input, &mut temporary, &layer.sha256, layer.bytes)?;
             fchmod(&temporary, GUEST_DISK_MODE).map_err(|_| unavailable())?;
-            temporary.sync_all().map_err(|_| unavailable())?;
+            temporary.sync_all().map_err(|_| unwritable())?;
             let flags = if existing { RenameFlags::empty() } else { RenameFlags::NOREPLACE };
             self.root.rename(&temporary_relative, &relative, flags)?;
         }
@@ -1131,14 +1111,6 @@ impl GuestLayerCache {
             .into_iter()
             .filter(|layer| layer.name.starts_with(USER_LAYER_PREFIX))
             .collect())
-    }
-
-    pub fn active_user_name(&self) -> Result<Option<String>> {
-        self.active_user_layer()?
-            .map(|layer| {
-                layer.name.strip_prefix(USER_LAYER_PREFIX).map(str::to_owned).ok_or_else(invalid)
-            })
-            .transpose()
     }
 
     pub fn active_user_layer(&self) -> Result<Option<InstalledGuestLayer>> {
@@ -1497,8 +1469,8 @@ impl GuestLayerCache {
             return Err(invalid());
         }
         let (mut temporary, temporary_relative) = self.root.temporary_file(Path::new(""))?;
-        temporary.write_all(&bytes).map_err(|_| unavailable())?;
-        temporary.sync_all().map_err(|_| unavailable())?;
+        temporary.write_all(&bytes).map_err(|_| unwritable())?;
+        temporary.sync_all().map_err(|_| unwritable())?;
         self.root.rename(&temporary_relative, Path::new(INDEX_FILE), RenameFlags::empty())?;
         Ok(())
     }
@@ -1570,12 +1542,12 @@ fn copy_pinned_verified(
         if copied > bytes {
             return Err(invalid());
         }
-        output.write_all(&buffer[..count]).map_err(|_| unavailable())?;
+        output.write_all(&buffer[..count]).map_err(|_| unwritable())?;
     }
     if copied != bytes {
         return Err(invalid());
     }
-    output.sync_all().map_err(|_| unavailable())?;
+    output.sync_all().map_err(|_| unwritable())?;
     output.seek(SeekFrom::Start(0)).map_err(|_| unavailable())?;
     verify_open_file(output, digest, bytes)
 }
@@ -1611,6 +1583,13 @@ fn unavailable() -> Error {
     Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
         reason: MicroVmRefusal::GuestLayerUnavailable,
+    }
+}
+
+fn unwritable() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestLayerFetchFailed(GuestFetchFailure::StagingWrite),
     }
 }
 

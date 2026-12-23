@@ -8,7 +8,7 @@ use gitvane_core::cli_provider::{
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
-    plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
+    load_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
     resolve_planned_review_draft_anchors,
 };
 use providers::contract::time::SystemClock;
@@ -23,18 +23,23 @@ use crate::commands::pr::linked_account;
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Target;
+use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 
 use super::review::parse_payload;
 
 const INVALID_ANCHOR_HASH: &str = "review anchor hash request is invalid";
-const INVALID_REVIEW_PATH: &str = "repository path is not UTF-8";
 const INVALID_RECONCILIATION: &str = "review reconciliation payload is invalid";
+const NO_OPEN_DRAFT: &str = "the pull request has no open review draft\n";
 const RECONCILE_SUBMISSION_COMMAND: &str = "review.draft.reconcile-submission";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DraftLifecycleCommand {
+    #[command(about = "Show the open review draft of a pull request and its revision")]
+    Show {
+        #[arg(long, value_parser = crate::parse_text, help = "Stored pull request of the draft")]
+        pull_request_id: String,
+    },
     #[command(about = "Delete a comment from a review draft")]
     DeleteComment {
         #[arg(long, value_parser = crate::parse_text, help = "Review draft to change")]
@@ -80,7 +85,44 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
     let local = target.local()?;
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let common = local.admission()?.common().to_path_buf();
+    macro_rules! change_draft {
+        ($review_draft_id:ident, $change:ident, $command:literal, $text:literal) => {{
+            let sql = Arc::clone(&sql);
+            local
+                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
+                    context.checkpoint()?;
+                    gitvane_core::stack_journal::block_on(async {
+                        recover_interrupted_submission_for_checkout_impl(
+                            &sql,
+                            &common,
+                            &$review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
+                        $change(&sql, $review_draft_id, &SystemClock).await
+                    })
+                })
+                .await?;
+            Output::new($command, &true, $text.to_owned())
+        }};
+    }
     match command {
+        DraftLifecycleCommand::Show { pull_request_id } => {
+            let draft = load_review_draft_impl(&sql, &pull_request_id).await?;
+            let text = match &draft {
+                Some(draft) => {
+                    require_draft_for_checkout_impl(&sql, &common, &draft.id).await?;
+                    format!(
+                        "{} {} ({} comments)\n",
+                        views::sanitize(&draft.id),
+                        draft.revision,
+                        draft.comments.len()
+                    )
+                }
+                None => NO_OPEN_DRAFT.to_owned(),
+            };
+            Output::new("review.draft.show", &draft, text)
+        }
         DraftLifecycleCommand::DeleteComment { review_draft_id, comment_id } => {
             let sql = Arc::clone(&sql);
             let deleted = local
@@ -104,76 +146,31 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 "review comment deleted\n".to_owned(),
             )
         }
-        DraftLifecycleCommand::Discard { review_draft_id } => {
-            let sql = Arc::clone(&sql);
-            local
-                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
-                    context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission_for_checkout_impl(
-                            &sql,
-                            &common,
-                            &review_draft_id,
-                            &SystemClock,
-                        )
-                        .await?;
-                        discard_review_draft_impl(&sql, review_draft_id, &SystemClock).await
-                    })
-                })
-                .await?;
-            Output::new("review.draft.discard", &true, "review draft discarded\n".to_owned())
-        }
-        DraftLifecycleCommand::Confirm { review_draft_id } => {
-            let sql = Arc::clone(&sql);
-            local
-                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
-                    context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission_for_checkout_impl(
-                            &sql,
-                            &common,
-                            &review_draft_id,
-                            &SystemClock,
-                        )
-                        .await?;
-                        confirm_review_draft_submission_impl(&sql, review_draft_id, &SystemClock)
-                            .await
-                    })
-                })
-                .await?;
-            Output::new(
-                "review.draft.confirm",
-                &true,
-                "review draft submission confirmed\n".to_owned(),
-            )
-        }
-        DraftLifecycleCommand::Reopen { review_draft_id } => {
-            let sql = Arc::clone(&sql);
-            local
-                .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
-                    context.checkpoint()?;
-                    gitvane_core::stack_journal::block_on(async {
-                        recover_interrupted_submission_for_checkout_impl(
-                            &sql,
-                            &common,
-                            &review_draft_id,
-                            &SystemClock,
-                        )
-                        .await?;
-                        reopen_unconfirmed_review_draft_impl(&sql, review_draft_id, &SystemClock)
-                            .await
-                    })
-                })
-                .await?;
-            Output::new("review.draft.reopen", &true, "review draft reopened\n".to_owned())
-        }
+        DraftLifecycleCommand::Discard { review_draft_id } => change_draft!(
+            review_draft_id,
+            discard_review_draft_impl,
+            "review.draft.discard",
+            "review draft discarded\n"
+        ),
+        DraftLifecycleCommand::Confirm { review_draft_id } => change_draft!(
+            review_draft_id,
+            confirm_review_draft_submission_impl,
+            "review.draft.confirm",
+            "review draft submission confirmed\n"
+        ),
+        DraftLifecycleCommand::Reopen { review_draft_id } => change_draft!(
+            review_draft_id,
+            reopen_unconfirmed_review_draft_impl,
+            "review.draft.reopen",
+            "review draft reopened\n"
+        ),
         DraftLifecycleCommand::AnchorHash { payload } => {
             let mut request: AnchorContextHashRequest =
                 parse_payload(&payload, INVALID_ANCHOR_HASH)?;
             request.repo_path = local
                 .path()
                 .to_str()
-                .ok_or_else(|| Error::Validation { reason: INVALID_REVIEW_PATH.to_owned() })?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
                 .to_owned();
             let hash = compute_anchor_context_hash_in_repository(&request)?;
             Output::new("review.draft.anchor-hash", &hash, format!("{}\n", views::sanitize(&hash)))
@@ -183,7 +180,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 parse_payload(&payload, INVALID_RECONCILIATION)?;
             let linked = linked_account(&sql, local).await?;
             let connection =
-                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+                linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let sql = Arc::clone(&sql);
             let outcome = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
@@ -215,7 +212,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
                     let workdir = canonical.to_str().ok_or_else(|| Error::Validation {
-                        reason: INVALID_REVIEW_PATH.to_owned(),
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                     })?;
                     gitvane_core::stack_journal::block_on(async {
                         require_draft_for_checkout_impl(&sql, &common, &review_draft_id).await?;

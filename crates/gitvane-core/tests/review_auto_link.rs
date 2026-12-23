@@ -1,3 +1,7 @@
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
+use record_seed::SeedStore;
+
 use gitvane_core::repository_provider_links::{
     ProviderEndpoint, REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK,
     REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
@@ -140,7 +144,7 @@ async fn fixture_with_path(
         .expect("account stored");
     let provider_id = RecordId::generate().expect("provider repository id");
     store
-        .upsert_provider_repository(ProviderRepositoryRecord {
+        .seed_provider_repository(ProviderRepositoryRecord {
             id: provider_id.clone(),
             provider_account_id: account_id,
             remote_repository_id: REMOTE_ID.to_string(),
@@ -170,7 +174,7 @@ async fn known_clone(
         .expect("repository identity");
     let id = RecordId::generate().expect("local repository id");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             id: id.clone(),
             canonical_git_dir: LocalDirectoryPath::parse(canonical.to_str().expect("git dir"))
                 .expect("local directory"),
@@ -428,7 +432,7 @@ async fn linked_clone_metadata_error_preserves_the_stored_link() {
         .expect("repository lookup")
         .expect("repository exists");
     store
-        .upsert_repository(RepositoryRecord {
+        .seed_repository(RepositoryRecord {
             canonical_git_dir: LocalDirectoryPath::parse(
                 blocker.join(".git").to_str().expect("blocked git directory path"),
             )
@@ -496,7 +500,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
         body: "saved comment".to_string(),
         updated_at: 1,
     };
-    store.save_review_draft(original_draft.clone(), Vec::new()).await.expect("draft stored");
+    store.save_review_draft(original_draft.clone(), Vec::new(), None).await.expect("draft stored");
     std::fs::remove_dir_all(root.path().join("old")).expect("old clone removed");
     let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
 
@@ -514,7 +518,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
     assert_eq!(stored.local_repository_id, replacement_id);
     assert_eq!(stored.worktree_id, None);
     assert_eq!(stored.body, "saved comment");
-    let stale_save = store.save_review_draft(original_draft, Vec::new()).await;
+    let stale_save = store.save_review_draft(original_draft, Vec::new(), None).await;
     assert!(matches!(stale_save, Err(shared_errors::Error::Validation { .. })));
     let still_relinked = store
         .find_review_draft(stored.id)
@@ -522,10 +526,11 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
         .expect("relinked draft lookup")
         .expect("relinked draft retained");
     assert_eq!(still_relinked.local_repository_id, replacement_id);
+    let revision = store::review_draft_revision(&still_relinked, &[]).expect("draft revision");
     let mut replacement_save = still_relinked;
     replacement_save.body = "saved through replacement".to_string();
     store
-        .save_review_draft(replacement_save.clone(), Vec::new())
+        .save_review_draft(replacement_save.clone(), Vec::new(), Some(revision))
         .await
         .expect("replacement clone saves draft");
     let through_pull_request = store
@@ -642,6 +647,7 @@ async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_
                 updated_at: REVIEW_FIXTURE_TIMESTAMP,
             },
             Vec::new(),
+            None,
         )
         .await
         .expect("draft stored");

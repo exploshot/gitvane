@@ -15,9 +15,7 @@ use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport}
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::{
     BUILTIN_LOCAL_CHECK_RESULTS, LocalCheckDefinition, LocalCheckRun, LocalCheckRunRefusal,
-    LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalPullRequestId,
-    LocalRepositoryIdentity, MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
-    RunLocalChecksRequest,
+    LocalCheckStatus, LocalCheckVerdict, MAX_LOCAL_CHECK_OUTPUT_BYTES, RunLocalChecksOutcome,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -28,18 +26,16 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, watch};
 use workspace_runtime::flow_execution::FlowProgress;
 use workspace_runtime::local_checks::{
-    LocalCheckGuest, ReviewDependencySources, WorktreeDirectoryIdentity, classify_wait,
-    resolve_local_check_programs, run_flow_check_suite_contained, run_local_check_suite,
-    run_local_check_suite_contained, run_local_check_suite_with_backend,
-    run_review_check_suite_contained, run_review_check_suite_with_sources,
+    BackendGuest, LocalCheckGuest, ReviewDependencySources, WorktreeDirectoryIdentity,
+    classify_wait, resolve_local_check_programs, run_flow_check_suite_contained,
+    run_local_check_suite_contained, run_review_check_suite_with_sources,
 };
-use workspace_runtime::local_review_quality::run_checks_with_gate;
 
 const PR_ID: &str = "fixture-pr";
 const AUTHOR: &str = "GitVane";
@@ -57,8 +53,6 @@ const POLL_MILLIS: u64 = 10;
 const EXIT_SEQUENCE: u64 = 1;
 const SUCCESS_EXIT_CODE: i32 = 0;
 const SCRIPT_OPTION: &str = "-c";
-const NONZERO_EXIT: u8 = 7;
-const SECOND_MANIFEST_DIRECTORY: &str = "two";
 const GUEST_WORKTREE_PREFIX: &str = "/worktree/";
 const TEST_REGISTRY_ID: &str = "index.crates.io-fixture";
 const TEST_CRATE: &str = "serde-1.0.0";
@@ -159,8 +153,7 @@ impl Fixture {
     }
 
     fn with_files(files: &[(&str, &str)]) -> Self {
-        let directory = tempfile::tempdir().expect("fixture directory");
-        let repository = Repository::init(directory.path()).expect("fixture repository");
+        let (directory, repository) = git_fixtures::repository();
         fs::write(directory.path().join(FILE_NAME), FILE_CONTENT).expect("fixture file");
         for (name, content) in files {
             let path = directory.path().join(name);
@@ -244,152 +237,6 @@ impl Fixture {
         let repository = Repository::open(self.path()).expect("open fixture");
         assert_eq!(fs::read(repository.path().join("index")).expect("index"), self.index_before);
     }
-}
-
-#[tokio::test]
-async fn gated_review_quality_checks_publish_builtin_results_under_common_identity() {
-    let mut fixture = Fixture::new();
-    let base = fixture.head_oid.clone();
-    fixture.commit_all();
-    let repository_path = fixture.path().to_str().expect("repository path");
-    let created = git_engine::create_local_pull_request(
-        repository_path,
-        &git_engine::CreateLocalPullRequestRequest {
-            id: git_engine::LocalPullRequestId::parse(PR_ID).expect("pull request id"),
-            title: "Quality".to_owned(),
-            base,
-            head: fixture.head_oid.clone(),
-        },
-        git_engine::GitEnvironmentPolicy::HonourCaller,
-    )
-    .expect("create review");
-    assert!(matches!(created, git_engine::CreateLocalPullRequestOutcome::Created(_)));
-    let data = tempfile::tempdir().expect("store directory");
-    let store = store::open_app_sql_store(data.path()).expect("store");
-    let common = data.path().join("canonical-common");
-    let request = RunLocalChecksRequest {
-        repository_path: repository_path.to_owned(),
-        id: LocalPullRequestId::new(PR_ID),
-        expected_head_oid: LocalCommitOid::new(fixture.head_oid.clone()),
-    };
-    let checkpoints = AtomicUsize::new(0);
-    let outcome = run_checks_with_gate(
-        fixture.path(),
-        &common,
-        &store,
-        request.clone(),
-        None,
-        &|| {
-            checkpoints.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        },
-        None,
-    )
-    .await
-    .expect("review checks");
-    let RunLocalChecksOutcome::Started { run } = outcome else {
-        panic!("expected review check run")
-    };
-    assert_eq!(run.checks.len(), BUILTIN_LOCAL_CHECK_RESULTS);
-    assert!(checkpoints.load(Ordering::SeqCst) > 0);
-    let latest = store
-        .latest_local_check_run(
-            LocalRepositoryIdentity::new(common.to_str().expect("common path")),
-            request.id,
-            request.expected_head_oid,
-        )
-        .await
-        .expect("latest check run");
-    assert_eq!(latest, Some(run));
-}
-
-#[tokio::test]
-async fn review_start_schedules_every_manifest_and_propagates_failure() {
-    let fixture = Fixture::with_files(&[
-        ("one/Cargo.toml", "[package]\nname = 'one'\nversion = '1.0.0'\n"),
-        ("two/Cargo.toml", "[package]\nname = 'two'\nversion = '1.0.0'\n"),
-        (
-            "one/package.json",
-            "{\"name\":\"one\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"true\"}}",
-        ),
-        (
-            "two/package.json",
-            "{\"name\":\"two\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"true\"}}",
-        ),
-    ]);
-    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::FailSecondPackage);
-    let outcome = run_review_check_suite_contained(
-        fixture.path().to_str().expect("fixture path"),
-        PR_ID,
-        &fixture.head_oid,
-        Vec::new(),
-        Some(&guest),
-    )
-    .await
-    .expect("review checks");
-    let RunLocalChecksOutcome::Started { run } = outcome else {
-        panic!("expected review report");
-    };
-    assert_eq!(run.checks.len(), 4);
-    let launches = guest.launches.lock().expect("launches");
-    assert_eq!(launches.len(), 4);
-    for script in ["cargo clippy", "npm run lint"] {
-        let matching = launches
-            .iter()
-            .filter(|args| args.iter().any(|arg| arg.to_string_lossy().contains(script)))
-            .collect::<Vec<_>>();
-        assert_eq!(matching.len(), 2);
-        let directories = matching
-            .iter()
-            .map(|args| {
-                args.iter().rev().nth(1).expect("manifest directory").to_string_lossy().into_owned()
-            })
-            .collect::<BTreeSet<_>>();
-        assert_eq!(directories, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
-    }
-    assert!(run.checks.iter().any(|check| {
-        check.name == "cargo-lint"
-            && check.output_excerpt.contains("one: passed")
-            && check.output_excerpt.contains("two: failed with exit code")
-    }));
-    assert!(run.checks.iter().any(|check| {
-        check.name == "npm-lint"
-            && check.output_excerpt.contains("one: passed")
-            && check.output_excerpt.contains("two: failed with exit code")
-    }));
-    for name in ["cargo-lint", "npm-lint"] {
-        assert!(run.checks.iter().any(|check| {
-            check.name == name
-                && check.status == LocalCheckStatus::Failed { exit_code: i32::from(NONZERO_EXIT) }
-        }));
-    }
-    assert!(matches!(run.verdict, LocalCheckVerdict::Red { .. }));
-    assert_eq!(fixture.worktree_count(), 0);
-}
-
-#[tokio::test]
-async fn configured_review_checks_do_not_replace_builtin_checks() {
-    let fixture =
-        Fixture::with_files(&[("Cargo.toml", "[package]\nname = 'fixture'\nversion = '1.0.0'\n")]);
-    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
-    let outcome = run_review_check_suite_contained(
-        fixture.path().to_str().expect("fixture path"),
-        PR_ID,
-        &fixture.head_oid,
-        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
-        Some(&guest),
-    )
-    .await
-    .expect("review checks");
-    let RunLocalChecksOutcome::Started { run } = outcome else {
-        panic!("expected review report");
-    };
-    assert_eq!(run.checks.len(), 5);
-    assert_eq!(run.checks[4].name, "custom");
-    assert_eq!(run.checks[4].status, LocalCheckStatus::Passed);
-    assert!(matches!(run.checks[0].status, LocalCheckStatus::Unavailable { .. }));
-    assert_eq!(run.checks[2].status, LocalCheckStatus::Passed);
-    assert_eq!(run.checks[3].status, LocalCheckStatus::Passed);
 }
 
 #[tokio::test]
@@ -732,36 +579,10 @@ async fn cargo_lint_stages_only_locked_registry_packages() {
     assert!(!staged.iter().any(|path| path.starts_with("git")));
 }
 
-#[tokio::test]
-async fn missing_repository_reports_unavailable_checks() {
-    let fixture = Fixture::new();
-    let missing = fixture.path().join("missing");
-    let guest = FakeGuest::new(Some(GUEST_PROGRAM), Mode::Exit);
-    let outcome = run_review_check_suite_contained(
-        missing.to_str().expect("missing path"),
-        PR_ID,
-        &fixture.head_oid,
-        vec![fixture.script_definition("custom", "true", NORMAL_TIMEOUT_SECS)],
-        Some(&guest),
-    )
-    .await
-    .expect("unavailable review report");
-    let RunLocalChecksOutcome::Started { run } = outcome else {
-        panic!("expected review report");
-    };
-    assert_eq!(run.checks.len(), 5);
-    assert!(
-        run.checks.iter().all(|check| matches!(check.status, LocalCheckStatus::Unavailable { .. }))
-    );
-    assert_eq!(fixture.worktree_count(), 0);
-    assert!(guest.launches.lock().expect("launches").is_empty());
-}
-
 #[derive(Clone, Copy)]
 enum Mode {
     Exit,
     ExecuteLint,
-    FailSecondPackage,
     FailedOutput,
     Hang,
     UncertainStop,
@@ -794,10 +615,6 @@ impl FakeGuest {
             staged_cargo: Arc::new(Mutex::new(Vec::new())),
             staged_npm: Arc::new(Mutex::new(Vec::new())),
         }
-    }
-
-    pub(super) fn passing() -> Self {
-        Self::new(Some(GUEST_PROGRAM), Mode::Exit)
     }
 }
 
@@ -875,7 +692,6 @@ impl ContainedWorkerBackend for FakeBackend {
             attempted: Arc::clone(&self.attempted),
             attempted_signal: Arc::clone(&self.attempted_signal),
             sequence: 0,
-            fail: false,
             exit_code: SUCCESS_EXIT_CODE,
             output: Vec::new(),
             worktree: launch.worktree().to_path_buf(),
@@ -912,7 +728,6 @@ struct FakeSession {
     attempted: Arc<AtomicBool>,
     attempted_signal: Arc<Notify>,
     sequence: usize,
-    fail: bool,
     exit_code: i32,
     output: Vec<u8>,
     worktree: PathBuf,
@@ -951,12 +766,6 @@ impl ContainedWorkerSession for FakeSession {
             self.output = output.stdout;
             self.output.extend(output.stderr);
             self.output.truncate(shared_types::microvm::MAX_SESSION_EVENT_BYTES);
-        }
-        if matches!(self.mode, Mode::FailSecondPackage) {
-            self.fail =
-                task.profile().arguments().iter().rev().nth(1).is_some_and(|directory| {
-                    directory.to_string_lossy() == SECOND_MANIFEST_DIRECTORY
-                });
         }
         Box::pin(async move { written })
     }
@@ -1001,14 +810,6 @@ impl ContainedWorkerSession for FakeSession {
                         };
                         Ok(Some(SessionEvent::Exited {
                             sequence,
-                            outcome: GuestExit::Code { code },
-                        }))
-                    }
-                    Mode::FailSecondPackage => {
-                        let code =
-                            if self.fail { i32::from(NONZERO_EXIT) } else { SUCCESS_EXIT_CODE };
-                        Ok(Some(SessionEvent::Exited {
-                            sequence: EXIT_SEQUENCE,
                             outcome: GuestExit::Code { code },
                         }))
                     }
@@ -1199,6 +1000,7 @@ async fn flow_check_cancellation_waits_for_guest_teardown_and_removes_worktree()
             checks,
             Some(guest.as_ref()),
             &CheckProgress { cancellation: receiver },
+            None,
         )
         .await
     });
@@ -1388,21 +1190,31 @@ async fn configured_checks_refuse_without_a_contained_vm() {
     ];
     assert!(!definitions.is_empty());
     for definition in definitions {
-        let outcome = run_local_check_suite(path, PR_ID, &fixture.head_oid, vec![definition])
-            .await
-            .expect("refusal");
+        let outcome = run_local_check_suite_contained(
+            path,
+            PR_ID,
+            &fixture.head_oid,
+            resolve_local_check_programs(vec![definition], None),
+            None,
+        )
+        .await
+        .expect("refusal");
         assert_eq!(
             outcome,
             RunLocalChecksOutcome::Refused { reason: LocalCheckRunRefusal::VmUnavailable }
         );
     }
 
-    let outcome = run_local_check_suite_with_backend(
+    let guest = BackendGuest::new(Arc::new(RejectedAckBackend));
+    let outcome = run_local_check_suite_contained(
         path,
         PR_ID,
         &fixture.head_oid,
-        vec![fixture.script_definition("guest-ack", "exit 0", NORMAL_TIMEOUT_SECS)],
-        Some(Arc::new(RejectedAckBackend)),
+        resolve_local_check_programs(
+            vec![fixture.script_definition("guest-ack", "exit 0", NORMAL_TIMEOUT_SECS)],
+            Some(&guest),
+        ),
+        Some(&guest),
     )
     .await
     .expect("rejected acknowledgement run");

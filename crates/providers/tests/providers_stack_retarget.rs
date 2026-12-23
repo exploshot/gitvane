@@ -1,24 +1,23 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use super::support::{ScriptedTransport, response};
+
+use std::sync::Arc;
 
 use providers::contract::{
-    auth::{ApiToken, AuthScheme, BoundCredential},
+    auth::AuthScheme,
     capability::{Capability, CapabilityOutcome},
     dto::*,
     identity::*,
 };
-use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::PageCursor;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportFault,
-    TransportResult, diagnostics::ConnectionFailure,
+    ApiClient, HttpResponse, TransportFault, TransportResult, diagnostics::ConnectionFailure,
 };
 use providers::{
     github::{GithubAdapter, parse_provider_stack},
     gitlab::GitlabAdapter,
 };
 use reqwest::{
-    Method, Request, StatusCode,
+    Method, StatusCode,
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use serde_json::{Value, json};
@@ -32,39 +31,6 @@ const LIVE_STACK_ORDER: [u64; 3] = [15, 12, 5];
 const LIVE_STACK_MEMBERS: [&[u64]; 3] = [&[13, 14], &[6, 7, 8, 9, 10, 11], &[2, 3, 4]];
 const DIFFERENT_NUMBER: u64 = 8;
 
-struct ScriptedTransport {
-    replies: Mutex<VecDeque<TransportResult>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl ScriptedTransport {
-    fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
-    }
-    fn assert_exhausted(&self, expected_requests: usize) {
-        let requests = self.requests.lock().unwrap();
-        assert!(!requests.is_empty());
-        assert_eq!(requests.len(), expected_requests);
-        assert!(self.replies.lock().unwrap().is_empty());
-    }
-}
-
-impl HttpTransport for ScriptedTransport {
-    fn send(&self, request: Request) -> ResponseFuture<'_> {
-        Box::pin(async move {
-            self.requests.lock().unwrap().push(request);
-            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
-        })
-    }
-}
-
-fn response(value: Value) -> TransportResult {
-    Ok(HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(&value).unwrap(),
-    })
-}
 fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
     let mut headers = HeaderMap::new();
     for (name, value) in pairs {
@@ -76,30 +42,16 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
 }
 
-fn instance(kind: ProviderKind) -> ProviderInstance {
-    let (api, web) = match kind {
-        ProviderKind::GitHub => ("https://api.github.com", "https://github.com"),
-        ProviderKind::GitLab => ("https://gitlab.com/api/v4", "https://gitlab.com"),
-    };
-    ProviderInstance::new(
-        kind,
-        Deployment::Cloud,
-        InstanceOrigin::parse(api).unwrap(),
-        InstanceOrigin::parse(web).unwrap(),
-    )
-}
 fn account_scope(kind: ProviderKind) -> AccountScope {
-    AccountScope::new(instance(kind), AccountId::new("1").unwrap())
+    super::support::cloud_scope(kind, "1")
 }
 fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
+    super::support::client(
+        &scope,
+        transport,
         AuthScheme::default_for(scope.instance().kind()),
-        ApiToken::new(SECRET).unwrap(),
+        SECRET,
     )
-    .unwrap();
-    ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap()
 }
 fn identity(scope: &AccountScope) -> RepositoryIdentity {
     RepositoryIdentity::new(

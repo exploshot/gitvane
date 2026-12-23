@@ -1,9 +1,8 @@
 use std::{
-    fs,
     path::Path,
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, ResetType, Signature, Time};
 use tempfile::TempDir;
@@ -24,12 +23,8 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let directory = tempfile::tempdir().expect("fixture directory");
-        let repository = Repository::init(directory.path()).expect("fixture repository");
-        let mut config = repository.config().expect("repository config");
-        config.set_str("user.name", CURRENT_NAME).expect("configured user name");
-        config.set_str("user.email", CURRENT_EMAIL).expect("configured user email");
-        drop(config);
+        let (directory, repository) = test_support::repository();
+        test_support::configure_identity(&repository, CURRENT_NAME, CURRENT_EMAIL);
 
         let base = commit(&repository, "base.txt", "base\n", "base", None);
         let upstream = commit(&repository, "upstream.txt", "upstream\n", "upstream", Some(base));
@@ -59,25 +54,11 @@ fn commit(
     message: &str,
     parent: Option<Oid>,
 ) -> Oid {
-    fs::write(repository.workdir().expect("workdir").join(file), contents).expect("write file");
-    let mut index = repository.index().expect("index");
-    index.add_path(Path::new(file)).expect("stage file");
-    index.write().expect("write index");
-    let tree_oid = index.write_tree().expect("write tree");
-    let tree = repository.find_tree(tree_oid).expect("tree");
+    test_support::write_and_stage(repository, file, contents);
     let original = Signature::new(ORIGINAL_NAME, ORIGINAL_EMAIL, &Time::new(ORIGINAL_TIMESTAMP, 0))
         .expect("original signature");
-    let parent = parent.map(|oid| repository.find_commit(oid).expect("parent commit"));
-    repository
-        .commit(
-            Some("HEAD"),
-            &original,
-            &original,
-            message,
-            &tree,
-            &parent.iter().collect::<Vec<_>>(),
-        )
-        .expect("fixture commit")
+    let parents: Vec<_> = parent.into_iter().collect();
+    commit_staged_to(repository, Some("HEAD"), &parents, message, &original)
 }
 
 fn current_timestamp() -> i64 {
@@ -105,9 +86,7 @@ fn replay_committer_matches_git_rebase_with_local_user_config() {
         git_engine::StructuralPolicy::Enabled,
     )
     .expect("GitVane rebase");
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(git.path())
+    let output = test_support::git_command(git.path())
         .args(["rebase", "upstream"])
         .output()
         .expect("stock git rebase");

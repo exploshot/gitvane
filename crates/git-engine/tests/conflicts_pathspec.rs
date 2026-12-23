@@ -1,9 +1,12 @@
-use std::path::{Path, PathBuf};
+use crate::common::ScratchRepo as Fixture;
+
+use std::path::PathBuf;
 use std::process;
+use test_support::commit_staged_to;
 
 use git2::{Oid, Repository, build::CheckoutBuilder};
 use shared_types::{ConflictResolution, ConflictResolutionChoice};
-use test_support::{stage, test_signature};
+use test_support::{stage, test_signature, write_file};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const CONFLICT_PATH: &str = "foo[ab].txt";
@@ -14,25 +17,10 @@ const OURS_CONTENT: &str = "ours\n";
 const THEIRS_CONTENT: &str = "theirs\n";
 const USER_EDIT_CONTENT: &[u8] = b"user edits must survive\n";
 
-struct Fixture {
-    path: PathBuf,
-    repo: Repository,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
 fn scratch_repo_path() -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(format!("ngg-git-engine-test-conflicts-pathspec-{}", process::id()));
     path
-}
-
-fn write_file(repo_path: &Path, relative_path: &str, content: &[u8]) {
-    std::fs::write(repo_path.join(relative_path), content).expect("fixture file must be writable");
 }
 
 fn commit(
@@ -41,12 +29,7 @@ fn commit(
     message: &str,
     parent: &git2::Commit<'_>,
 ) -> Oid {
-    let mut index = repo.index().expect("index must be readable");
-    let tree_oid = index.write_tree().expect("tree must be writable from index");
-    let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-    let signature = test_signature();
-    repo.commit(update_ref, &signature, &signature, message, &tree, &[parent])
-        .expect("commit must succeed")
+    commit_staged_to(repo, update_ref, &[parent.id()], message, &test_signature())
 }
 
 fn build_fixture() -> Fixture {

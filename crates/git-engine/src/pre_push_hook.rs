@@ -14,7 +14,11 @@ use shared_types::PushWarning;
 #[cfg(not(unix))]
 use std::fs;
 
-use crate::{command_failure::bounded_hook_output, repository::git_err};
+use crate::{
+    command_failure::bounded_hook_output,
+    git_environment::{HOOKS_PATH_CONFIG, optional_config},
+    repository::git_err,
+};
 
 const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
@@ -83,7 +87,7 @@ pub(crate) fn run_hook(
     input: &str,
     rejected: impl FnOnce(String) -> Error,
 ) -> Result<Option<PushWarning>, Error> {
-    let hook = match lookup_hook(repo, environment, name)? {
+    let hook = match lookup_hook(repo, name)? {
         HookLocation::Missing => return Ok(None),
         HookLocation::Ignored(hook) => return ignored_hook(repo, &hook),
         HookLocation::Executable(hook) => hook,
@@ -136,20 +140,13 @@ enum HookLocation {
     Executable(PathBuf),
 }
 
-pub(crate) fn hook_installed(
-    repo: &Repository,
-    environment: crate::GitEnvironmentPolicy,
-    name: &str,
-) -> Result<bool, Error> {
-    Ok(matches!(lookup_hook(repo, environment, name)?, HookLocation::Executable(_)))
+pub(crate) fn hook_installed(repo: &Repository, name: &str) -> Result<bool, Error> {
+    Ok(matches!(lookup_hook(repo, name)?, HookLocation::Executable(_)))
 }
 
-fn lookup_hook(
-    repo: &Repository,
-    environment: crate::GitEnvironmentPolicy,
-    name: &str,
-) -> Result<HookLocation, Error> {
-    let directory = match crate::git_environment::configured_hooks_path(repo, environment)? {
+fn lookup_hook(repo: &Repository, name: &str) -> Result<HookLocation, Error> {
+    let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
+    let directory = match optional_config(config.get_path(HOOKS_PATH_CONFIG), OP_CONFIG)? {
         Some(path) => {
             if path.is_absolute() {
                 path

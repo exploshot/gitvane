@@ -20,30 +20,21 @@ fn hotspot_error(error: Error) -> Result<ReviewHotspotInput> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ReviewHotspotWindow<'a> {
-    pub analyzed_at: i64,
-    pub checkpoint: &'a dyn Fn() -> Result<()>,
-}
-
 pub fn analyze_with_repository_hotspots(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
-    window: ReviewHotspotWindow<'_>,
+    analyzed_at: i64,
     local_evidence: Vec<git_engine::ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
-    let ReviewHotspotWindow { analyzed_at, checkpoint } = window;
     let since = analyzed_at.checked_sub(REVIEW_HOTSPOT_WINDOW_SECONDS).ok_or_else(|| {
         shared_errors::Error::Validation { reason: REVIEW_HOTSPOT_TIME_OUT_OF_RANGE.to_owned() }
     })?;
-    checkpoint()?;
     let commits = match git_engine::get_commit_graph(repo_path) {
         Ok(commits) => commits,
         Err(error) => {
             let availability = hotspot_error(error)?;
-            checkpoint()?;
             return analyze_pull_request_with_rules_and_hotspots(
                 repo_path,
                 inventory,
@@ -54,11 +45,10 @@ pub fn analyze_with_repository_hotspots(
             );
         }
     };
-    checkpoint()?;
     let availability = if commits.len() >= git_engine::MAX_COMMIT_GRAPH_NODES {
         ReviewHotspotInput::Unavailable { reason: REVIEW_HOTSPOT_GRAPH_LIMIT.to_owned() }
     } else {
-        match from_indexed_commits(repo_path, &commits, since, checkpoint) {
+        match from_indexed_commits(repo_path, &commits, since, &|| Ok(())) {
             Ok(FileHotspots::Available { files, .. }) => ReviewHotspotInput::Available(
                 files
                     .into_iter()
@@ -75,7 +65,6 @@ pub fn analyze_with_repository_hotspots(
             Err(error) => hotspot_error(error)?,
         }
     };
-    checkpoint()?;
     analyze_pull_request_with_rules_and_hotspots(
         repo_path,
         inventory,

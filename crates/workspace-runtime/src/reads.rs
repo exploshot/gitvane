@@ -32,9 +32,10 @@ use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
     GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest,
-    ImageBlobRead, JobId, RepositoryStatus, WorkingFileRead,
+    ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead, WorkingFileRead,
 };
 
+use crate::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
 use crate::dependency_reads::DependencyIndex;
 use crate::diff_stats_cache::DiffStatsCache;
 use crate::graph_cache::GraphCacheService;
@@ -57,6 +58,7 @@ const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const REVIEW_STORE_UNAVAILABLE: &str = "review thread store is unavailable for this read";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
+const CODE_INDEX_UNAVAILABLE: &str = "code index service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
 const METADATA_REFRESH_RETRIES: usize = 3;
 const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
@@ -70,10 +72,6 @@ pub const MAX_ISSUE_PREFIX_REFS: usize = 256;
 pub struct IssuePrefixSources {
     pub branches: Vec<BranchRef>,
     pub summaries: Vec<String>,
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
 }
 
 pub fn issue_prefix_sources(path: &str) -> Result<IssuePrefixSources, Error> {
@@ -250,6 +248,9 @@ pub enum ReadOperation {
     SubmoduleInspection {
         submodule_path: String,
     },
+    SubmoduleRefs {
+        submodule_path: String,
+    },
     SubmoduleHistory {
         submodule_path: String,
         head: String,
@@ -305,6 +306,9 @@ pub enum ReadOperation {
         commit_oid: String,
         branch_name: Option<String>,
     },
+    UnmergedBranches {
+        names: Vec<String>,
+    },
 
     CommitGraph {
         seed_filter: Option<GraphSeedFilter>,
@@ -355,13 +359,13 @@ pub enum ReadOperation {
     },
     DiffFiles {
         target: DiffTarget,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tracked_only: bool,
     },
     DiffStats {
         target: DiffTarget,
         paths: Vec<String>,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tracked_only: bool,
     },
     DiffFile {
@@ -370,6 +374,9 @@ pub enum ReadOperation {
     },
     ImageBlob {
         oid: String,
+    },
+    UassetSummary {
+        source: shared_types::DiffBlob,
     },
     ReviewFileDiff {
         base_oid: String,
@@ -384,7 +391,7 @@ pub enum ReadOperation {
     DiffPath {
         target: DiffTarget,
         path: String,
-        #[serde(default, skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ignore_whitespace: bool,
     },
     DiffContext {
@@ -426,6 +433,11 @@ pub enum ReadOperation {
         revision: Option<String>,
         pathspecs: Vec<String>,
     },
+    CodeSearch {
+        query: String,
+        limit: u32,
+    },
+    CodeIndexBuild {},
     FileBlame {
         path: String,
         revision: Option<String>,
@@ -533,6 +545,8 @@ pub enum ReadResult {
     CommitIdentity(Option<CommitIdentity>),
     DestructivePreview(OperationConsequence),
     ContextTarget(ContextTargetState),
+    UnmergedBranches(Vec<String>),
+    SubmoduleRefs(Vec<BranchRef>),
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
@@ -553,6 +567,7 @@ pub enum ReadResult {
     DiffStats(Vec<DiffFileStats>),
     DiffFile(DiffFile),
     ImageBlob(ImageBlobRead),
+    UassetSummary(UassetSummaryRead),
     ReviewFileDiff(Option<DiffFile>),
     ReviewFiles(Vec<crate::review_inventory::LocalReviewFile>),
     DiffPath(Vec<DiffFile>),
@@ -565,6 +580,8 @@ pub enum ReadResult {
     BundleVerify(shared_types::BundleReport),
     ListTree(Vec<git_engine::TreeEntry>),
     GrepTree(git_engine::GrepReport),
+    CodeSearch(CodeSearchReport),
+    CodeIndexBuild(CodeIndexReport),
     FileBlame(FileBlame),
     GraphPage(GraphPage),
     GraphRefsPage(GraphRefsPage),
@@ -643,6 +660,8 @@ impl ReadOperation {
             Self::CommitIdentity { .. } => "get_commit_identity",
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::ContextTarget { .. } => "inspect_context_target",
+            Self::UnmergedBranches { .. } => "get_unmerged_branches",
+            Self::SubmoduleRefs { .. } => "get_submodule_refs",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchRefs { .. } => "list_branch_refs",
@@ -666,6 +685,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
             Self::ImageBlob { .. } => "read_image_blob",
+            Self::UassetSummary { .. } => "read_uasset_summary",
             Self::ReviewFileDiff { .. } => "get_review_file_diff",
             Self::ReviewFiles { .. } => "get_review_files",
             Self::DiffPath { .. } => "get_diff_path",
@@ -679,6 +699,8 @@ impl ReadOperation {
             Self::ListTree { .. } => "list_tree",
             Self::ArchiveTree { .. } => "archive_tree",
             Self::GrepTree { .. } => "grep_tree",
+            Self::CodeSearch { .. } => "search_code",
+            Self::CodeIndexBuild {} => "build_code_index",
             Self::FileBlame { .. } => "get_file_blame",
             Self::GraphPage { .. } => "get_commit_graph_page",
             Self::GraphRefsPage { .. } => "get_commit_graph_refs_page",
@@ -754,7 +776,9 @@ impl ReadOperation {
             Self::CommitPatch { .. } => GitOperationKind::HeavyRead,
             Self::CommitIdentity { .. } => GitOperationKind::Read,
             Self::DestructivePreview { .. } => GitOperationKind::Read,
-            Self::ContextTarget { .. } => GitOperationKind::Read,
+            Self::ContextTarget { .. }
+            | Self::UnmergedBranches { .. }
+            | Self::SubmoduleRefs { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
@@ -783,6 +807,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
+            Self::UassetSummary { .. } => GitOperationKind::Read,
             Self::ReviewFileDiff { .. } => GitOperationKind::Read,
             Self::ReviewFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffPath { .. } => GitOperationKind::Read,
@@ -795,9 +820,11 @@ impl ReadOperation {
             | Self::ListTree { .. } => GitOperationKind::Read,
             Self::ArchiveTree { .. } | Self::GrepTree { .. } => GitOperationKind::HeavyRead,
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
-            Self::GraphPage { .. } | Self::LogPage { .. } | Self::SubmoduleHistory { .. } => {
-                GitOperationKind::IndexedRead
-            }
+            Self::GraphPage { .. }
+            | Self::LogPage { .. }
+            | Self::SubmoduleHistory { .. }
+            | Self::CodeSearch { .. } => GitOperationKind::IndexedRead,
+            Self::CodeIndexBuild {} => GitOperationKind::CodeIndexBuild,
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
@@ -866,6 +893,8 @@ impl ReadResult {
         into_get_commit_identity => CommitIdentity: Option<CommitIdentity>,
         into_preview_destructive_operation => DestructivePreview: OperationConsequence,
         into_context_target => ContextTarget: ContextTargetState,
+        into_unmerged_branches => UnmergedBranches: Vec<String>,
+        into_submodule_refs => SubmoduleRefs: Vec<BranchRef>,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_issue_prefix_sources => IssuePrefixSources: IssuePrefixSources,
@@ -886,6 +915,7 @@ impl ReadResult {
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
         into_image_blob => ImageBlob: ImageBlobRead,
+        into_uasset_summary => UassetSummary: UassetSummaryRead,
         into_review_file_diff => ReviewFileDiff: Option<DiffFile>,
         into_review_files => ReviewFiles: Vec<crate::review_inventory::LocalReviewFile>,
         into_diff_path => DiffPath: Vec<DiffFile>,
@@ -898,6 +928,8 @@ impl ReadResult {
         into_bundle_verify => BundleVerify: shared_types::BundleReport,
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
         into_grep_tree => GrepTree: git_engine::GrepReport,
+        into_code_search => CodeSearch: CodeSearchReport,
+        into_code_index_build => CodeIndexBuild: CodeIndexReport,
         into_file_blame => FileBlame: FileBlame,
         into_graph_page => GraphPage: GraphPage,
         into_graph_refs_page => GraphRefsPage: GraphRefsPage,
@@ -1006,6 +1038,8 @@ impl ReadResult {
                 | (Self::CommitIdentity(_), ReadOperation::CommitIdentity { .. })
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
+                | (Self::UnmergedBranches(_), ReadOperation::UnmergedBranches { .. })
+                | (Self::SubmoduleRefs(_), ReadOperation::SubmoduleRefs { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (
                     Self::Branches(_),
@@ -1032,6 +1066,7 @@ impl ReadResult {
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
+                | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
                 | (Self::ReviewFileDiff(_), ReadOperation::ReviewFileDiff { .. })
                 | (Self::ReviewFiles(_), ReadOperation::ReviewFiles { .. })
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
@@ -1047,6 +1082,8 @@ impl ReadResult {
                 | (Self::BundleVerify(_), ReadOperation::BundleVerify { .. })
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
+                | (Self::CodeSearch(_), ReadOperation::CodeSearch { .. })
+                | (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {})
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
                 | (Self::GraphPage(_), ReadOperation::GraphPage { .. })
                 | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
@@ -1061,10 +1098,12 @@ impl ReadResult {
 
 #[derive(Clone, Default)]
 pub struct ReadServices {
+    pub remote_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     pub graph_cache: Option<Arc<GraphCacheService>>,
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
     pub review_store: Option<ReviewStoreSource>,
+    pub code_index: Option<Arc<CodeIndexService>>,
 }
 
 #[derive(Clone)]
@@ -1092,8 +1131,6 @@ impl ReviewStoreSource {
         Ok(Arc::clone(self.opened.get_or_init(|| store)))
     }
 }
-
-pub type ReadAttemptHook = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
 
 pub struct ReadAuthority {
     scope: Arc<RepositoryScope>,
@@ -1157,39 +1194,6 @@ pub async fn execute_read_in_lane(
     path: PathBuf,
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
-    execute_read_in_lane_with_hook(scope, scheduler, services, path, request, None).await
-}
-
-#[cfg(feature = "test-support")]
-pub async fn execute_read_with_retry_hook(
-    scope: Arc<RepositoryScope>,
-    scheduler: &GitScheduler,
-    services: ReadServices,
-    path: PathBuf,
-    operation: ReadOperation,
-    environment: GitEnvironmentPolicy,
-    hook: ReadAttemptHook,
-) -> Result<ReadResult, Error> {
-    let lane = operation.kind().lane();
-    execute_read_in_lane_with_hook(
-        scope,
-        scheduler,
-        services,
-        path,
-        LaneReadRequest { operation, job: None, environment, lane },
-        Some(hook),
-    )
-    .await
-}
-
-async fn execute_read_in_lane_with_hook(
-    scope: Arc<RepositoryScope>,
-    scheduler: &GitScheduler,
-    services: ReadServices,
-    path: PathBuf,
-    request: LaneReadRequest,
-    before_read_attempt: Option<ReadAttemptHook>,
-) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
     let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
@@ -1250,9 +1254,6 @@ async fn execute_read_in_lane_with_hook(
                         authority.scope.validate_repository_admission(&authority.admission)?;
                     }
                     context.checkpoint()?;
-                    if let Some(before_read_attempt) = &before_read_attempt {
-                        before_read_attempt()?;
-                    }
                     let path = authority.canonical_path()?;
                     let result = authority.admission.with_binding(|| {
                         dispatch_read(
@@ -1332,7 +1333,7 @@ where
         Some(job) => job,
         None => named_job_for_request(
             operation.command_name(),
-            authority.admission.common(),
+            authority.admission.canonical(),
             &operation,
         )?,
     });
@@ -1365,6 +1366,20 @@ where
         .await
 }
 
+fn submodule_workdir(
+    path: &str,
+    submodule_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
+    crate::subproject_path::validate_subproject_path(Path::new(path), Path::new(submodule_path))?;
+    let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
+        git_engine::inspect_submodule(path, submodule_path, checkpoint)?.checkout
+    else {
+        return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
+    };
+    Ok(workdir_path)
+}
+
 fn graph_pages(services: &ReadServices) -> Result<&Arc<Mutex<git_engine::GraphPageStore>>, Error> {
     services
         .graph_pages
@@ -1377,6 +1392,13 @@ fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, E
         .history_index
         .as_ref()
         .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_string() })
+}
+
+fn code_index(services: &ReadServices) -> Result<&CodeIndexService, Error> {
+    services
+        .code_index
+        .as_deref()
+        .ok_or_else(|| Error::Ipc { detail: CODE_INDEX_UNAVAILABLE.to_string() })
 }
 
 fn review_store(services: &ReadServices) -> Result<Arc<store::SqlStore>, Error> {
@@ -1639,7 +1661,11 @@ fn dispatch_read(
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
         ReadOperation::RemoteShow { name } => {
-            git_engine::show_remote(path, &name, environment).map(ReadResult::RemoteShow)
+            let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
+                reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
+            })?;
+            git_engine::show_remote(path, &name, source, environment, checkpoint)
+                .map(ReadResult::RemoteShow)
         }
         ReadOperation::ConfiguredFetchRefspecs { remote_name } => {
             git_engine::configured_fetch_refspecs(path, &remote_name, environment)
@@ -1790,16 +1816,15 @@ fn dispatch_read(
             git_engine::inspect_submodule(path, &submodule_path, checkpoint)
                 .map(ReadResult::SubmoduleInspection)
         }
+        ReadOperation::SubmoduleRefs { submodule_path } => {
+            let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
+            git_engine::with_child_repository_binding(&workdir_path, || {
+                git_engine::list_branch_refs(&workdir_path)
+            })
+            .map(ReadResult::SubmoduleRefs)
+        }
         ReadOperation::SubmoduleHistory { submodule_path, head, limit } => {
-            crate::subproject_path::validate_subproject_path(
-                Path::new(path),
-                Path::new(&submodule_path),
-            )?;
-            let shared_types::SubmoduleCheckout::Available { workdir_path, .. } =
-                git_engine::inspect_submodule(path, &submodule_path, checkpoint)?.checkout
-            else {
-                return Err(Error::Validation { reason: SUBMODULE_NOT_CHECKED_OUT.to_owned() });
-            };
+            let workdir_path = submodule_workdir(path, &submodule_path, checkpoint)?;
             let pages = graph_pages(services)?;
             let page = git_engine::with_child_repository_binding(&workdir_path, || {
                 log_page(
@@ -1967,6 +1992,10 @@ fn dispatch_read(
             git_engine::inspect_context_target(path, &commit_oid, branch_name.as_deref())
                 .map(ReadResult::ContextTarget)
         }
+        ReadOperation::UnmergedBranches { names } => {
+            git_engine::unmerged_branches(path, &names, checkpoint)
+                .map(ReadResult::UnmergedBranches)
+        }
 
         ReadOperation::CommitGraph { seed_filter } => {
             let cache = services
@@ -2025,7 +2054,7 @@ fn dispatch_read(
                 },
             )?))
         }
-        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }
@@ -2101,6 +2130,9 @@ fn dispatch_read(
         ReadOperation::ImageBlob { oid } => {
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
         }
+        ReadOperation::UassetSummary { source } => {
+            Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &source)?))
+        }
         ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path } => {
             let fork_point = git_engine::resolve_merge_base(path, &base_oid, &head_oid)?;
             Ok(ReadResult::ReviewFileDiff(git_engine::checked_review_file_diff(
@@ -2173,6 +2205,16 @@ fn dispatch_read(
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
             git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,
         )),
+        ReadOperation::CodeSearch { query, limit } => {
+            let common = authority.admission.common();
+            let report = code_index(services)?.search(path, common, &query, limit, checkpoint)?;
+            validated(ReadResult::CodeSearch(report), &ReadOperation::CodeSearch { query, limit })
+        }
+        ReadOperation::CodeIndexBuild {} => {
+            let common = authority.admission.common();
+            let report = code_index(services)?.build(path, common, checkpoint, progress)?;
+            Ok(ReadResult::CodeIndexBuild(report))
+        }
         ReadOperation::FileBlame { path: file, revision } => {
             progress(0, None)?;
             let blame = crate::file_inspection::blame(
@@ -2188,7 +2230,7 @@ fn dispatch_read(
         ReadOperation::GraphPage { request } => {
             progress(0, None)?;
             let pages = graph_pages(services)?;
-            let page = graph_page(path, &request, pages, environment, &progress_checkpoint)?;
+            let page = graph_page(path, &request, pages, &progress_checkpoint)?;
             let completed = completed_units.get();
             progress(completed, Some(completed))?;
             Ok(ReadResult::GraphPage(page))
@@ -2291,6 +2333,7 @@ fn dispatch_read(
                         hidden,
                         &filter,
                         environment,
+                        &progress_checkpoint,
                     )?)
                 }
             } else if oneline {
@@ -2333,6 +2376,7 @@ fn dispatch_read(
                         hidden,
                         &filter,
                         environment,
+                        &progress_checkpoint,
                     )?)
                 }
             } else {
@@ -2400,7 +2444,6 @@ fn graph_page(
     path: &str,
     request: &GraphPageRequest,
     pages: &Mutex<git_engine::GraphPageStore>,
-    environment: GitEnvironmentPolicy,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     let mut worker = {
@@ -2408,7 +2451,7 @@ fn graph_page(
             pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
         pages.detached_desktop_graph_store(request)?
     };
-    let page = worker.desktop_graph_page(path, request, environment, checkpoint)?;
+    let page = worker.desktop_graph_page(path, request, checkpoint)?;
     let mut pages =
         pages.lock().map_err(|_| Error::Ipc { detail: GRAPH_PAGES_POISONED.to_string() })?;
     pages.publish_desktop_graph_page(worker, request, &page)?;

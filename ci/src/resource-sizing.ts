@@ -4,9 +4,12 @@ const GIB = 1024 ** 3
 // Measured maximum RSS of one rustc is 2.15 GiB (NGG-4143 review), so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
+const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
+const SHARED_CARGO_PROCESSES = 2
+const MIN_SHARED_RUSTC_TOKENS = 4
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = 0
@@ -107,14 +110,22 @@ export function sizeGate(
   return best
 }
 
-export function sizeReleaseBuild(capacity: EngineCapacity): number {
+export function sizeRustcTokens(capacity: EngineCapacity, sizing: GateSizing): number | undefined {
+  const rustcBytes = leaseBudget(capacity).memory_bytes - SHARED_CARGO_PROCESSES * VERIFY_LANE_PROCESS_RESERVE_BYTES
+  const tokens = Math.min(sizing.cargoJobs, Math.floor(rustcBytes / RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
+  return sizing.cargoConcurrency > 1 || tokens < MIN_SHARED_RUSTC_TOKENS ? undefined : tokens
+}
+
+export type ReleaseSizing = { cargoJobs: number, linkJobs: number }
+
+export function sizeReleaseBuild(capacity: EngineCapacity): ReleaseSizing {
   const { cpu_count: availableCpus, memory_bytes: availableMemory } = leaseBudget(capacity)
-  const memoryJobs = Math.floor((availableMemory - VERIFY_LANE_PROCESS_RESERVE_BYTES) / RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES)
-  const jobs = Math.min(memoryJobs, availableCpus)
-  if (jobs < 1) {
+  const jobsWithin = (budget: number): number => Math.min(Math.floor((availableMemory - VERIFY_LANE_PROCESS_RESERVE_BYTES) / budget), availableCpus)
+  const cargoJobs = jobsWithin(RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  if (cargoJobs < 1) {
     throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
   }
-  return jobs
+  return { cargoJobs, linkJobs: jobsWithin(RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES) }
 }
 
 export function sizeRustTestThreads(cargoJobs: number, concurrentShards: number = 1): number {

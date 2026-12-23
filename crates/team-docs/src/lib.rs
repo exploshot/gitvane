@@ -1,5 +1,7 @@
 mod attributed;
+mod authored;
 mod document;
+mod generation;
 mod identity;
 mod multiplan;
 mod presence;
@@ -9,17 +11,23 @@ mod review_threads;
 mod signed_update;
 mod space;
 mod threads;
+mod weekly_totals;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
-pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, encode_hex};
+pub use identity::{
+    Attribution, ChangeId, DeviceId, DeviceKey, KeyVault, device_hex, devices_hex, encode_hex,
+};
 use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 pub use signed_update::SignedUpdate;
 pub use space::{
-    Acceptance, AdmissionCode, DeviceCode, DocumentIdentity, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES,
-    MAX_SPACE_DEVICES, MemberId, RecordId, RecoveryKey, Seat, SpaceChange, SpaceEntry, SpaceId,
-    SpaceIdentity, SpaceKeys, UpdateForm, VerifiedUpdate,
+    Acceptance, AdmissionCode, Anchor, AnchoredPoint, DeviceCode, DocumentIdentity, EntryHeader,
+    LivePresence, MAX_ENTRY_BYTES, MAX_PAYLOAD_BYTES, MAX_SPACE_DEVICES, MemberId,
+    PRESENCE_FRAME_BYTES, PresenceFrame, RecordChange, RecordId, RecoveryKey, Seat, SpaceChange,
+    SpaceEntry, SpaceId, SpaceIdentity, SpaceKeys, UpdateForm, UpdateOrigin, VerifiedUpdate,
+    refuse,
 };
+pub use zeroize::Zeroizing;
 
 use crate::document::{
     export_snapshot, export_updates, merge_verified, mutation_failed, new_doc, sorted_keys,
@@ -27,10 +35,20 @@ use crate::document::{
 };
 
 pub use document::{
-    ContainerShape, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
-    TeamDocumentKind, open_document,
+    ContainerShape, HeldOperations, NAME_SEPARATOR, Records, ReplicaDocument, SCHEMA_VERSION,
+    Schema, TeamDocument, TeamDocumentKind, open_document, open_replica,
 };
-pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
+pub use generation::{
+    REVIEW_ROTATION_BYTES, ReviewCarry, carry_review, give_back_review, has_outgrown_review,
+};
+pub use multiplan::{
+    MAX_PLAN_MINUTES, MAX_PROGRAMME_ID_BYTES, MAX_PROGRAMME_PLANS, MAX_PROGRAMME_RECORDS,
+    MAX_PROGRAMME_STEPS, MAX_PROGRAMME_TEXT_BYTES, Multiplan, MultiplanDocument,
+    PROGRAMME_FACTS_INTERVAL_MS, PROGRAMME_HISTORY_SHARE, PROGRAMME_ROTATION_BYTES, PlanFacts,
+    Programme, ProgrammeDependency, ProgrammeGroup, ProgrammeOutline, ProgrammePlan,
+    ProgrammeStatement, ProgrammeStep, ReportedDependency, ReportedFacts, ReportedPlan,
+    StateOutcome, dependency_columns,
+};
 pub use presence::PresenceStore;
 pub use read_marks::{ReadMarks, ReadMarksDocument};
 pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
@@ -42,6 +60,10 @@ pub use threads::{
     MAX_PROVIDER_THREAD_BYTES, PostBackRequest, ProviderMirror, ProviderThread, ThreadComment,
     ThreadDocument, ThreadOrigin, ThreadRecord,
 };
+pub use weekly_totals::{
+    DeviceWeeklyTotal, WEEK_MS, WeeklyRepository, WeeklyTotal, WeeklyTotals, WeeklyTotalsDocument,
+    week_start_ms,
+};
 
 pub const MAX_PRESENCE_PAYLOAD_BYTES: usize = 4096;
 
@@ -51,6 +73,18 @@ pub trait PresenceExchange: Send + Sync + 'static {
     fn reply(&self, document: &str) -> shared_errors::Result<Vec<u8>>;
     fn receive(&self, document: &str, from: &DeviceId, payload: &[u8])
     -> shared_errors::Result<()>;
+
+    fn admits(&self, _device: &DeviceId) -> shared_errors::Result<bool> {
+        Ok(false)
+    }
+
+    fn hear(&self, _from: &DeviceId, _frame: &[u8]) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn gone(&self, _device: &DeviceId) -> shared_errors::Result<()> {
+        Ok(())
+    }
 }
 
 const NODES: &str = "nodes";
@@ -85,7 +119,21 @@ impl GraphDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        merge_verified(&self.doc, bytes, |doc| verify_roots(doc, &[NODES, EDGES], true))?;
+        merge_verified(&self.doc, &[bytes], |doc| {
+            verify_roots(doc, &[NODES, EDGES], true)?;
+            for node in sorted_keys(doc, NODES) {
+                Self::require_identifier(&node)?;
+            }
+            for edge in sorted_keys(doc, EDGES) {
+                let (from, to) = Self::split_edge(&edge)?;
+                Self::require_identifier(from)?;
+                Self::require_identifier(to)?;
+                if from == to {
+                    return Err(rejected(TeamDocumentRejection::SelfEdge));
+                }
+            }
+            Ok(())
+        })?;
         self.repair_dangling_edges()
     }
 
@@ -143,13 +191,13 @@ impl GraphDocument {
 
     fn repair_dangling_edges(&self) -> Result<()> {
         let nodes = self.nodes();
-        let dangling: Vec<String> = sorted_keys(&self.doc, EDGES)
-            .into_iter()
-            .filter(|key| match Self::split_edge(key) {
-                Ok((from, to)) => !Self::contains(&nodes, from) || !Self::contains(&nodes, to),
-                Err(_) => true,
-            })
-            .collect();
+        let mut dangling = Vec::new();
+        for key in sorted_keys(&self.doc, EDGES) {
+            let (from, to) = Self::split_edge(&key)?;
+            if !Self::contains(&nodes, from) || !Self::contains(&nodes, to) {
+                dangling.push(key);
+            }
+        }
         if dangling.is_empty() {
             return Ok(());
         }

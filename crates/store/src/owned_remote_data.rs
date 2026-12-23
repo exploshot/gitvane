@@ -44,20 +44,13 @@ pub struct OwnedRemoteData {
 
 impl OwnedRemoteData {
     pub fn claim(runtime_base: &Path) -> Result<Self> {
-        Self::claim_with_race_window(runtime_base, || {})
-    }
-
-    pub fn claim_with_race_window(
-        runtime_base: &Path,
-        mut between_create_and_open: impl FnMut(),
-    ) -> Result<Self> {
         let base = File::from(
             open(runtime_base, directory_flags(), Mode::empty())
                 .map_err(store_err(OPERATION, SUBJECT))?,
         );
         let mut locked = None;
         for _ in 0..CLAIM_ATTEMPTS {
-            locked = lock(&base, &mut between_create_and_open)?;
+            locked = lock(&base)?;
             if locked.is_some() {
                 break;
             }
@@ -129,13 +122,12 @@ impl OwnedRemoteData {
     }
 }
 
-fn lock(base: &File, between_create_and_open: &mut impl FnMut()) -> Result<Option<Locked>> {
+fn lock(base: &File) -> Result<Option<Locked>> {
     let created = match mkdirat(base, OWNED_REMOTE_DATA_DIRECTORY, PRIVATE_DIRECTORY) {
         Ok(()) => true,
         Err(Errno::EXIST) => false,
         Err(error) => return Err(store_err(OPERATION, SUBJECT)(error)),
     };
-    between_create_and_open();
     let directory =
         match openat(base, OWNED_REMOTE_DATA_DIRECTORY, directory_flags(), Mode::empty()) {
             Ok(directory) => File::from(directory),

@@ -1,15 +1,16 @@
 use gitvane_core::dependency_local::{
-    DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow, FetchedReleases,
-    MatchedInventory, ReleaseFetch, ReleaseStatus,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, DependencyReleaseRow,
+    FetchedReleases, MatchedInventory, ReleaseFetch, ReleaseStatus,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     DependencyInsightsModel, DependencyInventoryBody, DependencyLineView, ExploreData, FacetGroup,
-    RefSide,
+    PackageId, RefSide,
 };
 use shared_types::{
-    AdvisoryProvenance, ConstraintKind, DeclaredConstraint, DependencyIdentity, DependencyInsight,
-    DependencyInsightStatus, DependencyInventory, DependencyInventoryOutcome,
+    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryIdentifier, AdvisoryProvenance,
+    AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison, DependencyIdentity,
+    DependencyInsight, DependencyInsightStatus, DependencyInventory, DependencyInventoryOutcome,
     DependencyInventoryRead, DependencyNode, DependencyRelation, DependencyTreeNode,
     DependencyTreeView, Ecosystem, PackageSource, ReleaseAvailability, ResolutionState,
     ResolvedVersion, SourceSpan,
@@ -177,6 +178,118 @@ fn matched_insight(
 }
 
 #[test]
+fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
+    use gitvane_core::dependency_policy::UpdateStatus;
+    use gitvane_gpui::model::{FacetValue, RiskGroup, StatusFacet};
+
+    let identity = root_identity();
+    let mut model = DependencyInsightsModel::default();
+    let matched = || MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            inventory: DependencyInventory {
+                revision_oid: HEAD.to_owned(),
+                ecosystems: vec![Ecosystem::CratesIo],
+                nodes: vec![DependencyNode {
+                    identity: identity.clone(),
+                    resolved_version: "2.0.0".to_owned(),
+                    relation: DependencyRelation::Direct,
+                    manifest: MANIFEST.to_owned(),
+                    lockfile: Some("Cargo.lock".to_owned()),
+                    span: None,
+                    license: None,
+                }],
+                truncated: false,
+            },
+            direct: vec![matched_insight(
+                identity.clone(),
+                "2.0.0",
+                DependencyInsightStatus::Clear,
+            )],
+            incomplete: None,
+            notices: Vec::new(),
+        }),
+        transitive: Vec::new(),
+        online: true,
+    };
+    let fetch = |rows| {
+        ReleaseFetch::Fetched(Box::new(FetchedReleases {
+            rows,
+            failed: Default::default(),
+            first_failure: None,
+            no_stable_release: 0,
+            unchecked: 0,
+            uncached: Vec::new(),
+            policy_failure: None,
+            today: 0,
+            fetched_at_millis: 0,
+        }))
+    };
+    let check = |model: &DependencyInsightsModel, risk, facet, label| {
+        let view = model.inventory_view(|total| 0..total);
+        assert_eq!(view.packages, 1);
+        let DependencyInventoryBody::Rows { lines, shown, .. } = view.body else {
+            panic!("expected a populated inventory");
+        };
+        assert_eq!(shown, 1);
+        assert_eq!(lines.len(), 2);
+        let DependencyLineView::Group(group) = &lines[0] else {
+            panic!("expected a risk group");
+        };
+        assert_eq!((group.group, group.count), (risk, 1));
+        let DependencyLineView::Row(row) = &lines[1] else {
+            panic!("expected a package row");
+        };
+        assert_eq!(row.status.text, label);
+        let statuses = view
+            .facets
+            .iter()
+            .find(|group| group.group == FacetGroup::Status)
+            .expect("status filters");
+        assert_eq!(statuses.rows.iter().map(|row| row.count).sum::<usize>(), view.packages);
+        assert_eq!(
+            statuses
+                .rows
+                .iter()
+                .find(|row| row.value == FacetValue::Status(facet))
+                .expect("status filter")
+                .count,
+            1
+        );
+    };
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(load.generation, matched());
+    check(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, copy::DEPENDENCY_STATUS_CLEAR);
+    model.apply_releases(load.generation, fetch(Vec::new()));
+    model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
+    check(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, copy::DEPENDENCY_STATUS_CLEAR);
+    let release = |status, risk| DependencyReleaseRow {
+        identity: identity.clone(),
+        resolved_version: "2.0.0".to_owned(),
+        latest: "2.1.0".to_owned(),
+        wanted: Some("2.1.0".to_owned()),
+        update: None,
+        status: ReleaseStatus::Evaluated { status, risk },
+        latest_release_day: None,
+        release_days: Default::default(),
+    };
+    model.apply_releases(
+        load.generation,
+        fetch(vec![release(UpdateStatus::UpToDate, RiskGroup::UpToDate)]),
+    );
+    assert_eq!(model.inventory_view(|total| 0..total).body, DependencyInventoryBody::NoMatches);
+    model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
+    check(&model, RiskGroup::UpToDate, StatusFacet::UpToDate, copy::DEPENDENCY_GROUP_UP_TO_DATE);
+    let reload = model.begin_inventory();
+    let _ = model.apply_inventory(reload.generation, matched());
+    check(&model, RiskGroup::Unassessed, StatusFacet::Unassessed, copy::DEPENDENCY_STATUS_CLEAR);
+    model.apply_releases(
+        reload.generation,
+        fetch(vec![release(UpdateStatus::Outdated { lapsed: None }, RiskGroup::MinorBehind)]),
+    );
+    check(&model, RiskGroup::MinorBehind, StatusFacet::Outdated, copy::DEPENDENCY_FILTER_OUTDATED);
+}
+
+#[test]
 fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let root = root_identity();
     let child = child_identity();
@@ -291,6 +404,30 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     assert!(failures[0].contains("not-in-inventory"));
     assert!(model.explore().view(true).tree.is_empty());
 
+    assert!(model.config_refusal().is_none());
+    let mut listed = matched(DependencyInsightStatus::Unknown);
+    let DependencyInventoryOutcome::Ready(read) = &mut listed.outcome else {
+        panic!("a listed inventory is ready");
+    };
+    read.direct[0].status = DependencyInsightStatus::Unknown;
+    let mut added = child_node.clone();
+    added.identity.name = "added".to_owned();
+    read.inventory.nodes.push(added);
+    let _ = model.begin_inventory();
+    model.list_inventory(listed);
+    assert_eq!(model.inventory_view(|total| 0..total).packages, 2);
+    assert!(model.fail_matching().is_none());
+    let unchecked = model.inventory_view(|total| 0..total);
+    assert_eq!(unchecked.packages, 3);
+    assert_eq!(unchecked.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_NOT_CHECKED));
+    let DependencyInventoryBody::Rows { lines, .. } = &unchecked.body else {
+        panic!("a failed advisory check keeps the listed packages");
+    };
+    assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|line| matches!(line, DependencyLineView::Row(row)
+        if row.status.label == copy::DEPENDENCY_LABEL_UNKNOWN)));
+    assert_eq!(model.config_refusal(), Some(copy::DEPENDENCY_CONFIG_UNCHECKED));
+
     model.set_ref_menu(Some((RefSide::Head, vec!["another-ref".to_owned()])));
     assert_eq!(model.pick_ref(0), Some(RefSide::Head));
     let picked = model.begin_inventory();
@@ -313,4 +450,104 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         model.inventory_view(|total| 0..total).body,
         DependencyInventoryBody::Loading
     ));
+}
+
+#[test]
+fn lockfile_hover_cards_retain_the_originating_manifest() {
+    let mut insight = manifest_insight();
+    insight.identity.manifest_path = "nested/Cargo.toml".into();
+    insight.resolved.as_mut().expect("resolved").span = insight.declared.span;
+    let mut model = scoped();
+    let load = model.begin(&["Cargo.lock".into()]).expect("lockfile load");
+    let mut loaded = summary(None);
+    loaded.insights.push(insight);
+    assert!(model.apply(load.generation, loaded));
+    model.focus_tokens("Cargo.lock");
+    let tokens = model.line_tokens("Cargo.lock", Some(3), "serde = \"1.0.1\"");
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(model.token_card(&tokens[0].key).expect("card").manifest, "nested/Cargo.toml");
+}
+
+#[test]
+fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link() {
+    let identity = root_identity();
+    let mut other = identity.clone();
+    other.manifest_path = "crates/other/Cargo.toml".to_owned();
+    let node = |identity: &DependencyIdentity| DependencyNode {
+        identity: identity.clone(),
+        resolved_version: "2.0.0".to_owned(),
+        relation: DependencyRelation::Direct,
+        manifest: identity.manifest_path.clone(),
+        lockfile: None,
+        span: None,
+        license: None,
+    };
+    let mut vulnerable =
+        matched_insight(identity.clone(), "2.0.0", DependencyInsightStatus::Vulnerable);
+    vulnerable.findings = vec![AdvisoryFinding {
+        identifier: AdvisoryIdentifier::canonical("RUSTSEC-1", Vec::new()),
+        affected_ranges: Vec::new(),
+        affected_versions: Vec::new(),
+        fixed_versions: Vec::new(),
+        severity: AdvisorySeverity::Unavailable,
+        summary: String::new(),
+        links: vec![
+            "http://example.com/RUSTSEC-1".to_owned(),
+            "https://RUSTSEC-1@evil.example/x".to_owned(),
+            "https://example.com/RUSTSEC-1".to_owned(),
+        ],
+        source_licence: String::new(),
+        withdrawn: false,
+    }];
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(
+        load.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes: vec![node(&identity), node(&other)],
+                    truncated: false,
+                },
+                direct: vec![vulnerable],
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: Vec::new(),
+            online: false,
+        },
+    );
+    let selection = model.select_row(PackageId::of(&identity)).expect("row");
+    model.apply_selection_detail(
+        selection.generation,
+        false,
+        DependencyDetail {
+            path: identity.manifest_path.clone(),
+            online: false,
+            insights: Vec::new(),
+            comparison: DependencyComparison {
+                base_provenance: Vec::new(),
+                head_provenance: Vec::new(),
+                introduced: Vec::new(),
+                fixed: Vec::new(),
+                unchanged: Vec::new(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                incomparable: Vec::new(),
+                incomplete: None,
+            },
+            corpus: AdvisoryCorpusStatus {
+                provenance: AdvisoryProvenance::default(),
+                record_count: 0,
+                occupied_bytes: 0,
+                budget_bytes: 0,
+                counts_by_ecosystem: Vec::new(),
+            },
+        },
+    );
+    let facts = model.selection_view().and_then(|view| view.facts).expect("facts");
+    assert_eq!(facts.manifests, [MANIFEST, "crates/other/Cargo.toml"]);
+    assert_eq!(model.advisory_link(0).as_deref(), Some("https://example.com/RUSTSEC-1"));
 }

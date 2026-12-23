@@ -6,8 +6,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use git_engine::network_timeouts::NetworkTimeouts;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RelayRefusal, RelaySpaceError, RelayWatchError, Result};
-use shared_types::gitvane_account::RelayWatchEvent;
-use team_docs::{MAX_ENTRY_BYTES, SpaceId};
+use shared_types::gitvane_account::{RelayWatchEvent, RepositoryHint};
+use shared_types::{QuotaClaim, provider::ProviderKind};
+use team_docs::{MAX_ENTRY_BYTES, SpaceId, encode_hex};
 use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep_until, timeout};
 
@@ -15,7 +16,6 @@ use crate::gitvane_account::RelayOrigin;
 use crate::oauth::secret::OAuthSecret;
 use crate::relay_socket::{RelaySocket, failure};
 use crate::relay_spaces::{malformed, space_field, space_uuid};
-use crate::relay_watch::{refusal, repository_hint};
 
 pub const MAX_SESSION_MESSAGE_BYTES: usize = MAX_ENTRY_BYTES.div_ceil(3) * 4 + 4096;
 pub const MAX_REPLACE_SEQS: usize = 1_000;
@@ -23,8 +23,11 @@ pub const LOG_PAGE_LIMIT: usize = 500;
 pub const MAX_QUEUED_EVENTS: usize = 256;
 pub const SPACE_MESSAGE_PACE: MessagePace =
     MessagePace { messages: 300, window: Duration::from_secs(60) };
+const RELIED_ENTRIES_FEATURE: &str = "replace_relies_on";
 const REPLY_LIMIT_MULTIPLE: u32 = 4;
-const BLOB_HASH_LENGTH: usize = 64;
+const BLOB_HASH_BYTES: usize = 32;
+const HEX_DIGITS_PER_BYTE: usize = 2;
+const HEX_RADIX: u32 = 16;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MessagePace {
@@ -38,7 +41,7 @@ pub struct BlobHash(String);
 
 impl BlobHash {
     pub fn parse(text: &str) -> Result<Self> {
-        let valid = text.len() == BLOB_HASH_LENGTH
+        let valid = text.len() == BLOB_HASH_BYTES * HEX_DIGITS_PER_BYTE
             && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
         if !valid {
             return Err(malformed());
@@ -46,8 +49,22 @@ impl BlobHash {
         Ok(Self(text.to_owned()))
     }
 
+    pub fn from_bytes(bytes: &[u8; BLOB_HASH_BYTES]) -> Self {
+        Self(encode_hex(bytes))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn to_bytes(&self) -> Result<[u8; BLOB_HASH_BYTES]> {
+        let mut bytes = [0; BLOB_HASH_BYTES];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            let start = index * HEX_DIGITS_PER_BYTE;
+            *byte = u8::from_str_radix(&self.0[start..start + HEX_DIGITS_PER_BYTE], HEX_RADIX)
+                .map_err(|_| malformed())?;
+        }
+        Ok(bytes)
     }
 }
 
@@ -56,18 +73,6 @@ impl TryFrom<String> for BlobHash {
 
     fn try_from(text: String) -> Result<Self> {
         Self::parse(&text)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuotaClaim {
-    Normal,
-    OwnerReserve,
-}
-
-impl QuotaClaim {
-    fn reserve(self) -> bool {
-        self == Self::OwnerReserve
     }
 }
 
@@ -110,6 +115,7 @@ enum Request<'a> {
         space: String,
         data: String,
         seqs: &'a [i64],
+        relies_on: &'a [i64],
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         reserve: bool,
     },
@@ -119,7 +125,10 @@ enum Request<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 enum Wire {
-    Watching,
+    Watching {
+        #[serde(default)]
+        features: Vec<String>,
+    },
     PutOk {
         hash: BlobHash,
     },
@@ -184,6 +193,7 @@ pub struct RelaySession {
     socket: Option<RelaySocket>,
     events: VecDeque<RelaySessionEvent>,
     pacer: MessagePacer,
+    checks_relied_entries: bool,
 }
 
 impl RelaySession {
@@ -196,14 +206,21 @@ impl RelaySession {
         if pacer.pace.messages == 0 {
             return Err(failure(RelayWatchError::InvalidConfiguration));
         }
-        let socket =
-            RelaySocket::connect(origin, token, limits, MAX_SESSION_MESSAGE_BYTES, None).await?;
-        let mut session = Self { socket: Some(socket), events: VecDeque::new(), pacer };
-        session
-            .request(&Request::Watch, watch_refusal, |answer| {
-                matches!(answer, Wire::Watching).then_some(())
+        let socket = RelaySocket::connect(origin, token, limits, MAX_SESSION_MESSAGE_BYTES).await?;
+        let mut session = Self {
+            socket: Some(socket),
+            events: VecDeque::new(),
+            pacer,
+            checks_relied_entries: false,
+        };
+        let features = session
+            .request(&Request::Watch, watch_refusal, |answer| match answer {
+                Wire::Watching { features } => Some(features),
+                _ => None,
             })
             .await?;
+        session.checks_relied_entries =
+            features.iter().any(|feature| feature == RELIED_ENTRIES_FEATURE);
         queue(&mut session.events, RelaySessionEvent::Watch(RelayWatchEvent::Watching));
         Ok(session)
     }
@@ -217,7 +234,7 @@ impl RelaySession {
         let request = Request::Put {
             space: space_uuid(space),
             data: encode_blob(data)?,
-            reserve: claim.reserve(),
+            reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, |answer| match answer {
             Wire::PutOk { hash } => Some(hash),
@@ -235,20 +252,26 @@ impl RelaySession {
         let request = Request::Append {
             space: space_uuid(space),
             blob: blob.as_str(),
-            reserve: claim.reserve(),
+            reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, appended).await
     }
 
     pub async fn get(&mut self, space: SpaceId, hash: &BlobHash) -> Result<Vec<u8>> {
         let request = Request::Get { space: space_uuid(space), hash: hash.as_str() };
-        self.request(&request, space_refusal, |answer| match answer {
-            Wire::Blob { hash: answered, data } if answered == *hash => {
-                STANDARD.decode(data).ok().filter(|bytes| bytes.len() <= MAX_ENTRY_BYTES)
-            }
-            _ => None,
-        })
-        .await
+        let bytes = self
+            .request(&request, space_refusal, |answer| match answer {
+                Wire::Blob { hash: answered, data } if answered == *hash => {
+                    STANDARD.decode(data).ok().filter(|bytes| bytes.len() <= MAX_ENTRY_BYTES)
+                }
+                _ => None,
+            })
+            .await?;
+        if blake3::hash(&bytes).to_hex().as_str() != hash.as_str() {
+            self.socket = None;
+            return Err(Error::RelaySpace { reason: RelaySpaceError::WrongContent });
+        }
+        Ok(bytes)
     }
 
     pub async fn entries_after(&mut self, space: SpaceId, after: i64) -> Result<Vec<LogEntry>> {
@@ -265,24 +288,34 @@ impl RelaySession {
         .await
     }
 
+    pub fn checks_relied_entries(&self) -> bool {
+        self.checks_relied_entries
+    }
+
     pub async fn replace(
         &mut self,
         space: SpaceId,
         data: &[u8],
         seqs: &[i64],
+        relies_on: &[i64],
         claim: QuotaClaim,
     ) -> Result<i64> {
-        if seqs.len() > MAX_REPLACE_SEQS {
+        if !self.checks_relied_entries {
+            return Err(Error::RelaySpace { reason: RelaySpaceError::OutdatedRelay });
+        }
+        if seqs.len() > MAX_REPLACE_SEQS || relies_on.len() > MAX_REPLACE_SEQS {
             return Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge });
         }
-        if seqs.is_empty() || seqs.iter().collect::<BTreeSet<_>>().len() != seqs.len() {
+        let distinct = seqs.iter().chain(relies_on).collect::<BTreeSet<_>>().len();
+        if seqs.is_empty() || distinct != seqs.len() + relies_on.len() {
             return Err(malformed());
         }
         let request = Request::Replace {
             space: space_uuid(space),
             data: encode_blob(data)?,
             seqs,
-            reserve: claim.reserve(),
+            relies_on,
+            reserve: claim == QuotaClaim::OwnerReserve,
         };
         self.request(&request, space_refusal, appended).await
     }
@@ -296,6 +329,18 @@ impl RelaySession {
             self.socket = None;
         }
         result
+    }
+
+    pub fn take_hints(&mut self) -> Vec<RepositoryHint> {
+        let mut hints = Vec::new();
+        self.events.retain(|event| match event {
+            RelaySessionEvent::Watch(RelayWatchEvent::Hint(hint)) => {
+                hints.push(hint.clone());
+                false
+            }
+            _ => true,
+        });
+        hints
     }
 
     async fn receive_event(&mut self) -> Result<Option<RelaySessionEvent>> {
@@ -351,6 +396,27 @@ async fn exchange(
         }
     }
     Err(failure(RelayWatchError::Transport))
+}
+
+fn repository_hint(provider: &str, repo: i64) -> Option<RepositoryHint> {
+    let kind = match provider {
+        "github" => ProviderKind::GitHub,
+        "gitlab" => ProviderKind::GitLab,
+        "forgejo" => ProviderKind::Forgejo,
+        _ => return None,
+    };
+    Some(RepositoryHint { kind, remote_id: repo.to_string() })
+}
+
+fn refusal(code: &str, watching: bool) -> RelayWatchError {
+    match code {
+        "sync_messages_exceeded" => RelayWatchError::MessagesExceeded,
+        "pool_exhausted" => RelayWatchError::PoolExhausted,
+        "internal" => RelayWatchError::Internal,
+        "unauthorized" => RelayWatchError::Unauthorized,
+        "malformed_message" if !watching => RelayWatchError::WatchNotSupported,
+        _ => RelayWatchError::Rejected,
+    }
 }
 
 fn space_refusal(code: &str) -> Error {

@@ -44,6 +44,13 @@ pub fn scratch_repo_path(name: &str) -> PathBuf {
     root.join(format!("{SCRATCH_PREFIX}-{name}-{}-{timestamp}-{sequence}", process::id()))
 }
 
+const STRUCTURAL_HELPER_EXECUTABLE: &str = env!("CARGO_BIN_EXE_gitvane-structural-helper");
+
+pub fn configure_real_structural_helper() {
+    let helper = PathBuf::from(STRUCTURAL_HELPER_EXECUTABLE);
+    let _ = git_engine::structural_helper::configure_helper_executable(helper);
+}
+
 pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
     let hooks = repo.path().join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
@@ -86,15 +93,7 @@ pub fn commit_with_files(
     message: &str,
     files: &[(&str, &str)],
 ) -> Oid {
-    let parent_commit = repo.find_commit(parent).unwrap();
-    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
-    for (path, content) in files {
-        let blob = repo.blob(content.as_bytes()).unwrap();
-        builder.insert(*path, blob, BLOB_FILE_MODE).unwrap();
-    }
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+    test_support::commit_child_tree(repo, None, parent, files, message, &test_signature())
 }
 
 pub fn commit_file(
@@ -105,4 +104,55 @@ pub fn commit_file(
     message: &str,
 ) -> Oid {
     commit_with_files(repo, parent, message, &[(path, content)])
+}
+
+pub fn local_pull_request_signature() -> git2::Signature<'static> {
+    git2::Signature::new("Fixture", "fixture@example.test", &git2::Time::new(1, 0)).unwrap()
+}
+
+pub fn commit_labeled_tree(repo: &Repository, parents: &[Oid], label: &str) -> Oid {
+    let parent_commits: Vec<_> =
+        parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
+    let base_tree = parent_commits.first().map(|parent| parent.tree().unwrap());
+    let blob = repo.blob(label.as_bytes()).unwrap();
+    let mut builder = repo.treebuilder(base_tree.as_ref()).unwrap();
+    builder.insert(format!("{}.txt", label.replace('/', "-")), blob, BLOB_FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let parent_refs: Vec<_> = parent_commits.iter().collect();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, label, &tree, &parent_refs).unwrap()
+}
+
+pub fn set_branch(repo: &Repository, name: &str, tip: Oid) {
+    let commit = repo.find_commit(tip).unwrap();
+    repo.branch(name, &commit, true).unwrap();
+}
+
+pub fn checkout_branch(scratch: &ScratchRepo, branch_name: &str) {
+    scratch.repo.set_head(&format!("refs/heads/{branch_name}")).unwrap();
+    scratch.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+}
+
+pub fn add_worktree(repo_path: &str, name: &str, branch: &str) -> shared_types::WorktreeState {
+    git_engine::add_worktree(
+        repo_path,
+        name,
+        name,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+}
+
+pub fn init_checked_out_repo(
+    name: &str,
+    branch: &str,
+    files: &[(&str, &str)],
+) -> (ScratchRepo, Oid) {
+    let scratch = init_repo(name);
+    let root =
+        test_support::commit_blob_tree(&scratch.repo, None, &[], files, "root", &test_signature());
+    set_branch(&scratch.repo, branch, root);
+    checkout_branch(&scratch, branch);
+    (scratch, root)
 }

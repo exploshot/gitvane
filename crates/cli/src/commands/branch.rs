@@ -9,8 +9,9 @@ use shared_types::{
     BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
 };
 use std::collections::HashSet;
+use std::io::IsTerminal;
 use std::time::Duration;
-use workspace_runtime::branch_hygiene::BranchCleanupAction;
+use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupDecision};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -28,6 +29,7 @@ const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
 const FAST_FORWARD_ABOUT: &str = "Fast-forward a local branch to its upstream or a target";
 const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
 const HYGIENE_COMMAND: &str = "branch.hygiene";
+const CLEANUP_PROGRESS: &str = "removing branch";
 const HYGIENE_CLASSIFY_COMMAND: &str = "branch.hygiene.classify";
 const HYGIENE_REMOVE_COMMAND: &str = "branch.hygiene.remove";
 const HYGIENE_UNDO_COMMAND: &str = "branch.hygiene.undo";
@@ -743,15 +745,27 @@ async fn cleanup_branches(
         })
         .await?;
     expect_read!(prepared, PrepareBranchCleanup(preparation), HYGIENE_COMMAND);
+    let removals = preparation
+        .decisions
+        .iter()
+        .filter(|decision| matches!(decision, BranchCleanupDecision::Remove { .. }))
+        .count();
+    let interactive = std::io::stderr().is_terminal();
+    let mut started = 0;
     let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
         &preparation,
         dry_run,
         include_ignored,
-        |operation| async move {
-            let result = target.mutate(operation.clone()).await?;
-            match result {
-                MutationResult::CleanupBranch(outcome) => Ok(outcome),
-                _ => Err(result_mismatch(HYGIENE_COMMAND)),
+        |operation| {
+            started += 1;
+            if interactive && let MutationOperation::CleanupBranch { candidate, .. } = &operation {
+                eprintln!("{CLEANUP_PROGRESS} {started}/{removals}: {}", candidate.branch_name);
+            }
+            async move {
+                match target.mutate(operation).await? {
+                    MutationResult::CleanupBranch(outcome) => Ok(outcome),
+                    _ => Err(result_mismatch(HYGIENE_COMMAND)),
+                }
             }
         },
     )

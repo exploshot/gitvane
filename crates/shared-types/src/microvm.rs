@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::io::{self, Read};
+use std::net::IpAddr;
 
 use crate::{AgentRunId, IsolationClass};
 
@@ -13,6 +14,24 @@ const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const OVERSIZE_PROBE_BYTES: u64 = 1;
 pub const MAX_SESSION_EVENT_BYTES: usize = 64 * 1024;
 pub const MAX_EGRESS_HOST_BYTES: usize = 253;
+const MAX_DNS_LABEL_BYTES: usize = 63;
+
+pub fn valid_egress_host_pattern(pattern: &str) -> bool {
+    let host = match pattern.strip_prefix("*.") {
+        Some(suffix) => suffix,
+        None => pattern,
+    };
+    let alphanumeric = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    pattern.len() <= MAX_EGRESS_HOST_BYTES
+        && host.contains('.')
+        && host.parse::<IpAddr>().is_err()
+        && host.split('.').map(str::as_bytes).all(|label| {
+            label.len() <= MAX_DNS_LABEL_BYTES
+                && label.first().is_some_and(alphanumeric)
+                && label.last().is_some_and(alphanumeric)
+                && label.iter().all(|byte| alphanumeric(byte) || *byte == b'-')
+        })
+}
 
 #[derive(Debug)]
 pub struct BoundedSha256 {
@@ -120,7 +139,6 @@ impl SessionDescription {
         arch: GuestArchitecture,
         digest: String,
     ) -> Result<Self> {
-        validate_isolation(isolation)?;
         validate_digest(&digest)?;
         let session_id = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
         Ok(Self {
@@ -152,7 +170,6 @@ impl TryFrom<SessionDescriptionWire> for SessionDescription {
     type Error = Error;
 
     fn try_from(value: SessionDescriptionWire) -> Result<Self> {
-        validate_isolation(value.isolation)?;
         validate_digest(&value.guest_manifest_sha256)?;
         Ok(Self {
             session_id: value.session_id,
@@ -164,16 +181,6 @@ impl TryFrom<SessionDescriptionWire> for SessionDescription {
             guest_manifest_sha256: value.guest_manifest_sha256,
         })
     }
-}
-
-fn validate_isolation(isolation: IsolationClass) -> Result<()> {
-    if isolation != IsolationClass::MicroVm {
-        return Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::InsufficientIsolation,
-        });
-    }
-    Ok(())
 }
 
 fn validate_digest(digest: &str) -> Result<()> {
@@ -195,6 +202,7 @@ pub enum GuestExit {
     Signal { signal: i32 },
     Refused { reason: MicroVmRefusal },
     SubscriptionRefreshFailed,
+    ModelKeyRefused { reason: shared_errors::ModelKeyRefusal },
     Failed { stage: MicroVmStage },
     HostRejected { cause: Box<shared_errors::HostFailureCause> },
     Lost,

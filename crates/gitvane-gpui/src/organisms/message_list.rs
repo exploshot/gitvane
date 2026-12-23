@@ -1,9 +1,9 @@
 use crate::molecules::content_layout as layout;
 use chrono::Local;
 use gpui::prelude::*;
-use gpui::{Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{App, Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press, scroll_column};
+use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press, press_if, scroll_column};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID,
@@ -28,7 +28,7 @@ fn severity_color(severity: MessageSeverity) -> u32 {
     }
 }
 
-fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
+fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div {
     let palette = theme::palette();
     let id = row.head.id;
     let members = row.members.clone();
@@ -67,11 +67,12 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
         .child(
             layout::inline(px(theme::SPACE_6_PX))
                 .children(row.head.action.clone().map(|action| {
+                    let (label, busy) = (action.shown_label(cx), action.busy(cx));
                     div().debug_selector(move || message_action_selector(id)).child(button(
                         ButtonKind::Secondary,
                         (MESSAGE_ACTION_ID, id as usize),
-                        action.label(),
-                        press(move |_, window, cx| action.run(window, cx)),
+                        label,
+                        press_if(!busy, move |_, window, cx| action.run(window, cx)),
                     ))
                 }))
                 .child(div().debug_selector(move || message_copy_selector(id)).child(button(
@@ -110,6 +111,7 @@ pub fn message_list(
     centre: &Entity<MessageCentre>,
     panel_focus: &FocusHandle,
     max_height_px: f32,
+    cx: &App,
 ) -> Stateful<Div> {
     let clear = centre.clone();
     let refocus = panel_focus.clone();
@@ -158,7 +160,7 @@ pub fn message_list(
                 }))
                 .child(
                     layout::column(px(theme::SPACE_HAIRLINE_PX))
-                        .children(rows.iter().map(|row| entry_row(row, centre))),
+                        .children(rows.iter().map(|row| entry_row(row, centre, cx))),
                 ),
         )
 }

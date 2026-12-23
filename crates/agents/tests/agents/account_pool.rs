@@ -1,6 +1,10 @@
+#[path = "../../../store/tests/support/bus_seed.rs"]
+mod bus_seed;
+use bus_seed::{BusSeed, StoredModelPoolBinding};
+
 use agents::{
-    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
-    MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
+    AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, AccountPreference,
+    CoolingUntil, MAX_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{
@@ -11,10 +15,7 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, Res
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use store::{
-    AccountRegistryMutation, BusFixture, MAX_POOL_BINDINGS_PER_RUN, SqlStore,
-    StoredModelPoolBinding, open_app_sql_store,
-};
+use store::{AccountRegistryMutation, MAX_POOL_BINDINGS_PER_RUN, SqlStore, open_app_sql_store};
 
 const FIRST_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const SECOND_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
@@ -132,6 +133,8 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: CAP,
+            automatic_use: false,
+            run_limit: None,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
         })
@@ -145,6 +148,7 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             tool: profile.tool,
             enabled: true,
             concurrency_cap: CAP,
+            preference: AccountPreference::Included,
             model_families: vec![MODEL_FAMILY.to_owned()],
         })
         .collect();
@@ -157,6 +161,16 @@ fn fixture() -> (AccountPool, Arc<FakeClock>) {
     let (registry, accounts) = definitions();
     let pool = AccountPool::new(&registry, accounts, clock.clone()).expect("pool");
     (pool, clock)
+}
+
+fn durable_fixture()
+-> (tempfile::TempDir, Arc<SqlStore>, Arc<FakeClock>, AccountRegistry, Vec<ModelAccount>) {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (registry, accounts) = definitions();
+    persist_registry(store.as_ref(), &registry);
+    (scratch, store, clock, registry, accounts)
 }
 
 fn persist_registry(store: &SqlStore, registry: &AccountRegistry) {
@@ -224,6 +238,34 @@ fn accounts_times_cap_run_and_next_queues() {
 }
 
 #[test]
+fn key_accounts_follow_subscriptions_and_stay_out_unless_allowed() {
+    let (registry, mut accounts) = definitions();
+    accounts[0].preference = AccountPreference::Metered;
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new(&registry, accounts.clone(), clock.clone()).expect("pool");
+    let chosen: Vec<_> = RUN_IDS
+        .into_iter()
+        .map(|id| lease(pool.acquire(&package(id, None, true)).expect("admit")).account_id)
+        .collect();
+    let (first, second) = (account_id(FIRST_ACCOUNT), account_id(SECOND_ACCOUNT));
+    assert_eq!(chosen, [second.clone(), second.clone(), first.clone(), first.clone()]);
+
+    accounts[0].preference = AccountPreference::PinnedOnly;
+    let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
+    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    for id in [FIRST_RUN_ID, SECOND_RUN_ID] {
+        let automatic = lease(pool.acquire(&package(id, None, true)).expect("admit"));
+        assert_eq!(automatic.account_id, second);
+    }
+    assert_eq!(
+        pool.acquire(&package(QUEUED_ID, None, true)).expect("queue"),
+        PoolAdmission::Queued
+    );
+    let pinned = pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("pinned");
+    assert_eq!(lease(pinned).account_id, first);
+}
+
+#[test]
 fn queued_dispatch_waits_for_its_own_account_lease_handoff() {
     let (pool, _) = fixture();
     let request = package(FIRST_RUN_ID, None, true);
@@ -271,7 +313,12 @@ fn cooling_expires_at_the_stated_reset() {
         PoolAdmission::Queued
     );
     assert_eq!(
-        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        pool.snapshot()
+            .expect("pool snapshot")
+            .into_iter()
+            .find(|account| account.id == account_id(FIRST_ACCOUNT))
+            .expect("first account")
+            .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(RESET_MS).expect("reset")))
     );
     assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
@@ -335,11 +382,7 @@ fn crash_reconciliation_releases_only_stale_leases() {
 
 #[test]
 fn durable_restart_reconciles_held_leases_against_live_agents() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, accounts) = durable_fixture();
     let pool = AccountPool::new_durable(&registry, accounts, clock.clone(), store.clone())
         .expect("durable pool");
     let lost = lease(pool.acquire(&package(1, Some(FIRST_ACCOUNT), true)).expect("lost"));
@@ -359,11 +402,7 @@ fn durable_restart_reconciles_held_leases_against_live_agents() {
 
 #[test]
 fn lowering_cap_below_live_leases_queues_next_admission() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, mut accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[1].enabled = false;
     let pool =
@@ -427,18 +466,19 @@ fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
     .expect("signal");
     assert_eq!(pool.limited(&first, &package, &signal).expect("limited"), PoolAdmission::Queued);
     assert_eq!(
-        pool.cooling_until(&account_id(FIRST_ACCOUNT)).expect("cooling"),
+        pool.snapshot()
+            .expect("pool snapshot")
+            .into_iter()
+            .find(|account| account.id == account_id(FIRST_ACCOUNT))
+            .expect("first account")
+            .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(distant_reset).expect("stated reset")))
     );
 }
 
 #[test]
 fn durable_instances_admit_one_last_slot_once() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, mut accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
@@ -458,11 +498,7 @@ fn durable_instances_admit_one_last_slot_once() {
 
 #[test]
 fn unconfirmed_stop_keeps_durable_lease_until_reconciliation() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
-    let (registry, mut accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
+    let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);
     accounts[0].concurrency_cap = 1;
     accounts[1].enabled = false;
@@ -513,11 +549,7 @@ fn all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit() {
 
 #[test]
 fn run_at_the_binding_cap_is_refused_without_a_lease_and_other_runs_still_admit() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let (registry, accounts) = definitions();
-    persist_registry(store.as_ref(), &registry);
-    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let (scratch, store, clock, registry, accounts) = durable_fixture();
     let pool = AccountPool::new_durable(&registry, accounts, clock, store).expect("durable pool");
     let capped = package(FIRST_RUN_ID, None, true);
     let bindings: Vec<_> = (0..i64::from(MAX_POOL_BINDINGS_PER_RUN) - 1)
@@ -537,7 +569,7 @@ fn run_at_the_binding_cap_is_refused_without_a_lease_and_other_runs_still_admit(
             reset_at_ms: None,
         })
         .collect();
-    let fixture = BusFixture::open(scratch.path()).expect("fixture");
+    let fixture = BusSeed::open(scratch.path()).expect("fixture");
     fixture.put_model_pool_bindings(&bindings).expect("seeded bindings");
     let last = lease(pool.acquire_for_dispatch(&capped).expect("last binding"));
     pool.release(&last).expect("release");

@@ -3,15 +3,16 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
+use gpui::{Image, ImageFormat, SMOOTH_SVG_SCALE_FACTOR, SharedString, SvgRenderer};
 use shared_errors::{Error, Result};
 use shared_types::DiffScope;
 use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
     DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
+    UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -21,11 +22,12 @@ use crate::model::diff_context::{
     ContextDirection, ContextGap, ContextIntent, initial_gaps, refusal,
 };
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
-use crate::model::diff_sources::{ParsedSources, SourceColors, SourceRequest};
+use crate::model::diff_sources::{ParsedSources, ReviewRevisions, SourceColors, SourceRequest};
 use crate::model::diff_syntax::{
-    Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
+    Emphasis, SourceSyntax, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
+use crate::model::excalidraw::drawing_preview;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::{
@@ -35,7 +37,8 @@ use crate::model::{
 };
 use crate::theme;
 
-const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
+const UASSET_EXTENSION: &str = "uasset";
+const RASTER_PIXEL_BYTES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anchoring {
@@ -99,16 +102,14 @@ pub enum DiffMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffRead {
-    File(String),
-    Preferred(Option<String>),
+    File(Option<String>),
     Everything,
 }
 
 pub fn diff_read(scope: DiffScope, file: Option<String>) -> DiffRead {
-    match (scope, file) {
-        (DiffScope::PerFile, Some(file)) => DiffRead::File(file),
-        (DiffScope::PerFile, None) => DiffRead::Preferred(None),
-        (DiffScope::Scrolling, _) => DiffRead::Everything,
+    match scope {
+        DiffScope::PerFile => DiffRead::File(file),
+        DiffScope::Scrolling => DiffRead::Everything,
     }
 }
 
@@ -202,7 +203,8 @@ pub enum DiffRow {
     Unified(DiffLineView),
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
     Binary,
-    ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
+    ImageSlice { slice: usize, before: Option<PictureId>, after: Option<PictureId> },
+    UassetSlice { slice: usize, before: Option<String>, after: Option<String> },
     Thread { slice: usize, block: Arc<ThreadBlock> },
     OutdatedHeading { count: usize },
     Composer { slice: usize },
@@ -261,14 +263,16 @@ impl ImageDimensions {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ReadyImage {
     pub image: Arc<Image>,
     pub bytes: u64,
     pub dimensions: ImageDimensions,
+    pub undrawn: usize,
+    pub view: Option<[i32; 4]>,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub enum ImagePreview {
     Ready(ReadyImage),
     Notice(ImageNotice),
@@ -285,7 +289,13 @@ fn image_info(dimensions: Option<ImageDimensions>, bytes: u64) -> String {
 impl ImagePreview {
     pub fn info(&self) -> Option<String> {
         match self {
-            Self::Ready(ready) => Some(image_info(Some(ready.dimensions), ready.bytes)),
+            Self::Ready(ready) => {
+                let info = image_info(Some(ready.dimensions), ready.bytes);
+                Some(match ready.undrawn {
+                    0 => info,
+                    count => format!("{info}, {}", copy::image_undrawn(count)),
+                })
+            }
             Self::Notice(notice) => notice.bytes().map(|bytes| image_info(None, bytes)),
         }
     }
@@ -334,18 +344,41 @@ fn image_format(mime: &str) -> Option<ImageFormat> {
     }
 }
 
-pub fn image_preview(
-    read: ImageBlobRead,
-    measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
-) -> (ImagePreview, Option<Error>) {
+impl ReadyImage {
+    pub fn raster_bytes(&self) -> usize {
+        let pixels = self.dimensions.width as usize * self.dimensions.height as usize;
+        let scale = self.view.map_or(1, |_| SMOOTH_SVG_SCALE_FACTOR as usize);
+        pixels * scale * scale * RASTER_PIXEL_BYTES
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PictureId {
+    pub oid: String,
+    pub drawing: bool,
+}
+
+pub type LoadedImage = (ImagePreview, Option<Error>);
+
+pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) -> LoadedImage {
     let notice = |notice| (ImagePreview::Notice(notice), None);
     match read {
+        ImageBlobRead::Ready { mime_type, bytes, .. }
+            if drawing && mime_type == git_engine::EXCALIDRAW_MIME =>
+        {
+            (drawing_preview(&bytes), None)
+        }
+        ImageBlobRead::Ready { size, .. } if drawing => {
+            notice(ImageNotice::Unsupported { bytes: size })
+        }
         ImageBlobRead::Ready { mime_type, bytes, size } => match image_format(&mime_type) {
             Some(format) => {
                 let image = Arc::new(Image::from_bytes(format, bytes));
-                match measure(&image) {
+                match ImageDimensions::measure(&image, renderer) {
                     Ok(dimensions) => {
-                        (ImagePreview::Ready(ReadyImage { image, bytes: size, dimensions }), None)
+                        let ready =
+                            ReadyImage { image, bytes: size, dimensions, undrawn: 0, view: None };
+                        (ImagePreview::Ready(ready), None)
                     }
                     Err(error) => {
                         (ImagePreview::Notice(ImageNotice::Unreadable { bytes: size }), Some(error))
@@ -358,6 +391,66 @@ pub fn image_preview(
         ImageBlobRead::Unsupported { size } => notice(ImageNotice::Unsupported { bytes: size }),
         ImageBlobRead::Unavailable => notice(ImageNotice::Unavailable),
     }
+}
+
+pub fn uasset_notice_line(notice: &UassetSummaryRead) -> &'static str {
+    match notice {
+        UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE,
+        UassetSummaryRead::UnsupportedVersion => copy::UASSET_UNSUPPORTED_VERSION,
+        UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED,
+        UassetSummaryRead::Cooked => copy::UASSET_COOKED,
+        UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
+        UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
+        UassetSummaryRead::Ready { .. } | UassetSummaryRead::Unavailable => copy::UASSET_ABSENT,
+    }
+}
+
+#[derive(Clone)]
+pub struct UassetReady {
+    pub asset_class: Option<String>,
+    pub engine_version: String,
+    pub imported_packages: Vec<String>,
+    pub thumbnail: Option<ImagePreview>,
+}
+
+#[derive(Clone)]
+pub enum UassetPreview {
+    Loading,
+    Ready(UassetReady),
+    Notice(UassetSummaryRead),
+}
+
+pub fn uasset_preview(
+    read: UassetSummaryRead,
+    renderer: SvgRenderer,
+) -> (UassetPreview, Option<Error>) {
+    let UassetSummaryRead::Ready { summary } = read else {
+        return (UassetPreview::Notice(read), None);
+    };
+    let (thumbnail, unreadable) = match summary.thumbnail {
+        Some(thumbnail) => {
+            let (preview, unreadable) = image_preview(
+                ImageBlobRead::Ready {
+                    mime_type: thumbnail.mime_type,
+                    size: thumbnail.bytes.len() as u64,
+                    bytes: thumbnail.bytes,
+                },
+                false,
+                renderer,
+            );
+            (Some(preview), unreadable)
+        }
+        None => (None, None),
+    };
+    (
+        UassetPreview::Ready(UassetReady {
+            asset_class: summary.asset_class,
+            engine_version: summary.engine_version,
+            imported_packages: summary.imported_packages,
+            thumbnail,
+        }),
+        unreadable,
+    )
 }
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
@@ -443,24 +536,82 @@ fn line_text(line: &DiffLine) -> &str {
     line.content.trim_end_matches(['\r', '\n'])
 }
 
-pub fn is_image_path(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, extension)| {
-        IMAGE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
-    })
+fn named(file: &DiffFile, known: fn(&[u8]) -> bool) -> bool {
+    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| known(path.as_bytes()))
+}
+
+pub fn is_uasset_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(UASSET_EXTENSION))
+}
+
+fn previewable_matching(file: &DiffFile, is_match: fn(&str) -> bool) -> bool {
+    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
+    (file.binary || (moved && file.hunks.is_empty()))
+        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_match(path))
 }
 
 fn previewable(file: &DiffFile) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    (file.binary || (moved && file.hunks.is_empty()))
-        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
+    let opaque = file.binary || (moved && file.hunks.is_empty());
+    named(file, git_engine::is_drawing_path) || (opaque && named(file, git_engine::is_image_path))
 }
 
-fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
-    blob.as_ref()?.oid.as_ref()
+fn picture_id(file: &DiffFile, blob: &Option<DiffBlob>) -> Option<PictureId> {
+    let oid = blob.as_ref()?.oid.clone()?;
+    Some(PictureId { oid, drawing: named(file, git_engine::is_drawing_path) })
 }
 
-fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
-    [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
+fn uasset_blobs(file: &DiffFile) -> impl Iterator<Item = (&String, &DiffBlob)> {
+    [&file.old_blob, &file.new_blob]
+        .into_iter()
+        .flatten()
+        .filter(move |_| previewable_matching(file, is_uasset_path))
+        .filter_map(|blob| uasset_key(blob).map(|key| (key, blob)))
+}
+
+fn uasset_key(blob: &DiffBlob) -> Option<&String> {
+    blob.working.as_ref().map(|working| &working.path).or(blob.oid.as_ref())
+}
+
+fn apply_blob_preview<T, P, K>(
+    gate: (&LoadGate, u64),
+    store: &mut HashMap<K, P>,
+    (key, name): (&K, &str),
+    outcome: Result<T>,
+    convert: impl FnOnce(T) -> (P, Option<Error>),
+    unavailable: P,
+    is_unavailable: impl FnOnce(&P) -> bool,
+) -> DiffEffect
+where
+    K: Clone + Eq + std::hash::Hash,
+{
+    if !gate.0.admits(gate.1) {
+        return DiffEffect::Stale;
+    }
+    match outcome {
+        Ok(read) => {
+            let (preview, unreadable) = convert(read);
+            let failed = is_unavailable(&preview);
+            store.insert(key.clone(), preview);
+            match unreadable {
+                Some(error) => DiffEffect::Failed(error.to_string()),
+                None if failed => DiffEffect::Failed(name.to_owned()),
+                None => DiffEffect::Applied,
+            }
+        }
+        Err(error) => {
+            store.insert(key.clone(), unavailable);
+            DiffEffect::Failed(error.to_string())
+        }
+    }
+}
+
+fn picture_ids(file: &DiffFile) -> [Option<PictureId>; 2] {
+    match previewable(file) {
+        true => [&file.old_blob, &file.new_blob].map(|blob| picture_id(file, blob)),
+        false => [None, None],
+    }
 }
 
 fn line_view(
@@ -647,11 +798,18 @@ pub fn flatten(
             status: StatusCode::from(entry.status).label(),
             encoding: entry.encoding.map(encoding_label),
         }));
-        if previewable(entry) && blob_oids(entry).next().is_some() {
+        let [before, after] = picture_ids(entry);
+        if before.is_some() || after.is_some() {
             rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
                 slice,
-                before: blob_oid(&entry.old_blob).cloned(),
-                after: blob_oid(&entry.new_blob).cloned(),
+                before: before.clone(),
+                after: after.clone(),
+            }));
+        } else if uasset_blobs(entry).next().is_some() {
+            rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
+                slice,
+                before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
+                after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
             }));
         } else if entry.binary {
             rows.push(DiffRow::Binary);
@@ -740,10 +898,15 @@ pub struct DiffModel {
     ignore_whitespace: bool,
     anchoring: Anchoring,
     status: DiffStatus,
+    scope: DiffScope,
+    focus: Option<SharedString>,
+    loaded: Vec<Arc<DiffFile>>,
     files: Vec<Arc<DiffFile>>,
     entries: Vec<FileEntry>,
     rows: Vec<DiffRow>,
-    images: HashMap<String, ImagePreview>,
+    images: HashMap<PictureId, ImagePreview>,
+    uassets: HashMap<String, UassetPreview>,
+    wanted: Arc<()>,
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
     folded: BTreeSet<(usize, usize)>,
@@ -760,6 +923,7 @@ pub struct DiffModel {
     range: LineRange,
     tokens: TokenCache,
     sources: SourceColors,
+    source_revision: u64,
 }
 
 impl Default for DiffModel {
@@ -771,10 +935,15 @@ impl Default for DiffModel {
             ignore_whitespace: false,
             anchoring: Anchoring::default(),
             status: DiffStatus::Idle,
+            scope: DiffScope::default(),
+            focus: None,
+            loaded: Vec::new(),
             files: Vec::new(),
             entries: Vec::new(),
             rows: Vec::new(),
             images: HashMap::new(),
+            uassets: HashMap::new(),
+            wanted: Arc::default(),
             subject: None,
             chosen: HashMap::new(),
             folded: BTreeSet::new(),
@@ -791,6 +960,7 @@ impl Default for DiffModel {
             range: LineRange::default(),
             tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
             sources: SourceColors::default(),
+            source_revision: 0,
         }
     }
 }
@@ -980,6 +1150,8 @@ impl DiffModel {
     fn clear(&mut self, status: DiffStatus) -> u64 {
         self.status = status;
         self.subject = None;
+        self.focus = None;
+        self.loaded.clear();
         self.files.clear();
         self.entries.clear();
         self.set_rows(Vec::new());
@@ -987,11 +1159,12 @@ impl DiffModel {
         self.refresh_marked();
         self.flow.reset_scroll();
         self.images.clear();
+        self.uassets.clear();
         self.chosen.clear();
         self.folded.clear();
         self.range.clear();
         self.contexts.clear();
-        self.gate.begin()
+        self.supersede()
     }
 
     pub fn apply(
@@ -1004,21 +1177,22 @@ impl DiffModel {
         }
         match outcome {
             Ok(files) => {
-                let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
-                self.images = files
+                self.loaded = files.into_iter().map(Into::into).collect();
+                self.images = self
+                    .loaded
                     .iter()
-                    .flat_map(|file| blob_oids(file))
-                    .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
+                    .flat_map(|file| picture_ids(file))
+                    .flatten()
+                    .map(|picture| (picture, ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
-                self.contexts = files.iter().map(|file| initial_gaps(file)).collect();
-                self.folded.clear();
-                let rows = self.laid_out(&files);
-                self.set_rows(rows);
-                self.entries = files.iter().map(|file| file_entry(file)).collect();
-                self.files = files;
-                self.refresh_marked();
-                self.chosen.clear();
-                self.range.clear();
+                self.uassets = self
+                    .loaded
+                    .iter()
+                    .flat_map(|file| uasset_blobs(file))
+                    .map(|(key, _)| (key.clone(), UassetPreview::Loading))
+                    .collect();
+                self.entries = self.loaded.iter().map(|file| file_entry(file)).collect();
+                self.present();
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
             }
@@ -1033,6 +1207,49 @@ impl DiffModel {
         }
     }
 
+    fn present(&mut self) {
+        self.files = match self.scope {
+            DiffScope::Scrolling => self.loaded.clone(),
+            DiffScope::PerFile => {
+                let focused = self.focused().and_then(|index| self.loaded.get(index));
+                focused.cloned().into_iter().collect()
+            }
+        };
+        self.folded.clear();
+        self.chosen.clear();
+        self.range.clear();
+        self.less_all_context();
+    }
+
+    pub fn scope(&self) -> DiffScope {
+        self.scope
+    }
+
+    pub fn set_scope(&mut self, scope: DiffScope) {
+        if self.scope != scope {
+            self.scope = scope;
+            self.present();
+        }
+    }
+
+    pub fn focused(&self) -> Option<usize> {
+        match (self.scope, &self.focus) {
+            (DiffScope::Scrolling, _) => None,
+            (DiffScope::PerFile, None) => (!self.loaded.is_empty()).then_some(0),
+            (DiffScope::PerFile, Some(path)) => {
+                self.entries.iter().position(|entry| entry.path == *path).or_else(|| {
+                    self.loaded
+                        .iter()
+                        .position(|file| file.old_path.as_deref() == Some(path.as_ref()))
+                })
+            }
+        }
+    }
+
+    pub fn focused_path(&self) -> Option<&str> {
+        Some(self.entries.get(self.focused()?)?.path.as_ref())
+    }
+
     pub fn refresh(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
@@ -1040,11 +1257,11 @@ impl DiffModel {
         if self.status == DiffStatus::Ready
             && outcome
                 .as_ref()
-                .is_ok_and(|files| files.iter().eq(self.files.iter().map(Arc::as_ref)))
+                .is_ok_and(|files| files.iter().eq(self.loaded.iter().map(Arc::as_ref)))
         {
             return DiffEffect::Unchanged;
         }
-        let generation = self.gate.begin();
+        let generation = self.supersede();
         self.apply(generation, outcome)
     }
 
@@ -1055,34 +1272,57 @@ impl DiffModel {
     pub fn apply_image(
         &mut self,
         generation: u64,
-        oid: &str,
-        outcome: Result<ImageBlobRead>,
-        measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
+        picture: &PictureId,
+        outcome: Result<LoadedImage>,
     ) -> DiffEffect {
-        if !self.gate.admits(generation) {
-            return DiffEffect::Stale;
-        }
-        match outcome {
-            Ok(read) => {
-                let (preview, unreadable) = image_preview(read, measure);
-                self.images.insert(oid.to_owned(), preview);
-                match (unreadable, self.images.get(oid)) {
-                    (Some(error), _) => DiffEffect::Failed(error.to_string()),
-                    (None, Some(ImagePreview::Notice(ImageNotice::Unavailable))) => {
-                        DiffEffect::Failed(oid.to_owned())
-                    }
-                    (None, _) => DiffEffect::Applied,
-                }
-            }
-            Err(error) => {
-                self.images.insert(oid.to_owned(), ImagePreview::Notice(ImageNotice::Unavailable));
-                DiffEffect::Failed(error.to_string())
-            }
-        }
+        apply_blob_preview(
+            (&self.gate, generation),
+            &mut self.images,
+            (picture, &picture.oid),
+            outcome,
+            |read| read,
+            ImagePreview::Notice(ImageNotice::Unavailable),
+            |preview| matches!(preview, ImagePreview::Notice(ImageNotice::Unavailable)),
+        )
     }
 
-    pub fn pending_images(&self) -> Vec<String> {
+    pub fn pending_images(&self) -> Vec<PictureId> {
         self.images.keys().cloned().collect()
+    }
+
+    pub fn apply_uasset(
+        &mut self,
+        generation: u64,
+        oid: &str,
+        outcome: Result<UassetSummaryRead>,
+        renderer: SvgRenderer,
+    ) -> DiffEffect {
+        apply_blob_preview(
+            (&self.gate, generation),
+            &mut self.uassets,
+            (&oid.to_owned(), oid),
+            outcome,
+            |read| uasset_preview(read, renderer),
+            UassetPreview::Notice(UassetSummaryRead::Unavailable),
+            |preview| matches!(preview, UassetPreview::Notice(UassetSummaryRead::Unavailable)),
+        )
+    }
+
+    pub fn pending_uassets(&self) -> Vec<(String, DiffBlob)> {
+        self.loaded
+            .iter()
+            .flat_map(|file| uasset_blobs(file))
+            .map(|(key, blob)| (key.clone(), blob.clone()))
+            .collect()
+    }
+
+    pub fn wanted(&self) -> Weak<()> {
+        Arc::downgrade(&self.wanted)
+    }
+
+    fn supersede(&mut self) -> u64 {
+        self.wanted = Arc::default();
+        self.gate.begin()
     }
 
     pub fn generation(&self) -> u64 {
@@ -1232,12 +1472,43 @@ impl DiffModel {
         })
     }
 
+    pub fn set_review(&mut self, review: ReviewRevisions) {
+        self.sources.set_review(review);
+        self.source_revision += 1;
+    }
+
+    pub fn cached_source(
+        &self,
+        language: SyntaxLanguage,
+        path: &str,
+        side: DiffSide,
+    ) -> Option<SourceSyntax> {
+        let lookup = match side {
+            DiffSide::Old => self.old_path_of(path)?,
+            DiffSide::New => path,
+        };
+        self.sources.cached(language, lookup, side)
+    }
+
+    fn old_path_of(&self, new_path: &str) -> Option<&str> {
+        self.loaded
+            .iter()
+            .find(|file| file.new_path.as_deref() == Some(new_path))?
+            .old_path
+            .as_deref()
+    }
+
+    pub fn source_revision(&self) -> u64 {
+        self.source_revision
+    }
+
     pub fn source_requests(&mut self) -> Vec<SourceRequest> {
         self.sources.pending(&self.files, self.gate.current())
     }
 
     pub fn apply_sources(&mut self, outcome: Result<ParsedSources>) -> DiffEffect {
         let admitted = outcome.and_then(|parsed| self.sources.admit(parsed));
+        self.source_revision += 1;
         self.reflow();
         match admitted {
             Ok(()) => DiffEffect::Applied,
@@ -1248,7 +1519,12 @@ impl DiffModel {
     pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
         self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
         self.threads = threads;
-        self.set_revealed(None);
+        self.revealed = None;
+        self.reflow();
+    }
+
+    pub fn recolor_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
+        self.threads = threads;
         self.reflow();
     }
 
@@ -1399,15 +1675,16 @@ impl DiffModel {
         self.files.get(file)?.new_path.as_deref()
     }
 
+    pub fn listed_path(&self, index: usize) -> Option<&str> {
+        self.loaded.get(index)?.new_path.as_deref()
+    }
+
     pub fn new_paths(&self) -> Vec<String> {
-        self.files.iter().filter_map(|file| file.new_path.clone()).collect()
+        self.loaded.iter().filter_map(|file| file.new_path.clone()).collect()
     }
 
     pub fn file_titles(&self) -> impl Iterator<Item = &SharedString> {
-        self.rows.iter().filter_map(|row| match row {
-            DiffRow::File(header) => Some(&header.title),
-            _ => None,
-        })
+        self.entries.iter().map(|entry| &entry.title)
     }
 
     pub fn file_entries(&self) -> &[FileEntry] {
@@ -1455,7 +1732,8 @@ impl DiffModel {
     }
 
     pub fn file_stats_at(&self, top: usize) -> Option<FileStats> {
-        Some(self.entries.get(self.file_index_at(top)?)?.stats)
+        let shown = self.file_index_at(top)?;
+        Some(self.entries.get(self.focused().or(Some(shown))?)?.stats)
     }
 
     pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
@@ -1490,11 +1768,21 @@ impl DiffModel {
             .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
     }
 
-    pub fn locate_file(&self, title: &str) -> FileLocation {
+    pub fn reveal_file(&mut self, title: &str) -> FileLocation {
+        let named =
+            |shown: &str| shown == title || (title.ends_with('/') && shown.starts_with(title));
+        let listed = self.entries.iter().find(|entry| named(entry.title.as_ref()));
+        if let Some(path) = listed.map(|entry| entry.path.clone()) {
+            let before = self.focused();
+            self.focus = Some(path);
+            if self.focused() != before {
+                self.present();
+            }
+        }
         let row = self
             .rows
             .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title));
+            .position(|row| matches!(row, DiffRow::File(header) if named(&header.title)));
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,
@@ -1508,7 +1796,11 @@ impl DiffModel {
         &self.rows[start..end]
     }
 
-    pub fn preview(&self, oid: Option<&str>) -> Option<&ImagePreview> {
-        self.images.get(oid?)
+    pub fn preview(&self, picture: Option<&PictureId>) -> Option<&ImagePreview> {
+        self.images.get(picture?)
+    }
+
+    pub fn uasset_preview(&self, oid: Option<&str>) -> Option<&UassetPreview> {
+        self.uassets.get(oid?)
     }
 }

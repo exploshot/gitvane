@@ -9,21 +9,21 @@ use std::time::Duration;
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
-    AutotagOption, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, ObjectType, Oid,
-    ProxyOptions, PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort,
-    StatusOptions, Tree,
+    AutotagOption, Commit, ErrorCode, FetchOptions, FileMode, MergeOptions, ObjectType, Oid,
+    PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort, StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 use shared_types::{
-    ConfiguredSubtreeRemote, SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry,
-    SubtreeProvenanceSkips, SubtreePushOutcome, SubtreePushRequest,
+    ConfiguredSubtreeRemote, SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeAddRequest,
+    SubtreeEntry, SubtreeProvenanceSkips, SubtreePullRequest, SubtreePushOutcome,
+    SubtreePushRequest,
 };
 
-use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
+use crate::conflicts::conflict_paths;
 use crate::credentials::CredentialSource;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::{DetachedPush, classify_remote_url, push_commit_to_url};
-use crate::repository::{git_err, open_repository};
+use crate::repository::git_err;
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
 use crate::subtrees::trailers::{parse_subtree_split_claim, parse_subtree_trailers};
@@ -66,27 +66,17 @@ const REFS_PREFIX: &str = "refs/";
 const GITMODULES_FILE: &str = ".gitmodules";
 const GITMODULES_PATH_KEY: &str = "path";
 
-pub fn add_subtree(
-    repo_path: &str,
-    prefix: &str,
-    remote_url: &str,
-    git_ref: &str,
-    squash: bool,
-) -> Result<SubtreeEntry, Error> {
-    add_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None, &|| Ok(()))
-}
-
 pub fn add_subtree_with_remote(
     repo_path: &str,
-    prefix: &str,
-    remote_url: &str,
-    git_ref: &str,
-    squash: bool,
-    configured_remote: Option<&ConfiguredSubtreeRemote>,
+    request: &SubtreeAddRequest,
+    environment: crate::GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeEntry, Error> {
+    let SubtreeAddRequest { prefix, remote_url, git_ref, squash, configured_remote } = request;
+    let squash = *squash;
+    let configured_remote = configured_remote.as_ref();
     checkpoint()?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_clean_operation(ADD_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(ADD_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(ADD_OPERATION, err))?;
@@ -127,26 +117,14 @@ pub fn add_subtree_with_remote(
     // pre-mutation tree while checking out, or libgit2 treats the
     // untouched worktree as conflicting with the new baseline.
     checkpoint()?;
-    if let Err(err) = checkout_scoped(ADD_OPERATION, &repo, &new_tree, prefix) {
-        return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    if let Err(err) = checkpoint() {
-        return Err(recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    let commit_oid =
-        match repo.commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents) {
-            Ok(oid) => oid,
-            Err(err) => {
-                return Err(recover_or_combine(
-                    ADD_OPERATION,
-                    &repo,
-                    &head,
-                    &head_tree,
-                    prefix,
-                    git_err(ADD_OPERATION, err),
-                ));
-            }
-        };
+    require_clean_at_prefix(ADD_OPERATION, prefix, &repo)?;
+    let recover =
+        |err| recover_or_combine(ADD_OPERATION, &repo, &head, &head_tree, &new_tree, prefix, err);
+    checkout_scoped(ADD_OPERATION, &repo, &head_tree, &new_tree, prefix, recover)?;
+    checkpoint().map_err(recover)?;
+    let commit_oid = repo
+        .commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents)
+        .map_err(|err| recover(git_err(ADD_OPERATION, err)))?;
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -157,27 +135,17 @@ pub fn add_subtree_with_remote(
     })
 }
 
-pub fn pull_subtree(
-    repo_path: &str,
-    prefix: &str,
-    remote_url: &str,
-    git_ref: &str,
-    squash: bool,
-) -> Result<SubtreeEntry, Error> {
-    pull_subtree_with_remote(repo_path, prefix, remote_url, git_ref, squash, None, &|| Ok(()))
-}
-
 pub fn pull_subtree_with_remote(
     repo_path: &str,
-    prefix: &str,
-    remote_url: &str,
-    git_ref: &str,
-    squash: bool,
-    configured_remote: Option<&ConfiguredSubtreeRemote>,
+    request: &SubtreePullRequest,
+    environment: crate::GitEnvironmentPolicy,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SubtreeEntry, Error> {
+    let SubtreePullRequest { prefix, remote_url, git_ref, squash, configured_remote } = request;
+    let squash = *squash;
+    let configured_remote = configured_remote.as_ref();
     checkpoint()?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_clean_operation(PULL_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PULL_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(PULL_OPERATION, err))?;
@@ -243,27 +211,15 @@ pub fn pull_subtree_with_remote(
     let parents: Vec<&Commit<'_>> = if squash { vec![&head] } else { vec![&head, &fetched] };
     // see NGG-193: checkout before commit, same reasoning as add_subtree.
     checkpoint()?;
-    if let Err(err) = checkout_scoped(PULL_OPERATION, &repo, &merged_tree, prefix) {
-        return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    if let Err(err) = checkpoint() {
-        return Err(recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, prefix, err));
-    }
-    let commit_oid =
-        match repo.commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
-        {
-            Ok(oid) => oid,
-            Err(err) => {
-                return Err(recover_or_combine(
-                    PULL_OPERATION,
-                    &repo,
-                    &head,
-                    &head_tree,
-                    prefix,
-                    git_err(PULL_OPERATION, err),
-                ));
-            }
-        };
+    require_clean_at_prefix(PULL_OPERATION, prefix, &repo)?;
+    let recover = |err| {
+        recover_or_combine(PULL_OPERATION, &repo, &head, &head_tree, &merged_tree, prefix, err)
+    };
+    checkout_scoped(PULL_OPERATION, &repo, &head_tree, &merged_tree, prefix, recover)?;
+    checkpoint().map_err(recover)?;
+    let commit_oid = repo
+        .commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
+        .map_err(|err| recover(git_err(PULL_OPERATION, err)))?;
 
     Ok(SubtreeEntry {
         prefix: prefix.to_string(),
@@ -278,8 +234,9 @@ pub fn subtree_push_credential_identity(
     repo_path: &str,
     prefix: &str,
     remote_url: &str,
+    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<crate::RemoteIdentity>, Error> {
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let url = validated_remote_url(PUSH_OPERATION, prefix, &repo, remote_url, None)?;
     let scheme = sanitized_url(&url.fetch_url)
         .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
@@ -304,7 +261,7 @@ pub fn push_subtree_with_remote(
     let bounded = with_deadline(&phase_checkpoint, SCAN_TIME_BUDGET, PUSH_DEADLINE_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
-    let repo = open_repository(repo_path)?;
+    let repo = crate::caller_config::open(repo_path, environment)?;
     require_clean_operation(PUSH_OPERATION, prefix, &repo)?;
     let head = existing_head_commit(PUSH_OPERATION, prefix, &repo)?;
     let head_tree = head.tree().map_err(|err| git_err(PUSH_OPERATION, err))?;
@@ -345,6 +302,7 @@ pub fn push_subtree_with_remote(
             },
         )?;
     } else {
+        transport_checkpoint(crate::TransportCheckpointPhase::PushBeforeUpload)?;
         push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
     }
     checkpoint()?;
@@ -707,7 +665,7 @@ fn require_clean_operation(
     prefix: &str,
     repo: &Repository,
 ) -> Result<(), Error> {
-    if crate::validation::repository_operation_in_progress(repo) {
+    if crate::sequence_state::repository_operation_in_progress(repo)? {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::OperationInProgress));
     }
     Ok(())
@@ -851,8 +809,12 @@ pub struct SubtreeSource {
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
 
-pub fn subtree_source(repo_path: &str, remote_url: &str) -> Result<SubtreeSource, Error> {
-    let repo = open_repository(repo_path)?;
+pub fn subtree_source(
+    repo_path: &str,
+    remote_url: &str,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<SubtreeSource, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
     let (url, configured) = resolved_remote_url(SOURCE_OPERATION, &repo, remote_url)?;
     let configured_remote = configured
         .then(|| ConfiguredSubtreeRemote { name: remote_url.to_owned(), url: url.clone() });
@@ -1125,21 +1087,15 @@ pub(super) fn perform_fetch(
     }
     let headers = fetch_headers(operation, repo, url, configured)?;
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
-    let mut proxy = ProxyOptions::new();
-    if matches!(source.scheme, SubmoduleUrlScheme::Http | SubmoduleUrlScheme::Https) {
-        let configured_proxy = remote.http_proxy_config().map_err(fault)?;
-        if !configured_proxy.is_empty() {
-            proxy.url(&configured_proxy).map_err(fault)?;
-        }
-    }
+    let session = crate::remotes::RemoteSession::open(
+        url,
+        &crate::MissingCredentialSource,
+        crate::RemoteIntent::Fetch,
+        crate::remotes::SshContext::new(repo, crate::GitEnvironmentPolicy::ScrubInherited),
+    )?;
     let failure = Cell::new(None);
-    let check = || match checkpoint() {
-        Ok(()) => true,
-        Err(error) => {
-            failure.set(Some(error));
-            false
-        }
-    };
+    let check = || crate::remotes::continue_transport(checkpoint, &failure);
+    let (mut callbacks, proxy) = session.connection_options(&remote, crate::RemoteIntent::Fetch)?;
     let mut options = FetchOptions::new();
     options
         .follow_redirects(RemoteRedirect::None)
@@ -1148,7 +1104,6 @@ pub(super) fn perform_fetch(
         .update_fetchhead(false)
         .custom_headers(&headers)
         .map_err(fault)?;
-    let mut callbacks = RemoteCallbacks::new();
     callbacks.transfer_progress(|_| check());
     callbacks.sideband_progress(|_| check());
     options.remote_callbacks(callbacks);
@@ -1220,18 +1175,12 @@ fn rollback_prefix(
     repo: &Repository,
     head: &Commit<'_>,
     head_tree: &Tree<'_>,
+    applied_tree: &Tree<'_>,
     prefix: &str,
 ) -> Result<(), Error> {
+    checkout_scoped(operation, repo, applied_tree, head_tree, prefix, std::convert::identity)?;
     let literal_prefix = literal_pathspec_segment(prefix);
     let child_glob = format!("{literal_prefix}{CHILD_GLOB_SUFFIX}");
-    let mut checkout = CheckoutBuilder::new();
-    checkout.force();
-    checkout.remove_untracked(true);
-    checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
-    checkout.path(child_glob.clone()).map_err(|err| git_err(operation, err))?;
-    require_unfiltered_checkout(repo, Some(head_tree.as_object()), None, &checkout)?
-        .checkout_tree(head_tree.as_object(), Some(&mut checkout))
-        .map_err(|err| git_err(operation, err))?;
     repo.reset_default(Some(head.as_object()), [literal_prefix, child_glob])
         .map_err(|err| git_err(operation, err))
 }
@@ -1241,10 +1190,11 @@ fn recover_or_combine(
     repo: &Repository,
     head: &Commit<'_>,
     head_tree: &Tree<'_>,
+    applied_tree: &Tree<'_>,
     prefix: &str,
     original: Error,
 ) -> Error {
-    match rollback_prefix(operation, repo, head, head_tree, prefix) {
+    match rollback_prefix(operation, repo, head, head_tree, applied_tree, prefix) {
         Ok(()) => original,
         Err(rollback_err) => Error::SubtreeRollbackFailed {
             operation,
@@ -1318,19 +1268,26 @@ fn grafted_tree(
 fn checkout_scoped(
     operation: &'static str,
     repo: &Repository,
+    baseline: &Tree<'_>,
     tree: &Tree<'_>,
     prefix: &str,
+    recover: impl FnOnce(Error) -> Error,
 ) -> Result<(), Error> {
     let literal_prefix = literal_pathspec_segment(prefix);
     let mut checkout = CheckoutBuilder::new();
-    checkout.safe();
+    checkout.safe().overwrite_ignored(false).baseline(baseline);
     checkout.path(literal_prefix.clone()).map_err(|err| git_err(operation, err))?;
     checkout
         .path(format!("{literal_prefix}{CHILD_GLOB_SUFFIX}"))
         .map_err(|err| git_err(operation, err))?;
     require_unfiltered_checkout(repo, Some(tree.as_object()), None, &checkout)?
         .checkout_tree(tree.as_object(), Some(&mut checkout))
-        .map_err(|err| git_err(operation, err))
+        .map_err(|err| match err.code() {
+            ErrorCode::Conflict => {
+                refused(operation, prefix, SubtreeMutationRefusal::DirtyWorktree)
+            }
+            _ => recover(git_err(operation, err)),
+        })
 }
 
 fn literal_pathspec_segment(path: &str) -> String {
@@ -1397,16 +1354,6 @@ fn resolve_previous_split_tree<'repo>(
         }
         Err(err) => Err(git_err(operation, err)),
     }
-}
-
-fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
-    let paths = conflicted_index_paths(index, operation).map_err(|error| match error {
-        ConflictPathsError::NonUtf8(_) => {
-            Error::Git { operation, detail: NON_UTF8_CONFLICT_PATH.to_string() }
-        }
-        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
-    })?;
-    Ok(paths.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use super::discard_confirmation;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ScrollHandle, SharedString, div, px};
+use gpui::{Div, ElementId, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
@@ -18,56 +18,70 @@ use crate::element_ids::{
     CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID,
     INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG,
-    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG,
+    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG, OPERATION_SKIP_SLUG,
     OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
     REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
     REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
-    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX, SESSIONS_PANEL_SELECTOR,
-    UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_close_id, recovery_continue_id, session_resume_id,
+    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX,
+    SEQUENCE_ABORT_CONFIRMATION, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID,
+    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_pane_id,
+    integration_choice_id, operation_button_id, recovery_abort_id, recovery_close_id,
+    recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState,
     IntegrationDialog, OperationAction, OperationKind, PageMove, RebaseDraft, RebaseTyped,
-    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
-    integration_label, integration_slug, short_oid,
+    RecoveryRow, RepositoryData, ResultEditor, SessionRow, StepMove, UndoOffer,
+    integration_commits_line, integration_label, integration_slug, short_oid,
 };
 use crate::molecules::{
-    HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state,
-    file_row_fill, hunk_stepper, labeled_input, muted_row, panel_frame, panel_header,
-    rebase_preview_row, rebase_step_row, recovery_row,
+    HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_file_row,
+    conflict_pane, empty_state, file_row_fill, hunk_stepper, labeled_input, muted_row, panel_frame,
+    panel_header, rebase_preview_row, rebase_step_row, recovery_row,
 };
 use crate::theme;
 use gpui_base::v_flex;
 
-const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
+const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 5] = [
+    (OPERATION_FORGET_SLUG, copy::OPS_FORGET, OperationAction::Forget),
     (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
     (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
     (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
     (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
 ];
 
-pub fn operations_toolbar(kind: OperationKind, on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn sequence_abort(kind: OperationKind, on_action: &ActionHandler<OperationAction>) -> Div {
+    discard_confirmation(
+        SEQUENCE_ABORT_CONFIRMATION,
+        copy::SEQUENCE_ABORT_TITLE,
+        kind.job_label(),
+        copy::SEQUENCE_ABORT_WARNING,
+        copy::REBASE_ABORT_CONFIRM,
+        Box::new(action_click(on_action, OperationAction::ConfirmAbort)),
+        Box::new(action_click(on_action, OperationAction::CancelAbort)),
+    )
+}
+
+pub fn operations_toolbar(
+    data: &RepositoryData,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_1()
-        .children(
-            ACTIVE_BUTTONS
-                .into_iter()
-                .filter(|(_, _, action)| kind.supports_skip() || *action != OperationAction::Skip)
-                .map(|(slug, label, action)| {
-                    div().debug_selector(|| operation_button_id(slug).to_string()).child(
-                        secondary_button(
-                            operation_button_id(slug),
-                            label,
-                            action_click(on_action, action),
-                        ),
-                    )
-                }),
-        )
+        .children(ACTIVE_BUTTONS.into_iter().filter(|(_, _, action)| data.offers(*action)).map(
+            |(slug, label, action)| {
+                div().debug_selector(|| operation_button_id(slug).to_string()).child(
+                    secondary_button(
+                        operation_button_id(slug),
+                        label,
+                        action_click(on_action, action),
+                    ),
+                )
+            },
+        ))
 }
 
 pub fn integration_dialog(
@@ -364,6 +378,21 @@ pub struct ConflictScrolls {
     pub theirs: ScrollHandle,
 }
 
+fn conflict_submit(
+    model: &ConflictsModel,
+    on_action: &ActionHandler<OperationAction>,
+) -> Stateful<Div> {
+    button(
+        ButtonKind::Primary,
+        CONFLICTS_SUBMIT_ID,
+        copy::CONFLICT_SUBMIT,
+        press_if(
+            !model.files().is_empty(),
+            action_click(on_action, OperationAction::SubmitConflicts),
+        ),
+    )
+}
+
 pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
@@ -376,52 +405,31 @@ pub fn conflicts_panel(
             model.files().len(),
         ))),
     );
-    let footer = layout::row(layout::LOOSE)
-        .child(button(
-            ButtonKind::Secondary,
-            CONFLICTS_SUBMIT_ID,
-            copy::CONFLICT_SUBMIT,
-            press_if(
-                !model.files().is_empty(),
-                action_click(on_action, OperationAction::SubmitConflicts),
-            ),
-        ))
-        .child(text_action(
-            CONFLICTS_CLOSE_ID,
-            copy::OPS_CLOSE,
-            press(action_click(on_action, OperationAction::CloseConflicts)),
-        ));
     let Some(selected) = model.selected() else {
         return panel_frame(CONFLICTS_PANEL_SELECTOR)
             .child(header)
             .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
-            .child(footer);
+            .child(layout::row(layout::LOOSE).child(conflict_submit(model, on_action)).child(
+                text_action(
+                    CONFLICTS_CLOSE_ID,
+                    copy::OPS_CLOSE,
+                    press(action_click(on_action, OperationAction::CloseConflicts)),
+                ),
+            ));
     };
     let files = v_flex().w(px(theme::PANE_NAV_DEFAULT_PX)).flex_none().children(
         model.files().iter().enumerate().map(|(index, file)| {
-            let resolved = if file.is_resolved() {
-                copy::marked(copy::MARK_DONE, &file.path)
-            } else {
-                file.path.clone()
-            };
-            let label = if index == model.selected_index() {
-                copy::marked(copy::MARK_CURRENT, &resolved)
-            } else {
-                resolved
-            };
-            div().child(text_action(
+            conflict_file_row(
                 conflict_file_id(index),
-                SharedString::from(label),
-                press(action_click(on_action, OperationAction::SelectConflict(index))),
-            ))
+                SharedString::from(file.path.clone()),
+                file.is_resolved(),
+                index == model.selected_index(),
+                action_click(on_action, OperationAction::SelectConflict(index)),
+            )
         }),
     );
     let result_pane = match result_field {
-        Some(field) => conflict_editor_pane(
-            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
-            copy::CONFLICT_RESULT,
-            field,
-        ),
+        Some(field) => conflict_editor_pane(copy::CONFLICT_RESULT, field),
         None => conflict_pane(
             conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
             copy::CONFLICT_RESULT,
@@ -446,6 +454,7 @@ pub fn conflicts_panel(
         .flex()
         .flex_1()
         .min_w_0()
+        .min_h_0()
         .gap_2()
         .children(ancestor)
         .child(conflict_pane(
@@ -461,11 +470,45 @@ pub fn conflicts_panel(
             Some(&selected.theirs),
             &scrolls.theirs,
         ));
+    let toolbar = layout::wrap(layout::LOOSE)
+        .items_center()
+        .child(hunk_navigation(selected, on_action))
+        .child(secondary_button(
+            CONFLICT_OURS_ID,
+            copy::CONFLICT_TAKE_OURS,
+            action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
+        ))
+        .child(secondary_button(
+            CONFLICT_THEIRS_ID,
+            copy::CONFLICT_TAKE_THEIRS,
+            action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
+        ))
+        .child(text_action(
+            CONFLICT_ANCESTOR_TOGGLE_ID,
+            ancestor_label,
+            press(action_click(on_action, OperationAction::ToggleAncestor)),
+        ))
+        .child(
+            layout::inline(layout::LOOSE)
+                .ml_auto()
+                .child(text_action(
+                    CONFLICTS_CLOSE_ID,
+                    copy::OPS_CLOSE,
+                    press(action_click(on_action, OperationAction::CloseConflicts)),
+                ))
+                .child(conflict_submit(model, on_action)),
+        );
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(case_notice(selected))
-        .child(layout::row(layout::NORMAL).child(files).child(panes))
-        .child(hunk_navigation(selected, on_action))
+        .child(
+            layout::row(layout::NORMAL)
+                .flex_1()
+                .min_h(px(theme::CONFLICT_PANES_MIN_HEIGHT_PX))
+                .child(files)
+                .child(panes),
+        )
+        .child(toolbar)
         .children(selected.editor.as_ref().map(|editor| {
             scrollbar_frame(
                 (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
@@ -479,25 +522,6 @@ pub fn conflicts_panel(
             .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
             .flex_none()
         }))
-        .child(
-            layout::row(layout::LOOSE)
-                .child(secondary_button(
-                    CONFLICT_OURS_ID,
-                    copy::CONFLICT_TAKE_OURS,
-                    action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
-                ))
-                .child(secondary_button(
-                    CONFLICT_THEIRS_ID,
-                    copy::CONFLICT_TAKE_THEIRS,
-                    action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
-                ))
-                .child(text_action(
-                    CONFLICT_ANCESTOR_TOGGLE_ID,
-                    ancestor_label,
-                    press(action_click(on_action, OperationAction::ToggleAncestor)),
-                )),
-        )
-        .child(footer)
 }
 
 fn bounds_field(

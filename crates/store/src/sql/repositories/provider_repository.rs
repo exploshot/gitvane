@@ -177,9 +177,8 @@ pub(crate) fn all_for_account(
 
 pub(crate) fn list_active(snapshot: &Snapshot) -> Result<Vec<ProviderRepositoryRecord>> {
     Ok(snapshot
-        .scan_prefix(&PROVIDER_REPOSITORIES, &RecordKey::new())?
+        .scan_values(&PROVIDER_REPOSITORIES, &RecordKey::new())?
         .into_iter()
-        .map(|(_, entry)| entry.value)
         .filter(|history| !history.superseded)
         .map(|history| history.repository)
         .collect())
@@ -276,13 +275,4 @@ pub(crate) fn stage_register(
     };
     stage_upsert(snapshot, writes, &repository, released)?;
     Ok(repository)
-}
-
-#[cfg(feature = "test-fixtures")]
-pub fn stage_upsert_for_test(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    record: &ProviderRepositoryRecord,
-) -> Result<()> {
-    stage_upsert(snapshot, writes, record, None)
 }

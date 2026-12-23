@@ -59,11 +59,6 @@ pub(super) fn bounded_cli_stderr_tail(bytes: &[u8]) -> Result<Option<CliStderrTa
     CliStderrTail::try_from(tail.to_owned()).map(Some)
 }
 
-#[cfg(feature = "test-support")]
-pub fn bounded_cli_stderr_tail_for_test(bytes: &[u8]) -> Result<Option<CliStderrTail>> {
-    bounded_cli_stderr_tail(bytes)
-}
-
 pub(super) fn last_turn_failed_message(output: &str) -> Option<CliExitDiagnostic> {
     let mut last = None;
     for line in output.lines() {
@@ -167,7 +162,8 @@ pub(super) async fn validated_failure_artifacts(
         Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { cause, .. } }) => {
             let failure = match failure {
                 existing @ (RunFailure::OutputInvalid { .. }
-                | RunFailure::RunnerHostRejected { .. }) => existing,
+                | RunFailure::RunnerHostRejected { .. }
+                | RunFailure::ModelAccountRefused { .. }) => existing,
                 _ => RunFailure::OutputInvalid { cause },
             };
             Ok((failure, None))

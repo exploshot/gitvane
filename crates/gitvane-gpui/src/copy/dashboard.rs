@@ -10,6 +10,7 @@ pub const QUEUE_LABEL_REVIEW: &str = "Review requested";
 pub const QUEUE_LABEL_CHECKS: &str = "Checks failing";
 pub const QUEUE_LABEL_CONFLICTS: &str = "Merge conflicts";
 pub const QUEUE_LABEL_AGENT: &str = "Agent finished";
+pub const QUEUE_LABEL_AGENT_ASKS: &str = "Agent asks";
 pub const QUEUE_LABEL_BEHIND: &str = "Behind remote";
 pub const QUEUE_LABEL_MISSING: &str = "Repository missing";
 pub const RELOCATE_REPOSITORY: &str = "Locate";
@@ -47,7 +48,8 @@ pub const ACTIVITY_PROGRAMMES_FAILED: &str = "Programmes could not be loaded.";
 pub const ACTIVITY_RUNS_FAILED: &str = "Agent runs are unavailable.";
 pub const ACTIVITY_PROGRAMMES_UNLOADED: &str = "Open the Programme tab to load programmes.";
 pub const ACTIVITY_PROGRAMMES_EMPTY: &str = "No programmes yet.";
-pub const ACTIVITY_RUNS_UNLOADED: &str = "Loading agent runs\u{2026}";
+pub const ACTIVITY_RUNS_LOADING: &str = "Loading agent runs\u{2026}";
+pub const ACTIVITY_RUNS_UNLOADED: &str = "Open a repository to see its agent runs.";
 pub const ACTIVITY_RUNS_EMPTY: &str = "No agent runs.";
 pub const ACTIVITY_ACTIVE: &str = "Active";
 
@@ -64,10 +66,10 @@ pub fn state_changed(count: usize) -> String {
 }
 
 pub fn queue_review_text(count: usize) -> String {
-    match count {
-        1 => "1 pull request is waiting for your review".to_owned(),
-        _ => format!("{count} pull requests are waiting for your review"),
-    }
+    format!(
+        "{} waiting for your review",
+        super::plural(count, "pull request is", "pull requests are")
+    )
 }
 
 pub fn queue_behind_text(head: &str, count: u32) -> String {
@@ -75,18 +77,22 @@ pub fn queue_behind_text(head: &str, count: u32) -> String {
 }
 
 pub fn queue_checks_text(title: &str, failed: i64) -> String {
-    match failed {
-        1 => format!("{title}: 1 check failing"),
-        _ => format!("{title}: {failed} checks failing"),
-    }
+    format!("{title}: {}", super::plural(failed, "check failing", "checks failing"))
 }
 
 pub fn queue_plan_text(title: &str, needs_you: usize) -> String {
-    format!("{title}: {needs_you} need you")
+    format!("{title}: {}", super::plural(needs_you, "needs you", "need you"))
 }
 
 pub fn queue_agent_text(title: &str) -> String {
     format!("{title} finished")
+}
+
+pub fn queue_agent_asks_text(title: &str, calls: usize) -> String {
+    match calls {
+        1 => format!("{title} waits to use a tool"),
+        _ => format!("{title} waits to use tools: {calls} calls"),
+    }
 }
 
 pub fn queue_meta(source: &str, age: Option<&str>) -> String {
@@ -97,7 +103,11 @@ pub fn queue_meta(source: &str, age: Option<&str>) -> String {
 }
 
 pub fn queue_footer(review: usize, authored: usize) -> String {
-    format!("{review} pull requests need your review \u{b7} {authored} are yours")
+    format!(
+        "{} \u{b7} {}",
+        super::plural(review, "pull request needs your review", "pull requests need your review"),
+        super::plural(authored, "is yours", "are yours")
+    )
 }
 
 pub fn plan_steps(done: usize, total: usize) -> String {

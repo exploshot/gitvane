@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui::SharedString;
-use providers::contract::dto::visible_text;
+use providers::contract::dto::{MAX_JOB_LOG_SEARCH_QUERY_BYTES, visible_text};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderJobLog;
 
@@ -48,6 +48,7 @@ pub struct CheckLog {
     searched: Option<String>,
     hits: Vec<u64>,
     hit_rows: Vec<usize>,
+    hits_truncated: bool,
     position: Option<usize>,
     flow: TextFlow,
     timestamps: bool,
@@ -85,6 +86,7 @@ impl CheckLog {
             searched: None,
             hits: Vec::new(),
             hit_rows: Vec::new(),
+            hits_truncated: false,
             position: None,
             flow: TextFlow::default(),
             timestamps: true,
@@ -301,13 +303,18 @@ impl CheckLog {
         self.searched.as_deref() != (!query.is_empty()).then_some(query)
     }
 
-    pub fn search_query(&self) -> Option<String> {
-        let query = self.find.query();
-        (!query.is_empty()).then(|| query.to_owned())
+    pub fn find_refusal(&self) -> Option<&'static str> {
+        (self.find.query().len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES)
+            .then_some(copy::REVIEW_CHECK_LOG_QUERY_TOO_LONG)
     }
 
-    pub fn hit_count(&self) -> usize {
-        self.hits.len()
+    pub fn search_query(&self) -> Option<String> {
+        let query = self.find.query();
+        (!query.is_empty() && self.find_refusal().is_none()).then(|| query.to_owned())
+    }
+
+    pub fn find_counter(&self) -> String {
+        copy::review_check_log_find_counter(self.position, self.hits.len(), self.hits_truncated)
     }
 
     pub fn position(&self) -> Option<usize> {
@@ -331,6 +338,7 @@ impl CheckLog {
         self.searched = None;
         self.hits.clear();
         self.hit_rows.clear();
+        self.hits_truncated = false;
         self.position = None;
     }
 
@@ -377,6 +385,7 @@ impl CheckLog {
                 None => group.errors == 0,
             })
             .collect();
+        self.hits_truncated = log.search_hits_truncated;
         self.hits = log.search_hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
         self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();
         self.hit_rows.sort_unstable();

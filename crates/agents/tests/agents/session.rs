@@ -1,7 +1,3 @@
-#[macro_use]
-#[path = "../private/refusal.rs"]
-mod refusal_assertion;
-
 #[path = "../private/run_support.rs"]
 mod run_support;
 use run_support::{TestPermit, queued_record};

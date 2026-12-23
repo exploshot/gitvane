@@ -1,3 +1,6 @@
+#[macro_use]
+#[path = "../private/refusal.rs"]
+mod refusal_assertion;
 mod account_pool;
 #[path = "backend.rs"]
 mod backend;

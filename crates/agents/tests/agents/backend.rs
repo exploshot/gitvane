@@ -1,7 +1,3 @@
-#[macro_use]
-#[path = "../private/refusal.rs"]
-mod refusal_assertion;
-
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},

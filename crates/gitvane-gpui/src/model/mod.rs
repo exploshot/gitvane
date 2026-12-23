@@ -621,9 +621,7 @@ pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
     WindowControlAction, reconnected_repository,
 };
-pub use shell_entries::{
-    RepositoryDisplay, ShellEntry, ShellEntryKind, repository_display, shell_entries,
-};
+pub use shell_entries::{RepositoryDisplay, repository_display};
 pub use sidebar_focus::{
     SidebarFocus, SidebarKey, SidebarRow, SidebarStep, SidebarStop, SidebarTarget, sidebar_rows,
     sidebar_stops,

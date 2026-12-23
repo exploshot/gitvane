@@ -517,6 +517,36 @@ fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_messa
 }
 
 #[test]
+fn dragging_the_first_repository_tab_uses_repository_indexes() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    enable_session_restore(&store);
+    seed_session(&store, vec![session_tab(PRESENT), session_tab(THIRD_PATH)], PRESENT);
+    let mut cx = TestAppContext::single();
+    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    mounted.settle_launch_jobs();
+    assert_eq!(mounted.tab_count(), 2);
+    let first = mounted.bounds(tab_repository_id(0).to_string()).expect("first tab");
+    let second = mounted.bounds(tab_repository_id(1).to_string()).expect("second tab");
+    let mut target = second.center();
+    target.x = second.right();
+    mounted.cx.simulate_mouse_down(
+        first.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    mounted.cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    mounted.redraw();
+    mounted.cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    mounted.redraw();
+    let reordered = saved_session(&store);
+    let ids: Vec<_> = reordered.tabs.iter().map(|tab| tab.id.as_str()).collect();
+    assert_eq!(ids, [THIRD_PATH, PRESENT]);
+    assert_eq!(reordered.active_tab_id.as_deref(), Some(PRESENT));
+}
+
+#[test]
 fn a_session_is_not_restored_while_restore_on_launch_is_off() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
@@ -568,8 +598,7 @@ fn a_granted_repository_reopens_its_view_after_a_restart() {
 
 fn assert_remote_health_is_mounted(health: RemoteHealth, color: u32) {
     let mut cx = TestAppContext::single();
-    let window =
-        mount_tab(&mut cx, Some(TabStatus::Remote { host: REMOTE_HOST.to_owned(), health }));
+    let window = mount_tab(&mut cx, TabStatus::Remote { host: REMOTE_HOST.to_owned(), health });
     assert_eq!(pills_present(window), [false, true, true]);
     let dot =
         support::bounds(window, gitvane_gpui::element_ids::tab_remote_health_selector(0)).unwrap();
@@ -611,10 +640,10 @@ const REMOTE_HOST: &str = "build-host";
 const TAB_LABEL: &str = "project";
 
 struct TabHost {
-    status: Option<TabStatus>,
+    status: TabStatus,
 }
 
-fn mount_tab(cx: &mut TestAppContext, status: Option<TabStatus>) -> &mut VisualTestContext {
+fn mount_tab(cx: &mut TestAppContext, status: TabStatus) -> &mut VisualTestContext {
     let (_, window) = cx.add_window_view(move |_, _| TabHost { status });
     support::redraw(window);
     window
@@ -633,11 +662,7 @@ impl Render for TabHost {
                 icon: gitvane_gpui::atoms::IconName::Folder,
                 label: TAB_LABEL.into(),
                 current: true,
-                repository: self.status.clone().map(|status| TabRepository {
-                    index: 0,
-                    status,
-                    agents: 0,
-                }),
+                repository: TabRepository { index: 0, status: self.status.clone(), agents: 0 },
                 offset_px: 0.0,
                 width_px: f32::MAX,
             },

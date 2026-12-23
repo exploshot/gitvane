@@ -136,7 +136,6 @@ pub const RAIL_ACCOUNT_ID: &str = "rail-account";
 pub const ACCOUNT_MANAGE_ID: &str = "account-manage";
 const ACCOUNT_LINE_PREFIX: &str = "account-line-";
 pub const SEARCH_TRIGGER_ID: &str = "search-trigger";
-pub const TAB_DASHBOARD_ID: &str = "tab-dashboard";
 pub const TAB_MENU_ID: &str = "tab-menu";
 const TAB_MENU_SELECTED_PREFIX: &str = "tab-menu-selected-";
 const TAB_LOCAL_PREFIX: &str = "tab-local-";

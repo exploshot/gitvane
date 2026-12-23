@@ -39,7 +39,7 @@ use crate::model::{
     SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
     SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel,
     TabRect, TabStatus, TaskBase, WizardStep, default_clone_folder, local_listing_error,
-    palette_entries, repository_display, shell_entries, unavailable_line, unavailable_reason,
+    palette_entries, repository_display, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{
     FocusTrap, IssueClick, WindowControlHandler, dismissable_overlay, perform_window_control,
@@ -98,7 +98,6 @@ use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_
 use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
-const DASHBOARD_TABS: usize = 1;
 const WORKSPACE_TAB_SURFACE: &str = "graph";
 const LOCAL_REVIEW_SURFACE_PREFIX: &str = "localReview:";
 const TAB_ID_PREFIX: &str = "tab-";
@@ -1169,6 +1168,7 @@ impl AppShell {
         self.dismiss_ticket_cards(cx);
         self.show_page(cx);
         self.cancel_review_open_away_from(page, cx);
+        self.persist_tabs(cx);
         if page == ShellPage::PullRequests {
             self.load_local_pull_requests(cx);
         }
@@ -1558,7 +1558,11 @@ impl AppShell {
         for (position, tab) in &self.foreign {
             tabs.insert((*position).min(tabs.len()), tab.clone());
         }
-        let active_tab_id = self.foreign_active.clone().or(shown_active);
+        let active_tab_id = if self.navigation.page() == ShellPage::Dashboard {
+            None
+        } else {
+            self.foreign_active.clone().or(shown_active)
+        };
         Ok(WorkspaceSession { tabs, active_tab_id })
     }
 
@@ -1646,7 +1650,8 @@ impl AppShell {
         let WorkspaceSession { tabs, active_tab_id } = session;
         let active_id = match active_tab_id {
             Some(id) if tabs.iter().any(|tab| tab.id == id) => Some(id),
-            _ => tabs.first().map(|tab| tab.id.clone()),
+            Some(_) => tabs.first().map(|tab| tab.id.clone()),
+            None => None,
         };
         let mut active_shown = None;
         let mut refused = Vec::new();
@@ -1684,6 +1689,7 @@ impl AppShell {
             None => {
                 self.tabs.deactivate();
                 self.foreign_active = active_id;
+                self.navigation.reveal(ShellPage::Dashboard);
             }
         }
         if !refused.is_empty() {
@@ -1698,7 +1704,6 @@ impl AppShell {
             .tab_scroll
             .tab_rects()
             .iter()
-            .skip(DASHBOARD_TABS)
             .enumerate()
             .map(|(key, bounds)| TabRect {
                 key,
@@ -2300,6 +2305,7 @@ impl AppShell {
             self.navigation.select(page);
             self.show_page(cx);
             self.cancel_review_open_away_from(page, cx);
+            self.persist_tabs(cx);
         }
     }
 
@@ -2984,8 +2990,6 @@ impl Render for AppShell {
         let remote = self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned();
         let on_window: WindowControlHandler =
             Rc::new(|action, window, _| perform_window_control(action, window));
-        let entries =
-            shell_entries(self.navigation.page(), self.tabs.len(), self.tabs.active_index());
         if let Some(drag) = self.tab_drag.as_mut().filter(|drag| drag.is_active()) {
             let (pointer_x, pointer_y) = self.tab_pointer;
             let scrolled = self.tab_scroll.scroll_toward_edge(pointer_x);
@@ -3340,7 +3344,10 @@ impl Render for AppShell {
             .text_size(px(palette.font_size_px))
             .child(tab_strip(
                 TabStrip {
-                    entries: &entries,
+                    active_tab: self
+                        .tabs
+                        .active_index()
+                        .filter(|_| self.navigation.page() == ShellPage::Workspace),
                     repositories,
                     scroll: Rc::clone(&self.tab_scroll),
                     maximized: window.is_maximized(),
@@ -3365,7 +3372,7 @@ impl Render for AppShell {
                     .min_h_0()
                     .child(icon_rail(
                         self.navigation.page(),
-                        &entries,
+                        !self.tabs.is_empty(),
                         self.account_menu_open,
                         &account_lines,
                         &on_page,

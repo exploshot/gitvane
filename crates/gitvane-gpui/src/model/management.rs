@@ -337,7 +337,7 @@ impl ManagementConfirmation {
     }
 }
 
-pub fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
+fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
     let message = message.trim();
     ManagementPlan {
         operation: MutationOperation::SaveStash {

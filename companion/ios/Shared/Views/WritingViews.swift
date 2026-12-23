@@ -183,7 +183,7 @@ extension CompanionVerdict {
         switch self {
         case .comment: .verdictComment
         case .approve: .approve
-        case .requestChanges: .requestChanges
+        case .requestChanges: .verdictChanges
         }
     }
 

@@ -3550,17 +3550,6 @@
         }
       }
     },
-    "commentRangeHint" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tap the last line, or comment on the marked one."
-          }
-        }
-      }
-    },
     "commentReply" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3976,6 +3965,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A comment of this review cannot be shown whole on the phone. Submit it on the computer."
+          }
+        }
+      }
+    },
+    "verdictChanges" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes"
           }
         }
       }

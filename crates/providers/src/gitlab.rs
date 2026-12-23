@@ -51,6 +51,7 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
+const MERGE_PIPELINE_REFS: [&str; 2] = ["merge", "train"];
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
@@ -1330,6 +1331,80 @@ impl GitlabAdapter {
         })
     }
 
+    pub async fn change_standing(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeStanding> {
+        let mut path = self.repository_path(repository)?;
+        let project = self.client.get(&borrow_path(&path)).await?;
+        let merge_methods = match project.get("squash_option").and_then(Value::as_str) {
+            Some("never") => vec![ProviderMergeMethod::Merge],
+            Some("always") => vec![ProviderMergeMethod::Squash],
+            Some("default_on" | "default_off") => {
+                vec![ProviderMergeMethod::Merge, ProviderMergeMethod::Squash]
+            }
+            Some(_) | None => Vec::new(),
+        };
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&current, self.scope().instance(), repository)?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
+        let reviewers = wire::list(&current, "reviewers")?
+            .iter()
+            .map(|reviewer| wire::text(reviewer, "username"))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ChangeStanding {
+            change,
+            labels: label_names(&current)?,
+            reviewers,
+            merge_methods: Some(merge_methods),
+            auto_merge: wire::optional_flag(&current, "merge_when_pipeline_succeeds")?
+                != Some(false),
+        })
+    }
+
+    pub async fn head_pipeline(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+    ) -> Result<Option<HeadPipeline>> {
+        let project = self.repository_path(repository)?;
+        let mut path = project.clone();
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        if wire::commit_oid_field(&current, "sha")? != expected_head {
+            return Err(wire::review_head_changed());
+        }
+        let Some(pipeline) = wire::optional_object(&current, "head_pipeline")? else {
+            return Ok(None);
+        };
+        let owner = RemoteRepositoryId::from_number(wire::count(pipeline, "project_id")?);
+        if &owner != repository.remote_id() {
+            return Ok(None);
+        }
+        let sha = wire::commit_oid_field(pipeline, "sha")?;
+        if sha != expected_head {
+            let mut path = project;
+            path.extend(["repository".into(), "commits".into(), sha.clone()]);
+            let commit = self.client.get(&borrow_path(&path)).await?;
+            let merges_head = wire::list(&commit, "parent_ids")?
+                .iter()
+                .any(|parent| parent.as_str() == Some(expected_head));
+            if !merges_head || !ran_for_merge(pipeline, number)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(HeadPipeline {
+            id: positive_id(wire::count(pipeline, "id")?, "head pipeline id")?,
+            sha,
+            passed: wire::text(pipeline, "status")? == "success",
+        }))
+    }
+
     pub async fn job_log(
         &self,
         repository: &RepositoryIdentity,
@@ -2184,18 +2259,23 @@ fn parse_approval_confirmation(value: &Value, account: &AccountId) -> Result<()>
     }
     Ok(())
 }
+fn ran_for_merge(pipeline: &Value, number: u64) -> Result<bool> {
+    let merged = MERGE_PIPELINE_REFS.map(|kind| format!("refs/merge-requests/{number}/{kind}"));
+    Ok(wire::optional_text(pipeline, "ref")?.is_some_and(|ran| merged.contains(&ran)))
+}
+
 fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> {
     Ok(match wire::text(value, "status")?.as_str() {
         "created" | "pending" | "preparing" | "waiting_for_resource" | "scheduled" => {
             (CheckStatus::Queued, None)
         }
-        "running" => (CheckStatus::Running, None),
+        "running" | "canceling" => (CheckStatus::Running, None),
         "manual" => (CheckStatus::Manual, Some(CheckConclusion::ActionRequired)),
         "success" => (CheckStatus::Completed, Some(CheckConclusion::Success)),
         "failed" => (CheckStatus::Completed, Some(CheckConclusion::Failure)),
         "canceled" => (CheckStatus::Completed, Some(CheckConclusion::Cancelled)),
         "skipped" => (CheckStatus::Completed, Some(CheckConclusion::Skipped)),
-        _ => return Err(wire::rejected("pipeline status")),
+        _ => (CheckStatus::Completed, None),
     })
 }
 fn pipeline_name(id: impl std::fmt::Display) -> String {

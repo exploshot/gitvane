@@ -1,8 +1,8 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use providers::feedback::{
     FEEDBACK_ANONYMOUS_EMAIL, FEEDBACK_FORM_UUID, FEEDBACK_MAX_ATTACHMENTS,
-    FEEDBACK_MAX_FILE_BYTES, FEEDBACK_MAX_TOTAL_BYTES, form_field, redact_log, submission_payload,
-    validate_attachments, validate_draft,
+    FEEDBACK_MAX_FILE_BYTES, FEEDBACK_MAX_TOTAL_BYTES, form_field, redact_for_remote, redact_log,
+    submission_payload, validate_attachments, validate_draft,
 };
 use serde_json::{Value, json};
 use shared_errors::Error;
@@ -208,4 +208,11 @@ fn redaction_covers_secret_keys_and_token_shapes() {
         assert!(!redacted.contains(secret), "{input}");
         assert_eq!(redact_log(&redacted).unwrap(), redacted);
     }
+}
+
+#[test]
+fn a_log_leaving_the_computer_loses_opaque_tokens_and_local_paths() {
+    let input = "cloning into /Users/someone/work/app/file.rs with Abcdefghij0123456789Abcdefghij0123456789";
+    let output = redact_for_remote(input).unwrap();
+    assert_eq!(output, "cloning into <path>/file.rs with [REDACTED]");
 }

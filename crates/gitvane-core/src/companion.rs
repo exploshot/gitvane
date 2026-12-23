@@ -1502,7 +1502,10 @@ fn diff_row(
     new: Option<u32>,
     content: &str,
 ) -> CompanionDiffLine {
-    let content = content.split_terminator('\n').next().into_iter().collect::<String>();
+    let mut content = content.split_terminator('\n').next().into_iter().collect::<String>();
+    if content.ends_with('\r') {
+        content.pop();
+    }
     let (text, cut) = revealed(&content, MAX_DIFF_LINE_CHARACTERS, |character| character == '\t');
     CompanionDiffLine { kind, old, new, text, cut }
 }

@@ -795,6 +795,11 @@ async fn a_phone_reads_one_stored_file_of_a_review_in_parts_within_the_reply_lim
         changed_file("wide.txt", DiffFileStatus::Added, added_lines(&wide, 1)),
         changed_file(&first_twin, DiffFileStatus::Added, added_lines("first", 1)),
         changed_file(&second_twin, DiffFileStatus::Added, added_lines("second", 1)),
+        changed_file(
+            "crlf.txt",
+            DiffFileStatus::Modified,
+            Some("@@ -1 +1 @@\n-same\r\n+same\r\r\n".to_owned()),
+        ),
         changed_file("large.bin", DiffFileStatus::Added, None),
         binary,
         renamed,
@@ -842,6 +847,11 @@ async fn a_phone_reads_one_stored_file_of_a_review_in_parts_within_the_reply_lim
     let line = reviewed.file("wide.txt").await.lines.remove(1);
     assert!(line.cut && line.text.starts_with("\\u{200b}q"));
     assert_eq!(line.text.chars().count(), LINE_CHARACTERS);
+    let ending = reviewed.file("crlf.txt").await.lines;
+    assert_eq!(ending[1].kind, CompanionDiffLineKind::Deletion);
+    assert_eq!(ending[1].text, "same");
+    assert_eq!(ending[2].kind, CompanionDiffLineKind::Addition);
+    assert_eq!(ending[2].text, "same\\u{d}");
     let first = reviewed.file(&first_twin).await;
     let second = reviewed.file(&second_twin).await;
     assert_eq!(first.path, second.path);

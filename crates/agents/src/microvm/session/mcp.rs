@@ -18,6 +18,31 @@ pub(super) struct McpReader {
 }
 
 impl McpHostChannel {
+    pub(crate) fn from_unix_stream(
+        stream: std::os::unix::net::UnixStream,
+        peer_session_id: MicroVmSessionId,
+        peer_run_id: AgentRunId,
+        peer_nonce: [u8; HOST_NONCE_BYTES],
+    ) -> Result<Self> {
+        let fail = || failed(MicroVmStage::Stream, &peer_session_id);
+        let writer = stream.try_clone_stream().map_err(|_| fail())?;
+        let closer = stream.try_clone_stream().map_err(|_| fail())?;
+        Ok(Self {
+            peer_run_id,
+            peer_nonce,
+            reader: Arc::new(Mutex::new(McpReader {
+                stream: Box::new(stream),
+                pending: VecDeque::new(),
+            })),
+            read_gate: tokio::sync::Mutex::new(()),
+            writer: Arc::new(Mutex::new(writer)),
+            closer: Mutex::new(closer),
+            stopping: Arc::new(AtomicBool::new(false)),
+            relay_traffic: watch::channel(None).0,
+            peer_session_id,
+        })
+    }
+
     pub fn peer_session_id(&self) -> &MicroVmSessionId {
         &self.peer_session_id
     }

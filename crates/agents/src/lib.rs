@@ -30,6 +30,13 @@ pub use host_process::{
     HostProcess, ProcessGroupGuard, cli_launch_paths, cli_search_paths, cli_search_paths_in,
     cli_search_paths_without_shell, executable_file, start_bounded_host_process,
 };
+mod host_launch;
+pub use host_launch::{
+    HOST_KEY_RUN_BASE_URL_ENV, HOST_KEY_RUN_VALUE_ENV, HostCliLocations, HostKeyRunCredential,
+    HostKeyRunValue, host_cli_environment, host_executable,
+};
+mod host_relay;
+pub use host_relay::{HostRelayListener, run_host_relay_helper};
 mod host_runner;
 pub use host_runner::{HostContainedWorkerBackend, HostRunner};
 pub use process::{
@@ -55,11 +62,12 @@ mod cli_driver;
 pub mod conflict_delivery;
 pub use cli_driver::{
     ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
-    AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
-    ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver, GuestCommandSpec,
-    GuestStdinMode, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
-    MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
-    PoolSwitchOutcome, account_refusal_from_cli_output, account_refusal_from_status,
+    AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION, CLAUDE_CONFIG_DIR_KEY,
+    CODEX_CLI_VERSION, CODEX_HOME_KEY, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence,
+    CodexDriver, GuestCommandSpec, GuestStdinMode, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES,
+    MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES,
+    MAX_GUEST_ENVIRONMENT_VALUE_BYTES, PoolSwitchOutcome, RelayTarget,
+    account_refusal_from_cli_output, account_refusal_from_status,
     agent_messages, antigravity_reply, cli_driver_for, cli_record_retention,
     completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
     limited_session_from_cli_output, reported_usage_from_cli_output,

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStderr, ChildStdout, Command};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 
 const HOST_PROCESS_READ_BYTES: usize = 2_048;
@@ -33,8 +33,9 @@ pub fn start_bounded_host_process(
     environment: Vec<(OsString, OsString)>,
     own_group: bool,
 ) -> Result<HostProcess> {
-    let HostProcessIo { child, stdout, stderr } =
+    let HostProcessIo { child, stdin, stdout, stderr } =
         spawn_host_process(program, arguments, directory, environment, own_group)?;
+    drop(stdin);
     let (sender, output) = mpsc::channel(HOST_PROCESS_OUTPUT_UPDATES);
     let readers: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if own_group {
         vec![Box::new(stdout), Box::new(stderr)]
@@ -73,6 +74,7 @@ pub fn start_bounded_host_process(
 
 pub struct HostProcessIo {
     pub child: Child,
+    pub stdin: ChildStdin,
     pub stdout: ChildStdout,
     pub stderr: ChildStderr,
 }
@@ -90,7 +92,7 @@ pub(crate) fn spawn_host_process(
         .current_dir(directory)
         .env_clear()
         .envs(environment)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -98,9 +100,19 @@ pub(crate) fn spawn_host_process(
         command.process_group(HOST_PROCESS_NEW_GROUP);
     }
     let mut child = command.spawn().map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let stdin = child.stdin.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
-    Ok(HostProcessIo { child, stdout, stderr })
+    Ok(HostProcessIo { child, stdin, stdout, stderr })
+}
+
+pub(crate) async fn write_and_close_stdin(mut stdin: ChildStdin, bytes: Vec<u8>) -> Result<()> {
+    if !bytes.is_empty() {
+        stdin.write_all(&bytes).await.map_err(|_| Error::ModelProviderLoginFailed)?;
+    }
+    stdin.shutdown().await.map_err(|_| Error::ModelProviderLoginFailed)?;
+    drop(stdin);
+    Ok(())
 }
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {

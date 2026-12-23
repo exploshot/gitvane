@@ -1,4 +1,6 @@
-use crate::host_process::{HostProcessIo, ProcessGroupGuard, spawn_host_process};
+use crate::host_process::{
+    HostProcessIo, ProcessGroupGuard, spawn_host_process, write_and_close_stdin,
+};
 use crate::microvm::session::helpers::{failed, lock};
 use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
 use crate::run_lifecycle::runner_lost;
@@ -51,7 +53,7 @@ const HOST_ENVIRONMENT_ALLOW: &[&str] = &[
     "SSL_CERT_DIR",
 ];
 
-fn environment_refused() -> Error {
+pub(crate) fn environment_refused() -> Error {
     Error::MicroVmRefused {
         stage: Stage::Preflight,
         reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
@@ -62,7 +64,7 @@ fn inherited_name_allowed(name: &OsStr) -> bool {
     name.to_str().is_some_and(|key| HOST_ENVIRONMENT_ALLOW.contains(&key) || key.starts_with("LC_"))
 }
 
-async fn filtered_host_environment(
+pub(crate) async fn filtered_host_environment(
     inherited: &[(OsString, OsString)],
 ) -> Result<Vec<(OsString, OsString)>> {
     let mut environment: BTreeMap<_, _> =
@@ -227,8 +229,15 @@ impl HostSession {
         session_id: SessionId,
         limits: WorkerProcessLimits,
         output_bytes: u64,
+        stdin_payload: Option<Vec<u8>>,
     ) -> Result<Arc<Self>> {
-        let HostProcessIo { mut child, stdout, stderr } = io;
+        let HostProcessIo { mut child, stdin, stdout, stderr } = io;
+        match stdin_payload {
+            Some(bytes) => {
+                tokio::spawn(write_and_close_stdin(stdin, bytes));
+            }
+            None => drop(stdin),
+        }
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());
@@ -434,7 +443,8 @@ impl AgentRunner for HostRunner {
             let (guard, io) = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
-            let session = HostSession::spawn(guard, io, session_id, launch.limits, output_bytes)?;
+            let session =
+                HostSession::spawn(guard, io, session_id, launch.limits, output_bytes, None)?;
             tracked
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
             RunHandle::micro_vm(run_id, attempt, Box::new(session))
@@ -513,8 +523,14 @@ impl ContainedWorkerSession for HostContainedSession {
                 environment,
                 &self.id,
             )?;
-            let session =
-                HostSession::spawn(guard, io, self.id.clone(), limits, MAX_OUTPUT_BYTES as u64)?;
+            let session = HostSession::spawn(
+                guard,
+                io,
+                self.id.clone(),
+                limits,
+                MAX_OUTPUT_BYTES as u64,
+                None,
+            )?;
             sessions.insert(self.id.clone(), Arc::clone(&session));
             self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);

@@ -224,13 +224,13 @@ impl ReadOperation {
 
     pub fn validate_indexed_history(&self) -> Result<()> {
         let valid = match self {
-            Self::ConfiguredPullPolicy { branch } => {
-                branch.as_deref().is_none_or(|branch| optional_revision(Some(branch)))
-            }
-            Self::RejectedPush { request } => {
-                [&request.remote_name, &request.source_branch, &request.destination_branch]
-                    .iter()
-                    .all(|value| optional_revision(Some(value.as_str())))
+            Self::ConfiguredPullPolicy {} => true,
+            Self::RejectedPush { request, list_limit } => {
+                (git_engine::PUSH_LOSS_LIST_LIMIT..=git_engine::PUSH_LOSS_EXPANDED_LIMIT)
+                    .contains(list_limit)
+                    && [&request.remote_name, &request.source_branch, &request.destination_branch]
+                        .iter()
+                        .all(|value| optional_revision(Some(value.as_str())))
                     && request.expected_remote_oid.as_deref().is_none_or(sha)
                     && request.expected_local_oid.as_deref().is_none_or(sha)
             }
@@ -768,7 +768,7 @@ impl ReadResult {
                         .len()
                         == page.refs.len()
             }
-            (Self::RejectedPush(value), ReadOperation::RejectedPush { .. }) => {
+            (Self::RejectedPush(value), ReadOperation::RejectedPush { list_limit, .. }) => {
                 sha(&value.local_oid)
                     && !value.remote_url.is_empty()
                     && value.remote_oid.as_deref().is_none_or(sha)
@@ -776,7 +776,7 @@ impl ReadResult {
                         shared_types::RemoteCommitLoss::Unknown => true,
                         shared_types::RemoteCommitLoss::Known { commits, total, lost_total } => {
                             value.remote_oid.is_some()
-                                && commits.len() == (*total).min(git_engine::PUSH_LOSS_LIST_LIMIT)
+                                && commits.len() == (*total).min(*list_limit)
                                 && *total <= git_engine::PUSH_LOSS_MAX_COMMITS
                                 && lost_total <= total
                                 && commits.iter().all(|commit| {

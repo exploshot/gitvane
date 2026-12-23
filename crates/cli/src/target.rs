@@ -541,7 +541,10 @@ impl Target {
         request: shared_types::PushRefspecRequest,
         token: &TokenArgs,
     ) -> Result<ReadResult, Failure> {
-        let operation = ReadOperation::RejectedPush { request: request.clone() };
+        let operation = ReadOperation::RejectedPush {
+            request: request.clone(),
+            list_limit: git_engine::PUSH_LOSS_LIST_LIMIT,
+        };
         let Self::Local(local) = self else { return self.read(operation).await };
         let transport = TransportOperation::PushRefspec { request };
         let credentials =

@@ -47,6 +47,7 @@ pub enum PullRefusalReason {
     OperationInProgress,
     Diverged,
     HeadChanged,
+    RemoteChanged,
     UnrelatedHistories,
 }
 

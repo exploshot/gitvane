@@ -254,8 +254,15 @@ impl RepositoryView {
                 let stop = (outcome.is_err() && plan.kind != CommandKind::Fetch)
                     || matches!(&outcome, Ok(TransportResult::Pull(pull)) if !matches!(pull.status,
                         PullStatus::UpToDate | PullStatus::FastForwarded | PullStatus::Merged | PullStatus::Rebased));
+                let remote_changed = matches!(&outcome, Ok(TransportResult::Pull(pull))
+                    if pull.refusal_reason == Some(shared_types::PullRefusalReason::RemoteChanged));
                 let outcome = outcome.and_then(|result| plan.report(result));
                 let stop = stop || (plan.kind == CommandKind::Pull && outcome.is_err());
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.finish_rejected_pull(&plan, &outcome, stop, remote_changed, cx)
+                    });
+                }
                 settled.push((plan, outcome, warning));
                 if stop {
                     break;

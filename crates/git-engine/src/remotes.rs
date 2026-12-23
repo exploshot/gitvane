@@ -2472,6 +2472,7 @@ fn remote_default_branch(
 pub fn rejected_push(
     repo_path: &str,
     request: &PushRefspecRequest,
+    list_limit: usize,
     source: &dyn CredentialSource,
     environment: GitEnvironmentPolicy,
 ) -> Result<shared_types::RejectedPush, Error> {
@@ -2511,7 +2512,7 @@ pub fn rejected_push(
             closed.map_err(|error| session.error(OP_FETCH, error))?;
             session.authenticated()?;
         }
-        crate::push_loss::remote_commit_loss(&repo, known, local, tip)?
+        crate::push_loss::remote_commit_loss(&repo, known, local, tip, list_limit)?
     } else {
         shared_types::RemoteCommitLoss::Unknown
     };

@@ -2955,17 +2955,28 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         request: shared_types::PushRefspecRequest,
-    ) -> RuntimeFuture<(shared_types::RejectedPush, Result<bool>)> {
+        list_limit: usize,
+    ) -> RuntimeFuture<(shared_types::RejectedPush, Result<bool>, Option<shared_types::PullPolicy>)>
+    {
         let providers = self.providers.clone();
         let remote_name = request.remote_name.clone();
-        let branch = request.destination_branch.clone();
+        let branch = match request.destination_branch.strip_prefix("refs/heads/") {
+            Some(branch) => branch.to_owned(),
+            None => request.destination_branch.clone(),
+        };
+        let policy = self.read_operation(
+            path.clone(),
+            ReadOperation::ConfiguredPullPolicy {},
+            ReadResult::into_configured_pull_policy,
+        );
         let loading = self.read_operation(
             path,
-            ReadOperation::RejectedPush { request },
+            ReadOperation::RejectedPush { request, list_limit },
             ReadResult::into_rejected_push,
         );
         self.on_session(move |_| async move {
             let report = loading.await?;
+            let policy = policy.await?;
             let protection = async {
                 let providers = providers.ok_or_else(|| Error::Validation {
                     reason: crate::copy::REJECTED_PUSH_NO_PROVIDER.to_owned(),
@@ -2986,7 +2997,7 @@ impl RepositoryRuntime {
                 })
             }
             .await;
-            Ok((report, protection))
+            Ok((report, protection, policy))
         })
     }
 

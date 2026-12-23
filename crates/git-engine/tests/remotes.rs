@@ -1082,6 +1082,7 @@ fn rejection_read(fixture: &BareRemoteFixture, request: &PushRefspecRequest) -> 
     git_engine::rejected_push(
         repo_path(fixture),
         request,
+        git_engine::PUSH_LOSS_LIST_LIMIT,
         &CountingCredentialSource::default(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )

@@ -782,7 +782,7 @@ fn rejected_push_pull_integrates_origin_feature_instead_of_configured_origin_mai
                 git_engine::StructuralPolicy::Enabled,
             )
         };
-        assert!(matches!(run(&request), Err(Error::PushOverwriteRefused { .. })));
+        assert_eq!(run(&request).unwrap().refusal_reason, Some(PullRefusalReason::RemoteChanged));
         assert_eq!(fixture.local.refname_to_id(feature_ref).unwrap(), local);
         request.target.as_mut().unwrap().expected_oid = feature.to_string();
         let outcome = run(&request).unwrap();

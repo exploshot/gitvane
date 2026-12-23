@@ -143,8 +143,7 @@ pub async fn pull(
     let (policy, policy_missing) = match policy {
         Some(policy) => (policy.into(), false),
         None => {
-            let configured =
-                target.read(ReadOperation::ConfiguredPullPolicy { branch: None }).await?;
+            let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
             expect_read!(configured, ConfiguredPullPolicy(configured_policy), PULL_COMMAND);
             match configured_policy {
                 Some(policy) => (policy, false),

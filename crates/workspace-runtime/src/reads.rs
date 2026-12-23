@@ -180,6 +180,7 @@ pub enum ReadOperation {
     ResolveRepositoryProviderLink {},
     RejectedPush {
         request: shared_types::PushRefspecRequest,
+        list_limit: usize,
     },
     RemoteShow {
         name: String,
@@ -187,10 +188,7 @@ pub enum ReadOperation {
     ConfiguredFetchRefspecs {
         remote_name: String,
     },
-    ConfiguredPullPolicy {
-        #[serde(default)]
-        branch: Option<String>,
-    },
+    ConfiguredPullPolicy {},
     ConfiguredPushTarget {},
     PublishPushTarget {
         remote_name: Option<String>,
@@ -865,6 +863,7 @@ impl ReadResult {
         into_list_remotes => Remotes: Vec<RemoteEntry>,
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_rejected_push => RejectedPush: shared_types::RejectedPush,
+        into_configured_pull_policy => ConfiguredPullPolicy: Option<shared_types::PullPolicy>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
         into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
@@ -1671,11 +1670,11 @@ fn dispatch_read(
         ReadOperation::ResolveRepositoryProviderLink {} => {
             git_engine::list_remotes(path).map(ReadResult::ResolveRepositoryProviderLink)
         }
-        ReadOperation::RejectedPush { request } => {
+        ReadOperation::RejectedPush { request, list_limit } => {
             let source = services.remote_credentials.as_deref().ok_or(Error::RemoteTransport {
                 reason: git_engine::REMOTE_SHOW_CREDENTIALS_REQUIRED,
             })?;
-            git_engine::rejected_push(path, &request, source, environment)
+            git_engine::rejected_push(path, &request, list_limit, source, environment)
                 .map(ReadResult::RejectedPush)
         }
         ReadOperation::RemoteShow { name } => {
@@ -1689,8 +1688,8 @@ fn dispatch_read(
             git_engine::configured_fetch_refspecs(path, &remote_name, environment)
                 .map(ReadResult::ConfiguredFetchRefspecs)
         }
-        ReadOperation::ConfiguredPullPolicy { branch } => {
-            git_engine::configured_pull_policy(path, branch.as_deref(), environment)
+        ReadOperation::ConfiguredPullPolicy {} => {
+            git_engine::configured_pull_policy(path, None, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
         }
         ReadOperation::ConfiguredPushTarget {} => {

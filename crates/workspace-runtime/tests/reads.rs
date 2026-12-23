@@ -162,7 +162,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         },
         ReadOperation::WorkingFile { path: "sample.txt".into() },
         ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".into() },
-        ReadOperation::ConfiguredPullPolicy { branch: None },
+        ReadOperation::ConfiguredPullPolicy {},
         ReadOperation::StashShowConfig {},
         ReadOperation::StashShowPatch {
             old_sha: None,

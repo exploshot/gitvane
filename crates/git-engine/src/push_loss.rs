@@ -8,6 +8,7 @@ use std::{
 };
 
 pub const PUSH_LOSS_LIST_LIMIT: usize = 50;
+pub const PUSH_LOSS_EXPANDED_LIMIT: usize = 1000;
 pub const PUSH_LOSS_MAX_COMMITS: usize = 4096;
 const TEXT_CHARS: usize = 200;
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -19,10 +20,11 @@ pub(crate) fn remote_commit_loss(
     mut known: Vec<Oid>,
     local: Oid,
     remote: Oid,
+    list_limit: usize,
 ) -> Result<RemoteCommitLoss, Error> {
     let odb = repo.odb().map_err(|error| git_err(OP, error))?;
     known.retain(|oid| odb.exists(*oid));
-    match compare(repo, &known, local, remote) {
+    match compare(repo, &known, local, remote, list_limit) {
         Ok(Some(result)) => Ok(result),
         Ok(None) => Ok(RemoteCommitLoss::Unknown),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(RemoteCommitLoss::Unknown),
@@ -35,6 +37,7 @@ fn compare(
     known: &[Oid],
     local: Oid,
     remote: Oid,
+    list_limit: usize,
 ) -> Result<Option<RemoteCommitLoss>, git2::Error> {
     let started = Instant::now();
     let (Some(remote_only), Some(mut listed)) =
@@ -47,7 +50,7 @@ fn compare(
     listed.extend(remote_only.into_iter().filter(|oid| !lost.contains(oid)));
     let commits = listed
         .into_iter()
-        .take(PUSH_LOSS_LIST_LIMIT)
+        .take(list_limit.min(PUSH_LOSS_EXPANDED_LIMIT))
         .map(|oid| {
             let commit = repo.find_commit(oid)?;
             Ok(RemoteOnlyCommit {

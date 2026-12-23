@@ -42,10 +42,17 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
             text_valid(submodule_path, MAX_REFSPEC_BYTES)
         }
         TransportOperation::Pull { request }
-        | TransportOperation::PullAbortingConflicts { request } => request
-            .expected_branch
-            .as_deref()
-            .is_none_or(|branch| text_valid(branch, MAX_NAME_BYTES)),
+        | TransportOperation::PullAbortingConflicts { request } => {
+            request
+                .expected_branch
+                .as_deref()
+                .is_none_or(|branch| text_valid(branch, MAX_NAME_BYTES))
+                && request.target.as_ref().is_none_or(|target| {
+                    text_valid(&target.remote_name, MAX_NAME_BYTES)
+                        && text_valid(&target.branch_name, MAX_NAME_BYTES)
+                        && git_engine::is_full_oid_hex(&target.expected_oid)
+                })
+        }
         TransportOperation::DeleteRemoteBranch { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.branch_name, MAX_NAME_BYTES)

@@ -430,6 +430,7 @@ fn refusal_line(reason: PullRefusalReason) -> &'static str {
         PullRefusalReason::OperationInProgress => copy::REFUSAL_OPERATION_IN_PROGRESS,
         PullRefusalReason::Diverged => copy::REFUSAL_DIVERGED,
         PullRefusalReason::HeadChanged => copy::REFUSAL_HEAD_CHANGED,
+        PullRefusalReason::RemoteChanged => copy::REJECTED_PUSH_REMOTE_CHANGED,
         PullRefusalReason::UnrelatedHistories => copy::REFUSAL_UNRELATED_HISTORIES,
     }
 }

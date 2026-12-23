@@ -91,7 +91,9 @@ pub fn configured_pull_policy(
     match configured_pull_bool(&config, PULL_REBASE_CONFIG)? {
         Some(true) => Ok(Some(PullPolicy::Rebase)),
         Some(false) => Ok(Some(PullPolicy::Merge)),
-        None if ff == PullFastForward::Never => Ok(Some(PullPolicy::Merge)),
+        None if optional_config(config.get_string(PULL_FF_CONFIG), PULL)?.is_some() => {
+            Ok(Some(PullPolicy::Merge))
+        }
         None => Ok(None),
     }
 }
@@ -260,12 +262,14 @@ fn pull_branch_with_conflict_policy(
     if request.expected_branch.as_deref().is_some_and(|expected| expected != branch_name) {
         return Ok(refused(outcome, PullRefusalReason::HeadChanged));
     }
-    let mut request = request.clone();
-    if request.target.is_some()
-        && let Some(policy) = configured_pull_policy(repo_path, Some(branch_name), environment)?
-    {
-        request.policy = policy;
-    }
+    let pull_policy = if request.target.is_some() {
+        match configured_pull_policy(repo_path, Some(branch_name), environment)? {
+            Some(policy) => policy,
+            None => request.policy,
+        }
+    } else {
+        request.policy
+    };
     outcome.branch_name = Some(branch_name.to_string());
     if repository_operation_in_progress(&repo)? {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
@@ -315,11 +319,7 @@ fn pull_branch_with_conflict_policy(
     if let Some(expected) = &request.target
         && expected.expected_oid != target.id().to_string()
     {
-        return Err(Error::PushOverwriteRefused {
-            remote_name: expected.remote_name.clone(),
-            branch_name: expected.branch_name.clone(),
-            observed_remote_oid: Some(target.id().to_string()),
-        });
+        return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
     }
     if cancelled() {
         outcome.status = PullStatus::Cancelled;
@@ -337,8 +337,8 @@ fn pull_branch_with_conflict_policy(
     {
         return Ok(outcome);
     }
-    let no_ff = request.policy == PullPolicy::Merge
-        && configured_pull_ff(&config)? == PullFastForward::Never;
+    let no_ff =
+        pull_policy == PullPolicy::Merge && configured_pull_ff(&config)? == PullFastForward::Never;
     if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? && !no_ff
     {
         if cancelled() {
@@ -386,7 +386,7 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::FastForwarded;
         return Ok(outcome);
     }
-    if request.policy == PullPolicy::FastForwardOnly {
+    if pull_policy == PullPolicy::FastForwardOnly {
         return Ok(refused(outcome, PullRefusalReason::Diverged));
     }
     match repo.merge_base(previous, target.id()) {
@@ -400,7 +400,7 @@ fn pull_branch_with_conflict_policy(
         outcome.status = PullStatus::Cancelled;
         return Ok(outcome);
     }
-    if request.policy == PullPolicy::Merge {
+    if pull_policy == PullPolicy::Merge {
         if !head_matches(&repo, &branch_ref, previous)? {
             return Ok(refused(outcome, PullRefusalReason::HeadChanged));
         }

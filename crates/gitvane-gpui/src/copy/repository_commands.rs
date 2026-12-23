@@ -178,7 +178,6 @@ pub fn rejected_push_commit(oid: &str, commit: &shared_types::RemoteOnlyCommit) 
 }
 
 pub const REJECTED_PUSH_PULL_OWN: &str = "This brings the older versions of your commits back.";
-pub const REJECTED_PUSH_PROTECTION_FAILED: &str = "Could not read branch protection";
 
 pub fn rejected_push_deleted(remote: &str, branch: &str) -> String {
     format!("{remote}/{branch} does not exist any more.")
@@ -200,8 +199,36 @@ pub fn rejected_push_protection_unknown(reason: &str) -> String {
 }
 
 pub fn rejected_push_more(count: usize) -> String {
-    format!("{count} more commits")
+    super::plural(count, "more commit", "more commits")
 }
 
 pub const REJECTED_PUSH_UNSUPPORTED: &str =
     "This provider does not support branch protection checks";
+
+pub const REJECTED_PUSH_MERGE: &str = "Merge";
+pub const REJECTED_PUSH_REBASE: &str = "Rebase";
+pub const REJECTED_PUSH_REMOTE_CHANGED: &str =
+    "The remote branch changed again. Review the updated commits before retrying.";
+pub const REJECTED_PUSH_FF_ONLY: &str =
+    "Git is configured with pull.ff=only. Diverged branches cannot be pulled with this policy.";
+
+pub fn rejected_push_policy(policy: &str) -> String {
+    format!("Git pull policy: {policy}")
+}
+
+pub fn rejected_push_limit(shown: usize, lost: usize) -> String {
+    let count = super::plural(lost, "commit", "commits");
+    if lost > shown {
+        format!(
+            "The list is limited to {shown} commits. {count} would be lost on the remote. Overwrite requires another confirmation."
+        )
+    } else {
+        format!(
+            "The list is limited to {shown} commits. All commits that would be lost are listed."
+        )
+    }
+}
+
+pub fn rejected_push_confirm(lost: usize) -> String {
+    format!("Overwrite will lose {} on the remote.", super::plural(lost, "commit", "commits"))
+}

@@ -4538,6 +4538,9 @@ impl RepositoryView {
     }
 
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        if self.composer.amend() && self.noticed.remote_rewrite.is_none() {
+            return;
+        }
         let action = if self.composer.push_after() {
             ComposerAction::CommitAndPush
         } else {
@@ -4876,7 +4879,9 @@ impl RepositoryView {
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
         let refusal = self.composer.checked(staged, self.identity.as_ref(), head).err();
-        let commit_blocked = self.shown().mutating() || refusal.is_some();
+        let commit_blocked = self.shown().mutating()
+            || refusal.is_some()
+            || (self.composer.amend() && self.noticed.remote_rewrite.is_none());
         let docked = commit_composer(
             summary,
             description,
@@ -4887,6 +4892,12 @@ impl RepositoryView {
                 skip_hooks: self.composer.skip_hooks(),
                 remaining: self.composer.summary_remaining(),
                 amend: self.composer.amend(),
+                remote_warning: self
+                    .noticed
+                    .remote_rewrite
+                    .as_ref()
+                    .map(copy::remote_rewrite_warning)
+                    .map(SharedString::from),
                 amend_state: self.composer.amend_state(head),
                 staged,
                 committing,

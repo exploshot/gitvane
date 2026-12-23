@@ -604,7 +604,9 @@ pub fn rebase_panel(
                 .child(section_title(copy::REBASE_TITLE))
                 .children((!replacing).then(|| muted_text(SharedString::from(draft.summary())))),
         )
-        .children(replacing.then(|| replacement_bar(on_action)))
+        .child(
+            div().h(px(theme::BUTTON_H_PX)).children(replacing.then(|| replacement_bar(on_action))),
+        )
         .child(
             div()
                 .flex()
@@ -674,6 +676,10 @@ pub fn rebase_panel(
                 },
             )
         }))
+        .child(super::discard_confirmation::warning_slot(
+            REBASE_PANEL_SELECTOR,
+            draft.remote_rewrite.as_ref().map(copy::remote_rewrite_warning).map(SharedString::from),
+        ))
         .child(rebase_preview(draft))
         .child(
             layout::row(layout::LOOSE)

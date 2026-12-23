@@ -620,6 +620,12 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
+            ContextAction::Submit
+                if !self.context.preview_current(self.context_head().as_ref()) =>
+            {
+                self.context.close();
+                self.refuse_operation(OperationRefusal::TargetChanged, cx);
+            }
             ContextAction::Submit => match self.context.submit_prompt() {
                 Ok(Some(effect)) => self.apply_context_effect(effect, cx),
                 Ok(None) => self.context.focus_pending = self.context.awaiting_input(),
@@ -871,7 +877,9 @@ impl RepositoryView {
             )
         });
         match field {
-            Some(field) if multiline => Some(reword_modal(label?, field, &handler)),
+            Some(field) if multiline => {
+                Some(reword_modal(label?, field, &self.context.consequence_view(), &handler))
+            }
             field => Some(context_menu(&self.context, &items, window, field, &handler)),
         }
     }

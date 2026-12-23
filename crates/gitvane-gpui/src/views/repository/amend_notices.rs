@@ -11,10 +11,13 @@ pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insight
 
 pub(super) struct NoticedComposer {
     amend: AmendState,
+    head: Option<String>,
+    pub remote_rewrite: Option<shared_types::RemoteRewrite>,
 }
 
 impl NoticedComposer {
-    pub(super) const QUIET: Self = Self { amend: AmendState::Off };
+    pub(super) const QUIET: Self =
+        Self { amend: AmendState::Off, head: None, remote_rewrite: None };
 }
 
 impl RepositoryView {
@@ -70,10 +73,42 @@ impl RepositoryView {
 
     pub(super) fn refresh_amend_notices(&mut self, cx: &mut Context<Self>) {
         let state = self.composer.amend_state(self.shown().head_sha());
-        if state == self.noticed.amend {
+        let head = self.shown().head_sha().map(str::to_owned);
+        if state == self.noticed.amend && head == self.noticed.head {
             return;
         }
         self.noticed.amend = state;
+        self.noticed.head = head.clone();
+        self.noticed.remote_rewrite = None;
+        if state == AmendState::Current
+            && let Some(head) = head
+        {
+            let reading = self.runtime.preview_destructive(
+                self.path.clone(),
+                shared_types::DestructiveOperation::rewrite_range(None, head.clone()),
+            );
+            self.spawn_tracked(
+                copy::JOB_PREVIEWING_REMOVAL,
+                reading,
+                cx,
+                move |view, outcome, cx| {
+                    if view.noticed.head.as_ref() != Some(&head)
+                        || view.noticed.amend != AmendState::Current
+                    {
+                        return;
+                    }
+                    match outcome {
+                        Ok(preview) => {
+                            view.noticed.remote_rewrite = preview.remote_rewrite;
+                        }
+                        Err(error) => {
+                            view.report_operation_error(copy::HISTORY_EDIT_FAILED, &error, cx)
+                        }
+                    }
+                    cx.notify();
+                },
+            );
+        }
         let notices = match state {
             AmendState::Off => Vec::new(),
             AmendState::Current => {

@@ -449,6 +449,22 @@ fn confirmed(yes: bool) -> Result<(), Failure> {
     if yes { Ok(()) } else { Err(Error::Validation { reason: CONFIRM_REQUIRED.to_owned() }.into()) }
 }
 
+pub(crate) async fn warn_rewrite(
+    target: &Target,
+    operation: DestructiveOperation,
+    yes: bool,
+) -> Result<(), Failure> {
+    let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
+    expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
+    if let Some(warning) = preview.remote_rewrite
+        && warning.published_commits > 0
+    {
+        eprintln!("{}", views::sanitize(&views::remote_rewrite_warning(&warning)));
+        confirmed(yes)?;
+    }
+    Ok(())
+}
+
 fn structured_text<T: Serialize>(value: &T) -> Result<String, Failure> {
     let text = serde_json::to_string_pretty(value).map_err(|error| Error::Repo {
         operation: STRUCTURED_TEXT_OPERATION,
@@ -665,8 +681,10 @@ async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
 async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         HistoryEditCommand::Apply { edit, yes } => {
-            confirmed(yes)?;
             let edit: HistoryEdit = json_request(&edit)?;
+            warn_rewrite(target, DestructiveOperation::HistoryEdit { edit: edit.clone() }, yes)
+                .await?;
+            confirmed(yes)?;
             let result = target.mutate(MutationOperation::HistoryEdit { edit }).await?;
             expect_mutation!(result, HistoryEdit(execution), HISTORY_APPLY);
             let text = views::rebase_execution(&execution);
@@ -676,7 +694,11 @@ async fn history_edit(command: HistoryEditCommand, target: &Target) -> Result<Ou
             let operation: DestructiveOperation = json_request(&operation)?;
             let result = target.read(ReadOperation::DestructivePreview { operation }).await?;
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
-            let text = structured_text(&preview)?;
+            let mut text = structured_text(&preview)?;
+            if let Some(warning) = &preview.remote_rewrite {
+                text.push_str(&views::sanitize(&views::remote_rewrite_warning(warning)));
+                text.push('\n');
+            }
             Output::new(HISTORY_PREVIEW, &preview, text)
         }
     }
@@ -699,10 +721,15 @@ async fn rebase(
             Ok(Output::new(REBASE_PARSE, &plan, text)?.with_content_digest(digest))
         }
         RebasePlanCommand::Execute { plan, input_file, yes } => {
-            confirmed(yes)?;
             let plan =
                 read_input(plan, input_file, REBASE_PLAN_INPUT_BYTES, target, mcp_input_scope)?;
             let plan: RebasePlan = json_request(&plan)?;
+            let operation = DestructiveOperation::rewrite_range(
+                Some(plan.upstream_oid.clone()),
+                plan.head_oid.clone(),
+            );
+            warn_rewrite(target, operation, yes).await?;
+            confirmed(yes)?;
             let result = target.mutate(MutationOperation::ExecuteRebase { plan }).await?;
             expect_mutation!(result, ExecuteRebase(execution), REBASE_EXECUTE);
             let text = views::rebase_execution(&execution);

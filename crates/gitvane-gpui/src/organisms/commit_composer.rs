@@ -19,6 +19,7 @@ use gpui_base::v_flex;
 
 pub struct CommitComposer {
     pub amend: bool,
+    pub remote_warning: Option<SharedString>,
     pub amend_state: AmendState,
     pub staged: usize,
     pub committing: bool,
@@ -188,6 +189,10 @@ pub fn commit_composer(
                 props.amend,
                 !props.committing && (props.amend_available || props.amend),
                 on_amend,
+            ))
+            .child(super::discard_confirmation::warning_slot(
+                COMPOSER_AMEND_ID,
+                props.remote_warning.clone(),
             ))
             .child(message_box(summary, description, counter))
             .children((props.amend_state == AmendState::Moved).then(|| {

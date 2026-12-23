@@ -67,6 +67,7 @@ struct StepLabel {
 
 #[derive(Debug, Clone)]
 pub struct RebaseDraft {
+    pub remote_rewrite: Option<shared_types::RemoteRewrite>,
     plan: RebasePlan,
     labels: HashMap<String, StepLabel>,
     editing: Option<usize>,
@@ -123,6 +124,7 @@ impl RebaseDraft {
         let upstream_text = plan.upstream_oid.clone();
         let head_text = plan.head_oid.clone();
         Ok(Self {
+            remote_rewrite: None,
             plan,
             labels,
             editing: None,

@@ -1,3 +1,4 @@
+use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -12,7 +13,7 @@ use shared_types::{
 };
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::{ActionHandler, TextInput, text_input};
+use crate::atoms::{ActionHandler, ScrollRegion, TextInput, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
@@ -795,14 +796,22 @@ impl RepositoryView {
         head: String,
         cx: &mut Context<Self>,
     ) {
-        let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
+        let planning = self.runtime.rebase_plan(self.path.clone(), upstream.clone(), head.clone());
+        let previewing = self.runtime.preview_destructive(
+            self.path.clone(),
+            shared_types::DestructiveOperation::rewrite_range(Some(upstream), head),
+        );
+        let loading = async move { Ok((planning.await?, previewing.await?.remote_rewrite)) };
         let epoch = self.operations.build_epoch;
         self.spawn_tracked(copy::JOB_BUILDING_REBASE, loading, cx, move |view, outcome, cx| {
             if view.operations.build_epoch != epoch {
                 return;
             }
             match outcome {
-                Ok(plan) => match RebaseDraft::new(plan) {
+                Ok((plan, warning)) => match RebaseDraft::new(plan).map(|mut draft| {
+                    draft.remote_rewrite = warning;
+                    draft
+                }) {
                     Ok(draft) if view.operations.rebase.is_some() => {
                         view.operations.replacement = Some(draft)
                     }
@@ -991,7 +1000,16 @@ impl RepositoryView {
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     this.type_rebase_message(event, cx)
                 }));
-            panels.push(panel);
+            panels.push(crate::organisms::modal_frame_sized(
+                gpui::div().child(
+                    panel
+                        .h(gpui::px(theme::REBASE_MODAL_HEIGHT_PX))
+                        .max_h_full()
+                        .overflow_hidden()
+                        .scroll_y(crate::element_ids::REBASE_PANEL_SELECTOR),
+                ),
+                theme::FORM_DIALOG_WIDTH_PX,
+            ));
         }
         if let Some(offer) = &self.operations.undo {
             panels.push(integration_undo(offer, &handler));

@@ -2445,3 +2445,6 @@ pub const SPACE_FINGERPRINT_SELECTOR: &str = "space-fingerprint";
 pub const SPACE_DIALOG_CODE_ID: &str = "space-dialog-code";
 
 formatted_id!(space_control_id(control: &str, target: &str) -> SharedString, "space-{control}-{target}");
+
+pub const CONTEXT_REVERT_INSTEAD_ID: &str = "context-menu-revert-instead";
+pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";

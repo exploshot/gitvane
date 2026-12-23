@@ -253,3 +253,31 @@ pub fn recovery_next(index: u32) -> String {
 pub fn integration_more(remaining: u32) -> String {
     format!("{} ({remaining} more)", INTEGRATION_MORE_COMMITS)
 }
+
+pub fn remote_rewrite_warning(warning: &shared_types::RemoteRewrite) -> String {
+    if warning.published_commits == 0 {
+        return String::new();
+    }
+    let branches = warning
+        .branches
+        .iter()
+        .map(|(name, count)| format!("{count} on {name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let consequence = match (warning.touches_default_branch, warning.own_branch) {
+        (Some(true), _) => "Default branch: revert is safer. Others may have them.",
+        (_, true) => "These are your commits.",
+        _ => "Others may have these commits.",
+    };
+    let fetched = match &warning.last_fetched_at {
+        Some(at) => at,
+        None => "unknown",
+    };
+    let count = warning.published_commits;
+    format!(
+        "{count} of these commits are already on a remote ({branches}). {consequence} Rewriting needs a remote overwrite. Last recorded local fetch: {fetched}."
+    )
+}
+
+pub const REWRITE_WARNING: &str = "This rewrites commits on the current branch";
+pub const REWRITE_ANYWAY: &str = "Rewrite anyway";

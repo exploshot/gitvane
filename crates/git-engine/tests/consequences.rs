@@ -8,6 +8,7 @@ use git2::{Oid, Repository};
 use shared_types::DestructiveOperation;
 use test_support::stage;
 
+const TYPES_SOURCE: &str = include_str!("../../shared-types/src/lib.rs");
 const README_FILE: &str = "README.md";
 const FILE_A: &str = "alpha.txt";
 const FILE_B: &str = "beta.txt";
@@ -20,8 +21,9 @@ const MESSAGE_B: &str = "add beta";
 const HEAD_REF: &str = "HEAD";
 const FEATURE_BRANCH: &str = "feature";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
+const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 const FIRST_MAINLINE_INDEX: u32 = 1;
-const DESTRUCTIVE_OPERATION_VARIANT_COUNT: usize = 4;
 
 struct Fixture {
     path: PathBuf,
@@ -91,15 +93,6 @@ fn advance(repo: &Repository, relative: &str, content: &str, message: &str) -> O
     commit_all(repo, message, Some(parent))
 }
 
-fn variant_tag(operation: &DestructiveOperation) -> &'static str {
-    match operation {
-        DestructiveOperation::ResetHard { .. } => "ResetHard",
-        DestructiveOperation::DropCommit { .. } => "DropCommit",
-        DestructiveOperation::RevertCommit { .. } => "RevertCommit",
-        DestructiveOperation::RemoveWorktreeWithBranch { .. } => "RemoveWorktreeWithBranch",
-    }
-}
-
 fn reset_hard(fixture: &Fixture) -> DestructiveOperation {
     DestructiveOperation::ResetHard {
         branch_name: fixture.head_branch(),
@@ -130,6 +123,10 @@ fn every_destructive_operation_variant_reaches_a_preview() {
     let fixture = Fixture::new("consequences-coverage");
     let worktree_path = fixture.add_feature_worktree();
     let operations = [
+        DestructiveOperation::HistoryEdit {
+            edit: shared_types::HistoryEdit::Drop { commit_oid: fixture.middle.to_string() },
+        },
+        rewrite_range(&fixture),
         reset_hard(&fixture),
         drop_commit(&fixture),
         revert_commit(&fixture),
@@ -140,12 +137,72 @@ fn every_destructive_operation_variant_reaches_a_preview() {
     for operation in &operations {
         preview_destructive_operation(fixture.repo_path(), operation)
             .expect("every variant must dispatch to a preview");
-        exercised.insert(variant_tag(operation));
+        let value = serde_json::to_value(operation).unwrap();
+        exercised.insert(value["kind"].as_str().unwrap().to_owned());
     }
 
     assert_eq!(
         exercised.len(),
-        DESTRUCTIVE_OPERATION_VARIANT_COUNT,
+        common::enum_variant_count(TYPES_SOURCE, "DestructiveOperation"),
         "exercised variants: {exercised:?}"
     );
+}
+
+fn rewrite_range(fixture: &Fixture) -> DestructiveOperation {
+    DestructiveOperation::rewrite_range(Some(fixture.base.to_string()), fixture.tip.to_string())
+}
+
+#[test]
+fn rewrite_counts_multiple_remotes_and_ignores_deleted_reference() {
+    let fixture = Fixture::new("rewrite-remotes");
+    for (remote, tip) in
+        [("origin", fixture.middle), ("fork", fixture.tip), ("deleted", fixture.tip)]
+    {
+        fixture.repo.remote(remote, "https://example.test/repo").unwrap();
+        fixture
+            .repo
+            .reference(&format!("refs/remotes/{remote}/feature"), tip, true, "fixture")
+            .unwrap();
+    }
+    fixture.repo.find_reference("refs/remotes/deleted/feature").unwrap().delete().unwrap();
+    std::fs::write(fixture.repo.commondir().join("FETCH_HEAD"), "fixture").unwrap();
+    let preview =
+        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture)).unwrap();
+    let warning = preview.remote_rewrite.unwrap();
+    assert_eq!(warning.published_commits, 2);
+    assert_eq!(warning.branches.len(), 2);
+    for (name, count) in [("origin/feature", 1), ("fork/feature", 2)] {
+        assert_eq!(warning.branches[name], count);
+    }
+    assert!(warning.last_fetched_at.is_some());
+}
+
+#[test]
+fn own_rewrite_is_milder_only_outside_the_default_branch() {
+    let fixture = Fixture::new("rewrite-own-default");
+    let repo = &fixture.repo;
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", test_support::TEST_AUTHOR_NAME).unwrap();
+    config.set_str("user.email", test_support::TEST_AUTHOR_EMAIL).unwrap();
+    repo.remote("origin", "https://example.test/repo").unwrap();
+    repo.reference("refs/remotes/origin/feature", fixture.tip, true, "fixture").unwrap();
+    repo.reference(ORIGIN_MAIN, fixture.base, true, "fixture").unwrap();
+    repo.reference_symbolic(ORIGIN_HEAD, ORIGIN_MAIN, true, "fixture").unwrap();
+    let head = fixture.head_branch();
+    if head != "feature" {
+        repo.find_branch(&head, git2::BranchType::Local).unwrap().rename("feature", true).unwrap();
+    }
+    let preview =
+        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture)).unwrap();
+    let own = preview.remote_rewrite.unwrap();
+    assert_eq!(own.published_commits, 2);
+    assert!(own.own_branch);
+    assert_eq!(own.touches_default_branch, Some(false));
+    repo.reference(ORIGIN_MAIN, fixture.tip, true, "fixture").unwrap();
+    let preview =
+        preview_destructive_operation(fixture.repo_path(), &rewrite_range(&fixture)).unwrap();
+    let default = preview.remote_rewrite.unwrap();
+    assert_eq!(default.published_commits, own.published_commits);
+    assert_eq!(default.touches_default_branch, Some(true));
+    assert!(!default.own_branch);
 }

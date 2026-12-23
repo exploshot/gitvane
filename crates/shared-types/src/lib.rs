@@ -1944,6 +1944,14 @@ pub struct WorktreeRemoveWithBranchRequest {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum DestructiveOperation {
+    HistoryEdit {
+        edit: HistoryEdit,
+    },
+    RewriteRange {
+        #[serde(default)]
+        upstream_oid: Option<String>,
+        head_oid: String,
+    },
     ResetHard {
         #[serde(rename = "branchName")]
         branch_name: String,
@@ -1966,6 +1974,12 @@ pub enum DestructiveOperation {
         #[serde(rename = "branchName")]
         branch_name: String,
     },
+}
+
+impl DestructiveOperation {
+    pub fn rewrite_range(upstream_oid: Option<String>, head_oid: String) -> Self {
+        Self::RewriteRange { upstream_oid, head_oid }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -2009,6 +2023,20 @@ pub struct OperationConsequence {
     pub removed_worktree_paths: Vec<String>,
     pub truncated: bool,
     pub blockers: Vec<ConsequenceBlocker>,
+    #[serde(default)]
+    pub remote_rewrite: Option<RemoteRewrite>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteRewrite {
+    pub published_commits: usize,
+    pub branches: std::collections::BTreeMap<String, usize>,
+    #[serde(default)]
+    pub last_fetched_at: Option<String>,
+    #[serde(default)]
+    pub touches_default_branch: Option<bool>,
+    pub own_branch: bool,
 }
 
 mod feedback;

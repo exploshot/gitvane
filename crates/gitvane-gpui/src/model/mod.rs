@@ -72,6 +72,7 @@ mod diff_range;
 mod diff_sources;
 mod diff_syntax;
 mod diff_threads;
+mod discard;
 mod edge_router;
 mod engine;
 mod excalidraw;
@@ -344,6 +345,11 @@ pub use diff_syntax::{
     text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, ThreadColumn, card_thread_block};
+pub use discard::{
+    DiscardRetry, DiscardRow, DiscardSaveRequired, DiscardsModalAction, DiscardsModalModel,
+    DiscardsStatus, discard_capture, discard_rows, discard_summary, save_required_mutation,
+    save_required_plan,
+};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use excalidraw::{Drawing, DrawingError, drawing_preview, excalidraw_drawing};

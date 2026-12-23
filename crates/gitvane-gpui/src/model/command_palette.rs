@@ -141,6 +141,12 @@ const ACTIONS: [ActionSpec; 13] = [
         copy::PALETTE_ACTION_WORKTREES,
         true,
     ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Discards),
+        "action-discards",
+        copy::PALETTE_ACTION_DISCARDS,
+        true,
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

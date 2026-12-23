@@ -255,7 +255,7 @@ const LARGEST_BYTE_UNIT: &str = "TiB";
 const BYTE_UNIT_STEP: u128 = 1024;
 const BYTE_DECIMAL_SCALE: f64 = 10.0;
 
-fn scaled_bytes(bytes: u128) -> String {
+pub(super) fn scaled_bytes(bytes: u128) -> String {
     if bytes < BYTE_UNIT_STEP {
         return format!("{bytes} {BYTE_LABEL}");
     }

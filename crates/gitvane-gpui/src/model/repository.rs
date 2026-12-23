@@ -1249,6 +1249,7 @@ pub enum RepositorySurface {
     Settings,
     Stashes,
     Worktrees,
+    Discards,
 }
 
 #[derive(Debug, Clone, Default)]

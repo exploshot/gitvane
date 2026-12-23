@@ -1,0 +1,160 @@
+use gpui::{AnyElement, Context, KeyDownEvent, deferred};
+use shared_types::DiscardCaptureOutcome;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+use super::RepositoryView;
+use super::operations::push_note;
+use crate::copy;
+use crate::element_ids::{DISCARD_SAVE_REQUIRED_CONFIRMATION, KEY_ESCAPE};
+use crate::messages::{MessageSeverity, ToastAction};
+use crate::model::{ConsequenceView, DiscardRetry, DiscardSaveRequired, ManagementConfirmation};
+use crate::organisms::{consequence_confirmation, modal_frame};
+
+impl RepositoryView {
+    pub(super) fn open_discard_prompt(
+        &mut self,
+        prompt: DiscardSaveRequired,
+        cx: &mut Context<Self>,
+    ) {
+        self.discard_prompt = Some(prompt);
+        self.discard_prompt_modal.open();
+        cx.notify();
+    }
+
+    fn confirm_discard_prompt(&mut self, cx: &mut Context<Self>) {
+        if let Some(prompt) = self.discard_prompt.take() {
+            match prompt.retry {
+                DiscardRetry::Plan(plan) => self.spawn_plan(plan, cx),
+                DiscardRetry::Mutation(mutation) => self.spawn_mutation(mutation, None, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_discard_prompt(&mut self, cx: &mut Context<Self>) {
+        self.discard_prompt = None;
+        cx.notify();
+    }
+
+    pub(super) fn discard_prompt_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let entity = cx.entity();
+        self.discard_prompt.as_ref().map(|prompt| {
+            let confirm = entity.clone();
+            let cancel = entity;
+            let text = ManagementConfirmation {
+                title: copy::DISCARD_SAVE_REQUIRED_TITLE,
+                warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
+                confirm: copy::DISCARD_WITHOUT_BACKUP,
+                subject: copy::discard_save_required_subject(&prompt.reason, &prompt.paths),
+            };
+            let panel = consequence_confirmation(
+                DISCARD_SAVE_REQUIRED_CONFIRMATION,
+                &text,
+                &ConsequenceView::none(),
+                Box::new(move |_, _, cx| {
+                    confirm.update(cx, |view, cx| view.confirm_discard_prompt(cx))
+                }),
+                Box::new(move |_, _, cx| {
+                    cancel.update(cx, |view, cx| view.cancel_discard_prompt(cx))
+                }),
+            );
+            deferred(modal_frame(panel).trap_focus(&self.discard_prompt_modal.focus).on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key.as_str() == KEY_ESCAPE {
+                        this.cancel_discard_prompt(cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            ))
+            .with_priority(1)
+            .into_any_element()
+        })
+    }
+
+    pub(super) fn announce_discard(
+        &mut self,
+        summary: String,
+        outcome: &DiscardCaptureOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        match (&outcome.discard_id, outcome.not_saved) {
+            (Some(id), _) => {
+                let action = self.restore_discard_action(id.clone(), cx);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(MessageSeverity::Info, summary, None, Some(action), cx)
+                });
+            }
+            (None, Some(reason)) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Warning,
+                        summary,
+                        Some(copy::discard_not_saved_detail(reason).to_owned()),
+                        None,
+                        cx,
+                    )
+                });
+            }
+            (None, None) => self.announce(summary, cx),
+        }
+        if !outcome.unsaved_paths.is_empty() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_lines(
+                    MessageSeverity::Warning,
+                    copy::DISCARD_UNSAVED_PATHS,
+                    &outcome.unsaved_paths,
+                    cx,
+                )
+            });
+        }
+    }
+
+    pub(super) fn restore_discard_action(&self, id: String, cx: &Context<Self>) -> ToastAction {
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        let action = ToastAction::new(copy::ACTION_RESTORE, move |_, cx| {
+            let id = id.clone();
+            if view.update(cx, |view, cx| view.restore_discard(id, cx)).is_err() {
+                let messages = messages.clone();
+                cx.defer(move |cx| push_note(&messages, copy::RETRY_UNAVAILABLE, None, cx));
+            }
+        });
+        action.tracked(self.jobs.clone(), copy::JOB_RESTORING_DISCARD)
+    }
+
+    pub(super) fn restore_discard(&mut self, id: String, cx: &mut Context<Self>) {
+        let restoring = self.runtime.mutate_all(
+            self.path.clone(),
+            vec![MutationOperation::RestoreDiscard { id: id.clone() }],
+        );
+        self.spawn_tracked(copy::JOB_RESTORING_DISCARD, restoring, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(results) => {
+                    let restored = results.into_iter().find_map(|result| match result {
+                        MutationResult::RestoreDiscard(outcome) => Some(outcome),
+                        _ => None,
+                    });
+                    if let Some(restored) = restored {
+                        let summary = copy::discard_restore_summary(&restored);
+                        if restored.conflicted_paths.is_empty() {
+                            view.announce(summary, cx);
+                        } else {
+                            let lines: Vec<String> = restored
+                                .conflicted_paths
+                                .iter()
+                                .map(copy::discard_conflict_line)
+                                .collect();
+                            view.messages.update(cx, |messages, cx| {
+                                messages.push_lines(MessageSeverity::Warning, summary, &lines, cx)
+                            });
+                        }
+                        view.discards_modal.model.set_restore_result(id.clone(), restored);
+                        view.reload(cx);
+                    }
+                }
+                Err(error) => view.report_operation_error(copy::RESTORE_DISCARD_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+}

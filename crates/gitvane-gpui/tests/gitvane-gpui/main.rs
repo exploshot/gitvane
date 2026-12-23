@@ -36,6 +36,8 @@ mod diff_reload_keeps_view;
 mod diff_scope;
 #[path = "../diff_viewer.rs"]
 mod diff_viewer;
+#[path = "../discard.rs"]
+mod discard;
 #[path = "../excalidraw.rs"]
 mod excalidraw;
 #[path = "../external_browser.rs"]

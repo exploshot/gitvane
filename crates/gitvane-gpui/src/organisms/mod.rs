@@ -33,6 +33,7 @@ mod dependency_policy_form;
 mod dependency_sidebar;
 mod diff_viewer;
 mod discard_confirmation;
+mod discards_modal;
 mod feedback_dialog;
 mod flow_decision_confirmation;
 mod flow_designer;
@@ -160,6 +161,7 @@ pub use discard_confirmation::{
     consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
     labelled_confirmation,
 };
+pub use discards_modal::{DiscardsModal, DiscardsModalHandler, discards_modal};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};

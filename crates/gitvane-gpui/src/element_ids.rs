@@ -777,6 +777,22 @@ pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: DISCARD_CANCEL_ID,
     selector: DISCARD_CONFIRM_SELECTOR,
 };
+pub const DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR: &str = "discard-save-required-confirmation";
+pub const DISCARD_SAVE_REQUIRED_CONFIRM_ID: &str = "discard-save-required-confirm";
+pub const DISCARD_SAVE_REQUIRED_CANCEL_ID: &str = "discard-save-required-cancel";
+pub const DISCARD_SAVE_REQUIRED_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARD_SAVE_REQUIRED_CONFIRM_ID,
+    cancel_id: DISCARD_SAVE_REQUIRED_CANCEL_ID,
+    selector: DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR,
+};
+pub const DISCARDS_DELETE_CONFIRM_SELECTOR: &str = "discards-delete-confirmation";
+pub const DISCARDS_DELETE_CONFIRM_ID: &str = "discards-delete-confirm";
+pub const DISCARDS_DELETE_CANCEL_ID: &str = "discards-delete-cancel";
+pub const DISCARDS_DELETE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARDS_DELETE_CONFIRM_ID,
+    cancel_id: DISCARDS_DELETE_CANCEL_ID,
+    selector: DISCARDS_DELETE_CONFIRM_SELECTOR,
+};
 pub const LOCAL_REVIEW_MERGE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: LOCAL_REVIEW_MERGE_CONFIRM_ID,
     cancel_id: LOCAL_REVIEW_MERGE_CANCEL_ID,
@@ -1116,6 +1132,18 @@ formatted_id!(worktrees_filter_id(slug: &str) -> SharedString, "worktrees-filter
 prefixed_id!(worktrees_row_id, WORKTREES_ROW_PREFIX, usize);
 formatted_id!(worktrees_header_id(slug: &str) -> SharedString, "worktrees-header-{slug}");
 formatted_id!(worktrees_action_id(index: usize, action: &str) -> SharedString, "{WORKTREES_ROW_PREFIX}{index}-{action}");
+pub const DISCARDS_MODAL_SELECTOR: &str = "discards-modal";
+pub const DISCARDS_EMPTY_SELECTOR: &str = "discards-empty";
+pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
+pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
+pub const DISCARDS_CLOSE_ID: &str = "discards-close";
+pub const DISCARDS_LIST_ID: &str = "discards-list";
+pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
+pub const DISCARD_ACTION_RESTORE: &str = "restore";
+pub const DISCARD_ACTION_DELETE: &str = "delete";
+pub const WORKING_DISCARDS_OPEN_ID: &str = "working-discards-open";
+formatted_id!(discards_row_id(id: &str) -> SharedString, "{DISCARDS_ROW_PREFIX}{id}");
+formatted_id!(discards_action_id(id: &str, action: &str) -> SharedString, "{DISCARDS_ROW_PREFIX}{id}-{action}");
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
 pub const SLUG_SUBTREES: &str = "subtrees";

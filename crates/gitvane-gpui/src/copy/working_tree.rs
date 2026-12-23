@@ -43,10 +43,10 @@ pub const COMMIT_FAILED: &str = "Could not create the commit";
 pub const HUNK_NOT_ACTIONABLE: &str = "This hunk cannot be staged or discarded";
 pub const DISCARD_TITLE: &str = "Discard this hunk?";
 pub const DISCARD_LINES_TITLE: &str = "Discard selected lines?";
-pub const DISCARD_LINES_WARNING: &str =
-    "The selected lines are removed from the working tree and cannot be recovered.";
-pub const DISCARD_WARNING: &str =
-    "The changes in this hunk are removed from the working tree and cannot be recovered.";
+pub const DISCARD_LINES_WARNING: &str = "The selected lines are removed from the working tree. You can bring this back: discarded \
+    changes are kept for 14 days or 500 MB per repository, whichever comes first.";
+pub const DISCARD_WARNING: &str = "The changes in this hunk are removed from the working tree. You can bring this back: \
+    discarded changes are kept for 14 days or 500 MB per repository, whichever comes first.";
 pub const COMPOSER_AMEND_WARNING: &str = "Amending rewrites the previous commit";
 pub const COMPOSER_AMEND_RETARGET: &str = "Target current HEAD";
 pub const COMPOSER_SUMMARY_PLACEHOLDER: &str = "Summary";

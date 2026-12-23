@@ -156,6 +156,61 @@ extension ReviewDecision {
     }
 }
 
+extension CheckState {
+    var label: LocalizedStringResource {
+        switch self {
+        case .passed: .checkPassed
+        case .failed: .checkFailed
+        case .cancelled: .checkCancelled
+        case .neutral: .checkSkipped
+        case .running: .checkRunning
+        case .pending: .checkPending
+        case .unknown: .checkUnknown
+        }
+    }
+
+    var tone: Color {
+        switch self {
+        case .passed: Palette.success
+        case .failed: Palette.danger
+        case .cancelled, .neutral: Palette.muted
+        case .running: Palette.accent
+        case .pending, .unknown: Palette.warning
+        }
+    }
+}
+
+extension MergeMethod {
+    var label: LocalizedStringResource {
+        switch self {
+        case .merge: .mergeCommit
+        case .squash: .mergeSquash
+        case .rebase: .mergeRebase
+        }
+    }
+
+    func meaning(of commit: String) -> LocalizedStringResource {
+        switch self {
+        case .merge: .mergeCommitMeaning(commit)
+        case .squash: .mergeSquashMeaning(commit)
+        case .rebase: .mergeRebaseMeaning(commit)
+        }
+    }
+}
+
+extension MergeBlocker {
+    var label: LocalizedStringResource {
+        switch self {
+        case .notOpen: .mergeBlockedNotOpen
+        case .draft: .mergeBlockedDraft
+        case .headChanged: .mergeBlockedHeadChanged
+        case .filesNotLoaded: .mergeBlockedFiles
+        case .checksNotGreen: .refusedChecksNotGreen
+        case .provider: .mergeBlockedProvider
+        }
+    }
+}
+
 extension FileChange {
     var label: LocalizedStringResource {
         switch self {
@@ -191,6 +246,8 @@ extension CompanionCapability {
         case .writeReviews: .rightWriteReviews
         case .readToolOutput: .rightReadToolOutput
         case .decideToolCalls: .rightDecideToolCalls
+        case .managePullRequests: .rightManagePullRequests
+        case .mergePullRequests: .rightMergePullRequests
         }
     }
 }
@@ -208,6 +265,8 @@ extension CompanionActionRecord {
         case (.readToolOutput, _): .rightReadToolOutput
         case (.decideToolCalls, false): .didDeny
         case (.decideToolCalls, _): .didAllowOnce
+        case (.managePullRequests, _): .didChangePullRequest
+        case (.mergePullRequests, _): .didMerge
         }
     }
 }

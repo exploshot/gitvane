@@ -48,6 +48,7 @@ final class HostModel {
     let computer: Computer
     private(set) var snapshot: HostSnapshot
     private(set) var summaries: [ReviewReference: CompanionReviewSummary] = [:]
+    private(set) var pulls: [ReviewReference: CompanionPullRequest] = [:]
     private(set) var worktrees: [String: [CompanionWorktree]] = [:]
     private(set) var actions: [CompanionActionRecord] = []
     private(set) var toolCalls: [CompanionToolCall] = []
@@ -304,6 +305,28 @@ final class HostModel {
         }
     }
 
+    func refreshPull(_ review: ReviewReference, reports: Bool = true) async {
+        guard isConnected else { return }
+        await reading(reports: reports) {
+            pulls[review] = try await connection.pullRequest(
+                repository: review.repository, number: review.number)
+        }
+    }
+
+    func jobLog(_ check: String, in repository: String) async -> CompanionJobLog? {
+        var log: CompanionJobLog?
+        await reading { log = try await connection.jobLog(repository: repository, check: check) }
+        return log
+    }
+
+    func reviewerCandidates(_ query: String, in repository: String) async -> [ReviewerCandidate] {
+        var found: [ReviewerCandidate] = []
+        await reading {
+            found = try await connection.reviewerCandidates(repository: repository, query: query)
+        }
+        return found
+    }
+
     private func reading(reports: Bool = true, _ read: () async throws -> Void) async {
         do { try await read() } catch { if reports { report(error) } }
     }
@@ -354,6 +377,9 @@ final class HostModel {
         case .review(let repository, let number, let head, let write):
             summaries[ReviewReference(repository: repository, number: number)]
                 .map { $0.head == head && !(write.approves && $0.filesLoading) } ?? false
+        case .pullRequest(let repository, let number, let head, let change):
+            pulls[ReviewReference(repository: repository, number: number)]
+                .map { $0.head == head && $0.allows(change) } ?? false
         case .decideToolCall(let call, let arguments, _):
             toolCalls.contains { $0.callId == call && $0.argumentSha256 == arguments }
         }
@@ -433,7 +459,7 @@ final class HostModel {
 
     private func remember(_ attempt: Unsent.Attempt, for key: UnsentKey?) {
         guard let key else { return }
-        let empty = key.target == .summary ? Unsent(text: "") : nil
+        let empty = key.target.startsEmpty ? Unsent(text: "") : nil
         guard var kept = unsent[key] ?? empty else { return }
         kept.attempt = attempt
         note(kept, for: key)
@@ -474,7 +500,7 @@ final class HostModel {
         case .done:
             delivered(attempt, for: key)
             let isSameRequest = attempt.action.isSameRequest(as: action)
-            if isSameRequest { settled[key] = action }
+            if isSameRequest, key.target.keepsText { settled[key] = action }
             return .sent(isSameRequest: isSameRequest)
         case .failed:
             forget(attemptFor: key)
@@ -495,11 +521,25 @@ final class HostModel {
         _ write: CompanionWrite, on review: ReviewReference, head: String,
         keeping key: UnsentKey? = nil, reason: LocalizedStringResource? = nil
     ) async -> Bool {
+        let action = CompanionAction.review(
+            repository: review.repository, number: review.number, head: head, write: write)
+        return await send(action, keeping: key, reason: reason)
+    }
+
+    func change(_ change: CompanionChange, on review: ReviewReference, head: String) async -> Bool {
+        let action = CompanionAction.pullRequest(
+            repository: review.repository, number: review.number, head: head, change: change)
+        return await send(
+            action, keeping: UnsentKey(review, .change(change)),
+            reason: change.isMerge ? .ownerMerge : nil)
+    }
+
+    private func send(
+        _ action: CompanionAction, keeping key: UnsentKey?, reason: LocalizedStringResource?
+    ) async -> Bool {
         guard !isActing else { return false }
         isActing = true
         defer { isActing = false }
-        let action = CompanionAction.review(
-            repository: review.repository, number: review.number, head: head, write: write)
         do {
             var earlierSequence: UInt64?
             switch try await earlier(key, before: action) {
@@ -604,6 +644,9 @@ final class HostModel {
         await refresh()
         if case .review(let repository, let number, _, _) = action {
             await refreshSummary(ReviewReference(repository: repository, number: number))
+        }
+        if case .pullRequest(let repository, let number, _, _) = action {
+            await refreshPull(ReviewReference(repository: repository, number: number))
         }
         if let shown { notice = shown }
     }

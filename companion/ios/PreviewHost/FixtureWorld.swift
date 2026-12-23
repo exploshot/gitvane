@@ -16,6 +16,7 @@ struct FixtureWorld: Sendable {
     var draft: [CompanionDraftComment] = []
     var resolved: Set<String> = ["t1"]
     var replies: [CompanionReviewComment] = []
+    var pull = FixtureWorld.openPull
 
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])
 
@@ -290,5 +291,48 @@ struct FixtureWorld: Sendable {
                     sequence: UInt64(index), kind: kind, state: index == steps.count - 1 ? .started : .succeeded,
                     startedAtMs: run.createdAtMs, finishedAtMs: nil))
         } + [.run(run), .liveOutput(text: output)]
+    }
+}
+
+extension FixtureWorld {
+    static let openPull = CompanionPullRequest(
+        head: "8c41f0be2277", state: .open, draft: false, mayManage: true, mayMerge: true,
+        canRerun: false, checksGreen: true, checkCount: 3,
+        checks: [
+            CompanionCheck(name: "build", state: .passed, seconds: 214, log: "11"),
+            CompanionCheck(name: "test", state: .passed, seconds: 512, log: "12"),
+            CompanionCheck(name: "docs", state: .neutral, seconds: nil, log: nil),
+        ],
+        reviewers: ["mira"], labels: ["performance"], mergeMethods: [.merge, .squash],
+        mergeBlocker: nil)
+
+    static let failingPull: CompanionPullRequest = {
+        var pull = openPull
+        pull.checks[1].state = .failed
+        pull.canRerun = true
+        pull.checksGreen = false
+        pull.mergeMethods = []
+        pull.mergeBlocker = .checksNotGreen
+        return pull
+    }()
+
+    static let log = CompanionJobLog(
+        lines: ["running 3 tests", "test graph::pages ... ok", "test graph::lanes ... FAILED"],
+        missingBefore: true, missingAfter: false)
+
+    static let candidates = [
+        ReviewerCandidate(login: "ada", name: "Ada"), ReviewerCandidate(login: "grace", name: nil),
+    ]
+
+    mutating func apply(_ change: CompanionChange) {
+        switch change {
+        case .rerunFailed: pull = Self.openPull
+        case .setDraft(let draft): pull.draft = draft
+        case .addReviewer(let login): pull.reviewers.append(login)
+        case .removeReviewer(let login): pull.reviewers.removeAll { $0 == login }
+        case .addLabel(let label): pull.labels.append(label)
+        case .removeLabel(let label): pull.labels.removeAll { $0 == label }
+        case .merge: pull.state = .merged
+        }
     }
 }

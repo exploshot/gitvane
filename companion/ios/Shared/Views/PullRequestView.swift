@@ -1,0 +1,328 @@
+import SwiftUI
+
+struct PullRequestView: View {
+    let host: HostModel
+    let reference: ReviewReference
+    @State private var shown: CompanionPullRequest?
+    @State private var method: MergeMethod?
+    @State private var asked: MergeAsked?
+    @State private var asksMerge = false
+    @State private var addsReviewer = false
+    @State private var addsLabel = false
+    @State private var label = ""
+    @State private var hasRead = false
+
+    private struct MergeAsked {
+        let method: MergeMethod
+        let head: String
+    }
+
+    var body: some View {
+        List {
+            if let shown {
+                if !isCurrent { StaleSection(current: true) { self.shown = latest } }
+                checks(shown)
+                if shown.state == .open && shown.mayManage { draft(shown) }
+                reviewers(shown)
+                labels(shown)
+                merge(shown)
+            }
+        }
+        .page()
+        .overlay {
+            if shown == nil {
+                if host.isConnected, !hasRead {
+                    ProgressView()
+                } else {
+                    EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
+                }
+            }
+        }
+        .navigationTitle(Text(.pullChecks))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .refreshable { await load() }
+        .task(id: host.isConnected) { await load() }
+        .onChange(of: latest) {
+            if shown != nil, isCurrent { shown = latest }
+        }
+        .sheet(isPresented: $addsReviewer) {
+            ReviewerSheet(host: host, repository: reference.repository) { login in
+                send(.addReviewer(login: login))
+            }
+        }
+        .alert(Text(.pullAddLabel), isPresented: $addsLabel) {
+            TextField(text: $label) { Text(.pullLabelName) }
+            Button { send(.addLabel(label: label)) } label: { Text(.pullAdd) }
+            Button(role: .cancel) {} label: { Text(.cancel) }
+        }
+        .confirmationDialog(
+            Text(.pullMergeQuestion), isPresented: $asksMerge, titleVisibility: .visible,
+            presenting: asked
+        ) { merge in
+            Button {
+                Task {
+                    _ = await host.change(.merge(method: merge.method), on: reference, head: merge.head)
+                }
+            } label: {
+                Text(merge.method.label)
+            }
+        } message: { merge in
+            Text(merge.method.meaning(of: HostText.commit(merge.head)))
+        }
+    }
+
+    private var latest: CompanionPullRequest? { host.pulls[reference] }
+
+    private var isCurrent: Bool { shown?.head == latest?.head }
+
+    private var isIdle: Bool { host.isConnected && isCurrent && !host.isActing }
+
+    private func load() async {
+        await host.refreshPull(reference)
+        if shown == nil || isCurrent { shown = latest }
+        hasRead = true
+    }
+
+    private func send(_ change: CompanionChange) {
+        guard let head = shown?.head else { return }
+        label = ""
+        Task { _ = await host.change(change, on: reference, head: head) }
+    }
+
+    private func checks(_ pull: CompanionPullRequest) -> some View {
+        Section {
+            if pull.checks.isEmpty {
+                Text(.pullNoChecks).font(.callout).foregroundStyle(Palette.muted)
+            }
+            ForEach(Array(pull.checks.enumerated()), id: \.offset) { _, check in
+                if check.log == nil {
+                    CheckRow(check: check)
+                } else {
+                    NavigationLink(value: Destination.jobLog(repository: reference.repository, check: check)) {
+                        CheckRow(check: check)
+                    }
+                }
+            }
+            if pull.canRerun && pull.mayManage {
+                Button { send(.rerunFailed) } label: { Text(.pullRerun) }.disabled(!isIdle)
+            }
+        } header: {
+            Text(.pullChecksSection)
+        } footer: {
+            if pull.checks.count < pull.checkCount {
+                Text(.listShortened(pull.checks.count, Int(clamping: pull.checkCount)))
+            }
+        }
+        .surfaceRow()
+    }
+
+    private func draft(_ pull: CompanionPullRequest) -> some View {
+        Section {
+            Button { send(.setDraft(draft: !pull.draft)) } label: {
+                Text(pull.draft ? .pullMarkReady : .pullConvertDraft)
+            }
+            .disabled(!isIdle)
+        } header: {
+            if pull.draft { Text(.pullDraft) }
+        }
+        .surfaceRow()
+    }
+
+    private func reviewers(_ pull: CompanionPullRequest) -> some View {
+        NameSection(
+            title: .pullReviewers, empty: .pullNoReviewers, names: pull.reviewers,
+            add: .pullAddReviewer, mayChange: pull.state == .open && pull.mayManage, isIdle: isIdle,
+            onAdd: { addsReviewer = true }, onRemove: { send(.removeReviewer(login: $0)) })
+    }
+
+    private func labels(_ pull: CompanionPullRequest) -> some View {
+        NameSection(
+            title: .pullLabels, empty: .pullNoLabels, names: pull.labels,
+            add: .pullAddLabel, mayChange: pull.state == .open && pull.mayManage, isIdle: isIdle,
+            onAdd: { addsLabel = true }, onRemove: { send(.removeLabel(label: $0)) })
+    }
+
+    private func merge(_ pull: CompanionPullRequest) -> some View {
+        Section {
+            Fact(label: .factCommit, value: HostText.commit(pull.head), isCode: true)
+            if let blocker = pull.mergeBlocker {
+                Text(blocker.label).font(.callout).foregroundStyle(Palette.muted)
+            } else if let chosen = chosen(in: pull), pull.mayMerge {
+                Picker(selection: Binding(get: { chosen }, set: { method = $0 })) {
+                    ForEach(pull.mergeMethods, id: \.self) { Text($0.label).tag($0) }
+                } label: {
+                    Text(.pullMergeMethod)
+                }
+                Text(chosen.meaning(of: HostText.commit(pull.head)))
+                    .font(.footnote)
+                    .foregroundStyle(Palette.muted)
+                WideButton(title: .pullMerge, role: .primary, isBusy: host.isActing) {
+                    asked = MergeAsked(method: chosen, head: pull.head)
+                    asksMerge = true
+                }
+                .disabled(!isIdle)
+            }
+        } header: {
+            Text(.pullMergeSection)
+        } footer: {
+            if pull.state == .open && !(pull.mayManage && pull.mayMerge) { Text(.pullNoRight) }
+        }
+        .surfaceRow()
+    }
+
+    private func chosen(in pull: CompanionPullRequest) -> MergeMethod? {
+        if let method, pull.mergeMethods.contains(method) { return method }
+        return pull.mergeMethods.first
+    }
+}
+
+private struct CheckRow: View {
+    let check: CompanionCheck
+
+    var body: some View {
+        HStack(spacing: Spacing.medium) {
+            VStack(alignment: .leading, spacing: Spacing.hairline) {
+                HostLine(check.name).font(.callout)
+                if let seconds = check.seconds {
+                    Text(Duration.seconds(Int64(clamping: seconds)), format: .units(width: .narrow))
+                        .font(.caption)
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            Spacer(minLength: 0)
+            Pill(text: check.state.label, tone: check.state.tone)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct NameSection: View {
+    let title: LocalizedStringResource
+    let empty: LocalizedStringResource
+    let names: [String]
+    let add: LocalizedStringResource
+    let mayChange: Bool
+    let isIdle: Bool
+    let onAdd: () -> Void
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        Section {
+            if names.isEmpty {
+                Text(empty).font(.callout).foregroundStyle(Palette.muted)
+            }
+            ForEach(names, id: \.self) { name in
+                HStack {
+                    HostLine(name)
+                    Spacer(minLength: 0)
+                    if mayChange {
+                        Button(role: .destructive) { onRemove(name) } label: { Text(.pullRemove) }
+                            .buttonStyle(.borderless)
+                            .disabled(!isIdle)
+                    }
+                }
+            }
+            if mayChange {
+                Button(action: onAdd) { Text(add) }.disabled(!isIdle)
+            }
+        } header: {
+            Text(title)
+        }
+        .surfaceRow()
+    }
+}
+
+private struct ReviewerSheet: View {
+    let host: HostModel
+    let repository: String
+    let choose: (String) -> Void
+    @State private var query = ""
+    @State private var found: [ReviewerCandidate] = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(found, id: \.login) { candidate in
+                Button {
+                    choose(candidate.login)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: Spacing.hairline) {
+                        HostLine(candidate.login)
+                        if let name = candidate.name {
+                            HostLine(name).font(.caption).foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                .surfaceRow()
+            }
+            .page()
+            .navigationTitle(Text(.pullAddReviewer))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Text(.cancel) }
+                }
+            }
+            .searchable(text: $query)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .task(id: query) {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                found = await host.reviewerCandidates(query, in: repository)
+            }
+        }
+    }
+}
+
+struct JobLogView: View {
+    let host: HostModel
+    let repository: String
+    let check: CompanionCheck
+    @State private var log: CompanionJobLog?
+    @State private var hasRead = false
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if let log {
+                    if log.missingBefore { note(.logEarlier) }
+                    ForEach(Array(log.lines.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: line.isEmpty ? " " : line)
+                            .font(.footnote.monospaced())
+                            .typesettingLanguage(.code)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 1)
+                    }
+                    if log.lines.isEmpty { note(.logEmpty) }
+                    if log.missingAfter { note(.logLater) }
+                }
+            }
+            .padding(Spacing.page)
+        }
+        .defaultScrollAnchor(.bottom)
+        .background(Palette.background)
+        .overlay {
+            if log == nil {
+                if host.isConnected, !hasRead {
+                    ProgressView()
+                } else {
+                    EmptyNote(title: .nothingLoaded, symbol: "tray", detail: .nothingLoadedDetail)
+                }
+            }
+        }
+        .navigationTitle(Text(verbatim: HostText.line(check.name)))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .task(id: host.isConnected) {
+            guard host.isConnected, let job = check.log else { return }
+            log = await host.jobLog(job, in: repository)
+            hasRead = true
+        }
+    }
+
+    private func note(_ text: LocalizedStringResource) -> some View {
+        Text(text).font(.caption).foregroundStyle(Palette.warning)
+    }
+}

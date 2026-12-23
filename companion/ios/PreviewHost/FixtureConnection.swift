@@ -113,6 +113,20 @@ actor FixtureConnection: CompanionConnection {
         return diff
     }
 
+    func pullRequest(repository: String, number: UInt64) async throws -> CompanionPullRequest {
+        var pull = world.pull
+        if let pushedHead { pull.head = pushedHead }
+        return pull
+    }
+
+    func jobLog(repository: String, check: String) async throws -> CompanionJobLog {
+        FixtureWorld.log
+    }
+
+    func reviewerCandidates(repository: String, query: String) async throws -> [ReviewerCandidate] {
+        FixtureWorld.candidates.filter { query.isEmpty || $0.login.hasPrefix(query) }
+    }
+
     func push(head: String) {
         pushedHead = head
     }
@@ -148,11 +162,22 @@ actor FixtureConnection: CompanionConnection {
     }
 
     private func record(_ sequence: UInt64, _ action: CompanionAction, _ outcome: CompanionOutcome) {
-        guard case .review(_, let number, _, let write) = action else { return }
-        if outcome == .done { world.apply(write) }
+        let number: UInt64
+        let capability: CompanionCapability
+        switch action {
+        case .review(_, let written, _, let write):
+            number = written
+            capability = .writeReviews
+            if outcome == .done { world.apply(write) }
+        case .pullRequest(_, let changed, _, let change):
+            number = changed
+            capability = change.isMerge ? .mergePullRequests : .managePullRequests
+            if outcome == .done { world.apply(change) }
+        default: return
+        }
         world.actions.insert(
             CompanionActionRecord(
-                sequence: sequence, capability: .writeReviews, approve: nil, target: "#\(number)",
+                sequence: sequence, capability: capability, approve: nil, target: "#\(number)",
                 atMs: FixtureWorld.ago(0), outcome: outcome),
             at: 0)
     }

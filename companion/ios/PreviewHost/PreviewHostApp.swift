@@ -62,6 +62,7 @@ enum PreviewHost {
             ?? settings.string(forKey: "answers").flatMap { Self.scripted[$0] }
         var world = isQuiet ? FixtureWorld.quiet : .busy
         world.draft = drafts[settings.string(forKey: "draft") ?? ""] ?? []
+        if screen == "failing" { world.pull = FixtureWorld.failingPull }
         let made = world
         let fileRefusal = settings.string(forKey: "fileRefusal")
         let open: OpenConnection = { _, _ in
@@ -131,6 +132,17 @@ enum PreviewHost {
         case "review":
             app.tab = .reviews
             app.paths[.reviews] = [.review(ReviewReference(repository: "a", number: 412))]
+        case "checks", "failing":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [.review(review), .pullRequest(review)]
+        case "log":
+            app.tab = .reviews
+            let review = ReviewReference(repository: "a", number: 412)
+            app.paths[.reviews] = [
+                .review(review), .pullRequest(review),
+                .jobLog(repository: "a", check: FixtureWorld.openPull.checks[1]),
+            ]
         case "diff":
             app.tab = .reviews
             let review = ReviewReference(repository: "a", number: 412)

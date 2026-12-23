@@ -7,6 +7,14 @@ struct UnsentKey: Hashable, Codable {
         case edit(comment: String)
         case draft(comment: String)
         case summary
+        case change(CompanionChange)
+
+        var keepsText: Bool {
+            if case .change = self { return false }
+            return true
+        }
+
+        var startsEmpty: Bool { self == .summary || !keepsText }
     }
 
     let repository: String
@@ -85,6 +93,22 @@ extension [CompanionReviewComment] {
             if let thread = comment.thread { last[thread] = index }
         }
         return Set(last.values)
+    }
+}
+
+extension CompanionChange {
+    var isMerge: Bool {
+        if case .merge = self { return true }
+        return false
+    }
+}
+
+extension CompanionPullRequest {
+    func allows(_ change: CompanionChange) -> Bool {
+        if case .merge(let method) = change {
+            return mayMerge && checksGreen && mergeBlocker == nil && mergeMethods.contains(method)
+        }
+        return mayManage && state == .open
     }
 }
 

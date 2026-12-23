@@ -35,23 +35,8 @@ impl Resolver for RefusingResolver {
     }
 }
 
-async fn refused(authority: &str, request: &str) {
-    tokio::time::timeout(SOCKET_TIMEOUT, async {
-        let mut socket = TcpStream::connect(authority).await.expect("loopback connection");
-        socket.write_all(request.as_bytes()).await.expect("request");
-        let mut reply = Vec::new();
-        socket.read_to_end(&mut reply).await.expect("response");
-        assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
-    })
-    .await
-    .expect("bounded refusal");
-}
-
-#[tokio::test]
-async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revoke() {
-    let root = tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
-    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
-    let account = AccountProfile {
+fn account() -> AccountProfile {
+    AccountProfile {
         id: AccountId::try_from(ACCOUNT_ID.to_owned()).expect("account"),
         tool: AccountToolKind::ClaudeCode,
         label: "loopback fixture".to_owned(),
@@ -64,7 +49,27 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
         run_limit: None,
         created_at_unix_seconds: 1,
         updated_at_unix_seconds: 1,
-    };
+    }
+}
+
+async fn refused(authority: &str, request: &str) -> Vec<u8> {
+    tokio::time::timeout(SOCKET_TIMEOUT, async {
+        let mut socket = TcpStream::connect(authority).await.expect("loopback connection");
+        socket.write_all(request.as_bytes()).await.expect("request");
+        let mut reply = Vec::new();
+        socket.read_to_end(&mut reply).await.expect("response");
+        assert!(reply.starts_with(b"HTTP/1.1 403 Forbidden\r\n"));
+        reply
+    })
+    .await
+    .expect("bounded refusal")
+}
+
+#[tokio::test]
+async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revoke() {
+    let root = tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let account = account();
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     store
         .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account.clone()))
@@ -111,7 +116,15 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
     let valid = format!(
         "GET /v1/models HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {value}\r\n\r\n"
     );
-    refused(authority, &valid).await;
+    let reply = refused(authority, &valid).await;
+    let body = reply.split(|byte| *byte == b'\n').next_back().expect("JSON body");
+    let body: serde_json::Value = serde_json::from_slice(body).expect("client error envelope");
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "permission_error");
+    let reason = address.last_error().expect("owner sees refusal");
+    assert_eq!(body["error"]["code"], reason.code());
+    assert_eq!(body["error"]["message"], reason.to_string());
+    assert!(!String::from_utf8(reply).expect("reply text").contains(value));
     refused(authority, &valid.replace("Authorization: Bearer ", "x-api-key: ")).await;
     let admitted_calls = calls.load(Ordering::SeqCst);
     assert!(admitted_calls > 0);
@@ -130,7 +143,11 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
     ];
     assert!(cases.len() > registry.accounts().len());
     for request in &cases {
-        refused(authority, request).await;
+        let reply = refused(authority, request).await;
+        if request.contains("wrong-value") || !request.contains(value) {
+            assert!(reply.ends_with(b"\r\n\r\n"));
+        }
+        assert!(address.last_error().is_some());
     }
     assert_eq!(calls.load(Ordering::SeqCst), admitted_calls);
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
@@ -177,4 +194,88 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
         Error::ModelKeyRefused { reason: shared_errors::ModelKeyRefusal::LocalAddressUnavailable };
     assert_eq!(unavailable.code(), "model_key_local_address_unavailable");
     assert_ne!(another.base_url(), address.base_url());
+    let authority = authority.to_owned();
+    another.close().await.expect("join second listener");
+    address.close().await.expect("join listener");
+    assert!(tokio::net::TcpListener::bind(authority).await.is_ok());
+}
+
+#[tokio::test]
+async fn host_key_address_separates_headers_and_queues_authenticated_requests() {
+    const STREAMS: usize = 32;
+    const PENDING_HEADERS: usize = 8;
+    const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let exercise = async {
+        let root =
+            tempfile::tempdir_in(std::env::current_dir().expect("worktree")).expect("fixture");
+        let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+        let account = account();
+        let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+        store
+            .mutate_configured_account_registry(
+                revision,
+                AccountRegistryMutation::Add(account.clone()),
+            )
+            .expect("account");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let gateway = ProviderSessionGateway::configured_with_components(
+            Arc::clone(&store),
+            Arc::new(RefusingResolver(Arc::clone(&calls))),
+            Arc::new(PinnedHttpsTransport),
+        );
+        let address =
+            HostKeyAddress::open(gateway, account.id, AgentRunId::generate().expect("run"))
+                .await
+                .expect("address");
+        let authority = address.base_url().strip_prefix("http://").expect("HTTP");
+        let request = format!(
+            "POST /v1/messages HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {}\r\nContent-Length: 1\r\nExpect: 100-continue\r\n\r\n",
+            address.run_value().as_str()
+        );
+        let mut streams = Vec::new();
+        for _ in 0..STREAMS {
+            let mut socket = TcpStream::connect(authority).await.expect("authenticated connection");
+            socket.write_all(request.as_bytes()).await.expect("authenticated headers");
+            let mut reply = vec![0; CONTINUE.len()];
+            socket.read_exact(&mut reply).await.expect("body admitted");
+            assert_eq!(reply, CONTINUE);
+            streams.push(socket);
+        }
+        assert!(streams.len() > PENDING_HEADERS);
+        let mut queued = TcpStream::connect(authority).await.expect("queued connection");
+        queued.write_all(request.as_bytes()).await.expect("queued headers");
+        let mut reply = vec![0; CONTINUE.len()];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), queued.read_exact(&mut reply))
+                .await
+                .is_err()
+        );
+        let mut slow = Vec::new();
+        for _ in 0..PENDING_HEADERS {
+            let mut socket = TcpStream::connect(authority).await.expect("header connection");
+            socket.write_all(b"GET /v1/models HTTP/1.1\r\n").await.expect("partial headers");
+            slow.push(socket);
+        }
+        let mut excess = TcpStream::connect(authority).await.expect("excess headers");
+        let mut reply = Vec::new();
+        excess.read_to_end(&mut reply).await.expect("header overflow closes");
+        assert!(reply.is_empty());
+        assert_eq!(slow.len(), PENDING_HEADERS);
+        let reason = address.last_error().expect("header overflow recorded");
+        assert!(
+            matches!(reason, Error::MicroVmHostRejected { cause } if cause.os_error == Some(libc::EBUSY))
+        );
+        let mut first = streams.pop().expect("active authenticated request");
+        first.write_all(b"x").await.expect("finish body");
+        first.read_to_end(&mut reply).await.expect("first response");
+        let mut admitted = vec![0; CONTINUE.len()];
+        queued.read_exact(&mut admitted).await.expect("queued request gets released slot");
+        assert_eq!(admitted, CONTINUE);
+        assert!(calls.load(Ordering::SeqCst) == 0);
+        drop(streams);
+        drop(slow);
+        drop(queued);
+        address.close().await.expect("join listener");
+    };
+    tokio::time::timeout(SOCKET_TIMEOUT, exercise).await.expect("bounded slot exercise");
 }

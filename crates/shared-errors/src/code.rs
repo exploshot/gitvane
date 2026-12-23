@@ -735,6 +735,7 @@ define_error_codes! {
     Error::MergeConflict { .. } => "merge_conflict", Conflict,
     Error::PullConflict { .. } => "pull_conflict", Conflict,
     Error::MergeRecovery { .. } => "merge_recovery_refused", Refused,
+    Error::RebasedLocalChanges { .. } => "rebased_local_changes", Conflict,
     Error::StackRestackConflict { .. } => "stack_restack_conflict", Conflict,
     Error::Conflict { .. } => "conflict", Conflict,
     Error::Worktree { .. } => "worktree", Internal,

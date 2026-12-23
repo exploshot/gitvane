@@ -10,7 +10,9 @@ use crate::{
     credentials::CredentialSource,
     git_environment::optional_config,
     merge::{abort_merge, fast_forward_merge, start_merge},
-    native_rebase::{abort_native_rebase, run_native_pull_rebase},
+    native_rebase::{
+        abort_native_rebase, restore_staged_if_any, run_native_pull_rebase, staged_entries,
+    },
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::{TransportCheckpointPhase, configured_fetch_refspecs, fetch_remote_cancellable},
@@ -434,6 +436,7 @@ fn pull_branch_with_conflict_policy(
         };
         return Ok(outcome);
     }
+    let staged = if has_local_changes { staged_entries(&repo, previous)? } else { None };
     let execution = match run_native_pull_rebase(
         repo_path,
         &target.id().to_string(),
@@ -450,6 +453,7 @@ fn pull_branch_with_conflict_policy(
         Err(conflict @ Error::RebaseConflict { .. }) => {
             if abort_conflicts {
                 abort_native_rebase(repo_path, environment)?;
+                restore_staged_if_any(&repo, staged)?;
                 return Err(conflict);
             }
             outcome.status = PullStatus::Paused;

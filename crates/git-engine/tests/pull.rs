@@ -5,7 +5,7 @@ use common::{
     commit_all, write_file,
 };
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RebasedLeft, Result};
 use shared_types::{PullPolicy, PullRefusalReason, PullRequest, PullStatus};
 use std::{
     path::Path,
@@ -804,4 +804,67 @@ fn rejected_push_pull_integrates_origin_feature_instead_of_configured_origin_mai
         assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), base);
         assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), base);
     }
+}
+
+fn commit_and_stage(fixture: &BareRemoteFixture, name: &str, content: &str) {
+    write_file(fixture.local.workdir().unwrap(), name, content);
+    let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
+    index.add_path(Path::new(name)).unwrap();
+    index.write().unwrap();
+}
+
+#[test]
+fn an_edit_that_does_not_fit_after_the_rebase_is_reported_and_kept_in_the_stash() {
+    let fixture = BareRemoteFixture::new("pull-autostash-conflict");
+    test_support::configure_identity(&fixture.local, COMMITTER_NAME, COMMITTER_EMAIL);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    commit_and_stage(&fixture, "local.txt", "local commit\n");
+    commit_all(&fixture.local, "local", Some(before));
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, "an edit of mine\n");
+    let target = fixture.advance_remote();
+
+    let result = git_engine::pull_branch(
+        path(&fixture),
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::Rebase },
+        &Credentials::default(),
+        &|| false,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    );
+
+    assert!(
+        matches!(
+            result,
+            Err(Error::RebasedLocalChanges { left: RebasedLeft::ConflictsKeptInStash })
+        ),
+        "{result:?}"
+    );
+    let head = fixture.local.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_id(0).unwrap(), target);
+    assert_eq!(git_engine::list_stashes(path(&fixture)).unwrap().entries.len(), 1);
+}
+
+#[test]
+fn a_pull_that_is_taken_back_leaves_the_staged_files_staged() {
+    const STAGED_FILE: &str = "staged.txt";
+    let fixture = BareRemoteFixture::new("pull-abort-keeps-staged");
+    let (before, _) = fixture.diverge();
+    commit_and_stage(&fixture, STAGED_FILE, "staged\n");
+
+    let result = git_engine::pull_branch_aborting_conflicts_with_checkpoint(
+        path(&fixture),
+        &PullRequest { target: None, expected_branch: None, policy: PullPolicy::Rebase },
+        &Credentials::default(),
+        &|| false,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    );
+
+    assert!(matches!(result, Err(Error::RebaseConflict { .. })), "{result:?}");
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.get_path(Path::new(STAGED_FILE), 0).is_some());
 }

@@ -6,7 +6,7 @@ use std::{
 };
 
 use git2::{DiffOptions, Oid, Repository, RepositoryState};
-use shared_errors::{Error, RebaseCause};
+use shared_errors::{Error, RebaseCause, RebasedLeft};
 use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
@@ -50,7 +50,6 @@ const HEAD_REFERENCE: &str = "HEAD";
 const REBASE_START_REFLOG_MARKER: &str = " (start)";
 const REBASE_REFLOG_ACTION_SEPARATOR: &str = ": ";
 const NONINTERACTIVE_EDITOR: &str = "true";
-const STAGED_CHANGES_CONFLICT: &str = "staged changes conflict with the rebased branch";
 
 #[derive(Clone, Copy)]
 pub(crate) enum RebaseOrigin {
@@ -96,7 +95,7 @@ struct RebaseMode {
     origin: RebaseOrigin,
 }
 
-struct StagedChanges {
+pub(crate) struct StagedChanges {
     head: Oid,
     tree: Oid,
 }
@@ -215,14 +214,16 @@ fn run_native_rebase_with_autostash(
         Err(error) => {
             if native_rebase_state(&repo) {
                 abort_native_rebase(repo_path, environment)?;
+                restore_staged_if_any(&repo, staged)?;
             }
             return Err(error);
         }
         Ok(()) => {}
     }
-    if let Some(staged) = staged {
-        restore_staged_entries(&repo, staged)?;
+    if autostash && unmerged_index(&repo)? {
+        return Err(Error::RebasedLocalChanges { left: RebasedLeft::ConflictsKeptInStash });
     }
+    restore_staged_if_any(&repo, staged)?;
     let after = repo
         .head()
         .map_err(|error| rebase_error(error.to_string()))?
@@ -268,7 +269,7 @@ fn preflight_untracked_collision(repo: &Repository, head: Oid, target: Oid) -> R
     checkout_rebase_tree(repo, &tree, None, false, true)
 }
 
-fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
+pub(crate) fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>, Error> {
     let tree = repo
         .find_commit(head)
         .map_err(|error| rebase_error(error.to_string()))?
@@ -283,6 +284,22 @@ fn staged_entries(repo: &Repository, head: Oid) -> Result<Option<StagedChanges>,
     }
     let tree = crate::commit::staged_tree(repo, |error| rebase_error(error.to_string()))?.id();
     Ok(Some(StagedChanges { head, tree }))
+}
+
+fn unmerged_index(repo: &Repository) -> Result<bool, Error> {
+    let mut index = repo.index().map_err(|error| rebase_error(error.to_string()))?;
+    index.read(true).map_err(|error| rebase_error(error.to_string()))?;
+    Ok(index.has_conflicts())
+}
+
+pub(crate) fn restore_staged_if_any(
+    repo: &Repository,
+    staged: Option<StagedChanges>,
+) -> Result<(), Error> {
+    match staged {
+        Some(staged) => restore_staged_entries(repo, staged),
+        None => Ok(()),
+    }
 }
 
 fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<(), Error> {
@@ -304,7 +321,7 @@ fn restore_staged_entries(repo: &Repository, staged: StagedChanges) -> Result<()
         .merge_trees(&old_tree, &rebased_tree, &staged_tree, None)
         .map_err(|error| rebase_error(error.to_string()))?;
     if merged.has_conflicts() {
-        return Err(rebase_error(STAGED_CHANGES_CONFLICT.to_owned()));
+        return Err(Error::RebasedLocalChanges { left: RebasedLeft::StagingNotRestored });
     }
     let merged_tree_oid =
         merged.write_tree_to(repo).map_err(|error| rebase_error(error.to_string()))?;

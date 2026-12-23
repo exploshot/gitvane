@@ -8,6 +8,12 @@ license.workspace = true
 test = false
 
 [dependencies]
+base64 = { workspace = true }
+httparse = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+subtle = { workspace = true }
 agent-mcp = { workspace = true }
 dependency-insights = { workspace = true }
 agents = { workspace = true }

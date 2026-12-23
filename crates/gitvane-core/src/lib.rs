@@ -1,5 +1,6 @@
 pub mod account_email_logins;
 pub mod agent_run_egress;
+pub mod agent_run_host_key;
 pub mod agent_run_setup;
 pub mod agent_tooling;
 pub mod antigravity;

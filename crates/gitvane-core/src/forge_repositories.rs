@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use providers::contract::dto::{ForgeRepositoryListing, ForgeRepositorySummary};
 use shared_errors::{Error, Result};
 use shared_types::forge_repository::{
-    ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery, normalized_remote_identity,
+    ForgeRepository, ForgeRepositoryPage, ForgeRepositoryQuery, LocalRepositoryUnavailable,
+    normalized_remote_identity,
 };
 use workspace_runtime::blocking::run_blocking;
 
@@ -11,6 +12,7 @@ use crate::provider_commands::ProviderFuture;
 use crate::provider_service::ProviderService;
 
 const LOCAL_IDENTITY_OPERATION: &str = "forge_local_identities";
+const REMOTE_READ_OPERATION: &str = "remotes";
 const PATH_SEPARATOR: char = '/';
 const CLONE_URL_SUFFIX: &str = ".git";
 
@@ -41,35 +43,48 @@ pub async fn list_forge_repositories(
     local_repositories: Vec<String>,
 ) -> Result<ForgeRepositoryPage> {
     let listing = source.list_forge_repositories(connection_id, &query).await?;
-    let cloned = cloned_identities(local_repositories).await?;
+    let (cloned, unavailable_local_repositories) = cloned_identities(local_repositories).await?;
     let items =
         listing.items.into_iter().map(|summary| forge_repository(summary, &cloned)).collect();
-    Ok(ForgeRepositoryPage { items, page: query.page(), has_more: listing.has_more })
+    Ok(ForgeRepositoryPage {
+        items,
+        page: query.page(),
+        has_more: listing.has_more,
+        unavailable_local_repositories,
+    })
 }
 
-async fn cloned_identities(local_repositories: Vec<String>) -> Result<BTreeMap<String, String>> {
+async fn cloned_identities(
+    local_repositories: Vec<String>,
+) -> Result<(BTreeMap<String, String>, Vec<LocalRepositoryUnavailable>)> {
     run_blocking(LOCAL_IDENTITY_OPERATION, move || {
         let mut identities = BTreeMap::new();
+        let mut unavailable = Vec::new();
         for path in local_repositories {
-            for remote in available_remotes(&path)? {
+            let remotes = match git_engine::list_remotes(&path) {
+                Ok(remotes) => remotes,
+                Err(
+                    error @ (Error::RepositoryNotFound { .. }
+                    | Error::RepositoryPathUnavailable { .. }
+                    | Error::GitConfigurationUnreadable { .. }
+                    | Error::Repo { path: Some(_), .. }
+                    | Error::Git { operation: REMOTE_READ_OPERATION, .. }),
+                ) => {
+                    unavailable
+                        .push(LocalRepositoryUnavailable { path, reason: error.to_string() });
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            for remote in remotes {
                 if let Some(identity) = normalized_remote_identity(&remote.sanitized_url) {
                     identities.entry(identity).or_insert_with(|| path.clone());
                 }
             }
         }
-        Ok(identities)
+        Ok((identities, unavailable))
     })
     .await
-}
-
-fn available_remotes(path: &str) -> Result<Vec<shared_types::RemoteEntry>> {
-    match git_engine::list_remotes(path) {
-        Ok(remotes) => Ok(remotes),
-        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
-            Ok(Vec::new())
-        }
-        Err(error) => Err(error),
-    }
 }
 
 fn forge_repository(

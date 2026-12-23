@@ -108,6 +108,7 @@ pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
 mod submodule_removal;
+pub mod syntax_facts;
 mod tree_search;
 pub use code_index::{
     BlobSymbol, CODE_INDEX_MAX_BLOB_BYTES, CodeIndexReader, IndexableFile, SymbolKind, code_symbols,
@@ -500,7 +501,7 @@ mod stack_repository;
 mod stack_view;
 pub use stack_plan::{MaterializedStackBranch, StackPlanSource, materialize_stack_plan};
 pub use stack_repository::{
-    ProviderBaseLink, RejectedStackCandidate, STACK_ANCESTRY_MAX_COMMITS,
+    DEFAULT_BRANCH_NAMES, ProviderBaseLink, RejectedStackCandidate, STACK_ANCESTRY_MAX_COMMITS,
     STACK_DISCOVERY_MAX_BRANCHES, StackDiscovery, StackRepository,
 };
 pub use stack_view::read_stack_branch_summaries;

@@ -19,10 +19,9 @@ use gpui::{
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
 use shared_types::{
-    AgentRunId, BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope,
-    DiffTarget, GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
-    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
-    WorktreeUnavailableReason,
+    AgentRunId, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffScope, DiffTarget,
+    GraphPage, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
@@ -86,7 +85,7 @@ use crate::model::{
     LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
     MenuHighlight, OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD,
     PageEffect, PageRequest, PaletteStep, PullRequestKey, PullRequestKeys, PurgeAction,
-    RangeSummary, RebaseDraft, RefRowView, RefSection, RefSectionKind, ReleaseModel,
+    RangeSummary, RebaseDraft, RefRowKind, RefRowView, RefSection, RefSectionKind, ReleaseModel,
     RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
     RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
     RepositorySurface, RepositorySurfaces, ReviewPanes, ReviewTarget, RowView, RunDraft,
@@ -97,8 +96,8 @@ use crate::model::{
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, contains_revision, current_worktree, message_notices, next_hit,
     reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -125,7 +124,6 @@ use crate::organisms::{
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
-use crate::pull_requests::now_seconds;
 use crate::runtime::{
     DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest,
     WatchBaseline, both_started,
@@ -322,6 +320,11 @@ struct DependenciesInputs {
     scroll: [u32; 2],
     clock: i64,
 }
+
+#[derive(Default)]
+pub(super) struct OpenRepositories(HashMap<PathBuf, gpui::WeakEntity<RepositoryView>>);
+
+impl gpui::Global for OpenRepositories {}
 
 pub struct RepositoryView {
     history_scopes: HistoryScopes,
@@ -849,7 +852,10 @@ impl RepositoryView {
                         view.data_revision += 1;
                         if let RepositoryState::Ready(data) = &mut view.state {
                             data.adopt_divergence(&counted, &HashSet::new());
-                            view.graph.set_refs(&data.branches, &data.uncounted);
+                            view.graph.set_refs(&data.branches, &data.uncounted, data.trunk());
+                            if let Listing::Listed(worktrees) = &data.worktrees {
+                                view.graph.set_worktrees(&view.path, worktrees);
+                            }
                         }
                         view.load_divergence(cx);
                     }
@@ -876,6 +882,15 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
+                let weak = cx.entity().downgrade();
+                if cx
+                    .try_global::<OpenRepositories>()
+                    .is_none_or(|open| open.0.get(&self.path) != Some(&weak))
+                {
+                    let open = &mut cx.default_global::<OpenRepositories>().0;
+                    open.retain(|_, view| view.upgrade().is_some());
+                    open.insert(self.path.clone(), weak);
+                }
                 let opening = !matches!(self.state, RepositoryState::Ready(_));
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
@@ -919,7 +934,7 @@ impl RepositoryView {
                     self.code_search.clear();
                     self.run_file_search(true, cx);
                 }
-                let pin = self.graph.set_refs(&data.branches, &data.uncounted);
+                let pin = self.graph.set_refs(&data.branches, &data.uncounted, data.trunk());
                 if let Some((generation, revision)) = self.branch_contains.refresh() {
                     self.scan_branch_contains(generation, revision, cx);
                 }
@@ -2752,18 +2767,9 @@ impl RepositoryView {
             return;
         };
         let parents = node.parents.clone();
-        let now = match now_seconds() {
-            Ok(now) => now,
-            Err(error) => {
-                self.detail_mut().mark_clock_failed();
-                self.settle_commit_diff(DiffModel::fail);
-                push_note(&self.messages, copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx);
-                return;
-            }
-        };
         let header = CommitHeader {
             picture: self.graph.picture_of(&node.author.email),
-            ..CommitHeader::new(node, now)
+            ..CommitHeader::new(node)
         };
         let generation = self.detail_mut().begin(header);
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -4147,9 +4153,7 @@ impl RepositoryView {
         let term = self.switcher_search.query().trim().to_lowercase();
         match (menu, &self.state) {
             (SwitcherMenu::Repository, _) => self.repository_entries(&term),
-            (SwitcherMenu::Branch, RepositoryState::Ready(data)) => {
-                self.branch_entries(data, &term)
-            }
+            (SwitcherMenu::Branch, RepositoryState::Ready(_)) => self.branch_entries(&term),
             (SwitcherMenu::Remotes, RepositoryState::Ready(data)) => data
                 .remotes
                 .iter()
@@ -4188,23 +4192,18 @@ impl RepositoryView {
             .collect()
     }
 
-    fn branch_entries(&self, data: &RepositoryData, term: &str) -> Vec<SwitcherEntry> {
-        let worktrees = match &data.worktrees {
-            Listing::Listed(worktrees) => worktrees.as_slice(),
-            _ => &[],
-        };
-        let mut local: Vec<&BranchRef> = data
-            .branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .filter(|branch| term_matches(term, &[branch.name.as_str()]))
+    fn branch_entries(&self, term: &str) -> Vec<SwitcherEntry> {
+        let mut local: Vec<_> = self
+            .graph
+            .refs()
+            .filter(|entry| entry.kind == RefRowKind::LocalBranch)
+            .filter(|entry| term_matches(term, &[entry.name.as_str()]))
+            .cloned()
             .collect();
-        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+        local.sort_by(|a, b| b.current().cmp(&a.current()).then_with(|| a.name.cmp(&b.name)));
         local
             .into_iter()
-            .map(|branch| {
-                let mut entry = GraphRefView::of(branch, &tracker_index(&[], &data.uncounted));
-                entry.occupy(&self.path, worktrees);
+            .map(|entry| {
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {
                     _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
@@ -4346,9 +4345,7 @@ impl RepositoryView {
                     RepositoryState::Ready(data) => Some(CommandPanelState {
                         kind,
                         draft: self.commands.draft(),
-                        remotes: &data.remotes,
-                        branch: data.current_branch(),
-                        upstream: data.current_upstream(),
+                        repository: data,
                         no_verify: self.commands.push_no_verify(),
                         pull_outcome: self.commands.pull_outcome_for(data.current_branch()),
                     }),
@@ -4628,6 +4625,25 @@ impl RepositoryView {
                 self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
             }
         }
+    }
+
+    fn repository_data(&self) -> Option<&RepositoryData> {
+        match &self.state {
+            RepositoryState::Ready(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    pub fn branch_color(path: &str, branch: &str, cx: &App) -> usize {
+        let repository = cx
+            .try_global::<OpenRepositories>()
+            .and_then(|open| open.0.get(Path::new(path)))
+            .and_then(|view| view.upgrade());
+        let trunk = repository
+            .as_ref()
+            .and_then(|view| view.read(cx).repository_data())
+            .and_then(|data| data.trunk());
+        theme::branch_color_index(branch, trunk)
     }
 
     pub fn palette_refs(&self) -> Vec<RefRowView> {

@@ -813,6 +813,7 @@ impl Render for LinkedLocalHost {
         div().flex().flex_col().w(gpui::px(640.0)).h(gpui::px(self.height)).child(
             repository_pull_requests_panel(
                 &RepositoryPullRequestsView {
+                    repository: None,
                     body: self.model.body(),
                     syncing: false,
                     selected: None,

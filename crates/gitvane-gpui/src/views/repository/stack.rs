@@ -554,8 +554,12 @@ impl RepositoryView {
             self.repository_pull_requests.body(),
             Some(RepositoryPullRequestsBody::Linked(_))
         );
-        let body =
-            self.stack.body(epoch_seconds(SystemTime::now()), self.stack_pull_requests(), linked);
+        let body = self.stack.body(
+            epoch_seconds(SystemTime::now()),
+            self.stack_pull_requests(),
+            linked,
+            self.repository_data().and_then(|data| data.trunk()),
+        );
         let plan = self.plan_surface(cx);
         let confirmation = self.stack.confirmation().map(|text| (text, self.stack.cancel_label()));
         let on_action: StackHandler = Self::bind(&cx.entity(), Self::stack_action);

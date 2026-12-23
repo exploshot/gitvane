@@ -1,5 +1,10 @@
+use std::rc::Rc;
+
 use shared_types::{StackEdge, StackNode};
 use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle, RowRail};
+
+use crate::model::DisplayRail;
+use crate::theme;
 
 fn primary_parent(nodes: &[StackNode], edges: &[StackEdge], index: usize) -> Option<usize> {
     let name = &nodes[index].branch_name;
@@ -49,10 +54,15 @@ fn segment(
     }
 }
 
-pub fn stack_rails(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<(usize, RowRail)> {
+pub fn stack_rails(
+    nodes: &[StackNode],
+    edges: &[StackEdge],
+    default_branch: Option<&str>,
+) -> Vec<(usize, DisplayRail)> {
     let order = preorder(nodes, edges);
     let mut waiting: Vec<Option<usize>> = Vec::new();
-    let mut rows: Vec<(usize, RowRail)> = Vec::with_capacity(order.len());
+    let mut rows = Vec::with_capacity(order.len());
+    let mut colors: Vec<Option<usize>> = Vec::new();
     for (position, &index) in order.iter().rev().enumerate() {
         let row = order.len() - 1 - position;
         let arrivals: Vec<usize> = waiting
@@ -71,6 +81,8 @@ pub fn stack_rails(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<(usize, RowR
                 }
             },
         };
+        colors.resize(waiting.len(), None);
+        let owner = theme::branch_color_index(&nodes[index].branch_name, default_branch);
         let mut segments: Vec<RailSegment> = waiting
             .iter()
             .enumerate()
@@ -89,16 +101,21 @@ pub fn stack_rails(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<(usize, RowR
             }
             waiting[lane] = None;
         }
+        for segment in &mut segments {
+            if let Some(color) = &colors[segment.color_lane] {
+                segment.color_lane = *color;
+            }
+        }
+        colors[node_lane] = Some(owner);
         if let Some(parent) = primary_parent(nodes, edges, index) {
             waiting[node_lane] = Some(parent);
-            segments.push(segment(
-                row,
-                (node_lane, node_lane),
-                RailLevel::Center,
-                RailLevel::Bottom,
-            ));
+            let mut outgoing =
+                segment(row, (node_lane, node_lane), RailLevel::Center, RailLevel::Bottom);
+            outgoing.color_lane = owner;
+            segments.push(outgoing);
         }
-        rows.push((index, RowRail { style: RailStyle::Committed, node_lane, segments }));
+        let rail = RowRail { style: RailStyle::Committed, node_lane, segments };
+        rows.push((index, DisplayRail::new(rail, row, Rc::default()).with_node_color(owner)));
     }
     rows.reverse();
     rows

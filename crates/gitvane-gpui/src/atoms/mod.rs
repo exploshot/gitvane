@@ -76,7 +76,7 @@ pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
 pub use qr_code::qr_code;
 pub use rail_item::rail_item;
-pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
+pub use ref_chip::{ref_chip, ref_glyph};
 pub use reveal::{hover_reveal, reveal_spring};
 pub use review_cards::{highlight_card, order_circle, side_card};
 pub use row_state::{edge_bar, hover_wash, selected_row, selected_wash};

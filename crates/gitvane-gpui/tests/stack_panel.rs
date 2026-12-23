@@ -341,7 +341,7 @@ fn empty_panel_model() -> gitvane_gpui::model::StackModel {
 }
 
 fn panel_sections(model: &gitvane_gpui::model::StackModel) -> Box<StackSections> {
-    match model.body(0, &[], false) {
+    match model.body(0, &[], false, None) {
         StackBody::Sections(sections) => sections,
         other => panic!("expected sections, got {other:?}"),
     }

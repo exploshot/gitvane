@@ -7,6 +7,8 @@ pub const FORGE_CONNECT: &str = "Connect account";
 pub const FORGE_EMPTY: &str = "No repositories found.";
 pub const FORGE_NOT_LOADED: &str = "The repositories are not loaded.";
 pub const FORGE_LIST_FAILED: &str = "Could not list the repositories.";
+pub const FORGE_LOCAL_REPOSITORY_UNAVAILABLE: &str =
+    "Could not check a local repository for clones.";
 pub const FORGE_LOAD_MORE: &str = "Load more";
 pub const FORGE_CLONE: &str = "Clone";
 pub const FORGE_CLONED: &str = "Cloned";

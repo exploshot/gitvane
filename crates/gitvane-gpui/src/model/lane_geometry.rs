@@ -18,11 +18,22 @@ pub struct DisplayRail {
     rail: RowRail,
     display_row: usize,
     wip_rows: Rc<[usize]>,
+    node_color: usize,
 }
 
 impl DisplayRail {
     pub fn new(rail: RowRail, display_row: usize, wip_rows: Rc<[usize]>) -> Self {
-        Self { rail, display_row, wip_rows }
+        let node_color = rail.node_lane;
+        Self { rail, display_row, wip_rows, node_color }
+    }
+
+    pub fn with_node_color(mut self, color: usize) -> Self {
+        self.node_color = color;
+        self
+    }
+
+    pub fn node_color(&self) -> u32 {
+        lane_color(self.node_color)
     }
 
     pub fn points(&self, segment: &RailSegment, height: f32) -> Vec<Vertex> {

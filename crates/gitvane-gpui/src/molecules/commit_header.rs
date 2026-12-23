@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, div, px, relative, rgb};
+use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
 
 use super::commit_hash::{CommitHash, HashAction, commit_hash};
 use super::commit_identity::commit_identity;
@@ -16,10 +16,12 @@ use crate::element_ids::{
     DETAIL_ROOT_NOTE_SELECTOR,
 };
 use crate::model::CommitHeader;
+use crate::model::times::relative_long;
 use crate::theme::{self, ThemeStyle};
 
 pub struct CommitHeaderProps<'a> {
     pub header: &'a CommitHeader,
+    pub now: i64,
     pub copied: Option<&'a str>,
     pub on_reveal: &'a HashAction,
     pub on_copy: &'a HashAction,
@@ -72,6 +74,8 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
     let header = props.header;
     let palette = theme::palette();
     let parents = &header.parents;
+    let committed =
+        SharedString::from(copy::detail_committed(&relative_long(props.now, header.committed_at)));
     gpui_base::v_flex()
         .debug_selector(|| DETAIL_HEADER_SELECTOR.to_owned())
         .flex_none()
@@ -95,7 +99,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
             &header.author,
             &header.initials,
             header.picture.clone(),
-            &header.committed,
+            &committed,
         )))
         .child(
             layout::column(px(theme::SPACE_4_PX))

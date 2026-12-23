@@ -51,15 +51,15 @@ use crate::model::{
     appearance_draft, category_group, live_effect, page_group, snapshot_usage_rows,
 };
 use crate::molecules::{
-    DialogFocus, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers, SyntaxEditorState,
-    appearance_preview, empty_state, managed_row, muted_row, settings_group, settings_groups,
-    value_row,
+    DialogFocus, FocusTrap, ShortcutCommand, ShortcutHandler, SyntaxEditorHandlers,
+    SyntaxEditorState, appearance_preview, empty_state, managed_row, muted_row, settings_group,
+    settings_groups, value_row,
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
-    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, setting_row, setting_sections,
-    settings_live_effect, settings_page, settings_shell, settings_tree, signing_effective_group,
-    signing_row, skeleton_rows,
+    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, scrim_modal, setting_row,
+    setting_sections, settings_live_effect, settings_page, settings_shell, settings_tree,
+    signing_effective_group, signing_row, skeleton_rows,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
@@ -184,6 +184,8 @@ pub struct SettingsView {
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     account_focus: DialogFocus,
+    gitvane_focus: DialogFocus,
+    question_focus: DialogFocus,
     model_focus: DialogFocus,
     engine: engine::EngineState,
     layers: layers::LayersState,
@@ -236,6 +238,8 @@ impl SettingsView {
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             account_focus: DialogFocus::new(cx),
+            gitvane_focus: DialogFocus::new(cx),
+            question_focus: DialogFocus::new(cx),
             model_focus: DialogFocus::new(cx),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
@@ -306,8 +310,7 @@ impl SettingsView {
         }
         self.repository = repository;
         self.outcome.clear();
-        self.accounts.clear_tracker_removal();
-        self.engine.clear_revoke();
+        self.clear_question();
         self.load_signing(cx);
         if self.managed_page() == Some(ManagedPage::EngineRemotes) {
             self.managed = Some((ManagedPage::EngineRemotes, ManagedState::Loading));
@@ -329,6 +332,38 @@ impl SettingsView {
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         self.accounts.form.close();
+        self.clear_question();
+    }
+
+    fn clear_question(&mut self) {
+        self.accounts.clear_tracker_removal();
+        self.engine.clear_revoke();
+    }
+
+    fn cancel_question(&mut self, cx: &mut Context<Self>) {
+        self.clear_question();
+        cx.notify();
+    }
+
+    fn question_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let question = match self.managed_page() {
+            Some(ManagedPage::GitAccounts) => self.tracker_removal_question(cx),
+            Some(ManagedPage::EngineRemotes | ManagedPage::Companion) => self.revoke_question(cx),
+            _ => None,
+        };
+        self.question_focus.follow_inside(question.is_some(), window, cx);
+        let entity = cx.entity();
+        question.map(|card| {
+            scrim_modal(
+                card.trap_focus(&self.question_focus.trap).on_escape(move |_, _, cx| {
+                    entity.update(cx, |view, cx| view.cancel_question(cx))
+                }),
+            )
+        })
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -406,9 +441,8 @@ impl SettingsView {
             return;
         }
         self.outcome.clear();
-        self.accounts.clear_tracker_removal();
         self.accounts.form.close();
-        self.engine.clear_revoke();
+        self.clear_question();
         self.managed = Some((page, ManagedState::Loading));
         self.clear_editing(cx);
         self.load_managed(page, cx);
@@ -1300,8 +1334,7 @@ impl SettingsView {
         self.commit_editing(cx);
         self.danger_confirming = false;
         self.change_model(|model| model.select(category), cx);
-        self.accounts.clear_tracker_removal();
-        self.engine.clear_revoke();
+        self.clear_question();
         self.managed = None;
         self.restart_model_refresh(cx);
         cx.notify();
@@ -1514,7 +1547,6 @@ impl SettingsView {
                 None => muted_row(copy::SPACE_UNAVAILABLE),
             }),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
-            ManagedPage::EngineRemotes | ManagedPage::Companion => Some(self.revoke_section(cx)),
             _ => None,
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
@@ -1775,6 +1807,8 @@ impl Render for SettingsView {
         );
         let page = self.render_page(&page, window, cx);
         let account_modal = self.account_modal(window, cx);
+        let gitvane_modal = self.gitvane_modal(window, cx);
+        let question_modal = self.question_modal(window, cx);
         let model_modal = self.model_modal(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
@@ -1805,6 +1839,8 @@ impl Render for SettingsView {
         )
         .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
         .children(account_modal)
+        .children(gitvane_modal)
+        .children(question_modal)
         .children(model_modal)
         .track_focus(&self.focus)
         .when(self.recording.is_some() || self.editing.is_some(), |view| {

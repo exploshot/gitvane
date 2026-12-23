@@ -4,14 +4,14 @@ use std::time::Instant;
 
 use git2::{AttrCheckFlags, AttrValue, Repository};
 use shared_errors::{CodeIndexSkip, Error, Result};
-use tree_sitter::{Node, ParseOptions, Parser, Point};
+use tree_sitter::Node;
 
 use crate::diff::head_tree;
 use crate::file_inspection::tracked_files;
 use crate::repository::{git_err, open_repository};
 use crate::structural_parse::{
-    MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES, MAX_STRUCTURAL_PARSE_DURATION, StructuralLanguage,
-    grammar_for, language_for_path,
+    MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES, MAX_STRUCTURAL_PARSE_DURATION, Parsed,
+    StructuralLanguage, grammar_for, language_for_path, parse_tree, syntax_children,
 };
 
 pub const CODE_INDEX_MAX_BLOB_BYTES: usize = 512 * 1024;
@@ -144,31 +144,10 @@ pub fn code_symbols(path: &str, text: &str) -> Result<Vec<BlobSymbol>> {
         .filter(|language| *language != StructuralLanguage::VueScript)
         .ok_or_else(|| skipped(CodeIndexSkip::UnsupportedLanguage))?;
     let source = text.as_bytes();
-    let mut parser = Parser::new();
-    parser.set_language(&grammar_for(language)).map_err(|error| Error::Git {
-        operation: "set_code_index_language",
-        detail: error.to_string(),
-    })?;
-    let started = Instant::now();
-    let mut timed_out = false;
-    let mut on_progress = |_: &tree_sitter::ParseState| {
-        if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
-            timed_out = true;
-            std::ops::ControlFlow::Break(())
-        } else {
-            std::ops::ControlFlow::Continue(())
-        }
+    let (tree, started) = match parse_tree(grammar_for(language), source, &|| false)? {
+        Parsed::Tree { tree, started } => (tree, started),
+        Parsed::Declined(_) => return Err(skipped(CodeIndexSkip::ParseTimeout)),
     };
-    let mut read = |offset: usize, _: Point| &source[offset..];
-    let tree = parser.parse_with_options(
-        &mut read,
-        None,
-        Some(ParseOptions::new().progress_callback(&mut on_progress)),
-    );
-    if timed_out || started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
-        return Err(skipped(CodeIndexSkip::ParseTimeout));
-    }
-    let tree = tree.ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
     let root = tree.root_node();
     if root.has_error() || root.is_missing() {
         return Err(skipped(CodeIndexSkip::MalformedSyntax));
@@ -198,17 +177,22 @@ fn collect_symbols(
         {
             symbols.push(symbol);
         }
-        let count = node.child_count();
-        for index in (0..count).rev() {
-            let child =
-                node.child(index).ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
+        let start = pending.len();
+        for (child, _) in syntax_children(node) {
+            if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
+                return Err(skipped(CodeIndexSkip::ParseTimeout));
+            }
+            if visited + pending.len() >= MAX_STRUCTURAL_NODES {
+                return Err(skipped(CodeIndexSkip::NodeBudget));
+            }
             pending.push((child, depth + 1));
         }
+        pending[start..].reverse();
     }
     Ok(symbols)
 }
 
-fn symbol_kind(language: StructuralLanguage, node: Node<'_>) -> Option<SymbolKind> {
+pub(crate) fn symbol_kind(language: StructuralLanguage, node: Node<'_>) -> Option<SymbolKind> {
     let kind = node.kind();
     match language {
         StructuralLanguage::Rust => match kind {
@@ -245,7 +229,7 @@ fn symbol_kind(language: StructuralLanguage, node: Node<'_>) -> Option<SymbolKin
     }
 }
 
-fn name_node<'tree>(node: Node<'tree>, kind: SymbolKind) -> Option<Node<'tree>> {
+pub(crate) fn name_node<'tree>(node: Node<'tree>, kind: SymbolKind) -> Option<Node<'tree>> {
     let field = match kind {
         SymbolKind::Impl => IMPL_TYPE_FIELD,
         SymbolKind::Key => KEY_FIELD,

@@ -403,7 +403,7 @@ fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usiz
 
 fn model_with_refs(refs: &[BranchRef]) -> GraphModel {
     let mut model = loaded(PAGE_ROWS);
-    model.set_refs(refs, &HashSet::new());
+    model.set_refs(refs, &HashSet::new(), None);
     model
 }
 
@@ -670,5 +670,43 @@ fn unavailable_tree(path: &str) -> WorktreeRowView {
         current: false,
         head: None,
         branch: None,
+    }
+}
+
+#[test]
+fn branch_colors_reach_unlabelled_shared_history_with_visible_owners() {
+    let branches = [
+        ref_of("heads/alpha", RefKind::LocalBranch, false, false, 0),
+        ref_of("heads/bravo", RefKind::LocalBranch, false, false, 2),
+        ref_of("heads/develop", RefKind::LocalBranch, false, false, 5),
+    ];
+    let mut snapshot = page(SNAPSHOT, 0, 7, false);
+    snapshot.nodes[1].parents[0] = sha(3);
+    snapshot.layout[1].edges[0].parent_sha = sha(3);
+    snapshot.layout[1].edges[0].parent_row = 3;
+    snapshot.layout[2].lane = 1;
+    let mut model = GraphModel::default();
+    model.set_refs(&branches, &HashSet::new(), Some("develop"));
+    let generation = model.begin_reload();
+    issue(&mut model);
+    assert_eq!(model.apply(generation, Ok(snapshot)), PageEffect::Applied);
+    let alpha = theme::branch_color_index("alpha", Some("develop"));
+    let bravo = theme::branch_color_index("bravo", Some("develop"));
+    assert_ne!(alpha, bravo);
+    for filtered in [false, true, false] {
+        model.set_seed_filter(filtered.then(|| shared_types::GraphSeedFilter {
+            hidden_refs: vec![branches[0].full_name.clone()],
+            solo_ref: None,
+        }));
+        let rows = model.rows(0..model.len());
+        assert!(rows.len() > branches.len());
+        let owner = if filtered { bravo } else { alpha };
+        let tip = if filtered { 0 } else { alpha };
+        let expected = [tip, tip, bravo, owner, owner, 0, 0];
+        assert_eq!(rows.len(), expected.len());
+        for (row, index) in rows.iter().zip(expected) {
+            let GraphRow::Commit(_, rail) = row else { panic!("unexpected worktree row") };
+            assert_eq!(rail.node_color(), theme::GRAPH_LANE_COLORS[index]);
+        }
     }
 }

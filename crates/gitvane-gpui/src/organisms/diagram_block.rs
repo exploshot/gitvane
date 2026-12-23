@@ -184,7 +184,11 @@ impl RenderOnce for DiagramView {
             report_undrawn(&self.source, cx);
             return diagram_source_block(self.id, &self.source).into_any_element();
         };
-        let inline = v_flex().scroll_x((self.id.clone(), "inline")).child(canvas(&diagram, 1.0));
+        let inline = v_flex()
+            .rounded(px(theme::RADIUS_MD_PX))
+            .bg(rgb(theme::palette().surface_sunken))
+            .scroll_x((self.id.clone(), "inline"))
+            .child(canvas(&diagram, 1.0));
         let title = Flowchart::title(&self.source)
             .map_or_else(|| copy::FULL_SIZE_TITLE.into(), |title| title.to_owned().into());
         FullSizeView {

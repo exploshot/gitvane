@@ -281,15 +281,16 @@ fn programme_page(
                 handlers.on_canvas,
             ));
         let focused = focus_panel(&view.graph, tab, on);
-        let side = (focused.is_some() || !tab.is_shared()).then(|| {
-            v_flex()
-                .flex_none()
-                .min_h_0()
-                .gap_3()
-                .children(focused)
-                .children((!tab.is_shared()).then(|| work_queue(view, tab, on)))
-                .scroll_y(MULTIPLAN_SIDE_SCROLL_ID)
-        });
+        let queue = (!tab.is_shared()).then(|| work_queue(view, tab, on));
+        let side =
+            if focused.is_some() || !tab.queue_collapsed() && queue.is_some() {
+                let column = v_flex().gap_3().children(focused).children(queue);
+                Some(div().relative().flex_none().w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX)).child(
+                    div().absolute().inset_0().child(column.scroll_y(MULTIPLAN_SIDE_SCROLL_ID)),
+                ))
+            } else {
+                queue
+            };
         div().flex().flex_1().min_h_0().gap_3().child(page).children(side)
     };
     let question = tab.presence.unanswered().then(|| pointer_question(on));

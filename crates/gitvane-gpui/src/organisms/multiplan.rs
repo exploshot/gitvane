@@ -12,8 +12,8 @@ use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, CountStyle, IconButtonKind, IconName,
     MouseDownHandler, ScrollRegion, SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge,
     button, count_badge, count_pill, heading, icon_button, inline_row, input_field, meta_text,
-    muted_text, press, press_if, secondary_button, skeleton_line, surface, text_input, toggle,
-    value_slider,
+    muted_text, opaque_surface, press, press_if, secondary_button, skeleton_line, surface,
+    text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -29,17 +29,18 @@ use crate::element_ids::{
     MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
     MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
     MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
-    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_TAKE_OFFLINE_ID,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_SIDE_SCROLL_ID,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
+    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
-    CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
-    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
-    MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials, stack_label,
+    CanvasBounds, DetailLevel, EdgeLabels, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX, MultiplanAction,
+    MultiplanAnalysisView, MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens,
+    MultiplanLoad, MultiplanPopover, MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials,
+    minimap_shown, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
@@ -280,18 +281,27 @@ fn programme_page(
                 handlers.on_canvas,
             ));
         let focused = focus_panel(&view.graph, tab, on);
-        let side = (focused.is_some() || !tab.is_shared()).then(|| {
-            v_flex()
-                .flex_none()
-                .min_h_0()
-                .gap_3()
-                .children(focused)
-                .children((!tab.is_shared()).then(|| work_queue(view, tab, on)))
-        });
-        div().flex().flex_1().gap_3().child(page).children(side)
+        let queue = (!tab.is_shared()).then(|| work_queue(view, tab, on));
+        let side =
+            if focused.is_some() || !tab.queue_collapsed() && queue.is_some() {
+                let column = v_flex().gap_3().children(focused).children(queue);
+                Some(div().relative().flex_none().w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX)).child(
+                    div().absolute().inset_0().child(column.scroll_y(MULTIPLAN_SIDE_SCROLL_ID)),
+                ))
+            } else {
+                queue
+            };
+        div().flex().flex_1().min_h_0().gap_3().child(page).children(side)
     };
     let question = tab.presence.unanswered().then(|| pointer_question(on));
-    v_flex().flex_1().gap_3().child(header).children(question).children(confirmation).child(body)
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_3()
+        .child(header)
+        .children(question)
+        .children(confirmation)
+        .child(body)
 }
 
 fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dimmed: bool) -> Div {
@@ -430,7 +440,7 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
     )
 }
 
-fn legend(path_line: Option<&str>) -> Div {
+fn legend(path_line: Option<&str>, reserve_minimap: bool) -> Div {
     let palette = theme::palette();
     let stroke = |width: f32, colour: u32| {
         div().w(px(width)).h(px(theme::CANVAS_EDGE_WIDTH_PX)).bg(rgb(colour))
@@ -444,10 +454,15 @@ fn legend(path_line: Option<&str>) -> Div {
             .child(swatch.flex_none())
             .child(meta_text(label).min_w_0().whitespace_normal())
     };
-    surface(SurfaceVariant::Island)
+    let right = if reserve_minimap {
+        MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX + theme::SPACE_16_PX
+    } else {
+        theme::SPACE_16_PX
+    };
+    opaque_surface(SurfaceVariant::Island)
         .absolute()
         .left(px(theme::SPACE_16_PX))
-        .right(px(theme::SPACE_16_PX))
+        .right(px(right))
         .bottom(px(theme::SPACE_16_PX))
         .p_2()
         .flex_row()
@@ -503,7 +518,7 @@ fn dependencies(
         on_canvas,
         LayerFocus { fit_width: false, reset_zoom: true, lanes: true, light },
     )
-    .child(legend(view.path_line.as_deref()));
+    .child(legend(view.path_line.as_deref(), minimap_shown(viewport, scene)));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
@@ -926,6 +941,7 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
         ),
         MultiplanLoad::Loaded => v_flex()
             .flex_1()
+            .min_h_0()
             .gap_3()
             .children(composing.then(|| {
                 let form = create_form(tab, on);

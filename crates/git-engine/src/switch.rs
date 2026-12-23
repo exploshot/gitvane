@@ -10,7 +10,6 @@ use shared_types::{
     SwitchWithChangesRequest,
 };
 
-use crate::merge::process_error;
 use crate::repository::{git_err, open_repository};
 
 const SWITCH: &str = "switch_with_changes";
@@ -133,7 +132,11 @@ fn in_the_way_of_a_directory(path: &Path) -> Result<bool, Error> {
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             Ok(false)
         }
-        Err(error) => Err(process_error(error.to_string())),
+        Err(error) => Err(Error::Repo {
+            operation: SWITCH,
+            path: Some(path.to_owned()),
+            detail: error.to_string(),
+        }),
     }
 }
 

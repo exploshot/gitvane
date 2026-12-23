@@ -66,10 +66,11 @@ impl HostKeyRunCredential {
         self.config_directory.path()
     }
 
-    fn check_config_directory(&self) -> Result<()> {
+    fn check_config_directory(&self, worktree: &Path) -> Result<()> {
         let refused = || rejected(AgentToolingRejection::HostKeyConfigurationRejected);
         let path = self.config_directory();
-        if !path.is_absolute() {
+        let worktree = worktree.canonicalize().map_err(|_| refused())?;
+        if path.canonicalize().map_err(|_| refused())?.starts_with(worktree) {
             return Err(refused());
         }
         let metadata = std::fs::symlink_metadata(path).map_err(|_| refused())?;
@@ -116,7 +117,7 @@ pub async fn host_cli_environment(
         if has_config_dir {
             return Err(rejected(AgentToolingRejection::HostKeyConfigurationRejected));
         }
-        credential.check_config_directory()?;
+        credential.check_config_directory(worktree)?;
         let (key, config_key) = match spec.program {
             CLAUDE_PROGRAM => {
                 environment.push((

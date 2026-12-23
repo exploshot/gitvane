@@ -51,7 +51,7 @@ const HOST_ENVIRONMENT_ALLOW: &[&str] = &[
     "SSL_CERT_DIR",
 ];
 
-pub(crate) fn environment_refused() -> Error {
+fn environment_refused() -> Error {
     Error::MicroVmRefused {
         stage: Stage::Preflight,
         reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,

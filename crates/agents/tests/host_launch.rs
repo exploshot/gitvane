@@ -129,7 +129,8 @@ async fn claude_key_run_keeps_value_in_environment_and_uses_private_config() {
     let (_root, repo) = git_fixtures::repository();
     git_fixtures::commit_file_at(&repo, "file.txt", "content");
     let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
-    let credential = credential(&worktree, BASE_URL, RUN_VALUE);
+    let config_root = tempfile::tempdir().expect("config root");
+    let credential = credential(config_root.path(), BASE_URL, RUN_VALUE);
     let mut spec = spec_with_environment(Vec::new());
     let environment = host_cli_environment(&mut spec, &worktree, Some(&credential))
         .await
@@ -144,7 +145,8 @@ async fn codex_key_run_keeps_value_in_environment_and_url_in_provider_arguments(
     let (_root, repo) = git_fixtures::repository();
     git_fixtures::commit_file_at(&repo, "file.txt", "content");
     let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
-    let credential = credential(&worktree, BASE_URL, RUN_VALUE);
+    let config_root = tempfile::tempdir().expect("config root");
+    let credential = credential(config_root.path(), BASE_URL, RUN_VALUE);
     let mut spec = spec_with_environment(Vec::new());
     spec.program = "/bin/codex";
     spec.arguments = vec!["exec".to_owned(), "-".to_owned()];
@@ -207,7 +209,8 @@ async fn host_run_refusals_leave_git_directory_and_arguments_untouched() {
         let (_root, repo) = git_fixtures::repository();
         git_fixtures::commit_file_at(&repo, "file.txt", "content");
         let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
-        let credential = credential(&worktree, base, value);
+        let config_root = tempfile::tempdir().expect("config root");
+        let credential = credential(config_root.path(), base, value);
         let mut spec = spec_with_environment(
             config_key.into_iter().map(|key| (key.to_owned(), "/user/config".to_owned())).collect(),
         );
@@ -229,13 +232,17 @@ async fn host_run_refusals_leave_git_directory_and_arguments_untouched() {
 }
 
 #[tokio::test]
-async fn host_key_run_refuses_nonempty_or_nonprivate_config_directory() {
-    for private in [true, false] {
+async fn host_key_run_refuses_a_nonempty_nonprivate_or_worktree_config_directory() {
+    for (private, inside) in [(true, false), (false, false), (true, true)] {
         let (_root, repo) = git_fixtures::repository();
         git_fixtures::commit_file_at(&repo, "file.txt", "content");
         let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
-        let credential = credential(&worktree, BASE_URL, RUN_VALUE);
-        if private {
+        let config_root = tempfile::tempdir().expect("config root");
+        let root = if inside { worktree.as_path() } else { config_root.path() };
+        let credential = credential(root, BASE_URL, RUN_VALUE);
+        if inside {
+            assert!(credential.config_directory().starts_with(&worktree));
+        } else if private {
             std::fs::write(credential.config_directory().join("settings.json"), "{}")
                 .expect("config entry");
         } else {

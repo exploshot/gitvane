@@ -896,6 +896,12 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
         AgentToolingRejection::StreamRejected { .. } => RunFailure::ToolStreamRejected,
         AgentToolingRejection::ServerActivationRejected => RunFailure::ToolServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected => RunFailure::ToolServerLaunchRejected,
+        AgentToolingRejection::HostProfileRequired
+        | AgentToolingRejection::HostKeyCredentialInvalid
+        | AgentToolingRejection::HostKeyProgramUnsupported
+        | AgentToolingRejection::HostKeyConfigurationRejected => {
+            RunFailure::EnvironmentConfigurationInvalid
+        }
     }
 }
 

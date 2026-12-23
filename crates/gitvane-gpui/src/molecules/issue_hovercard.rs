@@ -7,7 +7,7 @@ use gpui::{AnyElement, App, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, action_click, avatar, badge, muted_text, press,
-    pressable, section_title, skeleton_line, status_dot, text_action,
+    pressable, section_title, skeleton_block, skeleton_line, status_dot, text_action,
 };
 use crate::copy::{self, TRIAGE_PARTIAL, TRIAGE_SUBTASKS};
 use crate::element_ids::{
@@ -15,7 +15,8 @@ use crate::element_ids::{
     ISSUE_RICH_CONTENT_SELECTOR, issue_source_row_id,
 };
 use crate::model::{
-    CardTarget, CardValue, CardView, CommentOrder, IssuesAction, initials, triage::story_points,
+    CardTarget, CardValue, CardView, CommentOrder, IssuesAction, initials, is_parent_for_relation,
+    is_subtask_of_relation, triage::story_points,
 };
 use crate::molecules::{
     CommentCard, CommentFold, CommentTime, comment_card, hovercard_frame, hovercard_header,
@@ -23,7 +24,7 @@ use crate::molecules::{
 };
 use crate::theme;
 use gpui_base::{h_flex, v_flex};
-use shared_types::{TrackerIssuePreview, TrackerLinkedIssue};
+use shared_types::{IssueRelation, TrackerIssuePreview, TrackerLinkedIssue};
 
 pub type LinkedIssueOpen = Rc<dyn Fn(&str, &mut App)>;
 
@@ -154,9 +155,22 @@ fn progress_bar(resolved: u32, total: u32) -> Div {
         .child(div().h_full().rounded_full().bg(rgb(palette.success)).w(gpui::relative(ratio)))
 }
 
-fn is_subtask_relation(link_type: &str) -> bool {
-    let lower = link_type.to_ascii_lowercase();
-    lower.contains("subtask") || lower.contains("sub-task") || lower.contains("parent for")
+fn pull_request_relation_row(
+    id: impl Into<gpui::ElementId>,
+    link: &IssueRelation,
+    on_pull_request: Option<&LinkedIssueOpen>,
+) -> AnyElement {
+    let label = copy::issue_linked_line(&link.relationship, &link.id, &link.title);
+    let row =
+        layout::inline(layout::COMPACT).min_w_0().child(layout::flexible().truncate().child(label));
+    match on_pull_request {
+        Some(on_pull_request) => {
+            let key = link.id.clone();
+            let on_pull_request = Rc::clone(on_pull_request);
+            pressable(row, id, press(move |_, _, cx| on_pull_request(&key, cx))).into_any_element()
+        }
+        None => row.into_any_element(),
+    }
 }
 
 fn linked_issue_row(
@@ -191,7 +205,7 @@ fn subtasks_section(
 ) -> Option<Div> {
     let progress = issue.subtask_progress.as_ref().filter(|count| count.total > 0)?;
     let rows: Vec<&TrackerLinkedIssue> =
-        issue.linked_issues.iter().filter(|link| is_subtask_relation(&link.link_type)).collect();
+        issue.linked_issues.iter().filter(|link| is_parent_for_relation(&link.link_type)).collect();
     let visible =
         if show_all { rows.len() } else { rows.len().min(theme::DETAIL_SUBTASKS_VISIBLE_ROWS) };
     let mut block = layout::column(layout::COMPACT)
@@ -218,8 +232,13 @@ fn linked_issues_section(
     resolved_expanded: bool,
     on_action: &ActionHandler<IssuesAction>,
 ) -> Option<Div> {
-    let others: Vec<&TrackerLinkedIssue> =
-        issue.linked_issues.iter().filter(|link| !is_subtask_relation(&link.link_type)).collect();
+    let others: Vec<&TrackerLinkedIssue> = issue
+        .linked_issues
+        .iter()
+        .filter(|link| {
+            !is_parent_for_relation(&link.link_type) && !is_subtask_of_relation(&link.link_type)
+        })
+        .collect();
     if others.is_empty() {
         return None;
     }
@@ -311,10 +330,12 @@ pub struct IssueDetailProps<'a> {
     pub pull_requests: Option<Div>,
     pub development: Div,
     pub on_issue: Option<&'a LinkedIssueOpen>,
+    pub on_pull_request: Option<&'a LinkedIssueOpen>,
     pub comment_order: CommentOrder,
     pub comment_expanded: &'a BTreeSet<usize>,
     pub subtasks_show_all: bool,
     pub linked_resolved_expanded: bool,
+    pub description_loading: bool,
 }
 
 pub fn issue_detail_content(
@@ -330,10 +351,12 @@ pub fn issue_detail_content(
         pull_requests,
         development,
         on_issue,
+        on_pull_request,
         comment_order,
         comment_expanded,
         subtasks_show_all,
         linked_resolved_expanded,
+        description_loading,
     } = props;
     let details = issue.details.as_ref();
     let jira = details.and_then(|details| details.jira.as_ref());
@@ -369,19 +392,29 @@ pub fn issue_detail_content(
         match (pull_requests, details.and_then(|details| details.linked_pull_requests.as_ref())) {
             (None, None) => None,
             (prs, relations) => Some(layout::column(layout::COMPACT).children(prs).children(
-                relations.into_iter().flatten().map(|link| {
-                    muted_text(format!("{} {}", link.id, link.title)).into_any_element()
+                relations.into_iter().flatten().enumerate().map(|(index, link)| {
+                    pull_request_relation_row(("issue-pr", index), link, on_pull_request)
                 }),
             )),
         };
+    let description_section = match description {
+        Some(text) => Some(section(
+            copy::TRIAGE_DESCRIPTION,
+            div().child(markdown("detail-description".into(), text.clone().into())),
+        )),
+        None if description_loading => Some(section(
+            copy::TRIAGE_DESCRIPTION,
+            skeleton_block(&[
+                theme::ISSUE_CARD_SKELETON_LONG,
+                theme::ISSUE_CARD_SKELETON_LONG,
+                theme::ISSUE_CARD_SKELETON_SHORT,
+            ]),
+        )),
+        None => None,
+    };
     let read = layout::column(layout::NORMAL)
         .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
-        .children(description.map(|text| {
-            section(
-                copy::TRIAGE_DESCRIPTION,
-                div().child(markdown("detail-description".into(), text.clone().into())),
-            )
-        }))
+        .children(description_section)
         .children(attachments.map(|body| section(copy::TRIAGE_FILES, body)))
         .children(
             comments_section(issue, now, comment_order, comment_expanded, &mut markdown, on_action)
@@ -398,16 +431,24 @@ pub fn issue_detail_content(
                 .map(|body| section(copy::ISSUE_LINKED_ISSUES, body)),
         )
         .children(merged_pull_requests.map(|body| section(copy::ISSUE_LINKED_PULL_REQUESTS, body)))
-        .children(jira.filter(|data| !data.more_fields.is_empty()).map(|data| {
-            section(
-                copy::TRIAGE_MORE,
-                layout::column(layout::NORMAL).children(
-                    data.more_fields.iter().map(|(kind, value)| {
-                        property(copy::jira_field_label(*kind), value.clone())
-                    }),
-                ),
-            )
-        }))
+        .children({
+            let more_fields: Vec<_> = match jira {
+                Some(data) => data
+                    .more_fields
+                    .iter()
+                    .filter(|(kind, _)| *kind != shared_types::JiraFieldKind::Parent)
+                    .collect(),
+                None => Vec::new(),
+            };
+            (!more_fields.is_empty()).then(|| {
+                section(
+                    copy::TRIAGE_MORE,
+                    layout::column(layout::NORMAL).children(more_fields.into_iter().map(
+                        |(kind, value)| property(copy::jira_field_label(*kind), value.clone()),
+                    )),
+                )
+            })
+        })
         .child(section(copy::JIRA_DEVELOPMENT, development));
     IssueDetailSections { read, side }
 }

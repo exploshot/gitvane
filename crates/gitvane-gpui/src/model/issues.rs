@@ -16,9 +16,9 @@ use shared_types::provider::{
     ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, IssueTransition, TrackerAssignee, TrackerConnection, TrackerField,
-    TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerProjectLookupFailure,
-    TrackerSource, TrackerStateCategory,
+    BranchCreateRequest, IssueTransition, JiraFieldKind, TrackerAssignee, TrackerConnection,
+    TrackerField, TrackerIssueListFailure, TrackerIssuePreview, TrackerProject,
+    TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -152,13 +152,13 @@ pub enum IssuesAction {
     OpenAccounts,
     OpenIssue(usize),
     OpenInBrowser(usize),
-    SetDetailMenu(bool),
     StartWork(usize),
     PrepareFlow(usize),
     Link(usize),
     SelectIssue(usize),
     NavigateLinked(usize),
     GoBack,
+    OpenParent,
     CloseDetail,
     LoadTransitions,
     ChooseTransition(usize),
@@ -439,7 +439,6 @@ pub struct IssuesModel {
     transitions: Vec<IssueTransition>,
     transition_choice: usize,
     status_menu: bool,
-    detail_menu: bool,
     detail_expanded: bool,
     comment: String,
     pull_request_url: String,
@@ -452,6 +451,7 @@ pub struct IssuesModel {
     subtasks_show_all: bool,
     linked_resolved_expanded: bool,
     trail: Vec<(IssueTarget, Point<Pixels>)>,
+    pending_scroll_restore: Option<Point<Pixels>>,
 }
 
 fn failure_line(failure: &TrackerIssueListFailure) -> String {
@@ -534,6 +534,40 @@ fn source_of(listing: &IssueListing, connection_id: &str) -> Option<TrackerSourc
 
 fn is_target(issue: &TrackerIssuePreview, target: &IssueTarget) -> bool {
     issue.connection_id == target.connection_id && issue.issue_id == target.issue_id
+}
+
+pub fn is_parent_for_relation(link_type: &str) -> bool {
+    link_type.eq_ignore_ascii_case("parent for")
+}
+
+pub fn is_subtask_of_relation(link_type: &str) -> bool {
+    link_type.eq_ignore_ascii_case("subtask of")
+}
+
+#[derive(Debug, Clone)]
+pub struct ParentLink {
+    pub key: String,
+    pub title: String,
+    pub state: Option<TrackerField>,
+}
+
+pub fn parent_link(issue: &TrackerIssuePreview) -> Option<ParentLink> {
+    if let Some(link) =
+        issue.linked_issues.iter().find(|link| is_subtask_of_relation(&link.link_type))
+    {
+        return Some(ParentLink {
+            key: link.issue_id.clone(),
+            title: link.summary.clone(),
+            state: link.state.clone(),
+        });
+    }
+    let more_fields = &issue.details.as_ref()?.jira.as_ref()?.more_fields;
+    let (_, value) = more_fields.iter().find(|(kind, _)| *kind == JiraFieldKind::Parent)?;
+    let (key, title) = match value.split_once(copy::DETAIL_SEPARATOR) {
+        Some(parts) => parts,
+        None => (value.as_str(), value.as_str()),
+    };
+    Some(ParentLink { key: key.to_owned(), title: title.to_owned(), state: None })
 }
 
 fn mentions_provider_work_branch(branch: &str, number: &str) -> bool {
@@ -1389,12 +1423,12 @@ impl IssuesModel {
                 None
             };
         }
-        self.detail_menu = false;
         self.selected = target;
         self.clear_transitions();
         self.comment.clear();
         self.clear_pull_request();
         self.reset_detail_view_state();
+        self.queue_scroll_restore(Point::default());
         self.describe()
     }
 
@@ -1405,9 +1439,13 @@ impl IssuesModel {
         self.linked_resolved_expanded = false;
     }
 
+    pub fn push_trail_entry(&mut self, target: IssueTarget, offset: Point<Pixels>) {
+        self.trail.push((target, offset));
+    }
+
     pub fn push_trail(&mut self, offset: Point<Pixels>) {
         if let Some(target) = self.selected.clone() {
-            self.trail.push((target, offset));
+            self.push_trail_entry(target, offset);
         }
     }
 
@@ -1417,6 +1455,14 @@ impl IssuesModel {
 
     pub fn trail_head(&self) -> Option<&IssueTarget> {
         self.trail.last().map(|(target, _)| target)
+    }
+
+    pub fn queue_scroll_restore(&mut self, offset: Point<Pixels>) {
+        self.pending_scroll_restore = Some(offset);
+    }
+
+    pub fn take_scroll_restore(&mut self) -> Option<Point<Pixels>> {
+        self.pending_scroll_restore.take()
     }
 
     pub fn comment_order(&self) -> CommentOrder {
@@ -1457,7 +1503,6 @@ impl IssuesModel {
         self.selected = None;
         self.trail.clear();
         self.detail_expanded = false;
-        self.detail_menu = false;
         self.status_menu = false;
         self.describe();
     }
@@ -1499,6 +1544,10 @@ impl IssuesModel {
         }
     }
 
+    pub fn description_loading(&self) -> bool {
+        matches!(self.description, Description::Loading)
+    }
+
     pub fn detail_expanded(&self) -> bool {
         self.detail_expanded
     }
@@ -1506,14 +1555,6 @@ impl IssuesModel {
     pub fn expand_detail(&mut self) -> Option<(u64, IssueTarget)> {
         self.detail_expanded = self.selected.is_some();
         if matches!(self.description, Description::Idle) { self.describe() } else { None }
-    }
-
-    pub fn detail_menu_open(&self) -> bool {
-        self.detail_menu
-    }
-
-    pub fn set_detail_menu(&mut self, open: bool) {
-        self.detail_menu = open;
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {

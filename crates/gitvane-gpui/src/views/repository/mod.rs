@@ -6306,12 +6306,13 @@ impl RepositoryView {
         self.sync_graph_heat(window, cx);
     }
 
-    fn issues_scope(&mut self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn issues_scope(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.load_more_issues_when_scrolled(cx);
         let RepositoryState::Ready(data) = &self.state else {
             return Some(Empty.into_any_element());
         };
-        let panel = self.issues_panel(&data.branches, cx).flex_1().min_h_0();
+        let width = f32::from(window.viewport_size().width) - self.sidebar.rendered_width();
+        let panel = self.issues_panel(&data.branches, width, cx).flex_1().min_h_0();
         Some(Self::fixed_subview_body(self.subview, panel).size_full().into_any_element())
     }
 

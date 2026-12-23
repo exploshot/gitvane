@@ -1119,6 +1119,19 @@ impl RepositoryView {
                     view.open_linked_issue(key, Some(connection_id.as_str()), cx)
                 });
             });
+        let on_pull_request: crate::molecules::LinkedIssueOpen = {
+            let entity = cx.entity();
+            Rc::new(move |key: &str, cx: &mut gpui::App| {
+                entity.update(cx, |view, cx| {
+                    view.open_issue(
+                        key,
+                        crate::molecules::IssueClick::Navigate,
+                        gpui::Point::default(),
+                        cx,
+                    )
+                });
+            })
+        };
         let props = crate::molecules::IssueDetailProps {
             issue,
             now: epoch_seconds(SystemTime::now()),
@@ -1126,10 +1139,12 @@ impl RepositoryView {
             pull_requests,
             development,
             on_issue: Some(&on_linked),
+            on_pull_request: Some(&on_pull_request),
             comment_order: self.issues.comment_order(),
             comment_expanded: self.issues.comment_expanded(),
             subtasks_show_all: self.issues.subtasks_show_all(),
             linked_resolved_expanded: self.issues.linked_resolved_expanded(),
+            description_loading: self.issues.description_loading(),
         };
         let handler = self.issues_handler(cx);
         crate::molecules::issue_detail_content(

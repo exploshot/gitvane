@@ -8,11 +8,55 @@ use super::{Emphasis, PullRequestRowView};
 const PULL_REQUEST_ISSUE_KEY_LIMIT: usize = 5;
 pub const GITVANE_ISSUE_LINK_SCHEME: &str = "gitvane-issue:";
 
+fn line_bounds(text: &str, at: usize) -> (usize, usize) {
+    let start = text.get(..at).and_then(|head| head.rfind('\n')).map_or(0, |index| index + 1);
+    let end =
+        text.get(at..).and_then(|tail| tail.find('\n')).map_or(text.len(), |index| at + index);
+    (start, end)
+}
+
+fn inside_inline_code(text: &str, at: usize) -> bool {
+    let (start, _) = line_bounds(text, at);
+    text.get(start..at).is_some_and(|before| before.matches('`').count() % 2 == 1)
+}
+
+fn inside_fenced_block(text: &str, at: usize) -> bool {
+    let is_fence = |line: &str| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with("```") || trimmed.starts_with("~~~")
+    };
+    text.get(..at)
+        .is_some_and(|before| before.lines().filter(|line| is_fence(line)).count() % 2 == 1)
+}
+
+fn inside_existing_link(text: &str, range: &Range<usize>) -> bool {
+    let (start, end) = line_bounds(text, range.start);
+    let Some(before) = text.get(start..range.start) else { return false };
+    let Some(after) = text.get(range.end..end) else { return false };
+    before.matches('[').count() > before.matches(']').count() && after.trim_start().starts_with(']')
+}
+
+fn inside_url(text: &str, at: usize) -> bool {
+    let (start, _) = line_bounds(text, at);
+    let Some(before) = text.get(start..at) else { return false };
+    let token = before
+        .rfind(|c: char| c.is_whitespace() || c == '(' || c == '<')
+        .map_or(before, |boundary| &before[boundary + 1..]);
+    token.starts_with("http://") || token.starts_with("https://")
+}
+
+fn is_protected(text: &str, range: &Range<usize>) -> bool {
+    inside_inline_code(text, range.start)
+        || inside_fenced_block(text, range.start)
+        || inside_existing_link(text, range)
+        || inside_url(text, range.start)
+}
+
 pub fn linkify_issue_references(text: &str, binding: ReferenceBinding) -> String {
     let mut result = String::with_capacity(text.len());
     let mut cursor = 0;
     for range in issue_ranges(text, binding) {
-        if range.start < cursor {
+        if range.start < cursor || is_protected(text, &range) {
             continue;
         }
         let Some(before) = text.get(cursor..range.start) else { break };

@@ -38,9 +38,6 @@ use super::{
     utils::{data_url_image, list_item_prefix, ordered_list_ordinal},
 };
 
-const CHECK_SVG_LIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="m3.25 8.25 3 3 6.5-7" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-const CHECK_SVG_DARK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><path d="m3.25 8.25 3 3 6.5-7" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
-
 /// The block-level nodes.
 ///
 /// This is the document tree TextView renders. Together with
@@ -3707,12 +3704,11 @@ impl BlockNode {
                 )
             })
             .when_some(checked, |this, checked| {
-                // Todo list checkbox
-                let check_svg = if style.is_dark() {
-                    CHECK_SVG_DARK
-                } else {
-                    CHECK_SVG_LIGHT
-                };
+                let open_color = style
+                    .list_style()
+                    .text
+                    .color
+                    .unwrap_or(style.muted_foreground());
                 this.child(
                     div()
                         .flex()
@@ -3721,31 +3717,8 @@ impl BlockNode {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .child(
-                            div()
-                                .flex()
-                                .size(rems(0.9375))
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(4.))
-                                .border(px(1.5))
-                                .border_color(
-                                    style
-                                        .list_style()
-                                        .text
-                                        .color
-                                        .unwrap_or(style.muted_foreground()),
-                                )
-                                .when(checked, |this| {
-                                    this.bg(style.link()).border_color(style.link()).child(
-                                        img(Arc::new(Image::from_bytes(
-                                            ImageFormat::Svg,
-                                            check_svg.to_vec(),
-                                        )))
-                                        .size(rems(0.75)),
-                                    )
-                                }),
-                        ),
+                        .text_color(if checked { style.link() } else { open_color })
+                        .child(if checked { "\u{2713}" } else { "\u{2013}" }),
                 )
             })
             .child(

@@ -359,6 +359,9 @@ pub const ISSUE_NO_REPORTER: &str = "–";
 pub fn issue_back_to(key: &str) -> String {
     format!("Back to {key}")
 }
+pub fn issue_parent_of(key: &str) -> String {
+    format!("Subtask of {key}")
+}
 pub fn issue_subtasks_progress(resolved: u32, total: u32) -> String {
     format!("{resolved} of {total} done")
 }

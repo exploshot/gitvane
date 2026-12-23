@@ -3,41 +3,38 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, div, px,
-    rgb,
+    Div, ElementId, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
+    Stateful, div, px, rgb,
 };
 use shared_types::{IssueTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click, button,
-    icon_button, muted_text, press, press_if, refresh_button, scrolled_rows, secondary_button,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
+    muted_text, press, press_if, refresh_button, scrollbar_frame, scrolled_rows, secondary_button,
     section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_DESCRIPTION_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID,
-    ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_OVERFLOW_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR,
-    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
-    JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id,
-    issue_row_id, issues_scope_id, issues_sort_id, issues_source_id, issues_state_id,
-    jira_transition_id,
+    ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID,
+    ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
+    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
+    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id,
+    issues_scope_id, issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
-    IssueView, IssuesAction, IssuesBody, times::absolute_label,
+    IssueView, IssuesAction, IssuesBody, ParentLink, times::absolute_label,
 };
 use crate::molecules::{
-    IssueMenu, IssueRowStyle, OverflowItem, OverflowMenu, StatusOptions, action_row, card_sections,
-    centred_empty_state, choice_segments, empty_state, filter_tabs, hovercard_host, issue_headings,
-    issue_hovercard, issue_row, keyed_hover, overflow_menu, panel_frame, plain_comment_body,
-    state_pill,
+    IssueMenu, IssueRowStyle, StatusOptions, action_row, centred_empty_state, choice_segments,
+    empty_state, filter_tabs, hovercard_host, issue_headings, issue_hovercard, issue_row,
+    keyed_hover, panel_frame, state_pill,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
-use gpui_component::scroll::Scrollable;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
@@ -65,10 +62,11 @@ pub struct IssueDetail<'a> {
     pub transitions: &'a [IssueTransition],
     pub chosen_transition: usize,
     pub jira: JiraInputs,
-    pub rich: Option<Div>,
-    pub menu_open: bool,
+    pub rich: Div,
+    pub detail_scroll: &'a ScrollHandle,
     pub expanded: bool,
     pub back_to: Option<SharedString>,
+    pub parent: Option<ParentLink>,
 }
 
 pub struct IssuesPanel<'a> {
@@ -235,7 +233,7 @@ fn jira_section(
         ))
 }
 
-fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Div> {
+fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
     let IssueDetail {
         index,
         view,
@@ -244,28 +242,32 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
         chosen_transition,
         jira,
         rich,
-        menu_open,
+        detail_scroll,
         expanded,
         back_to,
+        parent,
     } = detail;
     let palette = theme::palette();
-    let card = CardView::tracker(view, issue);
-    v_flex()
-        .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
-        .when(expanded, |pane| pane.flex_1().min_w_0())
-        .when(!expanded, |pane| pane.flex_none().h_auto().w(px(theme::PANE_ASIDE_DEFAULT_PX)))
-        .min_h_0()
-        .scroll_y(ISSUE_DETAIL_SCROLL_ID)
-        .gap_2()
-        .pl_2()
-        .border_l_1()
-        .border_color(rgb(palette.border))
-        .children(back_to.map(|key| {
-            text_action(
-                ISSUE_DETAIL_BACK_ID,
-                copy::issue_back_to(&key),
-                press(action_click(on_action, IssuesAction::GoBack)),
-            )
+    let header = v_flex()
+        .flex_none()
+        .gap_1()
+        .children((back_to.is_some() || parent.is_some()).then(|| {
+            layout::inline(layout::COMPACT)
+                .items_center()
+                .children(back_to.map(|key| {
+                    text_action(
+                        ISSUE_DETAIL_BACK_ID,
+                        copy::issue_back_to(&key),
+                        press(action_click(on_action, IssuesAction::GoBack)),
+                    )
+                }))
+                .children(parent.map(|parent| {
+                    text_action(
+                        ISSUE_DETAIL_PARENT_ID,
+                        copy::issue_parent_of(&parent.key),
+                        press(action_click(on_action, IssuesAction::OpenParent)),
+                    )
+                }))
         }))
         .child(
             h_flex()
@@ -276,6 +278,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                     layout::wrap(layout::NORMAL)
                         .items_center()
                         .min_w_0()
+                        .flex_1()
                         .child(
                             div()
                                 .type_secondary()
@@ -297,30 +300,10 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                                 action_click(on_action, IssuesAction::OpenIssue(index)),
                             )
                         }))
-                        .child(overflow_menu(
-                            OverflowMenu {
-                                trigger_id: ISSUE_DETAIL_OVERFLOW_ID,
-                                tooltip: copy::ISSUE_MORE_ACTIONS,
-                                items: vec![OverflowItem {
-                                    id: ISSUE_DETAIL_BROWSER_ID.into(),
-                                    label: copy::REPO_PR_OPEN_BROWSER.into(),
-                                    selected: None,
-                                    on_click: Box::new(action_click(
-                                        on_action,
-                                        IssuesAction::OpenInBrowser(index),
-                                    )),
-                                }],
-                                open: menu_open,
-                                focus: None,
-                            },
-                            Box::new(action_click(
-                                on_action,
-                                IssuesAction::SetDetailMenu(!menu_open),
-                            )),
-                            {
-                                let on_action = Rc::clone(on_action);
-                                move |_, _, cx| on_action(IssuesAction::SetDetailMenu(false), cx)
-                            },
+                        .child(secondary_button(
+                            ISSUE_DETAIL_BROWSER_ID,
+                            copy::REPO_PR_OPEN_BROWSER,
+                            action_click(on_action, IssuesAction::OpenInBrowser(index)),
                         )),
                 )
                 .child(icon_button(
@@ -345,20 +328,26 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                         Some(muted_text(format!("{label} {}", absolute_label(stamp?)?)))
                     }),
                 ),
-        )
-        .children(
-            view.description
-                .as_ref()
-                .filter(|_| rich.is_none())
-                .map(|text| plain_comment_body(ISSUE_DESCRIPTION_ID.into(), text)),
-        )
-        .child(match rich {
-            Some(rich) => rich,
-            None => card_sections(&card),
-        })
-        .children(
+        );
+    let scroll_id = ElementId::from(ISSUE_DETAIL_SCROLL_ID);
+    let content = scrollbar_frame(
+        (scroll_id.clone(), SCROLL_FRAME_SUFFIX),
+        detail_scroll,
+        div().id(scroll_id).child(rich).children(
             view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
-        )
+        ),
+    );
+    v_flex()
+        .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
+        .when(expanded, |pane| pane.flex_1().min_w_0())
+        .when(!expanded, |pane| pane.flex_none().min_h_0().w(px(theme::PANE_ASIDE_DEFAULT_PX)))
+        .min_h_0()
+        .gap_2()
+        .pl_2()
+        .border_l_1()
+        .border_color(rgb(palette.border))
+        .child(header)
+        .child(content)
 }
 
 pub fn issue_sources(

@@ -92,3 +92,68 @@ fn an_unbound_word_is_left_as_plain_text() {
     let text = "fixes PROJ-1 today";
     assert_eq!(linkify_issue_references(text, binding), text);
 }
+
+#[test]
+fn a_key_inside_an_inline_code_span_is_left_untouched() {
+    let prefixes = vec!["PROJ".to_owned()];
+    let binding = ReferenceBinding { prefixes: &prefixes, provider_path: None };
+    let text = "see `PROJ-1` for context";
+    assert_eq!(linkify_issue_references(text, binding), text);
+}
+
+#[test]
+fn a_key_inside_a_fenced_code_block_is_left_untouched() {
+    let prefixes = vec!["PROJ".to_owned()];
+    let binding = ReferenceBinding { prefixes: &prefixes, provider_path: None };
+    let text = "```\nPROJ-1\n```";
+    assert_eq!(linkify_issue_references(text, binding), text);
+}
+
+#[test]
+fn a_key_already_used_as_a_markdown_link_label_is_left_untouched() {
+    let prefixes = vec!["PROJ".to_owned()];
+    let binding = ReferenceBinding { prefixes: &prefixes, provider_path: None };
+    let text = "[PROJ-1](https://tracker.example.com/PROJ-1)";
+    assert_eq!(linkify_issue_references(text, binding), text);
+}
+
+#[test]
+fn a_key_inside_a_bare_url_is_left_untouched() {
+    let prefixes = vec!["PROJ".to_owned()];
+    let binding = ReferenceBinding { prefixes: &prefixes, provider_path: None };
+    let text = "see https://tracker.example.com/issue/PROJ-1 for context";
+    assert_eq!(linkify_issue_references(text, binding), text);
+}
+
+#[test]
+fn comment_order_toggle_does_not_change_which_comment_is_expanded() {
+    let mut model = loaded();
+    model.select(0);
+    model.toggle_comment(1);
+    assert!(model.comment_expanded().contains(&1));
+    model.toggle_comment_order();
+    assert!(model.comment_expanded().contains(&1));
+    assert!(!model.comment_expanded().contains(&0));
+}
+
+#[test]
+fn navigating_to_a_different_issue_queues_a_top_scroll_restore() {
+    let mut model = loaded();
+    model.select(0);
+    assert_eq!(model.take_scroll_restore(), Some(point(px(0.0), px(0.0))));
+    model.select(0);
+    assert_eq!(model.take_scroll_restore(), None);
+}
+
+#[test]
+fn a_trail_entry_pushed_from_the_async_lookup_path_is_still_reachable_on_back() {
+    let mut model = loaded();
+    model.select(0);
+    let origin = model.selected().cloned().expect("an issue is selected");
+    let offset = point(px(0.0), px(-120.0));
+    model.push_trail_entry(origin.clone(), offset);
+    model.navigate_to(1);
+    let (restored_target, restored_offset) = model.pop_trail().expect("a trail entry exists");
+    assert_eq!(restored_target, origin);
+    assert_eq!(restored_offset, offset);
+}

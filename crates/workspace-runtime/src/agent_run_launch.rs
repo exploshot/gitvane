@@ -3,7 +3,9 @@ use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
-pub use agents::{cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell};
+pub use agents::{
+    cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+};
 
 use shared_errors::{
     AgentRunError, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage, Result,

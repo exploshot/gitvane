@@ -27,7 +27,7 @@ pub use child_io::{
 };
 mod process;
 pub use host_process::{
-    HostProcess, ProcessGroupGuard, cli_search_paths, cli_search_paths_in,
+    HostProcess, ProcessGroupGuard, cli_launch_paths, cli_search_paths, cli_search_paths_in,
     cli_search_paths_without_shell, executable_file, start_bounded_host_process,
 };
 mod host_runner;

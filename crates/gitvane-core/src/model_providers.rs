@@ -35,7 +35,7 @@ use workspace_runtime::agent_run_accounts::{
     account_usable, model_accounts, model_accounts_for_tool,
 };
 pub use workspace_runtime::agent_run_launch::{
-    cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+    cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
 };
 use workspace_runtime::guest_layers::{
     CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
@@ -825,7 +825,7 @@ pub fn login_environment(
     }
     let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
     let path =
-        std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_search_paths()?))
+        std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_launch_paths()?))
             .map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let profile = profile.as_os_str().to_os_string();
     let mut environment = vec![
@@ -1185,7 +1185,7 @@ pub async fn begin_login(
     if tool == AccountToolKind::Antigravity {
         antigravity::require_ready(data_directory(profile_root)?)?;
     } else if !blocking_account_task(move || {
-        cli_search_paths()?;
+        cli_launch_paths()?;
         tool_available(tool)
     })
     .await?

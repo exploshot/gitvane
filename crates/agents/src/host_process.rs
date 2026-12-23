@@ -126,51 +126,44 @@ pub fn group_is_empty(group: Pid) -> Result<bool> {
 fn group_has_no_live_members(group: Pid) -> Result<bool> {
     let entries = std::fs::read_dir("/proc")
         .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
+    let mut seen = false;
     for entry in entries {
         let entry = entry.map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-        if entry.file_name().to_string_lossy().parse::<u32>().is_err() {
+        let Ok(process) = entry.file_name().to_string_lossy().parse::<i32>() else {
             continue;
+        };
+        match rustix::process::getpgid(Pid::from_raw(process)) {
+            Ok(member) if member == group => seen = true,
+            Ok(_) | Err(rustix::io::Errno::SRCH) => continue,
+            Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
         }
-        let stat =
-            match std::fs::read_to_string(entry.path().join("stat")) {
-                Ok(stat) => stat,
-                Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
-                    continue;
-                }
-                Err(error)
-                    if error.raw_os_error() == Some(libc::EACCES)
-                        && std::os::unix::fs::MetadataExt::uid(&entry.metadata().map_err(
-                            |error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error),
-                        )?) != rustix::process::geteuid().as_raw() =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
-            };
+        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
+            Ok(stat) => stat,
+            Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return Ok(false),
+            Err(error) => return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, error)),
+        };
         let fields: Vec<_> = stat
             .rsplit_once(')')
             .ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stat format"))?
             .1
             .split_whitespace()
             .collect();
-        let [state, _parent, process_group, ..] = fields.as_slice() else {
+        let [state, ..] = fields.as_slice() else {
             return Err(fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stat fields"));
         };
-        let process_group: i32 = process_group
+        let threads: u32 = fields
+            .get(HOST_STAT_THREAD_COUNT_INDEX)
+            .ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stat threads"))?
             .parse()
             .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-        if process_group == group.as_raw_pid() {
-            let threads: u32 = fields
-                .get(HOST_STAT_THREAD_COUNT_INDEX)
-                .ok_or_else(|| fault(HOST_PROCESS_GROUP_STOP_OPERATION, "stat threads"))?
-                .parse()
-                .map_err(|error| fault(HOST_PROCESS_GROUP_STOP_OPERATION, error))?;
-            if !matches!(*state, "Z" | "X") || threads > 1 {
-                return Ok(false);
-            }
+        if !matches!(*state, "Z" | "X") || threads > 1 {
+            return Ok(false);
         }
     }
-    Ok(true)
+    Ok(seen)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -261,7 +254,7 @@ const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/
 const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
-static LOGIN_SHELL_PATH: OnceLock<Result<Vec<PathBuf>>> = OnceLock::new();
+static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 pub fn executable_file(path: &Path) -> bool {
     path.is_absolute()
@@ -345,25 +338,28 @@ pub fn cli_search_paths_in(
 }
 
 pub fn cli_search_paths() -> Result<Vec<PathBuf>> {
-    let shell = LOGIN_SHELL_PATH.get_or_init(|| {
-        match login_shell_directories().map_err(|failure| Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
-        }) {
-            Ok(shell) => Ok(shell),
-            Err(Error::MicroVmRefused {
-                reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_),
-                ..
-            }) => Ok(Vec::new()),
-            Err(error) => Err(error),
+    let shell = match LOGIN_SHELL_PATH.get() {
+        Some(shell) => shell,
+        None => {
+            let discovered =
+                login_shell_directories().map_err(|failure| Error::MicroVmRefused {
+                    stage: MicroVmStage::Preflight,
+                    reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
+                })?;
+            LOGIN_SHELL_PATH.get_or_init(|| discovered)
         }
-    });
+    };
     let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
-    Ok(cli_search_paths_in(
-        std::env::var_os(PATH_ENVIRONMENT).as_deref(),
-        shell.as_ref().map_err(Clone::clone)?,
-        home.as_deref(),
-    ))
+    Ok(cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), shell, home.as_deref()))
+}
+
+pub fn cli_launch_paths() -> Result<Vec<PathBuf>> {
+    match cli_search_paths() {
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
+        }) => Ok(cli_search_paths_without_shell()),
+        paths => paths,
+    }
 }
 
 pub fn cli_search_paths_without_shell() -> Vec<PathBuf> {

@@ -74,13 +74,26 @@ async fn filtered_host_environment(
         environment.insert(name.clone(), value.clone());
     }
     let path = std::env::join_paths(
-        tokio::task::spawn_blocking(crate::cli_search_paths)
+        tokio::task::spawn_blocking(crate::cli_launch_paths)
             .await
             .map_err(|_| environment_refused())??,
     )
     .map_err(|_| environment_refused())?;
     environment.insert(OsString::from("PATH"), path);
     Ok(environment.into_iter().collect())
+}
+
+fn spawn_guarded(
+    program: &Path,
+    arguments: &[&str],
+    directory: &Path,
+    environment: Vec<(OsString, OsString)>,
+    session: &SessionId,
+) -> Result<(ProcessGroupGuard, HostProcessIo)> {
+    let refused = |_: Error| failed(Stage::Preflight, session);
+    let io =
+        spawn_host_process(program, arguments, directory, environment, true).map_err(refused)?;
+    Ok((ProcessGroupGuard::new(&io.child).map_err(refused)?, io))
 }
 
 fn classify_exit_status(status: std::process::ExitStatus) -> GuestExit {
@@ -196,6 +209,7 @@ enum SupervisorState {
         tokio::task::JoinHandle<(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child)>,
     ),
     Finished(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child),
+    Lost,
 }
 
 struct HostSession {
@@ -208,13 +222,12 @@ struct HostSession {
 
 impl HostSession {
     fn spawn(
+        mut guard: ProcessGroupGuard,
         io: HostProcessIo,
         session_id: SessionId,
         limits: WorkerProcessLimits,
         output_bytes: u64,
     ) -> Result<Arc<Self>> {
-        let mut guard =
-            ProcessGroupGuard::new(&io.child).map_err(|_| failed(Stage::Preflight, &session_id))?;
         let HostProcessIo { mut child, stdout, stderr } = io;
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
@@ -291,8 +304,10 @@ impl HostSession {
         self.stop_signal.notify_one();
         let mut state = self.supervisor.lock().await;
         if let SupervisorState::Running(handle) = &mut *state {
-            let (result, guard, child) = handle.await.map_err(|_| failed(Stage::Stop, &self.id))?;
-            *state = SupervisorState::Finished(result, guard, child);
+            *state = match handle.await {
+                Ok((result, guard, child)) => SupervisorState::Finished(result, guard, child),
+                Err(_) => SupervisorState::Lost,
+            };
         }
         let SupervisorState::Finished(result, guard, child) = &mut *state else {
             return Err(failed(Stage::Stop, &self.id));
@@ -405,22 +420,19 @@ impl AgentRunner for HostRunner {
             let mut tracked = tracked.lock().map_err(|_| runner_lost(run_id))?;
             let mut spawned = None;
             launch_fence.publish(&mut || {
-                spawned = Some(
-                    spawn_host_process(
-                        executable_path,
-                        &arguments,
-                        &directory,
-                        environment.clone(),
-                        true,
-                    )
-                    .map_err(|_| failed(Stage::Preflight, &session_id))?,
-                );
+                spawned = Some(spawn_guarded(
+                    executable_path,
+                    &arguments,
+                    &directory,
+                    environment.clone(),
+                    &session_id,
+                )?);
                 Ok(())
             })?;
-            let io = spawned.ok_or_else(|| {
+            let (guard, io) = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
-            let session = HostSession::spawn(io, session_id, launch.limits, output_bytes)?;
+            let session = HostSession::spawn(guard, io, session_id, launch.limits, output_bytes)?;
             tracked
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
             RunHandle::micro_vm(run_id, attempt, Box::new(session))
@@ -491,16 +503,20 @@ impl ContainedWorkerSession for HostContainedSession {
                 .collect::<Result<_>>()?;
             let environment = filtered_host_environment(profile.environment()).await?;
             let mut sessions = lock(&self.sessions, &self.id)?;
-            let io = spawn_host_process(
+            let (guard, io) = spawn_guarded(
                 profile.executable(),
                 &arguments,
                 &self.directory,
                 environment,
-                true,
-            )
-            .map_err(|_| failed(Stage::Preflight, &self.id))?;
-            let session =
-                HostSession::spawn(io, self.id.clone(), task.limits(), MAX_OUTPUT_BYTES as u64)?;
+                &self.id,
+            )?;
+            let session = HostSession::spawn(
+                guard,
+                io,
+                self.id.clone(),
+                task.limits(),
+                MAX_OUTPUT_BYTES as u64,
+            )?;
             sessions.insert(self.id.clone(), Arc::clone(&session));
             self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);

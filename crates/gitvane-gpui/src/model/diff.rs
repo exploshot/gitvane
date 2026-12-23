@@ -202,7 +202,7 @@ pub enum DiffRow {
     Hunk { file: usize, hunk: usize, header: SharedString },
     Unified(DiffLineView),
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
-    Binary,
+    Binary(&'static str),
     ContentUnchanged,
     ImageSlice { slice: usize, before: Option<PictureId>, after: Option<PictureId> },
     UassetSlice { slice: usize, before: Option<String>, after: Option<String> },
@@ -532,7 +532,21 @@ fn file_entry(file: &DiffFile) -> FileEntry {
 }
 
 fn lfs_status(file: &DiffFile) -> Option<LfsBlobStatus> {
-    [&file.new_blob, &file.old_blob].into_iter().flatten().find_map(|blob| blob.lfs)
+    let old = file.old_blob.as_ref().and_then(|blob| blob.lfs);
+    let Some(new) = &file.new_blob else { return old };
+    match (new.lfs, old) {
+        (Some(status), _) => Some(status),
+        (None, Some(LfsBlobStatus::Found { .. })) => Some(LfsBlobStatus::Found { size: new.bytes }),
+        (None, old) => old,
+    }
+}
+
+fn binary_notice(file: &DiffFile) -> &'static str {
+    match lfs_status(file) {
+        Some(LfsBlobStatus::NotDownloaded { .. }) => copy::IMAGE_LFS_NOT_DOWNLOADED,
+        Some(LfsBlobStatus::Damaged { .. }) => copy::IMAGE_LFS_DAMAGED,
+        Some(LfsBlobStatus::Found { .. }) | None => copy::DIFF_BINARY,
+    }
 }
 
 fn file_stats(file: &DiffFile) -> FileStats {
@@ -835,7 +849,7 @@ pub fn flatten(
                     after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
                 }));
             } else if entry.binary {
-                rows.push(DiffRow::Binary);
+                rows.push(DiffRow::Binary(binary_notice(entry)));
             }
         }
         let gaps = contexts.get(file).and_then(Option::as_ref);
@@ -1709,6 +1723,10 @@ impl DiffModel {
 
     pub fn file_titles(&self) -> impl Iterator<Item = &SharedString> {
         self.entries.iter().map(|entry| &entry.title)
+    }
+
+    pub fn stored_with_lfs(&self, file: usize) -> bool {
+        self.files.get(file).is_some_and(|file| lfs_status(file).is_some())
     }
 
     pub fn file_entries(&self) -> &[FileEntry] {

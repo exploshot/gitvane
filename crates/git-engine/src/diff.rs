@@ -1476,6 +1476,7 @@ pub(crate) fn augment_lfs_status(
         }
         if tracked {
             file.binary = true;
+            file.hunks.clear();
         }
     }
     Ok(())

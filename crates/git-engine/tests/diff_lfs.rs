@@ -1,14 +1,22 @@
 use crate::common;
 
 use common::scratch_repo_path;
-use git_engine::get_diff;
+use git_engine::{get_diff, get_diff_file_stats};
 use sha2::{Digest, Sha256};
-use shared_types::{DiffFileStatus, DiffTarget};
+use shared_types::{DiffFileStats, DiffFileStatus, DiffTarget, LfsBlobStatus};
 
 const TRACKED: &str = "asset.bin";
 
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn pointer_text(content: &[u8]) -> String {
+    format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n",
+        sha256_hex(content),
+        content.len()
+    )
 }
 
 struct Fixture {
@@ -31,11 +39,7 @@ impl Fixture {
             repo.path().join("lfs/objects").join(&oid_hex[..2]).join(&oid_hex[2..4]).join(&oid_hex);
         std::fs::create_dir_all(object_path.parent().unwrap()).unwrap();
         std::fs::write(&object_path, real_content).unwrap();
-        let pointer = format!(
-            "version https://git-lfs.github.com/spec/v1\noid sha256:{oid_hex}\nsize {}\n",
-            real_content.len()
-        );
-        test_support::commit_file_at(&repo, TRACKED, &pointer);
+        test_support::commit_file_at(&repo, TRACKED, &pointer_text(real_content));
         Self { directory }
     }
 
@@ -75,4 +79,44 @@ fn working_tree_side_that_really_differs_still_shows_as_modified() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].status, DiffFileStatus::Modified);
     assert_eq!(files[0].new_path.as_deref(), Some(TRACKED));
+}
+
+#[test]
+fn commit_diff_shows_no_pointer_text_and_counts_the_new_side() {
+    let old_content = b"old binary content".to_vec();
+    let new_content = b"new binary content that was never downloaded".to_vec();
+    let fixture = Fixture::new("diff-lfs-commits", &old_content);
+    let repo = git2::Repository::open(&fixture.directory).unwrap();
+    let old_sha = repo.head().unwrap().target().unwrap().to_string();
+    test_support::commit_file_at(&repo, TRACKED, &pointer_text(&new_content));
+    let new_sha = repo.head().unwrap().target().unwrap().to_string();
+    let target = DiffTarget::TreeToTree { old_sha, new_sha };
+
+    let files = get_diff(fixture.path(), &target).unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].binary);
+    assert!(files[0].hunks.is_empty(), "the pointer text must not appear as a change");
+
+    let stats = get_diff_file_stats(fixture.path(), &target, &[TRACKED.to_owned()]).unwrap();
+    assert!(matches!(
+        stats.as_slice(),
+        [DiffFileStats::Lfs { status: LfsBlobStatus::NotDownloaded { size }, .. }]
+            if *size == new_content.len() as u64
+    ));
+}
+
+#[test]
+fn working_tree_count_uses_the_size_of_the_edited_file() {
+    let fixture = Fixture::new("diff-lfs-edited-size", b"short");
+    let edited = b"a much longer edited file".to_vec();
+    fixture.write_working_tree(&edited);
+
+    let stats =
+        get_diff_file_stats(fixture.path(), &DiffTarget::WorkdirToIndex, &[TRACKED.to_owned()])
+            .unwrap();
+    assert!(matches!(
+        stats.as_slice(),
+        [DiffFileStats::Lfs { status: LfsBlobStatus::Found { size }, .. }]
+            if *size == edited.len() as u64
+    ));
 }

@@ -11,7 +11,7 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 use shared_errors::Error;
-use shared_types::{DiffFileStats, DiffTarget};
+use shared_types::{DiffFileStats, DiffTarget, LfsBlobStatus};
 
 use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
 use crate::repository::{core_symlinks_enabled, git_err, open_repository};
@@ -480,13 +480,22 @@ fn stat_for_delta(
     let workdir_side = options.workdir_new
         && delta.status() != Delta::Deleted
         && !matches!(delta.new_file().mode(), FileMode::Commit | FileMode::Tree);
-    let pointer = match crate::lfs_pointer::committed_pointer(odb, delta.old_file().id())? {
+    let current = if workdir_side {
+        None
+    } else {
+        crate::lfs_pointer::committed_pointer(odb, delta.new_file().id())?
+    };
+    let pointer = match current {
         Some(pointer) => Some(pointer),
-        None if !workdir_side => crate::lfs_pointer::committed_pointer(odb, delta.new_file().id())?,
-        None => None,
+        None => crate::lfs_pointer::committed_pointer(odb, delta.old_file().id())?,
     };
     if let Some(pointer) = pointer {
-        let status = crate::lfs_pointer::probe_lfs_object(repo, &pointer)?;
+        let status = match crate::lfs_pointer::probe_lfs_object(repo, &pointer)? {
+            LfsBlobStatus::Found { .. } if workdir_side => LfsBlobStatus::Found {
+                size: file_bytes(repo, odb, delta.new_file(), true, options.core_symlinks)?,
+            },
+            status => status,
+        };
         return Ok(DiffFileStats::Lfs { path, status });
     }
     let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;

@@ -432,7 +432,10 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
         DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {
             let chosen = model.chosen_count(*file, *hunk);
-            let action = props.hunk_action.and_then(|build| build(*file, *hunk, chosen));
+            let action = props
+                .hunk_action
+                .filter(|_| !model.stored_with_lfs(*file))
+                .and_then(|build| build(*file, *hunk, chosen));
             hunk_header(Some(fold_toggle(props, *file, *hunk)), header.clone(), action)
                 .debug_selector(|| DIFF_HUNK_SELECTOR.to_owned())
                 .into_any_element()
@@ -453,8 +456,8 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool
             .child(side(old, true, props))
             .child(side(new, false, props))
             .into_any_element(),
-        DiffRow::Binary => {
-            div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
+        DiffRow::Binary(notice) => {
+            div().px(px(theme::SPACE_16_PX)).child(muted_text(*notice)).into_any_element()
         }
         DiffRow::ContentUnchanged => div()
             .px(px(theme::SPACE_16_PX))

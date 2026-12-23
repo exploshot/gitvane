@@ -1,3 +1,4 @@
+pub use gitvane_core::review_checkout::default_remote_name;
 use shared_errors::{Error, Result};
 use shared_types::{
     CommitMoveDirection, FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason,
@@ -19,7 +20,6 @@ use crate::shortcuts;
 
 type Planned<T> = std::result::Result<T, CommandRefusal>;
 
-const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
 const SIDEBAR_FETCH_PRUNE: bool = true;
@@ -258,23 +258,6 @@ super::enum_metadata! {
         NoRemote => (copy::COMMAND_NO_REMOTE,),
     }
     line: &'static str = 0;
-}
-
-pub fn default_remote_name<'a>(
-    remotes: &'a [RemoteEntry],
-    remembered: Option<&str>,
-) -> Option<&'a str> {
-    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
-    if let Some(remembered) = remembered.and_then(named) {
-        return Some(&remembered.name);
-    }
-    if let Some(origin) = named(DEFAULT_REMOTE) {
-        return Some(&origin.name);
-    }
-    match remotes {
-        [only] => Some(&only.name),
-        _ => None,
-    }
 }
 
 pub const PULL_POLICIES: [PullPolicy; 3] =

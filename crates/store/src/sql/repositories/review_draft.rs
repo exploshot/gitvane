@@ -20,7 +20,7 @@ const CONTENT_SAVE_STATE_CONFLICT: &str =
 const REPOSITORY_CONFLICT: &str =
     "review draft repository changed; refresh the linked repository before saving";
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
-const REVISION_CONFLICT: &str =
+pub const REVIEW_DRAFT_REVISION_CONFLICT: &str =
     "the review draft or its comments changed since they were read; reload it before saving";
 const LIVE_DRAFT_CONFLICT: &str =
     "the pull request already has an open review draft; reload it before saving";
@@ -72,7 +72,9 @@ pub(crate) fn require_revision(
         }
     };
     if current.as_deref() != expected {
-        return Err(Error::Validation { reason: format!("{REVISION_CONFLICT}: {id}") });
+        return Err(Error::Validation {
+            reason: format!("{REVIEW_DRAFT_REVISION_CONFLICT}: {id}"),
+        });
     }
     Ok(())
 }
@@ -126,7 +128,7 @@ pub(crate) fn stage_save_metadata(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     record: &ReviewDraftRecord,
-) -> Result<()> {
+) -> Result<ReviewDraftRecord> {
     record.validated()?;
     match find_stored(snapshot, &record.id)? {
         Some(stored) => {
@@ -162,14 +164,16 @@ pub(crate) fn stage_save_metadata(
                 },
                 submission_started_at: stored.submission_started_at,
             };
-            stage_put(writes, &next, false)
+            stage_put(writes, &next, false)?;
+            Ok(next.record)
         }
         None => {
             let created = StoredReviewDraft {
                 record: ReviewDraftRecord { state: OutboxState::Queued, ..record.clone() },
                 submission_started_at: None,
             };
-            stage_put(writes, &created, true)
+            stage_put(writes, &created, true)?;
+            Ok(created.record)
         }
     }
 }

@@ -5,6 +5,8 @@ struct DiffRow: View {
     let digits: Int
     let characterWidth: CGFloat
     let wraps: Bool
+    var isSelected = false
+    var hasUnsentText = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -19,6 +21,10 @@ struct DiffRow: View {
                 Text(verbatim: DiffLayout.shown(line.text))
                     .foregroundStyle(line.kind == .hunk ? Palette.muted : Palette.text)
                     .fixedSize(horizontal: !wraps, vertical: true)
+                if hasUnsentText {
+                    Label { Text(.commentUnsentText) } icon: { Image(systemName: "pencil.line") }
+                        .foregroundStyle(Palette.accent)
+                }
                 if line.cut {
                     Label { Text(.diffLineCut) } icon: { Image(systemName: "scissors") }
                         .foregroundStyle(Palette.warning)
@@ -31,6 +37,9 @@ struct DiffRow: View {
         .padding(.horizontal, Spacing.medium)
         .padding(.vertical, line.kind == .hunk ? Spacing.medium : 1)
         .background(background)
+        .overlay {
+            if isSelected { Rectangle().stroke(Palette.accent, lineWidth: 2) }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenKind.map { Text($0) } ?? Text(verbatim: ""))
     }

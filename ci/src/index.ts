@@ -169,7 +169,9 @@ const laneRootSkips = (packageName: string) => {
   return names.length === 0 ? [] : ['--', ...names]
 }
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', '.claude/hooks/git/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const RUST_SOURCE = ['ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/gitvane-gpui.nix', 'flake.nix', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-dev-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
+const NOTICE_FILES: [string, string][] = [['LICENSE', 'LICENSE'], ['NOTICE', 'NOTICE'], ['THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt'], ['vendor/libgit2-sys/libgit2/COPYING', 'LIBGIT2_COPYING'], ['vendor/gpui-kit-assets/LICENSE-LUCIDE', 'LICENSE-LUCIDE']]
+const withNotices = (output: Directory, source: Directory): Directory => NOTICE_FILES.reduce((directory, [from, to]) => directory.withFile(to, source.file(from)), output)
 const DOC_TESTS = 'docs/tests'
 const CI_TOOL_TESTS = 'tools/ci/tests'
 const CI_TESTS = 'ci/tests'
@@ -1669,7 +1671,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
       .withExec(['sh', '-ec', cliSchemaFromSource('/cli-output')])
-    return builder.directory('/cli-output')
+    return withNotices(builder.directory('/cli-output'), source)
   }
 
   @func()
@@ -1728,7 +1730,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withFile(`/bundle/${CLI_BINARY}`, builder.file(`/cli-output/${CLI_BINARY}`))
         .withExec(['sh', '-ec', `/bundle/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /bundle/${CLI_SCHEMA_FILE} && test -s /bundle/${CLI_SCHEMA_FILE}`])
       await runtime.stdout()
-      return builder.directory('/cli-output').withFile(CLI_SCHEMA_FILE, runtime.file(`/bundle/${CLI_SCHEMA_FILE}`))
+      return withNotices(builder.directory('/cli-output').withFile(CLI_SCHEMA_FILE, runtime.file(`/bundle/${CLI_SCHEMA_FILE}`)), source)
     }
     const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source), `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${target}`)
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
@@ -1743,7 +1745,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
       .withExec(['install', '-D', `target/${target}/debug/${STRUCTURAL_HELPER}`, `/cli-output/${STRUCTURAL_HELPER}`])
       .withExec(['sh', '-ec', `/cli-output/${CLI_BINARY} --version | sed -En '${CLI_SCHEMA_SED}' > /cli-output/${CLI_SCHEMA_FILE} && test -s /cli-output/${CLI_SCHEMA_FILE}`])
-    return builder.directory('/cli-output')
+    return withNotices(builder.directory('/cli-output'), source)
   }
 
   private requireSourceRevision(sourceRevision: string): void {
@@ -1829,7 +1831,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         : await this.daemonBuildBody(source, daemonTarget, undefined, sourceRevision)
       packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
     }
-    const bundled = packaged
+    const bundled = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources`, withNotices(dag.directory(), source))
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
   }
@@ -1867,6 +1869,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     await timedStep(GPUI_BINARY_STEP, () => builder.sync())
     const bundled = this.gpuiReleaseOutput(builder, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
       .withFile(GPUI_PACKAGE, builder.file(`${GPUI_LINUX_OUTPUT}/${GPUI_PACKAGE}`))
+      .withDirectory(`${LINUX_SHARE_DIRECTORY}/doc/gitvane`, withNotices(dag.directory(), source))
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
   }

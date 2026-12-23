@@ -56,6 +56,10 @@ impl DashboardPullRequestFilter {
 pub enum DashboardInboxFailure {
     Authentication,
     Offline,
+    RefreshStalled,
+    InvalidPage,
+    PageLimitReached,
+    Provider,
     Other,
 }
 
@@ -64,11 +68,12 @@ impl From<&PrInboxStaleReason> for DashboardInboxFailure {
         match reason {
             PrInboxStaleReason::Authentication => Self::Authentication,
             PrInboxStaleReason::Offline => Self::Offline,
-            PrInboxStaleReason::RateLimited { .. }
-            | PrInboxStaleReason::RefreshStalled
-            | PrInboxStaleReason::Provider(_)
-            | PrInboxStaleReason::InvalidPage
-            | PrInboxStaleReason::PageCap => Self::Other,
+            PrInboxStaleReason::RefreshStalled => Self::RefreshStalled,
+            PrInboxStaleReason::InvalidPage => Self::InvalidPage,
+            PrInboxStaleReason::PageCap => Self::PageLimitReached,
+            PrInboxStaleReason::RateLimited { .. } | PrInboxStaleReason::Provider(_) => {
+                Self::Provider
+            }
         }
     }
 }
@@ -453,11 +458,14 @@ fn needs_initial_sweep(pages: &[PrInboxPage]) -> bool {
     let mut statuses = pages.iter().flat_map(|page| page.accounts.iter()).peekable();
     statuses.peek().is_none()
         || statuses.any(|status| {
-            status.last_complete_at.is_none()
+            matches!(
+                status.state,
+                PrInboxAccountState::Failed { reason: PrInboxStaleReason::RefreshStalled }
+            ) || (status.last_complete_at.is_none()
                 && !matches!(
                     status.state,
                     PrInboxAccountState::ReconnectRequired | PrInboxAccountState::CredentialPending
-                )
+                ))
         })
 }
 

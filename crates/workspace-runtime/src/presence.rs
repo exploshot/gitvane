@@ -1,4 +1,6 @@
+use git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -244,5 +246,8 @@ impl PresenceExchange for PresenceHost {
 }
 
 pub fn programme_document(programme: &str) -> String {
-    format!("{PROGRAMME_DOCUMENT_PREFIX}{programme}")
+    let digest = Sha256::digest(programme.as_bytes());
+    let mut name = format!("{PROGRAMME_DOCUMENT_PREFIX}{digest:x}");
+    name.truncate(MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
+    name
 }

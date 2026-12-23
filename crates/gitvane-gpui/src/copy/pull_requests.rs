@@ -67,6 +67,10 @@ pub const PR_NOTICE_RATE_LIMITED_SHORTLY: &str =
 pub const PR_NOTICE_REASON_AUTHENTICATION: &str = "The sign-in was rejected.";
 pub const PR_NOTICE_REASON_OFFLINE: &str = "The provider could not be reached.";
 pub const PR_NOTICE_REASON_OTHER: &str = "The provider refused or could not complete the sync.";
+pub const PR_NOTICE_REASON_STALLED: &str = "The last sync did not finish; it will run again.";
+pub const PR_NOTICE_REASON_INVALID_PAGE: &str =
+    "The pull request list could not be read; a sync will retry.";
+pub const PR_NOTICE_REASON_PAGE_LIMIT: &str = "More pull requests exist than this sync checked.";
 pub const PR_NOTICE_DETAIL_SEPARATOR: &str = ": ";
 pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown.";
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";

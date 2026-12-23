@@ -27,10 +27,6 @@ use shared_types::{
     WorkingFileSaveRequest,
 };
 use shared_types::{
-    DirtySwitchAnalysisRequest, DirtySwitchBlockers, SwitchWithChangesOutcome,
-    SwitchWithChangesRequest,
-};
-use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
     LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
@@ -42,6 +38,7 @@ use shared_types::{
     SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState,
 };
+use shared_types::{SwitchWithChangesOutcome, SwitchWithChangesRequest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -384,9 +381,6 @@ pub enum MutationOperation {
         request: MergeLocalPullRequestRequest,
         checks: LocalCheckVerdict,
     },
-    AnalyzeDirtySwitch {
-        request: DirtySwitchAnalysisRequest,
-    },
     SwitchWithChanges {
         request: SwitchWithChangesRequest,
     },
@@ -490,7 +484,6 @@ pub enum MutationResult {
     PopStash(StashListing),
     DropStash(StashListing),
     MergeLocalPullRequest(MergeLocalPullRequestOutcome),
-    AnalyzeDirtySwitch(Option<DirtySwitchBlockers>),
     SwitchWithChanges(SwitchWithChangesOutcome),
 }
 
@@ -633,7 +626,6 @@ impl MutationOperation {
             Self::PopStash { .. } => "pop_stash",
             Self::DropStash { .. } => "drop_stash",
             Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
-            Self::AnalyzeDirtySwitch { .. } => "analyze_dirty_switch",
             Self::SwitchWithChanges { .. } => "switch_with_changes",
         }
     }
@@ -748,7 +740,6 @@ impl MutationResult {
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
         into_drop_stash => DropStash: StashListing,
-        into_analyze_dirty_switch => AnalyzeDirtySwitch: Option<DirtySwitchBlockers>,
         into_switch_with_changes => SwitchWithChanges: SwitchWithChangesOutcome,
     );
 
@@ -878,7 +869,6 @@ impl MutationResult {
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
                 | (Self::MergeLocalPullRequest(_), MutationOperation::MergeLocalPullRequest { .. },)
-                | (Self::AnalyzeDirtySwitch(_), MutationOperation::AnalyzeDirtySwitch { .. })
                 | (Self::SwitchWithChanges(_), MutationOperation::SwitchWithChanges { .. })
         )
     }
@@ -1616,8 +1606,7 @@ fn dispatch_mutation(
             git_engine::amend_commit(path, &request, environment).map(MutationResult::AmendCommit)
         }
         MutationOperation::Checkout { request } => {
-            git_engine::checkout_resuming_switch(path, &request, environment)
-                .map(MutationResult::Checkout)
+            git_engine::checkout_branch(path, &request, environment).map(MutationResult::Checkout)
         }
         MutationOperation::CheckoutCommit { commit_oid } => {
             git_engine::checkout_commit(path, &commit_oid, environment)
@@ -1713,10 +1702,6 @@ fn dispatch_mutation(
         }
         MutationOperation::MergeLocalPullRequest { .. } => {
             Err(Error::Multiplan { reason: shared_errors::MultiplanRejection::ApprovalRequired })
-        }
-        MutationOperation::AnalyzeDirtySwitch { request } => {
-            git_engine::analyze_dirty_switch(path, &request, environment)
-                .map(MutationResult::AnalyzeDirtySwitch)
         }
         MutationOperation::SwitchWithChanges { request } => {
             git_engine::switch_with_changes(path, &request, environment)

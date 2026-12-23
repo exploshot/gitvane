@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
+use git2::{Repository, Signature};
 use shared_errors::{Error, SwitchMutationRefusal};
 use shared_types::{
-    CheckoutRequest, DirtySwitchAnalysisRequest, DirtySwitchKind, SwitchChangesChoice,
+    CheckoutRequest, DirtySwitchAnalysisRequest, SwitchChangesChoice, SwitchReturnStatus,
     SwitchWithChangesRequest,
 };
 use test_support::{git, write_file};
@@ -65,6 +66,15 @@ impl Fixture {
         git_engine::list_stashes(&self.path_argument()).expect("stash list reads").entries.len()
     }
 
+    fn stash_oids(&self) -> Vec<String> {
+        git_engine::list_stashes(&self.path_argument())
+            .expect("stash list reads")
+            .entries
+            .into_iter()
+            .map(|entry| entry.oid)
+            .collect()
+    }
+
     fn create_target_adding_file(&self) {
         git(self.path(), &["branch", TARGET_BRANCH, MAIN_BRANCH]);
         git(self.path(), &["checkout", "-q", TARGET_BRANCH]);
@@ -95,7 +105,7 @@ fn request(
     target: &str,
     choice: SwitchChangesChoice,
     include_untracked: bool,
-    expected_head_oid: String,
+    expected_head_oid: Option<String>,
 ) -> SwitchWithChangesRequest {
     SwitchWithChangesRequest {
         target: target.to_owned(),
@@ -106,7 +116,7 @@ fn request(
 }
 
 #[test]
-fn stash_and_switch_restores_stash_when_post_checkout_hook_fails() {
+fn stash_and_switch_succeeds_and_reports_a_failing_post_checkout_hook() {
     let fixture = Fixture::new();
     fixture.create_target_adding_file();
     fixture.install_failing_post_checkout_hook();
@@ -114,29 +124,28 @@ fn stash_and_switch_restores_stash_when_post_checkout_hook_fails() {
     let head_oid = fixture.head_oid();
     let target_tip = fixture.branch_tip(TARGET_BRANCH);
 
-    let error = git_engine::switch_with_changes(
+    let outcome = git_engine::switch_with_changes(
         &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, head_oid),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, Some(head_oid)),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
-    .unwrap_err();
+    .expect("a failing post-checkout hook must not fail the switch");
 
-    assert!(
-        matches!(
-            error,
-            Error::SwitchMutationRefused {
-                reason: SwitchMutationRefusal::CheckoutFailedRestored { .. },
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-    assert_eq!(fixture.read_readme(), LOCAL_README_BODY, "the stash must be reapplied");
-    assert_eq!(fixture.stash_count(), 0, "a fully restored stash must be removed");
     assert_eq!(
-        fixture.head_oid(),
-        target_tip,
-        "the checkout itself must have completed before the hook ran"
+        outcome.checkout.head_oid.as_deref(),
+        Some(target_tip.as_str()),
+        "HEAD must land on the target"
+    );
+    assert_eq!(fixture.head_oid(), target_tip, "the switch itself must have completed");
+    assert!(
+        outcome.checkout.post_checkout_warning.is_some(),
+        "the hook failure must be reported in the outcome, not as an error"
+    );
+    assert_eq!(fixture.stash_count(), 1, "stash-and-switch must leave the stash kept, not applied");
+    assert_eq!(
+        fixture.read_readme(),
+        README_BODY,
+        "the target's own content lands; the local change stays in the stash"
     );
 }
 
@@ -154,7 +163,7 @@ fn stash_and_switch_refuses_untracked_overwrite_without_consent() {
 
     let error = git_engine::switch_with_changes(
         &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, head_oid),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, Some(head_oid)),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -183,7 +192,7 @@ fn switch_with_changes_refuses_stale_head() {
 
     let error = git_engine::switch_with_changes(
         &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, stale_oid),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, Some(stale_oid)),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -212,7 +221,7 @@ fn carry_refuses_when_tracked_changes_conflict_with_target() {
 
     let error = git_engine::switch_with_changes(
         &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::Carry, false, head_oid.clone()),
+        &request(TARGET_BRANCH, SwitchChangesChoice::Carry, false, Some(head_oid.clone())),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap_err();
@@ -234,33 +243,6 @@ fn carry_refuses_when_tracked_changes_conflict_with_target() {
 }
 
 #[test]
-fn stash_and_switch_keeps_stash_when_restore_conflicts() {
-    let fixture = Fixture::new();
-    fixture.create_target_changing_readme();
-    fixture.install_failing_post_checkout_hook();
-    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
-    let head_oid = fixture.head_oid();
-
-    let error = git_engine::switch_with_changes(
-        &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, head_oid),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-
-    let kept_oid = match error {
-        Error::SwitchMutationRefused {
-            reason: SwitchMutationRefusal::CheckoutFailedStashKept { stash_oid, .. },
-            ..
-        } => stash_oid,
-        other => panic!("expected CheckoutFailedStashKept, got {other:?}"),
-    };
-    let listing = git_engine::list_stashes(&fixture.path_argument()).expect("stash list reads");
-    assert_eq!(listing.entries.len(), 1, "a conflicted restore must keep the stash");
-    assert_eq!(listing.entries[0].oid, kept_oid, "the kept stash must match the reported oid");
-}
-
-#[test]
 fn checkout_resuming_switch_applies_pending_return_stash_when_clean() {
     let fixture = Fixture::new();
     fixture.create_target_adding_file();
@@ -269,7 +251,7 @@ fn checkout_resuming_switch_applies_pending_return_stash_when_clean() {
 
     let outcome = git_engine::switch_with_changes(
         &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, head_oid),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, Some(head_oid)),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("stash and return switch succeeds");
@@ -284,13 +266,13 @@ fn checkout_resuming_switch_applies_pending_return_stash_when_clean() {
     .expect("returning to the original branch succeeds");
 
     let switch_return = returning.switch_return.expect("a pending return must be reported");
-    assert!(switch_return.applied, "a clean return must apply the waiting stash");
+    assert_eq!(switch_return.status, SwitchReturnStatus::Applied, "a clean return must apply");
     assert_eq!(fixture.read_readme(), LOCAL_README_BODY, "the local change must be restored");
     assert_eq!(fixture.stash_count(), 0, "an applied return stash must be removed");
 }
 
 #[test]
-fn checkout_resuming_switch_keeps_pending_return_stash_when_dirty() {
+fn checkout_resuming_switch_applies_pending_return_despite_an_unrelated_untracked_file() {
     let fixture = Fixture::new();
     fixture.create_target_adding_file();
     write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
@@ -298,7 +280,7 @@ fn checkout_resuming_switch_keeps_pending_return_stash_when_dirty() {
 
     git_engine::switch_with_changes(
         &fixture.path_argument(),
-        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, head_oid),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, Some(head_oid)),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("stash and return switch succeeds");
@@ -310,11 +292,326 @@ fn checkout_resuming_switch_keeps_pending_return_stash_when_dirty() {
         &CheckoutRequest { target: MAIN_BRANCH.to_owned() },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
-    .expect("returning to the original branch succeeds even when dirty");
+    .expect("returning to the original branch succeeds even with an unrelated untracked file");
 
     let switch_return = returning.switch_return.expect("a pending return must still be reported");
-    assert!(!switch_return.applied, "a dirty return must not apply the waiting stash");
-    assert_eq!(fixture.stash_count(), 1, "the stash must be kept when the return is not clean");
+    assert_eq!(
+        switch_return.status,
+        SwitchReturnStatus::Applied,
+        "an untracked file that is not in the way must not block the return"
+    );
+    assert_eq!(fixture.read_readme(), LOCAL_README_BODY, "the local change must be restored");
+    assert_eq!(fixture.stash_count(), 0, "an applied return stash must be removed");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join(SCRATCH_FILE)).expect("file readable"),
+        SCRATCH_BODY,
+        "the unrelated untracked file must be left exactly as it was"
+    );
+}
+
+#[test]
+fn switch_return_applies_the_recorded_stash_even_after_its_index_shifts() {
+    let fixture = Fixture::new();
+    fixture.create_target_adding_file();
+    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
+    let head_oid = fixture.head_oid();
+
+    let outcome = git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, Some(head_oid)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("stash and return switch succeeds");
+    let recorded_oid = outcome.stash.expect("a stash is recorded").oid;
+
+    write_file(fixture.path(), SCRATCH_FILE, SCRATCH_BODY);
+    git(fixture.path(), &["add", SCRATCH_FILE]);
+    git(fixture.path(), &["stash", "push", "-q", "-m", "decoy"]);
+    assert_eq!(fixture.stash_count(), 2, "a decoy stash must now sit ahead of the recorded one");
+    assert_ne!(
+        fixture.stash_oids().first().expect("a newest stash exists"),
+        &recorded_oid,
+        "the decoy, not the recorded stash, must now be newest"
+    );
+
+    let returning = git_engine::checkout_resuming_switch(
+        &fixture.path_argument(),
+        &CheckoutRequest { target: MAIN_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("returning succeeds even after the recorded stash's index shifted");
+
+    let switch_return = returning.switch_return.expect("a pending return must be reported");
+    assert_eq!(switch_return.stash_oid, recorded_oid, "the reported identity must be the oid");
+    assert_eq!(
+        switch_return.status,
+        SwitchReturnStatus::Applied,
+        "the recorded stash, not the decoy, must be the one applied"
+    );
+    assert_eq!(fixture.read_readme(), LOCAL_README_BODY, "the local change must be restored");
+    let remaining = fixture.stash_oids();
+    assert_eq!(remaining.len(), 1, "only the decoy must remain");
+    assert!(!remaining.contains(&recorded_oid), "the recorded stash must have been removed");
+}
+
+#[test]
+fn switch_return_marker_is_private_to_its_own_worktree() {
+    let fixture = Fixture::new();
+    fixture.create_target_adding_file();
+    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
+    let head_oid = fixture.head_oid();
+
+    git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, Some(head_oid)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("stash and return switch succeeds");
+    assert_eq!(fixture.stash_count(), 1);
+
+    let linked = tempfile::tempdir().expect("linked worktree tempdir exists");
+    std::fs::remove_dir(linked.path()).expect("placeholder directory is removable");
+    let base_commit = fixture.branch_tip(TARGET_BRANCH);
+    git(
+        fixture.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.path().to_str().expect("UTF-8 path"),
+            &base_commit,
+        ],
+    );
+
+    let returning = git_engine::checkout_resuming_switch(
+        &linked.path().to_string_lossy(),
+        &CheckoutRequest { target: MAIN_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("checking main out in the linked worktree succeeds");
+
+    assert!(
+        returning.switch_return.is_none(),
+        "a marker recorded in one worktree must not resume in another"
+    );
+    assert_eq!(
+        fixture.stash_count(),
+        1,
+        "the other worktree's stash must stay exactly where it was"
+    );
+}
+
+#[test]
+fn switch_return_is_dropped_when_the_branch_is_deleted_and_recreated() {
+    let fixture = Fixture::new();
+    fixture.create_target_adding_file();
+    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
+    let head_oid = fixture.head_oid();
+
+    git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, Some(head_oid)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("stash and return switch succeeds");
+
+    git(fixture.path(), &["checkout", "-q", "--orphan", "temp-unrelated"]);
+    git(fixture.path(), &["commit", "-q", "--allow-empty", "-m", "unrelated history"]);
+    let unrelated_oid = fixture.head_oid();
+    git(fixture.path(), &["checkout", "-q", TARGET_BRANCH]);
+    git(fixture.path(), &["branch", "-D", MAIN_BRANCH]);
+    git(fixture.path(), &["branch", MAIN_BRANCH, &unrelated_oid]);
+    git(fixture.path(), &["branch", "-D", "temp-unrelated"]);
+
+    let returning = git_engine::checkout_resuming_switch(
+        &fixture.path_argument(),
+        &CheckoutRequest { target: MAIN_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("checking out the recreated branch succeeds");
+
+    let switch_return = returning.switch_return.expect("the drop must still be reported");
+    assert_eq!(
+        switch_return.status,
+        SwitchReturnStatus::Kept,
+        "an unrelated recreated branch must not receive the old stash"
+    );
+    assert_eq!(
+        fixture.stash_count(),
+        1,
+        "the stash must be kept, not applied to the wrong history"
+    );
+
+    git_engine::checkout_resuming_switch(
+        &fixture.path_argument(),
+        &CheckoutRequest { target: TARGET_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("switching away again succeeds");
+    let returning_again = git_engine::checkout_resuming_switch(
+        &fixture.path_argument(),
+        &CheckoutRequest { target: MAIN_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("checking the recreated branch out again succeeds");
+    assert!(returning_again.switch_return.is_none(), "the dropped marker must not come back");
+}
+
+#[test]
+fn switch_with_changes_refuses_a_dirty_submodule_alongside_another_change() {
+    let fixture = Fixture::new();
+    fixture.create_target_adding_file();
+    let library = tempfile::tempdir().expect("library tempdir exists");
+    let library_repo = Repository::init(library.path()).expect("library repo inits");
+    write_file(library.path(), "lib.txt", "v1\n");
+    let mut index = library_repo.index().expect("library index opens");
+    index.add_path(Path::new("lib.txt")).expect("library file is addable");
+    index.write().expect("library index writes");
+    let tree = library_repo
+        .find_tree(index.write_tree().expect("library tree writes"))
+        .expect("library tree readable");
+    let signature = Signature::now("Library", "library@example.test").expect("signature is valid");
+    library_repo
+        .commit(Some("HEAD"), &signature, &signature, "library commit", &tree, &[])
+        .expect("library commit succeeds");
+
+    let repo = Repository::open(fixture.path()).expect("fixture repo opens");
+    let source = library.path().to_str().expect("UTF-8 library path").to_owned();
+    let mut submodule =
+        repo.submodule(&source, Path::new("lib"), true).expect("submodule registers");
+    std::fs::remove_dir_all(fixture.path().join("lib")).expect("placeholder dir is removable");
+    Repository::clone(&source, fixture.path().join("lib")).expect("submodule clones");
+    submodule.add_to_index(false).expect("submodule indexes");
+    submodule.add_finalize().expect("submodule finalizes");
+    repo.index().expect("repo index opens").write().expect("repo index writes to disk");
+    git(fixture.path(), &["commit", "-qm", "add submodule"]);
+
+    write_file(&fixture.path().join("lib"), "lib.txt", "v2\n");
+    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
+    let head_oid = fixture.head_oid();
+
+    let error = git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, Some(head_oid.clone())),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    match error {
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::SubmoduleChanges { path },
+            ..
+        } => assert_eq!(path, "lib"),
+        other => panic!("expected SubmoduleChanges, got {other:?}"),
+    }
+    assert_eq!(fixture.stash_count(), 0, "a submodule refusal must not stash anything first");
+    assert_eq!(fixture.head_oid(), head_oid, "a submodule refusal must not move HEAD");
+}
+
+#[test]
+fn switch_with_changes_refuses_an_ignored_blocker() {
+    let fixture = Fixture::new();
+    write_file(fixture.path(), ".gitignore", "blocked.txt\n");
+    git(fixture.path(), &["add", ".gitignore"]);
+    git(fixture.path(), &["commit", "-qm", "ignore blocked.txt"]);
+    git(fixture.path(), &["branch", TARGET_BRANCH, MAIN_BRANCH]);
+    git(fixture.path(), &["checkout", "-q", TARGET_BRANCH]);
+    write_file(fixture.path(), "blocked.txt", "tracked on target\n");
+    git(fixture.path(), &["add", "-f", "blocked.txt"]);
+    git(fixture.path(), &["commit", "-qm", "track blocked.txt on target"]);
+    git(fixture.path(), &["checkout", "-q", MAIN_BRANCH]);
+    write_file(fixture.path(), "blocked.txt", "locally ignored\n");
+    let head_oid = fixture.head_oid();
+
+    let error = git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::Carry, false, Some(head_oid.clone())),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    match error {
+        Error::SwitchMutationRefused {
+            reason: SwitchMutationRefusal::IgnoredPathsInTheWay { paths },
+            ..
+        } => assert_eq!(paths, vec!["blocked.txt".to_owned()]),
+        other => panic!("expected IgnoredPathsInTheWay, got {other:?}"),
+    }
+    assert_eq!(fixture.stash_count(), 0, "an ignored blocker must never be stashed");
+    assert_eq!(fixture.head_oid(), head_oid, "an ignored blocker must not move HEAD");
+}
+
+#[test]
+fn switch_with_changes_refuses_when_target_is_checked_out_elsewhere() {
+    let fixture = Fixture::new();
+    fixture.create_target_changing_readme();
+    let linked = tempfile::tempdir().expect("linked worktree tempdir exists");
+    std::fs::remove_dir(linked.path()).expect("placeholder directory is removable");
+    git(
+        fixture.path(),
+        &["worktree", "add", "-q", linked.path().to_str().expect("UTF-8 path"), TARGET_BRANCH],
+    );
+    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
+    let head_oid = fixture.head_oid();
+
+    let error = git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndSwitch, false, Some(head_oid.clone())),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            Error::SwitchMutationRefused {
+                reason: SwitchMutationRefusal::CheckedOutElsewhere { .. },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(fixture.stash_count(), 0, "an occupied target must be refused before any stash");
+    assert_eq!(fixture.head_oid(), head_oid, "an occupied target refusal must not move HEAD");
+}
+
+#[test]
+fn switch_with_changes_preserves_partially_staged_content_across_a_return() {
+    let fixture = Fixture::new();
+    fixture.create_target_adding_file();
+    let staged_body = "LOCAL-line1\nline2\nline3\nEXTRA\n";
+    write_file(fixture.path(), README_FILE, LOCAL_README_BODY);
+    git(fixture.path(), &["add", README_FILE]);
+    write_file(fixture.path(), README_FILE, staged_body);
+    let head_oid = fixture.head_oid();
+
+    git_engine::switch_with_changes(
+        &fixture.path_argument(),
+        &request(TARGET_BRANCH, SwitchChangesChoice::StashAndReturn, false, Some(head_oid)),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("stash and return switch succeeds");
+
+    let returning = git_engine::checkout_resuming_switch(
+        &fixture.path_argument(),
+        &CheckoutRequest { target: MAIN_BRANCH.to_owned() },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("returning succeeds");
+    let switch_return = returning.switch_return.expect("a pending return must be reported");
+    assert_eq!(switch_return.status, SwitchReturnStatus::Applied);
+
+    assert_eq!(
+        fixture.read_readme(),
+        staged_body,
+        "the unstaged layer on top of the staged change must come back"
+    );
+    let staged_names = git(fixture.path(), &["diff", "--cached", "--name-only"]);
+    assert_eq!(
+        staged_names, README_FILE,
+        "the readme must still be staged, not reinstated as a plain worktree change"
+    );
 }
 
 #[test]
@@ -323,11 +620,7 @@ fn analyze_dirty_switch_reports_no_blockers_for_an_unchanged_target() {
 
     let analysis = git_engine::analyze_dirty_switch(
         &fixture.path_argument(),
-        &DirtySwitchAnalysisRequest {
-            kind: DirtySwitchKind::Checkout,
-            target: MAIN_BRANCH.to_owned(),
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        &DirtySwitchAnalysisRequest { target: MAIN_BRANCH.to_owned() },
     )
     .expect("analysis succeeds");
 

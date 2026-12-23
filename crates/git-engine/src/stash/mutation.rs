@@ -138,6 +138,18 @@ pub fn pop_stash(
     request: &StashPopRequest,
     environment: crate::GitEnvironmentPolicy,
 ) -> Result<StashListing, Error> {
+    let (listing, removal) = pop_stash_reporting_removal(repo_path, request, environment)?;
+    removal?;
+    Ok(listing)
+}
+
+// see NGG-4366: lets a caller tell "applied, entry removed" apart from
+// "applied, entry removal failed" instead of losing the successful apply.
+pub(crate) fn pop_stash_reporting_removal(
+    repo_path: &str,
+    request: &StashPopRequest,
+    environment: crate::GitEnvironmentPolicy,
+) -> Result<(StashListing, Result<(), Error>), Error> {
     let mut repository = open_repository(repo_path)?;
     let lock_repository = open_repository(repo_path)?;
     let stash = LockedStash::new(
@@ -154,9 +166,9 @@ pub fn pop_stash(
         &request.oid,
         request.reinstate_index,
     )?;
-    stash.remove()?;
+    let removal = stash.remove();
     drop(repository);
-    crate::stash::list_stashes(repo_path)
+    Ok((crate::stash::list_stashes(repo_path)?, removal))
 }
 
 fn apply_without_conflict(

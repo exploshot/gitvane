@@ -78,6 +78,7 @@ pub fn checkout_commit(
         branch_name: None,
         refusal_reason: None,
         switch_return: None,
+        post_checkout_warning: None,
     })
 }
 
@@ -99,6 +100,7 @@ pub fn checkout_branch(
             branch_name: Some(branch_name),
             refusal_reason: None,
             switch_return: None,
+            post_checkout_warning: None,
         });
     }
     let Some((branch, remote)) = resolve_branch(&repo, &request.target)? else {
@@ -114,16 +116,11 @@ pub fn checkout_branch(
             branch_name: None,
             refusal_reason: None,
             switch_return: None,
+            post_checkout_warning: None,
         });
     };
     let commit = branch.get().peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
-    let branch_name = match &remote {
-        Some((local_name, _)) => local_name.clone(),
-        None => branch
-            .name()
-            .map_err(|_| Error::Validation { reason: INVALID_BRANCH.into() })?
-            .to_string(),
-    };
+    let branch_name = resolved_branch_name(&branch, &remote)?;
     let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let reservation_lock = crate::checkout_reservations::lock(repo_path)?;
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
@@ -167,7 +164,21 @@ pub fn checkout_branch(
         branch_name: Some(branch_name),
         refusal_reason: None,
         switch_return: None,
+        post_checkout_warning: None,
     })
+}
+
+pub(crate) fn resolved_branch_name(
+    branch: &Branch<'_>,
+    remote: &Option<(String, String)>,
+) -> Result<String, Error> {
+    match remote {
+        Some((local_name, _)) => Ok(local_name.clone()),
+        None => Ok(branch
+            .name()
+            .map_err(|_| Error::Validation { reason: INVALID_BRANCH.into() })?
+            .to_string()),
+    }
 }
 
 fn rollback_created_branch(
@@ -681,9 +692,9 @@ pub(crate) fn require_clean_operation(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-type ResolvedBranch<'repo> = (Branch<'repo>, Option<(String, String)>);
+pub(crate) type ResolvedBranch<'repo> = (Branch<'repo>, Option<(String, String)>);
 
-fn resolve_branch<'repo>(
+pub(crate) fn resolve_branch<'repo>(
     repo: &'repo Repository,
     target: &str,
 ) -> Result<Option<ResolvedBranch<'repo>>, Error> {
@@ -731,13 +742,16 @@ fn resolve_branch<'repo>(
     Ok(Some((branch, Some((local.to_string(), remote_name.to_string())))))
 }
 
-fn require_available_worktree_branch(
+// see NGG-4366: shared by checkout_branch's hard refusal and the switch
+// feature's early, pre-stash advisory check.
+pub(crate) fn other_worktree_for_branch(
     repo: &Repository,
     repo_path: &str,
     branch_name: &str,
-) -> Result<(), Error> {
-    let current =
-        repo.workdir().ok_or_else(|| Error::Validation { reason: WORKTREE_REQUIRED.into() })?;
+) -> Result<Option<String>, Error> {
+    let Some(current) = repo.workdir() else {
+        return Ok(None);
+    };
     let current = current.canonicalize().map_err(|err| Error::Repo {
         operation: CHECKOUT,
         path: Some(current.to_path_buf()),
@@ -751,13 +765,27 @@ fn require_available_worktree_branch(
         if worktree.branch_name.as_deref() == Some(branch_name)
             && Path::new(&worktree.path) != current.as_path()
         {
-            return Err(Error::Git {
-                operation: CHECKOUT_REFUSED,
-                detail: format!("{OCCUPIED_BRANCH}: {branch_name} ({})", worktree.path),
-            });
+            return Ok(Some(worktree.path));
         }
     }
-    Ok(())
+    Ok(None)
+}
+
+fn require_available_worktree_branch(
+    repo: &Repository,
+    repo_path: &str,
+    branch_name: &str,
+) -> Result<(), Error> {
+    if repo.workdir().is_none() {
+        return Err(Error::Validation { reason: WORKTREE_REQUIRED.into() });
+    }
+    match other_worktree_for_branch(repo, repo_path, branch_name)? {
+        Some(path) => Err(Error::Git {
+            operation: CHECKOUT_REFUSED,
+            detail: format!("{OCCUPIED_BRANCH}: {branch_name} ({path})"),
+        }),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn safe_checkout(

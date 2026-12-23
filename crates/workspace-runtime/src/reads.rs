@@ -16,6 +16,7 @@ use shared_types::{
     CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric, GraphHeatRange,
     HistoryIndexStatus, RemoteEntry,
 };
+use shared_types::{DirtySwitchAnalysisRequest, DirtySwitchBlockers};
 use shared_types::{MergeConflict, RebasePause, RebasePlan, RebaseRecoveryListing};
 use shared_types::{
     SubmoduleInspection, SubmoduleListing, Worktree, WorktreeState, WorktreeStateRead,
@@ -334,6 +335,9 @@ pub enum ReadOperation {
     },
     Tags {},
     ResolveHeadCommit {},
+    AnalyzeDirtySwitch {
+        request: DirtySwitchAnalysisRequest,
+    },
     ResolveRevision {
         revision: String,
     },
@@ -556,6 +560,7 @@ pub enum ReadResult {
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
     ResolveHeadCommit(Option<String>),
+    AnalyzeDirtySwitch(Option<DirtySwitchBlockers>),
     ResolveRevision(String),
     ResolveMergeBase(String),
     IsAncestor(bool),
@@ -672,6 +677,7 @@ impl ReadOperation {
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
             Self::ResolveHeadCommit {} => "resolve_head_commit",
+            Self::AnalyzeDirtySwitch { .. } => "analyze_dirty_switch",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
             Self::IsAncestor { .. } => "is_ancestor",
@@ -789,6 +795,7 @@ impl ReadOperation {
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
             Self::ResolveHeadCommit {} => GitOperationKind::Read,
+            Self::AnalyzeDirtySwitch { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
             Self::IsAncestor { .. } => GitOperationKind::Read,
@@ -906,6 +913,7 @@ impl ReadResult {
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
         into_resolve_head_commit => ResolveHeadCommit: Option<String>,
+        into_analyze_dirty_switch => AnalyzeDirtySwitch: Option<DirtySwitchBlockers>,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
         into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
@@ -1053,6 +1061,7 @@ impl ReadResult {
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
                 | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
+                | (Self::AnalyzeDirtySwitch(_), ReadOperation::AnalyzeDirtySwitch { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
                 | (Self::IsAncestor(_), ReadOperation::IsAncestor { .. })
@@ -2057,6 +2066,9 @@ fn dispatch_read(
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
+        }
+        ReadOperation::AnalyzeDirtySwitch { request } => {
+            git_engine::analyze_dirty_switch(path, &request).map(ReadResult::AnalyzeDirtySwitch)
         }
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)

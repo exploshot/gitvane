@@ -851,7 +851,11 @@ impl MicroVmSession {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
             peer_nonce: self.inner.nonce,
-            reader: Arc::new(Mutex::new(McpReader { stream, pending: VecDeque::new() })),
+            reader: Arc::new(Mutex::new(McpReader {
+                stream,
+                pending: VecDeque::new(),
+                redactor: crate::run_value_redaction::RunValueRedactor::default(),
+            })),
             read_gate: tokio::sync::Mutex::new(()),
             writer: Arc::new(Mutex::new(writer)),
             closer: Mutex::new(closer),

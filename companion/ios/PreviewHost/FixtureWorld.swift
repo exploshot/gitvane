@@ -18,6 +18,101 @@ struct FixtureWorld: Sendable {
     var replies: [CompanionReviewComment] = []
     var pull = FixtureWorld.openPull
 
+    var isBusy: Bool { repositories.count > 1 }
+
+    static let inbox = [
+        CompanionInboxItem(
+            repository: "a", repositoryName: "gitvane", number: 412,
+            title: "Share graph pages instead of copying them", author: "ada", reason: .reviewRequested,
+            draft: false, failingChecks: nil, updatedAtSeconds: ago(35) / 1_000, stored: true),
+        CompanionInboxItem(
+            repository: nil, repositoryName: "example/orbit", number: 77,
+            title: "Retry uploads after a dropped connection", author: "lin", reason: .reviewRequested,
+            draft: false, failingChecks: nil, updatedAtSeconds: ago(200) / 1_000, stored: false),
+        CompanionInboxItem(
+            repository: "b", repositoryName: "weather-station", number: 18,
+            title: "Read the rain gauge every minute", author: "you", reason: .authored, draft: true,
+            failingChecks: 2, updatedAtSeconds: ago(1_500) / 1_000, stored: false),
+    ]
+
+    static let dashboard = [
+        CompanionDashboardRow(
+            repository: "a", name: "gitvane", state: .ready, branch: "feat/graph-pages", changed: 3,
+            conflicted: 0, ahead: 2, behind: 1, failingChecks: 0, waitingReviews: 1),
+        CompanionDashboardRow(
+            repository: "b", name: "weather-station", state: .ready, branch: "main", changed: 0,
+            conflicted: 0, ahead: 0, behind: 0, failingChecks: 1, waitingReviews: 0),
+    ]
+
+    private static func commit(
+        _ digit: String, _ subject: String, _ author: String, minutes: Double, names: [String] = []
+    ) -> CompanionCommit {
+        CompanionCommit(
+            id: String(repeating: digit, count: 40), subject: subject, author: author,
+            atSeconds: ago(minutes) / 1_000, names: names)
+    }
+
+    static let commits = [
+        commit("8", "Share graph pages instead of copying them", "ada", minutes: 40, names: ["feat/graph-pages"]),
+        commit("7", "Keep the cursor valid after a refresh", "ada", minutes: 180),
+        commit("6", "Count lanes once per page", "lin", minutes: 1_600, names: ["main", "origin/main", "v0.4.0"]),
+    ]
+
+    static let earlierCommits = [commit("5", "Start the graph pages", "you", minutes: 4_000)]
+
+    static let commitMessage =
+        "Share graph pages instead of copying them\n\nThe reader keeps the page while it scrolls."
+
+    static let stashed = [
+        commit("4", "On feat/graph-pages: half a benchmark", "", minutes: 300, names: ["feat/graph-pages"]),
+    ]
+
+    static let branches = [
+        CompanionBranch(
+            reference: "refs/heads/feat/graph-pages", name: "feat/graph-pages", remote: false,
+            current: true, ahead: 2, behind: 1, upstream: "origin/feat/graph-pages", worktree: "gitvane"),
+        CompanionBranch(
+            reference: "refs/heads/main", name: "main", remote: false, current: false, ahead: 0, behind: 0,
+            upstream: "origin/main", worktree: nil),
+        CompanionBranch(
+            reference: "refs/remotes/origin/main", name: "origin/main", remote: true, current: false,
+            ahead: 0, behind: 0, upstream: nil, worktree: nil),
+    ]
+
+    static let tags = ["v0.4.0", "v0.3.0"]
+
+    static let issueRows = [
+        CompanionIssueRow(
+            tracker: nil, key: "#31", title: "The graph flickers while scrolling", open: true, state: nil,
+            assignees: ["you"], updatedAtSeconds: ago(90) / 1_000),
+        CompanionIssueRow(
+            tracker: "work", key: "GV-204", title: "Show the branch of each worktree", open: true,
+            state: "In Progress", assignees: ["ada"], updatedAtSeconds: ago(800) / 1_000),
+        CompanionIssueRow(
+            tracker: nil, key: "#12", title: "Wrong date in the history search", open: false, state: nil,
+            assignees: [], updatedAtSeconds: ago(9_000) / 1_000),
+    ]
+
+    static func issue(_ row: CompanionIssueRow) -> CompanionIssue {
+        let moves =
+            row.tracker != nil
+            ? [CompanionIssueMove(id: "31", name: "Done")]
+            : row.open
+                ? [
+                    CompanionIssueMove(id: "close", name: "close"),
+                    CompanionIssueMove(id: "close-not-planned", name: "close-not-planned"),
+                ]
+                : [CompanionIssueMove(id: "reopen", name: "reopen")]
+        return CompanionIssue(
+            row: row, author: "lin",
+            description: "Scrolling fast makes the **lanes** jump.\n\n- Happens with more than 8 lanes.\n"
+                + "- See `lane_canvas.rs`.",
+            comments: [
+                CompanionIssueComment(author: "ada", body: "I can see it too.", atSeconds: ago(60) / 1_000)
+            ],
+            missingComments: false, canComment: row.tracker != nil, moves: moves)
+    }
+
     static let quiet = FixtureWorld(repositories: [CompanionRepository(id: "a", name: "gitvane")])
 
     static let busy = FixtureWorld(

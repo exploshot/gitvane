@@ -4,7 +4,7 @@ use agents::{
 };
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
+    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse,
 };
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::durable::AgentCli;
@@ -30,7 +30,12 @@ pub fn account_usable(profile: &AccountProfile) -> bool {
 fn account_preference(profile: &AccountProfile) -> AccountPreference {
     match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => AccountPreference::Included,
-        _ if profile.automatic_use && account_usable(profile) => AccountPreference::Metered,
+        _ if profile.key_account_use == KeyAccountUse::First && account_usable(profile) => {
+            AccountPreference::KeyFirst
+        }
+        _ if profile.key_account_use == KeyAccountUse::WhenNeeded && account_usable(profile) => {
+            AccountPreference::Metered
+        }
         _ => AccountPreference::PinnedOnly,
     }
 }

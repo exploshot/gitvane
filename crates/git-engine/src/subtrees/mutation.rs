@@ -54,6 +54,7 @@ const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
 const PUSH_URL_REWRITTEN_REASON: &str = "subtree push URL was rewritten";
 const SPLIT_MESSAGE_NOT_UTF8_REASON: &str = "subtree split commit message is not UTF-8";
 const FETCH_REFLOG_MESSAGE: &str = "subtree fetch";
+const COMMIT_REFLOG_MESSAGE: &str = "subtree: commit fetched content";
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
 const MAINLINE_TRAILER_PREFIX: &str = "git-subtree-mainline:";
@@ -123,7 +124,8 @@ pub fn add_subtree_with_remote(
     checkout_scoped(ADD_OPERATION, &repo, &head_tree, &new_tree, prefix, recover)?;
     checkpoint().map_err(recover)?;
     let commit_oid = repo
-        .commit(Some(HEAD_REF), &signature, &signature, &message, &new_tree, &parents)
+        .commit(None, &signature, &signature, &message, &new_tree, &parents)
+        .and_then(|commit| advance_head(&repo, head.id(), commit))
         .map_err(|err| recover(git_err(ADD_OPERATION, err)))?;
 
     Ok(SubtreeEntry {
@@ -218,7 +220,8 @@ pub fn pull_subtree_with_remote(
     checkout_scoped(PULL_OPERATION, &repo, &head_tree, &merged_tree, prefix, recover)?;
     checkpoint().map_err(recover)?;
     let commit_oid = repo
-        .commit(Some(HEAD_REF), &signature, &signature, &message, &merged_tree, &parents)
+        .commit(None, &signature, &signature, &message, &merged_tree, &parents)
+        .and_then(|commit| advance_head(&repo, head.id(), commit))
         .map_err(|err| recover(git_err(PULL_OPERATION, err)))?;
 
     Ok(SubtreeEntry {
@@ -669,6 +672,12 @@ fn require_clean_operation(
         return Err(refused(operation, prefix, SubtreeMutationRefusal::OperationInProgress));
     }
     Ok(())
+}
+
+fn advance_head(repo: &Repository, previous: Oid, commit: Oid) -> Result<Oid, git2::Error> {
+    let head = repo.head()?;
+    repo.reference_matching(head.name()?, commit, true, previous, COMMIT_REFLOG_MESSAGE)?;
+    Ok(commit)
 }
 
 fn existing_head_commit<'repo>(

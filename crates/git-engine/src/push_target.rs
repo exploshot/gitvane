@@ -24,7 +24,7 @@ const NOTHING: &str = "nothing";
 const DETACHED_HEAD: &str = "push needs a branch: HEAD is detached";
 const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch";
 const UNBORN_HEAD: &str = "push needs a branch: HEAD is unborn";
-const DEFAULT_REMOTE: &str = "origin";
+pub(crate) const DEFAULT_REMOTE: &str = "origin";
 const NO_PUBLISH_REMOTE: &str = "no remote resolves for this branch: set branch pushRemote, remote.pushDefault, the branch remote, or add a remote named origin";
 
 pub fn publish_push_target(

@@ -511,6 +511,46 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
                 continue;
             }
+            match self.resolve_isolation_choice(Path::new(&record.run.repository_id)) {
+                Ok(class) if class == record.run.required_isolation => {}
+                Ok(_) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+                Err(Error::AgentRun { reason: AgentRunError::ChoiceRequired { .. } }) => {
+                    pending = true;
+                    continue;
+                }
+                Err(Error::AgentRun { reason: AgentRunError::RunsNotAllowed { .. } }) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+                Err(error) => {
+                    self.settle_dispatch_error(record.run.run_id, &error).await?;
+                    if submitted_run == Some(record.run.run_id) {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            }
+            let Some(status_path) = record.source_worktree_path.as_deref() else {
+                self.fail_queued(record.run.run_id, RunFailure::SourceUnavailable).await?;
+                continue;
+            };
+            match self.admit_queued_commit(&record, status_path) {
+                Ok(()) => {}
+                Err(Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } }) => {
+                    pending = true;
+                    continue;
+                }
+                Err(error) => {
+                    self.settle_dispatch_error(record.run.run_id, &error).await?;
+                    if submitted_run == Some(record.run.run_id) {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            }
             if self.select_runner(record.run.required_isolation).is_err() {
                 self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                 continue;
@@ -525,7 +565,7 @@ impl RunServices {
                     continue;
                 }
             };
-            let launch = match self.resolve_run_launch(cli) {
+            let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
                 Ok(launch) => launch,
                 Err(
                     Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }
@@ -586,6 +626,16 @@ impl RunServices {
                 ) => {
                     pending = true;
                     continue;
+                }
+                Err(
+                    error @ Error::AgentRun {
+                        reason:
+                            AgentRunError::ChoiceRequired { .. }
+                            | AgentRunError::ForkConfirmationRequired { .. },
+                    },
+                ) => {
+                    self.settle_dispatch_error(run_id, &error).await?;
+                    pending = true;
                 }
                 Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },

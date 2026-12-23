@@ -27,7 +27,24 @@ pub use child_io::{
 };
 mod process;
 pub use host_process::{
-    HostProcess, ProcessGroupGuard, start_bounded_host_process, start_bounded_host_process_stdout,
+    HostProcess, ProcessGroupGuard, cli_launch_paths, cli_search_paths, cli_search_paths_in,
+    cli_search_paths_without_shell, executable_file, start_bounded_host_process,
+};
+mod cli_session_files;
+mod run_value_redaction;
+pub use cli_session_files::place_cli_session;
+mod host_launch;
+pub use host_launch::{
+    HostCliLocations, HostKeyLease, HostKeyLeaseOpener, HostKeyRunCredential, PreparedLaneLaunch,
+    host_cli_environment, host_cli_locations_for, host_executable, locate_host_cli,
+};
+mod host_bundle_reader;
+mod host_relay;
+pub use host_relay::{HostRelayListener, run_host_relay_helper};
+mod host_runner;
+pub use host_runner::{
+    HostContainedWorkerBackend, HostIdentityLookup, HostIdentityRecorder, HostRunner,
+    PersistedHostProcessIdentity,
 };
 pub use process::{
     ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend, ContainedWorkerCompletion,
@@ -41,7 +58,7 @@ pub use process::{
     start_owned_contained_worker_with_start_check,
 };
 mod vendor_auth_probe;
-pub use model_lanes::checked_profile_directory;
+pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
 pub use vendor_auth_probe::{
     CodexCredentialLock, CodexLoginStamp, CredentialPublication, VendorSignIn, codex_login_stamp,
     lock_codex_credential, read_selected_cli_credential, vendor_sign_in,
@@ -52,15 +69,16 @@ mod cli_driver;
 pub mod conflict_delivery;
 pub use cli_driver::{
     ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
-    AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
-    ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver, GuestCommandSpec,
-    GuestStdinMode, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
-    MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
-    PoolSwitchOutcome, account_refusal_from_cli_output, account_refusal_from_status,
-    agent_messages, antigravity_reply, cli_driver_for, cli_record_retention,
-    completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
-    limited_session_from_cli_output, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output, unknown_cli_event_sha256, validate_guest_run_input,
+    AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION, CLAUDE_CONFIG_DIR_KEY,
+    CODEX_CLI_VERSION, CODEX_HOME_KEY, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence,
+    CodexDriver, GuestCommandSpec, GuestStdinMode, MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES,
+    MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES,
+    MAX_GUEST_ENVIRONMENT_VALUE_BYTES, PoolSwitchOutcome, RelayTarget,
+    account_refusal_from_cli_output, account_refusal_from_status, agent_messages,
+    antigravity_reply, cli_driver_for, cli_record_retention, completed_session_from_cli_output,
+    final_agent_reply, limit_signal_from_cli_output, limited_session_from_cli_output,
+    reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
+    unknown_cli_event_sha256, validate_guest_run_input,
 };
 mod account_pool;
 pub mod guest_mcp;
@@ -79,9 +97,9 @@ pub use model_lanes::{
 };
 pub use run_lifecycle::{
     AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunFuture, AgentRunner, GuestLaunchProfile,
-    GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS, MicroVmBackendHandle,
-    PreparedEnvironmentKey, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport,
-    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition,
+    GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS, PreparedEnvironmentKey,
+    RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport, RepositoryLeaseScope,
+    RunBackendHandle, RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition,
     RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
     RunnerStopProof, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };

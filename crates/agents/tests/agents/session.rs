@@ -1915,10 +1915,10 @@ impl Fixture {
                     output_updates: CONTAINED_OUTPUT_CAPACITY,
                 },
             },
-            lane_launch: None,
             guest_mcp: None,
             environment: None,
             restored_environment_key: None,
+            host_relay: None,
         }
     }
 
@@ -3286,7 +3286,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     context.egress_account_id = Some(selected_account.clone());
     context.input = input;
     context.launch.profile.arguments = vec![CODEX_GUEST_OVERRIDE.to_owned()];
-    context.lane_launch = Some(LaneLaunch::Subscription(command));
+    context.host_relay = Some(agents::PreparedLaneLaunch::guest(LaneLaunch::Subscription(command)));
     context.environment = Some(AgentEnvironmentRun {
         snapshot_key: snapshot_key.clone(),
         setup: vec![AgentEnvironmentCommand { executable: "true".to_owned(), args: Vec::new() }],
@@ -4668,7 +4668,7 @@ fn add_live_account(
             concurrency_cap: 1,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
-            automatic_use: false,
+            key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
             run_limit: None,
         }),
     )
@@ -5191,10 +5191,10 @@ async fn run_live_codex(
                 output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
             },
         },
-        lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
         environment: None,
         restored_environment_key: None,
+        host_relay: Some(agents::PreparedLaneLaunch::guest(LaneLaunch::Subscription(command))),
     };
     let handle = runner.start(context).await.expect("live run");
     let started = Instant::now();

@@ -21,7 +21,8 @@ pub use config::{
 };
 pub use parser::parse_issue_preview;
 pub use writes::{
-    MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, parse_state_names, validate_comment,
+    MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED,
+    parse_state_names, validate_comment,
 };
 
 use crate::contract::auth::ApiToken;

@@ -73,8 +73,6 @@ validated_string!(
     refusal(INVALID_WORKER_CONTROL)
 );
 
-// Delivered only on the child's stdin; never argv, env or a path. Only
-// escape-cheap controls are allowed so a full input fits MAX_REQUEST_BYTES.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct WorkerTaskInput(String);
@@ -335,6 +333,7 @@ pub enum WorkerOutputUpdate {
         #[serde(rename = "droppedBytes")]
         dropped_bytes: WorkerDroppedBytes,
     },
+    OutputCutOff {},
     FrameLimitExceeded {},
     Finished {
         outcome: WorkerOutcome,

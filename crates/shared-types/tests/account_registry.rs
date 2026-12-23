@@ -2,7 +2,7 @@ use shared_errors::AccountRegistryRejection as Rejection;
 use shared_types::account_registry::{
     ACCOUNT_REGISTRY_SCHEMA_VERSION, AccountCredentialReference, AccountId, AccountProfile,
     AccountRegistry, AccountSelection, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
-    RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
+    KeyAccountUse, RemoteRepositoryKey, RepositoryAccountOverride, ToolAccountSelection,
 };
 
 const ID_A: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
@@ -25,7 +25,7 @@ fn profile(id: &str, tool: AccountToolKind) -> AccountProfile {
         credential: AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() },
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: CREATED_AT,
         updated_at_unix_seconds: UPDATED_AT,
@@ -219,6 +219,27 @@ fn legacy_registry_profiles_migrate_to_the_default_concurrency_cap() {
     let migrated: AccountRegistry = serde_json::from_value(legacy).unwrap();
     assert_eq!(migrated.schema_version(), ACCOUNT_REGISTRY_SCHEMA_VERSION);
     assert_eq!(migrated.accounts()[0].concurrency_cap, DEFAULT_ACCOUNT_CONCURRENCY_CAP);
+}
+
+#[test]
+fn a_legacy_automatic_use_bool_migrates_to_the_key_account_use_enum() {
+    let registry =
+        AccountRegistry::new(vec![profile(ID_A, AccountToolKind::Codex)], Vec::new(), Vec::new())
+            .unwrap();
+    let cases = [(true, KeyAccountUse::WhenNeeded), (false, KeyAccountUse::Unasked)];
+    assert_eq!(cases.len(), 2);
+    for (automatic_use, expected) in cases {
+        let mut legacy = serde_json::to_value(&registry).unwrap();
+        let account = legacy["accounts"][0].as_object_mut().unwrap();
+        account.remove("keyAccountUse");
+        account.insert("automaticUse".to_owned(), serde_json::json!(automatic_use));
+        let migrated: AccountRegistry = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            migrated.accounts()[0].key_account_use,
+            expected,
+            "automaticUse {automatic_use}"
+        );
+    }
 }
 
 #[test]

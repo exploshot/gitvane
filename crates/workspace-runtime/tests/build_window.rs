@@ -10,9 +10,7 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::AgentRunId;
-use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole,
-};
+use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole};
 use shared_types::multiplan::{Multiplan, MultiplanBuildWindow};
 use workspace_runtime::build_window::{run_all_due_builds, window_open};
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
@@ -203,7 +201,7 @@ impl Runner {
 }
 
 impl FlowNodeRunner for Runner {
-    fn admit_agents(&self, _definition: &FlowDefinition) -> Result<()> {
+    fn admit_agents(&self, _execution: &FlowExecution) -> Result<()> {
         if self.results.lock().expect("results").is_empty() {
             return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
         }

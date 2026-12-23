@@ -619,6 +619,10 @@ impl FakeGuest {
 }
 
 impl LocalCheckGuest for FakeGuest {
+    fn admit_commit(&self, _repo_path: &str, _head_oid: &str) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn program_path(&self, program: &str) -> Option<PathBuf> {
         if program == "sh" { self.program.clone() } else { None }
     }

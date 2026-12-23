@@ -277,6 +277,12 @@ async fn standalone_conflict_dispatch_reaches_gui_host_without_daemon() {
         )
         .unwrap(),
     );
+    services
+        .set_repository_choice(
+            fixture.path.to_str().unwrap(),
+            shared_types::RepositoryAgentChoice::InMicroVm,
+        )
+        .unwrap();
     let history = Arc::new(workspace_runtime::history_index::HistoryIndexService::new(
         Arc::new(store::open_in_memory().unwrap()),
         Arc::clone(&scope),

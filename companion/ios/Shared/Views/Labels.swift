@@ -250,6 +250,7 @@ extension CompanionCapability {
         case .decideToolCalls: .rightDecideToolCalls
         case .managePullRequests: .rightManagePullRequests
         case .mergePullRequests: .rightMergePullRequests
+        case .writeIssues: .rightWriteIssues
         }
     }
 }
@@ -269,6 +270,7 @@ extension CompanionActionRecord {
         case (.decideToolCalls, _): .didAllowOnce
         case (.managePullRequests, _): .didChangePullRequest
         case (.mergePullRequests, _): .didMerge
+        case (.writeIssues, _): .didChangeIssue
         }
     }
 }

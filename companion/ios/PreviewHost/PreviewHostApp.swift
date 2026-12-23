@@ -43,7 +43,7 @@ enum PreviewHost {
     static let computer = {
         Computer(
             address: ComputerAddress(node: FixtureWorld.node, relay: nil, addresses: ["192.168.1.20:49152"]),
-            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls]))
+            paired: PairedComputer(host: "Studio Mac", capabilities: [.decideApprovals, .steerRuns, .decideToolCalls, .writeIssues]))
     }()
 
     static func model() -> AppModel {
@@ -126,6 +126,20 @@ enum PreviewHost {
         }
     }
 
+    private static func browsing(_ screen: String, in repository: CompanionRepository) -> [Destination] {
+        let commit = CommitReference(
+            repository: repository.id, commit: FixtureWorld.commits[0].id, stash: false)
+        switch screen {
+        case "history": return [.history(repository, reference: nil)]
+        case "branches": return [.branches(repository)]
+        case "stash": return [.stashes(repository)]
+        case "commit": return [.history(repository, reference: nil), .commit(commit)]
+        default:
+            let file = ReviewFileReference(commit: commit, files: FixtureWorld.listedFiles, index: 0)
+            return [.history(repository, reference: nil), .commit(commit), .file(file)]
+        }
+    }
+
     private static func show(_ screen: String, in app: AppModel) {
         let world = FixtureWorld.busy
         let run = { RunReference(repository: "a", run: world.runs["a"]![$0]) }
@@ -134,6 +148,21 @@ enum PreviewHost {
         case "repository":
             app.tab = .repositories
             app.paths[.repositories] = [.repository(world.repositories[0])]
+        case "history", "commit", "commitDiff", "branches", "stash":
+            app.tab = .repositories
+            app.paths[.repositories] =
+                [.repository(world.repositories[0])] + browsing(screen, in: world.repositories[0])
+        case "inbox": app.tab = .inbox
+        case "issues":
+            app.tab = .repositories
+            app.paths[.repositories] = [.repository(world.repositories[0]), .issues(world.repositories[0])]
+        case "issue", "trackerIssue":
+            app.tab = .repositories
+            let row = FixtureWorld.issueRows[screen == "issue" ? 0 : 1]
+            app.paths[.repositories] = [
+                .repository(world.repositories[0]), .issues(world.repositories[0]),
+                .issue(IssueReference(repository: "a", tracker: row.tracker, key: row.key)),
+            ]
         case "reviews": app.tab = .reviews
         case "review":
             app.tab = .reviews

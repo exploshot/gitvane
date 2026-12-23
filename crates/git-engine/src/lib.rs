@@ -68,6 +68,7 @@ mod native_rebase;
 pub mod network_timeouts;
 mod object_inspection;
 mod overlap;
+mod own_commits;
 mod patch;
 mod path_identity;
 mod pre_push_hook;
@@ -159,7 +160,10 @@ pub use branch_integration::{
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
-pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches_with_checkpoint};
+pub use branches::{
+    count_branch_divergence, list_branch_refs, list_branch_refs_bounded,
+    list_branches_with_checkpoint, reference_commit,
+};
 pub use bundle::{bundle_create, bundle_fetch, bundle_verify};
 pub use change_token::{get_checkout_change_token, get_repository_change_token};
 pub use changelog::{ChangelogCommit, read_changelog_commits};
@@ -279,6 +283,7 @@ pub use object_inspection::{ObjectRead, read_object};
 pub use overlap::{
     BoundedChangedRanges, MAX_OVERLAP_FILES, MAX_OVERLAP_RANGES_PER_FILE, changed_ranges_bounded,
 };
+pub use own_commits::is_own_commit;
 pub use patch::{HunkRange, MAX_PATCH_BYTES, apply_patch, create_patch_from_commit, revert_hunk};
 pub use path_identity::{is_raw_path_identity, literal_path_identity};
 pub use preview_configuration_export::{

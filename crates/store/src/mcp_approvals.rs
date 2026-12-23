@@ -17,6 +17,7 @@ use crate::sql::{SqlStore, payload_bytes_of};
 
 const MATCH_OPERATION: &str = "mcp_tool_approval_match";
 const LIST_OPERATION: &str = "mcp_server_activation_list";
+const APPROVAL_LIST_OPERATION: &str = "mcp_tool_approval_list";
 const APPROVALS_SUBJECT: &str = "mcp_tool_approvals";
 const ACTIVATIONS_SUBJECT: &str = "mcp_server_activations";
 const APPROVAL_SCOPE_MISMATCH: &str = "tool approval scope does not match the configured scope";
@@ -110,7 +111,7 @@ fn validated_approval(approval: &ToolApproval) -> Result<()> {
 fn read_scope(snapshot: &Snapshot) -> Result<(ToolApprovalScope, RecordVersion)> {
     match snapshot.get(&MCP_APPROVAL_SCOPE, &singleton_key())? {
         Some(record) => Ok((record.value, record.version)),
-        None => Ok((ToolApprovalScope::Global, RecordVersion::ABSENT)),
+        None => Ok((ToolApprovalScope::default(), RecordVersion::ABSENT)),
     }
 }
 
@@ -306,6 +307,10 @@ fn matching(
         Some((active, _)) if active == configuration_digest => {}
         Some(_) | None => return Ok(Vec::new()),
     }
+    let activations = list_activations(snapshot, repository_identity)?;
+    if !activations.is_empty() && !activations.iter().any(McpServerActivation::active) {
+        return Ok(Vec::new());
+    }
     let (scope, _) = read_scope(snapshot)?;
     let boundary =
         match snapshot.get(&MCP_APPROVAL_BOUNDARIES, &repository_key(repository_identity))? {
@@ -336,6 +341,43 @@ fn matching(
         .map(|name| {
             GitVaneTool::from_wire_name(name)
                 .ok_or_else(|| store_failure(MATCH_OPERATION, APPROVALS_SUBJECT, CORRUPT_RECORD))
+        })
+        .collect()
+}
+
+fn stored_scope(name: &str) -> Option<ToolApprovalScope> {
+    [ToolApprovalScope::PerRun, ToolApprovalScope::PerRepository, ToolApprovalScope::Global]
+        .into_iter()
+        .find(|scope| scope_name(*scope) == name)
+}
+
+fn decode_approval(
+    key: &RecordKey,
+    stored: StoredToolApproval,
+) -> Result<Option<(String, ToolApproval)>> {
+    let texts = key.texts()?;
+    let [scope, run, repository, ..] = texts.as_slice() else {
+        return Ok(None);
+    };
+    let (Some(scope), Some(tool)) =
+        (stored_scope(scope), GitVaneTool::from_wire_name(&stored.tool))
+    else {
+        return Ok(None);
+    };
+    let run_id = (run != EMPTY_SCOPE_KEY).then(|| AgentRunId::try_from(run.clone())).transpose()?;
+    let repository = (repository != EMPTY_SCOPE_KEY).then(|| repository.clone());
+    let approval = ToolApproval::new(scope, run_id, repository, stored.configuration_digest, tool)?;
+    Ok(Some((stored.origin_repository_identity, approval)))
+}
+
+fn list_approvals(snapshot: &Snapshot) -> Result<Vec<(String, ToolApproval)>> {
+    snapshot
+        .scan_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new())?
+        .into_iter()
+        .map(|(key, record)| {
+            decode_approval(&key, record.value)?.ok_or_else(|| {
+                store_failure(APPROVAL_LIST_OPERATION, APPROVALS_SUBJECT, CORRUPT_RECORD)
+            })
         })
         .collect()
 }
@@ -430,6 +472,10 @@ pub async fn put_tool_approval(
             })
         })
         .await
+}
+
+pub async fn list_tool_approvals(store: &SqlStore) -> Result<Vec<(String, ToolApproval)>> {
+    store.read_snapshot(list_approvals).await
 }
 
 pub async fn revoke_tool_approval(

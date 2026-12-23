@@ -79,10 +79,20 @@ pub const AGENT_TOOLING_NEXT_LAUNCH: &str = "An approval applies from the next l
 pub const AGENT_TOOLING_EXECUTABLE: &str = "Executable";
 pub const AGENT_TOOLING_WORKDIR: &str = "Working directory";
 pub const AGENT_TOOLING_CONFIRM_TITLE: &str = "Confirm tool change";
-pub const AGENT_TOOLING_CONFIRM_APPROVE_WARNING: &str =
-    "These tools stay approved beyond this run until the approval is changed.";
-pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str =
-    "Approvals will persist beyond a single run under this scope.";
+pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str = "Changing this deletes every saved \
+     permission of every repository. Agents that run now lose those tools at once.";
+pub const AGENT_TOOLING_SAVED: &str = "Saved permissions";
+pub const AGENT_TOOLING_SAVED_EMPTY: &str = "No tool permission is saved.";
+pub const AGENT_TOOLING_SAVED_UNKNOWN: &str = "Unknown repository";
+pub const AGENT_TOOLING_TAKE_BACK: &str = "Take back";
+pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY: &str = "Take back this repository";
+pub const AGENT_TOOLING_TAKE_BACK_ALL: &str = "Take back all";
+pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY_SUBJECT: &str =
+    "All saved permissions of this repository";
+pub const AGENT_TOOLING_TAKE_BACK_ALL_SUBJECT: &str = "All saved permissions of all repositories";
+pub const AGENT_TOOLING_TAKE_BACK_WARNING: &str =
+    "Agents that run now lose these tools at once. Their next call is refused.";
+pub const JOB_TAKING_BACK_AGENT_TOOLS: &str = "Taking back tool permissions";
 pub const AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING: &str =
     "This server will run the executable below on your machine for agents.";
 pub const AGENT_TOOLING_APPROVE_CONFIRM: &str = "Approve tools";
@@ -129,6 +139,25 @@ pub fn tooling_scope(scope: ToolApprovalScope) -> &'static str {
         ToolApprovalScope::PerRun => "This run",
         ToolApprovalScope::PerRepository => "Repository",
         ToolApprovalScope::Global => "Global",
+    }
+}
+
+pub fn tooling_approval_lasts(scope: ToolApprovalScope) -> &'static str {
+    match scope {
+        ToolApprovalScope::PerRun => {
+            "These tools are allowed for this run only. You can take them back at any time in \
+             the Tooling tab under Saved permissions, or with gv agent tool approvals."
+        }
+        ToolApprovalScope::PerRepository => {
+            "These tools are allowed for every run in this repository, until you take them back \
+             or the agent configuration changes. Take them back in the Tooling tab under Saved \
+             permissions, or with gv agent tool approvals."
+        }
+        ToolApprovalScope::Global => {
+            "These tools are allowed for every run in every repository with the same agent \
+             configuration, until you take them back or that configuration changes. Take them \
+             back in the Tooling tab under Saved permissions, or with gv agent tool approvals."
+        }
     }
 }
 

@@ -477,7 +477,8 @@ impl AskedCalls {
         } else if self.denied.contains(input) {
             Some(CALL_DENIED_BY_USER)
         } else {
-            (!grant.may_ask_for(&self.used_once, input.tool())).then_some(CALL_DENIED)
+            let taken_back = grant.approved_tools().contains(&input.tool());
+            (taken_back || !grant.may_ask_for(&self.used_once, input.tool())).then_some(CALL_DENIED)
         }
     }
 }

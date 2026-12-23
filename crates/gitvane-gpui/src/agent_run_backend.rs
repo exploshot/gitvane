@@ -41,6 +41,7 @@ use workspace_runtime::agent_environment::{
 };
 use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunServices};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
+use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
@@ -335,7 +336,8 @@ impl AgentRunBackend {
             let status =
                 tooling.get_tooling_configuration_status(&path, live.then_some(run_id)).await?;
             let calls = tooling.list_run_tool_calls(&path, run_id).await?;
-            Ok(RunToolingSnapshot { live, status, calls })
+            let saved = tooling.list_saved_tool_approvals().await?;
+            Ok(RunToolingSnapshot { live, status, calls, saved })
         })
     }
 
@@ -395,6 +397,13 @@ impl AgentRunBackend {
     pub fn tool_scope(&self, scope: ToolApprovalScope) -> RuntimeFuture<()> {
         self.with_tooling(move |tooling| async move {
             tooling.set_tool_approval_scope(scope).await?;
+            Ok(())
+        })
+    }
+
+    pub fn tool_take_back(&self, selection: TakeBack) -> RuntimeFuture<()> {
+        self.with_tooling(move |tooling| async move {
+            tooling.take_back_tool_approvals(selection).await?;
             Ok(())
         })
     }

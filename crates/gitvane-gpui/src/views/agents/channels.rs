@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui::{Context, Window};
 use shared_types::{AgentRunId, RunState};
+use workspace_runtime::agent_tooling::TakeBack;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
@@ -124,6 +125,12 @@ impl AgentsView {
         self.runs_job(act_job(label), work, |view, (), cx| view.channel_tab_opened(cx), cx);
     }
 
+    fn take_back(&mut self, selection: TakeBack, cx: &mut Context<Self>) {
+        self.channels.model.drop_grants();
+        let work = self.runs_backend.tool_take_back(selection);
+        self.channel_mutation(copy::JOB_TAKING_BACK_AGENT_TOOLS, work, cx);
+    }
+
     fn channel_action(&mut self, action: ChannelAction, cx: &mut Context<Self>) {
         let action = match action {
             ChannelAction::ConfirmPending => match self.channels.model.confirm() {
@@ -217,6 +224,9 @@ impl AgentsView {
                 let work = self.runs_backend.tool_activation(path, server_id, digest, active);
                 self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
             }
+            ChannelAction::TakeBackOne(id) => self.take_back(TakeBack::One(id), cx),
+            ChannelAction::TakeBackRepository => self.take_back(TakeBack::Repository(path), cx),
+            ChannelAction::TakeBackAll => self.take_back(TakeBack::All, cx),
             ChannelAction::Refresh => self.channel_tab_opened(cx),
             ChannelAction::ConfirmPending | ChannelAction::DismissPending => {}
         }

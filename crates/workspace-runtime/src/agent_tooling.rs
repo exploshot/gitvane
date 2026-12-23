@@ -10,22 +10,23 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, RunKind, RunState};
 use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, MAX_ROLE_TOOLS, McpServerActivation, McpServerDisplayDefinition,
-    McpServerStatus, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, ToolApproval,
-    ToolApprovalScope, ToolCallRecord, ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
-    ToolingConfigurationStatus,
+    McpServerStatus, RoleToolTemplate, RunToolGrant, RunToolGrantPreview, SavedToolApproval,
+    ToolApproval, ToolApprovalScope, ToolCallRecord, ToolDecision, ToolDecisionSource,
+    ToolGrantPreviewDecision, ToolingConfigurationStatus,
 };
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{
-    SqlStore, get_tool_approval_scope, list_server_activations, list_tool_calls,
-    matching_tool_approvals, put_tool_approval, set_server_activation,
+    DurableGrantee, SqlStore, get_tool_approval_scope, list_server_activations,
+    list_tool_approvals, list_tool_calls, load_authorized_repositories, matching_tool_approvals,
+    put_tool_approval, revoke_tool_approval, set_server_activation,
     set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 use tokio::sync::Mutex;
@@ -33,6 +34,20 @@ use tokio::sync::Mutex;
 pub const HOST_TOOL_SERVER: &str = "gitvane-mcp-server";
 pub const RUN_TOOL_GRANT_LIFETIME_MS: i64 = 3_600_000;
 const QUEUED_APPROVAL_FENCE: u64 = 1;
+const REPOSITORY_UNREADABLE: &str = "a known repository cannot be read, its name is not shown";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakeBack {
+    One(String),
+    Repository(String),
+    All,
+}
+
+fn saved_approval_id(origin: &str, approval: &ToolApproval) -> Result<String> {
+    let bytes = serde_json::to_vec(&(origin, approval))
+        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -783,5 +798,83 @@ impl<S: ToolingSource> AgentToolingService<S> {
     ) -> Result<ToolApprovalScope> {
         set_tool_approval_scope(&self.store, scope).await?;
         get_tool_approval_scope(&self.store).await
+    }
+
+    fn repository_paths(&self, wanted: &HashSet<&str>) -> Result<HashMap<String, String>> {
+        let mut paths = self
+            .scope
+            .list()?
+            .into_iter()
+            .map(|(_, entry)| entry.canonical.display().to_string())
+            .collect::<Vec<_>>();
+        for grantee in [DurableGrantee::Gui, DurableGrantee::Cli] {
+            let load = load_authorized_repositories(&self.store, grantee)?;
+            paths.extend(load.grants.into_iter().map(|grant| grant.canonical_path));
+        }
+        let mut known = HashMap::new();
+        for path in paths {
+            if known.len() == wanted.len() {
+                break;
+            }
+            let identity = git_engine::repository_metadata(&path)
+                .and_then(|metadata| repository_identity_from_directory(metadata.common()));
+            match identity {
+                Ok(identity) if wanted.contains(identity.as_str()) => {
+                    known.entry(identity.as_str().to_owned()).or_insert(path);
+                }
+                Ok(_) => {}
+                Err(error) => tracing::debug!(%error, path, "{REPOSITORY_UNREADABLE}"),
+            }
+        }
+        Ok(known)
+    }
+
+    pub async fn list_saved_tool_approvals(&self) -> Result<Vec<SavedToolApproval>> {
+        let stored = list_tool_approvals(&self.store).await?;
+        let known =
+            self.repository_paths(&stored.iter().map(|(origin, _)| origin.as_str()).collect())?;
+        stored
+            .into_iter()
+            .map(|(origin, approval)| {
+                Ok(SavedToolApproval {
+                    id: saved_approval_id(&origin, &approval)?,
+                    repository_path: known.get(&origin).cloned(),
+                    repository_identity: origin,
+                    approval,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn take_back_tool_approvals(
+        &self,
+        selection: TakeBack,
+    ) -> Result<Vec<SavedToolApproval>> {
+        let saved = self.list_saved_tool_approvals().await?;
+        let chosen: Vec<ToolApproval> = match &selection {
+            TakeBack::One(id) => {
+                let row = saved
+                    .iter()
+                    .find(|row| &row.id == id)
+                    .ok_or_else(|| rejected(AgentToolingRejection::StaleGrant))?;
+                vec![row.approval.clone()]
+            }
+            TakeBack::Repository(path) => {
+                let admission = self.admit_path(path)?;
+                let identity = repository_identity_from_directory(admission.common())?;
+                saved
+                    .iter()
+                    .filter(|row| row.repository_identity == identity.as_str())
+                    .map(|row| row.approval.clone())
+                    .collect()
+            }
+            TakeBack::All => saved.iter().map(|row| row.approval.clone()).collect(),
+        };
+        let mut taken = Vec::new();
+        for row in saved.into_iter().filter(|row| chosen.contains(&row.approval)) {
+            revoke_tool_approval(&self.store, &row.repository_identity, &row.approval).await?;
+            taken.push(row);
+        }
+        Ok(taken)
     }
 }

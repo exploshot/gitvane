@@ -882,9 +882,9 @@ impl GitVaneTool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolApprovalScope {
+    #[default]
     PerRun,
     PerRepository,
-    #[default]
     Global,
 }
 
@@ -1811,6 +1811,15 @@ pub struct ToolingConfigurationStatus {
     pub servers: Vec<McpServerStatus>,
     pub approval_scope: ToolApprovalScope,
     pub approved_tools: Option<Vec<GitVaneTool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SavedToolApproval {
+    pub id: String,
+    pub repository_identity: String,
+    pub repository_path: Option<String>,
+    pub approval: ToolApproval,
 }
 
 impl McpServerActivation {

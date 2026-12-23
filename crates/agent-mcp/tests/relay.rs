@@ -213,7 +213,10 @@ impl ToolExecutor for FakeExecutor {
 }
 
 #[derive(Clone)]
-struct AskingAuthority(Arc<Mutex<ToolDecision>>);
+struct AskingAuthority {
+    decision: Arc<Mutex<ToolDecision>>,
+    taken_back: Arc<Mutex<Vec<GitVaneTool>>>,
+}
 
 impl ToolAuthority for AskingAuthority {
     async fn authorize(
@@ -223,10 +226,10 @@ impl ToolAuthority for AskingAuthority {
         tool: GitVaneTool,
         _now_ms: i64,
     ) -> Result<ToolDecision> {
-        if grant.approved_tools().contains(&tool) {
+        if grant.approved_tools().contains(&tool) && !self.taken_back.lock().await.contains(&tool) {
             return Ok(ToolDecision::Allowed);
         }
-        Ok(*self.0.lock().await)
+        Ok(*self.decision.lock().await)
     }
 }
 
@@ -248,7 +251,10 @@ impl AskingRun {
         let asks = ToolDecision::Denied { source: ToolDecisionSource::UserApproval };
         let (guest, incoming) = mpsc::channel(1);
         let run = Self {
-            authority: AskingAuthority(Arc::new(Mutex::new(asks))),
+            authority: AskingAuthority {
+                decision: Arc::new(Mutex::new(asks)),
+                taken_back: Arc::default(),
+            },
             executor: FakeExecutor::default(),
             audit,
             waiting: Arc::default(),
@@ -376,11 +382,23 @@ async fn a_changed_fence_denies_a_waiting_call() {
     let run = AskingRun::start().await;
     let started = tokio::time::Instant::now();
     let call = run.call(2, "first.txt").await;
-    *run.authority.0.lock().await = ToolDecision::Denied { source: ToolDecisionSource::RunFence };
+    *run.authority.decision.lock().await =
+        ToolDecision::Denied { source: ToolDecisionSource::RunFence };
     assert!(run.is_error(2).await);
     assert!(started.elapsed() < TOOL_CALL_WAIT);
     no_longer_waits(run.waiting.answer(&approval(&call)));
     assert!(run.executor.0.lock().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tool_that_is_taken_back_during_the_run_is_refused_without_asking() {
+    let run = AskingRun::start().await;
+    run.request(2, "repository_status", json!({})).await;
+    assert!(!run.is_error(2).await);
+    run.authority.taken_back.lock().await.push(GitVaneTool::RepositoryStatus);
+    assert!(run.refused_at_once(3, "repository_status", json!({})).await);
+    assert!(run.waiting.list().unwrap().is_empty());
+    assert_eq!(run.executor.0.lock().await.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

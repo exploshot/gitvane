@@ -14,11 +14,13 @@ use serde::Serialize;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{
-    GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, ToolApprovalScope,
-    ToolCallAnswerer, ToolCallRecord, ToolingConfigurationStatus, WaitingToolCall,
+    GitVaneTool, McpServerActivation, RunToolGrant, RunToolGrantPreview, SavedToolApproval,
+    ToolApprovalScope, ToolCallAnswerer, ToolCallRecord, ToolingConfigurationStatus,
+    WaitingToolCall,
 };
 use shared_types::text_safety::bounded_passage;
 use std::sync::Arc;
+use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const STATUS_ABOUT: &str = "Show MCP servers and tool approval state";
@@ -27,6 +29,12 @@ const GRANT_PREVIEW_ABOUT: &str = "Preview a run's tool grant decisions";
 const GRANT_APPROVE_ABOUT: &str = "Approve selected tools for a run";
 const SERVER_ABOUT: &str = "Activate or deactivate an MCP server definition";
 const SCOPE_ABOUT: &str = "Show or set the tool approval scope";
+const APPROVALS_ABOUT: &str = "List saved tool permissions, or take them back";
+const APPROVALS_LONG_ABOUT: &str = "List the saved tool permissions of every repository, or take them back. A permission that \
+    is taken back also ends for agents that run now: their next call of that tool is refused.";
+const TAKE_BACK_HELP: &str = "Take back the permission with this identifier";
+const TAKE_BACK_REPOSITORY_HELP: &str = "Take back every permission saved in this repository";
+const TAKE_BACK_ALL_HELP: &str = "Take back every permission of every repository";
 const WAITING_ABOUT: &str = "List tool calls that wait for the user's answer on a run host";
 const ANSWER_ABOUT: &str = "Answer one waiting tool call; agents cannot answer their own calls";
 const ANSWER_LONG_ABOUT: &str = "Answer one waiting tool call. The answer counts for this call only and is never stored; \
@@ -47,10 +55,15 @@ const GRANT_PREVIEW_COMMAND: &str = "agent.tool.grant-preview";
 const GRANT_APPROVE_COMMAND: &str = "agent.tool.grant-approve";
 const SERVER_COMMAND: &str = "agent.tool.server";
 const SCOPE_COMMAND: &str = "agent.tool.scope";
+const APPROVALS_COMMAND: &str = "agent.tool.approvals";
 const WAITING_COMMAND: &str = "agent.tool.waiting";
 const ANSWER_COMMAND: &str = "agent.tool.answer";
 const NOTHING_WAITS: &str =
     "no tool call waits on a run host; the app answers calls of its own runs";
+const NO_SAVED_APPROVALS: &str = "no tool permission is saved";
+const NOTHING_TAKEN_BACK: &str = "no saved tool permission matched, nothing was taken back";
+const TAKEN_BACK: &str = "taken back";
+const MORE_ROWS: &str = "more rows, not shown here; use --json to see all: ";
 const ANSWER_NEEDS_TERMINAL: &str =
     "agents cannot answer their own calls; answering a tool call needs a terminal";
 const ANSWER_PROMPT: &str = "Allow this one call? Anything but y denies it [y/N] ";
@@ -65,6 +78,7 @@ const MAX_TOOL_LIST_INPUT_BYTES: usize = 1024;
 const MAX_TOOL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HUMAN_ROWS: usize = 100;
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
+const APPROVAL_ID_VALUE: &str = "ID";
 const JSON_VALUE: &str = "JSON";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -104,6 +118,21 @@ pub enum ToolCommand {
     Scope {
         #[arg(long, value_enum, help = SCOPE_HELP)]
         set: Option<ScopeValue>,
+    },
+    #[command(about = APPROVALS_ABOUT, long_about = APPROVALS_LONG_ABOUT)]
+    Approvals {
+        #[arg(
+            long,
+            value_name = APPROVAL_ID_VALUE,
+            value_parser = crate::parse_text,
+            help = TAKE_BACK_HELP,
+            conflicts_with_all = ["take_back_repository", "take_back_all"]
+        )]
+        take_back: Option<String>,
+        #[arg(long, help = TAKE_BACK_REPOSITORY_HELP, conflicts_with = "take_back_all")]
+        take_back_repository: bool,
+        #[arg(long, help = TAKE_BACK_ALL_HELP)]
+        take_back_all: bool,
     },
     #[command(about = WAITING_ABOUT)]
     Waiting,
@@ -215,6 +244,37 @@ pub async fn run_with_service(
             .map_err(safe_error)?;
             output(SCOPE_COMMAND, &scope, format!("{scope:?}"))
         }
+        ToolCommand::Approvals { take_back, take_back_repository, take_back_all } => {
+            let selection = if take_back_all {
+                Some(TakeBack::All)
+            } else if take_back_repository {
+                Some(TakeBack::Repository(repository_path.to_owned()))
+            } else {
+                take_back.map(TakeBack::One)
+            };
+            let (rows, text) = match selection {
+                Some(selection) => {
+                    let rows =
+                        service.take_back_tool_approvals(selection).await.map_err(safe_error)?;
+                    let text = if rows.is_empty() {
+                        NOTHING_TAKEN_BACK.to_owned()
+                    } else {
+                        format!("{TAKEN_BACK}\n{}", approvals_text(&rows))
+                    };
+                    (rows, text)
+                }
+                None => {
+                    let rows = service.list_saved_tool_approvals().await.map_err(safe_error)?;
+                    let text = if rows.is_empty() {
+                        NO_SAVED_APPROVALS.to_owned()
+                    } else {
+                        approvals_text(&rows)
+                    };
+                    (rows, text)
+                }
+            };
+            output(APPROVALS_COMMAND, &rows, text)
+        }
         ToolCommand::Waiting => {
             let calls = waiting_calls(repository_path).await?;
             let calls = calls.into_iter().map(|held| held.call).collect::<Vec<_>>();
@@ -294,6 +354,33 @@ fn status_text(status: &ToolingConfigurationStatus) -> String {
             field(&server.effective_digest)
         )
     }));
+    lines.join("\n")
+}
+
+fn approvals_text(rows: &[SavedToolApproval]) -> String {
+    let mut lines = rows
+        .iter()
+        .take(MAX_HUMAN_ROWS)
+        .map(|row| {
+            let repository = match &row.repository_path {
+                Some(path) => field(path),
+                None => field(&row.repository_identity),
+            };
+            let line = format!(
+                "{}\t{}\t{:?}\t{repository}",
+                row.id,
+                row.approval.tool().wire_name(),
+                row.approval.scope()
+            );
+            match row.approval.run_id() {
+                Some(run) => format!("{line}\t{run}"),
+                None => line,
+            }
+        })
+        .collect::<Vec<_>>();
+    if let Some(hidden) = rows.len().checked_sub(MAX_HUMAN_ROWS).filter(|hidden| *hidden > 0) {
+        lines.push(format!("{MORE_ROWS}{hidden}"));
+    }
     lines.join("\n")
 }
 

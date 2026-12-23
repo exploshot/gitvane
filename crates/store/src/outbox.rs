@@ -159,12 +159,13 @@ fn legacy_entries(snapshot: &Snapshot, pull_request_id: &str) -> Result<Vec<Outb
 
 fn transition_legacy_draft(
     snapshot: &Snapshot,
+    writes: &mut WriteSet,
     pull_request_id: &str,
     idempotency_key: &str,
     expected: OutboxState,
     next: OutboxState,
     transitioned_at: i64,
-) -> Result<(WriteSet, OutboxEntry)> {
+) -> Result<OutboxEntry> {
     let id = RecordId::parse(idempotency_key).map_err(|_| unknown_operation())?;
     let draft = find_review_draft(snapshot, &id)?
         .filter(|draft| draft.pull_request_id.as_str() == pull_request_id)
@@ -176,10 +177,9 @@ fn transition_legacy_draft(
     if (expected, next) == (OutboxState::Queued, OutboxState::Sending) {
         return Err(Error::Validation { reason: LEGACY_SUBMISSION_START.to_owned() });
     }
-    let mut writes = WriteSet::new();
-    stage_review_draft_transition(snapshot, &mut writes, &id, expected, next, transitioned_at)?;
+    stage_review_draft_transition(snapshot, writes, &id, expected, next, transitioned_at)?;
     let transitioned = ReviewDraftRecord { state: next, updated_at: transitioned_at, ..draft };
-    Ok((writes, legacy_entry(pull_request_id, transitioned)))
+    Ok(legacy_entry(pull_request_id, transitioned))
 }
 
 impl SqlStore {
@@ -274,6 +274,7 @@ impl SqlStore {
             let Some(index) = index else {
                 return transition_legacy_draft(
                     snapshot,
+                    writes,
                     &pull_request_id,
                     &idempotency_key,
                     expected,

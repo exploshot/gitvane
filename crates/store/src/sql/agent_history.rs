@@ -281,13 +281,6 @@ type RunStates = HashMap<String, (bool, i64)>;
 type GenerationKey = (String, i64);
 type BindingCandidate = (Option<i64>, Record<StoredModelPoolBinding>);
 
-fn commit_staged<T>(
-    durable: &DurableEngine,
-    stage: impl FnMut(&Snapshot, &mut WriteSet) -> Result<T>,
-) -> Result<T> {
-    durable.update(stage)
-}
-
 fn artifact_key(id: &str) -> RecordKey {
     RecordKey::new().text(id)
 }
@@ -673,19 +666,11 @@ fn stage_retention(
 }
 
 impl SqlStore {
-    async fn read_history<T, F>(&self, work: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
-    {
-        self.read_snapshot(work).await
-    }
-
     pub async fn agent_artifact_run_id(&self, artifact_id: String) -> Result<AgentRunId> {
         if !valid_artifact_id(&artifact_id) {
             return Err(invalid());
         }
-        self.read_history(move |snapshot| {
+        self.read_snapshot(move |snapshot| {
             let record = snapshot
                 .get(&AGENT_ARTIFACTS, &artifact_key(&artifact_id))?
                 .ok_or_else(|| missing(&artifact_id))?;
@@ -779,7 +764,7 @@ impl SqlStore {
         {
             return Err(invalid());
         }
-        self.read_history(move |snapshot| {
+        self.read_snapshot(move |snapshot| {
             run_detail(snapshot, run_id, after_step_sequence, after_artifact_id, limit)
         })
         .await
@@ -822,7 +807,7 @@ impl SqlStore {
                 &step,
             ))?,
             move || {
-                commit_staged(&durable, |snapshot, writes| {
+                durable.update(|snapshot, writes| {
                     let current = get_record(snapshot, run_id)?;
                     if current.run.revision != revision {
                         return Err(run_error(AgentRunError::RevisionConflict {
@@ -903,7 +888,7 @@ impl SqlStore {
         self.write(
             payload_bytes_of(&(&elapsed_ms, &host, &observed_at_ms, &run_id, &status))?,
             move || {
-                commit_staged(&durable, |snapshot, writes| {
+                durable.update(|snapshot, writes| {
                     if get_record(snapshot, run_id)?.run.state != RunState::Running {
                         return Err(invalid());
                     }
@@ -1048,7 +1033,7 @@ impl SqlStore {
             .write(
                 payload_bytes_of(&(&failure_artifact, &rows, &run_id, &transition))?,
                 move || {
-                    commit_staged(&durable, |snapshot, writes| {
+                    durable.update(|snapshot, writes| {
                         match &transition {
                             Some((revision, next, step)) => {
                                 stage_transition(
@@ -1134,7 +1119,7 @@ impl SqlStore {
         let root = artifact_root(app_data_dir)?;
         let lookup = artifact_id.clone();
         let row: StoredAgentArtifact = self
-            .read_history(move |snapshot| {
+            .read_snapshot(move |snapshot| {
                 snapshot
                     .get(&AGENT_ARTIFACTS, &artifact_key(&lookup))?
                     .map(|record| record.value)
@@ -1218,7 +1203,7 @@ impl SqlStore {
         let durable = self.durable_handle();
         let RetentionApplied { removed, paths, has_more } = self
             .maintenance(payload_bytes_of(&(&batch_limit, &now_ms, &policy))?, move || {
-                commit_staged(&durable, |snapshot, writes| {
+                durable.update(|snapshot, writes| {
                     stage_retention(snapshot, writes, policy, now_ms, batch_limit)
                 })
             })

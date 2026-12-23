@@ -469,28 +469,18 @@ fn terms_action() -> ManagedAction {
     )
 }
 
-fn missing_tool(
-    tool: AccountToolKind,
-    antigravity: AntigravityAvailability,
-) -> (String, Vec<ManagedAction>) {
+fn missing_tool(tool: AccountToolKind) -> (String, Vec<ManagedAction>) {
     let install = match tool {
         AccountToolKind::ClaudeCode => copy::MODEL_CLAUDE_INSTALL,
         AccountToolKind::Codex => copy::MODEL_CODEX_INSTALL,
         AccountToolKind::Antigravity => {
-            return if antigravity == AntigravityAvailability::GuestImageOutdated {
-                (copy::MODEL_ANTIGRAVITY_IMAGE_OUTDATED.to_owned(), Vec::new())
-            } else {
-                (
-                    copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED.to_owned(),
-                    vec![
-                        action(
-                            copy::MODEL_ANTIGRAVITY_DOWNLOAD,
-                            ManagedCommand::DownloadAntigravity,
-                        ),
-                        terms_action(),
-                    ],
-                )
-            };
+            return (
+                copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED.to_owned(),
+                vec![
+                    action(copy::MODEL_ANTIGRAVITY_DOWNLOAD, ManagedCommand::DownloadAntigravity),
+                    terms_action(),
+                ],
+            );
         }
     };
     (
@@ -547,7 +537,7 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
     let found =
         if antigravity { copy::MODEL_ANTIGRAVITY_READY } else { copy::MODEL_CLI_FOUND }.to_owned();
     let (state, actions) = match (cli_available(snapshot, tile.tool), connecting) {
-        (false, _) => missing_tool(tile.tool, snapshot.antigravity),
+        (false, _) => missing_tool(tile.tool),
         (true, Some(login)) if login.tool == tile.tool => {
             (login_state(login).to_owned(), login_actions(snapshot, login))
         }
@@ -948,12 +938,11 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
 pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
     let mut rows = copy::GUEST_LAYER_LABELS
         .iter()
-        .filter_map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
-            Some(layer) => Some(Ok(guest_layer_row(label, layer))),
-            None if *name == guest_layers::ANTIGRAVITY_LAYER_NAME => None,
-            None => Some(Err(Error::Validation {
+        .map(|(name, label)| match layers.iter().find(|layer| layer.name == *name) {
+            Some(layer) => Ok(guest_layer_row(label, layer)),
+            None => Err(Error::Validation {
                 reason: copy::labelled(copy::GUEST_LAYER_MISSING, name),
-            })),
+            }),
         })
         .collect::<Result<Vec<_>>>()?;
     rows.push(row(

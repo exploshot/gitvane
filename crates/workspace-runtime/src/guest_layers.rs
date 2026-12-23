@@ -112,7 +112,7 @@ pub fn pinned_artifact(
         .find(|record| {
             record.architecture == architecture_name(architecture) && record.artifact == artifact
         })
-        .ok_or_else(|| missing_layer(artifact))?;
+        .ok_or_else(unavailable)?;
     #[cfg(debug_assertions)]
     if let Some(repository) = option_env!("GITVANE_DEV_GUEST_REPOSITORY") {
         return GuestArtifactPin::new_dev(
@@ -153,13 +153,7 @@ pub fn status_against_pin(
         let artifact_pin = if name == "base" {
             pin.clone()
         } else {
-            match pinned_artifact(architecture, name) {
-                Ok(pin) => pin,
-                Err(Error::MicroVmRefused {
-                    reason: MicroVmRefusal::GuestImageOutdated, ..
-                }) => continue,
-                Err(error) => return Err(error),
-            }
+            pinned_artifact(architecture, name)?
         };
         let found = installed.iter().find(|entry| entry.name == name);
         let expected = match (&base, name) {
@@ -354,7 +348,7 @@ pub async fn fetch_with_progress(
             .layers()
             .iter()
             .find(|layer| layer.name() == name)
-            .ok_or_else(|| missing_layer(name))?;
+            .ok_or_else(unavailable)?;
         if verified_layer_off_runtime(data_dir, name, layer.sha256(), layer.shipped_bytes())
             .await?
             .is_none()
@@ -477,7 +471,7 @@ fn verified_layer_disk_blocking(
         .layers()
         .iter()
         .find(|entry| entry.name() == name)
-        .ok_or_else(|| missing_layer(name))?;
+        .ok_or_else(unavailable)?;
     let cache = GuestLayerCache::new(data_dir)?;
     let lease = cache.lease_object(layer.sha256())?;
     let path = cache
@@ -595,13 +589,6 @@ fn invalid() -> Error {
 }
 fn unavailable() -> Error {
     refused(MicroVmRefusal::GuestLayerUnavailable)
-}
-fn missing_layer(name: &str) -> Error {
-    if name == ANTIGRAVITY_LAYER_NAME {
-        refused(MicroVmRefusal::GuestImageOutdated)
-    } else {
-        unavailable()
-    }
 }
 pub(crate) fn worker_failed() -> Error {
     Error::Validation { reason: BLOCKING_WORKER_FAILED.to_owned() }

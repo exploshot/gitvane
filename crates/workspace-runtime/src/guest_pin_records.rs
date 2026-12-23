@@ -17,7 +17,6 @@ pub const ARTIFACTS: [&str; 6] = [
     NIX_BUILDER_LAYER_NAME,
     ANTIGRAVITY_LAYER_NAME,
 ];
-const LATER_ARTIFACTS: [&str; 1] = [ANTIGRAVITY_LAYER_NAME];
 pub const RELEASE_REPOSITORY: &str = "ghcr.io/exploshot/gitvane-agent-guest";
 const REPOSITORY_NAME: &str = "/gitvane-agent-guest";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -113,15 +112,7 @@ pub fn parse<'a>(
         || architectures.iter().any(|architecture| {
             ARTIFACTS
                 .iter()
-                .filter(|artifact| !LATER_ARTIFACTS.contains(artifact))
                 .any(|artifact| !seen.contains(format!("{architecture}/{artifact}").as_str()))
-        })
-        || LATER_ARTIFACTS.iter().any(|artifact| {
-            let pinned = architectures
-                .iter()
-                .filter(|architecture| seen.contains(format!("{architecture}/{artifact}").as_str()))
-                .count();
-            pinned != 0 && pinned != architectures.len()
         })
     {
         return Err(PinParseError);

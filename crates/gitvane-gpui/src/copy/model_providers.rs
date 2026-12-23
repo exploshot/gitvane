@@ -9,7 +9,6 @@ pub const MODEL_ANTIGRAVITY_DESCRIPTION: &str =
     "Use your Google account; what you can use depends on its plan";
 pub const MODEL_ANTIGRAVITY_READY: &str = "Downloaded";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED: &str = "Not downloaded yet";
-pub const MODEL_ANTIGRAVITY_IMAGE_OUTDATED: &str = "Needs the newer guest image";
 pub const MODEL_ANTIGRAVITY_STARTING: &str = "Starting the sign-in";
 pub const MODEL_ANTIGRAVITY_WAITING: &str = "Open the Google page, then paste the code it shows";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity from Google (about 130 MB)";

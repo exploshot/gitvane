@@ -512,11 +512,8 @@ impl AgentRunner for MicroVmRunner {
                 let fetch = layer_loader.as_ref().ok_or_else(|| {
                     refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
                 })?;
-                let layer = fetch(guest_cli_layer).await.map_err(|error| match error {
-                    Error::MicroVmRefused {
-                        reason: MicroVmRefusal::GuestImageOutdated, ..
-                    } => error,
-                    _ => refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable),
+                let layer = fetch(guest_cli_layer).await.map_err(|_| {
+                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
                 })?;
                 if layer.name != guest_cli_layer {
                     return Err(refused(

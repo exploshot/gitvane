@@ -18,7 +18,7 @@ use store::antigravity::{AntigravityAccountDisk, antigravity_program, antigravit
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle};
 use workspace_runtime::guest_layers::{
-    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, pinned_artifact, verified_layer_disk,
+    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, verified_layer_disk,
 };
 
 use crate::agent_run_egress::ProviderSessionGateway;
@@ -43,18 +43,10 @@ const SIGN_IN_CODE_INVALID: &str = "paste the code that Google shows after you s
 pub enum AntigravityAvailability {
     Ready,
     DownloadRequired,
-    GuestImageOutdated,
 }
 
 pub fn availability(data_dir: &Path) -> Result<AntigravityAvailability> {
     let architecture = host_architecture()?;
-    match pinned_artifact(architecture, ANTIGRAVITY_LAYER_NAME) {
-        Ok(_) => {}
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestImageOutdated, .. }) => {
-            return Ok(AntigravityAvailability::GuestImageOutdated);
-        }
-        Err(error) => return Err(error),
-    }
     Ok(match antigravity_program(data_dir, antigravity_pin(architecture).version)? {
         Some(_) => AntigravityAvailability::Ready,
         None => AntigravityAvailability::DownloadRequired,
@@ -65,7 +57,6 @@ pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
     let reason = match availability(data_dir)? {
         AntigravityAvailability::Ready => return Ok(()),
         AntigravityAvailability::DownloadRequired => MicroVmRefusal::AntigravityProgramMissing,
-        AntigravityAvailability::GuestImageOutdated => MicroVmRefusal::GuestImageOutdated,
     };
     Err(refused(reason))
 }

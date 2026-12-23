@@ -1,7 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
-use gpui_component::scroll::Scrollable;
 
 use super::common::{entry_section, kind_button, pill, stack_button};
 use super::sections::{
@@ -217,11 +216,11 @@ pub fn centre_column(
     tree: &StackTree,
     cards: &StackCards<'_>,
     on_action: &StackHandler,
-) -> Scrollable<Div> {
+) -> Div {
     let table = matches!(sections.mode, StackMode::Native);
     let lanes = matches!(sections.mode, StackMode::Tree);
     let overview = matches!(sections.mode, StackMode::Overview);
-    scroll_column(STACK_CENTRE_COLUMN_ID)
+    let body = scroll_column(STACK_CENTRE_COLUMN_ID)
         .debug_selector(|| STACK_CENTRE_SELECTOR.to_owned())
         .gap_2()
         .min_w_0()
@@ -235,7 +234,6 @@ pub fn centre_column(
             )
             .flex_1()
         }))
-        .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
         .children(restack_alert(sections, on_action))
         .children(
             table
@@ -291,5 +289,11 @@ pub fn centre_column(
             stack_rejected_id,
             stack_rejected_action_id,
             on_action,
-        ))
+        ));
+    layout::column(layout::NORMAL)
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
+        .child(body)
 }

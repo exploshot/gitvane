@@ -124,7 +124,7 @@ use crate::organisms::{
     SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
-    compare_form_panel, consequence_confirmation_without_shortcut, diff_viewer, modal_frame,
+    compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
@@ -4521,7 +4521,7 @@ impl RepositoryView {
         self.pending_discard.as_ref().map(|target| {
             let confirm = entity.clone();
             let cancel = entity;
-            let panel = consequence_confirmation_without_shortcut(
+            let panel = consequence_confirmation(
                 DISCARD_CONFIRMATION,
                 &target.confirmation(),
                 &target.consequence(),
@@ -6759,6 +6759,7 @@ impl Render for RepositoryView {
             .children(self.workers_modal(cx))
             .children(self.worktrees_modal(cx))
             .children(self.discards_modal(cx))
+            .children(self.discards_delete_modal(cx))
             .children(self.discard_prompt_modal(cx))
             .children(self.submodule_modal(cx))
             .children(self.revision_browser_modal(cx))

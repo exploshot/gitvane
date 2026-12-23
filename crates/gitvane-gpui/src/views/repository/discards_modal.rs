@@ -2,8 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, FocusHandle, Window, div};
+use gpui::{AnyElement, App, Context, FocusHandle, Window};
 
 use super::guarded_destructive_overlay;
 use super::modal_focus::ModalFocus;
@@ -109,33 +108,41 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn discards_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.discards_modal_open() {
-            return None;
-        }
+    fn discards_modal_handler(cx: &mut Context<Self>) -> DiscardsModalHandler {
         let entity = cx.entity();
-        let on_action: DiscardsModalHandler = Rc::new(move |action, cx| {
+        Rc::new(move |action, cx| {
             entity.update(cx, |view, cx| view.discards_modal_action(action, cx))
-        });
-        let shell = discards_modal(
-            &DiscardsModal {
-                model: &self.discards_modal.model,
-                now: epoch_seconds(SystemTime::now()),
-                focus: &self.discards_modal.modal.focus,
-                scroll: &self.discards_modal.modal.scroll,
-            },
-            &on_action,
-        );
-        let delete_overlay = self.discards_modal.model.delete_confirm().map(|id| {
-            let panel =
-                discards_delete_confirmation_panel(&self.discards_modal.model, id, &on_action);
+        })
+    }
+
+    pub(super) fn discards_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.discards_modal_open().then(|| {
+            discards_modal(
+                &DiscardsModal {
+                    model: &self.discards_modal.model,
+                    now: epoch_seconds(SystemTime::now()),
+                    focus: &self.discards_modal.modal.focus,
+                    scroll: &self.discards_modal.modal.scroll,
+                },
+                &Self::discards_modal_handler(cx),
+            )
+        })
+    }
+
+    pub(super) fn discards_delete_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.discards_modal_open();
+        self.discards_modal.model.delete_confirm().filter(|_| open).map(|id| {
+            let panel = discards_delete_confirmation_panel(
+                &self.discards_modal.model,
+                id,
+                &Self::discards_modal_handler(cx),
+            );
             guarded_destructive_overlay(
                 panel,
                 &self.discards_modal.delete_focus,
                 cx,
                 |view, _, cx| view.discards_modal_action(DiscardsModalAction::CancelDelete, cx),
             )
-        });
-        Some(div().child(shell).children(delete_overlay).into_any_element())
+        })
     }
 }

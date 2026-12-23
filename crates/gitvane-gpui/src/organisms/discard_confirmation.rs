@@ -82,7 +82,7 @@ pub fn consequence_confirmation(
     labelled_confirmation(ids, text, consequence, copy::CANCEL, true, on_confirm, on_cancel)
 }
 
-// NGG-4365: a destructive confirm without a backup must not fire from Ctrl/Cmd+Enter.
+// NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back
 pub fn consequence_confirmation_without_shortcut(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,

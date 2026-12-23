@@ -6,8 +6,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR,
-    WORKING_TITLE_SELECTOR, uncommitted_row_selector, working_row_selector,
+    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
+    uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -169,7 +169,14 @@ fn an_open_file_that_an_agent_restores_never_gives_way_to_another_files_diff() {
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HUNK_SELECTOR);
     fs::write(fixture.linked.join(TRACKED_FILES[0]), "one\n").expect("restored file");
-    mounted.wait_for(DIFF_EMPTY_SELECTOR);
+    for _ in 0..POLLS {
+        mounted.redraw();
+        if mounted.file_rows() == 1 && !mounted.present(DIFF_HUNK_SELECTOR) {
+            break;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    assert_eq!(mounted.file_rows(), 1);
     assert!(!mounted.present(DIFF_HUNK_SELECTOR));
 }
 

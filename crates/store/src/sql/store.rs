@@ -574,8 +574,13 @@ pub(crate) fn begin_review_draft_submission(
     expected_pull_request_id: &RecordId,
     updated_at: i64,
     server_started_at: Option<i64>,
+    expected_revision: Option<&str>,
 ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
     engine.update(|snapshot, writes| {
+        if let Some(expected) = expected_revision {
+            let held = review_draft::require_stored(snapshot, id)?.record;
+            review_draft::require_revision(snapshot, &held, Some(expected))?;
+        }
         let started = review_draft::stage_begin_submission(
             snapshot,
             writes,

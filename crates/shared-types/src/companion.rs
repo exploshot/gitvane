@@ -307,8 +307,8 @@ pub enum CompanionWrite {
     Delete { comment: String },
     Comment { anchor: CompanionAnchor, body: String },
     AddDraft { anchor: CompanionAnchor, body: String },
-    EditDraft { comment: String, body: String },
-    RemoveDraft { comment: String },
+    EditDraft { comment: String, body: String, revision: String },
+    RemoveDraft { comment: String, revision: String },
     Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
 }
 
@@ -363,6 +363,8 @@ pub struct CompanionDraftComment {
     pub anchor: CompanionAnchor,
     pub body: String,
     pub editable: bool,
+    pub outdated: bool,
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

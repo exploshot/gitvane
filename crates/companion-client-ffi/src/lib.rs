@@ -826,6 +826,8 @@ pub struct CompanionDraftComment {
     pub anchor: CompanionAnchor,
     pub body: String,
     pub editable: bool,
+    pub outdated: bool,
+    pub cut: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -858,6 +860,8 @@ impl From<CoreWriting> for CompanionWriting {
                     anchor: comment.anchor.into(),
                     body: comment.body,
                     editable: comment.editable,
+                    outdated: comment.outdated,
+                    cut: comment.cut,
                 })
                 .collect(),
         });
@@ -880,8 +884,8 @@ pub enum CompanionWrite {
     Delete { comment: String },
     Comment { anchor: CompanionAnchor, body: String },
     AddDraft { anchor: CompanionAnchor, body: String },
-    EditDraft { comment: String, body: String },
-    RemoveDraft { comment: String },
+    EditDraft { comment: String, body: String, revision: String },
+    RemoveDraft { comment: String, revision: String },
     Submit { verdict: CompanionVerdict, body: String, revision: Option<String> },
 }
 
@@ -897,8 +901,12 @@ fn to_core_write(write: CompanionWrite) -> CoreWrite {
         CompanionWrite::AddDraft { anchor, body } => {
             CoreWrite::AddDraft { anchor: to_core_anchor(anchor), body }
         }
-        CompanionWrite::EditDraft { comment, body } => CoreWrite::EditDraft { comment, body },
-        CompanionWrite::RemoveDraft { comment } => CoreWrite::RemoveDraft { comment },
+        CompanionWrite::EditDraft { comment, body, revision } => {
+            CoreWrite::EditDraft { comment, body, revision }
+        }
+        CompanionWrite::RemoveDraft { comment, revision } => {
+            CoreWrite::RemoveDraft { comment, revision }
+        }
         CompanionWrite::Submit { verdict, body, revision } => {
             let verdict = match verdict {
                 CompanionVerdict::Comment => CoreVerdict::Comment,

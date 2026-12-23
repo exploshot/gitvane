@@ -38,7 +38,7 @@ fn draft_change(edit: DraftCommentEdit) -> DraftChange {
             },
             body,
         ),
-        DraftCommentEdit::Replace { id, body } => DraftChange::Replace { id, body },
+        DraftCommentEdit::Replace { id, body } => DraftChange::Replace { id, body, revision: None },
     }
 }
 

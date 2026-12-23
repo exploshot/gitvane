@@ -2524,6 +2524,7 @@ impl SqlStore {
         expected_pull_request_id: RecordId,
         updated_at: i64,
         server_started_at: Option<i64>,
+        expected_revision: Option<String>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>, ReviewSubmissionGuard)> {
         let durable = self.durable_handle();
         self.with_writer_state(move |state| {
@@ -2534,6 +2535,7 @@ impl SqlStore {
                 &expected_pull_request_id,
                 updated_at,
                 server_started_at,
+                expected_revision.as_deref(),
             )?;
             Ok((result.0, result.1, ReviewSubmissionGuard { _lock: lock }))
         })

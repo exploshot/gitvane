@@ -22,6 +22,7 @@ use workspace_runtime::blocking::run_blocking;
 
 pub const REVIEW_DRAFT_HEAD_MOVED: &str =
     "The pull request head moved since the pending comments were written";
+pub const REVIEW_DRAFT_CHANGED: &str = "the review draft changed since it was shown";
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
 const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base commit";
@@ -46,7 +47,7 @@ pub struct DraftLines {
 
 pub enum DraftChange {
     Add(DraftLines, String),
-    Replace { id: String, body: String },
+    Replace { id: String, body: String, revision: Option<String> },
 }
 
 fn refused(reason: &'static str) -> Error {
@@ -115,6 +116,26 @@ pub fn review_draft_request(
     })
 }
 
+pub async fn remove_review_draft_comment_impl(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    pull_request_id: &str,
+    comment_id: &str,
+    revision: &str,
+) -> Result<(), Error> {
+    let draft = load_review_draft_impl(store, pull_request_id)
+        .await?
+        .filter(|draft| draft.revision == revision)
+        .ok_or_else(|| refused(REVIEW_DRAFT_CHANGED))?;
+    if draft.state != store::OutboxState::Queued {
+        return Err(refused(REVIEW_DRAFT_LOCKED));
+    }
+    let (verdict, body) = (draft.verdict, draft.body.clone());
+    let mut request = review_draft_request(draft, verdict, body, clock)?;
+    request.comments.retain(|comment| comment.id != comment_id);
+    save_review_draft_impl(store, request).await.map(drop)
+}
+
 pub async fn change_review_draft_impl(
     store: &store::SqlStore,
     clock: &dyn Clock,
@@ -159,7 +180,10 @@ pub async fn change_review_draft_impl(
             .await?;
             request.comments.push(comment);
         }
-        DraftChange::Replace { id, body } => {
+        DraftChange::Replace { id, body, revision } => {
+            if revision.is_some() && revision != request.revision {
+                return Err(refused(REVIEW_DRAFT_CHANGED));
+            }
             let comment = request
                 .comments
                 .iter_mut()
@@ -546,6 +570,28 @@ pub async fn submit_review_draft_within(
     request: SubmitReviewDraftRequest,
     provider_timeout: Duration,
 ) -> Result<SubmitReviewDraftReceipt, Error> {
+    submit_held_review_draft(store, provider, clock, request, None, provider_timeout).await
+}
+
+pub(crate) async fn submit_review_draft_at_revision(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+    revision: String,
+) -> Result<SubmitReviewDraftReceipt, Error> {
+    let timeout = SUBMIT_REVIEW_PROVIDER_TIMEOUT;
+    submit_held_review_draft(store, provider, clock, request, Some(revision), timeout).await
+}
+
+async fn submit_held_review_draft(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+    expected_revision: Option<String>,
+    provider_timeout: Duration,
+) -> Result<SubmitReviewDraftReceipt, Error> {
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
@@ -567,6 +613,7 @@ pub async fn submit_review_draft_within(
             draft.pull_request_id,
             clock.unix_seconds()?,
             server_started_at,
+            expected_revision,
         )
         .await?;
 

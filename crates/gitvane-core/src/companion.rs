@@ -668,7 +668,12 @@ impl CompanionHost {
         Ok(CompanionReply::Reviews { reviews })
     }
 
-    async fn review_summary(&self, repository: &str, number: u64) -> Result<CompanionReply> {
+    async fn review_summary(
+        &self,
+        device: &DeviceId,
+        repository: &str,
+        number: u64,
+    ) -> Result<CompanionReply> {
         let (_, stored) = self.stored_repository(repository).await?;
         let (review, description) = self
             .review(&stored, number)
@@ -684,7 +689,9 @@ impl CompanionHost {
             .map(|description| description_passage(&description))
             .filter(|description| !description.is_empty());
         let files = files.into_iter().flatten().collect::<Vec<_>>();
-        let writing = Some(self.writing(&stored, number).await?);
+        let writes =
+            self.require(device)?.capabilities.contains(&CompanionCapability::WriteReviews);
+        let writing = Some(self.writing(&stored, number, writes).await?);
         Ok(CompanionReply::ReviewSummary {
             summary: CompanionReviewSummary {
                 writing,
@@ -1160,7 +1167,7 @@ impl CompanionHost {
             CompanionRequest::Runs { repository } => self.runs(&repository).await?,
             CompanionRequest::Reviews { repository } => self.reviews(&repository).await?,
             CompanionRequest::ReviewSummary { repository, number } => {
-                self.review_summary(&repository, number).await?
+                self.review_summary(&device, &repository, number).await?
             }
             CompanionRequest::ReviewFile { repository, number, head, file, from } => {
                 self.review_file(&repository, number, &head, file, from).await?

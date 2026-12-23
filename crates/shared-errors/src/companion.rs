@@ -44,6 +44,8 @@ pub enum CompanionRejection {
     DraftLocked,
     #[error("the pending comments belong to an older commit")]
     DraftOutdated,
+    #[error("a pending comment cannot be shown whole on the phone; submit on the computer")]
+    DraftUnshown,
     #[error("this computer has no network address a phone can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]

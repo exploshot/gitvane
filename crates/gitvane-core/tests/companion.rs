@@ -1225,8 +1225,19 @@ async fn a_pending_comment_sent_twice_is_held_once_in_the_computers_draft() {
     let unseen = sent(&reviewed, 4, &head, submit(None)).await;
     refused(unseen, CompanionRejection::StateChanged);
 
-    let remove = CompanionWrite::RemoveDraft { comment: held.id.clone() };
-    sent(&reviewed, 5, &head, remove).await.unwrap();
+    let remove = |revision: &str| CompanionWrite::RemoveDraft {
+        comment: held.id.clone(),
+        revision: revision.to_owned(),
+    };
+    let edit = CompanionWrite::EditDraft {
+        comment: held.id.clone(),
+        body: "over a newer edit".to_owned(),
+        revision: "seen-before".to_owned(),
+    };
+    refused(sent(&reviewed, 5, &head, edit).await, CompanionRejection::StateChanged);
+    let unseen = sent(&reviewed, 6, &head, remove("seen-before")).await;
+    refused(unseen, CompanionRejection::StateChanged);
+    sent(&reviewed, 7, &head, remove(&draft.revision)).await.unwrap();
     let emptied = reviewed.summary().await.writing.unwrap().draft.unwrap();
     assert_eq!(emptied.comment_count, 0);
 }
@@ -1266,6 +1277,37 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
     };
     let unallowed = sent(&reviewed, 2, &head, approve).await;
     refused(unallowed, CompanionRejection::CapabilityMissing);
+    assert_eq!(reviewed.summary().await.writing.unwrap().draft, None);
+    may_write(&reviewed, CompanionCapability::WriteReviews);
     let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
     assert_eq!((draft.locked, draft.comment_count), (false, 1));
+}
+
+#[tokio::test]
+async fn comments_written_on_an_older_commit_are_marked_and_not_submitted() {
+    let reviewed = reviewed().await;
+    may_write(&reviewed, CompanionCapability::WriteReviews);
+    let head = committed_head(&reviewed).await;
+    let add = CompanionWrite::AddDraft {
+        anchor: CompanionAnchor { path: NOTES.to_owned(), old_side: false, line: 1, start: None },
+        body: "why?".to_owned(),
+    };
+    sent(&reviewed, 1, &head, add).await.unwrap();
+    let store = &reviewed.desktop.store;
+    let repository = RecordId::parse(&reviewed.key.provider_repository_id).unwrap();
+    let held = store.find_pull_request_by_provider_repository_and_number(repository, 7).await;
+    let record = held.unwrap().unwrap().id;
+    for moved in ["c".repeat(40), head.clone()] {
+        let oid = CommitOid::parse(&moved).unwrap();
+        store.advance_pull_request_head(record.clone(), oid, 5).await.unwrap();
+    }
+
+    let draft = reviewed.summary().await.writing.unwrap().draft.unwrap();
+    assert!(draft.comments[0].outdated);
+    let submit = CompanionWrite::Submit {
+        verdict: CompanionVerdict::Comment,
+        body: String::new(),
+        revision: Some(draft.revision),
+    };
+    refused(sent(&reviewed, 2, &head, submit).await, CompanionRejection::DraftOutdated);
 }

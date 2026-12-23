@@ -22,7 +22,8 @@ use workspace_runtime::transport::TransportOperation;
 use crate::cli_provider::require_draft_for_checkout_impl;
 use crate::provider_service::ProviderService;
 use crate::review_drafts::{
-    review_draft_request, save_review_draft_impl, submit_review_draft_impl,
+    REVIEW_DRAFT_CHANGED, review_draft_request, save_review_draft_impl,
+    submit_review_draft_at_revision,
 };
 use crate::stack_journal::block_on;
 
@@ -130,6 +131,9 @@ pub async fn submit_review_draft_for_checkout(
     let DraftSubmission { path, draft, verdict, body, repository, number } = submission;
     let request = review_draft_request(draft, verdict, body, &SystemClock)?;
     let saved = save_review_draft_impl(&store, request).await?;
+    let saved_revision = saved
+        .revision
+        .ok_or_else(|| Error::Validation { reason: REVIEW_DRAFT_CHANGED.to_owned() })?;
     let common = session.stack_identity(&path)?;
     let request = SubmitReviewDraftRequest { review_draft_id: saved.id, repository, number };
     session
@@ -137,8 +141,14 @@ pub async fn submit_review_draft_for_checkout(
             block_on(async {
                 require_draft_for_checkout_impl(&store, &common, &request.review_draft_id).await?;
                 admit()?;
-                let receipt =
-                    submit_review_draft_impl(&store, &*provider, &SystemClock, request).await?;
+                let receipt = submit_review_draft_at_revision(
+                    &store,
+                    &*provider,
+                    &SystemClock,
+                    request,
+                    saved_revision,
+                )
+                .await?;
                 Ok(receipt.confirmed)
             })
         })

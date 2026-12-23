@@ -15,7 +15,9 @@ use shared_types::provider::{
     ProviderReviewSubmit, ProviderThreadAnchor,
 };
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use shared_types::review_draft_ipc::{ReviewDraftDto, ReviewDraftVerdictDto};
+use shared_types::review_draft_ipc::{
+    AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftVerdictDto,
+};
 use shared_types::text_safety::bounded_passage;
 use store::{OutboxState, RecordId, StoredProviderKind};
 use workspace_runtime::app_data::app_data_dir;
@@ -42,8 +44,8 @@ use crate::review_checkout::{
     DraftSubmission, ensure_pull_request_head, submit_review_draft_for_checkout,
 };
 use crate::review_drafts::{
-    DraftChange, DraftLines, DraftPlace, change_review_draft_impl, delete_draft_comment_impl,
-    load_review_draft_impl,
+    DraftChange, DraftLines, DraftPlace, REVIEW_DRAFT_CHANGED, change_review_draft_impl,
+    load_review_draft_impl, remove_review_draft_comment_impl,
 };
 
 struct HeldReview {
@@ -127,6 +129,30 @@ fn draft_holds<'draft>(draft: &'draft ReviewDraftDto, id: &str) -> Result<&'draf
         .ok_or_else(|| rejected(CompanionRejection::StateChanged))
 }
 
+fn outdated(comment: &DraftCommentDto) -> bool {
+    comment.anchor_state != AnchorStateDto::Fresh
+}
+
+fn draft_changed(error: Error) -> Error {
+    match error {
+        Error::Validation { reason }
+            if reason == REVIEW_DRAFT_CHANGED
+                || reason.starts_with(store::REVIEW_DRAFT_REVISION_CONFLICT) =>
+        {
+            rejected(CompanionRejection::StateChanged)
+        }
+        other => other,
+    }
+}
+
+fn require_shown_whole(draft: &ReviewDraftDto) -> Result<()> {
+    let shown = shown_draft(draft.clone())?;
+    if shown.comments.len() < shown.comment_count || shown.comments.iter().any(|held| held.cut) {
+        return Err(rejected(CompanionRejection::DraftUnshown));
+    }
+    Ok(())
+}
+
 fn shown_draft(draft: ReviewDraftDto) -> Result<CompanionDraft> {
     let locked = draft.state != OutboxState::Queued;
     let comment_count = draft.comments.len();
@@ -135,8 +161,11 @@ fn shown_draft(draft: ReviewDraftDto) -> Result<CompanionDraft> {
         let out_of_range = || rejected(CompanionRejection::HostUnavailable);
         let line = u32::try_from(comment.line_end).map_err(|_| out_of_range())?;
         let first = u32::try_from(comment.line_start).map_err(|_| out_of_range())?;
+        let cut = !shown_whole(&comment.body);
         comments.push(CompanionDraftComment {
-            editable: !locked && shown_whole(&comment.body),
+            editable: !locked && !cut,
+            outdated: outdated(&comment),
+            cut,
             body: bounded_passage(&comment.body, MAX_COMMENT_CHARACTERS),
             anchor: CompanionAnchor {
                 path: comment.path,
@@ -239,10 +268,15 @@ impl CompanionHost {
         &self,
         repository: &RecordId,
         number: u64,
+        writes: bool,
     ) -> Result<CompanionWriting> {
+        let draft = match writes {
+            true => self.draft_of(repository, number).await?,
+            false => None,
+        };
         Ok(CompanionWriting {
             comment_now: self.provider_of(repository).await? != ProviderKind::GitLab,
-            draft: self.draft_of(repository, number).await?.map(shown_draft).transpose()?,
+            draft: draft.map(shown_draft).transpose()?,
         })
     }
 
@@ -274,10 +308,10 @@ impl CompanionHost {
         anchor: CompanionAnchor,
     ) -> Result<DraftLines> {
         let CompanionAnchor { path, old_side, line, start } = anchor;
-        let first = start.map_or(line, |start| start);
-        if first > line {
+        if start.is_some_and(|start| start > line) {
             return Err(rejected(CompanionRejection::MalformedRequest));
         }
+        let first = start.into_iter().fold(line, u32::min);
         let store = self.session.store();
         let file = complete_file_at_head(&store, held.key.clone(), held.head.clone(), path.clone())
             .await?
@@ -446,7 +480,7 @@ impl CompanionHost {
                 }
                 self.change_draft(held, DraftChange::Add(lines, body), right).await
             }
-            CompanionWrite::EditDraft { comment, body } => {
+            CompanionWrite::EditDraft { comment, body, revision } => {
                 let body = required(&body)?;
                 let draft = self
                     .draft_of(&held.stored, held.number)
@@ -456,22 +490,38 @@ impl CompanionHost {
                 if draft.head_oid != held.head {
                     return Err(rejected(CompanionRejection::DraftOutdated));
                 }
-                self.change_draft(held, DraftChange::Replace { id: comment, body }, right).await
+                let change = DraftChange::Replace { id: comment, body, revision: Some(revision) };
+                self.change_draft(held, change, right).await
             }
-            CompanionWrite::RemoveDraft { comment } => {
+            CompanionWrite::RemoveDraft { comment, revision } => {
                 let draft = self
                     .draft_of(&held.stored, held.number)
                     .await?
                     .ok_or_else(|| rejected(CompanionRejection::StateChanged))?;
                 let comment = draft_holds(&draft, &comment)?.to_owned();
+                if draft.revision != revision {
+                    return Err(rejected(CompanionRejection::StateChanged));
+                }
                 let store = self.session.store();
                 Ok(Box::pin(async move {
                     right.require()?;
-                    delete_draft_comment_impl(&store, comment).await.map(drop)
+                    let pull_request = draft.pull_request_id;
+                    remove_review_draft_comment_impl(
+                        &store,
+                        &SystemClock,
+                        &pull_request,
+                        &comment,
+                        &revision,
+                    )
+                    .await
+                    .map_err(draft_changed)
                 }))
             }
             CompanionWrite::Submit { verdict, body, revision } => {
-                let draft = self.shown_to_submit(&held, revision).await?;
+                let phone = store::companion_device(&right.store, &right.device)?
+                    .ok_or_else(|| rejected(CompanionRejection::NotPaired))?;
+                let writes = phone.capabilities.contains(&CompanionCapability::WriteReviews);
+                let draft = self.shown_to_submit(&held, revision, writes).await?;
                 self.submit_verdict(held, verdict, written(&body)?, draft, right).await
             }
         }
@@ -530,7 +580,7 @@ impl CompanionHost {
             change_review_draft_impl(&store, &SystemClock, place, change).await.map(drop).map_err(
                 |error| match error {
                     Error::RevisionNotFound { .. } => rejected(CompanionRejection::CommitsMissing),
-                    other => other,
+                    other => draft_changed(other),
                 },
             )
         }))
@@ -540,19 +590,34 @@ impl CompanionHost {
         &self,
         held: &HeldReview,
         revision: Option<String>,
+        writes: bool,
     ) -> Result<Option<ReviewDraftDto>> {
-        match (self.draft_of(&held.stored, held.number).await?, revision) {
-            (Some(draft), Some(revision)) if draft.revision == revision => {
-                editable(&draft)?;
-                if draft.head_oid != held.head {
-                    return Err(rejected(CompanionRejection::DraftOutdated));
-                }
-                Ok(Some(draft))
-            }
-            (None, None) => Ok(None),
-            (Some(draft), None) if draft.comments.is_empty() => Ok(None),
-            _ => Err(rejected(CompanionRejection::StateChanged)),
+        let changed = || rejected(CompanionRejection::StateChanged);
+        let Some(draft) = self.draft_of(&held.stored, held.number).await? else {
+            return match revision {
+                None => Ok(None),
+                Some(_) => Err(changed()),
+            };
+        };
+        if draft.comments.is_empty() {
+            editable(&draft)?;
+            return match revision {
+                Some(seen) if seen != draft.revision => Err(changed()),
+                _ => Ok(None),
+            };
         }
+        if !writes {
+            return Err(rejected(CompanionRejection::CapabilityMissing));
+        }
+        if revision.as_deref() != Some(draft.revision.as_str()) {
+            return Err(changed());
+        }
+        editable(&draft)?;
+        if draft.head_oid != held.head || draft.comments.iter().any(outdated) {
+            return Err(rejected(CompanionRejection::DraftOutdated));
+        }
+        require_shown_whole(&draft)?;
+        Ok(Some(draft))
     }
 
     async fn submit_verdict(
@@ -635,7 +700,8 @@ impl CompanionHost {
                         submission,
                         admit,
                     )
-                    .await?
+                    .await
+                    .map_err(draft_changed)?
                 }
                 _ => {
                     let submit = ProviderReviewSubmit {

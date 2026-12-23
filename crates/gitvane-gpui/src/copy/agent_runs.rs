@@ -245,7 +245,7 @@ pub fn agent_access_repository(name: &str) -> String {
 pub const AGENT_ACCESS_SETTINGS_NOT_SET: &str = "No choice has been made yet for this repository";
 pub const AGENT_ACCESS_SETTINGS_LOADING: &str = "Loading the current choice\u{2026}";
 pub const AGENT_ACCESS_REMOTE_NOTICE: &str = "This choice belongs to the computer where this repository lives. Set it there with \
-     gv repo agents set.";
+     gv repo settings set agents.runs.";
 pub const AGENT_ACCESS_LOAD_FAILED: &str = "Could not load where agents may run";
 pub const AGENT_ACCESS_CHANGE_SETTING: &str = "Change setting";
 pub const AGENT_ACCESS_WAITING_FOR_CHOICE: &str =

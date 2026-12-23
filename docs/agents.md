@@ -1,0 +1,72 @@
+# Where agents may run
+
+GitVane starts coding agents only where you allow it. You decide this for each repository.
+
+| Choice | What it means |
+|---|---|
+| **Not allowed** | No agent starts in this repository. |
+| **On this computer** | The agent runs as you. It can read and change your files, use your keys and your network, and change GitVane's own settings. |
+| **In a microVM** | The agent runs in a small virtual machine and works on a copy of the repository's files. This needs virtualization on this computer and a download. |
+
+GitVane never switches between the last two on its own. If a microVM cannot start, the run fails with the reason.
+
+## Setting the choice
+
+- **In the app:** open the settings of the repository and select **Agents**. GitVane also asks when you start an agent in a repository that has no choice yet.
+- **On the command line:**
+
+  ```
+  gv repo settings get agents.runs
+  gv repo settings set agents.runs not-allowed
+  gv repo settings set agents.runs this-computer
+  gv repo settings set agents.runs microvm
+  ```
+
+The choice is stored in your own GitVane data on this computer. Repository files, team documents, pull requests and remotes cannot set or change it. For a repository on another machine, set it on that machine.
+
+A repository that already had agent runs in a microVM keeps **In a microVM** without a question.
+
+## On this computer
+
+Choose this only for code and tasks you trust.
+
+- Each run gets its own worktree. This avoids mix-ups with your checkout. **It does not protect you:** the agent can still reach everything you can reach.
+- The agent program gets a short list of environment variables, such as `HOME`, `USER`, `SHELL`, the language settings and the certificate paths. Other variables of your session, for example tokens, are not passed on. Files with credentials in your home directory stay readable for the agent.
+- When a run ends or you stop it, GitVane ends the program and the processes that belong to it. A program that the agent has detached from them can keep running.
+
+## Commits that were not made here
+
+In a repository set to **On this computer**, agents and local checks run the code of the commit as you. GitVane therefore asks before the first run on a commit that it cannot recognize as yours. It recognizes commits that are on your own remote and commits you made on this computer.
+
+The question can also appear for your own work, for example after a rebase or a cherry-pick that you have not pushed.
+
+Confirm only a commit you have looked at. The confirmation is valid for that one commit:
+
+```
+gv repo confirm-fork <full commit id>
+```
+
+If you bring foreign code into a commit of your own, for example with a squash merge, GitVane does not ask.
+
+## Runs without a choice
+
+A run that was started without you waits in the queue until you choose where agents may run. The **Agents** view and `gv agent run list` show this as the reason.
+
+## Model accounts
+
+Agents use the model accounts from **Settings, Model providers**. When an account is paid by API key, GitVane asks once how agents may use it:
+
+- **Subscription first, API key when it is at its limit or busy:** the key is charged only while the subscription cannot take the run.
+- **Subscription only:** at the limit of the subscription, a run waits or ends with the reason. The key is used only when you choose it for a run.
+- **API key first:** at the spending limit of the key, the run ends with the reason. It does not move to the subscription.
+
+If you have only an API key account, the question is whether agents may use it at all. Without an answer the key is not used, unless you choose it for a run.
+
+You can change the answer in the account settings or with:
+
+```
+gv account model list
+gv account model automatic <account-id> <subscription-first|subscription-only|api-key-first>
+```
+
+GitVane does not hand the API key to the agent program. The program gets a value that is valid for this run only and an address on this computer. GitVane adds the key when it forwards the request.

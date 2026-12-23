@@ -700,7 +700,7 @@ fn push_checkpoint_fences_before_remote_ref_publication() {
     let phases = std::sync::Mutex::new(Vec::new());
     let error = push_branch_with_checkpoint(
         repo_path(&fixture),
-        &push_request(false),
+        &push_request(),
         &source,
         &|phase| {
             phases.lock().unwrap().push(phase);

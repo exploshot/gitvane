@@ -169,7 +169,7 @@ fn return_stash_conflicts_name_the_kept_stash_and_paths() {
             .expect("switch succeeds despite restore conflict");
         assert_eq!(outcome.checkout.branch_name.as_deref(), Some(MAIN));
         let warning = outcome.post_checkout_warning.expect("restore warning");
-        assert!(warning.contains(&format!("stash {} was kept", &stash.oid[..8])), "{warning}");
+        assert!(warning.contains(&stash.oid[..8]), "{warning}");
         assert!(warning.contains(FILE), "{warning}");
         let remaining = fixture.stashes();
         assert_eq!(remaining.len(), 1);

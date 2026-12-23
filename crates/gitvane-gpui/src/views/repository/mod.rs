@@ -2426,15 +2426,17 @@ impl RepositoryView {
                 .collect(),
             _ => Vec::new(),
         };
-        layout::column(layout::COMPACT).child(input).child(crate::molecules::select_row(
-            picker,
-            label,
-            copy::COMPARE_PICK_REF,
-            crate::molecules::SelectState { open, enabled: true },
-            Pick::Menu,
-            choices,
-            &on_pick,
-        ))
+        layout::column(layout::COMPACT)
+            .child(crate::molecules::select_row(
+                picker,
+                label,
+                copy::COMPARE_PICK_REF,
+                crate::molecules::SelectState { open, enabled: true },
+                Pick::Menu,
+                choices,
+                &on_pick,
+            ))
+            .child(input)
     }
 
     pub(super) fn compare_with_head(&mut self, target: Option<String>, cx: &mut Context<Self>) {

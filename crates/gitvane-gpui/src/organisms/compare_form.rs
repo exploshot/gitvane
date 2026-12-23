@@ -23,7 +23,7 @@ pub fn compare_form_panel(
         .debug_selector(|| COMPARE_FORM_SELECTOR.to_owned())
         .flex()
         .flex_none()
-        .items_center()
+        .items_end()
         .gap_2()
         .p_2()
         .border_b_1()

@@ -16,7 +16,7 @@ use agents::{AccountPool, AccountPreference, ModelAccount, SystemAccountPoolCloc
 use sha2::{Digest, Sha256};
 use shared_errors::{MicroVmSessionId, Result};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::agent_runtime::{RunAttempt, RunState};
 use shared_types::agent_tooling::ModelField;
@@ -207,7 +207,7 @@ fn seed_accounts_with_swapped_credentials(fixture: &Fixture) {
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: 1,
-            automatic_use: false,
+            key_account_use: KeyAccountUse::Unasked,
             run_limit: None,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 5),
     'crates/git-engine': ('git-engine', 141),
-    'crates/store': ('store', 108),
+    'crates/store': ('store', 110),
     'crates/providers': ('providers', 60),
     'crates/shared-types': ('shared-types', 58),
     'crates/workspace-runtime': ('workspace-runtime', 126),
@@ -25,7 +25,7 @@ STANDALONE_TARGETS = {
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
-ACCOUNT_POOL_TEST_COUNT = 17
+ACCOUNT_POOL_TEST_COUNT = 18
 AGENTS_INTEGRATION_MODULE_FILES = 19
 EXPECTED_AGENT_ROOT_FILES = 12
 EXPECTED_GIT_ENGINE_REQUIRED_TESTS = 7

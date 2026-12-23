@@ -11,7 +11,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail, RunSpendingLimit,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, KeyAccountUse, LoginEmail, RunSpendingLimit,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -573,7 +573,10 @@ fn account_view(
         availability,
         login_command,
         login_email,
-        automatic_use: profile.automatic_use,
+        automatic_use: matches!(
+            profile.key_account_use,
+            KeyAccountUse::WhenNeeded | KeyAccountUse::First
+        ),
         run_limit: profile
             .run_spending_limit()
             .map_err(|reason| Error::AccountRegistry { reason })?,
@@ -1050,7 +1053,7 @@ fn new_profile(registry: &AccountRegistry, tool: AccountToolKind) -> Result<Acco
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: now,
         updated_at_unix_seconds: now,

@@ -13,7 +13,7 @@ use providers::transport::{
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmStage};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use std::sync::{Arc, Mutex};
 use store::{AccountRegistryMutation, open_app_sql_store};
@@ -99,7 +99,7 @@ fn profile(id: &str) -> AccountProfile {
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: ACCOUNT_CONCURRENCY,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,

@@ -4668,7 +4668,7 @@ fn add_live_account(
             concurrency_cap: 1,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
-            automatic_use: false,
+            key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
             run_limit: None,
         }),
     )

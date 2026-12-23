@@ -16,6 +16,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    KeyAccountUse,
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_runtime::{AgentContextRef, AgentRunInput, BoundedText};
@@ -146,7 +147,7 @@ fn pool_fixture() -> Result<Arc<AccountPool>> {
                 credential: AccountCredentialReference::SubscriptionProfile,
                 enabled: true,
                 concurrency_cap: POOL_ACCOUNT_CAP,
-                automatic_use: false,
+                key_account_use: KeyAccountUse::Unasked,
                 run_limit: None,
                 created_at_unix_seconds: ACCOUNT_TIMESTAMP,
                 updated_at_unix_seconds: ACCOUNT_TIMESTAMP,

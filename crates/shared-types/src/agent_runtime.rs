@@ -206,13 +206,18 @@ impl From<RunGroupId> for String {
 #[serde(rename_all = "camelCase")]
 pub enum IsolationClass {
     MicroVm,
+    Host,
 }
 
 const MICRO_VM_LABEL: &str = "microVM";
+const HOST_LABEL: &str = "On this computer";
 
 impl fmt::Display for IsolationClass {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(MICRO_VM_LABEL)
+        formatter.write_str(match self {
+            Self::MicroVm => MICRO_VM_LABEL,
+            Self::Host => HOST_LABEL,
+        })
     }
 }
 

@@ -8,7 +8,7 @@ use gitvane_cli::{
 };
 use serde_json::{Value, json};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
 use shared_types::flow::{FlowNodeType, FlowPackage};
 use shared_types::{
@@ -1434,7 +1434,7 @@ fn an_mcp_client_cannot_start_a_run_with_an_account_paid_by_key() {
                 },
                 enabled: true,
                 concurrency_cap: 1,
-                automatic_use: true,
+                key_account_use: KeyAccountUse::WhenNeeded,
                 run_limit: None,
                 created_at_unix_seconds: 1,
                 updated_at_unix_seconds: 1,

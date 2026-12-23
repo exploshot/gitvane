@@ -39,7 +39,9 @@ pub use model_key::ModelKeyRefusal;
 mod rate_limit_kind;
 pub use rate_limit_kind::RateLimitKind;
 mod agent_run;
-pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
+pub use agent_run::{
+    AgentRunChoiceChannel, AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField,
+};
 mod invalid_request_site;
 pub use invalid_request_site::InvalidRequestSite;
 mod agent_history;

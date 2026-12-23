@@ -1,5 +1,7 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{AgentToolingRejection, InvalidRequestSite, MicroVmRefusal};
 
 const ISOLATION_REASON_SEPARATOR: &str = ": ";
@@ -99,6 +101,36 @@ pub enum AgentRunError {
     Persistence,
     #[error("secure agent run identifier generation failed")]
     RandomUnavailable,
+    #[error("no agent starts in this repository")]
+    RunsNotAllowed { repository_id: String },
+    #[error("repository {repository_id} has no agent run choice yet")]
+    ChoiceRequired { repository_id: String },
+    #[error(
+        "commit {head_commit} in repository {repository_id} comes from outside the repository and needs confirmation"
+    )]
+    ForkConfirmationRequired { repository_id: String, head_commit: String },
+    #[error("the agent run choice can only be set from this computer, not over {channel}")]
+    ChoiceSetterRefused { channel: AgentRunChoiceChannel },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentRunChoiceChannel {
+    Mcp,
+    Daemon,
+    Remote,
+    Companion,
+}
+
+impl fmt::Display for AgentRunChoiceChannel {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Mcp => "MCP",
+            Self::Daemon => "the daemon",
+            Self::Remote => "a remote computer",
+            Self::Companion => "the companion",
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]

@@ -14,9 +14,17 @@ use super::{
         sync_containing_directory,
     },
     keyspace::MAX_RECORD_BYTES,
+    registry::{AGENT_RUN_CHOICES, AGENT_RUN_FORK_CONFIRMATIONS},
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
 use crate::error::{store_err, store_failure};
+
+const IMPORT_DROPPED_PREFIXES: &[&[u8]] =
+    &[AGENT_RUN_CHOICES.prefix().bytes, AGENT_RUN_FORK_CONFIRMATIONS.prefix().bytes];
+
+fn import_drops_key(key: &[u8]) -> bool {
+    IMPORT_DROPPED_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+}
 
 pub const EXPORT_MAGIC: &[u8; 8] = b"GVSTORE\0";
 pub const EXPORT_FORMAT: u32 = 1;
@@ -180,6 +188,9 @@ pub(super) fn import(source: &Path, destination: &Path) -> Result<(), Error> {
             for _ in 0..count {
                 let key = read_chunk(&mut reader)?;
                 let value = read_chunk(&mut reader)?;
+                if import_drops_key(key.as_slice()) {
+                    continue;
+                }
                 table
                     .insert(key.as_slice(), value.as_slice())
                     .map_err(store_err("insert", ENGINE_SUBJECT))?;

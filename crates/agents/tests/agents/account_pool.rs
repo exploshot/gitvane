@@ -9,6 +9,7 @@ use agents::{
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    KeyAccountUse,
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
@@ -133,7 +134,7 @@ fn definitions() -> (AccountRegistry, Vec<ModelAccount>) {
             credential: AccountCredentialReference::SubscriptionProfile,
             enabled: true,
             concurrency_cap: CAP,
-            automatic_use: false,
+            key_account_use: KeyAccountUse::Unasked,
             run_limit: None,
             created_at_unix_seconds: 1,
             updated_at_unix_seconds: 1,
@@ -234,6 +235,33 @@ fn accounts_times_cap_run_and_next_queues() {
     assert_eq!(
         leases.iter().filter(|item| item.account_id == account_id(SECOND_ACCOUNT)).count(),
         CAP
+    );
+}
+
+#[test]
+fn key_first_accounts_come_before_subscriptions_and_never_fall_back_at_their_limit() {
+    let (registry, mut accounts) = definitions();
+    accounts[0].preference = AccountPreference::KeyFirst;
+    let clock = Arc::new(FakeClock(AtomicI64::new(NOW_MS)));
+    let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
+    let (first, second) = (account_id(FIRST_ACCOUNT), account_id(SECOND_ACCOUNT));
+
+    let leases: Vec<AccountLease> = RUN_IDS
+        .into_iter()
+        .map(|id| lease(pool.acquire(&package(id, None, true)).expect("admit")))
+        .collect();
+    let chosen: Vec<_> = leases.iter().map(|entry| entry.account_id.clone()).collect();
+    assert_eq!(chosen, [first.clone(), first.clone(), second.clone(), second.clone()]);
+
+    let limited_run = package(RUN_IDS[0], None, false);
+    let limited = pool.limited(&leases[0], &limited_run, &stated_limit()).expect("limited");
+    assert_eq!(limited, PoolAdmission::Queued);
+
+    let waiting_run = package(QUEUED_ID, None, false);
+    let refused = pool.acquire(&waiting_run);
+    assert!(
+        matches!(refused, Err(Error::AgentRun { reason: AgentRunError::PoolCooling })),
+        "{refused:?}"
     );
 }
 

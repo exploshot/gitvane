@@ -41,6 +41,7 @@ impl AccountPoolClock for SystemAccountPoolClock {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AccountPreference {
+    KeyFirst,
     Included,
     Metered,
     #[default]
@@ -753,7 +754,16 @@ impl PoolState {
             }
             index
         } else {
-            let available = eligible
+            let key_first_eligible: Vec<usize> = eligible
+                .iter()
+                .copied()
+                .filter(|index| {
+                    self.accounts[*index].account.preference == AccountPreference::KeyFirst
+                })
+                .collect();
+            let candidates =
+                if key_first_eligible.is_empty() { &eligible } else { &key_first_eligible };
+            let available = candidates
                 .iter()
                 .copied()
                 .filter(|index| {
@@ -776,7 +786,7 @@ impl PoolState {
             match available {
                 Some(index) => index,
                 None if !package.wait_for_cooling
-                    && eligible.iter().all(|index| self.accounts[*index].cooling.is_some()) =>
+                    && candidates.iter().all(|index| self.accounts[*index].cooling.is_some()) =>
                 {
                     return Err(Error::AgentRun { reason: AgentRunError::PoolCooling });
                 }

@@ -9,8 +9,8 @@ use gitvane_core::model_providers::{
 use providers::model_keys::{MAX_MODEL_SECRET_BYTES, ModelSecret};
 use shared_errors::Error;
 use shared_types::account_registry::{
-    AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP, OPENROUTER_DEFAULT_MODEL,
-    OPENROUTER_SERVICE_URL,
+    AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP, KeyAccountUse,
+    OPENROUTER_DEFAULT_MODEL, OPENROUTER_SERVICE_URL,
 };
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollment,
@@ -630,9 +630,14 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                     }
                 }
                 ModelAccountCommand::Automatic { account_id, enabled } => {
-                    store::AccountRegistryMutation::SetAutomaticUse {
+                    let key_account_use = if enabled {
+                        KeyAccountUse::WhenNeeded
+                    } else {
+                        KeyAccountUse::OnlyWhenChosen
+                    };
+                    store::AccountRegistryMutation::SetKeyAccountUse {
                         account: model_account_id(account_id)?,
-                        automatic_use: enabled,
+                        key_account_use,
                     }
                 }
                 ModelAccountCommand::Limit { account_id, limit } => {

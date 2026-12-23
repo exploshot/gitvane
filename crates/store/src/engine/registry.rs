@@ -3,6 +3,7 @@ use shared_types::{
     agent_tooling::ToolApprovalScope,
     companion::{CompanionActionRecord, CompanionDevice},
     pull_request_snapshot::PullRequestSnapshotManifest,
+    repository_agent_choice::{StoredForkRunConfirmation, StoredRepositoryAgentChoice},
     repository_insights::HistorySizeReport,
 };
 
@@ -101,6 +102,16 @@ pub const PROVIDER_PROFILES: Keyspace<StoredProviderProfile> =
 
 pub const PROVIDER_PROFILE_GENERATION: Keyspace<()> =
     Keyspace::new("durable.provider_profile_generation", &[0x30, 0x04], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_CHOICES: Keyspace<StoredRepositoryAgentChoice> =
+    Keyspace::new("durable.agent_run_choices", &[0x30, 0x05], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_FORK_CONFIRMATIONS: Keyspace<StoredForkRunConfirmation> = Keyspace::new(
+    "durable.agent_run_fork_confirmations",
+    &[0x30, 0x06],
+    1,
+    DurabilityClass::Synced,
+);
 
 pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
     Keyspace::new("durable.jira_progress", &[0x31, 0x05], 1, DurabilityClass::Synced);
@@ -837,6 +848,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         DEPENDENCY_POLICIES.descriptor(),
         PROVIDER_PROFILES.descriptor(),
         PROVIDER_PROFILE_GENERATION.descriptor(),
+        AGENT_RUN_CHOICES.descriptor(),
+        AGENT_RUN_FORK_CONFIRMATIONS.descriptor(),
         JIRA_PROGRESS.descriptor(),
         JIRA_QUEUE.descriptor(),
         ISSUE_MARKS.descriptor(),
@@ -1055,6 +1068,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     DEPENDENCY_POLICIES.prefix(),
     PROVIDER_PROFILES.prefix(),
     PROVIDER_PROFILE_GENERATION.prefix(),
+    AGENT_RUN_CHOICES.prefix(),
+    AGENT_RUN_FORK_CONFIRMATIONS.prefix(),
     JIRA_PROGRESS.prefix(),
     JIRA_QUEUE.prefix(),
     ISSUE_MARKS.prefix(),

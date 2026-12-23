@@ -31,6 +31,7 @@ pub use commit_index::{
 
 mod account_registry;
 mod agent_records;
+mod agent_run_choice;
 mod authorized_repository;
 mod branch_health_cache;
 mod issue_cache_store;
@@ -106,6 +107,10 @@ mod pull_request_snapshot_bodies;
 pub use pull_request_snapshot_bodies::SnapshotBody;
 mod review_marks;
 mod stack_resolution;
+pub use agent_run_choice::{
+    confirm_fork_run, get_repository_agent_choice, has_confirmed_fork_run,
+    set_repository_agent_choice,
+};
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{

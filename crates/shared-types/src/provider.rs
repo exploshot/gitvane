@@ -829,6 +829,13 @@ pub struct ProviderCheckPage {
     pub diagnostics: Vec<ProviderCheckDiagnostic>,
 }
 
+impl ProviderCheckPage {
+    pub fn uncounted(&self) -> Option<&str> {
+        let first = self.diagnostics.first().filter(|_| self.items.is_empty())?;
+        Some(&first.message)
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheckDiagnostic {

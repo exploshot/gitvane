@@ -784,7 +784,7 @@ impl Adapter {
                         Vec::new(),
                     )
                 } else {
-                    let page = adapter
+                    let read = adapter
                         .merge_request_pipelines(
                             repository,
                             request.number,
@@ -792,7 +792,10 @@ impl Adapter {
                             cursor,
                         )
                         .await?;
-                    (page, Vec::new())
+                    return Ok(ProviderCheckPage {
+                        diagnostics: read.uncounted,
+                        ..check_page(read.page, Vec::new())
+                    });
                 }
             }
         };

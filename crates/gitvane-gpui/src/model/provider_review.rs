@@ -10,7 +10,7 @@ use gitvane_core::provider_commands::ReferenceUrls;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
-use shared_types::check_outcome::CheckOutcome;
+use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
@@ -44,7 +44,7 @@ use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::issue_ranges::{merged_issue_keys, referenced_issue_keys};
 use crate::model::person_picture::{email_picture, login_picture};
 use crate::model::pr_list_query::RowFacts;
-use crate::model::pull_requests::{CiCounts, checks_ci, unsuccessful_checks};
+use crate::model::pull_requests::{CiCounts, checks_ci, row_ci, unsuccessful_checks};
 use crate::model::rebase::short_oid;
 use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
@@ -925,6 +925,13 @@ impl ProviderReviewModel {
         &self.checks
     }
 
+    pub fn checks_empty(&self) -> &'static str {
+        match self.checks_coverage {
+            ChecksCoverage::ForkOnly => copy::PR_ACTION_CHECKS_FORK,
+            _ => copy::REVIEW_CHECKS_EMPTY,
+        }
+    }
+
     pub fn check_runs(&self) -> &[CheckRun] {
         &self.check_runs
     }
@@ -1776,16 +1783,19 @@ impl ProviderReviewModel {
         row.detail.state = Some(query_state(request.state));
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
-        row.detail.checks_unknown = self.checks_coverage != ChecksCoverage::Complete;
+        row.detail.checks_block = self.checks_coverage.block();
         let cancelled = Some(cancelled);
         let unsuccessful = unsuccessful_checks(failed, cancelled);
-        if !row.detail.checks_unknown {
+        if row.detail.checks_block.is_none() {
             row.detail.unsuccessful_checks = Some(unsuccessful);
             row.detail.ci = checks_ci(CiCounts { passed, failed, cancelled, pending });
             row.detail.checks = Some(copy::repo_pr_checks(passed, failed, cancelled, pending));
         } else {
             row.detail.unsuccessful_checks =
                 row.detail.unsuccessful_checks.max((unsuccessful > 0).then_some(unsuccessful));
+        }
+        if self.checks_coverage == ChecksCoverage::ForkOnly {
+            row.detail.ci = Some(row_ci(FORK_PIPELINE_NOT_COUNTED.to_owned(), None));
         }
         if row.detail.conflicts.is_some() || row.detail.mergeability.is_some() {
             row.detail.refresh_mergeability();
@@ -2415,14 +2425,29 @@ pub fn patch_download_name(path: &str) -> String {
 enum ChecksCoverage {
     Unloaded,
     Partial,
+    ForkOnly,
     Complete,
+}
+
+impl ChecksCoverage {
+    fn block(self) -> Option<&'static str> {
+        match self {
+            Self::Unloaded | Self::Partial => Some(copy::PR_ACTION_CHECKS_UNKNOWN),
+            Self::ForkOnly => Some(copy::PR_ACTION_CHECKS_FORK),
+            Self::Complete => None,
+        }
+    }
 }
 
 fn checks_coverage(status: &ProviderReviewStatus) -> ChecksCoverage {
     let complete = status.checks.next_cursor.is_none()
         && status.statuses.next_cursor.is_none()
         && !status.diagnostics.iter().any(is_checks_diagnostic);
-    if complete { ChecksCoverage::Complete } else { ChecksCoverage::Partial }
+    match (complete, status.checks.uncounted()) {
+        (false, _) => ChecksCoverage::Partial,
+        (true, Some(_)) => ChecksCoverage::ForkOnly,
+        (true, None) => ChecksCoverage::Complete,
+    }
 }
 
 fn is_checks_diagnostic(diagnostic: &ProviderReviewDiagnostic) -> bool {

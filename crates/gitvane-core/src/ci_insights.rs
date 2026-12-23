@@ -326,6 +326,7 @@ async fn gitlab_attempts(
                 adapter
                     .merge_request_pipelines(repository, request.number, &request.head_oid, cursor)
                     .await
+                    .map(|read| read.page)
             } else {
                 adapter.pipelines(repository, &request.head_oid, cursor).await
             }

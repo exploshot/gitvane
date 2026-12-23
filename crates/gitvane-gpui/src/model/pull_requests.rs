@@ -13,7 +13,7 @@ use shared_errors::{
     error_class_for_code,
 };
 use shared_types::ViewerTeams;
-use shared_types::check_outcome::CheckOutcome;
+use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxStateCounts};
@@ -311,7 +311,7 @@ pub fn ci_status_kind(rollup: &str) -> StatusKind {
     }
 }
 
-fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
+pub(super) fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
         Some(CiCounts { passed, failed, cancelled, pending }) => {
@@ -636,7 +636,7 @@ pub struct PullRequestRowDetail {
     pub description: Option<String>,
     pub draft: bool,
     pub unsuccessful_checks: Option<i64>,
-    pub checks_unknown: bool,
+    pub checks_block: Option<&'static str>,
     pub stack_designation: Option<String>,
     pub stack_name: Option<String>,
     pub ci: Option<RowCi>,
@@ -648,7 +648,7 @@ pub struct PullRequestRowDetail {
 impl PullRequestRowDetail {
     pub fn refresh_mergeability(&mut self) {
         let blocked = self.draft
-            || self.checks_unknown
+            || self.checks_block.is_some()
             || self
                 .ci
                 .as_ref()
@@ -896,7 +896,8 @@ pub(super) fn row_detail(
         unsuccessful_checks: display
             .ci_failure_count
             .map(|failed| unsuccessful_checks(failed, display.ci_cancelled_count)),
-        checks_unknown: false,
+        checks_block: (display.ci_rollup.as_deref() == Some(FORK_PIPELINE_NOT_COUNTED))
+            .then_some(copy::PR_ACTION_CHECKS_FORK),
         stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),
             display.stack_position,

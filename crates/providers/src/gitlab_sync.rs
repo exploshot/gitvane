@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use reqwest::Url;
 use serde_json::Value;
 use shared_errors::{Error, Result};
+use shared_types::check_outcome::FORK_PIPELINE_NOT_COUNTED;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::{
     MAX_AVATAR_URL_BYTES, PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
@@ -730,7 +731,9 @@ fn parse_gitlab_record(
                 | "canceled"
                 | "skipped"
                 | "manual"
-                | "scheduled" => (!ran_in_fork).then_some(status),
+                | "scheduled" => {
+                    Some(if ran_in_fork { FORK_PIPELINE_NOT_COUNTED.to_owned() } else { status })
+                }
                 _ => return Err(wire::rejected("head_pipeline.status").into()),
             }
         }

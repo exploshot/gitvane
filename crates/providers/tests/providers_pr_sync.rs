@@ -24,6 +24,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::Result;
+use shared_types::check_outcome::{CheckOutcome, FORK_PIPELINE_NOT_COUNTED};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -671,7 +672,9 @@ async fn gitlab_fork_source_branch_is_not_a_same_project_stack_parent() {
     let population = page.items.len();
     assert_eq!(population, 1);
     assert_eq!(page.items[0].facts.head_ref_name, None);
-    assert_eq!(page.items[0].facts.ci_status, None);
+    assert_eq!(page.items[0].facts.ci_status.as_deref(), Some(FORK_PIPELINE_NOT_COUNTED));
+    assert_eq!(page.items[0].display.ci_rollup, page.items[0].facts.ci_status);
+    assert_eq!(CheckOutcome::of(FORK_PIPELINE_NOT_COUNTED), CheckOutcome::Neutral);
     assert!(page.items[0].facts.presence.ci_status);
     assert_eq!(page.items[0].facts.base_ref_name.as_deref(), Some("main"));
     transport.assert_exhausted(1);

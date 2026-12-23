@@ -345,6 +345,7 @@ async fn run_read(
                             views::sanitize(&item.status)
                         )
                     })
+                    .chain(page.uncounted().map(views::sanitize))
                     .collect::<Vec<_>>()
                     .join("\n"),
             };

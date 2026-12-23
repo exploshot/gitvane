@@ -124,6 +124,9 @@ pub fn provider_review(detail: &ProviderReviewDetail) -> Result<String, Error> {
             lines.push(format!("{REVIEW_MORE_LABEL}\t{label}"));
         }
     }
+    if let Some(reason) = detail.checks.uncounted() {
+        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(reason)));
+    }
     for diagnostic in &detail.diagnostics {
         lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
     }

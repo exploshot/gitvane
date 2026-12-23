@@ -1,7 +1,9 @@
+use std::path::PathBuf;
+
 use shared_errors::{DiscardRejection, Error, Result};
 use shared_types::{
-    DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardRestoreOutcome, DiscardSummary,
-    HunkLineSelection, ResetOutcome, ResetRequest,
+    DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardSummary, HunkLineSelection,
+    ResetOutcome, ResetRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -64,6 +66,7 @@ pub enum DiscardRetry {
 pub struct DiscardSaveRequired {
     pub paths: Vec<String>,
     pub reason: String,
+    pub path: PathBuf,
     pub retry: DiscardRetry,
 }
 
@@ -73,6 +76,7 @@ pub fn save_required_plan(
     failure: &'static str,
     checkout: bool,
     operations: &[MutationOperation],
+    path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
     let (paths, reason) = save_required(error)?;
     let retry = OperationPlan {
@@ -81,7 +85,7 @@ pub fn save_required_plan(
         failure,
         checkout,
     };
-    Some(DiscardSaveRequired { paths, reason, retry: DiscardRetry::Plan(retry) })
+    Some(DiscardSaveRequired { paths, reason, path, retry: DiscardRetry::Plan(retry) })
 }
 
 pub fn save_required_mutation(
@@ -90,6 +94,7 @@ pub fn save_required_mutation(
     failure: &'static str,
     operations: &[MutationOperation],
     follow: Option<WorkingSelection>,
+    path: PathBuf,
 ) -> Option<DiscardSaveRequired> {
     let (paths, reason) = save_required(error)?;
     let retry = WorkingMutation {
@@ -98,7 +103,7 @@ pub fn save_required_mutation(
         operations: retry_without_backup(operations, &paths),
         follow,
     };
-    Some(DiscardSaveRequired { paths, reason, retry: DiscardRetry::Mutation(retry) })
+    Some(DiscardSaveRequired { paths, reason, path, retry: DiscardRetry::Mutation(retry) })
 }
 
 pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutcome> {
@@ -112,24 +117,46 @@ pub fn discard_capture(results: &[MutationResult]) -> Option<DiscardCaptureOutco
     (outcome != DiscardCaptureOutcome::default()).then_some(outcome)
 }
 
-pub fn discard_summary(operations: &[MutationOperation]) -> String {
-    let found = operations.iter().find_map(|operation| match operation {
-        MutationOperation::RestorePaths { paths, .. } => {
-            Some(copy::discard_files_message(paths.len()))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscardMutationSummary {
+    Files(usize),
+    Lines(usize),
+    Hunk,
+    ResetHard,
+    Unknown,
+}
+
+impl DiscardMutationSummary {
+    pub fn text(self) -> String {
+        match self {
+            Self::Files(count) => copy::discard_files_message(count),
+            Self::Lines(count) => copy::discard_lines_message(count),
+            Self::Hunk => copy::DISCARD_HUNK_MESSAGE.to_owned(),
+            Self::ResetHard => copy::DISCARD_RESET_HARD_MESSAGE.to_owned(),
+            Self::Unknown => copy::DISCARD_UNKNOWN_OPERATION_MESSAGE.to_owned(),
         }
-        MutationOperation::DiscardHunk { selection, .. } => Some(match &selection.lines {
-            HunkLineSelection::WholeHunk => copy::DISCARD_HUNK_MESSAGE.to_owned(),
-            HunkLineSelection::Lines { line_indices } => {
-                copy::discard_lines_message(line_indices.len())
-            }
-        }),
-        MutationOperation::ResetBranch { .. } => Some(copy::DISCARD_RESET_HARD_MESSAGE.to_owned()),
-        _ => None,
-    });
-    match found {
-        Some(summary) => summary,
-        None => copy::DISCARD_RESET_HARD_MESSAGE.to_owned(),
     }
+}
+
+pub fn discard_summary(operations: &[MutationOperation]) -> DiscardMutationSummary {
+    for operation in operations {
+        match operation {
+            MutationOperation::RestorePaths { paths, .. } => {
+                return DiscardMutationSummary::Files(paths.len());
+            }
+            MutationOperation::DiscardHunk { selection, .. } => {
+                return match &selection.lines {
+                    HunkLineSelection::WholeHunk => DiscardMutationSummary::Hunk,
+                    HunkLineSelection::Lines { line_indices } => {
+                        DiscardMutationSummary::Lines(line_indices.len())
+                    }
+                };
+            }
+            MutationOperation::ResetBranch { .. } => return DiscardMutationSummary::ResetHard,
+            _ => {}
+        }
+    }
+    DiscardMutationSummary::Unknown
 }
 
 #[derive(Debug, Default, Clone)]
@@ -144,14 +171,12 @@ pub enum DiscardsStatus {
 pub struct DiscardsModalModel {
     status: DiscardsStatus,
     delete_confirm: Option<String>,
-    restore_result: Option<(String, DiscardRestoreOutcome)>,
 }
 
 impl DiscardsModalModel {
     pub fn reset(&mut self) {
         self.status = DiscardsStatus::Loading;
         self.delete_confirm = None;
-        self.restore_result = None;
     }
 
     pub fn apply(&mut self, listing: Result<DiscardListing>) {
@@ -209,17 +234,6 @@ impl DiscardsModalModel {
         if let DiscardsStatus::Ready(listing) = &mut self.status {
             listing.entries.retain(|entry| entry.id != id);
         }
-        if self.restore_result.as_ref().is_some_and(|(restored, _)| restored == id) {
-            self.restore_result = None;
-        }
-    }
-
-    pub fn set_restore_result(&mut self, id: String, outcome: DiscardRestoreOutcome) {
-        self.restore_result = Some((id, outcome));
-    }
-
-    pub fn restore_result(&self) -> Option<(&str, &DiscardRestoreOutcome)> {
-        self.restore_result.as_ref().map(|(id, outcome)| (id.as_str(), outcome))
     }
 }
 

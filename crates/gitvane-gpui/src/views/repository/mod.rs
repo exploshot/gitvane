@@ -125,7 +125,7 @@ use crate::organisms::{
     SourceEditor, StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
     WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
-    compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
+    compare_form_panel, consequence_confirmation_without_shortcut, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
@@ -3896,7 +3896,7 @@ impl RepositoryView {
                     view.report_stage_warnings(&results, cx);
                     if let Some(capture) = discard_capture(&results) {
                         view.announce_discard(
-                            discard_summary(&retry_operations),
+                            discard_summary(&retry_operations).text(),
                             &capture,
                             path.clone(),
                             cx,
@@ -3905,8 +3905,14 @@ impl RepositoryView {
                     view.finish_mutation(action, path, cx);
                 }
                 Err(error) => {
-                    let prompt =
-                        save_required_mutation(&error, job, failure, &retry_operations, follow);
+                    let prompt = save_required_mutation(
+                        &error,
+                        job,
+                        failure,
+                        &retry_operations,
+                        follow,
+                        path.clone(),
+                    );
                     match (current || action.is_some(), prompt) {
                         (true, Some(prompt)) if view.discard_prompt.is_none() => {
                             view.open_discard_prompt(prompt, cx)
@@ -4518,7 +4524,7 @@ impl RepositoryView {
         self.pending_discard.as_ref().map(|target| {
             let confirm = entity.clone();
             let cancel = entity;
-            let panel = consequence_confirmation(
+            let panel = consequence_confirmation_without_shortcut(
                 DISCARD_CONFIRMATION,
                 &target.confirmation(),
                 &target.consequence(),
@@ -4529,16 +4535,9 @@ impl RepositoryView {
                     cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
                 }),
             );
-            deferred(modal_frame(panel).trap_focus(&self.discard_focus).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, window, cx| {
-                    if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
-                        this.cancel_discard(window, cx);
-                        cx.stop_propagation();
-                    }
-                },
-            )))
-            .with_priority(1)
-            .into_any_element()
+            guarded_destructive_overlay(panel, &self.discard_focus, cx, |view, window, cx| {
+                view.cancel_discard(window, cx)
+            })
         })
     }
 
@@ -6447,6 +6446,24 @@ fn scroll_bits(handle: &ScrollHandle) -> [u32; 2] {
 
 fn fill_overlay<E: Styled>(panel: E) -> E {
     panel.flex_1()
+}
+
+fn guarded_destructive_overlay(
+    panel: Div,
+    focus: &FocusHandle,
+    cx: &mut Context<RepositoryView>,
+    on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
+) -> AnyElement {
+    deferred(modal_frame(panel).trap_focus(focus).on_key_down(cx.listener(
+        move |this, event: &KeyDownEvent, window, cx| {
+            if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
+                on_cancel_key(this, window, cx);
+                cx.stop_propagation();
+            }
+        },
+    )))
+    .with_priority(1)
+    .into_any_element()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

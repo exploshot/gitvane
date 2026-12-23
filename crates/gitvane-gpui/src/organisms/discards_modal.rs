@@ -3,19 +3,16 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, div, px, rgb};
 use gpui_base::v_flex;
-use gpui_component::scroll::Scrollable;
-use shared_types::DiscardRestoreOutcome;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click,
-    badge, button, icon_button, meta_text, press, scrolled_rows, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
+    icon_button, meta_text, press, scrolled_rows, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     DISCARD_ACTION_DELETE, DISCARD_ACTION_RESTORE, DISCARDS_CLOSE_ID, DISCARDS_DELETE_CONFIRMATION,
     DISCARDS_EMPTY_SELECTOR, DISCARDS_FAILED_SELECTOR, DISCARDS_LIST_ID, DISCARDS_LOADING_SELECTOR,
-    DISCARDS_MODAL_SELECTOR, DISCARDS_RESULT_BANNER_ID, discards_action_id, discards_row_id,
-    discards_row_selector,
+    DISCARDS_MODAL_SELECTOR, discards_action_id, discards_row_id, discards_row_selector,
 };
 use crate::model::{
     ConsequenceView, DiscardRow, DiscardsModalAction, DiscardsModalModel, DiscardsStatus,
@@ -24,8 +21,8 @@ use crate::model::{
 use crate::molecules::content_layout as layout;
 use crate::molecules::fixed_column;
 use crate::organisms::{
-    ModalSections, ModalShell, modal_bar, modal_confirmation_with_ids, modal_empty, modal_footer,
-    modal_shell,
+    ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_bar, modal_empty,
+    modal_footer, modal_shell,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -49,7 +46,7 @@ pub fn discards_modal(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandle
         },
         ModalSections {
             header: header(on_action),
-            toolbar: toolbar(props, on_action),
+            toolbar: div(),
             body: body(props, on_action),
             footer: footer(props),
         },
@@ -75,20 +72,12 @@ fn header(on_action: &DiscardsModalHandler) -> Div {
         ))
 }
 
-fn toolbar(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> Div {
-    v_flex()
-        .flex_none()
-        .h(px(theme::DISCARDS_TOOLBAR_HEIGHT_PX))
-        .overflow_hidden()
-        .children(props.model.delete_confirm().map(|id| delete_confirmation(props, id, on_action)))
-}
-
-fn delete_confirmation(
-    props: &DiscardsModal<'_>,
+pub fn discards_delete_confirmation_panel(
+    model: &DiscardsModalModel,
     id: &str,
     on_action: &DiscardsModalHandler,
 ) -> Div {
-    let subject = match props.model.entries().iter().find(|entry| entry.id == id) {
+    let subject = match model.entries().iter().find(|entry| entry.id == id) {
         Some(entry) => copy::discard_row_files(&entry.paths),
         None => copy::DISCARDS_NO_PATHS.to_owned(),
     };
@@ -98,7 +87,7 @@ fn delete_confirmation(
         confirm: copy::DISCARDS_DELETE,
         subject,
     };
-    modal_confirmation_with_ids(
+    consequence_confirmation_without_shortcut(
         DISCARDS_DELETE_CONFIRMATION,
         &text,
         &ConsequenceView::none(),
@@ -117,33 +106,9 @@ fn body(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> Div {
                 return modal_empty(copy::DISCARDS_EMPTY, DISCARDS_EMPTY_SELECTOR);
             }
             let rows = discard_rows(entries, props.now);
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .children(
-                    props.model.restore_result().map(|(_, outcome)| restore_result_banner(outcome)),
-                )
-                .child(column_header())
-                .child(list(props, &rows, on_action))
+            v_flex().flex_1().min_h_0().child(column_header()).child(list(props, &rows, on_action))
         }
     }
-}
-
-fn restore_result_banner(outcome: &DiscardRestoreOutcome) -> Scrollable<Div> {
-    let palette = theme::palette();
-    v_flex()
-        .flex_none()
-        .gap(px(theme::SPACE_4_PX))
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(palette.border))
-        .max_h(px(theme::DISCARDS_RESULT_BANNER_MAX_HEIGHT_PX))
-        .scroll_y_fit(DISCARDS_RESULT_BANNER_ID)
-        .child(div().text_color(rgb(palette.text)).child(copy::discard_restore_summary(outcome)))
-        .children(outcome.conflicted_paths.iter().map(|conflict| {
-            div().text_color(rgb(palette.warning)).child(copy::discard_conflict_line(conflict))
-        }))
 }
 
 fn grid_row() -> Div {

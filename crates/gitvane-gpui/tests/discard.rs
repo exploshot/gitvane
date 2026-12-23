@@ -20,7 +20,7 @@ use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
-use crate::repository_mount::{commit_files, init_repository};
+use crate::repository_mount::{commit_files, init_repository, open_store_session};
 use crate::support;
 use crate::wait_support::block_until;
 
@@ -103,13 +103,8 @@ impl Mounted<'_> {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
-    let data = fixture.root.path().join("state");
-    let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
-    let session = crate::support::open_session(&fixture.tokio, database);
-    let canonical = fixture
-        .tokio
-        .block_on(session.open_repository(fixture.repository.clone()))
-        .expect("canonical");
+    let base = fixture.root.path().canonicalize().expect("canonical root");
+    let (_database, session, canonical) = open_store_session(&fixture.tokio, &base);
     let runtime = RepositoryRuntime::new(fixture.tokio.handle().clone(), Arc::clone(&session));
     let dashboard_runtime = DashboardRuntime::from_session(fixture.tokio.handle().clone(), session);
     let messages = cx.new(|_| MessageCentre::new());

@@ -570,6 +570,7 @@ impl RepositoryView {
         self.release_shown_stash(&operations);
         let request = self.session_request();
         let retry_operations = operations.clone();
+        let retry_path = path.clone();
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -587,8 +588,9 @@ impl RepositoryView {
                             for leftover in results.iter().filter_map(integration_leftover) {
                                 view.warn_leftover(Some(leftover), cx);
                             }
-                            let discard = discard_capture(&results)
-                                .map(|capture| (discard_summary(&retry_operations), capture));
+                            let discard = discard_capture(&results).map(|capture| {
+                                (discard_summary(&retry_operations).text(), capture)
+                            });
                             view.finish_plan_outcome(outcome, job, discard, cx);
                             if switched
                                 && view.graph_selected == selected
@@ -598,15 +600,19 @@ impl RepositoryView {
                             }
                         }
                         Err(error) => {
-                            match save_required_plan(
+                            let prompt = save_required_plan(
                                 &error,
                                 job,
                                 failure,
                                 checkout,
                                 &retry_operations,
-                            ) {
-                                Some(prompt) => view.open_discard_prompt(prompt, cx),
-                                None => {
+                                retry_path,
+                            );
+                            match prompt {
+                                Some(prompt) if view.discard_prompt.is_none() => {
+                                    view.open_discard_prompt(prompt, cx)
+                                }
+                                _ => {
                                     view.report_operation_error(failure, &error, cx);
                                     if !matches!(view.state, RepositoryState::Unavailable(_)) {
                                         view.reload(cx);

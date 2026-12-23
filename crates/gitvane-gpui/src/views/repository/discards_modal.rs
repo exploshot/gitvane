@@ -2,19 +2,24 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{AnyElement, App, Context, Window};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Context, FocusHandle, Window, div};
 
+use super::guarded_destructive_overlay;
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{DiscardsModalAction, DiscardsModalModel};
-use crate::organisms::{DiscardsModal, DiscardsModalHandler, discards_modal};
+use crate::organisms::{
+    DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
+};
 use workspace_runtime::mutations::MutationOperation;
 
 pub(super) struct DiscardsModalState {
     pub(super) model: DiscardsModalModel,
     pub(super) modal: ModalFocus,
+    delete_focus: FocusHandle,
     open: bool,
     path: PathBuf,
 }
@@ -24,6 +29,7 @@ impl DiscardsModalState {
         Self {
             model: DiscardsModalModel::default(),
             modal: ModalFocus::new(cx),
+            delete_focus: cx.focus_handle(),
             open: false,
             path: PathBuf::new(),
         }
@@ -111,7 +117,7 @@ impl RepositoryView {
         let on_action: DiscardsModalHandler = Rc::new(move |action, cx| {
             entity.update(cx, |view, cx| view.discards_modal_action(action, cx))
         });
-        Some(discards_modal(
+        let shell = discards_modal(
             &DiscardsModal {
                 model: &self.discards_modal.model,
                 now: epoch_seconds(SystemTime::now()),
@@ -119,6 +125,17 @@ impl RepositoryView {
                 scroll: &self.discards_modal.modal.scroll,
             },
             &on_action,
-        ))
+        );
+        let delete_overlay = self.discards_modal.model.delete_confirm().map(|id| {
+            let panel =
+                discards_delete_confirmation_panel(&self.discards_modal.model, id, &on_action);
+            guarded_destructive_overlay(
+                panel,
+                &self.discards_modal.delete_focus,
+                cx,
+                |view, _, cx| view.discards_modal_action(DiscardsModalAction::CancelDelete, cx),
+            )
+        });
+        Some(div().child(shell).children(delete_overlay).into_any_element())
     }
 }

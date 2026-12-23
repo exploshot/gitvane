@@ -1,16 +1,17 @@
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, KeyDownEvent, deferred};
+use gpui::{AnyElement, Context, SharedString};
 use shared_types::DiscardCaptureOutcome;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::RepositoryView;
+use super::guarded_destructive_overlay;
 use super::operations::push_note;
 use crate::copy;
-use crate::element_ids::{DISCARD_SAVE_REQUIRED_CONFIRMATION, is_destructive_dialog_cancel_key};
+use crate::element_ids::DISCARD_SAVE_REQUIRED_CONFIRMATION;
 use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{ConsequenceView, DiscardRetry, DiscardSaveRequired, ManagementConfirmation};
-use crate::organisms::{consequence_confirmation, modal_frame};
+use crate::organisms::consequence_confirmation_without_shortcut;
 
 impl RepositoryView {
     pub(super) fn open_discard_prompt(
@@ -23,8 +24,28 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn discard_prompt_checkout_current(&self, prompt: &DiscardSaveRequired) -> bool {
+        match &prompt.retry {
+            DiscardRetry::Plan(_) => self.path == prompt.path,
+            DiscardRetry::Mutation(_) => self.shown_path() == prompt.path,
+        }
+    }
+
     fn confirm_discard_prompt(&mut self, cx: &mut Context<Self>) {
         if let Some(prompt) = self.discard_prompt.take() {
+            if !self.discard_prompt_checkout_current(&prompt) {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Warning,
+                        copy::DISCARD_PROMPT_STALE.to_owned(),
+                        None,
+                        None,
+                        cx,
+                    )
+                });
+                cx.notify();
+                return;
+            }
             match prompt.retry {
                 DiscardRetry::Plan(plan) => self.spawn_plan(plan, cx),
                 DiscardRetry::Mutation(mutation) => self.run_mutation(mutation, None, cx),
@@ -47,12 +68,16 @@ impl RepositoryView {
                 title: copy::DISCARD_SAVE_REQUIRED_TITLE,
                 warning: copy::DISCARD_SAVE_REQUIRED_WARNING,
                 confirm: copy::DISCARD_WITHOUT_BACKUP,
-                subject: copy::discard_save_required_subject(&prompt.reason, &prompt.paths),
+                subject: prompt.reason.clone(),
             };
-            let panel = consequence_confirmation(
+            let consequence = ConsequenceView {
+                lines: prompt.paths.iter().cloned().map(SharedString::from).collect(),
+                ..ConsequenceView::none()
+            };
+            let panel = consequence_confirmation_without_shortcut(
                 DISCARD_SAVE_REQUIRED_CONFIRMATION,
                 &text,
-                &ConsequenceView::none(),
+                &consequence,
                 Box::new(move |_, _, cx| {
                     confirm.update(cx, |view, cx| view.confirm_discard_prompt(cx))
                 }),
@@ -60,16 +85,12 @@ impl RepositoryView {
                     cancel.update(cx, |view, cx| view.cancel_discard_prompt(cx))
                 }),
             );
-            deferred(modal_frame(panel).trap_focus(&self.discard_prompt_modal.focus).on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
-                        this.cancel_discard_prompt(cx);
-                        cx.stop_propagation();
-                    }
-                }),
-            ))
-            .with_priority(1)
-            .into_any_element()
+            guarded_destructive_overlay(
+                panel,
+                &self.discard_prompt_modal.focus,
+                cx,
+                |view, _, cx| view.cancel_discard_prompt(cx),
+            )
         })
     }
 
@@ -161,7 +182,6 @@ impl RepositoryView {
                                     )
                                 });
                             }
-                            view.discards_modal.model.set_restore_result(id.clone(), restored);
                             view.reload(cx);
                         }
                         None => push_note(&view.messages, copy::RESTORE_DISCARD_FAILED, None, cx),

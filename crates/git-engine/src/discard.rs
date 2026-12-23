@@ -507,6 +507,9 @@ fn lost_paths(
 }
 
 fn confirmed_mismatch(request: &DiscardRequest, lost: &[String]) -> bool {
+    if lost.is_empty() {
+        return false;
+    }
     let confirmed: BTreeSet<&str> =
         request.confirmed_unsaved_paths.iter().map(String::as_str).collect();
     let actual: BTreeSet<&str> = lost.iter().map(String::as_str).collect();

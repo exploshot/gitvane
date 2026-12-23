@@ -12,7 +12,7 @@ use crate::atoms::{
     ActionHandler, ClickHandler, ScrollRegion, dialog_actions, dialog_panel, section_title,
     text_input,
 };
-use crate::element_ids::{ConfirmationIds, FORM_DIALOG_BODY_ID};
+use crate::element_ids::FORM_DIALOG_BODY_ID;
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::molecules::{FocusTrap, backdrop, dismissable_overlay, empty_state};
 use crate::theme;
@@ -151,20 +151,6 @@ pub fn modal_confirmation(
         on_confirm,
         on_cancel,
     ))
-}
-
-pub fn modal_confirmation_with_ids(
-    ids: ConfirmationIds,
-    text: &ManagementConfirmation,
-    consequence: &ConsequenceView,
-    on_confirm: ClickHandler,
-    on_cancel: ClickHandler,
-) -> Div {
-    div()
-        .p_3()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(super::consequence_confirmation(ids, text, consequence, on_confirm, on_cancel))
 }
 
 pub fn modal_empty(line: impl Into<SharedString>, selector: &'static str) -> Div {

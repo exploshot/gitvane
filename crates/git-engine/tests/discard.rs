@@ -1039,6 +1039,78 @@ fn restore_paths_refuses_when_before_content_exceeds_the_repository_budget() {
 }
 
 #[test]
+fn restore_paths_refuses_a_confirmed_retry_whose_lost_set_no_longer_matches() {
+    let fixture = BareRemoteFixture::new("discard-confirmed-mismatch");
+    let workdir = fixture.local.workdir().unwrap().to_path_buf();
+    let oversized = vec![b'a'; (MAX_FILE_BYTES + 1) as usize];
+    write_file(&workdir, TRACKED_FILE, oversized);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let error =
+        git_engine::restore_paths(&repo_path, &[TRACKED_FILE.to_string()], false, &[]).unwrap_err();
+    assert_save_required_for(&error, TRACKED_FILE);
+
+    let wrong_confirmation = ["a-different-file.txt".to_string()];
+    let retry = git_engine::restore_paths(
+        &repo_path,
+        &[TRACKED_FILE.to_string()],
+        true,
+        &wrong_confirmation,
+    )
+    .unwrap_err();
+    assert_save_required_for(&retry, TRACKED_FILE);
+    assert_eq!(
+        std::fs::metadata(workdir.join(TRACKED_FILE)).unwrap().len(),
+        MAX_FILE_BYTES + 1,
+        "a confirmed set that no longer matches what is actually lost must not discard anything"
+    );
+}
+
+#[test]
+fn restore_paths_names_every_path_when_one_file_is_unsaveable_and_the_total_is_too_large() {
+    let scratch = common::init_repo("discard-partial-plus-total-too-large");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    const FILE_COUNT: usize = 11;
+    let file_bytes = MAX_FILE_BYTES - (1024 * 1024);
+    let mut names = Vec::new();
+    for index in 0..FILE_COUNT {
+        let name = format!("big-{index}.bin");
+        write_file(&workdir, &name, b"seed\n");
+        test_support::stage(repo, &name);
+        names.push(name);
+    }
+    const OVERSIZED: &str = "oversized.bin";
+    write_file(&workdir, OVERSIZED, b"seed\n");
+    test_support::stage(repo, OVERSIZED);
+    names.push(OVERSIZED.to_string());
+    test_support::commit_all(repo, "seed big files", None);
+    for name in names.iter().take(FILE_COUNT) {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = std::fs::OpenOptions::new().write(true).open(workdir.join(name)).unwrap();
+        file.set_len(file_bytes).unwrap();
+        file.seek(SeekFrom::Start(file_bytes - 1)).unwrap();
+        file.write_all(&[1]).unwrap();
+    }
+    write_file(&workdir, OVERSIZED, vec![b'a'; (MAX_FILE_BYTES + 1) as usize]);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    let Error::Discard { reason: DiscardRejection::SaveRequired { paths, .. } } =
+        git_engine::restore_paths(&repo_path, &names, false, &[]).unwrap_err()
+    else {
+        panic!("expected a refusal naming every path");
+    };
+    let mut expected = names.clone();
+    expected.sort();
+    let mut actual = paths;
+    actual.sort();
+    assert_eq!(
+        actual, expected,
+        "a total-size refusal must name every path, including the one already unsaveable on its own"
+    );
+}
+
+#[test]
 fn discard_hunk_ref_exists_before_a_failing_action_leaves_a_backup() {
     let scratch = common::init_repo("discard-hunk-ref-before-action");
     let repo = &scratch.repo;

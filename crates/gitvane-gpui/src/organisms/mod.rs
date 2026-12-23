@@ -158,10 +158,12 @@ pub use diff_viewer::{
     ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
-    consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
-    labelled_confirmation,
+    consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
+    danger_tint_panel, discard_confirmation, labelled_confirmation,
 };
-pub use discards_modal::{DiscardsModal, DiscardsModalHandler, discards_modal};
+pub use discards_modal::{
+    DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
+};
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};
@@ -193,9 +195,8 @@ pub use management::{
 };
 pub use message_list::message_list;
 pub use modal_overlay::{
-    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_confirmation_with_ids,
-    modal_empty, modal_find_bar, modal_footer, modal_frame, modal_frame_sized, modal_shell,
-    scrim_modal,
+    ModalSections, ModalShell, modal_bar, modal_confirmation, modal_empty, modal_find_bar,
+    modal_footer, modal_frame, modal_frame_sized, modal_shell, scrim_modal,
 };
 pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};

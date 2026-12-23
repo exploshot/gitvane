@@ -13,6 +13,7 @@ pub const RESTORE_DISCARD_FAILED: &str = "Could not restore the discarded change
 
 pub const DISCARD_HUNK_MESSAGE: &str = "Hunk discarded";
 pub const DISCARD_RESET_HARD_MESSAGE: &str = "Changes discarded";
+pub const DISCARD_UNKNOWN_OPERATION_MESSAGE: &str = "Changes discarded (unrecognised operation)";
 pub const DISCARD_UNSAVED_PATHS: &str = "These paths were not saved and cannot be brought back";
 
 pub fn discard_files_message(count: usize) -> String {
@@ -39,10 +40,8 @@ pub const DISCARD_SAVE_REQUIRED_TITLE: &str = "Some changes cannot be saved";
 pub const DISCARD_SAVE_REQUIRED_WARNING: &str = "Continuing discards these paths without a way to bring them back. Everything else is \
     still saved and can be restored.";
 pub const DISCARD_WITHOUT_BACKUP: &str = "Discard without backup";
-
-pub fn discard_save_required_subject(reason: &str, paths: &[String]) -> String {
-    format!("{reason}: {}", discard_row_files(paths))
-}
+pub const DISCARD_PROMPT_STALE: &str =
+    "That checkout is no longer shown; nothing was discarded. Try again from here.";
 
 pub const DISCARDS_OPEN: &str = "Discarded changes";
 pub const DISCARDS_MODAL_TITLE: &str = "Discarded changes";

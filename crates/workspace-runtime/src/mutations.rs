@@ -84,7 +84,7 @@ pub enum MutationOperation {
         paths: Vec<String>,
         #[serde(default)]
         confirm_without_backup: bool,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         confirmed_unsaved_paths: Vec<String>,
     },
     RestoreDiscard {

@@ -1142,7 +1142,6 @@ pub const DISCARDS_LOADING_SELECTOR: &str = "discards-loading";
 pub const DISCARDS_FAILED_SELECTOR: &str = "discards-failed";
 pub const DISCARDS_CLOSE_ID: &str = "discards-close";
 pub const DISCARDS_LIST_ID: &str = "discards-list";
-pub const DISCARDS_RESULT_BANNER_ID: &str = "discards-result-banner";
 pub const DISCARDS_ROW_PREFIX: &str = "discards-row-";
 pub const DISCARD_ACTION_RESTORE: &str = "restore";
 pub const DISCARD_ACTION_DELETE: &str = "delete";

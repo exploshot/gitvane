@@ -120,3 +120,26 @@ fn working_tree_count_uses_the_size_of_the_edited_file() {
             if *size == edited.len() as u64
     ));
 }
+
+fn added_lines(files: &[shared_types::DiffFile]) -> Vec<&str> {
+    let lines = files[0].hunks.iter().flat_map(|hunk| &hunk.lines);
+    lines
+        .filter(|line| line.origin == shared_types::DiffLineOrigin::Addition)
+        .map(|line| line.content.as_str())
+        .collect()
+}
+
+#[test]
+fn text_that_leaves_lfs_or_is_edited_shows_its_real_lines() {
+    let fixture = Fixture::new("diff-lfs-text", b"first\n");
+    fixture.write_working_tree(b"first\nsecond\n");
+    let files = get_diff(fixture.path(), &DiffTarget::WorkdirToIndex).unwrap();
+    assert_eq!(added_lines(&files), ["second\n"]);
+
+    let repo = git2::Repository::open(&fixture.directory).unwrap();
+    let old_sha = repo.head().unwrap().target().unwrap().to_string();
+    test_support::commit_file_at(&repo, TRACKED, "first\nplain\n");
+    let new_sha = repo.head().unwrap().target().unwrap().to_string();
+    let files = get_diff(fixture.path(), &DiffTarget::TreeToTree { old_sha, new_sha }).unwrap();
+    assert_eq!(added_lines(&files), ["plain\n"]);
+}

@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::mpsc;
 
 const HOST_PROCESS_READ_BYTES: usize = 2_048;
@@ -33,9 +33,8 @@ pub fn start_bounded_host_process(
     environment: Vec<(OsString, OsString)>,
     own_group: bool,
 ) -> Result<HostProcess> {
-    let HostProcessIo { child, stdin, stdout, stderr } =
+    let HostProcessIo { child, stdout, stderr } =
         spawn_host_process(program, arguments, directory, environment, own_group)?;
-    drop(stdin);
     let (sender, output) = mpsc::channel(HOST_PROCESS_OUTPUT_UPDATES);
     let readers: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if own_group {
         vec![Box::new(stdout), Box::new(stderr)]
@@ -74,7 +73,6 @@ pub fn start_bounded_host_process(
 
 pub struct HostProcessIo {
     pub child: Child,
-    pub stdin: ChildStdin,
     pub stdout: ChildStdout,
     pub stderr: ChildStderr,
 }
@@ -92,7 +90,7 @@ pub(crate) fn spawn_host_process(
         .current_dir(directory)
         .env_clear()
         .envs(environment)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -100,10 +98,9 @@ pub(crate) fn spawn_host_process(
         command.process_group(HOST_PROCESS_NEW_GROUP);
     }
     let mut child = command.spawn().map_err(|_| Error::ModelProviderLoginUnavailable)?;
-    let stdin = child.stdin.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
-    Ok(HostProcessIo { child, stdin, stdout, stderr })
+    Ok(HostProcessIo { child, stdout, stderr })
 }
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {

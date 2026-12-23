@@ -228,8 +228,7 @@ impl HostSession {
         limits: WorkerProcessLimits,
         output_bytes: u64,
     ) -> Result<Arc<Self>> {
-        let HostProcessIo { mut child, stdin, stdout, stderr } = io;
-        drop(stdin);
+        let HostProcessIo { mut child, stdout, stderr } = io;
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());

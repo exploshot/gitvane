@@ -1,11 +1,20 @@
-use agents::{CLAUDE_CONFIG_DIR_KEY, GuestCommandSpec, GuestStdinMode, host_cli_environment};
+use agents::{
+    CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GuestCommandSpec, GuestStdinMode, HostKeyRunCredential,
+    HostKeyRunValue, host_cli_environment,
+};
+use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 use std::process::Command;
 
 const TASK: &str = "do the thing";
 const REFUSED_NAME: &str = "SSH_AUTH_SOCK";
 const REFUSED_VALUE: &str = "gitvane-host-environment-test";
+const RUN_VALUE: &str = "gitvane-host-key-run-test";
+const BASE_URL: &str = "http://127.0.0.1:43175/v1";
 const INHERITED_NAMES: &[&str] = &[
     "HOME",
     "USER",
@@ -79,4 +88,175 @@ async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
     assert_eq!(actual, expected);
     let mut bare_spec = spec_with_environment(Vec::new());
     assert!(host_cli_environment(&mut bare_spec, &worktree, None).await.is_err());
+}
+
+fn credential(root: &Path, base: &str, value: &str) -> HostKeyRunCredential {
+    HostKeyRunCredential::new(base.to_owned(), HostKeyRunValue::new(value.to_owned()), root)
+        .expect("private run configuration")
+}
+
+fn assert_key_environment(
+    environment: &[(OsString, OsString)],
+    credential: &HostKeyRunCredential,
+    key: &str,
+    config_key: &str,
+) {
+    assert!(!environment.is_empty());
+    assert_eq!(
+        environment.iter().filter(|(_, value)| value.as_os_str() == OsStr::new(RUN_VALUE)).count(),
+        1
+    );
+    let names: BTreeSet<_> = environment.iter().map(|(name, _)| name).collect();
+    assert_eq!(names.len(), environment.len(), "duplicate environment names");
+    assert!(environment.contains(&(OsString::from(key), OsString::from(RUN_VALUE))));
+    assert!(environment.contains(&(
+        OsString::from(config_key),
+        credential.config_directory().as_os_str().to_owned(),
+    )));
+    let metadata =
+        std::fs::symlink_metadata(credential.config_directory()).expect("config metadata");
+    assert!(credential.config_directory().is_absolute());
+    assert!(metadata.is_dir());
+    assert_eq!(metadata.uid(), unsafe { libc::geteuid() });
+    assert_eq!(metadata.mode() & 0o7777, 0o700);
+    assert!(
+        std::fs::read_dir(credential.config_directory()).expect("config entries").next().is_none()
+    );
+}
+
+#[tokio::test]
+async fn claude_key_run_keeps_value_in_environment_and_uses_private_config() {
+    let (_root, repo) = git_fixtures::repository();
+    git_fixtures::commit_file_at(&repo, "file.txt", "content");
+    let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
+    let credential = credential(&worktree, BASE_URL, RUN_VALUE);
+    let mut spec = spec_with_environment(Vec::new());
+    let environment = host_cli_environment(&mut spec, &worktree, Some(&credential))
+        .await
+        .expect("Claude key environment");
+    assert_key_environment(&environment, &credential, "ANTHROPIC_API_KEY", CLAUDE_CONFIG_DIR_KEY);
+    assert!(environment.contains(&("ANTHROPIC_BASE_URL".into(), BASE_URL.into())));
+    assert_eq!(spec.arguments, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn codex_key_run_keeps_value_in_environment_and_url_in_provider_arguments() {
+    let (_root, repo) = git_fixtures::repository();
+    git_fixtures::commit_file_at(&repo, "file.txt", "content");
+    let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
+    let credential = credential(&worktree, BASE_URL, RUN_VALUE);
+    let mut spec = spec_with_environment(Vec::new());
+    spec.program = "/bin/codex";
+    spec.arguments = vec!["exec".to_owned(), "-".to_owned()];
+    let environment = host_cli_environment(&mut spec, &worktree, Some(&credential))
+        .await
+        .expect("Codex key environment");
+    assert_key_environment(&environment, &credential, "OPENAI_API_KEY", CODEX_HOME_KEY);
+    assert_eq!(
+        spec.arguments,
+        vec![
+            "-c".to_owned(),
+            "model_provider=\"gitvane_key\"".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "model_providers.gitvane_key={{name=\"GitVane\",base_url=\"{BASE_URL}\",env_key=\"OPENAI_API_KEY\",wire_api=\"responses\",requires_openai_auth=false,supports_websockets=false}}"
+            ),
+            "-c".to_owned(),
+            "web_search=\"disabled\"".to_owned(),
+            "exec".to_owned(),
+            "-".to_owned(),
+        ]
+    );
+    assert!(!spec.arguments.is_empty());
+    assert!(spec.arguments.iter().all(|argument| !argument.contains(RUN_VALUE)));
+    assert_eq!(
+        environment.iter().filter(|(_, value)| value.as_os_str() == OsStr::new(BASE_URL)).count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn host_run_refusals_leave_git_directory_and_arguments_untouched() {
+    use AgentToolingRejection::{
+        HostKeyConfigurationRejected, HostKeyCredentialInvalid, HostKeyProgramUnsupported,
+        HostProfileRequired,
+    };
+    for (program, base, value, config_key, key_run, reason) in [
+        ("/bin/agy", BASE_URL, RUN_VALUE, None, true, HostKeyProgramUnsupported),
+        ("/bin/other", BASE_URL, RUN_VALUE, None, true, HostKeyProgramUnsupported),
+        ("/bin/claude", BASE_URL, "", None, true, HostKeyCredentialInvalid),
+        ("/bin/codex", "", RUN_VALUE, None, true, HostKeyCredentialInvalid),
+        (
+            "/bin/claude",
+            BASE_URL,
+            RUN_VALUE,
+            Some(CLAUDE_CONFIG_DIR_KEY),
+            true,
+            HostKeyConfigurationRejected,
+        ),
+        (
+            "/bin/codex",
+            BASE_URL,
+            RUN_VALUE,
+            Some(CODEX_HOME_KEY),
+            true,
+            HostKeyConfigurationRejected,
+        ),
+        ("/bin/claude", BASE_URL, RUN_VALUE, None, false, HostProfileRequired),
+    ] {
+        let (_root, repo) = git_fixtures::repository();
+        git_fixtures::commit_file_at(&repo, "file.txt", "content");
+        let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
+        let credential = credential(&worktree, base, value);
+        let mut spec = spec_with_environment(
+            config_key.into_iter().map(|key| (key.to_owned(), "/user/config".to_owned())).collect(),
+        );
+        spec.program = program;
+        let key_run = if key_run { Some(&credential) } else { None };
+        assert!(
+            matches!(host_cli_environment(&mut spec, &worktree, key_run).await,
+            Err(Error::AgentTooling { reason: actual }) if actual == reason),
+            "{program}: {reason}"
+        );
+        assert!(
+            !worktree
+                .join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY)
+                .try_exists()
+                .expect("staged directory lookup")
+        );
+        assert_eq!(spec.arguments, Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn host_key_run_refuses_nonempty_or_nonprivate_config_directory() {
+    for private in [true, false] {
+        let (_root, repo) = git_fixtures::repository();
+        git_fixtures::commit_file_at(&repo, "file.txt", "content");
+        let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
+        let credential = credential(&worktree, BASE_URL, RUN_VALUE);
+        if private {
+            std::fs::write(credential.config_directory().join("settings.json"), "{}")
+                .expect("config entry");
+        } else {
+            std::fs::set_permissions(
+                credential.config_directory(),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .expect("config permissions");
+        }
+        let mut spec = spec_with_environment(Vec::new());
+        assert!(matches!(
+            host_cli_environment(&mut spec, &worktree, Some(&credential)).await,
+            Err(Error::AgentTooling {
+                reason: AgentToolingRejection::HostKeyConfigurationRejected
+            })
+        ));
+        assert!(
+            !worktree
+                .join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY)
+                .try_exists()
+                .expect("staged directory lookup")
+        );
+    }
 }

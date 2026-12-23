@@ -1,6 +1,6 @@
 use gitvane_core::space_service::{SpaceDeletion, SpaceSummary};
 use providers::relay_spaces::{RelayRole, RelaySpace};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{SpaceRole, SpaceStatus};
 use team_docs::{DeviceId, PROGRAMME_FACTS_INTERVAL_MS, RecordChange, Seat, SpaceId};
 use workspace_runtime::live_spaces::SpaceReport;
@@ -16,6 +16,7 @@ pub const ADMISSION_CODE_PROMPT: &str = "Admission code: ";
 pub const RECOVERY_CODE_PROMPT: &str = "Recovery code: ";
 pub const RECOVERY_CODE_TITLE: &str = "Recovery code, shown only once:\n\n";
 pub const REPLACE_CODE: &str = "This device is admitted. The code you used must be replaced now.\n";
+pub const SAVING_CODE: &str = "\nSaving the code to 1Password. Confirm there if it asks.\n";
 pub const RECOVERY_CODE_SET: &str =
     "The new recovery code is active. Older codes no longer work.\n";
 pub const REPLACE_QUESTION: &str = "This device already has this space. Joining again replaces \
@@ -24,6 +25,7 @@ pub const REPLACE_QUESTION: &str = "This device already has this space. Joining 
 pub const TAKE_VERSION_QUESTION: &str = "Your copy of the document is replaced by the version \
     of the space, made of what was published to it first. Comments of yours that are not in the \
     space leave the review. Your copy is kept in a file first.\n";
+const CODE_SAVED: &str = "1Password saved the recovery code.\n";
 const TITLE: &str = "Spaces";
 const MILLIS_PER_MINUTE: i64 = 60 * 1000;
 const NO_SPACES: &str = "Spaces\nThis device has no space.\n";
@@ -162,6 +164,19 @@ pub fn trust_dropped(device: DeviceId) -> String {
 
 fn recovery_command(space: &str) -> String {
     format!("gv space recovery-code {space}")
+}
+
+pub fn code_saved(not_remembered: Option<&Error>) -> String {
+    match not_remembered {
+        Some(error) => {
+            format!("{CODE_SAVED}The vault was not remembered: {}\n", sanitize(&error.to_string()))
+        }
+        None => CODE_SAVED.to_owned(),
+    }
+}
+
+pub fn code_not_saved(error: &Error) -> String {
+    format!("The code was not saved to 1Password: {}\n", sanitize(&error.to_string()))
 }
 
 pub fn recovery_code_notice() -> String {

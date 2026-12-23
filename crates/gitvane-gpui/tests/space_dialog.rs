@@ -1,9 +1,12 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CODE_ID, SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_SELECTOR,
-    SPACE_DIALOG_SUBMIT_ID, SPACE_FINGERPRINT_SELECTOR,
+    SECRET_SAVE_SELECTOR, SECRET_SAVE_SUBMIT_ID, SPACE_DIALOG_CANCEL_ID, SPACE_DIALOG_CODE_ID,
+    SPACE_DIALOG_CONFIRM_ID, SPACE_DIALOG_SELECTOR, SPACE_DIALOG_SUBMIT_ID,
+    SPACE_FINGERPRINT_SELECTOR, secret_save_button_id,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
@@ -14,7 +17,9 @@ use gitvane_gpui::views::SpacesView;
 use gpui::{AppContext, ClipboardItem, Entity, TestAppContext, VisualTestContext};
 use providers::gitvane_account::{OsGitVaneAccountStore, RelayClient, RelayOrigin};
 use providers::transport::{ReqwestTransport, TransportConfig};
-use team_docs::Zeroizing;
+use shared_errors::PasswordManagerError;
+use team_docs::{SpaceId, Zeroizing};
+use test_support::FakeOp;
 use tokio::runtime::Runtime;
 use workspace_runtime::team_identity::local_device;
 
@@ -31,10 +36,19 @@ struct Mounted<'a> {
     _directory: tempfile::TempDir,
     view: Entity<SpacesView>,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
     cx: &'a mut VisualTestContext,
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
+    mount_with_programs(cx, tokio, Vec::new())
+}
+
+fn mount_with_programs<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    directories: Vec<PathBuf>,
+) -> Mounted<'a> {
     let directory = tempfile::tempdir().expect("directory");
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
     let origin = RelayOrigin::parse(UNUSED_ORIGIN).expect("origin");
@@ -43,13 +57,13 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
     let vault = memory_vault();
     let client = RelayClient::new(transport, origin);
     let relay = Arc::new(GitVaneAccountRelay::with_key_vault(client, accounts, Arc::clone(&vault)));
-    let backend = SpaceBackend::new(tokio.handle().clone(), relay, store, vault);
+    let backend = SpaceBackend::new(tokio.handle().clone(), relay, store, vault, directories);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     cx.update(gpui_component::init);
-    let shown = messages.clone();
-    let (view, cx) = cx.add_window_view(move |_, cx| SpacesView::new(backend, jobs, shown, cx));
-    Mounted { _directory: directory, view, messages, cx }
+    let (shown, tracked) = (messages.clone(), jobs.clone());
+    let (view, cx) = cx.add_window_view(move |_, cx| SpacesView::new(backend, tracked, shown, cx));
+    Mounted { _directory: directory, view, messages, jobs, cx }
 }
 
 impl Mounted<'_> {
@@ -69,6 +83,17 @@ impl Mounted<'_> {
 
     fn present(&mut self, selector: &str) -> bool {
         support::bounds(self.cx, selector.to_owned()).is_some()
+    }
+
+    fn wait_for_jobs(&mut self, started: u64) {
+        let background = self.cx.executor();
+        let foreground = self.cx.foreground_executor().clone();
+        block_until(&background, &foreground, "the 1Password jobs", || {
+            self.jobs.read_with(self.cx, |jobs, _| {
+                jobs.started_count() == started && jobs.active_count() == 0
+            })
+        });
+        support::redraw(self.cx);
     }
 
     fn clipboard_text(&mut self) -> Option<String> {
@@ -162,4 +187,44 @@ fn a_later_copy_is_not_cleared_early_by_an_earlier_copys_timer() {
     mounted.cx.executor().advance_clock(SECRET_FIELD_CLIPBOARD_CLEAR_DELAY);
     mounted.cx.run_until_parked();
     assert_eq!(mounted.clipboard_text(), Some(other));
+}
+
+#[test]
+fn the_recovery_code_counts_as_saved_only_after_1password_confirms() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let op = FakeOp::default();
+    let mut mounted = mount_with_programs(&mut cx, &tokio, vec![op.directory()]);
+    let (space, code) = (SpaceId::from_bytes([7; 16]), Zeroizing::new(TYPED_CODE.to_owned()));
+    mounted.act(SpaceAction::Open(SpaceStep::RecoveryCode { space, code, forced: false }));
+    let save = secret_save_button_id(SPACE_DIALOG_CODE_ID).to_string();
+    let background = mounted.cx.executor();
+    let foreground = mounted.cx.foreground_executor().clone();
+    block_until(&background, &foreground, "the save button", || {
+        support::draw(mounted.cx);
+        mounted.present(&save)
+    });
+    assert!(!op.has("arguments"));
+
+    mounted.click(&save);
+    mounted.wait_for_jobs(2);
+    op.write("saved.refusal", "authorization prompt dismissed, please try again");
+    mounted.click(SECRET_SAVE_SUBMIT_ID);
+    mounted.wait_for_jobs(3);
+    assert!(mounted.present(SECRET_SAVE_SELECTOR));
+    assert_eq!(mounted.dialog(|dialog| dialog.confirmed), Some(false));
+    let shown = mounted.messages.read_with(mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.clone()).collect::<Vec<_>>()
+    });
+    let declined =
+        copy::secret_save_refused(copy::SECRET_SAVE_FAILED, PasswordManagerError::Declined);
+    assert_eq!(shown, [declined]);
+
+    op.remove("saved.refusal");
+    mounted.click(SECRET_SAVE_SUBMIT_ID);
+    mounted.wait_for_jobs(4);
+    assert!(!mounted.present(SECRET_SAVE_SELECTOR));
+    assert!(mounted.present(SPACE_DIALOG_SELECTOR));
+    assert_eq!(mounted.dialog(|dialog| dialog.confirmed), Some(true));
+    assert!(op.recorded("input").contains(TYPED_CODE));
 }

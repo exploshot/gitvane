@@ -4,6 +4,10 @@ use std::sync::Once;
 
 use git2::{ConfigLevel, Index, IndexAddOption, Oid, Repository, Signature, Time, Tree};
 
+mod fake_op;
+
+pub use fake_op::FakeOp;
+
 const NO_CONFIG_SEARCH_PATH: &str = "";
 const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";

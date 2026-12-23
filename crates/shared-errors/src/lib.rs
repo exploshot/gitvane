@@ -350,6 +350,8 @@ pub enum Error {
     RelayWatch { reason: RelayWatchError },
     #[error("{reason}")]
     RelaySpace { reason: RelaySpaceError },
+    #[error("{reason}")]
+    PasswordManager { reason: PasswordManagerError },
     #[error("merge cleanup check '{check}' failed at {path}")]
     MergeCleanupValidation { path: PathBuf, check: MergeCleanupCheck },
     #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
@@ -1546,5 +1548,7 @@ pub use code::{
 
 mod relay_watch;
 pub use relay_watch::RelayWatchError;
+mod password_manager;
+pub use password_manager::PasswordManagerError;
 mod relay_space;
 pub use relay_space::{RelayRefusal, RelaySpaceError};

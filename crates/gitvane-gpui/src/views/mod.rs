@@ -15,6 +15,7 @@ mod pull_requests;
 mod repository;
 mod review;
 mod scoped_view;
+mod secret_save;
 mod settings;
 mod spaces;
 mod status_footer;

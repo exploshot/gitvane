@@ -14,6 +14,7 @@ pub mod messages;
 pub mod model;
 pub mod molecules;
 pub mod organisms;
+pub mod password_backend;
 pub mod picker;
 pub mod preview_host;
 pub mod pull_requests;

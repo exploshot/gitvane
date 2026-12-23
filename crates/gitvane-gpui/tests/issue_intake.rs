@@ -21,7 +21,7 @@ fn issue(
         connection_id: CONNECTION.to_owned(),
         issue_id: id.to_owned(),
         summary: summary.to_owned(),
-        project: TrackerProject { key: "NGG".to_owned(), name: "NGG".to_owned(), icon: None },
+        project: TrackerProject { key: "PROJ".to_owned(), name: "PROJ".to_owned(), icon: None },
         issue_type: None,
         state: Some(TrackerField { name: "Open".to_owned(), color: None }),
         state_category: category,
@@ -211,8 +211,8 @@ fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprin
     tickets[0].labels = vec![r#"a" OR project = "b"#.to_owned()];
     let views = [Snapshot { issues: tickets, ..Snapshot::default() }];
     let mut filters = Filters::default();
-    assert!(filters.set_project("NGG"));
-    assert!(!filters.set_project("NGG OR project=ALL"));
+    assert!(filters.set_project("PROJ"));
+    assert!(!filters.set_project("PROJ OR project=ALL"));
     let label =
         Facet::Label.choices(&views).into_iter().find(|item| item.label.starts_with('a')).unwrap();
     let sprint = Facet::Sprint
@@ -224,7 +224,7 @@ fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprin
     filters.selected.insert(Facet::Label, label);
     assert_eq!(
         filters.query(),
-        r#"project = "NGG" AND labels = "a\" OR project = \"b" AND sprint in openSprints()"#
+        r#"project = "PROJ" AND labels = "a\" OR project = \"b" AND sprint in openSprints()"#
     );
 }
 

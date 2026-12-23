@@ -385,7 +385,7 @@ async fn tracker_browse_preserves_repository_binding_and_reports_opener_failure(
         &RepositoryTrackerBinding {
             repository_path: fixture.path.to_str().unwrap().to_owned(),
             connection_id: "tracker".to_owned(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )
     .unwrap();

@@ -16,7 +16,6 @@ node_modules
 .gate.yt-poll/
 .yt-poll/
 dist
-tools/benchmarks/microvm/records/
 .direnv
 ci/node_modules
 ci/dist

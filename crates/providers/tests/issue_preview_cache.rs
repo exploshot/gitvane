@@ -238,7 +238,7 @@ fn found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             connection_id: connection_id.into(),
             issue_id: issue_id.into(),
             summary: "Fixture".into(),
-            project: TrackerProject { key: "NGG".into(), name: "Project".into(), icon: None },
+            project: TrackerProject { key: "PROJ".into(), name: "Project".into(), icon: None },
             issue_type: None,
             state: None,
             state_category: shared_types::TrackerStateCategory::Open,

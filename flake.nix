@@ -1,5 +1,5 @@
 {
-  description = "NGG dev shell: Rust, GPUI deps, Dagger, watchexec";
+  description = "GitVane dev shell: Rust, GPUI deps, Dagger, watchexec";
 
   inputs = {
     self.submodules = true;

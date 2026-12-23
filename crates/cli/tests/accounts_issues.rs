@@ -204,7 +204,7 @@ async fn tracker_asset_command_retrieves_an_asset_omitted_from_inline_preview() 
         "issueId": "PROJ-1",
         "summary": "Preview",
         "project": {
-            "key": "NGG",
+            "key": "PROJ",
             "name": "GitVane",
             "icon": { "assetId": "project" }
         },
@@ -481,7 +481,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
     let binding = RepositoryTrackerBinding {
         repository_path: fixture.path.to_str().unwrap().to_owned(),
         connection_id: connection.connection_id.clone(),
-        prefixes: vec!["NGG".to_owned()],
+        prefixes: vec!["PROJ".to_owned()],
     };
     store::put_repository_tracker_binding(&sql, &binding).unwrap();
     common::close_gui_owner(&sql, &data_dir);
@@ -505,7 +505,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
     assert_eq!(bindings.status.code(), Some(0));
     let bound: serde_json::Value = serde_json::from_slice(&bindings.stdout).unwrap();
     assert_eq!(bound["result"]["bindings"].as_array().unwrap().len(), 1);
-    assert_eq!(bound["result"]["bindings"][0]["prefixes"], serde_json::json!(["NGG"]));
+    assert_eq!(bound["result"]["bindings"][0]["prefixes"], serde_json::json!(["PROJ"]));
     let unbound = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["issue", "tracker", "unbind", "--connection-id", "tracker", "--repo"])
         .arg(&fixture.path)
@@ -522,7 +522,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
             "--connection-id",
             "tracker",
             "--prefix",
-            "NGG",
+            "PROJ",
             "--repo",
         ])
         .arg(&fixture.path)
@@ -532,7 +532,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
         .unwrap();
     assert_eq!(rebound.status.code(), Some(0));
     let saved: serde_json::Value = serde_json::from_slice(&rebound.stdout).unwrap();
-    assert_eq!(saved["result"]["prefixes"], serde_json::json!(["NGG"]));
+    assert_eq!(saved["result"]["prefixes"], serde_json::json!(["PROJ"]));
 }
 
 #[test]

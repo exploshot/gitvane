@@ -59,7 +59,8 @@ def admit(commit, pull_request):
         head = call(f'pulls/{pull_request}')['head']['sha']
         if head != commit:
             raise ValueError(f'pull request {pull_request} now ends at another commit; read it again and approve that one')
-    missing = unsigned(new_commits(commit), os.environ['GITHUB_REPOSITORY_OWNER'])
+    exempt = None if pull_request else os.environ['GITHUB_REPOSITORY_OWNER']
+    missing = unsigned(new_commits(commit), exempt)
     if missing:
         message = MISSING_SIGN_OFF.format(commits='\n'.join(f'- {name}' for name in missing))
         if pull_request:

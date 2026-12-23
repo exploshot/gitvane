@@ -33,13 +33,13 @@ class ApprovedCommitTests(unittest.TestCase):
 
     def test_only_the_approved_head_with_every_sign_off_is_admitted(self):
         signed = commit('fix\n\nSigned-off-by: Ada <ada@EXAMPLE.test>\r\n')
-        self.admit([signed, commit('merge', parents=2), commit('ours', login='owner')])
+        self.admit([signed, commit('merge', parents=2)])
         self.assertEqual(self.comments, [])
         with self.assertRaisesRegex(ValueError, 'another commit'):
             self.admit([signed], head='c' * 40)
         for message in ('fix', 'fix\n\nSigned-off-by: Eve <eve@example.test>', 'fix Signed-off-by: Ada <ada@example.test>'):
             with self.assertRaises(ValueError):
-                self.admit([signed, commit(message, login=None)])
+                self.admit([signed, commit(message, login='owner')])
             self.assertEqual([path for path, _ in self.comments], ['issues/7/comments'])
             self.assertIn(APPROVED, self.comments[0][1])
 

@@ -19,8 +19,8 @@ const MANIFEST_FILENAME: &str = "manifest.json";
 const REJECTED_TARGET_SEPARATOR: &str = ", ";
 
 /// Every daemon target this workspace's manifest schema can express.
-/// Only a subset may have a bundle directory on disk for a given build
-/// : a missing target directory is normal, not an error.
+/// Only a subset may have a bundle directory on disk for a given build;
+/// a missing target directory is normal, not an error.
 pub const DAEMON_ARTIFACT_TARGETS: [DaemonArtifactTarget; 3] = [
     DaemonArtifactTarget::X86_64UnknownLinuxMusl,
     DaemonArtifactTarget::Aarch64UnknownLinuxMusl,

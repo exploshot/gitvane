@@ -179,10 +179,8 @@ fn one_window_cannot_unsubscribe_another_windows_watcher() {
     service.shutdown().unwrap();
 }
 
-// PROJ-240 unit C1: two topbar tabs share one Tauri window ("main"), so the
-// owner key must be the tab id, not the window label, or a second tab evicts
+// Two tabs share one window: the owner key is the tab, or a second tab evicts
 // the first tab's watcher.
-
 #[test]
 fn distinct_tab_ids_in_one_window_hold_independent_subscriptions() {
     let directory = tempfile::tempdir().unwrap();

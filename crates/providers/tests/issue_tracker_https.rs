@@ -241,11 +241,11 @@ async fn project_short_names_are_fetched_in_one_bounded_page() {
     let projects: Vec<_> =
         (0..16).map(|index| json!({ "shortName": format!("A{index}") })).collect();
     let mut projects = projects;
-    projects.push(json!({ "shortName": "NGG" }));
+    projects.push(json!({ "shortName": "PROJ" }));
     let server = Server::new(vec![Reply::json(200, json!(projects))]);
     let found = server.client(true).list_project_short_names().await.unwrap().unwrap();
     assert_eq!(found.len(), 17);
-    assert!(found.contains("NGG"));
+    assert!(found.contains("PROJ"));
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].contains("/youtrack/api/admin/projects?"));
@@ -253,7 +253,7 @@ async fn project_short_names_are_fetched_in_one_bounded_page() {
 
 fn issue() -> serde_json::Value {
     json!({"idReadable": "PROJ-303", "summary": "Preview", "resolved": null,
-        "project": {"shortName": "NGG", "name": "Project"}, "customFields": []})
+        "project": {"shortName": "PROJ", "name": "Project"}, "customFields": []})
 }
 
 fn assert_request(request: &str, path: &str, fields: &str) {
@@ -474,12 +474,12 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     let rows: Vec<_> = (0..=ISSUE_PAGE_SIZE)
         .map(|index| {
             let mut row = issue();
-            row["idReadable"] = json!(format!("NGG-{}", index + 1));
+            row["idReadable"] = json!(format!("PROJ-{}", index + 1));
             row
         })
         .collect();
     let server = Server::new(vec![Reply::json(200, json!(rows))]);
-    let result = server.client(true).assigned_open_issues("NGG", 20).await.unwrap();
+    let result = server.client(true).assigned_open_issues("PROJ", 20).await.unwrap();
     assert!(
         matches!(result, TrackerIssueFetch::Page { issues, has_more: true } if issues.len() == ISSUE_PAGE_SIZE)
     );
@@ -491,7 +491,7 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     let parameters: std::collections::HashMap<_, _> = url.query_pairs().collect();
     assert_eq!(
         parameters.get("query").map(|value| value.as_ref()),
-        Some("in: NGG for: me #Unresolved")
+        Some("in: PROJ for: me #Unresolved")
     );
     assert_eq!(parameters.get("$top").map(|value| value.as_ref()), Some("21"));
     assert_eq!(parameters.get("$skip").map(|value| value.as_ref()), Some("20"));
@@ -500,8 +500,8 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
             && fields.contains("summary,updated,resolved")
             && fields.contains("value(id,isResolved")
     }));
-    assert!(server.client(true).assigned_open_issues("NGG OR project: OTHER", 0).await.is_err());
-    assert!(server.client(true).assigned_open_issues("NGG", 1).await.is_err());
+    assert!(server.client(true).assigned_open_issues("PROJ OR project: OTHER", 0).await.is_err());
+    assert!(server.client(true).assigned_open_issues("PROJ", 1).await.is_err());
     assert_eq!(server.captured().len(), 1);
 }
 
@@ -521,16 +521,16 @@ async fn assigned_open_list_rejects_foreign_or_resolved_rows_and_denied_access()
     let client = server.client(true);
     for _ in 0..2 {
         assert!(matches!(
-            client.assigned_open_issues("NGG", 0).await.unwrap(),
+            client.assigned_open_issues("PROJ", 0).await.unwrap(),
             TrackerIssueFetch::Failed(TrackerIssueListFailure::InvalidResponse)
         ));
     }
     assert!(matches!(
-        client.assigned_open_issues("NGG", 0).await.unwrap(),
+        client.assigned_open_issues("PROJ", 0).await.unwrap(),
         TrackerIssueFetch::Failed(TrackerIssueListFailure::PermissionDenied)
     ));
     assert!(matches!(
-        client.assigned_open_issues("NGG", 0).await.unwrap(),
+        client.assigned_open_issues("PROJ", 0).await.unwrap(),
         TrackerIssueFetch::Failed(TrackerIssueListFailure::SignInRequired)
     ));
     assert_eq!(server.captured().len(), 4);

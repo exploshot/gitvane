@@ -6,7 +6,7 @@ use shared_types::provider::ProviderKind;
 const PROVIDER_PATH: &str = "acme/widgets";
 
 fn prefixes() -> Vec<String> {
-    vec!["NGG".to_owned(), "ABC_9".to_owned()]
+    vec!["PROJ".to_owned(), "ABC_9".to_owned()]
 }
 
 fn keys<'a>(text: &'a str, binding: ReferenceBinding<'a>) -> Vec<&'a str> {

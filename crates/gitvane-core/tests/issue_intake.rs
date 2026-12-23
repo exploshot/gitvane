@@ -36,7 +36,7 @@ fn adversarial_titles_yield_only_safe_branch_names() {
 #[test]
 fn issue_ids_that_are_not_tracker_keys_are_refused() {
     let refused =
-        ["proj-7", "PROJ-0", "PROJ-07", "7", "NGG-", "-7", "PROJ-7x", "../x-1", "N GG-7", ""];
+        ["proj-7", "PROJ-0", "PROJ-07", "7", "PROJ-", "-7", "PROJ-7x", "../x-1", "N GG-7", ""];
     let refusals = refused.iter().filter(|id| work_branch_name(id, "x").is_err()).count();
     assert_eq!(refusals, refused.len());
 }

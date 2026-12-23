@@ -525,7 +525,7 @@ fn tracker_reply(path: &str, origin: &str) -> (&'static str, Vec<u8>) {
     }
     let issue = serde_json::json!({
         "idReadable": "PROJ-7", "summary": "Tracker issue", "resolved": null,
-        "project": {"shortName": "NGG", "name": "GitVane", "iconUrl": format!("{origin}/asset.png")}
+        "project": {"shortName": "PROJ", "name": "GitVane", "iconUrl": format!("{origin}/asset.png")}
     });
     let value = if path.starts_with("/api/users/me") {
         serde_json::json!({"login": "fixture-user"})
@@ -546,7 +546,7 @@ fn tracker_issue_reply(path: &str, _origin: &str) -> (&'static str, Vec<u8>) {
         let issue_id = issue_id.split('?').next().unwrap();
         serde_json::json!({
             "idReadable": issue_id, "summary": "Tracker issue", "resolved": null,
-            "project": {"shortName": "NGG", "name": "GitVane"}
+            "project": {"shortName": "PROJ", "name": "GitVane"}
         })
     } else {
         panic!("unexpected tracker path: {path}")
@@ -648,7 +648,7 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: connection.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )?;
     let admissions = Arc::new(AtomicUsize::new(0));
@@ -683,7 +683,7 @@ async fn peer_same_id_recreate_with_new_origin_rebuilds_preview_client()
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: replacement.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )?;
     assert!(matches!(
@@ -751,7 +751,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &RepositoryTrackerBinding {
             repository_path: path.clone(),
             connection_id: connection.connection_id.clone(),
-            prefixes: vec!["NGG".to_owned()],
+            prefixes: vec!["PROJ".to_owned()],
         },
     )?;
     let preview = preview_admitted(
@@ -800,7 +800,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     let edit_binding = RepositoryTrackerBinding {
         repository_path: path.clone(),
         connection_id: connection.connection_id.clone(),
-        prefixes: vec!["NGG".to_owned()],
+        prefixes: vec!["PROJ".to_owned()],
     };
     let edit = tokio::spawn(async move {
         put_binding_admitted(&edit_service, edit_binding, |_store, _binding| async move {
@@ -843,7 +843,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG".to_owned(),
+        "PROJ".to_owned(),
         0,
         TrackerIssueQuery::Assigned,
         admitted_bindings,
@@ -856,7 +856,7 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
         &service,
         path.clone(),
         connection.connection_id.clone(),
-        "NGG".to_owned(),
+        "PROJ".to_owned(),
         0,
         TrackerIssueQuery::Open,
         admitted_bindings,

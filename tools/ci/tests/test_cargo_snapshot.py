@@ -413,10 +413,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertEqual(artifact.read_text(), 'version A')
         self.assertEqual(self.clean_count(), 3)
 
-
-
-
-
     def kill_hanging_test(self):
         process = subprocess.Popen(
             [sys.executable, str(SCRIPT), 'test', '--workspace'], cwd=self.root,
@@ -452,7 +448,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists())
 
-
     def test_unknown_journal_version_is_refused_before_cargo(self):
         self.run_cargo()
         self.source.write_text('version B')
@@ -474,10 +469,6 @@ class CargoSnapshotTests(unittest.TestCase):
                 self.assertFalse(calls.exists())
                 refused += 1
         self.assertEqual(refused, len(UNKNOWN_JOURNAL_VERSIONS))
-
-
-
-
 
     def test_failed_config_change_then_revert_retains_dirty_and_cleans_workspace(self):
         configuration = self.root / '.cargo'
@@ -528,7 +519,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertTrue((self.root / 'target' / '.gitvane-source-v2').is_file())
         self.assertFalse(journal.exists(), 'Journal retired after config B covered')
 
-
     def test_malformed_and_truncated_journal_refuses_to_run(self):
         target = self.root / 'target'
         target.mkdir(parents=True, exist_ok=True)
@@ -567,7 +557,6 @@ class CargoSnapshotTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(protected.read_text(), '{}')
         self.assertFalse((self.root / 'calls.jsonl').exists())
-
 
 
 class SourceRootsCoverWorkspaceMembers(unittest.TestCase):

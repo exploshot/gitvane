@@ -14,7 +14,7 @@ Nothing runs by itself on a pull request. A maintainer starts the verification f
    The run stops if the pull request ends at another commit by then. If a commit lacks the sign-off of its author, the run stops and tells the contributor in a comment.
 3. Land the verified commit itself: `git push origin <full commit id>:main`. Do not use the merge button, it makes a new commit that nobody verified.
 
-The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
+The workflow file always comes from `main`, so a commit cannot start itself or skip the approval. It can change what the checks do, through its own `ci/` and `tools/ci/`: a green run is worth only as much as your reading of them. Its code also reaches the engine and the caches later runs and release builds use. Run a commit from outside on an engine of its own, or throw the engine away afterwards. Changes to a workflow take effect, and are tried, only after they are on `main`. For our own branches leave `pull_request` out.
 
 A green "Dagger verification" on a pull request proves nothing: anyone can add a job with that name. What counts is the deployment to the environment `verified`. A fork cannot record one. Anyone with write access can, through the GitHub API, so the record protects against outsiders and mistakes, not against a person with write access.
 
@@ -24,6 +24,7 @@ A green "Dagger verification" on a pull request proves nothing: anyone can add a
 | --- | --- |
 | Actions, General | "Require approval for all external contributors". Never approve such a run: none of our workflows starts on a pull request. |
 | Actions, General | Workflow permissions: read repository contents only |
+| Security | Private vulnerability reporting: on. `SECURITY.md` sends people there |
 | Environment `ci` | Deployment branches and tags: `main` and `v*`. Secrets: `DAGGER_BROKER_URL`, `DAGGER_BROKER_TOKEN`, `GUEST_IMAGE_DEV_REGISTRY`, `TS_OAUTH_SECRET`, `OP_SERVICE_ACCOUNT_TOKEN`, `DAGGER_CLOUD_TOKEN_REFERENCE` and the `APPLE_*` secrets |
 | Environment `release` | Deployment tags: `v*`, a required reviewer. Secrets: `TS_OAUTH_SECRET`, `GUEST_IMAGE_DEV_REGISTRY` |
 | Environment `verified` | Deployment branches: `main`. No secrets |

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-// Live-host acceptance for PROJ-241/PROJ-242 (guest fixture: PROJ-267).
+// Live-host acceptance against a prepared guest.
 
 use providers_remote::{
     RemoteClient, RemoteConnectionParts, SshConnectConfig, SshStagingConfig, TransportLimits,

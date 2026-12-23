@@ -124,7 +124,7 @@ fn detects_project_keys_in_branches_and_commit_subjects() {
     let subjects = ["feature/proj-978-issues", "fix PROJ-973 and ABC_2-42", "not A-0suffix"];
     let found = detected_prefixes(subjects);
     assert!(subjects.len() >= 2);
-    assert_eq!(found, vec!["NGG".to_owned(), "ABC_2".to_owned()]);
+    assert_eq!(found, vec!["PROJ".to_owned(), "ABC_2".to_owned()]);
 }
 
 #[test]
@@ -138,17 +138,17 @@ fn explicit_owner_keeps_its_prefix_and_adds_unclaimed_detection() {
     let override_binding = RepositoryTrackerBinding {
         repository_path: "/repo".to_owned(),
         connection_id: "work".to_owned(),
-        prefixes: vec!["NGG".to_owned()],
+        prefixes: vec!["PROJ".to_owned()],
     };
     assert!(!connections.is_empty());
     let bindings = resolve_bindings(
         "/repo",
         vec![override_binding.clone()],
         &connections,
-        &["NGG".to_owned(), "OTHER".to_owned()],
+        &["PROJ".to_owned(), "OTHER".to_owned()],
     );
     assert_eq!(bindings.len(), 1);
-    assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned(), "OTHER".to_owned()]);
+    assert_eq!(bindings[0].prefixes, vec!["PROJ".to_owned(), "OTHER".to_owned()]);
     assert_eq!(bindings[0].connection_id, override_binding.connection_id);
 }
 
@@ -167,7 +167,7 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
     let candidate = RepositoryTrackerBinding {
         repository_path: root.path().to_str().unwrap().to_owned(),
         connection_id: connection.connection_id.clone(),
-        prefixes: vec!["NGG".to_owned()],
+        prefixes: vec!["PROJ".to_owned()],
     };
     let repo_path = candidate.repository_path.clone();
     let verified = TrackerService::new(store)
@@ -177,7 +177,7 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
     assert_eq!(verified.bindings.len(), 0);
     assert_eq!(verified.lookup_failures.len(), 1);
     assert_eq!(verified.lookup_failures[0].connection_id, connection.connection_id);
-    assert_eq!(verified.lookup_failures[0].project_key, "NGG");
+    assert_eq!(verified.lookup_failures[0].project_key, "PROJ");
     assert_eq!(verified.lookup_failures[0].reason, TrackerIssueListFailure::SignInRequired);
 }
 
@@ -197,7 +197,7 @@ async fn jira_actions_reject_unverified_detected_prefixes() {
     let candidate = RepositoryTrackerBinding {
         repository_path: repo_path.clone(),
         connection_id: connection.connection_id.clone(),
-        prefixes: vec!["NGG".to_owned()],
+        prefixes: vec!["PROJ".to_owned()],
     };
     let actions = [
         JiraIssueAction::Transitions,
@@ -258,7 +258,7 @@ async fn invalid_tracker_credential_error_is_propagated() {
     let candidates = [locked, healthy].map(|connection| RepositoryTrackerBinding {
         repository_path: repo_path.clone(),
         prefixes: vec![if connection.connection_id == LOCKED_CONNECTION_ID {
-            "NGG".to_owned()
+            "PROJ".to_owned()
         } else {
             "HEALTHY".to_owned()
         }],

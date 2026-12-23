@@ -79,7 +79,7 @@ fn ticket_prefix_repository_detects_project_and_position() {
     assert!(report.sampled_commits > 0);
     assert_eq!(report.sampled_commits, nodes.len());
     assert_eq!(report.ticket_keys.len(), 1);
-    assert_eq!(report.ticket_keys[0], "NGG");
+    assert_eq!(report.ticket_keys[0], "PROJ");
     assert_eq!(report.ticket_position, Some(TicketPosition::Prefix));
     assert!(!report.warnings.is_empty());
     assert!(report.warnings.contains(&MessageWarning::ExpectedTicketPrefix));

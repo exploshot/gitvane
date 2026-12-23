@@ -38,6 +38,7 @@ use crate::model::{
     RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
     canvas_centre, metrics_view, publish_notice, run_title, step_target,
 };
+use crate::molecules::DialogFocus;
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
     agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
@@ -77,7 +78,7 @@ pub struct AgentsView {
     task: Option<AgentTaskDraft>,
     task_focus: FocusHandle,
     start_question: AgentStartQuestionModel,
-    question_focus: FocusHandle,
+    question_focus: DialogFocus,
     published_attention: Option<String>,
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
@@ -133,7 +134,7 @@ impl AgentsView {
             task: None,
             task_focus: cx.focus_handle(),
             start_question: AgentStartQuestionModel::default(),
-            question_focus: cx.focus_handle(),
+            question_focus: DialogFocus::new(cx),
             published_attention: None,
             run_owner: None,
             calls_in_flight: false,
@@ -1585,6 +1586,9 @@ impl Render for AgentsView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
+        let asking =
+            self.runs.mode() == AgentsMode::Runs && self.start_question.question().is_some();
+        self.question_focus.follow_inside(asking, window, cx);
         let row = || div().flex().size_full();
         let pane = |row: Div| div().flex_1().min_h_0().child(row);
         let body = match self.runs.mode() {

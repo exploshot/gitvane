@@ -78,7 +78,10 @@ pub fn icon_rail(
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
     let item = |page: ShellPage, id: &'static str, name: IconName, selected: bool| {
-        rail_item(id, name, selected).cursor_pointer().on_click(action_click(on_select, page))
+        rail_item(id, name, selected)
+            .debug_selector(|| id.to_owned())
+            .cursor_pointer()
+            .on_click(action_click(on_select, page))
     };
     let rail = v_flex()
         .items_center()

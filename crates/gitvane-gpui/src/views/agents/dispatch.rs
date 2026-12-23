@@ -100,7 +100,7 @@ impl AgentsView {
         submission: TaskSubmission,
         cx: &mut Context<Self>,
     ) {
-        if submission.account.is_some() || !self.runs.repository_choice_known() {
+        if submission.account.is_some() || !self.runs.agents_allowed() {
             self.perform_submit(path, submission, cx);
         } else {
             self.check_account_preference(path, submission, cx);

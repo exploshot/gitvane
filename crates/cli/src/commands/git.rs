@@ -660,10 +660,7 @@ async fn discard_hunk(id: &str, target: &Target) -> Result<Output, Failure> {
     let result = target.mutate(MutationOperation::DiscardHunk { selection }).await?;
     expect_mutation!(result, DiscardHunk(discard), HUNK_DISCARD);
     let mut text = format!("Discarded hunk in {}\n", views::sanitize(&path));
-    if discard.discard_id.is_some() {
-        text.push_str(views::DISCARD_AVAILABLE_HINT);
-    }
-    text.push_str(&views::discard_unsaved_note(&discard.unsaved_paths));
+    text.push_str(&views::discard_note(&discard));
     Output::new(HUNK_DISCARD, &discard, text)
 }
 

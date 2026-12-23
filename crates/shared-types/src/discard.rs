@@ -6,6 +6,14 @@ pub enum DiscardOperation {
     ResetHard,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscardNotSavedReason {
+    TooManyPaths,
+    TooLarge,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscardSummary {
@@ -24,6 +32,7 @@ pub struct DiscardListing {
     pub budget_bytes_max: u64,
     pub retention_days: u32,
     pub unreadable_entries: Vec<String>,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -42,6 +51,8 @@ pub struct DiscardRestoreOutcome {
     pub conflicted_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unstaged_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_restored_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -51,6 +62,8 @@ pub struct DiscardCaptureOutcome {
     pub discard_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsaved_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_saved: Option<DiscardNotSavedReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_warning: Option<String>,
 }

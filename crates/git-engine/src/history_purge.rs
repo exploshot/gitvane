@@ -389,7 +389,6 @@ pub fn finalize_history_purge(
     let manifest = read_manifest(&repo, id)?;
     let purged_blobs = purged_path_blobs(&repo, &manifest)?;
     ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
-    crate::discard::delete_all_discards(&repo, environment)?;
     let marker = finalizing_path(&repo, id)?;
     let resuming = match fs::File::open(&marker) {
         Ok(file) => {
@@ -442,6 +441,7 @@ pub fn finalize_history_purge(
         }
     }
     transaction.finish()?;
+    crate::discard::delete_all_discards(&repo, environment)?;
     let expire_names = reflogs_requiring_expiry(&repo, &manifest, &purged_blobs)?;
     let mut expire = vec!["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--"];
     for name in &expire_names {

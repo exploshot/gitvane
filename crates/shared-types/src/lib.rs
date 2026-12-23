@@ -369,8 +369,8 @@ pub use stash::{
 pub mod discard;
 
 pub use discard::{
-    DiscardCaptureOutcome, DiscardListing, DiscardOperation, DiscardRestoreOutcome,
-    DiscardRestoreStatus, DiscardSummary,
+    DiscardCaptureOutcome, DiscardListing, DiscardNotSavedReason, DiscardOperation,
+    DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary,
 };
 
 pub mod branch_integration;

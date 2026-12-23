@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
@@ -6,8 +7,8 @@ use std::process::{Output, Stdio};
 use git2::{Commit, Diff, DiffOptions, ErrorCode, Oid, Repository, Revwalk, Sort, Tree};
 use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
-    CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardOperation,
-    OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
+    CommitNode, CommitOutcome, DestructiveOperation, DiscardCaptureOutcome, DiscardNotSavedReason,
+    DiscardOperation, OperationConsequence, ResetMode, ResetOutcome, ResetRequest,
 };
 
 use crate::{
@@ -108,6 +109,12 @@ pub fn reset_branch(
         .map_err(|err| git_err(RESET, err))?;
     let target_tree = target.tree().map_err(|err| git_err(RESET, err))?;
     let affected = reset_hard_affected_paths(&repo, &head_tree, &target_tree)?;
+    if let Some(reason) = affected.not_saved {
+        let commit =
+            reset_and_land(&repo, request, environment, expected, target.id(), expression)?;
+        let discard = DiscardCaptureOutcome { not_saved: Some(reason), ..Default::default() };
+        return Ok(ResetOutcome { commit, discard });
+    }
     let (commit, discard) = capture_around(
         repo_path,
         &repo,
@@ -290,9 +297,16 @@ pub fn reset_hard_consequence(
 pub(crate) struct AffectedPaths {
     pub workdir: Vec<Vec<u8>>,
     pub staged: Vec<Vec<u8>>,
+    pub not_saved: Option<DiscardNotSavedReason>,
 }
 
-const EMPTY_AFFECTED: AffectedPaths = AffectedPaths { workdir: Vec::new(), staged: Vec::new() };
+fn too_many_affected() -> Result<AffectedPaths, Error> {
+    Ok(AffectedPaths {
+        workdir: Vec::new(),
+        staged: Vec::new(),
+        not_saved: Some(DiscardNotSavedReason::TooManyPaths),
+    })
+}
 
 fn reset_hard_affected_paths(
     repo: &Repository,
@@ -317,42 +331,43 @@ fn reset_hard_affected_paths(
     let (changed_paths, changed_truncated) = bounded_diff_paths(&change_diff)?;
 
     if staged_truncated || unstaged_truncated || changed_truncated {
-        return Ok(EMPTY_AFFECTED);
+        return too_many_affected();
     }
 
     let workdir = repo
         .workdir()
         .ok_or_else(|| Error::Validation { reason: RESET_REQUIRES_WORKDIR.to_owned() })?;
-    let mut workdir_set: BTreeSet<Vec<u8>> =
-        unstaged_paths.iter().map(|path| path.clone().into_bytes()).collect();
+    let mut workdir_set: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for path in &unstaged_paths {
+        workdir_set.insert(crate::path_identity::decode(path)?);
+    }
     let tracked: BTreeSet<&String> = staged_paths.iter().chain(unstaged_paths.iter()).collect();
     for path in &changed_paths {
         if tracked.contains(path) {
             continue;
         }
-        let absolute = workdir.join(path);
+        let relative = crate::path_identity::decode(path)?;
+        let absolute = workdir.join(OsStr::from_bytes(&relative));
         match std::fs::symlink_metadata(&absolute) {
             Ok(metadata) if metadata.is_dir() => {
-                if !collect_directory_paths(&workdir, &absolute, &mut workdir_set)? {
-                    return Ok(EMPTY_AFFECTED);
+                if !collect_directory_paths(workdir, &absolute, &mut workdir_set)? {
+                    return too_many_affected();
                 }
-                workdir_set.insert(path.clone().into_bytes());
+                workdir_set.insert(relative);
             }
             Ok(_) => {
-                workdir_set.insert(path.clone().into_bytes());
+                workdir_set.insert(relative);
             }
             Err(error) if is_absent(&error) => {}
             Err(error) => return Err(Error::Git { operation: RESET, detail: error.to_string() }),
         }
     }
 
-    if workdir_set.len() + staged_paths.len() > DISCARD_MAX_PATHS {
-        return Ok(EMPTY_AFFECTED);
+    let mut staged = Vec::with_capacity(staged_paths.len());
+    for path in &staged_paths {
+        staged.push(crate::path_identity::decode(path)?);
     }
-    Ok(AffectedPaths {
-        workdir: workdir_set.into_iter().collect(),
-        staged: staged_paths.into_iter().map(String::into_bytes).collect(),
-    })
+    Ok(AffectedPaths { workdir: workdir_set.into_iter().collect(), staged, not_saved: None })
 }
 
 fn collect_directory_paths(
@@ -395,13 +410,13 @@ pub(crate) fn bounded_diff_paths(diff: &Diff<'_>) -> Result<(Vec<String>, bool),
             truncated = true;
             break;
         }
-        let old_path = delta.old_file().path();
-        let new_path = delta.new_file().path();
+        let old_path = delta.old_file().path_bytes();
+        let new_path = delta.new_file().path_bytes();
         if old_path.is_none() && new_path.is_none() {
             return Err(Error::Diff { detail: MISSING_DELTA_PATH.to_string() });
         }
         for path in old_path.into_iter().chain(new_path) {
-            paths.insert(path.to_string_lossy().into_owned());
+            paths.insert(crate::path_identity::encode(path));
         }
     }
     Ok((paths.into_iter().collect(), truncated))

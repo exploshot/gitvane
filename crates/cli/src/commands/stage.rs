@@ -198,10 +198,7 @@ pub async fn restore(paths: Vec<String>, yes: bool, target: &Target) -> Result<O
     let result = target.mutate(MutationOperation::RestorePaths { paths }).await?;
     expect_mutation!(result, RestorePaths(outcome), RESTORE_COMMAND);
     let mut text = views::path_action(RESTORED, &outcome.paths);
-    if outcome.discard.discard_id.is_some() {
-        text.push_str(views::DISCARD_AVAILABLE_HINT);
-    }
-    text.push_str(&views::discard_unsaved_note(&outcome.discard.unsaved_paths));
+    text.push_str(&views::discard_note(&outcome.discard));
     Output::new(RESTORE_COMMAND, &outcome, text)
 }
 

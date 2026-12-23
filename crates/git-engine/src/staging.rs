@@ -9,8 +9,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Index, Oid,
-    Patch, Repository,
+    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, DiffOptions, FileMode,
+    Index, Oid, Patch, Repository,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
@@ -641,7 +641,9 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<RestorePathsOu
     for blocker in &blockers {
         checkout.path(*blocker).map_err(|err| staging_err("restore_paths", err))?;
     }
-    let mut workdir_paths: Vec<Vec<u8>> = entries.iter().cloned().collect();
+    let differing = changed_against_index(&repo, &index)?;
+    let mut workdir_paths: Vec<Vec<u8>> =
+        entries.iter().filter(|entry| differing.contains(*entry)).cloned().collect();
     workdir_paths.extend(blockers.iter().map(|blocker| blocker.as_os_str().as_bytes().to_vec()));
     let (_, discard) = capture_around(
         repo_path,
@@ -658,6 +660,24 @@ pub fn restore_paths(repo_path: &str, paths: &[String]) -> Result<RestorePathsOu
         },
     )?;
     Ok(RestorePathsOutcome { paths: paths.to_vec(), discard })
+}
+
+fn changed_against_index(repo: &Repository, index: &Index) -> Result<BTreeSet<Vec<u8>>, Error> {
+    let mut options = DiffOptions::new();
+    options.include_untracked(false).show_binary(true).update_index(false);
+    let diff = repo
+        .diff_index_to_workdir(Some(index), Some(&mut options))
+        .map_err(|err| staging_err("restore_paths_diff", err))?;
+    let mut changed = BTreeSet::new();
+    for delta in diff.deltas() {
+        if let Some(path) = delta.old_file().path_bytes() {
+            changed.insert(path.to_vec());
+        }
+        if let Some(path) = delta.new_file().path_bytes() {
+            changed.insert(path.to_vec());
+        }
+    }
+    Ok(changed)
 }
 
 fn files_at_parent_paths<'entries>(

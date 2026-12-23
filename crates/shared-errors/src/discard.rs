@@ -8,4 +8,6 @@ pub enum DiscardRejection {
     CorruptEntry { id: String, detail: String },
     #[error("discard entry '{id}' belongs to a different worktree and cannot be restored here")]
     ForeignWorktree { id: String },
+    #[error("repository has an operation in progress; restore is refused")]
+    OperationInProgress,
 }

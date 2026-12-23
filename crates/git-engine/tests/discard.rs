@@ -27,10 +27,6 @@ fn empty_tree(repo: &Repository) -> git2::Oid {
     repo.treebuilder(None).unwrap().write().unwrap()
 }
 
-// see NGG-4365: publishes a discard entry with full control over its
-// before/after trees and worktree identity, matching the real wire shape
-// (a parentless commit, a JSON message, a content-addressed ref) so a
-// crafted entry can be fed straight through `restore_discard`.
 fn craft_discard_entry(
     repo: &Repository,
     before: git2::Oid,
@@ -698,4 +694,117 @@ fn restore_paths_discards_one_file_while_another_has_an_open_conflict() {
     let conflict_stage_count =
         index.iter().filter(|entry| entry.path == CONFLICT_FILE.as_bytes()).count();
     assert_eq!(conflict_stage_count, 3, "all three conflict stages for the other file must remain");
+}
+
+#[test]
+fn restore_discard_leaves_a_directory_standing_at_a_not_restored_path_untouched() {
+    let fixture = BareRemoteFixture::new("discard-restore-directory-blocks");
+    let repo = &fixture.local;
+    let head = repo.head().unwrap().target().unwrap();
+    let workdir = repo.workdir().unwrap().to_path_buf();
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    git_engine::reset_branch(
+        &repo_path,
+        &ResetRequest {
+            branch_name: MAIN_BRANCH.to_string(),
+            target_oid: head.to_string(),
+            target_expression: None,
+            mode: ResetMode::Hard,
+            expected_oid: None,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+
+    std::fs::remove_file(workdir.join(TRACKED_FILE)).unwrap();
+    std::fs::create_dir(workdir.join(TRACKED_FILE)).unwrap();
+    write_file(&workdir, &format!("{TRACKED_FILE}/inside.txt"), "untouched\n");
+
+    let outcome = git_engine::restore_discard(&repo_path, &listing.entries[0].id).unwrap();
+    assert_eq!(outcome.status, DiscardRestoreStatus::Applied);
+    assert!(
+        workdir.join(TRACKED_FILE).is_dir(),
+        "a directory standing at a not-saved path must never be removed"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(TRACKED_FILE).join("inside.txt")).unwrap(),
+        "untouched\n"
+    );
+    assert_eq!(outcome.not_restored_paths, vec![TRACKED_FILE.to_string()]);
+}
+
+#[test]
+fn finalize_history_purge_refusal_keeps_the_saved_discard() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let repo = Repository::init(path).unwrap();
+    write_file(path, "safe", "base\n");
+    write_file(path, ".env", "secret\n");
+    test_support::stage(&repo, "safe");
+    test_support::stage(&repo, ".env");
+    let base = test_support::commit_all(&repo, "root", None);
+
+    let repo_path = path.to_str().unwrap().to_string();
+    write_file(path, "safe", "uncommitted change\n");
+    git_engine::restore_paths(&repo_path, &["safe".to_string()]).unwrap();
+    let before = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(before.entries.len(), 1, "a discard entry must exist before the purge runs");
+
+    let request = PurgeRequest {
+        paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+        refs: RefScope::All,
+        replace_text: Vec::new(),
+        prune_empty: PruneEmpty::Drop,
+        dry_run: false,
+        add_to_gitignore: false,
+        expected_plan_fingerprint: None,
+    };
+    let report =
+        purge_history(path, &request, git_engine::GitEnvironmentPolicy::ScrubInherited).unwrap();
+    let base_commit = repo.find_commit(base).unwrap();
+    repo.branch("still-has-the-secret", &base_commit, false).unwrap();
+
+    let error = finalize_history_purge(
+        path,
+        &report.purge_id,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::HistoryPurgeRefused { .. }));
+
+    let after = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(after.entries.len(), 1, "a refused finalize must not remove the saved discard");
+    assert_eq!(after.entries[0].id, before.entries[0].id);
+}
+
+#[test]
+fn restore_paths_dot_saves_only_the_file_that_actually_changed() {
+    let scratch = common::init_repo("discard-restore-dot-only-changed");
+    let repo = &scratch.repo;
+    let workdir = scratch.path.clone();
+    const UNCHANGED_FILE: &str = "unchanged.txt";
+    const UNCHANGED_CONTENT: &str = "never touched\n";
+    test_support::write_and_stage(repo, TRACKED_FILE, INITIAL_CONTENT);
+    test_support::write_and_stage(repo, UNCHANGED_FILE, UNCHANGED_CONTENT);
+    test_support::commit_all(repo, "seed", None);
+    write_file(&workdir, TRACKED_FILE, DIRTY_CONTENT);
+    let repo_path = workdir.to_str().unwrap().to_string();
+
+    git_engine::restore_paths(&repo_path, &[".".to_string()]).unwrap();
+    assert_eq!(std::fs::read_to_string(workdir.join(TRACKED_FILE)).unwrap(), INITIAL_CONTENT);
+    assert_eq!(std::fs::read_to_string(workdir.join(UNCHANGED_FILE)).unwrap(), UNCHANGED_CONTENT);
+
+    let listing = git_engine::list_discards(&repo_path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(
+        listing.entries[0].paths,
+        vec![TRACKED_FILE.to_string()],
+        "restoring the whole repository must save only the file that actually changed"
+    );
 }

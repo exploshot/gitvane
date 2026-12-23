@@ -1,5 +1,8 @@
 use super::{render_table, sanitize};
-use shared_types::{DiscardListing, DiscardRestoreOutcome, DiscardRestoreStatus, DiscardSummary};
+use shared_types::{
+    DiscardCaptureOutcome, DiscardListing, DiscardNotSavedReason, DiscardRestoreOutcome,
+    DiscardRestoreStatus, DiscardSummary,
+};
 
 const TITLE: &str = "Discards";
 const HEADERS: [&str; 5] = ["ID", "OPERATION", "CREATED_AT", "FILES", "BYTES"];
@@ -7,6 +10,11 @@ const EMPTY: &str = "Discards\nNo discarded changes.\n";
 const RESTORED_PREFIX: &str = "Restored discard ";
 const CONFLICTED_PREFIX: &str = "Discard ";
 const DELETED_PREFIX: &str = "Deleted discard ";
+const DISCARD_AVAILABLE_HINT: &str = "You can bring this back: see `gv discard list`.\n";
+const TOO_MANY_PATHS_NOTE: &str = "Too many paths changed; nothing was saved for this action.\n";
+const TOO_LARGE_NOTE: &str =
+    "The change was too large to save; nothing was saved for this action.\n";
+const FAILED_NOTE: &str = "Saving this action's discard failed; nothing was saved.\n";
 
 pub fn render(listing: &DiscardListing) -> String {
     let mut text = if listing.entries.is_empty() {
@@ -21,6 +29,9 @@ pub fn render(listing: &DiscardListing) -> String {
             listing.unreadable_entries.len(),
             listing.unreadable_entries.iter().map(|id| sanitize(id)).collect::<Vec<_>>().join(", ")
         ));
+    }
+    if listing.truncated {
+        text.push_str("This list was cut off; some older entries are not shown.\n");
     }
     text
 }
@@ -43,9 +54,8 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
             outcome.restored_paths.len()
         ),
         DiscardRestoreStatus::Conflicted => format!(
-            "{CONFLICTED_PREFIX}{} partially restored: {} file(s) restored, {} changed since the discard and were left alone\n",
+            "{CONFLICTED_PREFIX}{} could not be restored: {} file(s) changed since the discard and were left alone\n",
             sanitize(&outcome.id),
-            outcome.restored_paths.len(),
             outcome.conflicted_paths.len()
         ),
     };
@@ -56,6 +66,18 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
             outcome.unstaged_paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
         ));
     }
+    if !outcome.not_restored_paths.is_empty() {
+        text.push_str(&format!(
+            "{} file(s) were not restored: {}\n",
+            outcome.not_restored_paths.len(),
+            outcome
+                .not_restored_paths
+                .iter()
+                .map(|path| sanitize(path))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     text
 }
 
@@ -63,15 +85,27 @@ pub fn deleted(id: &str) -> String {
     format!("{DELETED_PREFIX}{}\n", sanitize(id))
 }
 
-pub fn unsaved_note(paths: &[String]) -> String {
-    if paths.is_empty() {
-        return String::new();
+pub fn note(capture: &DiscardCaptureOutcome) -> String {
+    let mut text = String::new();
+    if capture.discard_id.is_some() {
+        text.push_str(DISCARD_AVAILABLE_HINT);
     }
-    format!(
-        "{} file(s) were not saved and cannot be brought back: {}\n",
-        paths.len(),
-        paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
-    )
+    if !capture.unsaved_paths.is_empty() {
+        text.push_str(&format!(
+            "{} file(s) were not saved and cannot be brought back: {}\n",
+            capture.unsaved_paths.len(),
+            capture.unsaved_paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if let Some(reason) = capture.not_saved {
+        text.push_str(match reason {
+            DiscardNotSavedReason::TooManyPaths => TOO_MANY_PATHS_NOTE,
+            DiscardNotSavedReason::TooLarge => TOO_LARGE_NOTE,
+            DiscardNotSavedReason::Failed => FAILED_NOTE,
+        });
+    }
+    if let Some(warning) = &capture.cleanup_warning {
+        text.push_str(&format!("Cleaning up old discards failed: {}\n", sanitize(warning)));
+    }
+    text
 }
-
-pub const DISCARD_AVAILABLE_HINT: &str = "You can bring this back: see `gv discard list`.\n";

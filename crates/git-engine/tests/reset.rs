@@ -99,7 +99,7 @@ fn soft_reset_moves_the_branch_and_leaves_the_index_and_worktree() {
     .unwrap();
 
     assert_eq!(outcome.commit.commit_oid, base.to_string());
-    assert_eq!(outcome.discard_id, None);
+    assert_eq!(outcome.discard.discard_id, None);
     let repo = reopen(&fixture);
     assert_eq!(repo.head().unwrap().target().unwrap(), base);
     assert_eq!(index_tree(&repo), tip_tree);

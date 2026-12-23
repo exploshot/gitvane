@@ -664,7 +664,8 @@ pub fn restore_paths(
             confirm_without_backup,
         },
         || {
-            repo.checkout_index(Some(&mut index), Some(&mut checkout))
+            require_unfiltered_checkout(&repo, None, Some(&index), &checkout)?
+                .checkout_index(Some(&mut index), Some(&mut checkout))
                 .map_err(|err| staging_err("restore_paths", err))
         },
     )?;

@@ -61,6 +61,7 @@ const MISSING_TREES: &str = "discard entry is missing one of its trees";
 const SAVE_TOO_MANY_PATHS: &str = "too many paths change at once";
 const SAVE_TOO_LARGE: &str = "the changed files are too large together";
 const FILE_TOO_LARGE: &str = "the file is too large";
+const DOT_GIT: &[u8] = b".git";
 const SPECIAL_FILE: &str = "it is neither a file nor a symlink";
 const NESTED_REPOSITORY: &str = "it is a nested repository that would be replaced";
 const ESCAPING_LINK: &str = "it is a symlink that leaves the worktree";
@@ -556,7 +557,13 @@ fn read_entry(repo: &Repository, reference: &Reference<'_>) -> Result<DiscardEnt
         let subtree = repo.find_tree(subtree.id()).map_err(|error| corrupt_git(&id, error))?;
         let mut index = Index::new_ext(repo.object_format()).map_err(git_error)?;
         index.read_tree(&subtree).map_err(|error| corrupt_git(&id, error))?;
-        files.extend(index.iter().map(|entry| (entry.path, (entry.id, entry.mode))));
+        for entry in index.iter() {
+            let mut names = entry.path.split(|byte| *byte == b'/');
+            if names.any(|name| name.eq_ignore_ascii_case(DOT_GIT)) {
+                return Err(corrupt(&id, MALFORMED_METADATA));
+            }
+            files.insert(entry.path, (entry.id, entry.mode));
+        }
     }
     let blobs = blob_sizes(repo, &files).map_err(|error| corrupt(&id, &error.to_string()))?;
     Ok(DiscardEntry { id, message, files, blobs })

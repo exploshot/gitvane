@@ -128,12 +128,7 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
         });
     }
     for component in candidate.components() {
-        let Component::Normal(name) = component else {
-            return Err(Error::Validation {
-                reason: format!("path '{path}' contains a disallowed path component"),
-            });
-        };
-        if name.as_encoded_bytes().eq_ignore_ascii_case(b".git") {
+        if !matches!(component, Component::Normal(_)) {
             return Err(Error::Validation {
                 reason: format!("path '{path}' contains a disallowed path component"),
             });

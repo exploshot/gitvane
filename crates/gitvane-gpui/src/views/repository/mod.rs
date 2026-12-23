@@ -96,9 +96,9 @@ use crate::model::{
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line,
-    watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    saved_view_id, short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect,
+    with_saved_views, with_worktree_readouts, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Revised, Unavailable, diff_read};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};

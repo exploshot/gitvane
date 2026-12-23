@@ -1306,11 +1306,7 @@ fn syntax_byte_budget_is_path_ordered_and_includes_required_base_parses() {
             })
             .map(|relation| relation.from_node_id.clone())
             .collect::<BTreeSet<_>>();
-        let mut expected = BTreeSet::from([file_node(&analysis, "src/entry_64.rs")]);
-        if remove_blank {
-            expected.insert(file_node(&analysis, "src/entry_63.rs"));
-        }
-        assert_eq!(actual, expected);
+        assert!(actual.is_empty());
         let mut reversed = fixture.inventory.clone();
         reversed.files.reverse();
         let reordered = Fixture { directory: fixture.directory, inventory: reversed };
@@ -1319,8 +1315,7 @@ fn syntax_byte_budget_is_path_ordered_and_includes_required_base_parses() {
 }
 
 #[test]
-fn limited_syntax_keeps_definitions_and_names_word_scanned_files() {
-    const GENERATED: &str = "api/client.ts";
+fn limited_v1_v2_files_have_no_parsed_definitions() {
     let generated = format!(
         "{}export function fetchOrders() {{}}\n",
         "const value = source_value;\n".repeat(10_000)
@@ -1328,26 +1323,15 @@ fn limited_syntax_keeps_definitions_and_names_word_scanned_files() {
     let fixture = dynamic_fixture(
         &[("README.md".to_owned(), "base\n".to_owned())],
         &[
-            (GENERATED.to_owned(), generated),
-            ("orders.ts".to_owned(), "fetchOrders();\n".to_owned()),
-            ("config.rs".to_owned(), "fn default() {}\n".to_owned()),
-            ("settings.json".to_owned(), "{\"default\": \"dark\"}\n".to_owned()),
+            ("api/v1/client.ts".to_owned(), generated.clone()),
+            ("api/v2/client.ts".to_owned(), generated),
         ],
     );
     let analysis = analyze(&fixture);
-    assert!(analysis.summary.contains(GENERATED));
-    assert!(analysis.summary.contains("connections come from a plain word scan"));
-    let symbols = analysis
-        .relations
-        .iter()
-        .filter(|relation| {
-            relation.kind == ReviewRelationKind::SymbolDefUse
-                && matches!(relation.from_node_id, ReviewNodeId::File { .. })
-        })
-        .map(|relation| (relation.from_node_id.clone(), relation.to_node_id.clone()))
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        symbols,
-        BTreeSet::from([(file_node(&analysis, GENERATED), file_node(&analysis, "orders.ts"))])
-    );
+    assert_eq!(analysis.files.len(), fixture.inventory.files.len());
+    assert!(analysis.files.len() > 1);
+    assert!(analysis.files.iter().all(|file| file.explanation.contains("plain word scan")));
+    assert!(analysis.summary.contains("api/v1/client.ts and 1 more files"));
+    let linked = analysis.relations.iter().any(|r| r.kind == ReviewRelationKind::SymbolDefUse);
+    assert!(!linked);
 }

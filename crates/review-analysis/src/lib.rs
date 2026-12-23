@@ -31,7 +31,9 @@ use crate::ordering::{
 };
 use crate::phase::{PhaseTimer, PhaseTotal};
 use crate::tokens::tokenize_hunk;
-use git_engine::syntax_facts::{SyntaxFacts, syntax_facts, syntax_facts_supported};
+use git_engine::syntax_facts::{
+    SyntaxBudget, SyntaxFacts, syntax_facts_supported, syntax_facts_with_budget,
+};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
 use shared_types::pull_request_inbox::PrInboxStaleReason;
@@ -68,6 +70,11 @@ const STACK_ORDERING_PHASE: &str = "analyze-stack-ordering";
 const PAGE_MATERIALIZATION_PHASE: &str = "analyze-page-materialization";
 const PUBLICATION_PHASE: &str = "analyze-publication";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
+const SYNTAX_LIMIT_NOTICE: &str =
+    "Review syntax limit reached; connections come from a plain word scan";
+const UNREADABLE_IMPORT_NOTICE: &str = "Rust import contains incomplete syntax";
+const MORE_FILES: &str = "and";
+const MORE_FILES_SUFFIX: &str = "more files";
 const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
@@ -764,22 +771,18 @@ fn review_syntax_facts(
     path: &str,
     source: Option<&str>,
     lines: &[RangeInclusive<u32>],
-    parsed_bytes: &mut usize,
+    budget: &mut SyntaxBudget,
     notices: &mut Vec<String>,
 ) -> Result<Option<SyntaxFacts>> {
     let Some(source) = source else {
         return Ok(None);
     };
-    if !syntax_facts_supported(path) {
+    if source.len() > MAX_REVIEW_SYNTAX_BYTES - budget.source_bytes {
+        budget.source_bytes = MAX_REVIEW_SYNTAX_BYTES;
+        notices.push(SYNTAX_LIMIT_NOTICE.to_owned());
         return Ok(None);
     }
-    if source.len() > MAX_REVIEW_SYNTAX_BYTES - *parsed_bytes {
-        notices.push(
-            "Review syntax byte limit reached; connections come from a plain word scan".to_owned(),
-        );
-        return Ok(None);
-    }
-    let (facts, reason) = match syntax_facts(path, source, lines) {
+    let (facts, reason) = match syntax_facts_with_budget(path, source, lines, budget) {
         Ok(facts) => {
             let reason = facts.word_scan;
             (Some(facts), reason)
@@ -788,10 +791,10 @@ fn review_syntax_facts(
         Err(error) => return Err(error),
     };
     if !matches!(reason, Some(shared_errors::CodeIndexSkip::Oversize { .. })) {
-        *parsed_bytes += source.len();
+        budget.source_bytes += source.len();
     }
-    if let Some(reason) = reason {
-        notices.push(format!("{reason}; connections come from a plain word scan"));
+    if reason.is_some() {
+        notices.push(SYNTAX_LIMIT_NOTICE.to_owned());
     }
     Ok(facts)
 }
@@ -801,7 +804,7 @@ fn build_file(
     head_reader: &RevisionBlobReader<'_>,
     inventory_file: &shared_types::ReviewInventoryFile,
     diff_file: Option<&DiffFile>,
-    syntax_bytes: &mut usize,
+    syntax_budget: &mut SyntaxBudget,
 ) -> Result<FileDraft> {
     let path_classification = path_kind(&inventory_file.path);
     let stylesheet = stylesheet_path(&inventory_file.path);
@@ -830,11 +833,11 @@ fn build_file(
             &inventory_file.path,
             source.as_deref(),
             &changed_lines,
-            syntax_bytes,
+            syntax_budget,
             &mut notices,
         )?;
         if facts.as_ref().is_some_and(|facts| !facts.unreadable_import_lines.is_empty()) {
-            notices.push("Rust import contains incomplete syntax".to_owned());
+            notices.push(UNREADABLE_IMPORT_NOTICE.to_owned());
         }
         let old_lines = diff_file
             .hunks
@@ -856,7 +859,7 @@ fn build_file(
                 old_path,
                 old_source.as_deref(),
                 &old_lines,
-                syntax_bytes,
+                syntax_budget,
                 &mut notices,
             )?
         } else {
@@ -1121,8 +1124,15 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         Some(reason) => format!(" {HOTSPOT_UNAVAILABLE_SUMMARY} {reason}."),
         None => String::new(),
     };
-    let syntax_notice = match drafts.iter().find(|draft| !draft.notices.is_empty()) {
-        Some(draft) => format!(" {} ({}).", draft.facts.path, draft.notices.join("; ")),
+    let mut noticed = drafts.iter().filter(|draft| !draft.notices.is_empty());
+    let syntax_notice = match noticed.next() {
+        Some(draft) => {
+            let more = match noticed.count() {
+                0 => String::new(),
+                remaining => format!(" {MORE_FILES} {remaining} {MORE_FILES_SUFFIX}"),
+            };
+            format!(" {}{more} ({}).", draft.facts.path, draft.notices.join("; "))
+        }
         None => String::new(),
     };
     let mut analysis = ReviewAnalysis {
@@ -1347,7 +1357,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     let authoritative_diff_duration = diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
-    let mut syntax_bytes = 0;
+    let mut syntax_budget = SyntaxBudget::default();
     let mut ordered_files = inventory.files.iter().collect::<Vec<_>>();
     ordered_files.sort_by(|left, right| left.path.cmp(&right.path));
     for inventory_file in ordered_files {
@@ -1359,7 +1369,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
             &head_reader,
             inventory_file,
             diff_file.compatible.as_ref(),
-            &mut syntax_bytes,
+            &mut syntax_budget,
         )?);
         progress(drafts.len(), inventory.files.len(), None, None)?;
     }
@@ -1368,7 +1378,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     }
     let file_build_duration = build_phase.finish(FILE_BUILD_PHASE, drafts.len());
 
-    let facts = drafts.iter().map(|draft| draft.facts.clone()).collect::<Vec<_>>();
+    let facts = drafts.iter().map(|draft| &draft.facts).collect::<Vec<_>>();
     let graph_phase = PhaseTimer::start();
     let graph = graph::build(&facts, rule_table)?;
     let relation_graph_duration = graph_phase.finish(RELATION_GRAPH_PHASE, graph.nodes.len());

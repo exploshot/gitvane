@@ -515,7 +515,7 @@ fn derived_kind(kind: ReviewChangeKind) -> bool {
     )
 }
 
-fn build_nodes(files: &[FileFacts]) -> Vec<NodeFacts> {
+fn build_nodes(files: &[&FileFacts]) -> Vec<NodeFacts> {
     let mut nodes = Vec::new();
     for (file_index, file) in files.iter().enumerate() {
         let mut additions = 0u64;
@@ -562,7 +562,7 @@ fn build_nodes(files: &[FileFacts]) -> Vec<NodeFacts> {
 }
 
 fn symbol_relations(
-    files: &[FileFacts],
+    files: &[&FileFacts],
     nodes: &[NodeFacts],
     file_nodes: usize,
     table: &ReviewOrderRuleTable,
@@ -630,7 +630,7 @@ fn symbol_relations(
 }
 
 fn import_relations(
-    files: &[FileFacts],
+    files: &[&FileFacts],
     nodes: &[NodeFacts],
     builder: &mut RelationBuilder,
 ) -> Result<()> {
@@ -722,7 +722,7 @@ fn import_relations(
 }
 
 fn test_relations(
-    files: &[FileFacts],
+    files: &[&FileFacts],
     nodes: &[NodeFacts],
     builder: &mut RelationBuilder,
 ) -> usize {
@@ -842,7 +842,7 @@ fn directory_prefixes(path: &str) -> Vec<&str> {
 }
 
 fn derivation_relations(
-    files: &[FileFacts],
+    files: &[&FileFacts],
     nodes: &[NodeFacts],
     table: &ReviewOrderRuleTable,
     builder: &mut RelationBuilder,
@@ -883,7 +883,7 @@ fn derivation_relations(
     Ok(())
 }
 
-fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
+fn sibling_relations(files: &[&FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
     let incident = builder
         .entries
         .keys()
@@ -946,7 +946,7 @@ fn derive_role(facts: &NodeFacts, has_out: bool, has_in: bool, test_target: bool
     }
 }
 
-pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result<RelationGraph> {
+pub(crate) fn build(files: &[&FileFacts], table: &ReviewOrderRuleTable) -> Result<RelationGraph> {
     let nodes = build_nodes(files);
     let file_nodes = files.len();
     let mut builder = RelationBuilder::new();

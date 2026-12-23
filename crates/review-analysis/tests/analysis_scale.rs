@@ -132,7 +132,7 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
     )
     .expect("local review evidence");
     let local_diff_duration = local_diff_started.elapsed();
-    let (_, mut durations) = review_analysis::analyze_pull_request_with_rules_and_hotspots(
+    let (analysis, mut durations) = review_analysis::analyze_pull_request_with_rules_and_hotspots(
         fixture.repo_path(),
         &fixture.inventory,
         review_analysis::ReviewOrderRuleInput {
@@ -153,7 +153,8 @@ fn records_authoritative_diff_for_bounded_review_inventory() {
         "{AUTHORITATIVE_DIFF_METRIC}={} files={population}",
         durations.authoritative_diff.as_millis()
     );
-    eprintln!("review_file_build_ms={} files={population}", durations.file_build.as_millis());
+    assert_eq!(analysis.files.len(), population);
+    assert!(!analysis.files.iter().any(|file| file.explanation.contains("plain word scan")));
     assert!(
         durations.authoritative_diff <= SCALE_AUTHORITATIVE_DIFF_CEILING,
         "authoritative diff took {:?} for {population} files; ceiling is {:?}",

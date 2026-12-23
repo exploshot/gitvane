@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use shared_errors::{CodeIndexSkip, Error, Result};
 use tree_sitter::{Language, Node};
@@ -15,7 +15,15 @@ use crate::structural_parse::{
 const MIN_NAME_BYTES: usize = 3;
 const MAX_NAME_BYTES: usize = 128;
 const MAX_LINE_WORDS: usize = 96;
-const MAX_FACT_BYTES: usize = MAX_STRUCTURAL_NODES * MAX_NAME_BYTES;
+pub const MAX_SYNTAX_FACT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SYNTAX_DURATION: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+pub struct SyntaxBudget {
+    pub source_bytes: usize,
+    pub allocated_bytes: usize,
+    elapsed: Duration,
+}
 const SCRIPT_OPEN: &str = "<script";
 const SCRIPT_CLOSE: &str = "</script>";
 
@@ -67,9 +75,25 @@ fn usable(name: &str) -> bool {
     (MIN_NAME_BYTES..=MAX_NAME_BYTES).contains(&name.len())
 }
 
-const RESERVED_WORDS: &str = "and any assert await bool boolean box break case catch char class const continue crate def default dyn else enum export extends extern f32 f64 false finally for func function i16 i32 i64 impl implements import interface let loop match move mut never not null number object panic pub readonly ref return self static str string struct super switch throw trait true try type u16 u32 u64 undefined unsafe usize var void where while";
+#[rustfmt::skip]
+const RESERVED_WORDS: &[&str] = &[
+    "and", "any", "assert", "await", "bool", "boolean", "box", "break", "case", "catch", "char",
+    "class", "const", "continue", "crate", "def", "default", "dyn", "else", "enum", "export",
+    "extends", "extern", "f32", "f64", "false", "finally", "for", "func", "function", "i16", "i32",
+    "i64", "impl", "implements", "import", "interface", "let", "loop", "match", "move", "mut",
+    "never", "not", "null", "number", "object", "panic", "pub", "readonly", "ref", "return",
+    "self", "static", "str", "string", "struct", "super", "switch", "throw", "trait", "true",
+    "try", "type", "u16", "u32", "u64", "undefined", "unsafe", "usize", "var", "void", "where",
+    "while",
+];
 
-pub fn syntax_words(line: &str) -> impl Iterator<Item = &str> {
+pub fn syntax_words<'a>(path: &str, line: &'a str) -> impl Iterator<Item = &'a str> {
+    let language = grammar(path);
+    let script = matches!(
+        language,
+        Ok(FactsLanguage::Indexed(StructuralLanguage::TypeScript | StructuralLanguage::Tsx))
+    );
+    let single = script || matches!(language, Ok(FactsLanguage::Python | FactsLanguage::Go));
     let mut quote = None;
     let mut escaped = false;
     line.split(move |c: char| {
@@ -83,16 +107,13 @@ pub fn syntax_words(line: &str) -> impl Iterator<Item = &str> {
             }
             return true;
         }
-        if matches!(c, '\'' | '"' | '`') {
+        if c == '"' || (single && c == '\'') || (script && c == '`') {
             quote = Some(c);
         }
         !c.is_alphanumeric() && c != '_'
     })
-    .filter(|name| {
-        usable(name)
-            && !name.starts_with(|c: char| c.is_numeric())
-            && !RESERVED_WORDS.split_whitespace().any(|word| word == *name)
-    })
+    .filter(|name| usable(name) && !RESERVED_WORDS.contains(name))
+    .filter(|name| !name.starts_with(|c: char| c.is_numeric()))
     .take(MAX_LINE_WORDS)
 }
 
@@ -137,20 +158,20 @@ fn touches(lines: &[RangeInclusive<u32>], first: u32, last: u32) -> bool {
     lines.get(index).is_some_and(|range| *range.start() <= last)
 }
 
-struct Budget {
-    started: Instant,
+struct Budget<'a> {
+    deadline: Instant,
+    review: &'a mut SyntaxBudget,
     visited: [usize; 2],
     declarations: bool,
-    allocated_bytes: usize,
 }
 
-impl Budget {
+impl Budget<'_> {
     fn reserve(&mut self, bytes: usize) -> Result<()> {
-        self.allocated_bytes = self
-            .allocated_bytes
-            .checked_add(bytes)
-            .filter(|total| *total <= MAX_FACT_BYTES)
-            .ok_or_else(|| skipped(CodeIndexSkip::NodeBudget))?;
+        if bytes > MAX_SYNTAX_FACT_BYTES - self.review.allocated_bytes {
+            self.review.allocated_bytes = MAX_SYNTAX_FACT_BYTES;
+            return Err(skipped(CodeIndexSkip::NodeBudget));
+        }
+        self.review.allocated_bytes += bytes;
         Ok(())
     }
 
@@ -160,12 +181,13 @@ impl Budget {
     }
 
     fn check(&self, depth: usize, pending: usize) -> Result<()> {
-        if depth > MAX_STRUCTURAL_DEPTH
+        if self.review.allocated_bytes >= MAX_SYNTAX_FACT_BYTES
+            || depth > MAX_STRUCTURAL_DEPTH
             || self.visited[usize::from(self.declarations)] + pending > MAX_STRUCTURAL_NODES
         {
             return Err(skipped(CodeIndexSkip::NodeBudget));
         }
-        if self.started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
+        if Instant::now() >= self.deadline {
             return Err(skipped(CodeIndexSkip::ParseTimeout));
         }
         Ok(())
@@ -177,15 +199,8 @@ impl Budget {
     }
 }
 
-fn module_scope(node: Node<'_>, source: &str, budget: &mut Budget) -> Result<Vec<String>> {
-    let mut scope = std::iter::successors(node.parent(), |parent| parent.parent())
-        .take(MAX_STRUCTURAL_DEPTH)
-        .filter(|parent| parent.kind() == "mod_item")
-        .filter_map(|parent| parent.child_by_field_name("name"))
-        .map(|name| budget.copy(text(name, source)?))
-        .collect::<Result<Vec<_>>>()?;
-    scope.reverse();
-    Ok(scope)
+fn module_scope(scope: &[(usize, &str)], budget: &mut Budget) -> Result<Vec<String>> {
+    scope.iter().map(|(_, name)| budget.copy(name)).collect()
 }
 
 fn definition<'tree>(
@@ -253,10 +268,10 @@ fn rust_imports(
     node: Node<'_>,
     source: &str,
     range: RangeInclusive<u32>,
+    scope: &[(usize, &str)],
     depth: usize,
     budget: &mut Budget,
 ) -> Result<Vec<SyntaxImport>> {
-    let scope = module_scope(node, source, budget)?;
     let argument = node
         .child_by_field_name("argument")
         .ok_or_else(|| skipped(CodeIndexSkip::TreeInconsistent))?;
@@ -294,9 +309,7 @@ fn rust_imports(
             }
             _ => {
                 let suffix = rust_path(node, source, depth, budget)?;
-                budget.reserve(
-                    prefix.len() + suffix.len() + scope.iter().map(String::len).sum::<usize>(),
-                )?;
+                budget.reserve(prefix.len() + suffix.len())?;
                 let specifier = if suffix == "self" && !prefix.is_empty() {
                     prefix.trim_end_matches("::").to_owned()
                 } else {
@@ -305,7 +318,7 @@ fn rust_imports(
                 imports.push(SyntaxImport {
                     lines: range.clone(),
                     specifier,
-                    module_scope: scope.clone(),
+                    module_scope: module_scope(scope, budget)?,
                     module_declaration: false,
                 });
             }
@@ -324,6 +337,9 @@ fn rust_path(node: Node<'_>, source: &str, depth: usize, budget: &mut Budget) ->
         }
         if node.child_count() == 0 {
             let raw = text(node, source)?;
+            if raw.len() > MAX_NAME_BYTES {
+                return Err(skipped(CodeIndexSkip::NodeBudget));
+            }
             budget.reserve(raw.len())?;
             path.push_str(raw);
         }
@@ -346,7 +362,9 @@ fn script_import(node: Node<'_>, source: &str, budget: &mut Budget) -> Result<Op
             let Some(function) = node.child_by_field_name("function") else {
                 return Ok(None);
             };
-            if !matches!(text(function, source)?, "require" | "import") {
+            if !matches!(function.kind(), "identifier" | "import")
+                || !matches!(text(function, source)?, "require" | "import")
+            {
                 return Ok(None);
             }
             let Some(arguments) = node.child_by_field_name("arguments") else {
@@ -371,10 +389,13 @@ fn script_import(node: Node<'_>, source: &str, budget: &mut Budget) -> Result<Op
     };
     let raw = text(literal, source)?;
     let value = &raw[1..raw.len() - 1];
-    if value.contains('\\') || value.chars().any(char::is_control) {
+    if value.contains('\\')
+        || value.chars().any(char::is_control)
+        || value.split('/').any(|segment| segment.len() > MAX_NAME_BYTES)
+    {
         return Ok(None);
     }
-    Ok(Some(value.to_owned()))
+    Ok(Some(budget.copy(value)?))
 }
 
 fn walk(
@@ -390,9 +411,8 @@ fn walk(
         FactsLanguage::Python => tree_sitter_python::LANGUAGE.into(),
         FactsLanguage::Go => tree_sitter_go::LANGUAGE.into(),
     };
-    let tree = match parse_tree(grammar, source.as_bytes(), &|| {
-        budget.started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION
-    })? {
+    let tree = match parse_tree(grammar, source.as_bytes(), &|| Instant::now() >= budget.deadline)?
+    {
         Parsed::Tree { tree, .. } => tree,
         Parsed::Declined(_) => return Err(skipped(CodeIndexSkip::ParseTimeout)),
     };
@@ -403,8 +423,10 @@ fn walk(
     );
     for declarations in [true, false] {
         budget.declarations = declarations;
+        let mut scope = Vec::new();
         let mut pending = vec![(tree.root_node(), 0, false, false, "", None)];
         while let Some((node, depth, broken, in_block, parent, field)) = pending.pop() {
+            scope.truncate(scope.partition_point(|(level, _)| *level < depth));
             let first = line_number(offset + node.start_position().row)?;
             let last = line_number(offset + node.end_position().row)?;
             if !touches(changed, first, last) {
@@ -438,6 +460,7 @@ fn walk(
                             node,
                             source,
                             range.clone(),
+                            &scope,
                             depth,
                             budget,
                         )?);
@@ -469,7 +492,7 @@ fn walk(
                         facts.imports.push(SyntaxImport {
                             lines: range.clone(),
                             specifier: budget.copy(text(name, source)?)?,
-                            module_scope: module_scope(node, source, budget)?,
+                            module_scope: module_scope(&scope, budget)?,
                             module_declaration: true,
                         });
                     }
@@ -485,7 +508,6 @@ fn walk(
                 && declarations != (node.kind() == "call_expression")
                 && let Some(specifier) = script_import(node, source, budget)?
             {
-                budget.reserve(specifier.len())?;
                 facts.imports.push(SyntaxImport {
                     lines: range,
                     specifier,
@@ -493,14 +515,11 @@ fn walk(
                     module_declaration: false,
                 });
             }
-            if !declarations
-                && identifier(node)
-                && usable(text(node, source)?)
-                && touches(changed, first, first)
-            {
-                facts
-                    .references
-                    .push(SyntaxName { line: first, name: budget.copy(text(node, source)?)? });
+            if !declarations && identifier(node) && touches(changed, first, first) {
+                let name = text(node, source)?;
+                if usable(name) {
+                    facts.references.push(SyntaxName { line: first, name: budget.copy(name)? });
+                }
             }
             if matches!(
                 node.kind(),
@@ -512,6 +531,16 @@ fn walk(
                 && matches!(node.kind(), "expression_statement" | "arguments" | "type_arguments")
             {
                 continue;
+            }
+            if rust
+                && node.kind() == "mod_item"
+                && let Some(name) = node.child_by_field_name("name")
+            {
+                let name = text(name, source)?;
+                if name.len() > MAX_NAME_BYTES {
+                    return Err(skipped(CodeIndexSkip::NodeBudget));
+                }
+                scope.push((depth, name));
             }
             let start = pending.len();
             for (child, field) in syntax_children(node) {
@@ -562,7 +591,7 @@ fn word_names(
             continue;
         }
         budget.visit(0, 0)?;
-        for name in syntax_words(line) {
+        for name in syntax_words("markup", line) {
             budget.visit(0, 0)?;
             facts.references.push(SyntaxName { line: number, name: budget.copy(name)? });
         }
@@ -625,12 +654,40 @@ pub fn syntax_facts(
     source: &str,
     lines: &[RangeInclusive<u32>],
 ) -> Result<SyntaxFacts> {
+    syntax_facts_with_budget(path, source, lines, &mut SyntaxBudget::default())
+}
+
+pub fn syntax_facts_with_budget(
+    path: &str,
+    source: &str,
+    lines: &[RangeInclusive<u32>],
+    review: &mut SyntaxBudget,
+) -> Result<SyntaxFacts> {
+    let started = Instant::now();
     let mut budget = Budget {
-        started: Instant::now(),
+        deadline: started
+            + MAX_STRUCTURAL_PARSE_DURATION.min(MAX_SYNTAX_DURATION.saturating_sub(review.elapsed)),
         visited: [0; 2],
         declarations: false,
-        allocated_bytes: 0,
+        review,
     };
+    let result = parse_facts(path, source, lines, &mut budget);
+    budget.review.elapsed += started.elapsed();
+    match result {
+        Err(Error::CodeIndexSkipped {
+            reason: reason @ (CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout),
+        }) => Ok(SyntaxFacts { word_scan: Some(reason), ..SyntaxFacts::default() }),
+        result => result,
+    }
+}
+
+fn parse_facts(
+    path: &str,
+    source: &str,
+    lines: &[RangeInclusive<u32>],
+    budget: &mut Budget,
+) -> Result<SyntaxFacts> {
+    budget.check(0, 0)?;
     if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
         return Err(skipped(CodeIndexSkip::Oversize {
             bytes: source.len(),
@@ -658,87 +715,78 @@ pub fn syntax_facts(
     }
     let lines = merged.as_slice();
     let mut facts = SyntaxFacts::default();
-    let outcome = (|| {
-        if path.to_ascii_lowercase().ends_with(".vue") {
-            let mut position = 0;
-            let mut row = 0;
-            while let Some(start) = source[position..].find('<') {
-                budget.check(0, 0)?;
-                let start = position + start;
-                let tag = &source[start..];
-                if !tag.starts_with(SCRIPT_OPEN)
-                    || !source
+    if path.to_ascii_lowercase().ends_with(".vue") {
+        let mut position = 0;
+        let mut row = 0;
+        while let Some(start) = source[position..].find('<') {
+            budget.check(0, 0)?;
+            let start = position + start;
+            let tag = &source[start..];
+            if !tag.starts_with(SCRIPT_OPEN)
+                || !source
+                    .as_bytes()
+                    .get(start + SCRIPT_OPEN.len())
+                    .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+            {
+                let end = if tag.starts_with("<!--") {
+                    tag.find("-->").map(|end| start + end + "-->".len())
+                } else if tag.starts_with("<style")
+                    && tag
                         .as_bytes()
-                        .get(start + SCRIPT_OPEN.len())
-                        .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+                        .get("<style".len())
+                        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>')
                 {
-                    let end = if tag.starts_with("<!--") {
-                        tag.find("-->").map(|end| start + end + "-->".len())
-                    } else if tag.starts_with("<style")
-                        && tag
-                            .as_bytes()
-                            .get("<style".len())
-                            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'>')
-                    {
-                        tag_end(tag).and_then(|open_end| {
-                            tag[open_end..]
-                                .find("</style>")
-                                .map(|close| start + open_end + close + "</style>".len())
-                        })
-                    } else if tag
-                        .as_bytes()
-                        .get(1)
-                        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/')
-                    {
-                        tag_end(tag).map(|end| start + end)
-                    } else {
-                        Some(start + 1)
-                    };
-                    let Some(end) = end else {
-                        break;
-                    };
-                    word_names(&source[position..end], row, lines, &mut facts, &mut budget)?;
-                    row += source[position..end].bytes().filter(|b| *b == b'\n').count();
-                    position = end;
-                    continue;
-                }
-                let open_end = start
-                    + tag_end(&source[start..])
-                        .ok_or_else(|| skipped(CodeIndexSkip::MalformedSyntax))?;
-                let close = open_end
-                    + source[open_end..]
-                        .find(SCRIPT_CLOSE)
-                        .ok_or_else(|| skipped(CodeIndexSkip::MalformedSyntax))?;
-                word_names(&source[position..start], row, lines, &mut facts, &mut budget)?;
-                row += source[position..open_end].bytes().filter(|b| *b == b'\n').count();
-                let tsx = tsx_attribute(&source[start + SCRIPT_OPEN.len()..open_end]);
-                let language = FactsLanguage::Indexed(if tsx {
-                    StructuralLanguage::Tsx
+                    tag_end(tag).and_then(|open_end| {
+                        tag[open_end..]
+                            .find("</style>")
+                            .map(|close| start + open_end + close + "</style>".len())
+                    })
+                } else if tag
+                    .as_bytes()
+                    .get(1)
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/')
+                {
+                    tag_end(tag).map(|end| start + end)
                 } else {
-                    StructuralLanguage::TypeScript
-                });
-                walk(&source[open_end..close], language, lines, row, &mut budget, &mut facts)?;
-                row += source[open_end..close + SCRIPT_CLOSE.len()]
-                    .bytes()
-                    .filter(|b| *b == b'\n')
-                    .count();
-                position = close + SCRIPT_CLOSE.len();
+                    Some(start + 1)
+                };
+                let Some(end) = end else {
+                    break;
+                };
+                word_names(&source[position..end], row, lines, &mut facts, budget)?;
+                row += source[position..end].bytes().filter(|b| *b == b'\n').count();
+                position = end;
+                continue;
             }
-            word_names(&source[position..], row, lines, &mut facts, &mut budget)?;
-        } else {
-            walk(source, language, lines, 0, &mut budget, &mut facts)?;
+            let open_end = start
+                + tag_end(&source[start..])
+                    .ok_or_else(|| skipped(CodeIndexSkip::MalformedSyntax))?;
+            let close = open_end
+                + source[open_end..]
+                    .find(SCRIPT_CLOSE)
+                    .ok_or_else(|| skipped(CodeIndexSkip::MalformedSyntax))?;
+            word_names(&source[position..start], row, lines, &mut facts, budget)?;
+            row += source[position..open_end].bytes().filter(|b| *b == b'\n').count();
+            let tsx = tsx_attribute(&source[start + SCRIPT_OPEN.len()..open_end]);
+            let language = FactsLanguage::Indexed(if tsx {
+                StructuralLanguage::Tsx
+            } else {
+                StructuralLanguage::TypeScript
+            });
+            walk(&source[open_end..close], language, lines, row, budget, &mut facts)?;
+            row += source[open_end..close + SCRIPT_CLOSE.len()]
+                .bytes()
+                .filter(|b| *b == b'\n')
+                .count();
+            position = close + SCRIPT_CLOSE.len();
         }
-        Ok(())
-    })();
-    match outcome {
-        Ok(()) => {}
-        Err(Error::CodeIndexSkipped {
-            reason: reason @ (CodeIndexSkip::NodeBudget | CodeIndexSkip::ParseTimeout),
-        }) => facts.word_scan = Some(reason),
-        Err(error) => return Err(error),
+        word_names(&source[position..], row, lines, &mut facts, budget)?;
+    } else {
+        walk(source, language, lines, 0, budget, &mut facts)?;
     }
     let definitions: BTreeSet<_> =
         facts.definitions.iter().map(|name| (name.line, name.name.as_str())).collect();
     facts.references.retain(|name| !definitions.contains(&(name.line, name.name.as_str())));
+    budget.check(0, 0)?;
     Ok(facts)
 }

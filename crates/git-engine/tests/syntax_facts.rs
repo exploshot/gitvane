@@ -287,7 +287,38 @@ fn small_changes_skip_wide_trees_and_unchanged_vue_templates() {
 #[test]
 fn word_scan_excludes_quotes_and_reserved_words() {
     assert_eq!(
-        syntax_words(r#"default "aaa \"bbb" 'ccc' `ddd` visible"#).collect::<Vec<_>>(),
+        syntax_words("file.ts", r#"default "aaa \"bbb" 'ccc' `ddd` visible"#).collect::<Vec<_>>(),
         ["visible"]
     );
+}
+
+#[test]
+fn many_long_use_lists_share_one_fact_budget() {
+    use git_engine::syntax_facts::{
+        MAX_SYNTAX_FACT_BYTES, SyntaxBudget, syntax_facts_with_budget as parse,
+    };
+    let prefix = vec!["a".repeat(128); 8].join("::");
+    let names = (0..1_024).map(|index| format!("item_{index}")).collect::<Vec<_>>().join(",");
+    let source = format!("use {prefix}::{{{names}}};");
+    let mut budget = SyntaxBudget::default();
+    let range = 1..=1;
+    let lines = std::slice::from_ref(&range);
+    let files = (0..128)
+        .map(|i| parse(&format!("{i}.rs"), &source, lines, &mut budget).expect("facts"))
+        .collect::<Vec<_>>();
+    let sizes = files.iter().flat_map(|file| &file.imports).map(|import| import.specifier.len());
+    let kept: usize = sizes.sum();
+    assert!(kept > 0);
+    assert!(kept <= budget.allocated_bytes);
+    assert!(budget.allocated_bytes <= MAX_SYNTAX_FACT_BYTES);
+    assert!(files.len() > 1);
+    assert!(files.last().expect("last file").word_scan.is_some());
+}
+
+#[test]
+fn readme_apostrophes_and_backticks_preserve_words() {
+    let words = syntax_words("README.md", "Call `fetchOrders` when the user's cart changes")
+        .collect::<Vec<_>>();
+    assert!(words.contains(&"fetchOrders"));
+    assert!(words.contains(&"cart"));
 }

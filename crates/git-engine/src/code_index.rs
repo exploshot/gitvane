@@ -10,9 +10,8 @@ use crate::diff::head_tree;
 use crate::file_inspection::tracked_files;
 use crate::repository::{git_err, open_repository};
 use crate::structural_parse::{
-    MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES,
-    MAX_STRUCTURAL_PARSE_DURATION, Parsed, StructuralLanguage, grammar_for, language_for_path,
-    parse_tree, syntax_children,
+    MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES, MAX_STRUCTURAL_PARSE_DURATION, Parsed,
+    StructuralLanguage, grammar_for, language_for_path, parse_tree, syntax_children,
 };
 
 pub const CODE_INDEX_MAX_BLOB_BYTES: usize = 512 * 1024;
@@ -145,15 +144,6 @@ pub fn code_symbols(path: &str, text: &str) -> Result<Vec<BlobSymbol>> {
         .filter(|language| *language != StructuralLanguage::VueScript)
         .ok_or_else(|| skipped(CodeIndexSkip::UnsupportedLanguage))?;
     let source = text.as_bytes();
-    if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
-        return Err(skipped(CodeIndexSkip::Oversize {
-            bytes: source.len(),
-            limit: MAX_STRUCTURAL_BLOB_BYTES,
-        }));
-    }
-    if source.contains(&0) {
-        return Err(skipped(CodeIndexSkip::Binary));
-    }
     let (tree, started) = match parse_tree(grammar_for(language), source, &|| false)? {
         Parsed::Tree { tree, started } => (tree, started),
         Parsed::Declined(_) => return Err(skipped(CodeIndexSkip::ParseTimeout)),

@@ -74,24 +74,18 @@ pub(crate) fn tokenize_hunk(
             added_lines.insert(number);
         }
         if facts.is_none_or(|facts| facts.word_scan.is_some()) {
-            tokens.references.extend(syntax_words(&line.content).map(str::to_owned));
+            tokens.references.extend(syntax_words(path, &line.content).map(str::to_owned));
         }
     }
     if let Some(facts) = facts {
-        tokens.definitions.extend(
-            facts
-                .definitions
-                .iter()
-                .filter(|name| added_lines.contains(&name.line))
-                .map(|name| name.name.clone()),
-        );
-        tokens.references.extend(
-            facts
-                .references
-                .iter()
-                .filter(|name| added_lines.contains(&name.line))
-                .map(|name| name.name.clone()),
-        );
+        for (target, names) in [
+            (&mut tokens.definitions, &facts.definitions),
+            (&mut tokens.references, &facts.references),
+        ] {
+            for name in names.iter().filter(|name| added_lines.contains(&name.line)) {
+                target.insert(name.name.clone());
+            }
+        }
         tokens.public_surface = facts.public_lines.iter().any(|line| added_lines.contains(line));
         for import in &facts.imports {
             if added_lines.range(import.lines.clone()).next().is_none() {
@@ -104,8 +98,9 @@ pub(crate) fn tokenize_hunk(
             };
             target.insert((import.specifier.clone(), import.module_scope.clone()));
         }
-    } else if let Some(stem) =
-        path_stem(path).filter(|stem| syntax_words(stem).any(|name| name == *stem))
+    } else if !git_engine::syntax_facts::syntax_facts_supported(path)
+        && let Some(stem) =
+            path_stem(path).filter(|stem| syntax_words(path, stem).any(|name| name == *stem))
         && tokens.references.remove(stem)
     {
         tokens.definitions.insert(stem.to_owned());

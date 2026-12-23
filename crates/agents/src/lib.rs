@@ -30,6 +30,9 @@ pub use host_process::{
     HostProcess, ProcessGroupGuard, cli_launch_paths, cli_search_paths, cli_search_paths_in,
     cli_search_paths_without_shell, executable_file, start_bounded_host_process,
 };
+mod cli_session_files;
+mod run_value_redaction;
+pub use cli_session_files::place_cli_session;
 mod host_launch;
 pub use host_launch::{
     HostCliLocations, HostKeyLease, HostKeyLeaseOpener, HostKeyRunCredential, PreparedLaneLaunch,

@@ -1,7 +1,7 @@
 use crate::GuestCommandSpec;
 use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CLAUDE_PROGRAM, CODEX_ENV_KEY,
-    CODEX_HOME_KEY, CODEX_PROGRAM, codex_key_config_args,
+    CODEX_HOME_KEY, CODEX_PROGRAM, CODEX_STDIN_ARGUMENT, codex_key_config_args,
 };
 use crate::conflict_delivery::STAGED_CONFLICT_BUNDLE_PATH_ENV;
 use crate::host_runner::filtered_host_environment;
@@ -14,6 +14,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+const CLAUDE_RESUME_ARGUMENT: &str = "--resume";
+const CODEX_RESUME_COMMAND: &str = "resume";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const KEY_CONFIG_DIRECTORY_MODE: u32 = 0o700;
@@ -177,7 +179,28 @@ pub async fn host_cli_environment(
     environment.push((OsString::from(GIT_WORK_TREE_ENV), worktree.as_os_str().to_owned()));
     git_engine::stage_microvm_worktree_gitdir(worktree)?;
     spec.arguments.splice(0..0, key_arguments);
+    add_resume_arguments(spec)?;
     Ok(environment)
+}
+
+fn add_resume_arguments(spec: &mut GuestCommandSpec) -> Result<()> {
+    let Some(session) = spec.resume_session.take() else {
+        return Ok(());
+    };
+    let resume = match spec.program {
+        CLAUDE_PROGRAM => CLAUDE_RESUME_ARGUMENT,
+        CODEX_PROGRAM => CODEX_RESUME_COMMAND,
+        _ => return Err(rejected(AgentToolingRejection::ProtocolRejected)),
+    };
+    if spec.program == CODEX_PROGRAM {
+        if spec.arguments.pop().as_deref() != Some(CODEX_STDIN_ARGUMENT) {
+            return Err(rejected(AgentToolingRejection::ProtocolRejected));
+        }
+        spec.arguments.extend([resume.to_owned(), session.into(), CODEX_STDIN_ARGUMENT.to_owned()]);
+    } else {
+        spec.arguments.extend([resume.to_owned(), session.into()]);
+    }
+    Ok(())
 }
 
 pub struct PreparedLaneLaunch {

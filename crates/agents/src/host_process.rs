@@ -5,10 +5,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, mpsc as std_mpsc};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, ChildStderr, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 
 const HOST_PROCESS_READ_BYTES: usize = 2_048;
@@ -20,6 +20,11 @@ const HOST_GROUP_KILL_BOUND: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const HOST_STAT_THREAD_COUNT_INDEX: usize = 17;
 const HOST_GROUP_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const HOST_RUN_SPAWNER_NAME: &str = "gitvane-host-run-spawner";
+
+type HostRunSpawn = Box<dyn FnOnce() + Send>;
+
+static HOST_RUN_SPAWNER: Mutex<Option<std_mpsc::Sender<HostRunSpawn>>> = Mutex::new(None);
 
 pub struct HostProcess {
     pub child: Child,
@@ -33,8 +38,8 @@ pub fn start_bounded_host_process(
     environment: Vec<(OsString, OsString)>,
     own_group: bool,
 ) -> Result<HostProcess> {
-    let HostProcessIo { child, stdout, stderr } =
-        spawn_host_process(program, arguments, directory, environment, own_group)?;
+    let command = host_command(program, arguments, directory, environment, own_group);
+    let HostProcessIo { child, stdout, stderr, .. } = start_host_command(command, Vec::new())?;
     let (sender, output) = mpsc::channel(HOST_PROCESS_OUTPUT_UPDATES);
     let readers: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if own_group {
         vec![Box::new(stdout), Box::new(stderr)]
@@ -73,17 +78,78 @@ pub fn start_bounded_host_process(
 
 pub struct HostProcessIo {
     pub child: Child,
+    pub input: Option<(ChildStdin, Vec<u8>)>,
     pub stdout: ChildStdout,
     pub stderr: ChildStderr,
 }
 
-pub(crate) fn spawn_host_process(
+pub(crate) fn spawn_host_run(
+    program: &Path,
+    arguments: &[&str],
+    directory: &Path,
+    environment: Vec<(OsString, OsString)>,
+    input: Vec<u8>,
+) -> Result<HostProcessIo> {
+    let mut command = host_command(program, arguments, directory, environment, true);
+    if !input.is_empty() {
+        command.stdin(Stdio::piped());
+    }
+    #[cfg(target_os = "linux")]
+    let command = end_with_this_program(command);
+    let runtime =
+        tokio::runtime::Handle::try_current().map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let (reply, started) = std_mpsc::channel();
+    host_run_spawner()?
+        .send(Box::new(move || {
+            let _runtime = runtime.enter();
+            drop(reply.send(start_host_command(command, input)));
+        }))
+        .map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    started.recv().map_err(|_| Error::ModelProviderLoginUnavailable)?
+}
+
+fn host_run_spawner() -> Result<std_mpsc::Sender<HostRunSpawn>> {
+    let mut spawner = HOST_RUN_SPAWNER.lock().map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    if let Some(sender) = spawner.as_ref() {
+        return Ok(sender.clone());
+    }
+    let (sender, spawns) = std_mpsc::channel::<HostRunSpawn>();
+    std::thread::Builder::new()
+        .name(HOST_RUN_SPAWNER_NAME.to_owned())
+        .spawn(move || {
+            for spawn in spawns {
+                spawn();
+            }
+        })
+        .map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    *spawner = Some(sender.clone());
+    Ok(sender)
+}
+
+#[cfg(target_os = "linux")]
+fn end_with_this_program(mut command: Command) -> Command {
+    let parent = unsafe { libc::getpid() };
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
+fn host_command(
     program: &Path,
     arguments: &[&str],
     directory: &Path,
     environment: Vec<(OsString, OsString)>,
     own_group: bool,
-) -> Result<HostProcessIo> {
+) -> Command {
     let mut command = Command::new(program);
     command
         .args(arguments)
@@ -97,10 +163,15 @@ pub(crate) fn spawn_host_process(
     if own_group {
         command.process_group(HOST_PROCESS_NEW_GROUP);
     }
+    command
+}
+
+fn start_host_command(mut command: Command, input: Vec<u8>) -> Result<HostProcessIo> {
     let mut child = command.spawn().map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let input = child.stdin.take().map(|stdin| (stdin, input));
     let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
-    Ok(HostProcessIo { child, stdout, stderr })
+    Ok(HostProcessIo { child, input, stdout, stderr })
 }
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> Error {

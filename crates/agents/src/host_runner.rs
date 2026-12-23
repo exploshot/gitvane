@@ -1,7 +1,9 @@
-use crate::host_process::{HostProcessIo, ProcessGroupGuard, spawn_host_process};
+use crate::host_launch::HostKeyRunCredential;
+use crate::host_process::{HostProcessIo, ProcessGroupGuard, spawn_host_run};
 use crate::microvm::session::helpers::{failed, lock};
 use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
 use crate::run_lifecycle::runner_lost;
+use crate::run_value_redaction::RunValueRedactor;
 use crate::{
     AgentRunFuture, AgentRunner, ContainedFuture, ContainedVmLaunch, ContainedWorkerBackend,
     ContainedWorkerSession, GuestTask, RepositoryLeaseFence, RunBackendHandle, RunContext,
@@ -10,8 +12,8 @@ use crate::{
 };
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{
-    AgentRunError, Error, InvalidRequestSite, MicroVmRefusal, MicroVmSessionId as SessionId,
-    MicroVmStage as Stage, Result, WorkerResult,
+    AgentRunError, AgentToolingRejection, Error, InvalidRequestSite, MicroVmRefusal,
+    MicroVmSessionId as SessionId, MicroVmStage as Stage, Result, WorkerResult,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::durable::{MAX_AGENT_OUTPUT_BYTES, MIN_AGENT_OUTPUT_BYTES};
@@ -25,8 +27,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
-use tokio::process::{ChildStderr, ChildStdout};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{Notify, mpsc, watch};
 
 const HOST_READ_CHUNK_BYTES: usize = 8 * 1024;
@@ -89,11 +91,11 @@ fn spawn_guarded(
     arguments: &[&str],
     directory: &Path,
     environment: Vec<(OsString, OsString)>,
+    input: Vec<u8>,
     session: &SessionId,
 ) -> Result<(ProcessGroupGuard, HostProcessIo)> {
     let refused = |_: Error| failed(Stage::Preflight, session);
-    let io =
-        spawn_host_process(program, arguments, directory, environment, true).map_err(refused)?;
+    let io = spawn_host_run(program, arguments, directory, environment, input).map_err(refused)?;
     Ok((ProcessGroupGuard::new(&io.child).map_err(refused)?, io))
 }
 
@@ -131,9 +133,25 @@ impl OutputProgress {
     }
 }
 
+async fn deliver_input(
+    mut stdin: ChildStdin,
+    input: Vec<u8>,
+    stop_signal: Arc<Notify>,
+    session_id: SessionId,
+) -> Result<()> {
+    match stdin.write_all(&input).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(_) => {
+            stop_signal.notify_one();
+            Err(failed(Stage::Stream, &session_id))
+        }
+    }
+}
+
 async fn forward_output(
-    mut stdout: ChildStdout,
-    mut stderr: ChildStderr,
+    (mut stdout, mut stdout_redactor): (ChildStdout, RunValueRedactor),
+    (mut stderr, mut stderr_redactor): (ChildStderr, RunValueRedactor),
     sender: mpsc::Sender<Event>,
     progress: Arc<OutputProgress>,
     output_bytes: u64,
@@ -150,14 +168,6 @@ async fn forward_output(
             result = stderr.read(&mut stderr_buffer), if !stderr_done => (result, false),
         };
         let count = result.map_err(|_| failed(Stage::Stream, &session_id))?;
-        if count == 0 {
-            if is_stdout {
-                stdout_done = true;
-            } else {
-                stderr_done = true;
-            }
-            continue;
-        }
         let count_u64 = u64::try_from(count).map_err(|_| failed(Stage::Stream, &session_id))?;
         total_bytes += count_u64;
         if total_bytes > output_bytes {
@@ -170,11 +180,17 @@ async fn forward_output(
                 .await;
             return Ok(true);
         }
-        let bytes = EventBytes::try_from(if is_stdout {
-            stdout_buffer[..count].to_vec()
+        let (redactor, buffer, done) = if is_stdout {
+            (&mut stdout_redactor, &stdout_buffer, &mut stdout_done)
         } else {
-            stderr_buffer[..count].to_vec()
-        })?;
+            (&mut stderr_redactor, &stderr_buffer, &mut stderr_done)
+        };
+        *done = count == 0;
+        let clean = if *done { redactor.finish() } else { redactor.push(&buffer[..count]) };
+        if clean.is_empty() {
+            continue;
+        }
+        let bytes = EventBytes::try_from(clean)?;
         progress
             .send(&sender, |sequence| {
                 if is_stdout {
@@ -205,11 +221,38 @@ fn host_teardown(id: SessionId, confirmed_empty: bool) -> TeardownReport {
     }
 }
 
+struct SupervisedHost {
+    guard: ProcessGroupGuard,
+    child: tokio::process::Child,
+    host_key: Option<HostKeyRunCredential>,
+}
+
+impl SupervisedHost {
+    async fn stop_group(&mut self, grace: Duration) -> Result<bool> {
+        self.revoke();
+        let confirmed_empty = self.guard.stop_group(&mut self.child, grace).await?;
+        if confirmed_empty {
+            self.host_key = None;
+        }
+        Ok(confirmed_empty)
+    }
+
+    fn revoke(&self) {
+        if let Some(credential) = &self.host_key {
+            credential.revoke();
+        }
+    }
+}
+
+impl Drop for SupervisedHost {
+    fn drop(&mut self) {
+        self.revoke();
+    }
+}
+
 enum SupervisorState {
-    Running(
-        tokio::task::JoinHandle<(Result<TeardownReport>, ProcessGroupGuard, tokio::process::Child)>,
-    ),
-    Finished(Result<TeardownReport>, ProcessGroupGuard, Box<tokio::process::Child>),
+    Running(tokio::task::JoinHandle<(Result<TeardownReport>, SupervisedHost)>),
+    Finished(Result<TeardownReport>, Box<SupervisedHost>),
     Lost,
 }
 
@@ -223,6 +266,13 @@ struct HostSession {
     host_relay: StdMutex<Option<crate::host_relay::HostRelayListener>>,
 }
 
+fn run_value_redactor(host_key: Option<&HostKeyRunCredential>) -> RunValueRedactor {
+    match host_key {
+        Some(credential) => RunValueRedactor::new(credential.run_value()),
+        None => RunValueRedactor::default(),
+    }
+}
+
 fn captured_identity_json(child: &tokio::process::Child) -> Option<String> {
     let pid = child.id()?;
     let identity = crate::process::process_identity_with_executable(pid).ok()?;
@@ -231,38 +281,38 @@ fn captured_identity_json(child: &tokio::process::Child) -> Option<String> {
 
 impl HostSession {
     fn spawn(
-        mut guard: ProcessGroupGuard,
+        guard: ProcessGroupGuard,
         io: HostProcessIo,
         session_id: SessionId,
         limits: WorkerProcessLimits,
         output_bytes: u64,
         host_relay: Option<crate::host_relay::HostRelayListener>,
-    ) -> Result<Arc<Self>> {
-        Self::spawn_with_key(guard, io, session_id, limits, output_bytes, host_relay, None)
-    }
-
-    fn spawn_with_key(
-        mut guard: ProcessGroupGuard,
-        io: HostProcessIo,
-        session_id: SessionId,
-        limits: WorkerProcessLimits,
-        output_bytes: u64,
-        host_relay: Option<crate::host_relay::HostRelayListener>,
-        host_key: Option<crate::host_launch::HostKeyRunCredential>,
-    ) -> Result<Arc<Self>> {
-        let HostProcessIo { mut child, stdout, stderr } = io;
+        host_key: Option<HostKeyRunCredential>,
+    ) -> Arc<Self> {
+        let HostProcessIo { child, input, stdout, stderr } = io;
+        let redactor = run_value_redactor(host_key.as_ref());
         let identity_json = captured_identity_json(&child);
         let (events_tx, events_rx) = mpsc::channel(HOST_EVENT_QUEUE_CAPACITY);
         let (status_tx, status) = watch::channel(RunnerLiveness::Alive);
         let stop_signal = Arc::new(Notify::new());
         let signal = Arc::clone(&stop_signal);
         let id = session_id.clone();
+        let mut supervised = SupervisedHost { guard, child, host_key };
         let handle = tokio::spawn(async move {
             let progress = Arc::new(OutputProgress::default());
+            let mut delivery = tokio::task::JoinSet::new();
+            if let Some((stdin, input)) = input {
+                delivery.spawn(deliver_input(
+                    stdin,
+                    input,
+                    Arc::clone(&signal),
+                    session_id.clone(),
+                ));
+            }
             let mut forward = tokio::task::JoinSet::new();
             forward.spawn(forward_output(
-                stdout,
-                stderr,
+                (stdout, redactor.clone()),
+                (stderr, redactor),
                 events_tx.clone(),
                 Arc::clone(&progress),
                 output_bytes,
@@ -271,28 +321,50 @@ impl HostSession {
             ));
             let result = async {
                 let natural = tokio::select! {
-                    result = child.wait() => Some(result.map_err(|_| failed(Stage::Stop, &session_id))?),
+                    result = supervised.child.wait() => Some(result),
                     () = tokio::time::sleep(limits.max_runtime) => None,
                     () = signal.notified() => None,
                 };
-                if let Some(credential) = &host_key {
-                    credential.revoke();
-                }
-                let confirmed_empty = guard.stop_group(&mut child, limits.termination_grace).await?;
+                let confirmed_empty = supervised.stop_group(limits.termination_grace).await?;
+                delivery.abort_all();
                 let mut exit = match natural {
-                    Some(status) => classify_exit_status(status),
-                    None => match child.try_wait().map_err(|_| failed(Stage::Stop, &session_id))? {
+                    Some(status) => {
+                        classify_exit_status(status.map_err(|_| failed(Stage::Stop, &session_id))?)
+                    }
+                    None => match supervised
+                        .child
+                        .try_wait()
+                        .map_err(|_| failed(Stage::Stop, &session_id))?
+                    {
                         Some(status) => classify_exit_status(status),
                         None => GuestExit::Lost,
                     },
                 };
+                while let Some(delivered) = delivery.join_next().await {
+                    match delivered {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => exit = GuestExit::Failed { stage: Stage::Stream },
+                        Err(error) if error.is_cancelled() => {}
+                        Err(_) => return Err(failed(Stage::Stream, &session_id)),
+                    }
+                }
                 let drained = loop {
                     match tokio::time::timeout(HOST_OUTPUT_DRAIN_GRACE, forward.join_next()).await {
-                        Ok(result) => break Some(result.ok_or_else(|| failed(Stage::Stream, &session_id))?.map_err(|_| failed(Stage::Stream, &session_id))?),
+                        Ok(result) => {
+                            break Some(
+                                result
+                                    .ok_or_else(|| failed(Stage::Stream, &session_id))?
+                                    .map_err(|_| failed(Stage::Stream, &session_id))?,
+                            );
+                        }
                         Err(_) if progress.sending.load(Ordering::Acquire) => continue,
                         Err(_) => {
                             forward.abort_all();
-                            match forward.join_next().await.ok_or_else(|| failed(Stage::Stream, &session_id))? {
+                            match forward
+                                .join_next()
+                                .await
+                                .ok_or_else(|| failed(Stage::Stream, &session_id))?
+                            {
                                 Err(error) if error.is_cancelled() => break None,
                                 Err(_) => return Err(failed(Stage::Stream, &session_id)),
                                 Ok(result) => break Some(result),
@@ -301,23 +373,30 @@ impl HostSession {
                     }
                 };
                 match drained {
-                    None => progress.send(&events_tx, |sequence| Event::OutputCutOff { sequence }).await,
-                    Some(result) => { if result? { exit = GuestExit::Failed { stage: Stage::Stream }; } }
+                    None => {
+                        progress.send(&events_tx, |sequence| Event::OutputCutOff { sequence }).await
+                    }
+                    Some(result) => {
+                        if result? {
+                            exit = GuestExit::Failed { stage: Stage::Stream };
+                        }
+                    }
                 }
                 progress
                     .send(&events_tx, |sequence| Event::Exited { sequence, outcome: exit.clone() })
                     .await;
                 status_tx.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(exit)));
                 Ok(host_teardown(session_id, confirmed_empty))
-            }.await;
+            }
+            .await;
             if result.is_err() {
                 status_tx.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
                     GuestExit::Lost,
                 )));
             }
-            (result, guard, child)
+            (result, supervised)
         });
-        Ok(Arc::new(Self {
+        Arc::new(Self {
             id,
             status,
             stop_signal,
@@ -325,7 +404,7 @@ impl HostSession {
             events: StdMutex::new(Some(events_rx)),
             identity_json,
             host_relay: StdMutex::new(host_relay),
-        }))
+        })
     }
 
     async fn finish(&self) -> Result<TeardownReport> {
@@ -333,19 +412,17 @@ impl HostSession {
         let mut state = self.supervisor.lock().await;
         if let SupervisorState::Running(handle) = &mut *state {
             *state = match handle.await {
-                Ok((result, guard, child)) => {
-                    SupervisorState::Finished(result, guard, Box::new(child))
-                }
+                Ok((result, supervised)) => SupervisorState::Finished(result, Box::new(supervised)),
                 Err(_) => SupervisorState::Lost,
             };
         }
-        let SupervisorState::Finished(result, guard, child) = &mut *state else {
+        let SupervisorState::Finished(result, supervised) = &mut *state else {
             return Err(failed(Stage::Stop, &self.id));
         };
         if !result.as_ref().is_ok_and(|report| report.sidecars_reaped && report.residue.is_empty())
         {
-            *result = guard
-                .stop_group(child, Duration::ZERO)
+            *result = supervised
+                .stop_group(Duration::ZERO)
                 .await
                 .map(|empty| host_teardown(self.id.clone(), empty));
         }
@@ -453,66 +530,43 @@ impl AgentRunner for HostRunner {
             let directory = context.worktree.canonical_path.clone();
             let fence = context.lease_fence;
             let RunContext { run_id, attempt, launch_fence, launch, host_relay, .. } = context;
-            let (executable_path, arguments, environment, session_id, relay, host_key) =
+            let (executable_path, arguments, environment, input, session_id, relay, host_key) =
                 match host_relay {
                     Some(mut prepared) => {
-                        let relay = prepared.relay.take().ok_or_else(|| Error::AgentTooling {
-                            reason: shared_errors::AgentToolingRejection::HostProfileRequired,
-                        })?;
+                        let mut relay =
+                            prepared.relay.take().ok_or_else(|| Error::AgentTooling {
+                                reason: AgentToolingRejection::HostProfileRequired,
+                            })?;
                         let host_key = prepared.host_key.take();
-                        match prepared.launch {
-                            crate::LaneLaunch::Subscription(mut command) => {
-                                let locations =
-                                    crate::host_launch::host_cli_locations_for(command.program)?;
-                                let environment = crate::host_launch::host_cli_environment(
-                                    &mut command,
-                                    &directory,
-                                    None,
-                                )
-                                .await?;
-                                let executable_path = crate::host_launch::host_executable(
-                                    command.program,
-                                    &locations,
-                                )?;
-                                let session_id = SessionId::try_from(run_id.to_hex())?;
-                                (
-                                    executable_path,
-                                    command.arguments,
-                                    environment,
-                                    session_id,
-                                    Some(relay),
-                                    host_key,
-                                )
+                        relay.redactor = run_value_redactor(host_key.as_ref());
+                        let mut command = match (prepared.launch, &host_key) {
+                            (crate::LaneLaunch::Subscription(command), None)
+                            | (crate::LaneLaunch::ApiKey { command, .. }, Some(_)) => command,
+                            _ => {
+                                return Err(Error::AgentTooling {
+                                    reason: AgentToolingRejection::HostKeyConfigurationRejected,
+                                });
                             }
-                            crate::LaneLaunch::ApiKey { mut command, .. } => {
-                                let Some(credential) = host_key.as_ref() else {
-                                    return Err(Error::AgentTooling {
-                                        reason: shared_errors::AgentToolingRejection::HostKeyConfigurationRejected,
-                                    });
-                                };
-                                let locations =
-                                    crate::host_launch::host_cli_locations_for(command.program)?;
-                                let environment = crate::host_launch::host_cli_environment(
-                                    &mut command,
-                                    &directory,
-                                    Some(credential),
-                                )
-                                .await?;
-                                let executable_path = crate::host_launch::host_executable(
-                                    command.program,
-                                    &locations,
-                                )?;
-                                let session_id = SessionId::try_from(run_id.to_hex())?;
-                                (
-                                    executable_path,
-                                    command.arguments,
-                                    environment,
-                                    session_id,
-                                    Some(relay),
-                                    host_key,
-                                )
-                            }
-                        }
+                        };
+                        let locations =
+                            crate::host_launch::host_cli_locations_for(command.program)?;
+                        let environment = crate::host_launch::host_cli_environment(
+                            &mut command,
+                            &directory,
+                            host_key.as_ref(),
+                        )
+                        .await?;
+                        let executable_path =
+                            crate::host_launch::host_executable(command.program, &locations)?;
+                        (
+                            executable_path,
+                            command.arguments,
+                            environment,
+                            command.stdin,
+                            SessionId::try_from(run_id.to_hex())?,
+                            Some(relay),
+                            host_key,
+                        )
                     }
                     None => {
                         let executable_path = PathBuf::from(launch.profile.program.as_str());
@@ -540,6 +594,7 @@ impl AgentRunner for HostRunner {
                             executable_path,
                             launch.profile.arguments.clone(),
                             environment,
+                            Vec::new(),
                             session_id,
                             None,
                             None,
@@ -550,20 +605,27 @@ impl AgentRunner for HostRunner {
 
             let mut tracked = tracked.lock().map_err(|_| runner_lost(run_id))?;
             let mut spawned = None;
-            launch_fence.publish(&mut || {
+            let published = launch_fence.publish(&mut || {
                 spawned = Some(spawn_guarded(
                     executable_path.as_path(),
                     &arguments,
                     &directory,
                     environment.clone(),
+                    input.clone(),
                     &session_id,
                 )?);
                 Ok(())
-            })?;
+            });
+            if published.is_err()
+                && let Some(credential) = &host_key
+            {
+                credential.revoke();
+            }
+            published?;
             let (guard, io) = spawned.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::WorkerProfileInvalid)
             })?;
-            let session = HostSession::spawn_with_key(
+            let session = HostSession::spawn(
                 guard,
                 io,
                 session_id,
@@ -571,7 +633,7 @@ impl AgentRunner for HostRunner {
                 output_bytes,
                 relay,
                 host_key,
-            )?;
+            );
             tracked
                 .insert(run_id, TrackedHostRun { attempt, fence, session: Arc::clone(&session) });
             RunHandle::micro_vm(run_id, attempt, Box::new(session))
@@ -679,6 +741,7 @@ impl ContainedWorkerSession for HostContainedSession {
                 &arguments,
                 &self.directory,
                 environment,
+                Vec::new(),
                 &self.id,
             )?;
             let session = HostSession::spawn(
@@ -688,7 +751,8 @@ impl ContainedWorkerSession for HostContainedSession {
                 limits,
                 MAX_OUTPUT_BYTES as u64,
                 None,
-            )?;
+                None,
+            );
             sessions.insert(self.id.clone(), Arc::clone(&session));
             self.session = Some(Arc::clone(&session));
             self.events = Some(session.take_events()?);

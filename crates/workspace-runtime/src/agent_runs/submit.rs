@@ -468,11 +468,17 @@ impl RunServices {
                 } else {
                     command.input.clone()
                 };
-                let request = AgentLaunchRequest::new(
+                let mut request = AgentLaunchRequest::new(
                     input,
                     vec![model.clone()],
                     command.request_environment(),
                 )?;
+                if let Some(relay) = lane_launch.as_ref().and_then(|launch| launch.relay.as_ref()) {
+                    request = request.with_relay(host_relay_target(relay)?);
+                }
+                if run.required_isolation == IsolationClass::Host {
+                    self.place_host_session(run.run_id, account_lease.as_ref(), &session).await?;
+                }
                 let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
                 let driver = agents::cli_driver_for(tool, &model);
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(

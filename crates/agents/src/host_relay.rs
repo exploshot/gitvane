@@ -1,6 +1,7 @@
 use crate::RepositoryLeaseFence;
 use crate::microvm::protocol::HOST_NONCE_BYTES;
 use crate::microvm::session::McpHostChannel;
+use crate::run_value_redaction::RunValueRedactor;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunId;
 use std::io::{Read as _, Write as _};
@@ -58,6 +59,7 @@ pub struct HostRelayListener {
     run_id: AgentRunId,
     session_id: MicroVmSessionId,
     nonce: [u8; HOST_NONCE_BYTES],
+    pub(crate) redactor: RunValueRedactor,
 }
 
 impl HostRelayListener {
@@ -102,7 +104,14 @@ impl HostRelayListener {
             .open(directory.path().join(HOST_RELAY_HELLO_NAME))
             .map_err(|_| relay_refused())?;
         file.write_all(hello.as_bytes()).map_err(|_| relay_refused())?;
-        Ok(Self { directory, listener, run_id, session_id, nonce })
+        Ok(Self {
+            directory,
+            listener,
+            run_id,
+            session_id,
+            nonce,
+            redactor: RunValueRedactor::default(),
+        })
     }
 
     pub fn socket_path(&self) -> PathBuf {
@@ -125,7 +134,13 @@ impl HostRelayListener {
         }
         let stream = stream.into_std().map_err(|_| relay_failed())?;
         stream.set_nonblocking(false).map_err(|_| relay_failed())?;
-        McpHostChannel::from_unix_stream(stream, self.session_id, self.run_id, self.nonce)
+        McpHostChannel::from_unix_stream(
+            stream,
+            self.session_id,
+            self.run_id,
+            self.nonce,
+            self.redactor,
+        )
     }
 }
 

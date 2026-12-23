@@ -1,4 +1,5 @@
 use super::*;
+use crate::run_value_redaction::RunValueRedactor;
 
 pub struct McpHostChannel {
     pub(super) peer_session_id: MicroVmSessionId,
@@ -15,6 +16,7 @@ pub struct McpHostChannel {
 pub(super) struct McpReader {
     pub(super) stream: Box<dyn VmStream>,
     pub(super) pending: VecDeque<u8>,
+    pub(super) redactor: RunValueRedactor,
 }
 
 impl McpHostChannel {
@@ -23,6 +25,7 @@ impl McpHostChannel {
         peer_session_id: MicroVmSessionId,
         peer_run_id: AgentRunId,
         peer_nonce: [u8; HOST_NONCE_BYTES],
+        redactor: RunValueRedactor,
     ) -> Result<Self> {
         let fail = || failed(MicroVmStage::Stream, &peer_session_id);
         let writer = stream.try_clone_stream().map_err(|_| fail())?;
@@ -33,6 +36,7 @@ impl McpHostChannel {
             reader: Arc::new(Mutex::new(McpReader {
                 stream: Box::new(stream),
                 pending: VecDeque::new(),
+                redactor,
             })),
             read_gate: tokio::sync::Mutex::new(()),
             writer: Arc::new(Mutex::new(writer)),
@@ -108,9 +112,13 @@ impl McpHostChannel {
                 let mut bytes = vec![0_u8; max_bytes];
                 match reader.stream.read(&mut bytes) {
                     Ok(count) => {
-                        bytes.truncate(count);
-                        reader.pending.extend(bytes);
-                        Ok(true)
+                        let clean = if count == 0 {
+                            reader.redactor.finish()
+                        } else {
+                            reader.redactor.push(&bytes[..count])
+                        };
+                        reader.pending.extend(clean);
+                        Ok(count == 0 || !reader.pending.is_empty())
                     }
                     Err(error)
                         if matches!(

@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn host_relay_target(relay: &agents::HostRelayListener) -> Result<agents::RelayTarget> {
+    let program = std::env::current_exe().map_err(|_| {
+        run_error(AgentRunError::IsolationUnavailable {
+            required: IsolationClass::Host.to_string(),
+            micro_vm_refusal: None,
+        })
+    })?;
+    Ok(agents::RelayTarget::Host { program, environment: relay.environment() })
+}
+
 impl RunServices {
     pub(super) fn current_account_pool(&self) -> Result<Option<Arc<agents::AccountPool>>> {
         if self.durable_account_pool {
@@ -150,15 +160,33 @@ impl RunServices {
             .map_err(|_| persistence())?;
         let session_id = shared_errors::MicroVmSessionId::try_from(record.run.run_id.to_hex())?;
         let relay = agents::HostRelayListener::open(record.run.run_id, fence, session_id)?;
-        let program = std::env::current_exe().map_err(|_| {
-            run_error(AgentRunError::IsolationUnavailable {
-                required: IsolationClass::Host.to_string(),
-                micro_vm_refusal: None,
-            })
-        })?;
-        let request = request
-            .with_relay(agents::RelayTarget::Host { program, environment: relay.environment() });
+        let request = request.with_relay(host_relay_target(&relay)?);
         Ok((request, Some(relay)))
+    }
+
+    pub(super) async fn place_host_session(
+        &self,
+        run_id: AgentRunId,
+        lease: Option<&AccountLeaseGuard>,
+        session: &CliSessionId,
+    ) -> Result<()> {
+        let unavailable =
+            || run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() });
+        let (Some(root), Some(lease)) = (self.lane_profile_root.clone(), lease) else {
+            return Err(unavailable());
+        };
+        if self.live.lock().await.contains_key(&run_id) {
+            return Err(unavailable());
+        }
+        let account = lease.leased_account().map_err(|_| unavailable())?.credential_id;
+        let registry = self.store.load_configured_account_registry().map_err(|_| unavailable())?;
+        let session = session.clone();
+        tokio::task::spawn_blocking(move || {
+            agents::place_cli_session(&root, registry.accounts(), &account, &session)
+        })
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())
     }
 
     async fn finish_prepared_launch(

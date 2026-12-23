@@ -2,12 +2,14 @@
 mod run_context;
 
 use agents::{
-    AgentRunner, ContainedVmLaunch, ContainedWorkerBackend, GuestTask, HostContainedWorkerBackend,
-    HostRunner, RunContext, RunnerControlFrame, RunnerExitEvidence, RunnerOutputFrame,
-    RunnerStopVerdict, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    AgentRunner, ContainedVmLaunch, ContainedWorkerBackend, GuestCommandSpec, GuestStdinMode,
+    GuestTask, HostContainedWorkerBackend, HostKeyLease, HostKeyRunCredential, HostRelayListener,
+    HostRunner, LaneLaunch, PreparedLaneLaunch, RunContext, RunnerControlFrame, RunnerExitEvidence,
+    RunnerOutputFrame, RunnerStopVerdict, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::agent_runtime::WorktreeId;
 use shared_types::microvm::{GuestExit, SessionEvent};
 use std::ffi::OsString;
@@ -15,6 +17,7 @@ use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const OUTPUT_CAPACITY: usize = 4;
@@ -208,4 +211,178 @@ async fn host_run_cuts_off_a_setsid_childs_output_without_blocking_stop() {
         frame,
         RunnerOutputFrame::Control(RunnerControlFrame::OutputCutOff)
     )));
+}
+
+const RUN_VALUE: &str = "gitvane-host-key-run-value";
+const KEY_RUN_MARKER: &str = "GITVANE_HOST_KEY_RUN_TEST";
+const KEY_RUN_BYTES: usize = 200_000;
+const KEY_RUN_PROGRAM: &str = r#"#!/bin/sh
+trap '[ -e "$CLAUDE_CONFIG_DIR/revoked" ] && : > "$CLAUDE_CONFIG_DIR/revoked-first"; exit 0' TERM
+echo $$ > "$CLAUDE_CONFIG_DIR/pid"
+head -c 200000 /dev/zero | tr '\0' x
+printf 'task:%s:' "$(($(wc -c)))"
+printf 'out:%s' "${ANTHROPIC_API_KEY%key-run-value}"
+sleep 0.5
+printf 'key-run-value:end\n'
+sleep 0.5
+printf 'err:%s:end\n' "$ANTHROPIC_API_KEY" >&2
+while :; do sleep 0.05; done
+"#;
+
+struct RecordingLease {
+    directory: PathBuf,
+    closed_after_group: Arc<AtomicBool>,
+}
+
+impl HostKeyLease for RecordingLease {
+    fn base_url(&self) -> &str {
+        "http://127.0.0.1:9"
+    }
+
+    fn run_value(&self) -> &str {
+        RUN_VALUE
+    }
+
+    fn revoke(&self) {
+        std::fs::write(self.directory.join("revoked"), "").expect("revocation record");
+    }
+}
+
+impl Drop for RecordingLease {
+    fn drop(&mut self) {
+        let pid = std::fs::read_to_string(self.directory.join("pid")).expect("program pid");
+        let group = rustix::process::Pid::from_raw(pid.trim().parse().expect("pid")).expect("pid");
+        let ended = rustix::process::test_kill_process_group(group) == Err(rustix::io::Errno::SRCH);
+        self.closed_after_group.store(ended, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ended() {
+    if std::env::var_os(KEY_RUN_MARKER).is_none() {
+        let programs = tempfile::tempdir().expect("program directory");
+        write_script(programs.path(), "claude", KEY_RUN_PROGRAM);
+        let path = std::env::var_os("PATH").expect("search path");
+        let paths =
+            std::iter::once(programs.path().to_path_buf()).chain(std::env::split_paths(&path));
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ended",
+            ])
+            .env("PATH", std::env::join_paths(paths).expect("joined search path"))
+            .env(KEY_RUN_MARKER, "1")
+            .env_remove("SHELL")
+            .output()
+            .expect("isolated key run");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        return;
+    }
+    let (_root, repo) = git_fixtures::repository();
+    git_fixtures::commit_file_at(&repo, "file.txt", "content");
+    let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
+    let (_config, config) = canonical_tempdir();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o700)).expect("private");
+    let closed_after_group = Arc::new(AtomicBool::new(false));
+    let lease = RecordingLease {
+        directory: config.clone(),
+        closed_after_group: Arc::clone(&closed_after_group),
+    };
+    let mut context = host_context(&worktree, Path::new("/unused"));
+    context.launch.limits.max_runtime = Duration::from_secs(30);
+    context.launch.limits.termination_grace = Duration::from_secs(5);
+    let session = MicroVmSessionId::try_from(context.run_id.to_hex()).expect("session id");
+    let relay = HostRelayListener::open(context.run_id, context.lease_fence, session)
+        .expect("relay listener");
+    let command = GuestCommandSpec {
+        program: "/bin/claude",
+        arguments: Vec::new(),
+        environment: Vec::new(),
+        stdin: vec![b'y'; KEY_RUN_BYTES],
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
+        input: context.input.clone(),
+        resume_session: None,
+    };
+    context.host_relay = Some(PreparedLaneLaunch {
+        launch: LaneLaunch::ApiKey { command, model_host: "api.anthropic.com".to_owned() },
+        relay: Some(relay),
+        host_key: Some(
+            HostKeyRunCredential::new(Box::new(lease), config.clone()).expect("key credential"),
+        ),
+    });
+    let runner = HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+    let handle = runner.start(context).await.expect("key run starts");
+    let mut output = handle.take_output().await.expect("output stream");
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    while !stderr.ends_with(b":end\n") {
+        let frame = tokio::time::timeout(Duration::from_secs(10), output.recv())
+            .await
+            .expect("output bound")
+            .expect("ordered output")
+            .expect("running program");
+        match frame {
+            RunnerOutputFrame::Stdout(bytes) => stdout.extend_from_slice(bytes.as_slice()),
+            RunnerOutputFrame::Stderr(bytes) => stderr.extend_from_slice(bytes.as_slice()),
+            _ => {}
+        }
+    }
+    let written = "x".repeat(KEY_RUN_BYTES);
+    let expected = format!("{written}task:{KEY_RUN_BYTES}:out:[redacted]:end\n");
+    assert!(stdout == expected.as_bytes(), "{} bytes of output", stdout.len());
+    assert_eq!(String::from_utf8_lossy(&stderr), "err:[redacted]:end\n");
+    assert!(runner.stop(&handle).await.expect("stop proof").confirmed());
+    assert!(config.join("revoked-first").exists(), "a signal arrived before the revocation");
+    assert!(closed_after_group.load(Ordering::SeqCst), "the address closed before the group");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
+    const DIRECTORY: &str = "GITVANE_HOST_RUN_PARENT_TEST";
+    if let Some(directory) = std::env::var_os(DIRECTORY).map(PathBuf::from) {
+        let script = write_script(
+            &directory,
+            "run.sh",
+            "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nexec sleep 60\n",
+        );
+        let mut context = host_context(&directory, &script);
+        context.launch.limits.max_runtime = Duration::from_secs(60);
+        let runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let runner =
+            HostRunner::new(Arc::new(|| Ok(TEST_OUTPUT_BYTES)), Arc::new(|_run_id| Ok(None)));
+        let _handle = std::thread::scope(|scope| {
+            scope.spawn(|| runtime.block_on(runner.start(context))).join().expect("start thread")
+        })
+        .expect("host run starts");
+        std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    let (_scratch, directory) = canonical_tempdir();
+    let mut program = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "host_run_outlives_its_starting_thread_and_ends_with_the_program"])
+        .env(DIRECTORY, &directory)
+        .spawn()
+        .expect("program that owns the run");
+    let live = |pid: &str| {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|stat| !stat.rsplit_once(')').expect("stat").1.trim_start().starts_with('Z'))
+    };
+    let wait = |done: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        done()
+    };
+    let pid_file = directory.join("pid");
+    let started = wait(&|| pid_file.exists());
+    std::thread::sleep(Duration::from_millis(500));
+    let pid = std::fs::read_to_string(&pid_file);
+    let outlived = pid.as_ref().is_ok_and(|pid| live(pid.trim()));
+    program.kill().expect("program killed");
+    program.wait().expect("program reaped");
+    assert!(started && outlived, "the run ended with the thread that started it");
+    let pid = pid.expect("run pid");
+    assert!(wait(&|| !live(pid.trim())), "the run survived the program");
 }

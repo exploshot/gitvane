@@ -1,6 +1,6 @@
 use agents::{
-    CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GuestCommandSpec, GuestStdinMode, HostKeyRunCredential,
-    HostKeyRunValue, host_cli_environment,
+    CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY, GuestCommandSpec, GuestStdinMode, HostKeyLease,
+    HostKeyRunCredential, host_cli_environment,
 };
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
@@ -91,8 +91,29 @@ async fn host_cli_environment_carries_no_key_and_only_allowed_names() {
 }
 
 fn credential(root: &Path, base: &str, value: &str) -> HostKeyRunCredential {
-    HostKeyRunCredential::new(base.to_owned(), HostKeyRunValue::new(value.to_owned()), root)
-        .expect("private run configuration")
+    let directory = root.join("key-account");
+    std::fs::create_dir(&directory).expect("config directory");
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+        .expect("config permissions");
+    let lease = TestLease { base: base.to_owned(), value: value.to_owned() };
+    HostKeyRunCredential::new(Box::new(lease), directory).expect("private run configuration")
+}
+
+struct TestLease {
+    base: String,
+    value: String,
+}
+
+impl HostKeyLease for TestLease {
+    fn base_url(&self) -> &str {
+        &self.base
+    }
+
+    fn run_value(&self) -> &str {
+        &self.value
+    }
+
+    fn revoke(&self) {}
 }
 
 fn assert_key_environment(
@@ -232,8 +253,8 @@ async fn host_run_refusals_leave_git_directory_and_arguments_untouched() {
 }
 
 #[tokio::test]
-async fn host_key_run_refuses_a_nonempty_nonprivate_or_worktree_config_directory() {
-    for (private, inside) in [(true, false), (false, false), (true, true)] {
+async fn host_key_run_refuses_a_nonprivate_or_worktree_config_directory() {
+    for inside in [false, true] {
         let (_root, repo) = git_fixtures::repository();
         git_fixtures::commit_file_at(&repo, "file.txt", "content");
         let worktree = repo.workdir().expect("workdir").canonicalize().expect("canonical worktree");
@@ -242,9 +263,6 @@ async fn host_key_run_refuses_a_nonempty_nonprivate_or_worktree_config_directory
         let credential = credential(root, BASE_URL, RUN_VALUE);
         if inside {
             assert!(credential.config_directory().starts_with(&worktree));
-        } else if private {
-            std::fs::write(credential.config_directory().join("settings.json"), "{}")
-                .expect("config entry");
         } else {
             std::fs::set_permissions(
                 credential.config_directory(),

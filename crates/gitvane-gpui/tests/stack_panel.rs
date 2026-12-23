@@ -11,8 +11,8 @@ use gitvane_core::stack_panel::{
 };
 use gitvane_gpui::element_ids::{
     STACK_APPLY_ID, STACK_CONFIRM_ID, STACK_MENU_ID, STACK_PREVIEW_ID,
-    STACK_RESTORE_EMPTY_SELECTOR, STACK_TIMELINE_SELECTOR, stack_inspector_field_id,
-    stack_restore_id, stack_row_id, stack_table_row_id,
+    STACK_RESTORE_EMPTY_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
+    stack_inspector_field_id, stack_restore_id, stack_row_id, stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
@@ -292,6 +292,18 @@ fn scrolling_stack_details_leaves_the_rail_and_centre_in_place() {
         other_branch.origin.y, detail_before.origin.y,
         "the details did not start at the top"
     );
+    let title = mounted.bounds(STACK_TITLE_SELECTOR).expect("stack title");
+    for column in [rail_after, centre_after] {
+        mounted.cx.simulate_event(ScrollEvent {
+            position: column.center(),
+            delta: ScrollDelta::Lines(point(0.0, STACK_DETAILS_SCROLL_LINES)),
+            ..Default::default()
+        });
+        mounted.redraw();
+        mounted.cx.executor().advance_clock(Duration::from_millis(16));
+        mounted.redraw();
+        assert_eq!(mounted.bounds(STACK_TITLE_SELECTOR), Some(title), "the header moved");
+    }
 }
 
 fn empty_panel_model() -> gitvane_gpui::model::StackModel {

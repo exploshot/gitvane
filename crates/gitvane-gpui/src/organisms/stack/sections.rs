@@ -133,103 +133,104 @@ pub fn branch_section(
         return None;
     }
     Some(
-        layout::column(layout::COMPACT)
-            .child(section_title(copy::STACK_BUILT_ON))
-            .child(v_flex().children(rows.iter().enumerate().map(|(index, row)| {
-                v_flex()
-                    .relative()
-                    .pb(layout::COMPACT)
-                    .child(lane_tail(row.rail.clone()))
-                    .child(pressable(
-                        gpui_base::h_flex()
-                            .when(row.focused, |element| {
-                                element.bg(theme::palette().accent_bg.rgba())
-                            })
-                            .child(lane_canvas(
-                                row.rail.clone(),
-                                theme::GRAPH_RAIL_WIDTH_PX,
-                                index,
-                                None,
-                            ))
-                            .child(
-                                layout::inline(layout::LOOSE)
-                                    .debug_selector({
-                                        let id = stack_branch_id(index);
-                                        move || id
-                                    })
-                                    .flex_1()
-                                    .min_w_0()
-                                    .type_primary()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .max_w(px(theme::STACK_TREE_NAME_MAX_PX))
-                                            .truncate()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(row.label.clone()),
-                                    )
-                                    .child(
-                                        layout::flexible()
-                                            .truncate()
-                                            .children(row.detail.clone().map(muted_text)),
-                                    )
-                                    .children(row.actions.iter().map(|(action, label)| {
-                                        let id = stack_branch_action_id(index, label);
-                                        let click = action_click(on_action, *action);
-                                        text_action(
-                                            id,
-                                            *label,
-                                            press(move |event, window, cx| {
-                                                cx.stop_propagation();
-                                                click(event, window, cx)
-                                            }),
+        layout::column(layout::COMPACT).child(section_title(copy::STACK_BUILT_ON)).child(
+            v_flex()
+                .children(rows.iter().enumerate().map(|(index, row)| {
+                    v_flex()
+                        .relative()
+                        .pb(layout::COMPACT)
+                        .child(lane_tail(row.rail.clone()))
+                        .child(pressable(
+                            gpui_base::h_flex()
+                                .when(row.focused, |element| {
+                                    element.bg(theme::palette().accent_bg.rgba())
+                                })
+                                .child(lane_canvas(
+                                    row.rail.clone(),
+                                    theme::GRAPH_RAIL_WIDTH_PX,
+                                    index,
+                                    None,
+                                ))
+                                .child(
+                                    layout::inline(layout::LOOSE)
+                                        .debug_selector({
+                                            let id = stack_branch_id(index);
+                                            move || id
+                                        })
+                                        .flex_1()
+                                        .min_w_0()
+                                        .type_primary()
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .max_w(px(theme::STACK_TREE_NAME_MAX_PX))
+                                                .truncate()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(row.label.clone()),
                                         )
-                                    })),
-                            ),
-                        stack_branch_row_id(index),
-                        action_press(on_action, row.select),
-                    ))
-                    .child(
-                        layout::inline(layout::COMPACT)
-                            .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
-                            .children(row.chips.iter().enumerate().map(|(position, chip)| {
-                                let id = stack_chip_id(index, position);
-                                div()
-                                    .debug_selector(move || id)
-                                    .child(badge(chip.label.clone(), chip.tone))
-                            })),
-                    )
-                    .children(row.commits.iter().enumerate().map(|(position, commit)| {
-                        layout::inline(layout::NORMAL)
-                            .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
-                            .child(muted_text(commit.short_oid.clone()))
-                            .child(layout::flexible().truncate().child(commit.subject.clone()))
-                            .child(text_action(
-                                stack_commit_action_id(index, position),
-                                copy::STACK_ACTION_HISTORY,
-                                action_press(on_action, commit.action),
-                            ))
-                            .debug_selector({
-                                let id = stack_commit_id(index, position);
-                                move || id
-                            })
-                    }))
-                    .children(row.more_commits.then(|| {
-                        div()
-                            .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
-                            .child(muted_text(copy::STACK_MORE_COMMITS))
-                    }))
-            })))
-            .children(trunk.map(|trunk| {
-                gpui_base::h_flex()
-                    .child(lane_canvas(
-                        trunk.rail.clone(),
-                        theme::GRAPH_RAIL_WIDTH_PX,
-                        rows.len(),
-                        None,
-                    ))
-                    .child(meta_text(trunk.branch.clone()))
-            })),
+                                        .child(
+                                            layout::flexible()
+                                                .truncate()
+                                                .children(row.detail.clone().map(muted_text)),
+                                        )
+                                        .children(row.actions.iter().map(|(action, label)| {
+                                            let id = stack_branch_action_id(index, label);
+                                            let click = action_click(on_action, *action);
+                                            text_action(
+                                                id,
+                                                *label,
+                                                press(move |event, window, cx| {
+                                                    cx.stop_propagation();
+                                                    click(event, window, cx)
+                                                }),
+                                            )
+                                        })),
+                                ),
+                            stack_branch_row_id(index),
+                            action_press(on_action, row.select),
+                        ))
+                        .child(
+                            layout::inline(layout::COMPACT)
+                                .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .children(row.chips.iter().enumerate().map(|(position, chip)| {
+                                    let id = stack_chip_id(index, position);
+                                    div()
+                                        .debug_selector(move || id)
+                                        .child(badge(chip.label.clone(), chip.tone))
+                                })),
+                        )
+                        .children(row.commits.iter().enumerate().map(|(position, commit)| {
+                            layout::inline(layout::NORMAL)
+                                .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .child(muted_text(commit.short_oid.clone()))
+                                .child(layout::flexible().truncate().child(commit.subject.clone()))
+                                .child(text_action(
+                                    stack_commit_action_id(index, position),
+                                    copy::STACK_ACTION_HISTORY,
+                                    action_press(on_action, commit.action),
+                                ))
+                                .debug_selector({
+                                    let id = stack_commit_id(index, position);
+                                    move || id
+                                })
+                        }))
+                        .children(row.more_commits.then(|| {
+                            div()
+                                .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                                .child(muted_text(copy::STACK_MORE_COMMITS))
+                        }))
+                }))
+                .children(trunk.map(|trunk| {
+                    gpui_base::h_flex()
+                        .child(lane_canvas(
+                            trunk.rail.clone(),
+                            theme::GRAPH_RAIL_WIDTH_PX,
+                            rows.len(),
+                            None,
+                        ))
+                        .child(meta_text(trunk.branch.clone()))
+                })),
+        ),
     )
 }
 

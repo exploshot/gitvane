@@ -1492,6 +1492,8 @@ impl WaylandConnection {
             }
             data_source.offer(state.clipboard.self_mime());
             data_device.set_selection(Some(&data_source), serial.as_raw());
+        } else if item.entries.is_empty() {
+            state.clipboard.set(item);
         }
     }
 

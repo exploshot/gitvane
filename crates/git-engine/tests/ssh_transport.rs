@@ -297,7 +297,7 @@ fn ssh_fetch_downloads_then_checks_publication_and_reports_update() {
     ) {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-fetch-success");
     local_transport(&fixture);
     let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
@@ -497,7 +497,7 @@ fn ssh_delete_refuses_stale_expected_remote_oid() {
     if isolated_ssh_test("ssh_transport::ssh_delete_refuses_stale_expected_remote_oid") {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-delete-stale-lease");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -525,7 +525,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
     if isolated_ssh_test("ssh_transport::expected_oid_lease_refuses_a_remote_move_before_upload") {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-lease-race");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -563,7 +563,7 @@ fn ssh_push_reports_remote_hook_rejection() {
     if isolated_ssh_test("ssh_transport::ssh_push_reports_remote_hook_rejection") {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-push-rejected");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -918,7 +918,7 @@ fn multiple_push_urls_are_refused_before_any_upload() {
     if isolated_ssh_test("ssh_transport::multiple_push_urls_are_refused_before_any_upload") {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-multiple-pushurls");
     local_transport(&fixture);
     let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -960,7 +960,7 @@ fn caller_remote_url_selects_ssh_for_fetch_push_and_delete() {
     if isolated_ssh_test("ssh_transport::caller_remote_url_selects_ssh_for_fetch_push_and_delete") {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-caller-remote-url");
     unsafe { std::env::set_var("GIT_CONFIG_COUNT", "1") };
     unsafe {
@@ -1013,7 +1013,7 @@ fn push_authorizes_the_push_instead_of_url() {
     if isolated_ssh_test("ssh_transport::push_authorizes_the_push_instead_of_url") {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-rewritten-push-url");
     local_transport(&fixture);
     fixture.local.remote_set_url("origin", "alias:repository.git").unwrap();
@@ -1105,7 +1105,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
     ) {
         return;
     }
-    let (temp, _environment) = isolated_environment();
+    let (_temp, _environment) = isolated_environment();
     let fixture = BareRemoteFixture::new("ssh-tag-refused");
     local_transport(&fixture);
     let base = fixture.remote.refname_to_id(MAIN_REF).unwrap();

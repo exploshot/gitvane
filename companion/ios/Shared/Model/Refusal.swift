@@ -4,6 +4,7 @@ enum Refusal {
     static let actionLimit = "companion_action_limit"
     static let capabilityMissing = "companion_capability_missing"
     static let malformedRequest = "companion_malformed_request"
+    static let stateChanged = "companion_state_changed"
 
     static let texts: [String: LocalizedStringResource] = [
         "companion_not_paired": .refusedNotPaired,
@@ -14,7 +15,8 @@ enum Refusal {
         "companion_repository_unknown": .refusedRepositoryUnknown,
         "companion_review_unknown": .refusedReviewUnknown,
         "companion_approval_settled": .refusedApprovalSettled,
-        "companion_state_changed": .refusedStateChanged,
+        stateChanged: .refusedStateChanged,
+        "companion_files_loading": .filesLoading,
         "companion_action_replayed": .refusedActionReplayed,
         actionLimit: .refusedActionLimit,
         "companion_run_not_listening": .refusedRunNotListening,

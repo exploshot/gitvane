@@ -128,45 +128,81 @@ struct CompanionTests {
         #expect(HostText.arguments("{\u{202e}\u{e0041}\n}").shown == "{\\u202E\\uE0041\n}")
         #expect(HostText.arguments(String(repeating: "x", count: 4_100)).cut == 100)
         #expect(HostText.passage("a\n\u{0}b\tc") == "a\nb\tc")
+        #expect(HostText.revealed("a\u{e000} \u{200d}b") == "a\\u{e000} \u{200d}b")
         #expect(HostText.output("\u{1b}[31mred\u{1b}[0m \u{1b}]8;;https://x\u{7}link") == "red link")
         #expect(HostText.line("**bold** [a](https://b)") == "**bold** [a](https://b)")
         #expect(HostText.line(String(repeating: "x", count: 5_000)).count == HostText.lineLimit + 1)
     }
 
-    private static func shape(_ interface: String) -> NetworkShape {
+    fileprivate static func shape(_ interface: String) -> NetworkShape {
         NetworkShape(isUsable: true, interfaces: [interface], gateways: [])
     }
 
-    private func unstarted(_ connection: FixtureConnection, lossGrace: Duration) -> HostModel {
-        HostModel(
+    private final class MadeUpNetwork: NetworkWatch {
+        private var observe: (@MainActor (NetworkShape) -> Void)?
+
+        func start(_ observe: @escaping @MainActor (NetworkShape) -> Void) {
+            self.observe = observe
+        }
+
+        func cancel() {
+            observe = nil
+        }
+
+        func change(to interface: String) {
+            observe?(CompanionTests.shape(interface))
+        }
+    }
+
+    private func started(
+        _ connection: FixtureConnection, on network: MadeUpNetwork, lossGrace: Duration
+    ) -> HostModel {
+        let host = HostModel(
             PreviewHost.computer, connection: connection, owner: FixtureOwner(),
             sequences: SequenceBook(FixtureSecrets()),
             files: SnapshotFiles(folder: .temporaryDirectory.appending(path: UUID().uuidString)),
-            lossGrace: lossGrace)
+            lossGrace: lossGrace, network: network)
+        host.start()
+        return host
     }
 
-    @Test func onlyAChangedNetworkIsToldToTheClient() async throws {
+    @Test(.timeLimit(.minutes(1))) func onlyAChangedNetworkIsToldToTheClient() async throws {
         let connection = FixtureConnection()
-        let host = unstarted(connection, lossGrace: .zero)
-        host.observe(Self.shape("made-up0"))
-        host.observe(Self.shape("made-up0"))
-        host.observe(Self.shape("made-up1"))
+        let network = MadeUpNetwork()
+        let host = started(connection, on: network, lossGrace: .zero)
+        network.change(to: "made-up0")
+        network.change(to: "made-up0")
+        network.change(to: "made-up1")
         while await connection.networkChanges == 0 { try await Task.sleep(for: .milliseconds(5)) }
         try await Task.sleep(for: .milliseconds(50))
         #expect(await connection.networkChanges == 1)
+        host.stop()
     }
 
-    @Test func aLostComputerShowsAsConnectingUntilTheGraceEnds() async throws {
-        let host = unstarted(FixtureConnection(state: .unreachable), lossGrace: .milliseconds(200))
-        host.start()
+    @Test(.timeLimit(.minutes(1))) func aLostComputerShowsAsConnectingUntilTheGraceEnds() async throws {
+        let connection = FixtureConnection(state: .unreachable)
+        let host = started(connection, on: MadeUpNetwork(), lossGrace: .milliseconds(200))
         #expect(host.reachability == .connecting)
         while host.reachability != .unreachable { try await Task.sleep(for: .milliseconds(20)) }
         host.stop()
     }
 
+    @Test(.timeLimit(.minutes(1))) func aFlappingNetworkDoesNotHideALostComputer() async throws {
+        let network = MadeUpNetwork()
+        let connection = FixtureConnection(state: .unreachable)
+        let host = started(connection, on: network, lossGrace: .milliseconds(200))
+        var turn = 0
+        while host.reachability != .unreachable {
+            turn += 1
+            network.change(to: "made-up\(turn % 2)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        host.stop()
+    }
+
     private static let fileReference = ReviewFileReference(
         review: ReviewReference(repository: "a", number: 412), head: "8c41f0be2277",
-        paths: FixtureWorld.filePaths, path: FixtureWorld.filePaths[0])
+        files: FixtureWorld.listedFiles, index: 0)
 
     @Test func aFileIsReadInPartsAndItsCommentStandsAtItsLine() async throws {
         let connection = FixtureConnection()

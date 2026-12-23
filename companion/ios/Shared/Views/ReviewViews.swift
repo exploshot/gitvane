@@ -91,8 +91,10 @@ struct ReviewView: View {
                     WideButton(title: .requestChanges, role: .dangerous) {
                         decision = ReviewDraft(approve: false, head: shown.head)
                     }
-                    WideButton(title: .approve, role: .primary, isBusy: host.isActing) {
-                        decision = ReviewDraft(approve: true, head: shown.head)
+                    if !shown.filesLoading, latest?.filesLoading != true {
+                        WideButton(title: .approve, role: .primary, isBusy: host.isActing) {
+                            decision = ReviewDraft(approve: true, head: shown.head)
+                        }
                     }
                 }
                 .disabled(!host.isConnected || !isCurrent || host.isActing)
@@ -137,12 +139,26 @@ struct ReviewView: View {
         .surfaceRow()
     }
 
+    @ViewBuilder
     private func files(_ summary: CompanionReviewSummary) -> some View {
+        if summary.filesLoading {
+            Section {
+                Label { Text(.filesLoading) } icon: { Image(systemName: "hourglass") }
+                    .font(.callout)
+                    .foregroundStyle(Palette.muted)
+            }
+            .surfaceRow()
+        } else {
+            fileList(summary)
+        }
+    }
+
+    private func fileList(_ summary: CompanionReviewSummary) -> some View {
         Section {
-            ForEach(summary.files, id: \.path) { file in
-                NavigationLink(value: Destination.file(destination(of: file, in: summary))) {
+            ForEach(Array(summary.files.enumerated()), id: \.offset) { index, file in
+                NavigationLink(value: Destination.file(destination(of: index, in: summary))) {
                     VStack(alignment: .leading, spacing: Spacing.hairline) {
-                        HostLine(file.path).font(.footnote.monospaced())
+                        Text(verbatim: HostText.revealed(file.path)).font(.footnote.monospaced())
                         HStack(spacing: Spacing.medium) {
                             Text(file.kind.label).foregroundStyle(Palette.muted)
                             LineCounts(additions: file.additions, deletions: file.deletions)
@@ -162,11 +178,8 @@ struct ReviewView: View {
         .surfaceRow()
     }
 
-    private func destination(
-        of file: CompanionReviewFile, in summary: CompanionReviewSummary
-    ) -> ReviewFileReference {
-        ReviewFileReference(
-            review: reference, head: summary.head, paths: summary.files.map(\.path), path: file.path)
+    private func destination(of index: Int, in summary: CompanionReviewSummary) -> ReviewFileReference {
+        ReviewFileReference(review: reference, head: summary.head, files: summary.files, index: index)
     }
 
     private func comments(_ summary: CompanionReviewSummary) -> some View {

@@ -1037,6 +1037,17 @@
         }
       }
     },
+    "filesLoading" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer is still loading the files of this commit."
+          }
+        }
+      }
+    },
     "fileStaged" : {
       "extractionState" : "manual",
       "localizations" : {

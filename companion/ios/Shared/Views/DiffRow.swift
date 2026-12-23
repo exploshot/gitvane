@@ -6,33 +6,17 @@ struct DiffRow: View {
     let characterWidth: CGFloat
     let wraps: Bool
 
-    private static let tab = "    "
-    private static let markerColumns = 2
-
-    static func shown(_ text: String) -> String {
-        HostText.output(Substring(text)).replacingOccurrences(of: "\t", with: tab)
-    }
-
-    static func digits(_ file: CompanionFileDiff) -> Int {
-        let highest = file.lines.reduce(0) { max($0, $1.oldLine ?? 0, $1.newLine ?? 0) }
-        return String(highest).count
-    }
-
-    static func gutterColumns(_ file: CompanionFileDiff) -> Int {
-        2 * (digits(file) + 1) + markerColumns
-    }
-
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             if line.kind != .hunk {
                 number(line.oldLine)
                 number(line.newLine)
                 Text(verbatim: marker)
-                    .frame(width: CGFloat(Self.markerColumns) * characterWidth)
+                    .frame(width: CGFloat(DiffLayout.markerColumns) * characterWidth)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: Self.shown(line.text))
+                Text(verbatim: DiffLayout.shown(line.text))
                     .foregroundStyle(line.kind == .hunk ? Palette.muted : Palette.text)
                     .fixedSize(horizontal: !wraps, vertical: true)
                 if line.cut {

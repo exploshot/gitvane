@@ -31,6 +31,7 @@ pub fn cli_settings_keys() -> impl Iterator<Item = String> {
                 "signing.tagSign",
                 "signing.gpgProgram",
                 "signing.sshProgram",
+                "agents.runs",
             ]
             .into_iter()
             .map(str::to_owned),

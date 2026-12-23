@@ -169,7 +169,11 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
 async fn remote_repository_settings_refuse_app_and_signing_keys() {
     let fixture = fixture().await;
     for daemon in [true, false] {
-        for (key, scope) in [("app.appearance.theme", "application"), ("signing.key", "signing")] {
+        for (key, scope) in [
+            ("app.appearance.theme", "application"),
+            ("signing.key", "signing"),
+            ("agents.runs", "agent run choice"),
+        ] {
             for args in [
                 vec!["repo", "settings", "get", key],
                 vec!["repo", "settings", "set", key, "value"],

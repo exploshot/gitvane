@@ -174,6 +174,12 @@ async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usi
     )
     .expect("run services")
     .with_history_root(scratch.path().to_path_buf());
+    services
+        .set_repository_choice(
+            path.to_str().expect("path UTF-8"),
+            shared_types::RepositoryAgentChoice::InMicroVm,
+        )
+        .expect("repository choice");
     services.reconcile().await.expect("startup reconciliation");
     Fixture { _scratch: scratch, path, scope, services, store }
 }

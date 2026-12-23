@@ -96,6 +96,7 @@ use crate::repository_scope::RepositoryAdmission;
 
 mod accounts;
 mod artifacts;
+mod choice;
 mod construction;
 mod control;
 mod dispatch;
@@ -110,6 +111,12 @@ mod submit;
 mod terminal;
 
 pub use artifacts::*;
+pub(crate) use choice::admit_agent_commit;
+pub use choice::{
+    confirm_fork_commit, is_commit_confirmed_or_own, is_queued_waiting_for_choice,
+    require_fork_confirmation, resolve_repository_choice, set_repository_choice,
+    show_repository_choice,
+};
 pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
@@ -468,6 +475,7 @@ pub struct RunServices {
     history_root: Option<PathBuf>,
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
+    key_lease_opener: Option<agents::HostKeyLeaseOpener>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -845,6 +853,15 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::MicroVmRefused { reason: MicroVmRefusal::UserLayerBaseIncompatible, .. } => {
             RunTransition::Failed(RunFailure::UserLayerBaseIncompatible)
         }
+        Error::AgentRun {
+            reason:
+                AgentRunError::IsolationUnavailable { .. }
+                | AgentRunError::ChoiceRequired { .. }
+                | AgentRunError::RunsNotAllowed { .. },
+        } => RunTransition::Failed(RunFailure::IsolationUnavailable),
+        Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
+            RunTransition::Failed(RunFailure::ForkConfirmationRequired)
+        }
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }
 }
@@ -896,6 +913,13 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
         AgentToolingRejection::StreamRejected { .. } => RunFailure::ToolStreamRejected,
         AgentToolingRejection::ServerActivationRejected => RunFailure::ToolServerActivationRejected,
         AgentToolingRejection::ServerLaunchRejected => RunFailure::ToolServerLaunchRejected,
+        AgentToolingRejection::HostProfileRequired
+        | AgentToolingRejection::HostKeyCredentialInvalid
+        | AgentToolingRejection::HostKeyProgramUnsupported
+        | AgentToolingRejection::HostKeyConfigurationRejected => {
+            RunFailure::EnvironmentConfigurationInvalid
+        }
+        AgentToolingRejection::KeyAccountAnswerRequired => RunFailure::KeyAccountAnswerRequired,
     }
 }
 

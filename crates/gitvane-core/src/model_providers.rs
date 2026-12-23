@@ -1,4 +1,6 @@
-use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
+use agents::{
+    AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock, executable_file,
+};
 use providers::egress::{PinnedHttpsTransport, SystemResolver};
 use providers::model_keys::{
     ModelKeyCheck, ModelKeychain, ModelSecret, OsModelKeychain, check_model_key, delete_model_key,
@@ -11,7 +13,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail, RunSpendingLimit,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, KeyAccountUse, LoginEmail, RunSpendingLimit,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -33,7 +35,7 @@ use workspace_runtime::agent_run_accounts::{
     account_usable, model_accounts, model_accounts_for_tool,
 };
 pub use workspace_runtime::agent_run_launch::{
-    cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+    cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
 };
 use workspace_runtime::guest_layers::{
     CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
@@ -51,7 +53,6 @@ const KEY_HANDLE_FIELD: &str = "accounts.credential.handle";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
-const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
@@ -134,6 +135,7 @@ pub struct ModelProviderAccount {
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
     pub automatic_use: bool,
+    pub key_account_use: KeyAccountUse,
     pub run_limit: Option<RunSpendingLimit>,
     pub service_url: Option<String>,
     pub model: Option<String>,
@@ -154,8 +156,8 @@ pub struct ModelProviderSnapshot {
     pub accounts: Vec<ModelProviderAccount>,
     pub available_capacity: usize,
     pub cooling_capacity: usize,
-    pub claude_available: bool,
-    pub codex_available: bool,
+    pub claude_available: Option<bool>,
+    pub codex_available: Option<bool>,
     pub antigravity: AntigravityAvailability,
 }
 
@@ -173,30 +175,23 @@ pub fn snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<ModelProvid
 }
 
 fn prepare_snapshot(store: Arc<SqlStore>, profile_root: &Path) -> Result<PreparedSnapshot> {
+    let cli_availability = cli_availability_for_settings()?;
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
         let (registry, revision) = store.load_configured_account_registry_revision()?;
-        if let Some(prepared) =
-            prepare_snapshot_at_revision(Arc::clone(&store), profile_root, &registry, revision)?
-        {
-            return Ok(prepared);
+        let prepared = snapshot_from_registry(
+            Arc::clone(&store),
+            profile_root,
+            &registry,
+            revision.clone(),
+            true,
+            cli_availability,
+        );
+        let (_, current_revision) = store.load_configured_account_registry_revision()?;
+        if current_revision == revision {
+            return prepared;
         }
     }
     Err(unavailable())
-}
-
-fn prepare_snapshot_at_revision(
-    store: Arc<SqlStore>,
-    profile_root: &Path,
-    registry: &AccountRegistry,
-    revision: String,
-) -> Result<Option<PreparedSnapshot>> {
-    let prepared =
-        snapshot_from_registry(Arc::clone(&store), profile_root, registry, revision.clone(), true);
-    let (_, current_revision) = store.load_configured_account_registry_revision()?;
-    if current_revision != revision {
-        return Ok(None);
-    }
-    prepared.map(Some)
 }
 
 fn snapshot_from_registry(
@@ -205,7 +200,9 @@ fn snapshot_from_registry(
     registry: &AccountRegistry,
     revision: String,
     include_pool: bool,
+    cli_availability: (Option<bool>, Option<bool>),
 ) -> Result<PreparedSnapshot> {
+    let (claude_available, codex_available) = cli_availability;
     if registry.accounts().is_empty() {
         return Ok(PreparedSnapshot {
             snapshot: ModelProviderSnapshot {
@@ -213,8 +210,8 @@ fn snapshot_from_registry(
                 accounts: Vec::new(),
                 available_capacity: 0,
                 cooling_capacity: 0,
-                claude_available: tool_available(AccountToolKind::ClaudeCode)?,
-                codex_available: tool_available(AccountToolKind::Codex)?,
+                claude_available,
+                codex_available,
                 antigravity: antigravity::availability(data_directory(profile_root)?)?,
             },
             probes: Vec::new(),
@@ -255,8 +252,8 @@ fn snapshot_from_registry(
             accounts,
             available_capacity,
             cooling_capacity,
-            claude_available: tool_available(AccountToolKind::ClaudeCode)?,
-            codex_available: tool_available(AccountToolKind::Codex)?,
+            claude_available,
+            codex_available,
             antigravity: antigravity::availability(data_directory(profile_root)?)?,
         },
         probes,
@@ -476,7 +473,14 @@ fn prepare_applied_mutation(
     } else {
         false
     };
-    snapshot_from_registry(store, profile_root, registry, revision, include_pool)
+    snapshot_from_registry(
+        store,
+        profile_root,
+        registry,
+        revision,
+        include_pool,
+        cli_availability_for_settings()?,
+    )
 }
 
 fn reconcile_pool(
@@ -573,7 +577,11 @@ fn account_view(
         availability,
         login_command,
         login_email,
-        automatic_use: profile.automatic_use,
+        automatic_use: matches!(
+            profile.key_account_use,
+            KeyAccountUse::WhenNeeded | KeyAccountUse::First
+        ),
+        key_account_use: profile.key_account_use,
         run_limit: profile
             .run_spending_limit()
             .map_err(|reason| Error::AccountRegistry { reason })?,
@@ -659,18 +667,21 @@ pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Re
     resolution.map(|executable| executable.is_some())
 }
 
-pub fn tool_availability_for_settings(tool: AccountToolKind) -> Result<Option<bool>> {
-    tool_availability_for_settings_from_resolution(tool_executable(tool))
-}
-
-pub fn tool_availability_for_settings_from_resolution(
-    resolution: Result<Option<PathBuf>>,
-) -> Result<Option<bool>> {
-    match resolution {
-        Ok(executable) => Ok(Some(executable.is_some())),
+fn cli_availability_for_settings() -> Result<(Option<bool>, Option<bool>)> {
+    let known = cli_search_paths_without_shell();
+    let [claude, codex] =
+        [CLAUDE_PROGRAM, CODEX_PROGRAM].map(|program| resolve_cli_in(program, &known).is_some());
+    if claude && codex {
+        return Ok((Some(true), Some(true)));
+    }
+    match cli_search_paths() {
+        Ok(paths) => Ok((
+            Some(resolve_cli_in(CLAUDE_PROGRAM, &paths).is_some()),
+            Some(resolve_cli_in(CODEX_PROGRAM, &paths).is_some()),
+        )),
         Err(Error::MicroVmRefused {
             reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok(None),
+        }) => Ok((claude.then_some(true), codex.then_some(true))),
         Err(error) => Err(error),
     }
 }
@@ -701,10 +712,13 @@ pub async fn agent_settings_status(
             Some(guest_cli_layer_available(CODEX_LAYER_NAME, &layers)?),
             Some(guest_cli_layer_available(CLAUDE_CODE_LAYER_NAME, &layers)?),
         ),
-        None => (
-            tool_availability_for_settings(AccountToolKind::Codex)?,
-            tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
-        ),
+        Some(IsolationClass::Host) | None => {
+            blocking_account_task(move || {
+                let (claude, codex) = cli_availability_for_settings()?;
+                Ok((codex, claude))
+            })
+            .await?
+        }
     };
     Ok(AgentSettingsStatus {
         codex_installed,
@@ -786,13 +800,6 @@ fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
     resolve_cli(program)
 }
 
-fn executable_file(path: &Path) -> bool {
-    path.is_absolute()
-        && std::fs::metadata(path).is_ok_and(|metadata| {
-            metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
-        })
-}
-
 pub fn resolve_cli_in(program: &str, directories: &[PathBuf]) -> Option<PathBuf> {
     if Path::new(program).components().count() != 1 {
         return None;
@@ -810,23 +817,6 @@ fn resolve_cli(program: &str) -> Result<Option<PathBuf>> {
     Ok(resolve_cli_in(program, &cli_search_paths()?))
 }
 
-pub fn login_path_from_discovery(
-    program: &Path,
-    discovery: Result<Vec<PathBuf>>,
-) -> Result<OsString> {
-    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
-    let mut directories = vec![directory.to_path_buf()];
-    match discovery {
-        Ok(paths) => directories.extend(paths),
-        Err(Error::MicroVmRefused {
-            reason: shared_errors::MicroVmRefusal::LaunchPathDiscoveryFailed(_),
-            ..
-        }) => directories.extend(cli_search_paths_without_shell()),
-        Err(error) => return Err(error),
-    }
-    std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)
-}
-
 pub fn login_environment(
     tool: AccountToolKind,
     profile: &Path,
@@ -838,7 +828,10 @@ pub fn login_environment(
     if !executable_file(program) {
         return Err(Error::ModelProviderLoginUnavailable);
     }
-    let path = login_path_from_discovery(program, cli_search_paths())?;
+    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
+    let path =
+        std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(cli_launch_paths()?))
+            .map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let profile = profile.as_os_str().to_os_string();
     let mut environment = vec![
         (OsString::from("PATH"), path),
@@ -1050,7 +1043,7 @@ fn new_profile(registry: &AccountRegistry, tool: AccountToolKind) -> Result<Acco
         credential: AccountCredentialReference::SubscriptionProfile,
         enabled: true,
         concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: now,
         updated_at_unix_seconds: now,
@@ -1196,7 +1189,7 @@ pub async fn begin_login(
 ) -> Result<ModelProviderLoginStatus> {
     if tool == AccountToolKind::Antigravity {
         antigravity::require_ready(data_directory(profile_root)?)?;
-    } else if !tool_available(tool)? {
+    } else if !blocking_account_task(move || tool_available(tool)).await? {
         return Ok(ModelProviderLoginStatus {
             account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,
@@ -1507,6 +1500,7 @@ async fn run_login(
         args,
         profile,
         login_environment(tool, profile, &program, &browser.socket_path(), helper)?,
+        true,
     )?;
     let browser_url = browser.take_url();
     tokio::pin!(browser_url);

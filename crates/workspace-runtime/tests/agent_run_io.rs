@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use agents::{AgentRunFuture, MicroVmBackendHandle, RunHandle, RunnerLiveness, RunnerOutputStream};
+use agents::{AgentRunFuture, RunBackendHandle, RunHandle, RunnerLiveness, RunnerOutputStream};
 use shared_errors::{
     AgentRunError, AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error,
     MicroVmRefusal, MicroVmStage, Result,
@@ -92,7 +92,7 @@ struct FakeBackend {
     events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
 }
 
-impl MicroVmBackendHandle for FakeBackend {
+impl RunBackendHandle for FakeBackend {
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         Box::pin(async { Ok(true) })
     }

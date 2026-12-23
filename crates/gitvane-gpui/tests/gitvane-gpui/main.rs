@@ -2,6 +2,8 @@
 mod account_watch;
 #[path = "../agent_run_history.rs"]
 mod agent_run_history;
+#[path = "../agent_start_question.rs"]
+mod agent_start_question;
 #[path = "../blame_picture.rs"]
 mod blame_picture;
 #[path = "../ci_status_icon.rs"]

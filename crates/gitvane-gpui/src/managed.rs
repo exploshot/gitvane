@@ -20,7 +20,7 @@ use gitvane_core::snapshot_quota;
 use gitvane_core::team_document_endpoint::local_key_vault;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountId, AccountToolKind};
+use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::companion::CompanionActionRecord;
 use shared_types::gitvane_account::GitVaneAccountStatus;
 use shared_types::provider::{
@@ -812,9 +812,14 @@ impl ManagedBackend {
                     model_providers::check_account_key(store, id).await.map(|_| None)
                 }
                 ManagedCommand::SetModelAutomatic { account: id, automatic_use, revision } => {
-                    let mutation = AccountRegistryMutation::SetAutomaticUse {
+                    let key_account_use = if automatic_use {
+                        KeyAccountUse::WhenNeeded
+                    } else {
+                        KeyAccountUse::OnlyWhenChosen
+                    };
+                    let mutation = AccountRegistryMutation::SetKeyAccountUse {
                         account: account(id)?,
-                        automatic_use,
+                        key_account_use,
                     };
                     change_model_accounts(store, &root, revision, mutation).await
                 }

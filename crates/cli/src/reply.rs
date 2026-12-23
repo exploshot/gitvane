@@ -2,7 +2,7 @@ use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass, MicroVmRefusal, RemoteCloneRefusal};
+use shared_errors::{Error, ErrorClass, MicroVmRefusal, ModelKeyRefusal, RemoteCloneRefusal};
 use shared_types::ipc_refusal::{IpcRefusal, refusal};
 use shared_types::remote_clone::CloneFailure;
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailure, RpcFailureCode};
@@ -40,6 +40,14 @@ const CLONE_FAILURE_CODE: &str = "remote_clone";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
 const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
     then gv rebase continue, skip or abort";
+const AGENT_RUN_CHOICE_CODES: &[&str] =
+    &["agent_run_choice_required", "agent_run_runs_not_allowed"];
+const AGENT_RUN_CHOICE_NEXT_STEPS: &str =
+    "; next: gv repo settings set agents.runs <not-allowed|this-computer|microvm>";
+const AGENT_RUN_FORK_CONFIRMATION_CODE: &str = "agent_run_fork_confirmation_required";
+const AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS: &str = "; next: gv repo confirm-fork <commit>";
+const MODEL_KEY_NOT_CHOSEN_NEXT_STEPS: &str = "; next: gv account model list, then gv account \
+    model automatic <account-id> <subscription-first|subscription-only|api-key-first>";
 const CLONE_CHECKOUT_MESSAGE: &str =
     "the repository was cloned, but its files could not be checked out; retry the checkout in";
 const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
@@ -64,6 +72,18 @@ pub fn settle_live<T>(
 fn with_next_steps(code: &str, message: String) -> String {
     if code == REBASE_CONFLICT_CODE {
         format!("{message}{REBASE_CONFLICT_NEXT_STEPS}")
+    } else if AGENT_RUN_CHOICE_CODES.contains(&code) {
+        format!("{message}{AGENT_RUN_CHOICE_NEXT_STEPS}")
+    } else if code == AGENT_RUN_FORK_CONFIRMATION_CODE {
+        format!("{message}{AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS}")
+    } else {
+        message
+    }
+}
+
+fn with_model_key_hint(error: &Error, message: String) -> String {
+    if matches!(error, Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen }) {
+        format!("{message}{MODEL_KEY_NOT_CHOSEN_NEXT_STEPS}")
     } else {
         message
     }
@@ -200,9 +220,11 @@ impl Failure {
 
     pub fn message(&self) -> String {
         match self {
-            Self::Local(error) => with_next_steps(error.code(), error.to_string()),
+            Self::Local(error) => {
+                with_model_key_hint(error, with_next_steps(error.code(), error.to_string()))
+            }
             Self::LocalWithWarning { error, .. } => {
-                with_next_steps(error.code(), error.to_string())
+                with_model_key_hint(error, with_next_steps(error.code(), error.to_string()))
             }
             Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { code, message, .. } => with_next_steps(code, message.clone()),

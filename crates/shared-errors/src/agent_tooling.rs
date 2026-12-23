@@ -31,6 +31,14 @@ pub enum AgentToolingRejection {
     LimitExceeded,
     #[error("agent tool protocol was rejected")]
     ProtocolRejected,
+    #[error("a signed-in host CLI profile is required")]
+    HostProfileRequired,
+    #[error("the host key run requires a nonempty key value and base URL")]
+    HostKeyCredentialInvalid,
+    #[error("this host CLI program does not support key runs")]
+    HostKeyProgramUnsupported,
+    #[error("the host key run requires its own empty private configuration directory")]
+    HostKeyConfigurationRejected,
     #[error("agent tool stream was rejected: {cause}")]
     StreamRejected { cause: AgentStreamRejection },
     #[error("agent tool server activation was rejected")]
@@ -39,6 +47,10 @@ pub enum AgentToolingRejection {
     ServerLaunchRejected,
     #[error("the tool call no longer waits for an answer, or it is not the call that was shown")]
     CallNotWaiting,
+    #[error(
+        "the only account for this model is paid by API key and agents may not use it on their own"
+    )]
+    KeyAccountAnswerRequired,
 }
 
 #[derive(

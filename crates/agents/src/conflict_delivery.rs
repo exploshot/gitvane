@@ -1,3 +1,5 @@
+use crate::GuestCommandSpec;
+use crate::host_relay::private_directory;
 use crate::microvm::protocol::{HOST_NONCE_BYTES, SHARE_MOUNT_POINT};
 use crate::microvm::share::WorktreeShare;
 use base64::display::Base64Display;
@@ -14,11 +16,13 @@ use shared_types::{
     ConflictBlob,
 };
 use std::io::{self, BufWriter, Write};
+use std::os::unix::fs::OpenOptionsExt;
 
 pub const STAGED_CONFLICT_BUNDLE_FILE_PREFIX: &str = ".gitvane-conflict-bundle-";
 pub const STAGED_CONFLICT_BUNDLE_PATH_ENV: &str = "GITVANE_CONFLICT_BUNDLE_PATH";
 const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
+const HOST_CONFLICT_BUNDLE_MODE: u32 = 0o400;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
 const SNAPSHOT_FILESYSTEM_HEADROOM_DIVISOR: u64 = 8;
@@ -286,6 +290,40 @@ pub fn stage_for_launch(
     let descriptor = launch_descriptor(input, stdin)?.ok_or_else(protocol_rejected)?;
     let staged = stage_conflict_bundle(share, bundle, &descriptor);
     discard_staged_on_error(share, staged)
+}
+
+pub(crate) fn place_host_conflict_bundle(
+    spec: &mut GuestCommandSpec,
+) -> Result<Option<tempfile::TempDir>> {
+    let Some(bundle) = spec.input.conflict_bundle() else {
+        return Ok(None);
+    };
+    let mut descriptor =
+        launch_descriptor(&spec.input, &spec.stdin)?.ok_or_else(protocol_rejected)?;
+    let directory = private_directory()?;
+    let path = directory.path().join(staged_name(&descriptor)?);
+    let host_path = path.to_str().ok_or_else(protocol_rejected)?;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(HOST_CONFLICT_BUNDLE_MODE)
+        .open(&path)
+        .map_err(|_| protocol_rejected())?;
+    let mut writer = DigestWriter::new(BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file));
+    serialize_guest_bundle(bundle, &mut writer).map_err(|_| protocol_rejected())?;
+    let (sha256, bytes) = writer.finish().map_err(|_| protocol_rejected())?;
+    matches_descriptor(&descriptor, sha256, bytes)?;
+    let guest_path = std::mem::replace(&mut descriptor.path, host_path.to_owned());
+    let quoted = serde_json::to_string(host_path).map_err(|_| protocol_rejected())?;
+    for argument in &mut spec.arguments {
+        *argument = argument.replace(&guest_path, quoted.trim_matches('"'));
+    }
+    for (_, value) in spec.environment.iter_mut().filter(|(_, value)| *value == guest_path) {
+        host_path.clone_into(value);
+    }
+    spec.stdin = serde_json::to_vec(&spec.input.guest_view(Some(&descriptor)))
+        .map_err(|_| protocol_rejected())?;
+    Ok(Some(directory))
 }
 
 pub fn verify_staged_for_launch(

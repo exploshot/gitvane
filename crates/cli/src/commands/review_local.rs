@@ -18,7 +18,7 @@ use shared_types::{
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::local_agent_review::{self, LocalReviewer};
-use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
+use workspace_runtime::local_checks::repository_check_guest;
 use workspace_runtime::local_review_quality;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
@@ -412,22 +412,23 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             let sql = sql()?;
             let common = local.common_directory().to_path_buf();
             let data_dir = data_dir::app_data_dir()?;
-            let guest = match resource_directory(resource_dir).and_then(|directory| {
-                directory
-                    .map(|directory| {
-                        gitvane_core::agent_run_setup::locate_installed_worker_backend(
-                            &directory, &data_dir,
-                        )
-                    })
-                    .transpose()
-                    .map(Option::flatten)
-            }) {
-                Ok(backend) => backend.map(BackendGuest::new),
-                Err(error) => {
+            let guest = repository_check_guest(&sql, &common, || {
+                let located = resource_directory(resource_dir).and_then(|directory| {
+                    directory
+                        .map(|directory| {
+                            gitvane_core::agent_run_setup::locate_installed_worker_backend(
+                                &directory, &data_dir,
+                            )
+                        })
+                        .transpose()
+                        .map(Option::flatten)
+                });
+                if let Err(error) = &located {
                     eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
-                    None
+                    return Ok(None);
                 }
-            };
+                located
+            })?;
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |path, context| {
                     context.checkpoint()?;
@@ -436,7 +437,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         &common,
                         sql.as_ref(),
                         request,
-                        guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
+                        guest.as_deref(),
                     ))
                 })
                 .await;
@@ -457,7 +458,8 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Agent { command: AgentReviewCommand::Capability { resource_dir } } => {
             let sql = sql()?;
-            let result = services(local, sql, resource_dir)?.local_reviewer_available()?;
+            let result = services(local, sql, resource_dir)?
+                .local_reviewer_available(local.repository_path()?)?;
             output(AGENT_CAPABILITY_COMMAND, "agentCapability", &result)
         }
         LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
@@ -472,7 +474,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             } else {
                 let sql = sql()?;
                 let services = services(local, Arc::clone(&sql), resource_dir)?;
-                if services.local_reviewer_available()? {
+                if services.local_reviewer_available(&request.repository_path)? {
                     services.reconcile().await?;
                     start_admitted_local_agent_review(local, services.as_ref(), sql, request)
                         .await?

@@ -81,6 +81,7 @@ use gitvane_core::review_analysis_start::{
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
+use gitvane_core::run_host;
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
@@ -97,6 +98,7 @@ use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
+use shared_types::RepositoryAgentChoice;
 use shared_types::WorktreeStateRead;
 use shared_types::agent_bus::BusReviewBridge;
 use shared_types::dependency_policy::DependencyPolicyState;
@@ -211,8 +213,8 @@ use crate::model::{
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
     MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome,
-    StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
+    ReviewMarksSnapshot, ReviewTarget, RunGroup, SourceOrigin, SourceRequest, SourceSyntax,
+    StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -487,6 +489,12 @@ pub(crate) fn local_path(path: &Path) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+fn repository_path_str(path: &Path) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.to_path_buf() })
 }
 
 async fn run_mutations(
@@ -1051,9 +1059,10 @@ async fn linked_connection(
 fn live_runner(
     slot: &RunServicesSlot,
     session: &DashboardSession,
+    repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>> {
     let services = resolve_run_services(slot, session)?;
-    let guest = flow_start::installed_check_guest()?;
+    let guest = flow_start::installed_check_guest(services.as_ref(), repository_path)?;
     Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
 }
 
@@ -1072,6 +1081,29 @@ fn resolve_run_services(
         slot.bus.clone(),
     )?;
     Ok(Arc::clone(slot.cell.get_or_init(|| built)))
+}
+
+async fn active_agent_runs(
+    slot: &RunServicesSlot,
+    session: &DashboardSession,
+    path: PathBuf,
+) -> Result<Vec<(AgentRunId, u64)>> {
+    local_path(&path)?;
+    let repository = repository_path_str(&path)?;
+    let services = resolve_run_services(slot, session)?;
+    let page = services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await?;
+    Ok(page
+        .rows()
+        .iter()
+        .filter(|run| RunGroup::of(run.state) != RunGroup::Finished)
+        .map(|run| (run.run_id, run.revision))
+        .collect())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StopActiveRunsOutcome {
+    pub stopped: usize,
+    pub failed: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1319,18 +1351,80 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            let runner = live_runner(&cell, &session)?;
+            let runner = live_runner(&cell, &session, &package.repository_path)?;
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
         })
     }
 
-    pub fn flow_isolation(&self, definition: FlowDefinition) -> RuntimeFuture<IsolationPreflight> {
+    pub fn flow_isolation(
+        &self,
+        path: PathBuf,
+        definition: FlowDefinition,
+    ) -> RuntimeFuture<IsolationPreflight> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             run_blocking(FLOW_ISOLATION_OPERATION, move || {
-                resolve_run_services(&cell, &session)?.flow_isolation_preflight(&definition)
+                resolve_run_services(&cell, &session)?
+                    .flow_isolation_preflight(&definition, repository_text(&path)?)
             })
             .await
+        })
+    }
+
+    pub fn repository_agent_choice(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<RepositoryAgentChoice>> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.repository_choice(&path)
+        })
+    }
+
+    pub fn set_repository_agent_choice(
+        &self,
+        path: PathBuf,
+        choice: RepositoryAgentChoice,
+    ) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.set_repository_choice(&path, choice)
+        })
+    }
+
+    pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            resolve_run_services(&cell, &session)?.confirm_fork_run(&path, &head_commit)
+        })
+    }
+
+    pub fn repository_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<usize> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            Ok(active_agent_runs(&cell, &session, path).await?.len())
+        })
+    }
+
+    pub fn stop_active_agent_runs(&self, path: PathBuf) -> RuntimeFuture<StopActiveRunsOutcome> {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let active = active_agent_runs(&cell, &session, path).await?;
+            let mut outcome = StopActiveRunsOutcome::default();
+            for (run_id, revision) in active {
+                match run_host::cancel(&services, run_id, revision, |_| Ok(())).await {
+                    Ok(_) => outcome.stopped += 1,
+                    Err(_) => outcome.failed += 1,
+                }
+            }
+            Ok(outcome)
         })
     }
 
@@ -1342,7 +1436,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<FlowExecution> {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
-            let runner = live_runner(&cell, &session)?;
+            let execution = session.store().get_flow_execution(id.clone()).await?;
+            let runner = live_runner(&cell, &session, &execution.package.repository_path)?;
             let service = FlowService::new(session.store(), runner);
             match decision {
                 FlowDecision::Approve => service.approve_remote(id, revision).await,
@@ -1363,7 +1458,7 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             let services = resolve_run_services(&cell, &session)?;
-            let guest = flow_start::installed_check_guest()?;
+            let guest = flow_start::installed_check_guest(services.as_ref(), &repository_id)?;
             let store = session.store();
             let scope = session.repository_scope();
             workspace_runtime::multiplan::start_approved_build(
@@ -1383,7 +1478,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let runner_for = |_: &str| live_runner(&cell, &session);
+            let runner_for = |repository_path: &str| live_runner(&cell, &session, repository_path);
             run_all_due_builds(
                 session.store(),
                 &runner_for,

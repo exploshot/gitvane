@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{AccountId, AccountRegistry, AccountToolKind, MAX_ACCOUNTS};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::ModelLane;
@@ -41,6 +41,7 @@ impl AccountPoolClock for SystemAccountPoolClock {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AccountPreference {
+    KeyFirst,
     Included,
     Metered,
     #[default]
@@ -743,6 +744,11 @@ impl PoolState {
             .map(|(index, _)| index)
             .collect();
         if eligible.is_empty() {
+            if pin.is_none() && self.only_key_accounts_await_a_preference(&package.model_family) {
+                return Err(Error::AgentTooling {
+                    reason: AgentToolingRejection::KeyAccountAnswerRequired,
+                });
+            }
             return Err(invalid(InvalidRequestSite::PoolNoEligibleAccount));
         }
         let chosen = if pin.is_some() {
@@ -793,6 +799,19 @@ impl PoolState {
         };
         self.leases.insert(package.run_id, lease.clone());
         Ok(PoolAdmission::Leased(lease))
+    }
+
+    fn only_key_accounts_await_a_preference(&self, model_family: &str) -> bool {
+        let mut matching = self
+            .accounts
+            .iter()
+            .filter(|entry| {
+                entry.enabled
+                    && entry.account.model_families.iter().any(|family| family == model_family)
+            })
+            .peekable();
+        matching.peek().is_some()
+            && matching.all(|entry| entry.account.preference == AccountPreference::PinnedOnly)
     }
 
     fn check_lease(&self, lease: &AccountLease) -> Result<()> {

@@ -3,7 +3,7 @@ use gitvane_core::model_providers::{
     ModelProviderAvailability, mutate, snapshot, snapshot_with_probe,
 };
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind,
+    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,7 +42,7 @@ fn endpoint_profile(endpoint: &str) -> AccountProfile {
         credential: AccountCredentialReference::Endpoint { url: endpoint.to_owned() },
         enabled: true,
         concurrency_cap: ACCOUNT_CAP,
-        automatic_use: false,
+        key_account_use: KeyAccountUse::Unasked,
         run_limit: None,
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,

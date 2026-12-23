@@ -1,6 +1,6 @@
 use crate::AccountLease;
+use crate::host_launch::PreparedLaneLaunch;
 use crate::microvm::session::McpHostChannel;
-use crate::model_lanes::LaneLaunch;
 use crate::session_event_sequence::is_valid_next_session_event;
 use crate::{
     PublicationPermit, RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLimits,
@@ -38,6 +38,7 @@ pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerControlFrame {
     OutputTruncated { dropped_bytes: u64 },
+    OutputCutOff,
     OutputFrameLimitExceeded,
     EgressDenied { host: EgressHost, reason: EgressDenyReason },
     EgressAllowed { host: EgressHost, status: u16, elapsed_ms: u64 },
@@ -142,6 +143,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
         SessionEvent::Stderr { bytes, .. } => RunnerOutputFrame::Stderr(bytes),
         SessionEvent::OutputTruncated { dropped_bytes, .. } => {
             RunnerOutputFrame::Control(RunnerControlFrame::OutputTruncated { dropped_bytes })
+        }
+        SessionEvent::OutputCutOff { .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::OutputCutOff)
         }
         SessionEvent::OutputFrameLimitExceeded { .. } => {
             RunnerOutputFrame::Control(RunnerControlFrame::OutputFrameLimitExceeded)
@@ -317,7 +321,7 @@ impl RunnerStopReport {
 pub struct RunHandle {
     run_id: AgentRunId,
     attempt: RunAttempt,
-    runner: Arc<dyn MicroVmBackendHandle>,
+    runner: Arc<dyn RunBackendHandle>,
     status: watch::Receiver<RunnerLiveness>,
     publication: watch::Receiver<PublicationState>,
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
@@ -325,7 +329,7 @@ pub struct RunHandle {
     settled_stop: Mutex<Option<RunnerStopReport>>,
 }
 
-pub trait MicroVmBackendHandle: Send + Sync {
+pub trait RunBackendHandle: Send + Sync {
     fn session_id(&self) -> MicroVmSessionId;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
     fn probe_liveness(&self) -> AgentRunFuture<bool>;
@@ -390,7 +394,7 @@ impl RunHandle {
     pub fn micro_vm(
         run_id: AgentRunId,
         attempt: RunAttempt,
-        backend: Box<dyn MicroVmBackendHandle>,
+        backend: Box<dyn RunBackendHandle>,
     ) -> Result<Self> {
         let status = backend.terminal_status();
         let (_publication_sender, publication) = watch::channel(PublicationState::Inactive);
@@ -523,7 +527,7 @@ impl RunHandle {
 }
 
 fn settled_micro_vm_liveness(
-    backend: &dyn MicroVmBackendHandle,
+    backend: &dyn RunBackendHandle,
     status: &watch::Receiver<RunnerLiveness>,
 ) -> Result<RunnerLiveness> {
     let observed = observed_liveness(status.borrow().clone());
@@ -584,10 +588,10 @@ pub struct RunContext {
     pub input: AgentRunInput,
     pub timing: WorkerTiming,
     pub launch: GuestRunLaunch,
-    pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
     pub restored_environment_key: Option<store::SelectedAgentEnvironmentSnapshot>,
+    pub host_relay: Option<PreparedLaneLaunch>,
 }
 
 pub trait RunStartFence: Send + Sync {
@@ -1132,7 +1136,7 @@ fn persistence() -> Error {
     run_error(AgentRunError::Persistence)
 }
 
-fn runner_lost(run_id: AgentRunId) -> Error {
+pub(crate) fn runner_lost(run_id: AgentRunId) -> Error {
     run_error(AgentRunError::RunnerLost { run_id: run_id.to_hex() })
 }
 
@@ -1432,9 +1436,10 @@ impl RunLifecycle {
             }
             result => result?,
         }
+        let required_isolation = context.required_isolation;
         let handle = Box::pin(self.start_with_fence(&current, permit, context)).await?;
         match self
-            .transition(run_id, revision, RunTransition::Started(IsolationClass::MicroVm), now_ms)
+            .transition(run_id, revision, RunTransition::Started(required_isolation), now_ms)
             .await
         {
             Ok(record) => Ok((record, handle)),

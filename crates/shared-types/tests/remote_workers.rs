@@ -192,12 +192,13 @@ fn output_frames_round_trip_every_update_through_the_bounded_codec() {
         },
         WorkerOutputUpdate::Truncated { dropped_bytes: WorkerDroppedBytes::new(4096).unwrap() },
         WorkerOutputUpdate::FrameLimitExceeded {},
+        WorkerOutputUpdate::OutputCutOff {},
         finished(WorkerOutcome::Exited { code: 0 }),
         finished(WorkerOutcome::Signaled { signal: WorkerSignal::try_from(9u8).unwrap() }),
         finished(WorkerOutcome::Fenced {}),
         finished(WorkerOutcome::LaunchFailed {}),
     ];
-    assert_eq!(updates.len(), 8);
+    assert_eq!(updates.len(), 9);
     for (index, update) in updates.into_iter().enumerate() {
         let sequence = u64::try_from(index).unwrap() + 1;
         let frame = frame(lease(1), sequence, update);

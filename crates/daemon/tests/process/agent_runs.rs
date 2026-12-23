@@ -17,7 +17,7 @@ const OTHER_GRANTED_REPOSITORY: &str = "other";
 const UNGRANTED_REPOSITORY: &str = "ungranted";
 const FOREIGN_REPOSITORIES: [&str; 2] = [OTHER_GRANTED_REPOSITORY, UNGRANTED_REPOSITORY];
 const FOREIGN_CODE: &str = "repository_not_in_session";
-const NO_ISOLATION_CODE: &str = "agent_run_isolation_unavailable";
+const NO_CHOICE_CODE: &str = "agent_run_choice_required";
 const RUN_TASK: &str = "daemon-agent-run";
 const RUN_TIMESTAMP: i64 = 1_700_000_000_000;
 const QUEUED_REVISION: u64 = 0;
@@ -119,10 +119,10 @@ fn queued_run(run_id: AgentRunId, repository_id: &Path, worktree: String) -> Age
 }
 
 #[tokio::test]
-async fn a_run_that_cannot_be_isolated_or_names_a_foreign_repository_never_starts() {
+async fn a_run_without_a_choice_or_in_a_foreign_repository_never_starts() {
     let daemon = RunDaemon::start().await;
     let cases = [
-        (OWN_REPOSITORY, NO_ISOLATION_CODE),
+        (OWN_REPOSITORY, NO_CHOICE_CODE),
         (OTHER_GRANTED_REPOSITORY, FOREIGN_CODE),
         (UNGRANTED_REPOSITORY, FOREIGN_CODE),
     ];

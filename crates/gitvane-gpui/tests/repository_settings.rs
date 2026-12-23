@@ -6,7 +6,7 @@ use gitvane_gpui::model::{
 };
 use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
-use shared_types::{RemoteEntry, TrackerConnection, TrackerSource};
+use shared_types::{RemoteEntry, RepositoryAgentChoice, TrackerConnection, TrackerSource};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 const PATH: &str = "/work/repo";
@@ -200,4 +200,23 @@ fn tracker_rows_offer_edit_replace_and_disconnect() {
             ]
         );
     }
+}
+
+#[test]
+fn stricter_agent_choice_with_active_runs_asks_before_stopping_them() {
+    let mut model = RepositorySettingsModel::default();
+    model.set_agent_choice_loaded(Some(RepositoryAgentChoice::OnThisComputer));
+    model.set_active_agent_runs(2);
+    model.set_agent_choice(RepositoryAgentChoice::NotAllowed);
+    assert_eq!(model.confirm_revoke().expect("pending"), Some(PendingChange::StopActiveAgentRuns));
+    assert_eq!(model.agent_choice(), Some(RepositoryAgentChoice::NotAllowed));
+}
+
+#[test]
+fn looser_agent_choice_with_active_runs_never_asks_to_stop_them() {
+    let mut model = RepositorySettingsModel::default();
+    model.set_agent_choice_loaded(Some(RepositoryAgentChoice::NotAllowed));
+    model.set_active_agent_runs(2);
+    model.set_agent_choice(RepositoryAgentChoice::OnThisComputer);
+    assert!(matches!(model.confirm_revoke(), Ok(None)));
 }

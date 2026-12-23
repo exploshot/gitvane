@@ -225,7 +225,7 @@ fn profile(id: &str, label: &str) -> AccountProfile {
         concurrency_cap: 1,
         created_at_unix_seconds: TEST_ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: TEST_ACCOUNT_TIMESTAMP,
-        automatic_use: false,
+        key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
         run_limit: None,
     }
 }

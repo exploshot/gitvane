@@ -136,7 +136,7 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
             action_press(on_action, StackAction::ToggleRestore(index)),
         ))
         .children(row.expanded.then(|| {
-            gpui_base::v_flex()
+            v_flex()
                 .debug_selector(move || stack_restore_branches_id(index))
                 .children(row.branches.iter().map(|line| muted_text(line.clone())))
         }))

@@ -15,7 +15,7 @@ use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 fn positioned_text(top_left: Vertex, size: Vertex, label: String) -> Div {
-    gpui_base::v_flex()
+    v_flex()
         .absolute()
         .left(px(top_left.0))
         .top(px(top_left.1))

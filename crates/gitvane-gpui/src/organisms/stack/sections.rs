@@ -225,7 +225,7 @@ pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {
 
 pub fn lines_block(selector: &'static str, lines: &[String]) -> Option<Div> {
     (!lines.is_empty()).then(|| {
-        gpui_base::v_flex()
+        v_flex()
             .debug_selector(move || selector.to_owned())
             .children(lines.iter().map(|line| muted_text(line.clone())))
     })
@@ -256,7 +256,7 @@ pub fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
 
 pub fn preview_section(sections: &StackSections) -> Option<Div> {
     let grid = stack_grid(STACK_PREVIEW_GRID_SELECTOR, &sections.preview)?;
-    let steps = gpui_base::v_flex()
+    let steps = v_flex()
         .debug_selector(|| STACK_NEXT_STEPS_SELECTOR.to_owned())
         .child(section_title(copy::STACK_NEXT_STEPS_TITLE))
         .children(match sections.next_steps.is_empty() {

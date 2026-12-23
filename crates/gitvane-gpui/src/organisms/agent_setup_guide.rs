@@ -79,7 +79,7 @@ pub fn agent_setup_guide(
         .child(explanations)
         .child(readiness_row(model))
         .child(controls);
-    gpui_base::v_flex()
+    v_flex()
         .debug_selector(|| AGENT_SETUP_SELECTOR.to_owned())
         .size_full()
         .p(px(theme::SPACE_16_PX))

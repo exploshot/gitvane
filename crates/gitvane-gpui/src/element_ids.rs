@@ -1074,6 +1074,7 @@ pub const SWITCH_DIALOG_CARRY_ID: &str = "switch-dialog-carry";
 pub const SWITCH_DIALOG_STASH_SWITCH_ID: &str = "switch-dialog-stash-switch";
 pub const SWITCH_DIALOG_STASH_RETURN_ID: &str = "switch-dialog-stash-return";
 pub const SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID: &str = "switch-dialog-untracked-checkbox";
+pub const SWITCH_DIALOG_NOTICE_ID: &str = "switch-dialog-notice";
 pub const SWITCH_DIALOG_BODY_ID: &str = "switch-dialog-body";
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";

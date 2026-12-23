@@ -1,6 +1,9 @@
 use shared_errors::{SwitchMutationRefusal, render_conflict_location};
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
 
+pub const SWITCH_DIALOG_HEAD_MOVED: &str =
+    "The branch or commit moved. Choose how to switch again.";
+pub const SWITCH_DIALOG_DETACHED: &str = "Restore later needs a branch; HEAD is detached.";
 pub const SWITCH_DIALOG_CARRY: &str = "Take the changes along";
 pub const SWITCH_DIALOG_STASH_RETURN: &str = "Stash, switch, restore later";
 pub const SWITCH_DIALOG_STASH_SWITCH: &str = "Stash and switch";

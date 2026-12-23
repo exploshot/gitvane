@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use git2::{ErrorCode, Oid, Repository, Status, StatusOptions, Tree, Worktree};
-use shared_errors::{Error, StashMutationRefusal, SwitchMutationRefusal};
+use shared_errors::{Error, StashMutationRefusal, SwitchMutationContext, SwitchMutationRefusal};
 use shared_types::{
     CheckoutOutcome, CheckoutRequest, StashEntry, StashPopRequest, StashSaveRequest,
     SwitchChangesChoice, SwitchReturnOutcome, SwitchReturnStatus, SwitchWithChangesOutcome,
@@ -239,6 +239,12 @@ fn head_state(repo: &Repository) -> Result<(Option<Oid>, Option<String>), Error>
     }
 }
 
+pub fn resolve_head_state(repo_path: &str) -> Result<(Option<String>, Option<String>), Error> {
+    let repo = open_repository(repo_path)?;
+    let (oid, branch) = head_state(&repo)?;
+    Ok((oid.map(|oid| oid.to_string()), branch))
+}
+
 pub fn switch_with_changes(
     repo_path: &str,
     request: &SwitchWithChangesRequest,
@@ -437,9 +443,11 @@ fn refused(
     Error::SwitchMutationRefused {
         operation: SWITCH,
         reason,
-        target: target.to_owned(),
-        head_oid: before.0.map(|oid| oid.to_string()),
-        head_branch: before.1.clone(),
+        context: Box::new(SwitchMutationContext {
+            target: target.to_owned(),
+            head_oid: before.0.map(|oid| oid.to_string()),
+            head_branch: before.1.clone(),
+        }),
     }
 }
 
@@ -531,7 +539,5 @@ fn apply_pending_switch_return(
         }
         restore_stash(repo_path, &stash, environment)
     };
-    apply()
-        .map(Some)
-        .map_err(|error| stash_failure(&stash, error, &(None, Some(branch.to_owned())), branch))
+    apply().map(Some)
 }

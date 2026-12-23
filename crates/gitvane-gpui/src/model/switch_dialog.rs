@@ -19,6 +19,7 @@ pub struct SwitchDialogState {
     pub carry_available: bool,
     pub agree_stash_untracked: bool,
     pub busy: bool,
+    pub head_moved: bool,
 }
 
 impl SwitchDialogState {
@@ -32,7 +33,8 @@ impl SwitchDialogState {
         match choice {
             SwitchChangesChoice::Unspecified => false,
             SwitchChangesChoice::Carry => self.carry_available,
-            SwitchChangesChoice::StashAndSwitch | SwitchChangesChoice::StashAndReturn => true,
+            SwitchChangesChoice::StashAndSwitch => true,
+            SwitchChangesChoice::StashAndReturn => self.head_branch.is_some(),
         }
     }
 }

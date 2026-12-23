@@ -99,7 +99,7 @@ pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 pub use suggestion_apply::SuggestionApplyRejection;
-pub use switch::SwitchMutationRefusal;
+pub use switch::{SwitchMutationContext, SwitchMutationRefusal};
 
 use std::path::PathBuf;
 
@@ -1423,9 +1423,7 @@ pub enum Error {
     SwitchMutationRefused {
         operation: &'static str,
         reason: SwitchMutationRefusal,
-        target: String,
-        head_oid: Option<String>,
-        head_branch: Option<String>,
+        context: Box<SwitchMutationContext>,
     },
 
     // see NGG-193

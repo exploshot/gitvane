@@ -19,7 +19,6 @@ pub struct SwitchWithChangesRequest {
     #[serde(default)]
     pub include_untracked: bool,
     pub expected_head_oid: Option<String>,
-    #[serde(default)]
     pub expected_branch: Option<String>,
 }
 

@@ -1,5 +1,13 @@
 use crate::render_conflict_paths;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchMutationContext {
+    pub target: String,
+    pub head_oid: Option<String>,
+    pub head_branch: Option<String>,
+}
+
 // see NGG-4366
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]

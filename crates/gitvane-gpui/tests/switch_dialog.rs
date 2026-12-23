@@ -2,7 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use gitvane_gpui::element_ids::{
-    SWITCH_DIALOG_SELECTOR, SWITCH_DIALOG_STASH_SWITCH_ID, SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
+    SWITCH_DIALOG_NOTICE_ID, SWITCH_DIALOG_SELECTOR, SWITCH_DIALOG_STASH_SWITCH_ID,
+    SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
@@ -32,14 +33,17 @@ fn switch_to_feature(window: &mut VisualTestContext) {
 }
 
 #[test]
-fn a_blocked_switch_opens_the_dialog_and_stash_and_switch_switches() {
+fn late_untracked_files_refresh_the_dialog_and_require_consent_before_switching() {
     let root = tempfile::tempdir().expect("root");
     let repository = init_repository(root.path());
     commit_files(&repository, &[(SHARED_FILE.to_owned(), "base\n".to_owned())], "base");
     git(&repository, &["checkout", "--quiet", "-b", "feature"]);
     commit_files(
         &repository,
-        &[(SHARED_FILE.to_owned(), "feature\n".to_owned())],
+        &[
+            (SHARED_FILE.to_owned(), "feature\n".to_owned()),
+            (NEW_FILE.to_owned(), "feature\n".to_owned()),
+        ],
         "feature change",
     );
     git(&repository, &["checkout", "--quiet", "main"]);
@@ -51,13 +55,24 @@ fn a_blocked_switch_opens_the_dialog_and_stash_and_switch_switches() {
     wait_until(window, "switch dialog never opened", |window| {
         present(window, SWITCH_DIALOG_SELECTOR)
     });
+    fs::write(repository.join(NEW_FILE), "late untracked\n").expect("late untracked file");
+    click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
+    wait_until(window, "new untracked consent never appeared", |window| {
+        present(window, SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID)
+    });
+    click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
+    support::redraw(window);
+    assert_eq!(current_branch(&repository), "main");
+    click_support::click(window, SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID.to_owned());
     click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
     wait_until(window, "switch dialog never closed", |window| {
         !present(window, SWITCH_DIALOG_SELECTOR)
     });
     assert_eq!(current_branch(&repository), "feature");
     assert_eq!(fs::read_to_string(repository.join(SHARED_FILE)).expect("file"), "feature\n");
-    assert!(!git(&repository, &["stash", "list"]).is_empty());
+    let stashed = git(&repository, &["stash", "show", "--include-untracked", "--patch"]);
+    assert!(stashed.contains("late untracked"));
+    assert!(stashed.contains("local"));
 }
 
 #[test]
@@ -110,15 +125,16 @@ fn head_moving_after_the_dialog_opens_refreshes_and_completes_on_retry() {
     });
     git(&repository, &["commit", "--quiet", "--allow-empty", "-m", "head moved"]);
     click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
-    wait_until(window, "switch never recovered from the stale head and completed", |window| {
-        if current_branch(&repository) == "feature" {
-            return true;
-        }
-        if present(window, SWITCH_DIALOG_SELECTOR) {
-            click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
-        }
-        false
+    wait_until(window, "head moved notice never appeared", |window| {
+        present(window, SWITCH_DIALOG_NOTICE_ID)
     });
+    assert!(present(window, SWITCH_DIALOG_SELECTOR));
+    assert_eq!(current_branch(&repository), "main");
+    click_support::click(window, SWITCH_DIALOG_STASH_SWITCH_ID.to_owned());
+    wait_until(window, "switch dialog never closed", |window| {
+        !present(window, SWITCH_DIALOG_SELECTOR)
+    });
+    assert_eq!(current_branch(&repository), "feature");
     assert_eq!(fs::read_to_string(repository.join(SHARED_FILE)).expect("file"), "feature\n");
     assert!(!git(&repository, &["stash", "list"]).is_empty());
 }

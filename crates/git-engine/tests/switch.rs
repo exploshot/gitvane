@@ -430,15 +430,11 @@ fn a_stale_head_refusal_reports_the_current_commit_and_branch() {
     .unwrap_err();
     match error {
         Error::SwitchMutationRefused {
-            reason: SwitchMutationRefusal::StaleHead,
-            target,
-            head_oid,
-            head_branch,
-            ..
+            reason: SwitchMutationRefusal::StaleHead, context, ..
         } => {
-            assert_eq!(target, TARGET);
-            assert_eq!(head_oid, Some(moved));
-            assert_eq!(head_branch, Some(MAIN.to_owned()));
+            assert_eq!(context.target, TARGET);
+            assert_eq!(context.head_oid, Some(moved));
+            assert_eq!(context.head_branch, Some(MAIN.to_owned()));
         }
         other => panic!("expected a stale head refusal, got {other:?}"),
     }

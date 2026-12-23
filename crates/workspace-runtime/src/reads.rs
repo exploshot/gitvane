@@ -333,6 +333,7 @@ pub enum ReadOperation {
         stale_after_days: u32,
     },
     Tags {},
+    ResolveHeadState {},
     ResolveHeadCommit {},
     ResolveRevision {
         revision: String,
@@ -555,6 +556,7 @@ pub enum ReadResult {
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
+    ResolveHeadState((Option<String>, Option<String>)),
     ResolveHeadCommit(Option<String>),
     ResolveRevision(String),
     ResolveMergeBase(String),
@@ -671,6 +673,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
+            Self::ResolveHeadState {} => "resolve_head_state",
             Self::ResolveHeadCommit {} => "resolve_head_commit",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
@@ -788,6 +791,7 @@ impl ReadOperation {
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
+            Self::ResolveHeadState {} => GitOperationKind::Read,
             Self::ResolveHeadCommit {} => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
@@ -905,6 +909,7 @@ impl ReadResult {
         into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_is_ancestor => IsAncestor: bool,
+        into_resolve_head_state => ResolveHeadState: (Option<String>, Option<String>),
         into_resolve_head_commit => ResolveHeadCommit: Option<String>,
         into_resolve_revision => ResolveRevision: String,
         into_status => Status: RepositoryStatus,
@@ -1052,6 +1057,7 @@ impl ReadResult {
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
+                | (Self::ResolveHeadState(_), ReadOperation::ResolveHeadState {})
                 | (Self::ResolveHeadCommit(_), ReadOperation::ResolveHeadCommit {})
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
@@ -2055,6 +2061,9 @@ fn dispatch_read(
             )?))
         }
         ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::ResolveHeadState {} => {
+            git_engine::resolve_head_state(path).map(ReadResult::ResolveHeadState)
+        }
         ReadOperation::ResolveHeadCommit {} => {
             git_engine::resolve_head_commit(path).map(ReadResult::ResolveHeadCommit)
         }

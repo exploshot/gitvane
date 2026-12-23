@@ -2920,7 +2920,13 @@ impl ReviewView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
-                    if matches!(error, Error::SwitchMutationRefused { .. }) {
+                    if matches!(
+                        error,
+                        Error::SwitchMutationRefused {
+                            reason: shared_errors::SwitchMutationRefusal::FilesInTheWay { .. },
+                            ..
+                        }
+                    ) {
                         view.report(copy::SWITCH_BLOCKED_OPEN_REPOSITORY, error, cx);
                         true
                     } else {

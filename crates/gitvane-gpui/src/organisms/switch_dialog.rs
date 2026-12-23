@@ -9,9 +9,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    SWITCH_DIALOG_BODY_ID, SWITCH_DIALOG_CANCEL_ID, SWITCH_DIALOG_CARRY_ID, SWITCH_DIALOG_SELECTOR,
-    SWITCH_DIALOG_STASH_RETURN_ID, SWITCH_DIALOG_STASH_SWITCH_ID,
-    SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
+    SWITCH_DIALOG_BODY_ID, SWITCH_DIALOG_CANCEL_ID, SWITCH_DIALOG_CARRY_ID,
+    SWITCH_DIALOG_NOTICE_ID, SWITCH_DIALOG_SELECTOR, SWITCH_DIALOG_STASH_RETURN_ID,
+    SWITCH_DIALOG_STASH_SWITCH_ID, SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID,
 };
 use crate::model::{SwitchDialogAction, SwitchDialogState};
 use crate::molecules::option_row;
@@ -35,23 +35,22 @@ pub fn switch_dialog(
             focus,
         },
         ModalSections {
-            header: header(state),
-            toolbar: div(),
+            header: modal_bar().child(
+                div()
+                    .type_primary()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(copy::switch_dialog_title(&state.target)),
+            ),
+            toolbar: div().px_3().h_6().flex_none().children(state.head_moved.then(|| {
+                div()
+                    .debug_selector(|| SWITCH_DIALOG_NOTICE_ID.to_owned())
+                    .type_secondary()
+                    .child(copy::SWITCH_DIALOG_HEAD_MOVED)
+            })),
             body: body(state, on_action),
             footer: footer(state, on_action),
         },
         move |_: &KeyDownEvent, _, cx| close(SwitchDialogAction::Cancel, cx),
-    )
-}
-
-fn header(state: &SwitchDialogState) -> Div {
-    v_flex().child(
-        modal_bar().child(
-            div()
-                .type_primary()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(copy::switch_dialog_title(&state.target)),
-        ),
     )
 }
 
@@ -99,6 +98,7 @@ fn untracked_consent(state: &SwitchDialogState, on_action: &SwitchDialogHandler)
 }
 
 fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
+    let detached = state.head_branch.is_none();
     v_flex()
         .flex_1()
         .min_h_0()
@@ -125,6 +125,11 @@ fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
                 )),
         )
         .children(untracked_consent(state, on_action))
+        .child(
+            div().px_3().h_6().flex_none().children(
+                detached.then(|| div().type_secondary().child(copy::SWITCH_DIALOG_DETACHED)),
+            ),
+        )
 }
 
 fn choice_button(

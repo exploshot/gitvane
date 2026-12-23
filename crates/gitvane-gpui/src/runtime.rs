@@ -143,7 +143,7 @@ use shared_types::{
     OperationConsequence, ProjectFileWrite, RebasePlan, RebaseRecoveryEntry,
     RepositoryCommandOptions, RepositorySettings, RepositoryStatus, ReviewAnalysisManifest,
     ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress, StackListing,
-    SubmoduleInspection, SuggestionApplyRequest, SwitchChangesChoice, SwitchWithChangesOutcome,
+    SubmoduleInspection, SuggestionApplyRequest, SwitchWithChangesOutcome,
     SwitchWithChangesRequest, SyncAdvisoryCorpusRequest, UassetSummaryRead, WorkingFileRead,
     WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
@@ -2233,30 +2233,12 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn resolve_head_state(
-        &self,
-        path: PathBuf,
-    ) -> RuntimeFuture<(Option<String>, Option<String>)> {
-        self.on_session(move |session| async move { resolve_head_state(&session, &path).await })
-    }
-
     pub fn switch_with_changes(
         &self,
         path: PathBuf,
-        target: String,
-        choice: SwitchChangesChoice,
-        include_untracked: bool,
-        expected_head_oid: Option<String>,
-        expected_branch: Option<String>,
+        request: SwitchWithChangesRequest,
     ) -> RuntimeFuture<SwitchWithChangesOutcome> {
         self.on_session(move |session| async move {
-            let request = SwitchWithChangesRequest {
-                target,
-                choice,
-                include_untracked,
-                expected_head_oid,
-                expected_branch,
-            };
             session
                 .mutate(path, MutationOperation::SwitchWithChanges { request })
                 .await?
@@ -4811,18 +4793,6 @@ async fn resolve_head(session: &Arc<DashboardSession>, path: &Path) -> Result<Op
         Ok(oid) => Ok(Some(oid)),
         Err(Error::RevisionNotFound { .. }) => Ok(None),
         Err(error) => Err(error),
-    }
-}
-
-async fn resolve_head_state(
-    session: &Arc<DashboardSession>,
-    path: &Path,
-) -> Result<(Option<String>, Option<String>)> {
-    let branches =
-        session.load(path.to_path_buf(), ReadOperation::BranchRefs {}).await?.into_branches()?;
-    match branches.into_iter().find(|branch| branch.is_head) {
-        Some(branch) => Ok((Some(branch.target_sha), Some(branch.name))),
-        None => Ok((resolve_head(session, path).await?, None)),
     }
 }
 

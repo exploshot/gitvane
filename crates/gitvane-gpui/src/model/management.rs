@@ -23,6 +23,7 @@ use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::context_menu::ContextTarget;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
+use super::repository::stash_row_label;
 use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
 use crate::element_ids;
@@ -1715,7 +1716,7 @@ pub(super) fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
 }
 
 pub fn stash_label(stash: &StashEntry) -> String {
-    copy::stash_label(stash.index, &stash.message)
+    copy::stash_label(stash.index, &stash_row_label(stash))
 }
 
 pub fn branch_busy_blocker(error: &Error) -> Option<String> {

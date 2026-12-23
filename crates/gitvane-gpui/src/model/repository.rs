@@ -974,8 +974,12 @@ pub enum StashDropStep {
     Cancel,
 }
 
-fn stash_row_label(stash: &StashEntry) -> String {
-    if stash.message.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { stash.message.clone() }
+pub(crate) fn stash_row_label(stash: &StashEntry) -> String {
+    let label = match stash.branch_name.as_deref() {
+        Some(branch) => stash.message.trim_start_matches(&copy::stash_branch_lead(branch)),
+        None => stash.message.as_str(),
+    };
+    if label.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { label.to_owned() }
 }
 
 fn stash_tooltip(stash: &StashEntry) -> TooltipCard {

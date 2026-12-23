@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
-use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
+use git_engine::{CredentialSource, GitEnvironmentPolicy};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderAccount;
@@ -538,7 +538,7 @@ impl DashboardSession {
         &self,
         path: PathBuf,
         operation: TransportOperation,
-        credentials: Arc<dyn RepositoryCredentials>,
+        source: Arc<dyn CredentialSource>,
         vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
@@ -556,7 +556,6 @@ impl DashboardSession {
             Ok(data_dir) => data_dir,
             Err(error) => return CredentialSettlement { result: Err(error), warning: None },
         };
-        let source = credentials.for_repository(&path, Arc::default());
         let result = execute_guarded_transport(
             Arc::clone(&self.scope),
             &self.scheduler,

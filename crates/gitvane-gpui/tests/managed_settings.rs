@@ -343,6 +343,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         sanitized_url: "https://example.test/repo.git".to_owned(),
     }];
     let detached = RepositoryData {
+        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: Vec::new(),
         tags: Listing::Listed(Vec::new()),
         remotes,

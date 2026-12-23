@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -263,6 +263,7 @@ impl<T> Listing<T> {
 
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
+    pub common_directory: Option<PathBuf>,
     pub branches: Vec<BranchRef>,
     pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,

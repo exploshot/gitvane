@@ -51,7 +51,11 @@ impl RepositoryView {
                     .iter()
                     .filter(|remote| upstream.starts_with(&format!("{}/", remote.name)))
                     .max_by_key(|remote| remote.name.len())
-                    .and_then(|remote| history.0.get(&(self.path.clone(), remote.name.clone())))
+                    .and_then(|remote| {
+                        data.common_directory.as_ref().and_then(|common| {
+                            history.0.get(&(common.clone(), remote.name.clone()))
+                        })
+                    })
             })
             .is_some_and(|state| state.failures > 0);
         Some(branch)

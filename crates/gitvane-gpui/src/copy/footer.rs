@@ -14,12 +14,12 @@ pub fn footer_remote_repository(name: &str, location: &str) -> String {
     format!("{name} {REMOTE_SEPARATOR} {location}")
 }
 
-pub const NOT_FETCHED_YET: &str = "Not fetched yet";
+pub const NOT_FETCHED_YET: &str = "Repository not fetched yet";
 
 pub fn fetch_age(stamp: Option<i64>) -> String {
     match stamp {
         Some(stamp) => format!(
-            "Fetched {}",
+            "Repository fetched {}",
             crate::model::times::relative_long(
                 crate::model::times::epoch_seconds(std::time::SystemTime::now()),
                 stamp

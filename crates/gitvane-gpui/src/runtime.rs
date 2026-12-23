@@ -15,7 +15,7 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
 };
@@ -91,7 +91,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use gpui::SvgRenderer;
 use providers::advisory::{FirstRequestAnnouncer, ReqwestAdvisoryTransport};
 use providers::contract::time::SystemClock;
-use providers::git_config_credentials::GitConfigCredentials;
+use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
 use shared_errors::{Error, JobCancellationCause, Result, RunHostUnavailableReason};
@@ -2884,6 +2884,11 @@ impl RepositoryRuntime {
             let progress = progress?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
+                common_directory: if is_remote_path(&path) {
+                    None
+                } else {
+                    Some(session.granted_common(&path)?)
+                },
                 branches,
                 tags: Listing::Pending,
                 remotes,
@@ -2967,14 +2972,6 @@ impl RepositoryRuntime {
 
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
         self.read_operation(path, ReadOperation::Remotes {}, ReadResult::into_list_remotes)
-    }
-
-    pub fn fetch_head_modified(&self, path: PathBuf) -> RuntimeFuture<Option<i64>> {
-        self.read_operation(
-            path,
-            ReadOperation::FetchHeadModified {},
-            ReadResult::into_fetch_head_modified,
-        )
     }
 
     pub fn read_stacks(&self, path: PathBuf, wanted: Option<String>) -> ReadFuture<StackPanelData> {
@@ -3434,28 +3431,38 @@ impl RepositoryRuntime {
         path: PathBuf,
         remote: String,
         prune: bool,
-    ) -> RuntimeFuture<shared_types::FetchOutcome> {
+    ) -> RuntimeFuture<(shared_types::FetchOutcome, Option<i64>)> {
         self.on_session(move |session| async move {
             local_path(&path)?;
             let operation = with_configured_refspecs(
                 &session,
                 &path,
                 TransportOperation::Fetch {
-                    request: workspace_runtime::automatic_fetch::fetch_request(remote, prune),
+                    request: shared_types::FetchRequest {
+                        remote_name: remote,
+                        refspecs: Vec::new(),
+                        prune,
+                        download_tags: false,
+                    },
                 },
             )
             .await?;
-            session
+            let outcome = session
                 .transport(
-                    path,
+                    path.clone(),
                     operation,
-                    Arc::new(providers::git_config_credentials::UnattendedFetchCredentials),
+                    Arc::new(GitConfigCredentialSource::unattended(path.clone())),
                     Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                     None,
                 )
                 .await
                 .result?
-                .into_fetch_remote()
+                .into_fetch_remote()?;
+            let modified = session
+                .read(path, ReadOperation::FetchHeadModified {})
+                .await?
+                .into_fetch_head_modified()?;
+            Ok((outcome, modified))
         })
     }
 
@@ -3469,9 +3476,9 @@ impl RepositoryRuntime {
             let operation = with_configured_refspecs(&session, &path, operation).await?;
             Ok(session
                 .transport(
-                    path,
+                    path.clone(),
                     operation,
-                    Arc::new(GitConfigCredentials),
+                    GitConfigCredentials.for_repository(&path, Arc::default()),
                     Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                     job,
                 )

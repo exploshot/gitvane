@@ -108,6 +108,7 @@ const INVALID_PUSH_DESTINATION_REF: &str =
     "push destination is not a well-formed full git reference";
 const MAX_PUSH_DESTINATION_REF_LENGTH: usize = 1024;
 const REFSPEC_REQUIRED: &str = "fetch requires at least one explicit refspec";
+const FETCH_WORKTREE_DIRECTORY: &str = "worktrees";
 const FETCH_HEAD_FILE: &str = "FETCH_HEAD";
 const UNTRUSTED_CORE_KEYS: [&str; 3] = ["core.sshcommand", "core.askpass", "core.gitproxy"];
 const CREDENTIAL_HELPER_PREFIX: &str = "credential.";
@@ -1075,16 +1076,24 @@ pub fn fetch_head_modified(
 ) -> Result<Option<i64>, Error> {
     use std::os::unix::fs::MetadataExt;
     let repo = crate::caller_config::open(repo_path, environment)?;
-    let fetch_head = repo.path().join(FETCH_HEAD_FILE);
-    match std::fs::metadata(&fetch_head) {
-        Ok(metadata) => Ok(Some(metadata.mtime())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Error::Repo {
-            operation: OP_FETCH_HEAD_MODIFIED,
-            path: Some(fetch_head),
-            detail: error.to_string(),
-        }),
+    let names = repo.worktrees().map_err(|error| git_err(OP_FETCH_HEAD_MODIFIED, error))?;
+    let mut directories = vec![repo.commondir().to_path_buf(), repo.path().to_path_buf()];
+    for name in names.iter() {
+        let name = name.map_err(|error| git_err(OP_FETCH_HEAD_MODIFIED, error))?;
+        directories.push(repo.commondir().join(FETCH_WORKTREE_DIRECTORY).join(name));
     }
+    directories.into_iter().try_fold(None, |newest, directory| {
+        let fetch_head = directory.join(FETCH_HEAD_FILE);
+        match std::fs::metadata(&fetch_head) {
+            Ok(metadata) => Ok(newest.into_iter().chain(Some(metadata.mtime())).max()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(newest),
+            Err(error) => Err(Error::Repo {
+                operation: OP_FETCH_HEAD_MODIFIED,
+                path: Some(fetch_head),
+                detail: error.to_string(),
+            }),
+        }
+    })
 }
 
 fn untrusted_for_unattended_fetch(

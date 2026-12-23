@@ -1742,39 +1742,29 @@ impl AppShell {
         }
     }
 
-    fn stored_settings_quiet(&mut self, cx: &mut Context<Self>) -> Option<AppSettings> {
-        let Some(store) = self.store.clone() else {
-            self.automatic_fetch_settings_failed = true;
-            return None;
-        };
-        match app_settings(&store) {
+    fn automatic_fetch_tick(&mut self, settings: Result<AppSettings>, cx: &mut Context<Self>) {
+        let settings = match settings {
             Ok(settings) => {
                 self.automatic_fetch_settings_failed = false;
-                Some(settings)
+                settings
             }
             Err(error) => {
                 if !std::mem::replace(&mut self.automatic_fetch_settings_failed, true) {
                     self.report(copy::SETTINGS_APPLY_FAILED, error, cx);
                 }
-                None
+                return;
             }
-        }
-    }
-
-    fn automatic_fetch_tick(&mut self, cx: &mut Context<Self>) {
-        let Some(settings) = self.stored_settings_quiet(cx) else {
-            return;
         };
         let live: Vec<_> = self
             .open_repository_views()
             .iter()
             .flat_map(|view| view.read(cx).automatic_fetch_remotes())
             .collect();
-        let open_tabs: Vec<_> =
-            self.repository_tabs().map(|(_, path)| path.to_path_buf()).collect();
+        let open_tabs: Vec<_> = live.iter().map(|(common, _)| common.clone()).collect();
         let active = (self.navigation.underlying() == ShellPage::Workspace)
-            .then(|| self.tabs.active().and_then(OpenRepository::path))
-            .flatten();
+            .then(|| self.repository_view().map(|view| view.read(cx).automatic_fetch_remotes()))
+            .flatten()
+            .and_then(|remotes| remotes.into_iter().next().map(|(common, _)| common));
         let history = cx.default_global::<crate::model::FetchHistory>();
         history.0.retain(|key, state| state.blocked || live.contains(key));
         for key in live {
@@ -1790,15 +1780,18 @@ impl AppShell {
             now,
             &settings.automatic_fetch,
             &remotes,
-            active,
+            active.as_deref(),
             &open_tabs,
         ) {
             let (path, remote, _) = &remotes[index];
-            if let Some(view) =
-                self.tabs.entry_for_path(path).and_then(OpenRepository::view).cloned()
+            let key = (path.clone(), remote.clone());
+            if let Some(view) = self
+                .open_repository_views()
+                .into_iter()
+                .find(|view| view.read(cx).automatic_fetch_remotes().contains(&key))
             {
                 view.update(cx, |view, cx| {
-                    view.start_automatic_fetch(remote.clone(), settings.automatic_fetch.prune, cx)
+                    view.start_automatic_fetch(key, settings.automatic_fetch.prune, cx)
                 });
             }
         }
@@ -1845,7 +1838,24 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else {
                     return;
                 };
-                shell.update(cx, |shell, cx| shell.automatic_fetch_tick(cx));
+                let state = shell
+                    .read(cx)
+                    .settings
+                    .as_ref()
+                    .map(|view| view.read(cx).model().state().clone());
+                let store = shell.read(cx).store.clone();
+                let settings = cx
+                    .background_spawn(async move {
+                        if let Some(crate::model::SettingsState::Loaded(document)) = state {
+                            return document.app_settings();
+                        }
+                        let store = store.ok_or_else(|| Error::Validation {
+                            reason: copy::SETTINGS_STORE_UNAVAILABLE.to_owned(),
+                        })?;
+                        app_settings(&store)
+                    })
+                    .await;
+                shell.update(cx, |shell, cx| shell.automatic_fetch_tick(settings, cx));
             }
         })
         .detach();

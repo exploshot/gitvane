@@ -25,26 +25,25 @@ const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
     pub fn automatic_fetch_remotes(&self) -> Vec<(PathBuf, String)> {
-        match &self.state {
-            RepositoryState::Ready(data) if !crate::runtime::is_remote_path(&self.path) => {
-                data.remotes.iter().map(|remote| (self.path.clone(), remote.name.clone())).collect()
-            }
-            _ => Vec::new(),
+        if let RepositoryState::Ready(data) = &self.state
+            && let Some(common) = &data.common_directory
+        {
+            data.remotes.iter().map(|remote| (common.clone(), remote.name.clone())).collect()
+        } else {
+            Vec::new()
         }
     }
 
-    pub fn start_automatic_fetch(&mut self, remote: String, prune: bool, cx: &mut Context<Self>) {
-        let key = (self.path.clone(), remote.clone());
+    pub fn start_automatic_fetch(
+        &mut self,
+        key: (PathBuf, String),
+        prune: bool,
+        cx: &mut Context<Self>,
+    ) {
         let state = cx.default_global::<FetchHistory>().0.entry(key.clone()).or_default();
         state.last_start = Some(epoch_seconds(SystemTime::now()));
         state.running = true;
-        let runtime = self.runtime.clone();
-        let path = self.path.clone();
-        let fetching = async move {
-            let outcome = runtime.automatic_fetch(path.clone(), remote, prune).await?;
-            let fetched_at = runtime.fetch_head_modified(path).await?;
-            Ok((outcome, fetched_at))
-        };
+        let fetching = self.runtime.automatic_fetch(self.path.clone(), key.1.clone(), prune);
         self.spawn_loading(copy::JOB_AUTOMATIC_FETCHING, fetching, cx, move |view, result, cx| {
             let paused = cx
                 .default_global::<FetchHistory>()
@@ -342,10 +341,12 @@ impl RepositoryView {
         }
         if plan.kind == CommandKind::Fetch
             && let Some(remote) = plan.remote()
+            && let RepositoryState::Ready(data) = &self.state
+            && let Some(common) = &data.common_directory
         {
             cx.default_global::<crate::model::FetchHistory>()
                 .0
-                .entry((self.path.clone(), remote.to_owned()))
+                .entry((common.clone(), remote.to_owned()))
                 .or_default()
                 .finish(
                     crate::model::times::epoch_seconds(std::time::SystemTime::now()),

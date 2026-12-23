@@ -63,6 +63,7 @@ fn stash() -> StashEntry {
 
 fn data() -> RepositoryData {
     RepositoryData {
+        common_directory: Some(std::path::PathBuf::from("/repo/.git")),
         branches: vec![
             branch("main", true, HEAD_OID),
             branch("feature", false, FEATURE_OID),

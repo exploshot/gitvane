@@ -6,6 +6,7 @@ use std::time::Duration;
 use git2::{Config, Repository, SshExec, SshExecMonitor};
 use rustix::process::Pid;
 use shared_errors::{Error, TransportCause};
+use shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT;
 
 use super::TransportCheckpointPhase;
 use super::remote_urls::{NO_SUCH_REMOTE, REPOSITORY_ENVIRONMENT};
@@ -28,8 +29,6 @@ use terminal_resume::{
 };
 
 const SSH: &str = "ssh";
-const UNATTENDED_ENVIRONMENT: [(&str, &str); 3] =
-    [("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""), ("SSH_ASKPASS_REQUIRE", "never")];
 const UNATTENDED_SSH_OPTIONS: &str = " -o BatchMode=yes -o StrictHostKeyChecking=yes -o PKCS11Provider=none -o SecurityKeyProvider=none";
 const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
 const GIT_SSH_COMMAND: &str = "GIT_SSH_COMMAND";

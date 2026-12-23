@@ -80,12 +80,3 @@ pub fn next_fetch(
         .min_by_key(|(_, (_, _, state))| state.last_start)
         .map(|(index, _)| index)
 }
-
-pub fn fetch_request(remote: String, prune: bool) -> shared_types::FetchRequest {
-    shared_types::FetchRequest {
-        remote_name: remote,
-        refspecs: Vec::new(),
-        prune,
-        download_tags: false,
-    }
-}

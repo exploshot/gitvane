@@ -44,12 +44,6 @@ const HELPER_STATE: &str = "git credential helper state is unavailable";
 const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
-const UNATTENDED_HELPER_ENVIRONMENT: [(&str, &str); 4] = [
-    ("GIT_ASKPASS", ""),
-    ("SSH_ASKPASS", ""),
-    ("SSH_ASKPASS_REQUIRE", "never"),
-    ("GCM_INTERACTIVE", "never"),
-];
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
 #[cfg(unix)]
 const CONTROLLING_TERMINAL: &str = "/dev/tty";
@@ -149,6 +143,10 @@ impl GitConfigCredentialSource {
         }
     }
 
+    pub fn unattended(repository: PathBuf) -> Self {
+        Self { unattended: true, ..Self::with_interaction(repository, false) }
+    }
+
     pub fn operation_guard(&self) -> CredentialOperationGuard {
         CredentialOperationGuard(Arc::clone(&self.cancelled))
     }
@@ -236,52 +234,6 @@ impl GitConfigCredentialSource {
     }
 }
 
-pub struct UnattendedFetchCredentials;
-
-impl RepositoryCredentials for UnattendedFetchCredentials {
-    fn for_repository(
-        &self,
-        repository: &Path,
-        cancelled: Arc<AtomicBool>,
-    ) -> Arc<dyn CredentialSource> {
-        let source = GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false);
-        Arc::new(UnattendedCredentialSource(GitConfigCredentialSource {
-            cancelled,
-            unattended: true,
-            ..source
-        }))
-    }
-}
-
-pub struct UnattendedCredentialSource(GitConfigCredentialSource);
-
-impl CredentialSource for UnattendedCredentialSource {
-    fn unattended(&self) -> bool {
-        true
-    }
-    fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        self.0.credential(request)
-    }
-    fn authenticated(&self) {
-        self.0.authenticated();
-    }
-    fn rejected(&self) {
-        self.0.rejected();
-    }
-    fn take_warning(&self) -> Option<String> {
-        self.0.take_warning()
-    }
-    fn ssh_transport(&self, request: &CredentialRequest) -> Result<git_engine::SshTransport> {
-        if git_engine::interactive_agent_socket(request.url())?.is_some() {
-            return Err(Error::MissingCredential {
-                host: request.remote().host().to_owned(),
-                username: request.username_from_url().map(str::to_owned),
-            });
-        }
-        Ok(git_engine::SshTransport::UserConfig)
-    }
-}
-
 pub struct GitConfigCredentials;
 
 impl RepositoryCredentials for GitConfigCredentials {
@@ -296,7 +248,14 @@ impl RepositoryCredentials for GitConfigCredentials {
 }
 
 impl CredentialSource for GitConfigCredentialSource {
-    fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {
+    fn unattended(&self) -> bool {
+        self.unattended
+    }
+
+    fn ssh_transport(&self, request: &CredentialRequest) -> Result<git_engine::SshTransport> {
+        if self.unattended && git_engine::interactive_agent_socket(request.url())?.is_some() {
+            return Err(missing(request));
+        }
         Ok(git_engine::SshTransport::UserConfig)
     }
 
@@ -473,7 +432,7 @@ fn run_helper(
         command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
     }
     if unattended {
-        command.envs(UNATTENDED_HELPER_ENVIRONMENT);
+        command.envs(shared_types::automatic_fetch::UNATTENDED_ENVIRONMENT);
     }
     #[cfg(unix)]
     let isolated_group = !interactive || std::fs::File::open(CONTROLLING_TERMINAL).is_err();

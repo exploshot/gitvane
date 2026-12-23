@@ -11,8 +11,9 @@ use crate::worktrees::list_worktrees;
 
 const CHANGE_TOKEN_OPERATION: &str = "repository_change_token";
 
-pub(crate) const WORKTREE_ENTRIES: [&str; 15] = [
+pub(crate) const WORKTREE_ENTRIES: [&str; 16] = [
     "HEAD",
+    "FETCH_HEAD",
     "index",
     "ORIG_HEAD",
     "MERGE_HEAD",

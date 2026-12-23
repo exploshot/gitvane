@@ -4,9 +4,7 @@ use git_engine::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, FetchRequest, GitCredential,
     GitEnvironmentPolicy, RemoteIntent, RepositoryCredentials, fetch_remote,
 };
-use providers::git_config_credentials::{
-    GitConfigCredentialSource, GitConfigCredentials, UnattendedFetchCredentials,
-};
+use providers::git_config_credentials::{GitConfigCredentialSource, GitConfigCredentials};
 use shared_errors::{AutomaticFetchRefusal, Error};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -440,8 +438,7 @@ fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
         config.set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*").unwrap();
         config.set_str("credential.helper", script.to_str().unwrap()).unwrap();
     }
-    let source = UnattendedFetchCredentials
-        .for_repository(&repository_path, Arc::new(AtomicBool::new(false)));
+    let source = GitConfigCredentialSource::unattended(repository_path.clone());
     let request = FetchRequest {
         remote_name: "origin".to_owned(),
         refspecs: vec!["+refs/heads/*:refs/remotes/origin/*".to_owned()],
@@ -451,7 +448,7 @@ fn automatic_fetch_never_runs_a_repository_local_credential_helper() {
     let outcome = fetch_remote(
         repository_path.to_str().unwrap(),
         &request,
-        source.as_ref(),
+        &source,
         GitEnvironmentPolicy::HonourCaller,
     );
     assert!(matches!(

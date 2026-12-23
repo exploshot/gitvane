@@ -1,5 +1,12 @@
 use serde::{Deserialize, Serialize};
 
+pub const UNATTENDED_ENVIRONMENT: [(&str, &str); 4] = [
+    ("GIT_ASKPASS", ""),
+    ("SSH_ASKPASS", ""),
+    ("SSH_ASKPASS_REQUIRE", "never"),
+    ("GCM_INTERACTIVE", "never"),
+];
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FetchScope {

@@ -28,3 +28,5 @@ protocol CompanionConnection: AnyObject, Sendable {
 }
 
 typealias OpenConnection = @MainActor (Data, ComputerAddress) throws -> any CompanionConnection
+
+extension CompanionClient: CompanionConnection {}

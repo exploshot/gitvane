@@ -23,6 +23,13 @@ enum Refusal {
         "companion_review_unconfirmed": .refusedReviewUnconfirmed,
         "companion_no_address": .refusedNoAddress,
         "companion_code_unavailable": .refusedCodeUnavailable,
+        "companion_not_connected": .failureNotConnected,
+        "companion_action_unconfirmed": .failureUnanswered,
+        "companion_link_invalid": .pairingNotACode,
+        "companion_link_unsupported": .pairingOtherVersion,
+        "companion_busy": .linkBusy,
+        "companion_host_unavailable": .refusedHostUnavailable,
+        "companion_host_refused": .refusedHostRefused,
         "agent_tooling_call_not_waiting": .refusedCallNotWaiting,
     ]
 

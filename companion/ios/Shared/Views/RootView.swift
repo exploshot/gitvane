@@ -282,18 +282,8 @@ struct WelcomeView: View {
         }
         .background(Palette.background)
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: Spacing.large) {
-                if !app.canConnect {
-                    Label { Text(.linkLibraryMissing) } icon: {
-                        Image(systemName: Reachability.libraryMissing.symbol)
-                    }
-                    .font(.callout)
-                    .foregroundStyle(Reachability.libraryMissing.tone)
-                }
-                WideButton(title: .pairComputer, role: .primary) { app.startPairing() }
-                    .disabled(!app.canConnect)
-            }
-            .padding(Spacing.page)
+            WideButton(title: .pairComputer, role: .primary) { app.startPairing() }
+                .padding(Spacing.page)
         }
     }
 

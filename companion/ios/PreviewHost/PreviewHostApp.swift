@@ -53,15 +53,14 @@ enum PreviewHost {
         let files = SnapshotFiles(folder: .temporaryDirectory.appending(path: "preview-\(link)"))
         do {
             if screen != "welcome" { try secrets.store([computer], in: .computers) }
-            if link != "connected", link != "missing" { try files.write(lastKnown, of: computer) }
+            if link != "connected" { try files.write(lastKnown, of: computer) }
         } catch { fatalError("\(error)") }
         secrets.refuseReads(screen == "unread")
-        let open: OpenConnection? = states[link].map { state in
-            let isQuiet = settings.string(forKey: "world") == "quiet"
-            let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
-            return { _, _ in
-                FixtureConnection(state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [])
-            }
+        let state = states[link] ?? .connected
+        let isQuiet = settings.string(forKey: "world") == "quiet"
+        let answers = settings.string(forKey: "refusal").map { [FixtureConnection.Answer.refused($0)] }
+        let open: OpenConnection = { _, _ in
+            FixtureConnection(state: state, world: isQuiet ? .quiet : .busy, answers: answers ?? [])
         }
         let app = AppModel(
             secrets: secrets, files: files,

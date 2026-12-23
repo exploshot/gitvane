@@ -2031,7 +2031,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         `cargo rustc --locked --release -p ${packageName} --lib --crate-type staticlib --target ${target}`,
         `install -D -m 0644 target/${target}/release/${library} ${COMPANION_IOS_OUTPUT}/${target}/lib${COMPANION_IOS_MODULE}.a`,
       ]),
-      `cargo run --locked -p ${packageName} --features ${IOS_BINDGEN_FEATURE} --bin ${IOS_BINDGEN_BINARY} -- target/${IOS_DEVICE_TARGET}/release/${library} /bindings --swift-sources --headers --modulemap --modulemap-filename module.modulemap`,
+      `cargo run --locked -p ${packageName} --features ${IOS_BINDGEN_FEATURE} --bin ${IOS_BINDGEN_BINARY} -- target/${IOS_DEVICE_TARGET}/release/${library} /bindings --swift-sources --headers --modulemap --module-name ${packageName.replaceAll('-', '_')}FFI --modulemap-filename module.modulemap`,
       `install -D -m 0644 -t ${COMPANION_IOS_OUTPUT}/headers /bindings/*.h /bindings/module.modulemap`,
       `install -m 0644 -T /bindings/*.swift ${COMPANION_IOS_OUTPUT}/${COMPANION_IOS_MODULE}.swift`,
     ].join('\n')

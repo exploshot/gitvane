@@ -231,7 +231,6 @@ extension CompanionOutcome {
 extension Reachability {
     var label: LocalizedStringResource {
         switch self {
-        case .libraryMissing: .linkNotConnected
         case .phoneOffline: .linkPhoneOfflineTitle
         case .connecting: .linkConnecting
         case .connected: .linkConnected
@@ -245,7 +244,6 @@ extension Reachability {
 
     var explanation: LocalizedStringResource? {
         switch self {
-        case .libraryMissing: .linkLibraryMissing
         case .phoneOffline: .linkPhoneOffline
         case .connecting, .connected: nil
         case .silent: .linkSilent
@@ -258,7 +256,6 @@ extension Reachability {
 
     var symbol: String {
         switch self {
-        case .libraryMissing: "app.dashed"
         case .phoneOffline: "wifi.slash"
         case .connecting: "arrow.triangle.2.circlepath"
         case .connected: "checkmark.circle.fill"

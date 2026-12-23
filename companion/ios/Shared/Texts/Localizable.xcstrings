@@ -1337,28 +1337,6 @@
         }
       }
     },
-    "linkLibraryMissing" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This build of the app has no connection library yet, so it cannot reach a computer."
-          }
-        }
-      }
-    },
-    "linkNotConnected" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not connected"
-          }
-        }
-      }
-    },
     "linkPhoneOffline" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2015,6 +1993,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The computer did not understand this request. Update the app and GitVane to the same version."
+          }
+        }
+      }
+    },
+    "refusedHostRefused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer turned the request down. Check GitVane on the computer."
+          }
+        }
+      }
+    },
+    "refusedHostUnavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer cannot serve phones right now. Check GitVane on the computer."
           }
         }
       }
